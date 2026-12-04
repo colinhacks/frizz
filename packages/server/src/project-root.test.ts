@@ -113,23 +113,44 @@ test("an explicit pick is not captured by an adopted plain-directory ancestor", 
   }
 })
 
-// The reason the walk-up exists at all: a folder inside a checkout is part of that checkout. An
-// explicit pick there is asked about, naming the checkout and what makes it one.
-test("an explicit pick inside a checkout names the checkout and its marker", () => {
-  const home = sandbox("chosen-repo")
+// The reason the walk-up exists at all: a folder inside a checkout is part of that checkout. A Git work tree
+// is only ever opened whole (a launch anywhere in it opens its top level), so a pick in one is asked about
+// naming the work tree, and is marked as one that cannot be added by itself.
+test("an explicit pick inside a Git checkout names the checkout, which is only ever whole", () => {
+  const home = realpathSync(sandbox("chosen-repo"))
   try {
     const repo = join(home, "repo")
     const picked = join(repo, "packages", "web")
-    mkdirSync(join(repo, ".git"), { recursive: true })
     mkdirSync(picked, { recursive: true })
-    // Adopted AND a repository AND a manifest: the checkout is what it is named for.
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo })
+    // Adopted AND a repository, with a manifest nearer the pick: the work tree is still the container.
     writeProjectIdFile(repo, UUID)
-    writeFileSync(join(repo, "package.json"), "{}")
-    assert.deepEqual(containingProject(picked, home), { root: repo, marker: ".git" })
+    writeFileSync(join(picked, "package.json"), "{}")
+    assert.deepEqual(containingProject(picked, home), { root: repo, marker: ".git", whole: true })
+    // A symlink to that folder is that folder.
+    symlinkSync(picked, join(home, "shortcut"))
+    assert.deepEqual(containingProject(join(home, "shortcut"), home), { root: repo, marker: ".git", whole: true })
+    // Any other version control is a container as a manifest is: a folder in it can still be added alone.
     const jj = join(home, "jj")
     mkdirSync(join(jj, ".jj"), { recursive: true })
     mkdirSync(join(jj, "src"))
-    assert.deepEqual(containingProject(join(jj, "src"), home), { root: jj, marker: ".jj" })
+    assert.deepEqual(containingProject(join(jj, "src"), home), { root: jj, marker: ".jj", whole: false })
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// Dotfiles kept in Git make home a work tree, and home is never a project: it captures no pick.
+test("a Git work tree at home captures nothing", () => {
+  const home = realpathSync(sandbox("chosen-dotfiles"))
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: home })
+    const code = join(home, "code")
+    const picked = join(code, "new-app")
+    mkdirSync(picked, { recursive: true })
+    assert.equal(containingProject(picked, home), undefined)
+    writeFileSync(join(code, "package.json"), "{}")
+    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json", whole: false })
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -139,15 +160,15 @@ test("an explicit pick inside a checkout names the checkout and its marker", () 
 // empty folder in it opened the existing `code` project with no word of why. Adopted or not, the manifest
 // is a claim of its own, and the pick is asked about.
 test("an explicit pick under a folder holding a stray manifest names that manifest", () => {
-  const home = sandbox("chosen-manifest")
+  const home = realpathSync(sandbox("chosen-manifest"))
   try {
     const code = join(home, "code")
     const picked = join(code, "new-app")
     mkdirSync(picked, { recursive: true })
     writeFileSync(join(code, "package.json"), "")
-    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json" })
+    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json", whole: false })
     writeProjectIdFile(code, UUID)
-    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json" }, "an adopted container with a manifest still captures")
+    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json", whole: false }, "an adopted container with a manifest still captures")
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

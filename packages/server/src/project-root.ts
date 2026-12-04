@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, parse, resolve } from "node:path"
+import { dirname, join, parse, resolve, sep } from "node:path"
 import { frizzPaths } from "./frizz-paths.ts"
-import { acquireNamedLaunchLockSync, readGitProjectId, validateProjectId } from "./project-identity.ts"
+import { acquireNamedLaunchLockSync, gitTopLevel, readGitProjectId, validateProjectId } from "./project-identity.ts"
 
 // WHAT A PROJECT IS, WITHOUT ASKING GIT.
 //
@@ -211,18 +211,19 @@ export function isHomeDirectory(dir: string, home = homedir()): boolean {
   // directory arrives already resolved (`/private/var/...`) while `homedir()` does not (`/var/...`),
   // so a symlinked home slips straight past the guard and gets adopted — which is the bug this
   // predicate exists to stop. A home that cannot be realpath'd falls back to the literal compare.
-  const canonical = (value: string): string => {
-    try {
-      // `.native` canonicalizes casing on macOS (APFS), where JS `realpathSync` preserves caller casing.
-      return (realpathSync.native ?? realpathSync)(resolve(value))
-    } catch {
-      return resolve(value)
-    }
-  }
   try {
     return canonical(dir) === canonical(home)
   } catch {
     return false
+  }
+}
+
+function canonical(value: string): string {
+  try {
+    // `.native` canonicalizes casing on macOS (APFS), where JS `realpathSync` preserves caller casing.
+    return (realpathSync.native ?? realpathSync)(resolve(value))
+  } catch {
+    return resolve(value)
   }
 }
 
@@ -314,13 +315,24 @@ export function discoverProjectRoot(cwd = process.cwd(), home = homedir()): stri
  * ~/Documents/projects/kirby" into "reopen documents", and no flow could create the new project
  * (2026-09-02). Only a marker the ancestor holds in its own right makes it worth asking about.
  *
+ * A Git work tree is the one container that is only ever WHOLE: a launch anywhere in it opens its top level
+ * (project.ts resolveProjectDir), and `git config --local frizz.id` answers from every folder in it with the
+ * checkout's own id. A folder registered on its own inside one would open the checkout's board when launched
+ * from, and could take over a checkout whose id predates `.frizz/.id`. So Git is asked first, and its top
+ * level is the container, `whole`: the folder cannot be added by itself. A top level at or above home
+ * (dotfiles kept in Git) is never a project (isHomeDirectory) and captures nothing. Both sides are compared
+ * canonical, so a symlink to a folder inside a checkout is asked about as the folder is.
+ *
  * A launch cwd still resolves through discoverProjectRoot unchanged — sub-directory equivalence for
  * adopted plain directories is deliberate there, where the directory is incidental to the command.
  */
-export function containingProject(chosen: string, home = homedir()): { root: string; marker: string } | undefined {
-  const dir = resolve(chosen)
-  const root = discoverProjectRoot(dir, home)
+export function containingProject(chosen: string, home = homedir()): { root: string; marker: string; whole: boolean } | undefined {
+  const dir = canonical(chosen)
+  const stop = canonical(home)
+  const top = gitTopLevel(dir)
+  if (top && top !== dir && stop !== top && !stop.startsWith(top.endsWith(sep) ? top : top + sep)) return { root: top, marker: ".git", whole: true }
+  const root = discoverProjectRoot(dir, stop)
   if (root === dir) return undefined
   const marker = projectMarkerIn(root)
-  return marker ? { root, marker } : undefined
+  return marker ? { root, marker, whole: false } : undefined
 }

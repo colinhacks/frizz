@@ -928,7 +928,7 @@ function folderInside(input: string, home = homedir()): FolderInside | undefined
   const project = listProjects(home).find((entry) => real(entry.path) === root)
   return {
     kind: "inside",
-    folder: { path: folder, name: basename(folder) },
+    folder: { path: folder, name: basename(folder), addable: !inside.whole },
     container: { path: root, display: readablePath(root, real(home)), name: basename(root), marker: inside.marker, project: project?.slug ?? null },
   }
 }
@@ -6625,8 +6625,9 @@ export function createRouter(ctx: AppContext) {
       input: z.object({ path: z.string().min(1), exact: z.boolean().optional() }),
       output: ProjectAddResult,
       handler: async ({ input }) => {
-        const inside = input.exact ? undefined : folderInside(input.path)
-        if (inside) return inside
+        // `exact` answers the ask with the folder itself, which a Git work tree's folder cannot be: it gets the ask again.
+        const inside = folderInside(input.path)
+        if (inside && !(input.exact && inside.folder.addable)) return inside
         const project = await audit("projectAdd", { project: { id: null, dir: input.path }, detail: { path: input.path } }, () => addProjectAtPath(input.path), addedProject)
         return { kind: "added" as const, project }
       },

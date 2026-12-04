@@ -2264,7 +2264,7 @@ test("projectAdd: a folder inside a folder holding a manifest asks first, and re
   writeFileSync(join(code, "package.json"), "")
   assert.deepEqual(await add({ path: picked }), {
     kind: "inside",
-    folder: { path: picked, name: "new-app" },
+    folder: { path: picked, name: "new-app", addable: true },
     container: { path: code, display: "~/code", name: "code", marker: "package.json", project: null },
   })
   assert.deepEqual(listProjects(home), [], "the ask changed nothing")
@@ -2283,20 +2283,33 @@ test("projectAdd: a folder inside a folder holding a manifest asks first, and re
   assert.deepEqual(listProjects(home).map((entry) => entry.path).sort(), [code, picked].sort())
 })
 
-test("projectAdd: inside a Git checkout the ask names it, and an already-added container by its slug", async (t) => {
+// A Git work tree is only ever opened whole: a launch anywhere in it opens its top level, and
+// `git config --local frizz.id` answers from every folder in it. So the ask offers the checkout alone, and
+// `exact` cannot register a folder in it: a checkout whose id predates `.frizz/.id` would hand that id to
+// the folder, and its board would move there.
+test("projectAdd: inside a Git checkout the ask offers only the checkout, an already-added one by its slug", async (t) => {
   const { home, add } = addHarness(t)
   const repo = join(home, "repo")
   const web = join(repo, "packages", "web")
-  mkdirSync(join(repo, ".git"), { recursive: true })
+  const legacy = "6f0b0a52-3c1e-4a8e-9a43-0c5f5d2f1b7e"
   mkdirSync(web, { recursive: true })
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo })
+  execFileSync("git", ["config", "--local", "frizz.id", legacy], { cwd: repo })
   const first = await add({ path: "~/repo/packages/web" })
-  assert.equal(first.kind, "inside")
-  assert.deepEqual(first.kind === "inside" && first.container, { path: repo, display: "~/repo", name: "repo", marker: ".git", project: null })
+  assert.deepEqual(first, {
+    kind: "inside",
+    folder: { path: web, name: "web", addable: false },
+    container: { path: repo, display: "~/repo", name: "repo", marker: ".git", project: null },
+  })
+  assert.deepEqual(await add({ path: web, exact: true }), first, "exact cannot add a folder of a checkout")
+  assert.deepEqual(listProjects(home), [])
+  assert.equal(existsSync(join(web, ".frizz")), false)
 
   const added = await add({ path: repo })
-  assert.equal(added.kind, "added")
-  const again = await add({ path: web })
+  assert.equal(added.kind === "added" && added.project.id, legacy, "the checkout keeps the id it already had")
+  const again = await add({ path: web, exact: true })
   assert.equal(again.kind === "inside" && again.container.project, added.kind === "added" ? added.project.slug : "unreachable")
+  assert.deepEqual(listProjects(home).map((entry) => entry.path), [repo], "and its board stays where it is")
 })
 
 // The kirby bug (2026-09-02) through the route: an adopted plain directory is no checkout, so a folder in

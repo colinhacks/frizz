@@ -9048,8 +9048,11 @@ export type FolderListing = z.infer<typeof FolderListing>
  */
 export const FolderInside = z.object({
   kind: z.literal("inside"),
-  /** The folder that was chosen. */
-  folder: z.object({ path: z.string(), name: z.string() }),
+  /**
+   * The folder that was chosen. `addable` is false inside a Git work tree, which Frizz only ever opens
+   * whole, so the container is the one answer offered.
+   */
+  folder: z.object({ path: z.string(), name: z.string(), addable: z.boolean() }),
   container: z.object({
     path: z.string(),
     /** `path` as a person reads it: `~/code`. */

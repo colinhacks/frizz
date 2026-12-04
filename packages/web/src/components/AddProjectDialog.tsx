@@ -216,8 +216,9 @@ function ProposedFolderDialog({ proposed, onClose }: { proposed: string; onClose
  * stray empty `package.json` in `~/code` made a brand-new folder in it open `code`.
  *
  * Adding the folder chosen is the default, last, as "Add it" is (ProposedFolderDialog); the container is the
- * other answer, "Open" when it is a project already. The × adds nothing. Either add closes whatever asked,
- * through `onAdded`, as a normal add closes it.
+ * other answer, "Open" when it is a project already. Inside a Git work tree the folder is not `addable` (Frizz
+ * opens one whole), so the container is the only answer and the default. The × adds nothing. Either add
+ * closes whatever asked, through `onAdded`, as a normal add closes it.
  */
 function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInside; onClose: () => void; onAdded: () => void }) {
   const add = useAddFolder(onAdded)
@@ -240,24 +241,29 @@ function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInsid
           <button
             type="button"
             data-inside-container
+            data-dialog-default={folder.addable ? undefined : true}
             disabled={add.isPending}
             onClick={() => add.mutate({ path: container.path })}
-            className={`${FOOTER_BUTTON} button-outline min-w-0 text-fg/80 transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60`}
+            className={folder.addable
+              ? `${FOOTER_BUTTON} button-outline min-w-0 text-fg/80 transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60`
+              : `${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
           >
             {pressed === "container" && <Loader2 size={12} className="shrink-0 animate-spin" />}
             <span className="truncate">{container.project ? `Open ${container.name}` : `Add ${container.name}`}</span>
           </button>
-          <button
-            type="button"
-            data-dialog-default
-            data-inside-folder
-            disabled={add.isPending}
-            onClick={() => add.mutate({ path: folder.path, exact: true })}
-            className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
-          >
-            {pressed === "folder" && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            <span className="truncate">Add {folder.name}</span>
-          </button>
+          {folder.addable ? (
+            <button
+              type="button"
+              data-dialog-default
+              data-inside-folder
+              disabled={add.isPending}
+              onClick={() => add.mutate({ path: folder.path, exact: true })}
+              className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
+            >
+              {pressed === "folder" && <Loader2 size={12} className="shrink-0 animate-spin" />}
+              <span className="truncate">Add {folder.name}</span>
+            </button>
+          ) : null}
         </>
       }
     >
@@ -265,7 +271,7 @@ function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInsid
         <p className="m-0 text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere] phone:text-[14px]">
           <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{container.display}</span> {reason.text}
           {reason.file ? <> <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{reason.file}</span></> : null}, so Frizz
-          would treat everything in it as one project.
+          {folder.addable ? " would treat" : " treats"} everything in it as one project.
         </p>
         {error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </div>
