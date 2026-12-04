@@ -123,9 +123,10 @@ export function byteRange(header: string, size: number): { start: number; end: n
 // A VALIDATOR, so a thread opened again downloads none of its pictures a second time. A screenshot is
 // megabytes, and with only `max-age=60` every open past the minute fetched every one of them again, which
 // is most of the wait on a phone reaching this Mac through a tunnel. The tag names the file's version (its
-// size and mtime), so a picture a worker retakes at the same path is a new tag and still comes back new.
-export function localImageEtag(result: LocalImageFile): string {
-  return `W/"${result.size.toString(36)}-${Math.floor(result.mtimeMs).toString(36)}"`
+// size and mtime), so a picture a worker retakes at the same path is a new tag and still comes back new. A
+// shrunken copy carries its own (local-image-renditions.ts): the file's version at that width.
+export function localImageEtag(result: LocalImageFile & { etag?: string }): string {
+  return result.etag ?? `W/"${result.size.toString(36)}-${Math.floor(result.mtimeMs).toString(36)}"`
 }
 
 /** True when the request's `If-None-Match` already names this version of the file: answer 304, no body. */

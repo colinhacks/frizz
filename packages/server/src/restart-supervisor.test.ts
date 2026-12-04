@@ -25,6 +25,7 @@ import { CALLER_HEADER, decodeCallerStamp, encodeCallerStamp } from "./audit.ts"
 import { ATTACHMENT_MAX_BODY_BYTES } from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { registerProject } from "./project-registry.ts"
+import { encodePng } from "./raster.ts"
 
 async function listen(handler: RequestListener) {
   const server = createServer(handler)
@@ -180,6 +181,49 @@ test("public supervisor serves local images without entering or requiring the di
     const past = await getBytes(port, videoUrl, { "sec-fetch-site": "same-origin", range: "bytes=2048-" })
     assert.equal(past.status, 416)
     assert.equal(past.headers["content-range"], "bytes */2048")
+  } finally {
+    await proxy.close().catch(() => undefined)
+  }
+})
+
+test("public supervisor answers /local-image?w= as the app does: a shrunken copy, its tag, and a 304", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-supervisor-picture-"))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const rgba = new Uint8Array(1000 * 500 * 4)
+  let state = 3
+  for (let i = 0; i < rgba.length; i++) {
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    rgba[i] = i % 4 === 3 ? 255 : (state >> 16) & 0xff
+  }
+  const original = encodePng({ width: 1000, height: 500, rgba })
+  const shot = join(root, "wide.png")
+  writeFileSync(shot, original)
+  const port = await freePort()
+  const proxy = new RestartSupervisorProxy({
+    port,
+    childPort: () => undefined,
+    restart: async () => ({ state: "ready" }),
+    pictureRenditionDir: join(root, "cache"),
+  })
+  try {
+    await proxy.listen()
+    // The project-prefixed spelling, which every project's page builds.
+    const path = `/_frizz/some-project/local-image?path=${encodeURIComponent(shot)}&w=320`
+    const copy = await getBytes(port, path, { "sec-fetch-site": "same-origin" })
+    assert.equal(copy.status, 200)
+    assert.equal(copy.headers["content-type"], "image/png")
+    assert.ok(copy.body.length < original.length, `${copy.body.length} < ${original.length}`)
+    assert.equal(Number(copy.headers["content-length"]), copy.body.length)
+    const etag = String(copy.headers.etag)
+    assert.match(etag, /-w320\./)
+    const again = await getBytes(port, path, { "sec-fetch-site": "same-origin", "if-none-match": etag })
+    assert.equal(again.status, 304)
+    assert.equal(again.body.length, 0)
+    // The original is still the original, under the file's own tag rather than the copy's.
+    const whole = await getBytes(port, `/_frizz/local-image?path=${encodeURIComponent(shot)}`, { "sec-fetch-site": "same-origin" })
+    assert.deepEqual(whole.body, original)
+    assert.ok(whole.headers.etag)
+    assert.notEqual(whole.headers.etag, etag)
   } finally {
     await proxy.close().catch(() => undefined)
   }

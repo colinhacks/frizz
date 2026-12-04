@@ -12,7 +12,8 @@ import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
-import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream, resolveLocalImage } from "./local-image.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream } from "./local-image.ts"
+import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
 import { resolveProjectIconChoiceResponse, resolveProjectIconResponse } from "./project-icon.ts"
@@ -37,6 +38,8 @@ export { resolveLocalVisualization } from "./local-visualization.ts"
 // node http server in index.ts, not here.
 export interface AppOptions {
   port?: number
+  /** Test seam: where `/local-image`'s shrunken copies are kept (local-image-renditions.ts), instead of the cache root. */
+  pictureRenditionDir?: string
   ownerProof?: string
   controlToken?: string
   /**
@@ -251,7 +254,8 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   })
 
   // Pictures AND videos (a ```lightbox gallery plays both), in byte ranges — see local-image.ts.
-  app.get(frizzRoute("/local-image"), (c) => {
+  // `&w=` asks for a shrunken copy (local-image-renditions.ts); restart-supervisor.ts answers the same query.
+  app.get(frizzRoute("/local-image"), async (c) => {
     const rawPath = c.req.query("path")
     // One 404 for a remote caller's refusal, as for a missing file: the answer says nothing about the disk.
     // Thread the canonical path straight into the resolver so a symlink swap cannot race the gate.
@@ -259,10 +263,11 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       ? remoteReadablePath(rawPath ?? "", remoteProjectDirs(ctx.project.dir))
       : rawPath
     if (accessIn(c) === "read-and-answer" && !effectivePath) return c.text("404", 404)
-    const r = resolveLocalImage(effectivePath ?? undefined, c.req.header("range"), restoreToolImage)
+    const ifNoneMatch = c.req.header("if-none-match")
+    const r = await resolveLocalImageRequest(effectivePath ?? undefined, c.req.header("range"), c.req.query("w"), { restore: restoreToolImage, cacheDir: options.pictureRenditionDir, fresh: (etag) => etagMatches(ifNoneMatch, etag) })
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
-    if (localImageNotModified(r, c.req.header("if-none-match"))) return c.body(null, 304, { etag: localImageEtag(r), "cache-control": localImageHeaders(r)["cache-control"] })
+    if (localImageNotModified(r, ifNoneMatch)) return c.body(null, 304, { etag: localImageEtag(r), "cache-control": localImageHeaders(r)["cache-control"] })
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
     const stream = c.req.method === "HEAD" ? null : localImageStream(r)
     if (!stream) return c.body(null, r.status, localImageHeaders(r))
