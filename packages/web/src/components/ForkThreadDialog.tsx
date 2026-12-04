@@ -24,16 +24,17 @@ import { useThreadSnapshot } from "../hooks.ts"
 import { OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z } from "../lib/overlaySurface.ts"
 
 /** Open the Fork dialog for a thread, from any surface (the header, the phone's actions sheet). */
-export function openForkDialog(slug: string): void {
+export function openForkDialog(slug: string, prompt?: string): void {
+  store.forkDialogPrompt = prompt ?? null
   store.forkDialogFor = slug
 }
 
 /** The one Fork dialog, hosted by the page (PageHosts) so a sheet that closes as it opens cannot take it along. */
 export function ForkDialogHost() {
-  const slug = useSnapshot(store).forkDialogFor
+  const { forkDialogFor: slug, forkDialogPrompt } = useSnapshot(store)
   const thread = useThreadSnapshot(slug)
   if (!slug || !thread) return null
-  return <ForkThreadDialog key={slug} thread={thread} onClose={() => { store.forkDialogFor = null }} />
+  return <ForkThreadDialog key={slug} thread={thread} initialPrompt={forkDialogPrompt ?? ""} onClose={() => { store.forkDialogFor = null; store.forkDialogPrompt = null }} />
 }
 
 /** One place the fork can start from: after a finished turn, or before a sent message to rewrite it. */
@@ -87,12 +88,12 @@ function sourceOffset(sourceId: string): number {
 
 const WORKTREE_ASK = "Work in a git worktree of your own under `.frizz/worktrees/`: the original thread is working in this checkout too."
 
-export function ForkThreadDialog({ thread, onClose }: { thread: ThreadView; onClose: () => void }) {
+export function ForkThreadDialog({ thread, initialPrompt = "", onClose }: { thread: ThreadView; initialPrompt?: string; onClose: () => void }) {
   const page = useQuery({ queryKey: ["forkPoints", thread.id], queryFn: () => rpc.threadTranscript({ slug: thread.id }) })
   const points = useMemo(() => forkPoints(page.data?.messages ?? []), [page.data])
   const [choice, setChoice] = useState<string | undefined>(undefined)
   const point = points.find((p) => `${p.at}|${p.rewrite ?? ""}` === choice) ?? points[0]
-  const [prompt, setPrompt] = useState("")
+  const [prompt, setPrompt] = useState(initialPrompt)
   const [worktree, setWorktree] = useState(true)
   const field = useRef<HTMLTextAreaElement>(null)
 

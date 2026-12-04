@@ -2,6 +2,7 @@ import { GithubHovercards } from "./GithubHovercards.tsx"
 import { LightboxHost } from "./lazySurfaces.tsx"
 import { Toaster } from "./Toaster.tsx"
 import { ForkDialogHost } from "./ForkThreadDialog.tsx"
+import { AsideHost } from "./AsideDialog.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
 
@@ -35,6 +36,7 @@ export function PageHosts() {
       {/* The Fork dialog, opened from a thread's header or the phone's actions sheet, which closes as the
           dialog opens. */}
       <ForkDialogHost />
+      <AsideHost />
     </>
   )
 }

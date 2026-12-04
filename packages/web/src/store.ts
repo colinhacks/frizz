@@ -130,6 +130,11 @@ export const store = proxy({
   // The thread whose Fork dialog is open (components/ForkThreadDialog ForkDialogHost), from the header's
   // Fork button or the phone's actions sheet. Null when none is.
   forkDialogFor: null as string | null,
+  // What the Fork dialog's first message starts as: an aside's question, from its "Fork from here".
+  forkDialogPrompt: null as string | null,
+  // The open Ask aside (components/AsideDialog AsideHost): the thread, and the passage when it was asked
+  // from a selection. Null when none is.
+  aside: null as { slug: string; passage?: { sourceId: string; start: number; end: number; quote: string } } | null,
   toast: null as { id: number; text: string; spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string }; action?: ToastAction } | null,
   // The open image LIGHTBOX — one ```lightbox gallery's pictures and which of them is on screen. Here
   // rather than in the gallery's own state because the gallery is a transcript row: the virtualizer

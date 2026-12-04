@@ -1808,6 +1808,48 @@ export function claudeTurnEnd(project: Project, transcriptId: string, restSource
   return { uuid: rec.uuid, at: rec.timestamp }
 }
 
+/** How far back from a transcript's end `claudeLastTurnEnd` looks: a turn's own tool output can run to
+ *  megabytes, and an aside about a thread whose last finished turn is further back than this asks about
+ *  something stale anyway. */
+const LAST_TURN_TAIL_BYTES = 8 * 1024 * 1024
+
+/**
+ * The newest finished turn of a Claude thread: where an aside reads up to (aside.ts). A RUNNING turn is
+ * left out, since its records are still being written and the aside must not answer from half of it.
+ */
+export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string } | undefined {
+  let fd: number
+  try {
+    fd = openSync(resolveTranscriptPath(project, transcriptId), "r")
+  } catch {
+    return undefined
+  }
+  try {
+    const size = fstatSync(fd).size
+    const start = Math.max(0, size - LAST_TURN_TAIL_BYTES)
+    const buf = Buffer.alloc(size - start)
+    readSync(fd, buf, 0, buf.length, start)
+    const lines = buf.toString("utf8").split("\n")
+    // A tail that starts mid-file starts mid-record: its first line is a fragment.
+    for (let i = lines.length - 1; i >= (start > 0 ? 1 : 0); i--) {
+      const line = lines[i]
+      if (!line.includes('"end_turn"')) continue
+      let rec: Raw
+      try {
+        rec = JSON.parse(line)
+      } catch {
+        continue
+      }
+      if (rec?.type === "assistant" && rec?.message?.stop_reason === "end_turn" && typeof rec.uuid === "string" && typeof rec.timestamp === "string") {
+        return { uuid: rec.uuid, at: rec.timestamp }
+      }
+    }
+    return undefined
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function inScreenshotCache(path: string): boolean {
   const dir = dirname(path)
   if (dir === SCREENSHOT_CACHE_DIR) return true

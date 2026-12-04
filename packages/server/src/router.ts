@@ -25,6 +25,10 @@ import {
   SpawnChildInput,
   SpawnChildResult,
   ForkThreadInput,
+  AskAsideInput,
+  AskAsideResult,
+  AsideRunInput,
+  AsideRunView,
   ForkThreadResult,
   childThreadFooter,
   type ThreadMessageSender,
@@ -287,7 +291,9 @@ import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
-import { claudeTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { claudeLastTurnEnd, claudeTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { asideRun, startAside } from "./aside.ts"
+import { resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -3841,6 +3847,45 @@ export function createRouter(ctx: AppContext) {
         if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
         return { slug: made.slug, sessionId: made.sessionId }
       }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } })),
+    }),
+
+    // ASK ASIDE (aside.ts): a read-only, unsaved answer about this thread's conversation up to its last
+    // finished turn. The mutation starts it and returns at once; the page polls `asideRun`.
+    askAside: mutation({
+      input: AskAsideInput,
+      output: AskAsideResult,
+      handler: ({ input }) => audit("askAside", {
+        project: thisProject,
+        thread: input.slug,
+        detail: { question: textDigest(input.question), quoted: Boolean(input.quote) },
+      }, async (): Promise<AskAsideResult> => {
+        const row = ctx.storage.getSession(input.slug)
+        if (!row) throw new RpcRefusal(`no thread ${input.slug} in this project`)
+        if ((row.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be asked aside for now")
+        const transcriptId = row.transcript_id ?? row.session_id
+        const end = claudeLastTurnEnd(ctx.project, transcriptId)
+        if (!end) throw new RpcRefusal("this thread has no finished turn to ask about yet")
+        const id = startAside({
+          slug: input.slug,
+          transcriptId,
+          at: end.uuid,
+          cwd: ctx.project.dir,
+          executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
+          question: input.question,
+          ...(input.quote ? { quote: input.quote } : {}),
+          ...(row.model ? { model: row.model } : {}),
+        })
+        return { id, seenUntil: end.at }
+      }),
+    }),
+    asideRun: query({
+      input: AsideRunInput,
+      output: AsideRunView,
+      handler: async ({ input }) => {
+        const run = asideRun(input.id)
+        if (!run) throw new RpcRefusal("that aside is gone; ask again")
+        return run
+      },
     }),
 
     // The × on a FAILED send's bubble, and the second half of its Edit (the client has already put the

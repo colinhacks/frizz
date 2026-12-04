@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { ChevronDown, ChevronRight, ChevronUp, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
+import { ChevronDown, ChevronRight, ChevronUp, MessageCircleQuestion, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
 import type { TranscriptEdit } from "@frizz/shared"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING } from "./ui/Popover.tsx"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
@@ -13,6 +13,9 @@ import { TranscriptOverlayContext } from "../lib/threadContexts.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
+import { useThreadSnapshot } from "../hooks.ts"
+import { offersFork } from "../lib/forkDividers.ts"
+import { openAside } from "./AsideDialog.tsx"
 import {
   COMMENT_UI_ATTR,
   COMMENTABLE_ATTR,
@@ -98,8 +101,14 @@ export interface TranscriptComments {
   selectionReady: boolean
   /** Start a comment on the selected passage. */
   commentOnSelection(): void
-  /** The layer says what is selected, and how to start a comment on it. */
-  bindSelection(start: (() => void) | null): void
+  /** The selected passage can be asked about aside (AsideDialog): prose of a Claude thread. */
+  asideReady: boolean
+  /** Ask aside about the selected passage. */
+  asideOnSelection(): void
+  /** The layer says what is selected, and how to start a comment on it and an aside about it. */
+  bindSelection(start: (() => void) | null, aside?: (() => void) | null): void
+  /** The thread these comments are on. */
+  slug: string
   /** A bar offering the Comment button is on screen (PhoneCommentsLine), so the layer draws none over the
    *  selection. */
   selectionBar: boolean
@@ -150,7 +159,9 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   const [focus, setFocus] = useState<Focus>(NO_FOCUS)
   const [reveal, setReveal] = useState<Reveal | null>(null)
   const startRef = useRef<(() => void) | null>(null)
+  const asideRef = useRef<(() => void) | null>(null)
   const [selectionReady, setSelectionReady] = useState(false)
+  const [asideReady, setAsideReady] = useState(false)
   const [bars, setBars] = useState(0)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [dirty] = useState(() => ({ current: false }))
@@ -212,16 +223,21 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     reveal,
     selectionReady,
     commentOnSelection: () => startRef.current?.(),
-    bindSelection: (start) => {
+    asideReady,
+    asideOnSelection: () => asideRef.current?.(),
+    bindSelection: (start, aside = null) => {
       startRef.current = start
+      asideRef.current = aside
       setSelectionReady(start !== null)
+      setAsideReady(aside !== null)
     },
+    slug,
     selectionBar: bars > 0,
     mountSelectionBar: () => {
       setBars((n) => n + 1)
       return () => setBars((n) => n - 1)
     },
-  }), [comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
+  }), [comments, draft, dirty, focus, reveal, write, key, selectionReady, asideReady, slug, bars])
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
@@ -538,11 +554,23 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
 
   // The selection, told to the controller, so the phone's bar above the prompt box can offer the Comment
   // button (PhoneCommentsLine) where the layer would otherwise float one over the passage.
+  // ASK ASIDE about the passage (AsideDialog), beside Comment: prose only, since an aside quotes the words
+  // it was asked about and an edit's rows are a location, and only where the thread can be asked at all.
+  const asideThread = useThreadSnapshot(controller?.slug)
+  const asks = Boolean(asideThread && offersFork(asideThread))
+  const slugForAside = controller?.slug
+  const startAside = useCallback((from: Selected) => {
+    if (!slugForAside) return
+    openAside({ slug: slugForAside, passage: { sourceId: from.sourceId, start: from.start, end: from.end, quote: from.quote } })
+    window.getSelection()?.removeAllRanges()
+    setSelected(null)
+  }, [slugForAside])
+  const asideFor = selected && !draft && !selected.diff && asks ? () => startAside(selected) : undefined
   const bindSelection = controller?.bindSelection
   useEffect(() => {
     if (!bindSelection) return
-    bindSelection(selected && !draft ? () => startDraft(selected) : null)
-  }, [bindSelection, selected, draft, startDraft])
+    bindSelection(selected && !draft ? () => startDraft(selected) : null, selected && !draft && !selected.diff && asks ? () => startAside(selected) : null)
+  }, [bindSelection, selected, draft, startDraft, asks, startAside])
   useEffect(() => () => bindSelection?.(null), [bindSelection])
 
   // ⌘I over a selection in the transcript opens the editor: the chord that already means "take this
@@ -723,7 +751,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   if (coarse) {
     return (
       <>
-        {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />}
+        {!controller.selectionBar && <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} onAside={asideFor} />}
         <SheetPresence>
           {draft && (
             <CommentSheet
@@ -780,7 +808,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   }
   return (
     <>
-      <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} />
+      <SelectionCommentButton open={Boolean(selected && !selecting && !draft)} anchor={selectedAnchor} onClose={() => setSelected(null)} onStart={() => selected && startDraft(selected)} onAside={asideFor} />
 
       <Popover open={Boolean(draft)} onOpenChange={(next) => { if (!next) controller.cancelDraft() }}>
         <PopoverAnchor virtualRef={draftAnchor} />
@@ -834,11 +862,13 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
 
 /** The Comment button over a selection: the desktop's, and a touch screen's wherever no bar above the
  *  prompt box offers one (PhoneCommentsLine). */
-function SelectionCommentButton({ open, anchor, onClose, onStart }: {
+function SelectionCommentButton({ open, anchor, onClose, onStart, onAside }: {
   open: boolean
   anchor: ReturnType<typeof useRangeAnchor>
   onClose: () => void
   onStart: () => void
+  /** Ask aside about the passage, where the thread can be asked (AsideDialog). */
+  onAside?: () => void
 }): ReactElement {
   const coarse = useTouchPrimary()
   return (
@@ -849,7 +879,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
         sideOffset={coarse ? 12 : 6}
         updatePositionStrategy="always"
         hideWhenDetached
-        className="p-0.5"
+        className="flex p-0.5"
         data-comment-button=""
         {...{ [COMMENT_UI_ATTR]: "" }}
         onOpenAutoFocus={(event) => event.preventDefault()}
@@ -877,6 +907,25 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
           Comment
           {!coarse && <kbd className="ml-1 font-sans text-[10.5px] font-normal text-muted-60">⌘I</kbd>}
         </button>
+        {onAside && (
+          <button
+            type="button"
+            // On the press, as Comment's: the selection must survive until it is read.
+            onPointerDown={(event) => {
+              event.preventDefault()
+              onAside()
+            }}
+            onClick={(event) => {
+              if (event.detail === 0) onAside()
+            }}
+            className={`flex items-baseline gap-1.5 rounded-md font-medium text-fg/90 outline-none transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 ${coarse ? "px-3 py-2 text-[14px]" : "px-2 py-1 text-[12px]"}`}
+          >
+            <span aria-hidden className="relative block h-[1em] w-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]">
+              <span className="absolute inset-0 flex items-center justify-center"><MessageCircleQuestion className="h-[1.1em] w-[1.1em]" strokeWidth={2} /></span>
+            </span>
+            Ask aside
+          </button>
+        )}
       </PopoverContent>
     </Popover>
   )
@@ -1202,6 +1251,23 @@ export function PhoneCommentsLine(): ReactElement | null {
             <MessageSquarePlus size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
             Comment
           </button>
+          {controller.asideReady && (
+            <button
+              type="button"
+              data-aside-selection
+              onPointerDown={(event) => {
+                event.preventDefault()
+                controller.asideOnSelection()
+              }}
+              onClick={(event) => {
+                if (event.detail === 0) controller.asideOnSelection()
+              }}
+              className={`${SHEET_BUTTON} flex-1 gap-2 rounded-full border border-border-strong bg-elevated font-medium text-fg shadow-lg shadow-shadow-ink/30 active:bg-panel-2`}
+            >
+              <MessageCircleQuestion size={18} strokeWidth={2} aria-hidden className="translate-y-[0.5px]" />
+              Ask aside
+            </button>
+          )}
           <button
             type="button"
             onPointerDown={(event) => event.preventDefault()}

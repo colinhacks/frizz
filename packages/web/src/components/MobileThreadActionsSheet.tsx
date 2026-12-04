@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, MessageCircleQuestion, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { openForkDialog } from "./ForkThreadDialog.tsx"
+import { openAside } from "./AsideDialog.tsx"
 import { offersFork } from "./HeaderActions.tsx"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -236,6 +237,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
       )}
       {owned && <ActionRow data="rename" icon={<Pencil size={19} />} label="Rename" onClick={startRename} />}
       <ActionRow data="copy-link" icon={<Copy size={19} />} label="Copy link" onClick={copyLink} />
+      {offersFork(thread) && <ActionRow data="ask-aside" icon={<MessageCircleQuestion size={19} />} label="Ask aside" onClick={() => dismiss(() => openAside({ slug: thread.id }))} />}
       {offersFork(thread) && <ActionRow data="fork" icon={<GitFork size={19} />} label="Fork" onClick={() => dismiss(() => openForkDialog(thread.id))} />}
       {retry && (
         <ActionRow data="retry" icon={<RotateCcw size={19} />} label="Retry" onClick={() => dismiss(() => void retrySession(queryClient, thread.id))} />

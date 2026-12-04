@@ -11,7 +11,8 @@ import { sessionOptions } from "./backend/claude-agent-sdk.ts"
 import type { Project } from "./project.ts"
 import { syncQuestionFences } from "./question-fences.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
-import { claudeTurnEnd, parseTranscript } from "./transcript.ts"
+import { claudeLastTurnEnd, claudeTurnEnd, parseTranscript } from "./transcript.ts"
+import { asidePrompt } from "./aside.ts"
 
 const SID = "6f1d3c8e-2b4a-4c1e-9f0a-1b2c3d4e5f60"
 
@@ -115,4 +116,24 @@ test("a fork remembers where it came from", () => {
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("an aside reads up to the last FINISHED turn, never into one still being written", () => {
+  const h = transcriptHarness([
+    { type: "user", uuid: "u1", timestamp: "2026-12-04T10:00:00.000Z", message: { role: "user", content: "go" } },
+    { type: "assistant", uuid: "a1", timestamp: "2026-12-04T10:00:05.000Z", message: { id: "m1", stop_reason: "end_turn", content: [{ type: "text", text: "ALPHA" }] } },
+    { type: "user", uuid: "u2", timestamp: "2026-12-04T10:01:00.000Z", message: { role: "user", content: "next" } },
+    { type: "assistant", uuid: "a2", timestamp: "2026-12-04T10:01:05.000Z", message: { id: "m2", stop_reason: "end_turn", content: [{ type: "text", text: "BETA" }] } },
+    { type: "user", uuid: "u3", timestamp: "2026-12-04T10:02:00.000Z", message: { role: "user", content: "and now" } },
+    { type: "assistant", uuid: "a3", timestamp: "2026-12-04T10:02:05.000Z", message: { id: "m3", stop_reason: "tool_use", content: [{ type: "text", text: "working" }] } },
+  ])
+  try {
+    assert.deepEqual(claudeLastTurnEnd(h.project, h.id), { uuid: "a2", at: "2026-12-04T10:01:05.000Z" })
+    assert.equal(claudeLastTurnEnd(h.project, "no-such-transcript"), undefined)
+  } finally { h.cleanup() }
+})
+
+test("an aside about a passage sees the passage quoted above the question", () => {
+  assert.equal(asidePrompt("  why 100ms?  "), "why 100ms?")
+  assert.equal(asidePrompt("Why?", "first line\nsecond line"), "About this passage:\n\n> first line\n> second line\n\nWhy?")
 })

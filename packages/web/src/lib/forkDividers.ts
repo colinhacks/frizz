@@ -12,6 +12,12 @@
 import type { ThreadView } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
 
+/** A thread that can be forked or asked aside: a Claude session Frizz runs (not a terminal it only reads).
+ *  Both are conversation forks of its Claude session (server router.ts forkThread, aside.ts). */
+export function offersFork(thread: Pick<ThreadView, "kind" | "foreign" | "backend">): boolean {
+  return thread.kind === "session" && !thread.foreign && (thread.backend ?? "claude") === "claude"
+}
+
 /** The sourceId prefix of a fork divider, which components/ChatView draws as a ForkDivider. */
 export const FORK_DIVIDER_PREFIX = "frizz-fork:"
 
