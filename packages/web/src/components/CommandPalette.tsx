@@ -4,7 +4,8 @@ import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
 import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
-import { store, openThread, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
+import { openThreadFocused } from "../lib/threadPane.ts"
+import { store, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoard, useBoardThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, isActivelyRunning, lastActiveLabelAt, queued } from "../groups.ts"
@@ -21,6 +22,7 @@ import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
+import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 
 // Cmd+K palette: fuzzy-jump to any thread (matching title + slug, displaying title + status mark + age),
 // to any project, plus the common actions. cmdk owns the filtering; we set each item's `value` to the
@@ -29,6 +31,17 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // IT IS THE KEYBOARD'S WAY EVERYWHERE THE BROWSER KEEPS A CHORD (2026-11-30). In a tab ⌘1–⌘9 switch the
 // browser's tabs and ⌘, opens its settings, so Frizz binds neither there (lib/shortcuts.ts); "Settings" and
 // the Projects group here reach the same places from any window, and name the chord where it works.
+/** How long the palette's query must stand before the server is searched for older Done threads. */
+const PALETTE_SEARCH_PAUSE_MS = 200
+/** How near the list's end its scroll must come before the next page of older matches is read: eight
+ *  32px rows, so the page has usually landed before the last row shows. */
+const PALETTE_MORE_SLACK_PX = 256
+
+/** Whether a list is scrolled to within PALETTE_MORE_SLACK_PX of its end, or is too short to scroll. */
+export function nearListEnd(list: Pick<HTMLElement, "scrollTop" | "clientHeight" | "scrollHeight">): boolean {
+  return list.scrollTop + list.clientHeight >= list.scrollHeight - PALETTE_MORE_SLACK_PX
+}
+
 export function CommandPalette() {
   const snap = useSnapshot(store)
   const board = useBoard()
@@ -59,6 +72,38 @@ export function CommandPalette() {
 
   const threads = useMemo(() => (snap.showPalette ? sortThreads(boardThreads) : []), [snap.showPalette, boardThreads])
 
+  // THE BOARD HOLDS ONLY THE NEWEST DONE THREADS (lib/doneHistory.ts), so a search also asks the server
+  // for the older ones it matches, a page at a time from the window's edge. They land on the board, where
+  // the filter below finds them like any other row. A pause in typing first, so a word is one read and not
+  // one per letter, and a query typed over stops reading. Past the first page, the next is read as the
+  // list nears its end, by scroll or by the arrow keys (cmdk scrolls the selected row into view), or at
+  // once while the matches so far do not fill the list. A broad query reads only what is scrolled to, and
+  // every match is still reachable (Pullfrog on #224).
+  const listRef = useRef<HTMLDivElement>(null)
+  const doneSearch = useRef<DoneSearch | null>(null)
+  const readMoreAtEnd = () => {
+    const list = listRef.current
+    if (list && doneSearch.current?.hasMore() && nearListEnd(list)) doneSearch.current.more()
+  }
+  useEffect(() => {
+    if (!snap.showPalette || !search.trim()) return
+    let frame = 0
+    const timer = setTimeout(() => {
+      // A page has landed and been drawn: read on if the list still ends in view.
+      doneSearch.current = searchDone(search, () => {
+        cancelAnimationFrame(frame)
+        frame = requestAnimationFrame(readMoreAtEnd)
+      })
+    }, PALETTE_SEARCH_PAUSE_MS)
+    return () => {
+      clearTimeout(timer)
+      cancelAnimationFrame(frame)
+      doneSearch.current?.cancel()
+      doneSearch.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- readMoreAtEnd reads refs only
+  }, [snap.showPalette, search])
+
   if (!snap.showPalette) return null
 
   // "Current thread" = the topmost open thread drawer (there is no nav selection anymore).
@@ -76,7 +121,7 @@ export function CommandPalette() {
   }
 
   function jump(slug: string) {
-    openThread(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
+    openThreadFocused(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
   }
 
   return (
@@ -114,7 +159,7 @@ export function CommandPalette() {
             className="h-full min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted-70"
           />
         </div>
-        <Command.List data-scroll-view="one" className="max-h-[52vh] overflow-y-auto px-2 py-2">
+        <Command.List ref={listRef} onScroll={readMoreAtEnd} data-scroll-view="one" className="max-h-[52vh] overflow-y-auto px-2 py-2">
           <Command.Empty className="px-4 py-8 text-center text-[13px] text-muted">No matches.</Command.Empty>
 
           <Command.Group heading="Actions" className="cmdk-group">
