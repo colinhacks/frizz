@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react"
-import { proxy, useSnapshot } from "valtio"
+import { proxy, subscribe, useSnapshot } from "valtio"
 import type { BoardDoneInput, BoardDonePage, BoardSnapshot, BoardThreadsInput, BoardThreadsResult, DoneCursor, ThreadView } from "@frizz/shared"
 import { compareDone, doneBandThread, doneCursorOf } from "@frizz/shared"
 import { splitThreadKey } from "./threadKey.ts"
@@ -249,50 +249,54 @@ export interface DoneSearch {
 export function searchDone(query: string, onChange?: () => void): DoneSearch {
   const q = query.trim().slice(0, 200)
   let cancelled = false
-  const reads: { cursor: DoneCursor | null; reading: boolean; read: () => void }[] = []
-  if (q) {
+  type Read = { generation: number; cursor: DoneCursor | null; reading: boolean }
+  const reads = new Map<string, Read>()
+  const read = (scope: string, state: Read): void => {
+    const source = sources.get(scope)
+    if (cancelled || state.reading || !state.cursor || !source || reads.get(scope) !== state) return
+    state.reading = true
+    source.boardDone({ query: q, before: state.cursor, limit: SEARCH_PAGE }).then(
+      (page) => {
+        state.reading = false
+        // A new board read replaced this one meanwhile: its search started over from the new edge.
+        if (cancelled || reads.get(scope) !== state) return
+        hold(scope, page.threads)
+        state.cursor = page.next ?? null
+        onChange?.()
+      },
+      () => {
+        // Left where it was, so the next `more()` asks again: the next scroll, not at once, which
+        // would ask a server that is down as fast as it refuses.
+        state.reading = false
+      },
+    )
+  }
+  // Each board's search, from that board's own window edge. A board read again (a resync, a reconnect's
+  // keyframe) is a new board: it drops the matches the last one was given, and its edge is its own, so the
+  // query starts over there with a first page of its own. Kept to the old read, the search stopped, and
+  // the palette fell back to the window's matches with no way to read on (Pullfrog on #224).
+  const sync = (): void => {
+    if (cancelled) return
+    for (const scope of reads.keys()) if (!doneHistory.scopes[scope]) reads.delete(scope)
     for (const [scope, s] of Object.entries(doneHistory.scopes)) {
-      const source = sources.get(scope)
-      if (!s.before || !source) continue
-      const gen = s.generation
-      const state = {
-        cursor: s.before as DoneCursor | null,
-        reading: false,
-        read: () => {
-          if (cancelled || state.reading || !state.cursor || doneHistory.scopes[scope]?.generation !== gen) return
-          state.reading = true
-          source.boardDone({ query: q, before: state.cursor, limit: SEARCH_PAGE }).then(
-            (page) => {
-              state.reading = false
-              if (cancelled) return
-              // A new board read outdates the cursor: this query's search of that board is over.
-              if (doneHistory.scopes[scope]?.generation !== gen) state.cursor = null
-              else {
-                hold(scope, page.threads)
-                state.cursor = page.next ?? null
-              }
-              onChange?.()
-            },
-            () => {
-              // Left where it was, so the next `more()` asks again: the next scroll, not at once, which
-              // would ask a server that is down as fast as it refuses.
-              state.reading = false
-            },
-          )
-        },
-      }
-      reads.push(state)
+      if (reads.get(scope)?.generation === s.generation || !sources.has(scope)) continue
+      const state: Read = { generation: s.generation, cursor: s.before, reading: false }
+      reads.set(scope, state)
+      read(scope, state)
     }
   }
-  const search: DoneSearch = {
-    more: () => reads.forEach((r) => r.read()),
-    hasMore: () => !cancelled && reads.some((r) => r.reading || r.cursor !== null),
+  const unsubscribe = q ? subscribe(doneHistory.scopes, sync) : () => {}
+  if (q) sync()
+  return {
+    more: () => {
+      for (const [scope, state] of reads) read(scope, state)
+    },
+    hasMore: () => !cancelled && [...reads.values()].some((r) => r.reading || r.cursor !== null),
     cancel: () => {
       cancelled = true
+      unsubscribe()
     },
   }
-  search.more()
-  return search
 }
 
 // ── a thread named by its slug ─────────────────────────────────────────────────────────────────────

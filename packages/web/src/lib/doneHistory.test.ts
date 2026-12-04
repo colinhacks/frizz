@@ -255,6 +255,40 @@ test("a palette search reaches every match of a query broader than any cap", asy
   assert.equal(reads, 6, "five full pages and the last one")
 })
 
+// Pullfrog on #224: a resync while a palette query stood replaced the board, which dropped the older matches
+// the search had read, and the search, tied to the old board read, read no more. In Chrome the list fell
+// from 150 rows to 50 and scrolling to its end asked nothing.
+test("a palette search starts over from the new edge when its board is read again", async () => {
+  resetProjectState()
+  const asked: (string | undefined)[] = []
+  setDoneSource("", {
+    boardDone: async ({ before, limit }) => (asked.push(before?.id), page(before, Math.min(limit, 7))),
+    boardThreads: async () => ({ threads: [] }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  setBoard(serverBoard(10))
+  let landed = 0
+  const search = searchDone("t", () => landed++)
+  await settle()
+  assert.equal(store.board!.threads.length, 17, "the first page")
+  setBoard(serverBoard(10)) // the resync: a new board, without the matches read so far
+  assert.equal(store.board!.threads.length, 10)
+  for (let i = 0; i < 3; i++) await settle()
+  assert.equal(store.board!.threads.length, 17, "read again from the new board's edge, with no scroll")
+  assert.deepEqual(asked, [NEWEST_FIRST[9]!.id, NEWEST_FIRST[9]!.id])
+  assert.equal(landed, 2)
+  for (let guard = 0; search.hasMore() && guard < 10; guard++) {
+    search.more()
+    for (let i = 0; i < 3; i++) await settle()
+  }
+  assert.equal(store.board!.threads.length, ALL.length, "and on to the end")
+  search.cancel()
+  setBoard(serverBoard(10))
+  for (let i = 0; i < 3; i++) await settle()
+  assert.equal(asked.length, 4, "a cancelled search does not start over")
+})
+
 test("a palette query typed over stops reading its pages", async () => {
   resetProjectState()
   let reads = 0
