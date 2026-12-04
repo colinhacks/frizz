@@ -1553,6 +1553,13 @@ test("a remote socket that may only read and answer gets the sizes of the pictur
     const localNext = await local.next()
     assert.ok(localNext.t === "transcript-tail")
     assert.deepEqual(localNext.messages[0].imageSizes, { [shot]: [1440, 900], [secret]: [800, 600] })
+
+    // A window with no picture in it never looks the roots up at all.
+    h.transcripts.set("words", [msg("no pictures"), msg("still none")])
+    remote.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "words" }))
+    const words = await remote.next()
+    assert.ok(words.t === "transcript" && words.slug === "words")
+    assert.equal(policies, 2, "no policy for a window without pictures")
     local.ws.close()
     remote.ws.close()
   } finally {

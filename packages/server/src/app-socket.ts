@@ -880,7 +880,9 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   function confinedSnapshot(slug: string, snapshot: TranscriptSnapshot): TranscriptSnapshot {
     const known = confinedSnapshots.get(snapshot)
     if (known) return known
-    const mayRead: ReadPolicy = deps.remoteReadPolicy?.() ?? (() => null)
+    // Bound at the first picture, so a window with none never reads the project registry.
+    let policy: ReadPolicy | undefined
+    const mayRead: ReadPolicy = (path) => (policy ??= deps.remoteReadPolicy?.() ?? (() => null))(path)
     const parts = snapshot.parts.map((part) => confineImageSizesJson(part, mayRead))
     let confined = snapshot
     if (parts.some((part, i) => part !== snapshot.parts[i])) {
