@@ -81,6 +81,18 @@ function jpeg(width: number, height: number, opts: { orientation?: number; paddi
   return Buffer.concat(parts)
 }
 
+// A reader allowed what resolves under `root`, answering as remote-reads.ts does: with the canonical file.
+function openUnder(root: string) {
+  return (path: string): string | null => {
+    try {
+      const real = realpathSync(path)
+      return real.startsWith(`${root}/`) ? real : null
+    } catch {
+      return null
+    }
+  }
+}
+
 function dir(t: { after: (fn: () => void) => void }): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "frizz-image-size-")))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -169,7 +181,7 @@ test("each message carries the sizes of the pictures it shows, and nothing else 
   assert.deepEqual(out[4].imageSizes, { [join(root, "Screen Shot 2026-12-04 at 11.02.13.png")]: [2880, 1800] })
   assert.deepEqual(out[5].imageSizes, { [join(root, "tool.png")]: [1280, 720] })
   // A reader confined to some files is sent only their sizes, and a message left with none carries none.
-  const confined = projectTranscriptImageSizes(messages, { dir: root, home: "/nowhere" }, (path) => path.endsWith("before.png"))
+  const confined = projectTranscriptImageSizes(messages, { dir: root, home: "/nowhere" }, (path) => (path.endsWith("before.png") ? path : null))
   assert.deepEqual(confined[1].imageSizes, { [join(root, "before.png")]: [1440, 900] })
   assert.equal(confined[3], messages[3])
   // A transcript with no picture is handed back as it came.
@@ -184,15 +196,15 @@ test("a push already encoded for every reader is cut to what a confined reader m
   const closed = join(root, "home", "b.png")
   writeFileSync(open, png(10, 20))
   writeFileSync(closed, png(30, 40))
-  const mayRead = (path: string) => path.startsWith(join(root, "repo"))
+  const mayRead = (path: string) => (path.startsWith(join(root, "repo")) ? path : null)
   const full: TranscriptMessage = { role: "assistant", text: "x", tools: [], parts: [], imageSizes: { [open]: [10, 20], [closed]: [30, 40] } }
   const json = JSON.stringify(full)
   assert.deepEqual(JSON.parse(confineImageSizesJson(json, mayRead)).imageSizes, { [open]: [10, 20] })
-  assert.equal(JSON.parse(confineImageSizesJson(json, () => false)).imageSizes, undefined)
+  assert.equal(JSON.parse(confineImageSizesJson(json, () => null)).imageSizes, undefined)
   // Nothing to cut: the same string, so the window's parts still compare equal.
-  assert.equal(confineImageSizesJson(json, () => true), json)
+  assert.equal(confineImageSizesJson(json, (path) => path), json)
   const plain = JSON.stringify({ role: "assistant", text: "no pictures", tools: [] })
-  assert.equal(confineImageSizesJson(plain, () => false), plain)
+  assert.equal(confineImageSizesJson(plain, () => null), plain)
 })
 
 // The size and the check name one file. A link that pointed at a closed picture when it was sized, and at an
@@ -211,10 +223,29 @@ test("a confined reader never gets the size of a file it may not open, through a
   assert.deepEqual(full, { [link]: [30, 40] })
   rmSync(link)
   symlinkSync(join(root, "repo", "open.png"), link)
-  const mayRead = (path: string) => realpathSync(path).startsWith(join(root, "repo"))
-  assert.equal(messageImageSizes(message, base, mayRead), undefined)
+  assert.equal(messageImageSizes(message, base, openUnder(join(root, "repo"))), undefined)
   const json = JSON.stringify({ ...message, imageSizes: full })
-  assert.equal(JSON.parse(confineImageSizesJson(json, mayRead)).imageSizes, undefined)
+  assert.equal(JSON.parse(confineImageSizesJson(json, openUnder(join(root, "repo")))).imageSizes, undefined)
+})
+
+// The same with no link at the picture itself: the closed folder the size was read from is swapped for a
+// link to an open one. The name the size was read from now resolves somewhere a reader may open, but the
+// file the policy hands back is not the file that was measured.
+test("a confined reader never gets the size of a file it may not open, through a folder that moved", (t) => {
+  const root = dir(t)
+  mkdirSync(join(root, "repo"))
+  mkdirSync(join(root, "home"))
+  writeFileSync(join(root, "repo", "b.png"), png(10, 20))
+  writeFileSync(join(root, "home", "b.png"), png(30, 40))
+  const asked = join(root, "home", "b.png")
+  const message: TranscriptMessage = { role: "assistant", text: asked, tools: [], parts: [] }
+  const full = messageImageSizes(message, { dir: root, home: "" })
+  assert.deepEqual(full, { [asked]: [30, 40] })
+  rmSync(join(root, "home"), { recursive: true })
+  symlinkSync(join(root, "repo"), join(root, "home"))
+  assert.equal(messageImageSizes(message, { dir: root, home: "" }, openUnder(join(root, "repo"))), undefined)
+  const json = JSON.stringify({ ...message, imageSizes: full })
+  assert.equal(JSON.parse(confineImageSizesJson(json, openUnder(join(root, "repo")))).imageSizes, undefined)
 })
 
 // Every spaced name in a long gallery also splits into fragments that resolve to nothing; whole paths are

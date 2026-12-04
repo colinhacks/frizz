@@ -12,7 +12,7 @@ import type { Storage } from "./storage.ts"
 import type { AgentBackend } from "./backend/types.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor, projectTranscriptAgentLifecycles, projectTranscriptPeerNames, readLatestThreadTranscriptPageRead, type AgentLifecycleProjection } from "./transcript.ts"
 import { MessageJsonMemo } from "./message-json-memo.ts"
-import { confineImageSizesJson, projectTranscriptImageSizes } from "./image-size.ts"
+import { confineImageSizesJson, projectTranscriptImageSizes, type ReadPolicy } from "./image-size.ts"
 import { homedir } from "node:os"
 import { isTrustedLocalWebSocketRequest, rejectWebSocketUpgrade } from "./local-origin.ts"
 import { CALLER_HEADER } from "./audit.ts"
@@ -185,9 +185,9 @@ export interface AppSocketDeps {
   /**
    * The same check for a batch of paths, its project roots looked up once: a confined snapshot asks it of
    * every picture in the window, and the registry read behind each single check cost 161ms for 300 pictures
-   * across 25 projects. Absent, the batch falls back to `mayReadRemotely`.
+   * across 25 projects. It answers with the canonical file a reader may open, or null. Absent means no.
    */
-  remoteReadPolicy?: () => (path: string) => boolean
+  remoteReadPolicy?: () => ReadPolicy
   /** Write down what a remote socket was refused. */
   refusedRemotely?: (request: { stamp: string | undefined; userAgent: string | undefined }, detail: Record<string, unknown>) => void
   /** Narrow test/operational seams; production uses the conservative exported defaults below. */
@@ -880,7 +880,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   function confinedSnapshot(slug: string, snapshot: TranscriptSnapshot): TranscriptSnapshot {
     const known = confinedSnapshots.get(snapshot)
     if (known) return known
-    const mayRead = deps.remoteReadPolicy?.() ?? deps.mayReadRemotely ?? (() => false)
+    const mayRead: ReadPolicy = deps.remoteReadPolicy?.() ?? (() => null)
     const parts = snapshot.parts.map((part) => confineImageSizesJson(part, mayRead))
     let confined = snapshot
     if (parts.some((part, i) => part !== snapshot.parts[i])) {

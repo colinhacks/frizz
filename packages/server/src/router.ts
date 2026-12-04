@@ -2819,7 +2819,7 @@ export function createRouter(ctx: AppContext) {
     // read-and-answer caller, only for the files it may open (remote-reads.ts), as /local-image serves them.
     const confined = accessOf(currentRequestOrigin()) === "read-and-answer"
     const dirs = confined ? remoteProjectDirs(ctx.project.dir) : []
-    const mayRead = confined ? (path: string) => remoteReadablePath(path, dirs) !== null : undefined
+    const mayRead = confined ? (path: string) => remoteReadablePath(path, dirs) : undefined
     const sized = { ...page, messages: projectTranscriptImageSizes(page.messages, { dir: ctx.project.dir, home: homedir() }, mayRead) }
     if (retired.size === 0 && !gone) return sized
     return { ...sized, messages: projectRetiredBackgroundOps(sized.messages, retired, gone) }

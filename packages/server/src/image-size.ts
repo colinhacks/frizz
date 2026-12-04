@@ -192,10 +192,16 @@ export function localImageSize(path: string, now = Date.now()): ImageSize | null
   return measure(path, now).size
 }
 
-/** That size, only when `mayRead` allows both the path as asked and the file the size was read from. */
-function readableImageSize(path: string, mayRead: (path: string) => boolean): ImageSize | null {
+/**
+ * What a confined reader may open at a path: the canonical file it would be served (remote-reads.ts
+ * remoteReadablePath), or null. A file, not a yes, so a size is sent only for the very file it was read from.
+ */
+export type ReadPolicy = (path: string) => string | null
+
+/** That size, only when `mayRead` hands back the same canonical file the size was read from. */
+function readableImageSize(path: string, mayRead: ReadPolicy): ImageSize | null {
   const entry = measure(path)
-  return entry.size && entry.file && mayRead(path) && mayRead(entry.file) ? entry.size : null
+  return entry.size && entry.file && mayRead(path) === entry.file ? entry.size : null
 }
 
 /** How many paths the size cache holds — for tests to assert it stays bounded. */
@@ -299,9 +305,9 @@ function textImagePaths(message: TranscriptMessage, base: { dir: string; home: s
 
 /**
  * Every image a message's text and tool pictures name that the server can size, by resolved path.
- * `mayRead` keeps only the files the reader may open: the path as asked and the file its size was read from.
+ * `mayRead` keeps only the files the reader may open, each the same file its size was read from.
  */
-export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }, mayRead?: (path: string) => boolean): Record<string, ImageSize> | undefined {
+export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }, mayRead?: ReadPolicy): Record<string, ImageSize> | undefined {
   const paths = new Set<string>(textImagePaths(message, base))
   for (const tool of message.tools) {
     for (const sent of tool.sentImages ?? []) paths.add(sent)
@@ -320,7 +326,7 @@ export function messageImageSizes(message: TranscriptMessage, base: { dir: strin
  * Fill in `imageSizes` on every message that names a picture the server can size. Returns the input
  * array unchanged when none does, so a transcript with no pictures costs one regex test per message.
  */
-export function projectTranscriptImageSizes(messages: readonly TranscriptMessage[], base: { dir: string; home: string }, mayRead?: (path: string) => boolean): TranscriptMessage[] {
+export function projectTranscriptImageSizes(messages: readonly TranscriptMessage[], base: { dir: string; home: string }, mayRead?: ReadPolicy): TranscriptMessage[] {
   let changed = false
   const out = messages.map((message) => {
     if (message.kind === "event") return message
@@ -338,7 +344,7 @@ export function projectTranscriptImageSizes(messages: readonly TranscriptMessage
  * taken from the cache again with the file it was read from, so the check and the size name one file even
  * when the push was encoded before a symlink moved.
  */
-export function confineImageSizesJson(json: string, mayRead: (path: string) => boolean): string {
+export function confineImageSizesJson(json: string, mayRead: ReadPolicy): string {
   if (!json.includes('"imageSizes"')) return json
   const message = JSON.parse(json) as TranscriptMessage
   const sizes = message.imageSizes

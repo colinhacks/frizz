@@ -1522,7 +1522,7 @@ test("a remote socket that may only read and answer gets the sizes of the pictur
   const h = await startHarness({
     remoteReadPolicy: () => {
       policies += 1
-      return (path: string) => path.startsWith(join(root, "repo"))
+      return (path: string) => (path.startsWith(join(root, "repo")) ? path : null)
     },
   })
   const stamp = { headers: { "x-frizz-caller": encodeCallerStamp({ via: "public", remote: "127.0.0.1", session: "Ab3dE9xY", access: "read-and-answer" }) } }
