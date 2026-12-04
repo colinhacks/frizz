@@ -3,7 +3,7 @@ import test from "node:test"
 
 // THE SUB-AGENT DRAWER'S HEADER reads like a thread header: "Last active · ◔ context" under the name,
 // and the stop as the check at the far right — not a labelled button in a footer of its own — which
-// gives way to how the run ended once it has. Driven off subagent-steer-fixture.html, whose mocked RPC
+// gives way to "Stopped" or "Failed" once the run ends that way, and to nothing on a clean finish. Driven off subagent-steer-fixture.html, whose mocked RPC
 // answers are the router's own shape.
 //
 //   FRIZZ_SUBAGENT_DRAWER_HEADER_E2E_URL=http://127.0.0.1:<vite port> nub run test <this file>
@@ -73,12 +73,17 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     assert.ok(phone.stop)
     assert.match(phone.text, /Last active \d+s ago/)
 
-    for (const [state, outcome, word] of [["settled", "completed", "Finished"], ["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
+    for (const [state, outcome, word] of [["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
       const settled = await header(await open(state))
       assert.equal(settled.outcome, outcome)
       assert.match(settled.text, new RegExp(word))
       assert.ok(!settled.stop, `${state}: nothing left to stop`)
     }
+    // A clean finish is every settled child's ending, and its transcript says so: the slot stays empty.
+    const finished = await header(await open("settled"))
+    assert.equal(finished.outcome, null)
+    assert.doesNotMatch(finished.text, /Finished/)
+    assert.ok(!finished.stop, "settled: nothing left to stop")
 
     // A running child the header cannot stop shows no check; its footer says why instead.
     const codex = await open("note-codex")
