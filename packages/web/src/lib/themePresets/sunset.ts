@@ -27,11 +27,13 @@ export default definePreset("sunset", {
     scrollbarHover: "#573b68", // L 0.405 C 0.08 H 312
   },
   light: {
-    bg: "#fdede3", // L 0.955 C 0.022 H 55
-    panel: "#fef9f5", // L 0.985 C 0.007 H 60
-    panel2: "#fdf4ed", // L 0.972 C 0.013 H 58
-    elevated: "#fef9f5",
-    inset: "#fee9dd", // L 0.948 C 0.028 H 55
+    // The canvas sits at the default's lightness (#f7f7f7 is L 0.973): a code block is drawn on it, and at
+    // L 0.955 C 0.022 a diff's deleted-line band (#ffebe9) was 0.011 ΔEok from it, under one JND.
+    bg: "#fef4eb", // L 0.972 C 0.016 H 60
+    panel: "#fffbf8", // L 0.99 C 0.006 H 60
+    panel2: "#fff8f3", // L 0.982 C 0.01 H 58
+    elevated: "#fffbf8",
+    inset: "#feefe6", // L 0.962 C 0.02 H 56
     border: "#efd2c6", // L 0.885 C 0.036 H 45
     borderStrong: "#e3c0b4", // L 0.835 C 0.044 H 40
     fg: "#380e4c", // L 0.27 C 0.11 H 312
