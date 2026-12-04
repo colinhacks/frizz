@@ -65,7 +65,7 @@ function Fixture() {
       </div>
       {/* An answer chip, in the real chip's DOM shape: the stretched button FIRST, then the text. */}
       <div className="card-md mt-6 max-w-md rounded-[12px] bg-panel-2 p-4">
-        <div data-question-option className="relative flex items-baseline gap-2 rounded-md border border-border px-3 py-1.5 text-[12px] leading-snug">
+        <div data-question-option data-option-row className="relative flex items-baseline gap-2 rounded-md border border-border px-3 py-1.5 text-[12px] leading-snug">
           <button type="button" data-chip-hit className="absolute inset-0 rounded-md outline-none" aria-label="Pick this option"
             onClick={() => { w.__chipHits! += 1 }} />
           <div className="min-w-0 flex-1">

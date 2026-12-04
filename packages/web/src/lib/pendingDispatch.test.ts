@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { unlandedDispatches, type PendingDispatchEntry } from "./pendingDispatch.ts"
+import type { ThreadView } from "@frizz/shared"
+import { dispatchMatchIds, unlandedDispatches, type PendingDispatchEntry } from "./pendingDispatch.ts"
 
 const entry = (key: number, slug?: string): PendingDispatchEntry => ({ key, project: undefined, backend: "claude", model: "opus", slug })
 const board = (...ids: string[]) => new Set(ids)
@@ -30,6 +31,14 @@ test("a thread an answered dispatch names is not counted for another one still i
   const known = knownAs({ 1: ["a"], 2: ["a"] })
   // #1 answered as "first" and has landed; #2 has not been answered and nothing else is new.
   assert.deepEqual(unlandedDispatches([entry(1, "first"), entry(2)], board("a", "first"), known).map((e) => e.key), [2])
+})
+
+test("an older Done thread paged in while a dispatch is in flight does not land it", () => {
+  const known = knownAs({ 1: ["a"] })
+  const thread = (id: string, state: string) => ({ id, kind: "session", state, runtime: "exited", dependsOn: [] }) as unknown as ThreadView
+  // The board holds only its newest Done threads; "old" arrives by a page of older ones.
+  assert.deepEqual(unlandedDispatches([entry(1)], dispatchMatchIds([thread("a", "active"), thread("old", "archived")]), known).map((e) => e.key), [1])
+  assert.deepEqual(unlandedDispatches([entry(1)], dispatchMatchIds([thread("a", "active"), thread("old", "archived"), thread("new", "active")]), known), [])
 })
 
 test("a thread that was already on the board when the dispatch was sent never lands it", () => {

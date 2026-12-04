@@ -6,7 +6,7 @@ import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { appPushedCurrentEntry } from "../lib/router.ts"
-import { leaveFiledThread } from "../lib/mobileTriage.ts"
+import { leaveFiledThread, listedInPhoneQueue } from "../lib/mobileTriage.ts"
 import { scrollTranscriptToTop } from "../lib/transcriptTop.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -58,6 +58,9 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
   // Whether the subtitle was cut off when ⋯ was tapped: the sheet then keeps the model in its footer, the one
   // place it reads whole (a long project name on All projects cuts the line before the model).
   const [subtitleClipped, setSubtitleClipped] = useState(false)
+  // Whether the thread was a row of the Queue tab when ⋯ was tapped, read before the sheet's Done or Snooze
+  // moves it, so the loop walks on from its place (lib/mobileTriage `nextThreadNeedingYou`).
+  const listedAtOpen = useRef(false)
   const subtitleRef = useRef<HTMLDivElement>(null)
   const now = useNowMs()
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
@@ -140,6 +143,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
         onClick={() => {
           const subtitle = subtitleRef.current
           setSubtitleClipped(subtitle ? subtitle.scrollWidth > subtitle.clientWidth : false)
+          listedAtOpen.current = listedInPhoneQueue(slug)
           setSheetOpen(true)
         }}
         className="ml-1 flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover"
@@ -148,7 +152,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       </button>
       {/* Mark as done from the sheet leaves the thread the way the bottom bar's Done does — the next
           thread that needs you, or back to the board — not the desktop close (lib/mobileTriage). */}
-      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped }} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug)} />}</SheetPresence>
+      <SheetPresence>{sheetOpen && <ThreadActionsSheet slug={slug} underHeader={{ modelInView: !subtitleClipped }} onClose={() => setSheetOpen(false)} onArchived={() => leaveFiledThread(slug, listedAtOpen.current)} />}</SheetPresence>
     </header>
   )
 }

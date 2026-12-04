@@ -28,6 +28,7 @@ import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { armEnterAfterPick } from "../lib/pickEnter.ts"
 import { parseQuestionBlock, splitOptionId, splitOptionTrade, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
+import { OptionHitRow } from "./OptionHitRow.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -43,6 +44,9 @@ export interface BlockInteractive {
   onSubmit: () => void
   /** No free-text row: a read-and-answer session picks listed options and types nothing. */
   optionsOnly?: boolean
+  /** The question's starting text (`prefill`): the box opens holding it, and as long as it still reads
+   *  so it is a template, not an answer, so the row is not drawn as one. */
+  prefill?: string
 }
 
 /** What a question card's ANSWER says, when it is read back: the picked options (indices into the
@@ -187,6 +191,7 @@ export function QuestionBody({
   const chosen = interactive?.answer.chosen ?? null
   const chosenSet = interactive?.answer.chosenSet ?? []
   const freetext = interactive?.answer.text ?? ""
+  const typed = freetext.trim() !== "" && freetext.trim() !== interactive?.prefill?.trim()
   // The free-text answer is an AUTO-EXPANDING textarea: reset to `auto` so it can SHRINK when text is
   // deleted, then lock to the content height so the row grows line by line as the answer is typed.
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -306,10 +311,10 @@ export function QuestionBody({
             <div
               data-question-text-row
               className={`relative ${textGrid} px-3 py-2.5 transition-colors ${
-                freetext.trim() && (isMulti || chosen === null) ? "bg-selection" : "focus-within:bg-hover"
+                typed && (isMulti || chosen === null) ? "bg-selection" : "focus-within:bg-hover"
               }`}
             >
-              {textMark(freetext.trim() && (isMulti || chosen === null) ? "selected" : "live")}
+              {textMark(typed && (isMulti || chosen === null) ? "selected" : "live")}
               {parsed.secret ? (
                 // A SECRET IS A PASSWORD FIELD, not a masked textarea: `type="password"` is what tells a
                 // phone keyboard to stop predicting and learning what is typed, and a password manager to
@@ -442,14 +447,8 @@ const ROW_GRID = "grid grid-cols-[16px_minmax(0,1fr)] items-start gap-x-2.5"
 // `multi`), which fills with the accent while the row is the staged answer and with a quiet neutral once
 // it is the recorded one.
 //
-// THE HIT AREA IS A STRETCHED, EMPTY BUTTON LAID OVER THE ROW — not a button wrapped around the text.
-// The option text is worker-authored markdown, and it carries the same live things a paragraph does: a
-// link, a `#123` reference, a bare URL, a file path (maintainer 2026-08-25). None of those may sit INSIDE
-// a `<button>`: interactive-in-interactive is invalid HTML, and Gecko retargets a click inside a button
-// to the button, so the link would never open. So the row is a plain `<div>`; the button is `absolute
-// inset-0` beside the text, named by the label through `aria-labelledby`; and styles.css positions each
-// live element in the text ABOVE the button. A click on a link follows it and selects nothing; a click
-// on any other pixel of the row picks the option.
+// Its hit area, and how a click inside it is routed, are OptionHitRow's: the phone's answer sheet draws its
+// rows on the same one.
 function OptionRow({
   label,
   bodyMd,
@@ -489,39 +488,28 @@ function OptionRow({
   const tradeId = useId()
   const live = !disabled
   return (
-    <div
+    <OptionHitRow
       data-question-option
       data-picked={picked || undefined}
       title={recTitle}
-      // The div-level click exists for the body's ELEVATED, non-link content — a code block sits above
-      // the stretched button so it can h-scroll, which takes its pixels out of the button's hit area. The
-      // guards keep it from double-firing (a click the BUTTON caught bubbles here), from taking a link's
-      // or a picture's or a `<summary>`'s own click, and from turning a text selection into a pick.
-      onClick={(e) => {
-        if (disabled) return
-        if ((e.target as Element).closest("a, button, summary, img[data-local-path], .local-file-action, .local-file-code")) return
-        if (window.getSelection()?.toString()) return
-        onClick(e.detail)
-      }}
-      className={`relative ${ROW_GRID} px-3 py-2.5 transition-colors ${
+      disabled={disabled}
+      onPick={onClick}
+      className={`${ROW_GRID} px-3 py-2.5 transition-colors ${
         selected ? "bg-selection" : live ? "hover:bg-hover" : ""
       } ${dimmed ? "opacity-55" : ""}`}
-    >
-      <button
-        type="button"
-        disabled={disabled}
-        aria-labelledby={labelId}
-        aria-describedby={trade ? tradeId : undefined}
+      button={{
+        "aria-labelledby": labelId,
+        "aria-describedby": trade ? tradeId : undefined,
         // WHICH OPTION IS PICKED is said as well as drawn. A TOGGLE button, for a single choice as well
         // as a multi, and not `role="radio"`: picking the chosen option again lets it go, which a radio
         // cannot do, and a radio group promises arrow keys where these are reached by Tab.
-        aria-pressed={selected || picked}
-        onClick={(e) => onClick(e.detail)}
-        onMouseDown={(e) => e.preventDefault()}
+        "aria-pressed": selected || picked,
+        onMouseDown: (e) => e.preventDefault(),
         // `inset-ring`, never `ring-inset`: the theme has a color named `inset`, so `ring-inset` also painted
         // the ring in the card's own near-black (ui/SegmentedControl says the same).
-        className="absolute inset-0 outline-none focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
-      />
+        className: "focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60",
+      }}
+    >
       <OptionMark multi={multi} state={selected ? "selected" : picked ? "picked" : live ? "live" : "idle"} />
       <div className="min-w-0">
         {/* The label is the button's accessible name and the trade-off its description; the body is detail. */}
@@ -535,7 +523,7 @@ function OptionRow({
         {trade && <div id={tradeId} className="mt-px"><LinkedHtml as="div" className="md-inline text-[12px] leading-[18px] text-muted" html={tradeHtml} /></div>}
         {bodyMd !== undefined && <LinkedHtml className="md-body mt-1.5 text-muted" html={bodyHtml} />}
       </div>
-    </div>
+    </OptionHitRow>
   )
 }
 

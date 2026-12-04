@@ -291,7 +291,7 @@ function asEmail(value: unknown): string | undefined {
 // `.credentials.json` INSIDE it: the credential file (and the Keychain item that replaces it on macOS)
 // carries the token and no identity at all. With CLAUDE_CONFIG_DIR set, Claude Code moves this file
 // into that dir, so it tracks the same override claudeConfigDir() honors.
-function claudeAccountFile(): string {
+export function claudeAccountFile(): string {
   const override = process.env.CLAUDE_CONFIG_DIR
   return override && override.trim() ? join(override, ".claude.json") : join(homedir(), ".claude.json")
 }

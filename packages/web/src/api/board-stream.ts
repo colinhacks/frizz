@@ -139,6 +139,10 @@ export class BoardStream {
  */
 export function refreshProjectList(queryClient: QueryClient | null | undefined): void {
   void queryClient?.invalidateQueries({ queryKey: ["projectsList"] })
+  // A project opened or forgotten changes which projects have counts (lib/projectsQueries.ts), and the
+  // Console's list of open projects is read off them.
+  // `cancelRefetch: false`: the Console hears the announcement once per project socket, and each joins one read.
+  void queryClient?.invalidateQueries({ queryKey: ["projectsRailCounts"] }, { cancelRefetch: false })
 }
 
 /**

@@ -1,5 +1,6 @@
-import { createContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
+import { QueryClientContext } from "@tanstack/react-query"
 import { ArrowUp, FileText, Keyboard, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
 import { ATTACHMENT_ACCEPT, ATTACHMENT_MAX_BYTES, isAllowedAttachmentName, type ThreadSkill } from "@frizz/shared"
 import { openLightbox, showToast } from "../store.ts"
@@ -15,9 +16,12 @@ import { useDictation } from "../lib/dictation.ts"
 import { prefs } from "../lib/prefs.ts"
 import { DictationLevel } from "./DictationLevel.tsx"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
-import { uploadAttachment, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
+import { takesBinaryUploads, uploadAttachment, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
+import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
+import type { FrizzSupervisorStatus } from "../api/restart.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
+import { rememberUploadedFile, useUploadedFileUrl } from "../lib/uploadedFiles.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { lightboxImageFor } from "../lib/lightbox.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -46,7 +50,7 @@ const LEAD_GAP = 6
 // non-image files as an openable chip. The shared extension allowlist (images, docs/text/code, office,
 // data and archive formats) is enforced server-side too — the /attach route is the trust gate. A file larger
 // than one piece goes up in pieces (lib/attachmentUpload.ts).
-async function uploadToBoard(file: File, name: string, project: string | undefined): Promise<AttachmentUploadResult> {
+async function uploadToBoard(file: File, name: string, project: string | undefined, binary: boolean): Promise<AttachmentUploadResult> {
   // The project this upload is FOR, resolved before the file is read rather than after. `apiBase()`
   // answers for whatever the address bar says at the instant it is called, and reading a large file is
   // long enough for the operator to switch projects: the attachment then landed in the state directory
@@ -54,7 +58,7 @@ async function uploadToBoard(file: File, name: string, project: string | undefin
   // started from. Anything read across an await has to be captured on THIS side of it.
   // On the Console the page names no project, so the composer's own scope does (lib/projectScope.tsx).
   const base = project ? projectApiBase(project) : apiBase()
-  return uploadAttachment(file, name, base)
+  return uploadAttachment(file, name, base, undefined, binary)
 }
 
 // A staged context reference in the prose is the literal `@guide.md:3` token the ⌘I flow splices in
@@ -169,6 +173,7 @@ export function Composer({
   contextTokens,
   slashSuggest,
   onInterruptSubmit,
+  onEmptyEnter,
   send,
   phone,
   onUploadingChange,
@@ -230,6 +235,9 @@ export function Composer({
   // because it is a real send path with muscle memory behind it — only the picture was wrong. With the
   // box EMPTY the same chord presses that Send now (lib/sendNowKey), so ⌘⏎ always means "send now".
   onInterruptSubmit?: () => void
+  // A plain Enter in the box with NOTHING to send: the thread's recommended rest verb, Mark as done or
+  // Snooze (ThreadComposerBox, lib/sendScope RecommendedActionHandle). Set only while one is drawn.
+  onEmptyEnter?: () => void
   // See ComposerSendControl. Desktop layouts only; the phone bar keeps its own primary button.
   send?: ComposerSendControl
   // A phone layout (see PhoneComposerLayout). Absent everywhere above the phone breakpoint.
@@ -267,6 +275,9 @@ export function Composer({
   trayStateRef.current = tray
   // The project an attachment is uploaded to, on the Console (undefined on a project's page).
   const project = useProjectScope()
+  // Read when a file is taken, not subscribed to: the launcher's answer only decides how its bytes are sent. The
+  // context, not useQueryClient, so a fixture that mounts the box with no client still renders (and sends JSON).
+  const queryClient = useContext(QueryClientContext)
 
   // Attachment paths live INSIDE the draft `value` (trailing lines) so submit, draft persistence, and
   // the worker/transcript pipeline stay untouched — but the box PRESENTS them as chips, not raw path
@@ -350,11 +361,15 @@ export function Composer({
     const paths: string[] = []
     try {
       for (const { file, name } of allowed) {
-        const result = await uploadToBoard(file, name, project)
+        const binary = takesBinaryUploads(queryClient?.getQueryData<FrizzSupervisorStatus | null>(SUPERVISOR_STATUS_KEY))
+        const result = await uploadToBoard(file, name, project, binary)
         // The type allowlist and the size cap already ran above, so a refusal here is the board's or the
         // network's, and its reason is the one clue the person has: say it rather than leave them guessing.
-        if ("path" in result) paths.push(result.path)
-        else showToast(`Could not attach ${name}: ${result.error}`)
+        if ("path" in result) {
+          // The tile draws a picture from this file, not from the board (lib/uploadedFiles.ts).
+          if (file.type.startsWith("image/")) rememberUploadedFile(result.path, file)
+          paths.push(result.path)
+        } else showToast(`Could not attach ${name}: ${result.error}`)
       }
     } finally {
       setUploading(false)
@@ -622,6 +637,14 @@ export function Composer({
       e.preventDefault()
       e.stopPropagation()
       sendAndNext(canSend, submit)
+      return
+    }
+    // An EMPTY box's Enter presses the recommendation, once per press: a held Enter's repeats would
+    // otherwise file the next thread too, and the one after it.
+    if (onEmptyEnter && !armed && !busy && !uploading && shouldSubmitComposerEnter(keyboardEvent, true)) {
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) onEmptyEnter()
       return
     }
     if (shouldSubmitComposerEnter(keyboardEvent, canSend)) {
@@ -1299,7 +1322,7 @@ export function Composer({
 }
 
 // One attached file as a square tile. An image renders a /local-image thumbnail (object-cover, the same
-// gated route the transcript uses); a document renders a bordered tile with a file glyph and its
+// gated route the transcript uses), or the file itself when this tab is the one that sent it; a document renders a bordered tile with a file glyph and its
 // extension. A broken image (route 4xx / missing file) falls back to the document tile so a stale path is
 // never a blank square. `title` carries the full path so the raw location is still one hover away.
 //
@@ -1329,6 +1352,8 @@ function AttachmentChip({
   const base = basename(attachment.path)
   const ext = (base.includes(".") ? base.split(".").pop()! : "").toUpperCase()
   const asImage = attachment.kind === "image" && !broken
+  // A picture this tab just sent is drawn from the file still in hand, not downloaded back (lib/uploadedFiles.ts).
+  const src = useUploadedFileUrl(attachment.path, localImageUrl(attachment.path))
   const tile = large ? "h-16 w-16" : "h-11 w-11"
   return (
     // The tile drags out as its file (lib/localFileDrag.ts): the attachment is a real file on this
@@ -1342,7 +1367,7 @@ function AttachmentChip({
       >
         {asImage ? (
           <img
-            src={localImageUrl(attachment.path)}
+            src={src ?? undefined}
             alt={base}
             onError={() => setBroken(true)}
             className={`${tile} rounded-md border border-border object-cover`}

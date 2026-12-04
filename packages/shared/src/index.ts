@@ -3890,6 +3890,10 @@ export interface AskedQuestion {
   /** A very short chip label for the card's heading (<= 12 chars), as the fence's own convention. */
   header?: string
   kind: AskQuestionKind
+  /** A free-text question's STARTING TEXT: the answer box opens holding it, for the human to edit in place
+   *  — a template of the fields the worker wants back (maintainer 2026-12-04, over a placeholder, which
+   *  vanishes on the first keystroke and takes the fields with it). Left as it was, it is no answer. */
+  prefill?: string
   /** The destructive gate — force-merge, deletion, history rewrite, prod rollback. It changes TWO
    *  things: the card wears the `risk` tone, and the human's × cannot reach it. A generic close icon is
    *  not consent for something irreversible; declining is an OPTION inside the question. */
@@ -3939,6 +3943,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   context: z.string().trim().max(20000).optional(),
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
+  prefill: z.string().max(20000).optional(),
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
   // UNBOUNDED, deliberately. This carried `.max(8)` from launch until 2026-09-03, when the maintainer
@@ -3972,6 +3977,9 @@ export function askedQuestionFaults(q: AskedQuestion): string[] {
     // A MULTI-SELECT WITH NO OPTIONS IS A FREE-TEXT BOX WEARING THE WRONG LABEL, and it renders as one —
     // silently, so the worker never learns its `multi` did nothing.
     if (node.kind === "multi" && options.length === 0) faults.push(`${path}: \`kind: "multi"\` needs options — a question with none is free text`)
+    // A STARTING TEXT BELONGS TO A FREE-TEXT BOX. Beside options it would stand in a box the human opens
+    // only to write a different answer; in a secret's masked box it would be read by nobody.
+    if (node.prefill !== undefined && (options.length > 0 || node.secret)) faults.push(`${path}: a starting text (\`prefill\`) is for a free-text question — ${node.secret ? "a secret's box is masked" : "this one has options"}`)
     // A `multi` is exempt: its recommendation is a SET — every option the worker would tick.
     if (node.kind !== "multi" && options.filter((o) => o.recommended).length > 1) faults.push(`${path}: only ONE option may be \`recommended\` on a pick-one question — a recommendation on two of three choices says nothing (a \`multi\` may mark every option worth ticking)`)
     // FOLLOW-UPS HANG OFF AN OPTION, so a free-text question cannot carry one: there is no answer to
@@ -5346,6 +5354,78 @@ export function activeBandThreadAt(t: ThreadView, nowMs: number): boolean {
   return sectionAt(t, nowMs) === "active" && inActiveBand(t)
 }
 
+// ── THE DONE WINDOW ────────────────────────────────────────────────────────────────────────────────
+//
+// The board a page reads (`boardState`) carries every thread that can still move, and only the newest
+// DONE_WINDOW of the threads that cannot: a board shipped every thread its project ever finished until
+// 2026-12-04, ~780 KB of JSON at 472 threads and 14 MB at 5,000, on every page load and every resync,
+// for a Done list a phone may never scroll to. The rest is read on demand, a page at a time
+// (`boardDone`), or by slug when something names one (`boardThreads`). These are the rules both ends
+// share, so the server's window and the client's Done list agree on what "newer" means.
+
+// When a USER INTERACTION last happened: an answer, a steer, or the dispatch itself (groups.ts says why
+// this, and not lastActivityAt). Neither timestamp → 0.
+function interactionAt(t: Pick<ThreadView, "lastUserAt" | "spawnedAt">): number {
+  const u = Date.parse(t.lastUserAt ?? "")
+  const s = Date.parse(t.spawnedAt ?? "")
+  const max = Math.max(Number.isFinite(u) ? u : -Infinity, Number.isFinite(s) ? s : -Infinity)
+  return Number.isFinite(max) ? max : 0
+}
+
+/** The at-rest listing key, ms: when the thread's own agent last came to rest, or for a turn in flight
+ *  its last interaction. web groups.ts has the reasoning; it lives here so the server's Done window sorts
+ *  exactly as the Done band does. */
+export function lastActiveAt(t: Pick<ThreadView, "runtime" | "lastAssistantAt" | "lastUserAt" | "spawnedAt">): number {
+  if (t.runtime === "running" || t.runtime === "spawning") return interactionAt(t)
+  const rest = Date.parse(t.lastAssistantAt ?? "")
+  return Number.isFinite(rest) ? rest : interactionAt(t)
+}
+
+/** When a Done thread was marked done, ms — what the Done band is sorted by, newest first (groups.ts
+ *  orderDone). A thread archived before `archivedAt` existed falls back to its rest time. */
+export function doneAt(t: Pick<ThreadView, "archivedAt" | "runtime" | "lastAssistantAt" | "lastUserAt" | "spawnedAt">): number {
+  const at = Date.parse(t.archivedAt ?? "")
+  return Number.isFinite(at) ? at : lastActiveAt(t)
+}
+
+/** A place in the Done band's order: `doneAt`, newest first, the id ascending on a tie (orderDone's
+ *  order). A page of older Done threads starts strictly after one. */
+export const DoneCursor = z.object({ at: z.number(), id: z.string().min(1).max(600) })
+export type DoneCursor = z.infer<typeof DoneCursor>
+
+export function doneCursorOf(t: Pick<ThreadView, "id" | "archivedAt" | "runtime" | "lastAssistantAt" | "lastUserAt" | "spawnedAt">): DoneCursor {
+  return { at: doneAt(t), id: t.id }
+}
+
+/** Negative when `a` comes before `b` in the Done band (it is newer), positive when after, 0 when equal. */
+export function compareDone(a: DoneCursor, b: DoneCursor): number {
+  return b.at - a.at || a.id.localeCompare(b.id)
+}
+
+/** A row of the Done band, exactly as the sidebar draws it (groups.ts sectionThreads): a session, not
+ *  foreign, not pinned (a pin lifts a row out of every band), whose section is Done. What `doneCount`
+ *  counts. */
+export function doneBandThread(t: ThreadView): boolean {
+  return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt !== "string" && sectionAt(t, 0) === "inactive"
+}
+
+/**
+ * A thread a board may leave out of its window: archived, at rest, unpinned, nothing in flight, so no
+ * band but Done draws it and nothing about it can move without a delta saying so. web
+ * lib/boardPartition.ts `settledThread`, plus an archived CHILD: a child is drawn under its parent only
+ * while it is open (lib/childThreads.ts listedChildThread), so a finished one is drawn nowhere.
+ */
+export function windowableDone(t: ThreadView): boolean {
+  return (
+    t.kind === "session" &&
+    t.foreign !== true &&
+    typeof t.pinnedAt !== "string" &&
+    t.state === "archived" &&
+    t.deliveryInFlight !== true &&
+    !isActivelyRunning(t)
+  )
+}
+
 // THE TITLE A THREAD SHOWS, and the helpers it is built from. Moved here from web/src/groups.ts (which
 // re-exports it) on 2026-11-03 so the SERVER names a thread with the rule the sidebar does: `frizzctl
 // threads` reports each thread's title to other agents, and a second copy of this ladder would drift
@@ -5647,6 +5727,17 @@ export const BoardSnapshot = z.object({
   // snapshot that omits it still parses; the client treats absent as "no structured errors" and
   // falls back to rendering the plain `errors` strings.
   errorItems: z.array(BoardErrorItem).optional(),
+  // THE DONE BAND'S TRUE SIZE (doneBandThread), counted on the server's whole board. A page's board holds
+  // only a window of the Done threads (see `olderDone`), so counting its rows undercounts; this is the
+  // count the Done header shows. A board-level field, so a delta's meta carries it whenever it moves.
+  // Optional so a pre-restart server keeps working; absent means the page counts its own rows.
+  doneCount: z.number().int().min(0).optional(),
+  // SET ONLY ON A BOARD A PAGE READS (`boardState`, the SSE keyframe), never on the server's own: the
+  // threads this board left out. Every one of them is `windowableDone` and comes after `before` in the
+  // Done band's order (compareDone), so the page holds every Done thread down to `before` and reads the
+  // rest with `boardDone({ before })` as its Done list is scrolled. `count` is how many were left out.
+  // A thread that names a left-out one (a link, a route) is read with `boardThreads`. Absent: nothing was.
+  olderDone: z.object({ before: DoneCursor, count: z.number().int().min(0) }).optional(),
 })
 export type BoardSnapshot = z.infer<typeof BoardSnapshot>
 
@@ -5662,6 +5753,29 @@ export const BoardState = z.object({
   bootId: z.string(),
 })
 export type BoardState = z.infer<typeof BoardState>
+
+/** `boardDone`: the Done threads a page's board left out (BoardSnapshot.olderDone), newest first: those
+ *  strictly after `before` in the Done band's order, and with `query` only those whose title or slug holds
+ *  it (the command palette's search, paged from the board's window edge like the Done list). */
+export const BoardDoneInput = z.object({
+  before: DoneCursor.optional(),
+  limit: z.number().int().min(1).max(500),
+  query: z.string().trim().min(1).max(200).optional(),
+}).strict()
+export type BoardDoneInput = z.infer<typeof BoardDoneInput>
+export const BoardDonePage = z.object({
+  threads: z.array(ThreadView),
+  /** Where the next page starts (for a `query`, the next page of its matches); absent at the end. */
+  next: DoneCursor.optional(),
+})
+export type BoardDonePage = z.infer<typeof BoardDonePage>
+
+/** `boardThreads`: threads by slug, whatever window the page's board holds — each with the threads it is
+ *  a child of, so a thread opened by its address can name its parent. A slug the board has not is left out. */
+export const BoardThreadsInput = z.object({ slugs: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict()
+export type BoardThreadsInput = z.infer<typeof BoardThreadsInput>
+export const BoardThreadsResult = z.object({ threads: z.array(ThreadView) })
+export type BoardThreadsResult = z.infer<typeof BoardThreadsResult>
 
 // ---- Provider quota (subscription rate-limit windows) ----
 // A single usage window for a provider's plan — the 5-hour rolling window or the weekly window that
@@ -5695,6 +5809,9 @@ export const HelperAccount = z.object({
   label: z.string(),
   state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
   detail: z.string().optional(), // why the state is what it is, in the helper's words
+  // The account's sign-in email, so Frizz can file its own reading of the provider under this account
+  // (server/quota.ts). Without it, a `label` that is an email address stands in.
+  email: z.string().optional(),
   windows: z.array(QuotaWindow),
 })
 export type HelperAccount = z.infer<typeof HelperAccount>
@@ -5703,6 +5820,7 @@ export const AccountList = z.object({
   helper: z.string(), // the helper's own name, from its `describe` answer
   active: z.string().optional(), // the id of the account the provider's CLI is signed in as
   accounts: z.array(HelperAccount),
+  readAt: z.number().optional(), // when Frizz received this answer, unix milliseconds
 })
 export type AccountList = z.infer<typeof AccountList>
 
@@ -5712,6 +5830,11 @@ export const ProviderQuota = z.object({
   status: z.enum(["ok", "unavailable"]),
   planType: z.string().optional(), // "pro" / "max" / etc. when the source reports it
   windows: z.array(QuotaWindow),
+  // Whose windows these are and when they were read, when the reader could tell: the sign-in email the
+  // credential belonged to across the whole read, and the read's time in unix milliseconds. An account
+  // helper's list is merged against them (server/quota.ts), so a reading lands only on its own account.
+  account: z.string().optional(),
+  readAt: z.number().optional(),
   detail: z.string().optional(), // why unavailable, or an extra note
   // Recovery evidence from a LIVE Codex read only. Rollout quota has no account identity or freshness
   // guarantee and must never wake a failed thread. accountKey is a hash, not a credential/account id.
@@ -5758,6 +5881,19 @@ export const DiskUsage = z.object({
 })
 export type DiskUsage = z.infer<typeof DiskUsage>
 
+// The machine's battery. `plugged` is on power and not charging (macOS often holds the charge at 80% while
+// plugged in), `charged` is on power and full.
+export const BatteryState = z.enum(["charging", "discharging", "plugged", "charged"])
+export type BatteryState = z.infer<typeof BatteryState>
+export const Battery = z.object({
+  /** 0 to 1. */
+  share: z.number(),
+  state: BatteryState,
+  /** Minutes to full while charging, to empty while discharging; absent while the system has no estimate. */
+  minutesLeft: z.number().optional(),
+})
+export type Battery = z.infer<typeof Battery>
+
 // The machine running Frizz, for Settings' computer page and its Storage row. Read on demand, only while
 // Settings is open: a statfs call and the kernel's own counters, no process and nothing kept between reads.
 export const MachineStatus = z.object({
@@ -5768,6 +5904,8 @@ export const MachineStatus = z.object({
   /** How busy the processor is, 0 to 1, from its cores' idle time; absent where the platform reports none. */
   cpuBusy: z.number().optional(),
   cpus: z.number(),
+  /** Absent on a machine with no battery, and where the platform gives no reading. */
+  battery: Battery.optional(),
 })
 export type MachineStatus = z.infer<typeof MachineStatus>
 

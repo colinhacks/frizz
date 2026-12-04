@@ -4,7 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, RotateCcw, Timer } from "lucide-react"
 import { boardQueuedThread, hasLiveSubAgents, type BoardSnapshot, type ThreadView } from "@frizz/shared"
-import { store, openThread, pushSubAgentDrawer, showToast } from "../store.ts"
+import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -35,12 +35,14 @@ import { awaitingProse, awaitingWaitClause } from "../lib/awaitingPresentation.t
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { setPinned, useOptimisticallyPinned } from "../lib/optimisticPin.ts"
-import { unlandedDispatches, usePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
+import { dispatchMatchIds, unlandedDispatches, usePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
+import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
+import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
-import { useInPaneSidebar } from "../lib/threadPane.ts"
+import { openThreadFocused, useInPaneSidebar } from "../lib/threadPane.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
@@ -126,7 +128,8 @@ export function Sidebar() {
   // (hooks.ts useBoardThreads): the rail sections and sorts every thread, and most of a long-lived
   // board is the Done band. Walking it through useBoard()'s tracking view on every render was most of
   // what a send's click handler spent on a board of 1,000 Done threads.
-  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads())))
+  const boardThreads = useBoardThreads()
+  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
   const queueOrder = useSnapshot(prefs).queueOrder
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
   // Its own partition, deliberately NOT a SectionKey: sectionThreads drops external rows entirely, and
@@ -142,7 +145,10 @@ export function Sidebar() {
   const collapsed = useBandFolds()
   const activeThreads = sections.active
   const heldThreads = sections.snoozed
-  const inactiveThreads = sections.inactive
+  // The board holds only the newest Done threads (lib/doneHistory.ts): the band draws them down to the
+  // oldest it is sure of and reads older pages as it is scrolled, and its count is the server's.
+  const done = useDoneList(sections.inactive, boardThreads)
+  const doneTotal = useDoneTotal(sections.inactive.length, boardThreads)
   // The two bands of the Active section: RESTED is the cue, the threads waiting on the human; RUNNING
   // the rows that are not.
   const { running, rested } = useMemo(() => partitionActive(activeThreads), [activeThreads])
@@ -151,14 +157,14 @@ export function Sidebar() {
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — see StartingRow.
   // The board's ids are only gathered while one is pending.
   const pending = usePendingDispatches(useProjectScope())
-  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, new Set(all.map((t) => t.id)))), [pending, all])
+  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, dispatchMatchIds(all))), [pending, all])
   const runningCount = running.length + starting.length
   const openCount = activeThreads.length + starting.length
   // A rule separates a band from the one above it, so the first band drawn has none: under the prompt
   // box it would only be a line under nothing.
   const ruleOverSnoozed = sections.pinned.length > 0 || openCount > 0
   const ruleOverDone = ruleOverSnoozed || heldThreads.length > 0
-  const ruleOverExternal = ruleOverDone || inactiveThreads.length > 0
+  const ruleOverExternal = ruleOverDone || doneTotal > 0
 
   return (
     // HEIGHT MODEL: a sticky, exactly viewport-height wrapper that holds the inner column at its top
@@ -331,17 +337,17 @@ export function Sidebar() {
               rows are virtualized once open (see DoneBand: it is the only band that grows without
               bound). Collapsed, it has always mounted nothing at all — the gate below is the original
               one — so virtualization is about the EXPANDED band alone. */}
-          {inactiveThreads.length > 0 && (
+          {doneTotal > 0 && (
             <div>
               {ruleOverDone && <hr className="my-3 border-border/50" />}
               <SectionHeader
                 label="Done"
-                count={inactiveThreads.length}
+                count={doneTotal}
                 collapsed={collapsed.inactive}
                 onToggle={() => toggleBandFold("inactive")}
               />
               {!collapsed.inactive && (
-                <DoneBand threads={inactiveThreads} railRef={railRef} activeId={activeId} />
+                <DoneBand list={done} total={doneTotal} railRef={railRef} activeId={activeId} />
               )}
             </div>
           )}
@@ -702,19 +708,28 @@ const DONE_ROW_ESTIMATE = 27
 // wheel without taking the node count back up.
 const DONE_OVERSCAN = 8
 
+// THE ROWS NOT READ YET. The board holds only the newest Done threads (lib/doneHistory.ts), so past the
+// last one read the band draws a quiet placeholder row per thread still on the server, up to the true
+// count: the scrollbar keeps the length the whole archive deserves, and a reader who drags it to the
+// bottom sees rows fill in rather than a band that ends early. A placeholder within DONE_OVERSCAN of the
+// screen reads the next page, and each page lands where its placeholders were.
 function DoneBand({
-  threads,
+  list,
+  total,
   railRef,
   activeId,
 }: {
-  threads: ThreadView[]
+  list: DoneList
+  total: number
   railRef: RefObject<HTMLDivElement | null>
   activeId: string | null
 }) {
+  const threads = list.rows
   const listRef = useRef<HTMLDivElement>(null)
   const [scrollMargin, setScrollMargin] = useState(0)
+  const count = list.more ? Math.max(total, threads.length + 1) : threads.length
   const virtualizer = useVirtualizer({
-    count: threads.length,
+    count,
     getScrollElement: () => railRef.current,
     // Keyed by THREAD, not index: a Done row is archived by the human at any position in the band, and
     // an index key would hand the next row the vanished one's measured height.
@@ -745,13 +760,36 @@ function DoneBand({
     return () => observer.disconnect()
   })
 
+  // A placeholder on screen, or nearly: read the next page. Re-asked after every commit, so a reader
+  // who dragged far past the rows read keeps reading pages until the screen is filled.
+  const items = virtualizer.getVirtualItems()
+  const lastIndex = items.at(-1)?.index ?? -1
+  useEffect(() => {
+    if (list.more && !list.loading && !list.failed && lastIndex >= threads.length - DONE_OVERSCAN) loadMoreDone()
+  }, [list.more, list.loading, list.failed, lastIndex, threads.length])
+
   return (
     // The band's full height, so the rail's scrollbar is the length the whole archive deserves — the
     // reader must not be able to tell which rows are mounted.
     <div ref={listRef} data-done-band className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-      {virtualizer.getVirtualItems().map((item) => {
+      {items.map((item) => {
         const t = threads[item.index]
-        if (!t) return null
+        if (!t) {
+          return (
+            <div
+              key={`more-${item.index}`}
+              data-index={item.index}
+              data-done-placeholder
+              // 44px: where a row's title starts (measured 2026-12-04, the title's text 44px in from the
+              // band's edge past the status box), so the bar reads as a title still to come. The title's
+              // line (ThreadRow: 13px on 19px, 4px above and below), so the bar rides it.
+              className="absolute left-0 top-0 w-full pb-1 pl-[44px] pr-3 pt-1 text-[13px] leading-[19px]"
+              style={{ height: DONE_ROW_ESTIMATE, transform: `translateY(${item.start - scrollMargin}px)` }}
+            >
+              {list.failed && item.index === threads.length ? <DoneReadFailed className="text-[12px]" /> : <DonePlaceholderBar />}
+            </div>
+          )
+        }
         return (
           <div
             key={t.id}
@@ -963,7 +1001,7 @@ export const ThreadRow = memo(function ThreadRow({
       <RowBox
         editing={editing}
         // The board's pane shows it (store openThread → pushDrawer), queued or not.
-        onClick={() => openThread(t.id)}
+        onClick={() => openThreadFocused(t.id)}
         onDoubleClick={(e) => {
           if (!rename.canRename) return
           e.preventDefault()

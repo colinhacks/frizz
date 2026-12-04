@@ -24,10 +24,14 @@ import { log as frizzLog } from "./logging.ts"
 //   → {"op":"describe","protocol":1}
 //   ← {"protocol":1,"name":"…","providers":["claude","codex"],"ops":["accounts","handover"]}
 //   → {"op":"accounts","protocol":1,"provider":"claude"}
-//   ← {"active":"<id>","accounts":[{"id":"<id>","label":"…","state":"ok","windows":[…]}]}
+//   ← {"active":"<id>","accounts":[{"id":"<id>","label":"…","email":"…","state":"ok","windows":[…]}]}
 //   → {"op":"handover","protocol":1,"provider":"claude","reason":{"kind":"limit","window":"weekly","at":"…"}}
 //   ← {"outcome":"switched","active":{"id":"<id>","label":"…"}}
 //    | {"outcome":"none","refusals":[{"id":"<id>","label":"…","reason":"…"}]}
+//
+// An account's `email` is optional and is the one thing Frizz matches on: it is how Frizz's own reading of
+// the provider, taken for whichever account the CLI was signed in as, finds that account's row
+// (quota.ts). A `label` that is an email address stands in when there is none.
 //
 // ONE INSTANCE PER SERVER, NOT PER PROJECT. Every project's scheduler sees the same limit hit on the same
 // account, and two handovers for one wall would skip an account. So the handover state — the call in
@@ -274,7 +278,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
         const serves = await serving(provider, "accounts")
         if (serves) {
           const parsed = AccountsAnswer.safeParse(await call(serves.config, { op: "accounts", provider }))
-          if (parsed.success) value = AccountList.parse({ helper: serves.info.name, ...parsed.data })
+          if (parsed.success) value = AccountList.parse({ helper: serves.info.name, ...parsed.data, readAt: now() })
           else log(`accounts ${provider}: the answer does not match the protocol`)
         }
       } catch (error) {
