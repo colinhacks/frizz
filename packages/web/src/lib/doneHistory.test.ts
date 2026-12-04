@@ -192,7 +192,7 @@ test("a new board read drops a lookup in flight, and the same id is asked of the
   assert.ok(store.board!.threads.some((t) => t.id === old.id))
 })
 
-test("a palette search reads every match the window left out, page by page from its edge", async () => {
+test("a palette search reads one page from the window's edge, then each next page only when asked", async () => {
   resetProjectState()
   const asked: { before?: string; query?: string }[] = []
   setDoneSource("", {
@@ -206,11 +206,53 @@ test("a palette search reads every match the window left out, page by page from 
     key: (slug) => slug,
   })
   setBoard(serverBoard(10))
-  searchDone("t")
-  for (let i = 0; i < 10; i++) await settle()
+  let landed = 0
+  const search = searchDone("t", () => landed++)
+  search.more() // a read is already out: not a second one
+  for (let i = 0; i < 5; i++) await settle()
+  assert.equal(asked.length, 1, "one page, until the palette asks for more")
+  assert.equal(asked[0]!.before, NEWEST_FIRST[9]!.id, "read from the window's edge")
+  assert.equal(store.board!.threads.length, 17)
+  assert.equal(landed, 1)
+  for (let guard = 0; search.hasMore() && guard < 10; guard++) {
+    search.more()
+    for (let i = 0; i < 3; i++) await settle()
+  }
   assert.equal(store.board!.threads.length, ALL.length, "every match is on the board")
-  assert.equal(asked[0]!.before, NEWEST_FIRST[9]!.id, "the first read starts at the window's edge")
+  assert.equal(asked.length, 3)
   assert.ok(asked.every((a) => a.query === "t"))
+  search.more()
+  await settle()
+  assert.equal(asked.length, 3, "nothing past the last page")
+})
+
+// Pullfrog on #224, its case: 551 Done threads with one title. The palette read every page up front until a
+// cap of 500, so the window's 50 and 500 more were found and the last server page was never read.
+test("a palette search reaches every match of a query broader than any cap", async () => {
+  resetProjectState()
+  const many = Array.from({ length: 551 }, (_, i) => ({ ...done(`deploy-${String(i).padStart(3, "0")}`, i), title: "Deployment check" }) as ThreadView)
+  const newest = [...many].sort((a, b) => compareDone(doneCursorOf(a), doneCursorOf(b)))
+  let reads = 0
+  setDoneSource("", {
+    boardDone: async ({ before, limit }) => {
+      reads++
+      const from = before ? newest.findIndex((t) => compareDone(doneCursorOf(t), before) > 0) : 0
+      const threads = newest.slice(from, from + Math.min(limit, 100))
+      return from + threads.length < newest.length ? { threads, next: doneCursorOf(threads.at(-1)!) } : { threads }
+    },
+    boardThreads: async () => ({ threads: [] }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  const window = newest.slice(0, 50)
+  setBoard({ ...serverBoard(10), threads: window, doneCount: 551, olderDone: { before: doneCursorOf(window.at(-1)!), count: 501 } })
+  const search = searchDone("deployment")
+  for (let guard = 0; search.hasMore() && guard < 20; guard++) {
+    await settle()
+    search.more()
+  }
+  assert.equal(store.board!.threads.length, 551, "the window's 50 and all 501 older matches")
+  assert.equal(reads, 6, "five full pages and the last one")
 })
 
 test("a palette query typed over stops reading its pages", async () => {
@@ -223,10 +265,15 @@ test("a palette query typed over stops reading its pages", async () => {
     key: (slug) => slug,
   })
   setBoard(serverBoard(10))
-  const cancel = searchDone("t")
-  cancel()
-  for (let i = 0; i < 10; i++) await settle()
+  const search = searchDone("t")
+  search.cancel()
+  for (let i = 0; i < 10; i++) {
+    search.more()
+    await settle()
+  }
   assert.equal(reads, 1, "the read already on its way, and no more")
+  assert.equal(search.hasMore(), false)
+  assert.equal(store.board!.threads.length, 10, "and what it read is not held")
 })
 
 // Pullfrog on #224: a resync while a lookup was on its way made the surface ask again, and the ask got

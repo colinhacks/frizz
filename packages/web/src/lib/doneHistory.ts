@@ -222,43 +222,77 @@ export function loadMoreDone(): void {
   )
 }
 
-/** How many older matches one palette query reads at most, a page at a time. Past it the query is too
- *  broad to scan by eye, and a longer one narrows it. */
-export const SEARCH_MATCH_CAP = 500
 const SEARCH_PAGE = 100
+
+/** A palette query's reads of the Done threads its boards left out. */
+export interface DoneSearch {
+  /** Read the next page of matches of every board that has one, unless a read of it is already out. */
+  more(): void
+  /** Whether a board has matches still unread, or a read on its way. */
+  hasMore(): boolean
+  /** Stop: the query was typed over, or the palette closed. */
+  cancel(): void
+}
 
 /**
  * The command palette's search, past the board's window: the Done threads the server finds for `query`
  * land on the board, where the palette's own filter then finds them. Read from each board's window edge,
- * since every match newer than that is on the board already, and page by page from there until the
- * matches run out or SEARCH_MATCH_CAP is read (Pullfrog on #224: searched from the newest, a query with
- * 50 matches in the window read back only those). Returns a cancel, for a query typed over.
+ * since every match newer than that is on the board already (Pullfrog on #224: searched from the newest,
+ * a query with 50 matches in the window read back only those).
+ *
+ * One page per board now, and each further page when the palette asks for it with `more()`, which it
+ * does as its list reaches the end. A query that matches the whole archive reads only what is scrolled
+ * to, so a phone pays for the matches it shows, and every match is still reachable. It read every page up
+ * front until a cap of 500 matches instead, which left the rest of a broad query unreachable (Pullfrog on
+ * #224 again: 551 matches loaded 550). `onChange` is told each time a page lands.
  */
-export function searchDone(query: string): () => void {
+export function searchDone(query: string, onChange?: () => void): DoneSearch {
   const q = query.trim().slice(0, 200)
   let cancelled = false
-  if (!q) return () => {}
-  for (const [scope, s] of Object.entries(doneHistory.scopes)) {
-    const source = sources.get(scope)
-    if (!s.before || !source) continue
-    const gen = s.generation
-    let read = 0
-    const next = (before: DoneCursor): void => {
-      source.boardDone({ query: q, before, limit: SEARCH_PAGE }).then(
-        (page) => {
-          if (cancelled || doneHistory.scopes[scope]?.generation !== gen) return
-          hold(scope, page.threads)
-          read += page.threads.length
-          if (page.next && read < SEARCH_MATCH_CAP) next(page.next)
+  const reads: { cursor: DoneCursor | null; reading: boolean; read: () => void }[] = []
+  if (q) {
+    for (const [scope, s] of Object.entries(doneHistory.scopes)) {
+      const source = sources.get(scope)
+      if (!s.before || !source) continue
+      const gen = s.generation
+      const state = {
+        cursor: s.before as DoneCursor | null,
+        reading: false,
+        read: () => {
+          if (cancelled || state.reading || !state.cursor || doneHistory.scopes[scope]?.generation !== gen) return
+          state.reading = true
+          source.boardDone({ query: q, before: state.cursor, limit: SEARCH_PAGE }).then(
+            (page) => {
+              state.reading = false
+              if (cancelled) return
+              // A new board read outdates the cursor: this query's search of that board is over.
+              if (doneHistory.scopes[scope]?.generation !== gen) state.cursor = null
+              else {
+                hold(scope, page.threads)
+                state.cursor = page.next ?? null
+              }
+              onChange?.()
+            },
+            () => {
+              // Left where it was, so the next `more()` asks again: the next scroll, not at once, which
+              // would ask a server that is down as fast as it refuses.
+              state.reading = false
+            },
+          )
         },
-        () => {},
-      )
+      }
+      reads.push(state)
     }
-    next(s.before)
   }
-  return () => {
-    cancelled = true
+  const search: DoneSearch = {
+    more: () => reads.forEach((r) => r.read()),
+    hasMore: () => !cancelled && reads.some((r) => r.reading || r.cursor !== null),
+    cancel: () => {
+      cancelled = true
+    },
   }
+  search.more()
+  return search
 }
 
 // ── a thread named by its slug ─────────────────────────────────────────────────────────────────────
