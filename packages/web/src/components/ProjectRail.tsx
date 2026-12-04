@@ -34,7 +34,7 @@ import { dropIndex, edgeScrollVelocity, moveItem, shiftFor } from "../lib/railRe
 import { useAddProject } from "./AddProjectDialog.tsx"
 import { AllProjectsFolder, homeDirOf } from "./MobileProjectRows.tsx"
 import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./ProjectActions.tsx"
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Menu.tsx"
+import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON } from "../lib/railControls.ts"
@@ -988,9 +988,10 @@ export function ProjectRail() {
 
 /**
  * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
- * the project's icon, its name and removing it (ProjectActions.tsx), the same items as the home grid's ⋯.
+ * the project's ways out and its Project settings… (ProjectActions.tsx), the same items as
+ * the home grid's ⋯.
  * It replaces the browser's link menu on a link, so it opens with that menu's two rows, opening the
- * project in a new tab and copying its address.
+ * project in a new tab and copying its address, in the same group as Open on GitHub: all three are ways out.
  *
  * It stays MOUNTED after it closes, until the next right-click replaces it: the dialog an item opens is
  * hosted here, and the click that opens one is the click that closes the menu. Closed, it draws nothing.
@@ -1016,14 +1017,13 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
           <span aria-hidden data-rail-project-menu-anchor className="pointer-events-none fixed size-0" style={{ left: x, top: y }} />
         </MenuTrigger>
         <MenuContent align="start" sideOffset={2}>
-          <MenuItem icon={<ExternalLink size={13} />} onSelect={() => window.open(href, "_blank", "noopener,noreferrer")}>
-            Open in a new tab
-          </MenuItem>
-          <MenuItem icon={<Copy size={13} />} onSelect={copyLink}>
-            Copy link
-          </MenuItem>
-          <MenuSeparator />
-          <ProjectMenuItems actions={actions} />
+          <ProjectMenuItems
+            items={[
+              { key: "tab", label: "Open in a new tab", icon: ExternalLink, group: "open", run: () => window.open(href, "_blank", "noopener,noreferrer") },
+              { key: "copy", label: "Copy link", icon: Copy, group: "open", run: copyLink },
+              ...actions.items,
+            ]}
+          />
         </MenuContent>
       </Menu>
       {actions.host}

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { Z_DIALOG } from "../../lib/layers.ts"
+import { useDialogPhase } from "../../lib/sheetMotion.tsx"
 import { ModalSurface, ModalSurfaceTitle } from "./ModalSurface.tsx"
 
 // THE SCRIM OF A CENTRED DIALOG THE APP DRAWS ITSELF: the GitHub picker, and the sign-in it is while
@@ -19,17 +20,26 @@ import { ModalSurface, ModalSurfaceTitle } from "./ModalSurface.tsx"
 // The dialog's own heading names it: wrap it in `OverlayTitle`, so the layer adds no second, hidden one.
 // A press on the scrim closes it. Escape is the dialog's own: each stops the key at its panel, and the
 // app's chain (DrawerStack) takes it otherwise.
+//
+// It comes and goes as every dialog does (lib/sheetMotion useDialogPhase): its owner draws it by a flag
+// inside a <SheetPresence>. So the scrim is a layer of its own under the panel, each fading on its own,
+// rather than the root's background, which would fade the panel twice over. The sign-in turning into the
+// picker once it lands is one Overlay swapped for another, and arrives in place.
 export function Overlay({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const { phase, drawn, onTransitionEnd } = useDialogPhase()
+  if (!drawn) return null
   return (
     <ModalSurface
       ownTitle
+      leaving={phase === "leaving"}
       // `text-sm`: the app frame's type (App.tsx), which a portal to <body> leaves behind.
-      className={`fixed inset-0 ${Z_DIALOG} flex items-center justify-center bg-scrim-30 text-sm backdrop-blur-md backdrop-saturate-150`}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
+      className={`fixed inset-0 ${Z_DIALOG} flex items-center justify-center text-sm`}
     >
-      {children}
+      <div aria-hidden data-sheet-phase={phase} onMouseDown={onClose} className="dialog-scrim absolute inset-0 bg-scrim-30 backdrop-blur-md backdrop-saturate-150" />
+      {/* The panel's frame: it fills the screen where the panel does (the picker is a page on a phone). */}
+      <div data-sheet-phase={phase} onTransitionEnd={onTransitionEnd} className="dialog-panel relative flex max-h-full max-w-full phone:h-full phone:w-full">
+        {children}
+      </div>
     </ModalSurface>
   )
 }

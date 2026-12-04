@@ -84,7 +84,9 @@ test("the phone header names the project, and its sheet opens the project's GitH
       await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
       await new Promise((r) => setTimeout(r, 700))
       await page.touchscreen.touchEnd()
-      await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true })
+      // A project with a repository opens on its menu (Open on GitHub, Project settings); one without opens on
+      // its settings, since a menu of one row would only be a tap to get past (MobileProjectActionsSheet).
+      await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-settings], [data-mobile-project-sheet] [data-mobile-project-settings-page]", { visible: true })
     }
     const closeSheet = async () => {
       await page.keyboard.press("Escape")

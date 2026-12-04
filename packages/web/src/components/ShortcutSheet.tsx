@@ -4,6 +4,7 @@ import { store } from "../store.ts"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { chordKeys, formatChord, shortcutsByGroup, type ShortcutContext } from "../lib/shortcuts.ts"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
 // THE "?" SHEET: every keyboard shortcut that works in THIS window, read from lib/shortcuts.ts, the list
@@ -33,8 +34,8 @@ export function ShortcutSheet() {
   const { showShortcuts } = useSnapshot(store)
   const keys = useShortcutContext()
   const rail = useProjectRailShowing()
-  if (!showShortcuts) return null
-  return <ShortcutSheetBody context={{ ...keys, rail }} onClose={() => (store.showShortcuts = false)} />
+  // Inside a <SheetPresence>, so it fades out as it faded in (ui/Dialog).
+  return <SheetPresence>{showShortcuts && <ShortcutSheetBody context={{ ...keys, rail }} onClose={() => (store.showShortcuts = false)} />}</SheetPresence>
 }
 
 /** The sheet for a given window, so a test can draw it for a tab, an app window, a Mac or not. */

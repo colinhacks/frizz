@@ -38,7 +38,7 @@ import { pickConsoleDispatchProject } from "../lib/consoleDispatchProject.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
 import { Z_MODAL } from "../lib/layers.ts"
-import { useSheetPhase } from "../lib/sheetMotion.tsx"
+import { SheetPresence, releaseFocusFrom, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 import { handKeyboardTo } from "../lib/focusInTap.ts"
 
@@ -321,29 +321,31 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
 
   const accountModals = (
     <>
-      {signInFor && (
-        <SignInModal
-          backend={signInFor}
-          onClose={() => setSignInFor(null)}
-          onAuthed={() => {
-            const input = gatedInputRef.current
-            gatedInputRef.current = null
-            setSignInFor(null)
-            if (input) runDispatch(input)
-          }}
-          // Only a thread that has not started can change agent, so the thread composer's and the transcript's
-          // copies of this modal leave this out. A gated Send goes through on OpenCode with the same words.
-          onUseOpenCode={opencodeInstalled ? () => {
-            const input = gatedInputRef.current
-            gatedInputRef.current = null
-            setSignInFor(null)
-            const { backend, model } = opencodeProfile
-            saveProfile({ field: "profile", backend, model, effort: undefined })
-            if (input) runDispatch({ ...input, backend, model, effort: undefined })
-          } : undefined}
-        />
-      )}
-      {logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}
+      <SheetPresence>
+        {signInFor && (
+          <SignInModal
+            backend={signInFor}
+            onClose={() => setSignInFor(null)}
+            onAuthed={() => {
+              const input = gatedInputRef.current
+              gatedInputRef.current = null
+              setSignInFor(null)
+              if (input) runDispatch(input)
+            }}
+            // Only a thread that has not started can change agent, so the thread composer's and the transcript's
+            // copies of this modal leave this out. A gated Send goes through on OpenCode with the same words.
+            onUseOpenCode={opencodeInstalled ? () => {
+              const input = gatedInputRef.current
+              gatedInputRef.current = null
+              setSignInFor(null)
+              const { backend, model } = opencodeProfile
+              saveProfile({ field: "profile", backend, model, effort: undefined })
+              if (input) runDispatch({ ...input, backend, model, effort: undefined })
+            } : undefined}
+          />
+        )}
+      </SheetPresence>
+      <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
     </>
   )
 
@@ -593,7 +595,9 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   // A PHONE'S PAGE SLIDES UP OVER THE BOARD AND BACK DOWN (lib/sheetMotion.tsx), as an iOS modal page
   // does; App.tsx holds it in <SheetPresence> while it leaves, whatever closed it: ×, Escape, or Start.
   // The prompt lets go of its focus as the exit starts, so the keyboard goes down WITH the page rather
-  // than after it, over the board. The desktop's dialog does not move, and goes at once.
+  // than after it, over the board. The desktop's dialog does not move, and goes at once: it is the step
+  // between ⌘K's Enter and typing, and a 180ms fade in measured 210ms more before it could be read (review of
+  // colinhacks/frizz#234, painted frames). It still hands the focus back to its opener as it goes.
   const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile })
   // BACK CLOSES A PHONE'S PAGE, and leaves the board under it (lib/backDismiss): with no entry of its own, a
   // swipe in from the left edge went Back past the board. The desktop's dialog takes none.
@@ -609,8 +613,7 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   }, [isMobile, settled])
   useEffect(() => {
     if (phase !== "leaving") return
-    const focused = document.activeElement
-    if (focused instanceof HTMLElement && contentRef.current?.contains(focused)) focused.blur()
+    releaseFocusFrom(contentRef.current, isMobile ? null : openerRef.current)
   }, [phase])
   // A panel the phone's page draws inside itself (its project list) closes before the page does. Its
   // Escape comes through this dialog's handler and not a listener of its own, because Radix runs the
