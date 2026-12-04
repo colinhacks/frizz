@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query"
+import { replaceEqualDeep, type QueryClient } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
 
 // THE RAIL'S FILE GROUPS ON A RETURN TO THE APP. The Focus Rail lists a thread's edited files, its
@@ -46,6 +46,41 @@ export function claimThreadFilesWrite(key: string, ticket: number): boolean {
   return true
 }
 
+// A PAGE READ CLAIMS ITS PLACE WHEN IT IS COMMITTED, NOT WHEN IT LANDS. React Query throws away a page read
+// that a refetch replaced (`cancelRefetch`), but the read itself still runs to its end. When it claimed in
+// the query function, a discarded page that never reached the cache still moved the order past a
+// groups-only read sent before it, and that read's groups were dropped: the rail stayed stale until some
+// later read succeeded (Pullfrog on #223, 3ed7270, reproduced with a refetch whose replacement failed). So
+// the page read only takes its ticket in the query function and tags its result with it
+// (`ticketTranscriptPage`). The claim is made in the query's `structuralSharing` (`commitTranscriptPage`),
+// which React Query runs only when it writes a result into the cache.
+const pageTickets = new WeakMap<object, { key: string; ticket: number }>()
+
+/** Tag a page read's result with the ticket it took when sent, for `commitTranscriptPage` to claim. */
+export function ticketTranscriptPage<T extends object>(page: T, key: string, ticket: number): T {
+  pageTickets.set(page, { key, ticket })
+  return page
+}
+
+type FileGroups = Partial<Pick<ThreadFiles, "editedFiles" | "worktreeChanges" | "scratch">>
+
+/**
+ * The transcript query's `structuralSharing`: React Query calls it when it writes data into the entry,
+ * for a fetch that won and for every `setQueryData`. Only a ticketed page read claims anything; it keeps
+ * the cache's groups when a groups-only read sent after it has written newer ones. Then React Query's own
+ * sharing, so unchanged parts keep their identity as before.
+ */
+export function commitTranscriptPage(prev: unknown, next: unknown): unknown {
+  const tag = next && typeof next === "object" ? pageTickets.get(next) : undefined
+  if (!tag) return replaceEqualDeep(prev, next)
+  pageTickets.delete(next as object)
+  const before = prev as FileGroups | undefined
+  let page = next as FileGroups
+  if (claimThreadFilesWrite(tag.key, tag.ticket)) noteThreadFilesRead(tag.key)
+  else if (before) page = { ...page, editedFiles: before.editedFiles, worktreeChanges: before.worktreeChanges, scratch: before.scratch }
+  return replaceEqualDeep(prev, page)
+}
+
 export interface ThreadFilesRefreshDeps {
   /** Whether the socket pushes this transcript, so its own focus read was skipped. */
   fedBySocket(key: string): boolean
@@ -90,6 +125,7 @@ export async function refreshThreadFiles(qc: QueryClient, key: string, read: (ke
     else readAt.set(key, before)
     return false
   }
+  if (qc.getQueryData(queryKey) === undefined) return false // the entry went meanwhile: nothing written, nothing claimed
   if (!claimThreadFilesWrite(key, ticket)) return false // a read sent after this one has written newer groups
   const updatedAt = qc.getQueryState(queryKey)?.dataUpdatedAt
   qc.setQueryData<Record<string, unknown>>(

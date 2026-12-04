@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { QueryClient } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
-import { DrawnRefreshGate, FILES_RETURN_STALE_MS, claimThreadFilesWrite, noteThreadFilesRead, refreshThreadFiles, refreshThreadFilesOnReturn, threadFilesTicket } from "./threadFilesRefresh.ts"
+import { DrawnRefreshGate, FILES_RETURN_STALE_MS, claimThreadFilesWrite, commitTranscriptPage, noteThreadFilesRead, refreshThreadFiles, refreshThreadFilesOnReturn, threadFilesTicket, ticketTranscriptPage } from "./threadFilesRefresh.ts"
 
 // A return to the app on a thread the socket pushes skips the page's focus read (it would be the whole
 // window again), so the rail's file groups — which ride only that read — are refreshed by a read of their
@@ -131,5 +131,53 @@ test("of two overlapping reads of a thread's groups, the one sent last wins, whi
   assert.equal(await later, true)
   assert.equal(claimThreadFilesWrite("o", page), false, "a page sent before that read keeps the read's groups")
   assert.equal(claimThreadFilesWrite("o", threadFilesTicket("o")), true, "a page sent after it writes its own")
+  qc.clear()
+})
+
+// A page read a refetch replaced is never written to the cache, though it still runs to its end. It must
+// not move the order past a groups-only read sent before it: that read would be dropped, and the rail
+// would keep its old groups until some later read succeeded (Pullfrog on #223, 3ed7270).
+test("a page read a refetch threw away does not drop a groups-only read sent before it", async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const key = ["transcript", "c"]
+  type Page = { messages: unknown[]; editedFiles?: { path: string }[] }
+  qc.setQueryData<Page>(key, { messages: [], editedFiles: [{ path: "/repo/old.ts" }] })
+  const listed = () => qc.getQueryData<Page>(key)?.editedFiles?.map((f) => f.path)
+
+  // The page read as hooks.ts fetchTranscript makes it: a ticket when sent, a tag on what it returns,
+  // and the claim left to the query's structuralSharing.
+  const pages: { resolve(page: Page): void; reject(error: Error): void }[] = []
+  const queryFn = async () => {
+    const ticket = threadFilesTicket("c")
+    const page = await new Promise<Page>((resolve, reject) => pages.push({ resolve, reject }))
+    return ticketTranscriptPage({ ...page }, "c", ticket)
+  }
+  let groupsAnswer!: (files: ThreadFiles) => void
+  const groupsOnly = refreshThreadFiles(qc, "c", () => new Promise<ThreadFiles>((resolve) => (groupsAnswer = resolve)))
+
+  const first = qc.fetchQuery({ queryKey: key, queryFn, structuralSharing: commitTranscriptPage }).catch((error: unknown) => error)
+  const replacement = qc.refetchQueries({ queryKey: key }) // cancels the first page read
+  assert.equal(pages.length, 2)
+  pages[1].reject(new Error("offline")) // and the read replacing it fails
+  await replacement
+  pages[0].resolve({ messages: [], editedFiles: [{ path: "/repo/discarded.ts" }] })
+  await new Promise((resolve) => setTimeout(resolve, 0)) // the discarded read runs to its end
+  assert.ok((await first) instanceof Error, "the first read was replaced, and React Query handed its caller the replacement's failure")
+  assert.deepEqual(listed(), ["/repo/old.ts"], "the discarded page wrote nothing")
+
+  groupsAnswer({ editedFiles: [{ path: "/repo/new.ts" }] as never })
+  assert.equal(await groupsOnly, true, "the groups-only read still writes")
+  assert.deepEqual(listed(), ["/repo/new.ts"])
+
+  // A page that IS committed claims its place: a groups-only read sent before it then writes nothing.
+  let staleAnswer!: (files: ThreadFiles) => void
+  const stale = refreshThreadFiles(qc, "c", () => new Promise<ThreadFiles>((resolve) => (staleAnswer = resolve)))
+  const committed = qc.refetchQueries({ queryKey: key })
+  pages[2].resolve({ messages: [], editedFiles: [{ path: "/repo/page.ts" }] })
+  await committed
+  assert.deepEqual(listed(), ["/repo/page.ts"])
+  staleAnswer({ editedFiles: [{ path: "/repo/stale.ts" }] as never })
+  assert.equal(await stale, false)
+  assert.deepEqual(listed(), ["/repo/page.ts"])
   qc.clear()
 })

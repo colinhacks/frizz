@@ -11,7 +11,7 @@ import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
-import { claimThreadFilesWrite, noteThreadFilesRead, threadFilesTicket } from "./lib/threadFilesRefresh.ts"
+import { commitTranscriptPage, threadFilesTicket, ticketTranscriptPage } from "./lib/threadFilesRefresh.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
@@ -326,21 +326,19 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
   const ticket = threadFilesTicket(slug)
   const res = await rpc.threadTranscript({ slug })
-  noteThreadFilesRead(slug) // the page carries the rail's file groups too (lib/threadFilesRefresh.ts)
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
-  // A groups-only read sent after this page and landed before it holds newer groups: keep those.
-  const groups = claimThreadFilesWrite(slug, ticket) || !prev ? {} : { editedFiles: prev.editedFiles, worktreeChanges: prev.worktreeChanges, scratch: prev.scratch }
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
-  return {
+  // The page carries the rail's file groups too. Whether they are written is decided when React Query
+  // commits this result, not here: a read a refetch replaced is never committed (commitTranscriptPage).
+  return ticketTranscriptPage({
     ...reconciled,
-    ...groups,
     // preserveMessageIdentity: unchanged messages keep their previous object so memoized rows
     // bail out of re-render — a refetch repaints only what actually changed.
     messages: preserveMessageIdentity(
       prev?.messages,
       mergeOptimistic(prev?.messages, reconciled.messages as ChatMessage[]),
     ),
-  }
+  }, slug, ticket)
 }
 
 /** How long a navigation waits for a thread's transcript before it goes ahead without it. */
@@ -354,7 +352,7 @@ export const WARM_TRANSCRIPT_MS = 300
 // costs the click at most that long and the surface's own query takes over from there.
 export function warmTranscript(qc: QueryClient, slug: string, capMs = WARM_TRANSCRIPT_MS): Promise<void> {
   if (qc.getQueryData(["transcript", slug]) !== undefined) return Promise.resolve()
-  const read = qc.prefetchQuery({ queryKey: ["transcript", slug], queryFn: () => fetchTranscript(qc, slug), gcTime: REVISIT_GC_MS })
+  const read = qc.prefetchQuery({ queryKey: ["transcript", slug], queryFn: () => fetchTranscript(qc, slug), structuralSharing: commitTranscriptPage, gcTime: REVISIT_GC_MS })
   return Promise.race([read, new Promise<void>((resolve) => setTimeout(resolve, capMs))])
 }
 
@@ -372,6 +370,9 @@ export function useTranscript(slug: string, opts: { poll: boolean }) {
   const query = useQuery({
     queryKey: ["transcript", slug],
     queryFn: () => fetchTranscript(qc, slug),
+    // Where a page read's file groups are committed, or not (lib/threadFilesRefresh.ts). Both reads of this
+    // key (here and warmTranscript) set it, since a query keeps the options of whichever set them last.
+    structuralSharing: commitTranscriptPage,
     // A typed per-subscription transport rejection (logical overflow or aggregate read budget) never
     // interval-polls: keep the last complete copy visible and let the banner offer explicit one-shot
     // refresh/retry actions. An overflowed slug is still kept fresh — one paged HTTP pull per activity
