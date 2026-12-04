@@ -16,6 +16,7 @@ import { Check, Folder, Github, ImagePlus, Loader2 } from "lucide-react"
 import type { ReactNode } from "react"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { formatBytes } from "../lib/machineReadings.ts"
 import { showToast } from "../store.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 
@@ -49,9 +50,11 @@ function Tile({ children, dashed }: { children: ReactNode; dashed?: boolean }) {
 }
 
 /** One row: what it is, where it came from, and a tick when it is the project's. The row IS the act. */
-export function ChoiceRow({ visual, title, detail, isDefault, selected, busy, onSelect, dataAttr }: {
+export function ChoiceRow({ visual, title, size, detail, isDefault, selected, busy, onSelect, dataAttr }: {
   visual: ReactNode
   title: ReactNode
+  /** A file's weight, beside its name as Finder puts it: what the tile costs to load. */
+  size?: string
   detail?: ReactNode
   /** What Frizz picks when nobody chooses, so choosing it hands the choice back to Frizz. */
   isDefault?: boolean
@@ -75,6 +78,9 @@ export function ChoiceRow({ visual, title, detail, isDefault, selected, busy, on
         <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="truncate text-[12.5px] text-fg phone:text-[15px] phone:leading-[20px]">{title}</span>
           {isDefault ? <span className="shrink-0 text-[11px] text-muted phone:text-[12.5px]">Default</span> : null}
+          {/* At the line's far end, so the list's sizes read as one column to compare down, and never
+              beside Default, where two muted words ran together. */}
+          {size ? <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted phone:text-[12.5px]" data-project-icon-size="">{size}</span> : null}
         </span>
         {detail ? <span className="truncate text-[11px] text-muted phone:text-[12.5px] phone:leading-[17px]">{detail}</span> : null}
       </span>
@@ -125,6 +131,7 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
               </Tile>
             }
             title={<span title={choice.path}>{fileName(choice.path)}</span>}
+            size={formatBytes(choice.bytes)}
             detail={sentence(choice.reason)}
             isDefault={index === 0}
             selected={choice.path === data.current}

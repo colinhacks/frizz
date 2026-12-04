@@ -12,6 +12,8 @@ import type { Page } from "puppeteer"
 // wears a dot, and "Update Frizz" is a row on the phone Settings page. The dot was for a new release line
 // only until 2026-11-30 (#116); it now lights for a patch too, as the row does, while desktop's stays release-line.
 const url = process.env.FRIZZ_MOBILE_UPDATE_E2E_URL
+// The phone board's header gear, which stays mounted under the Settings sheet.
+const BOARD_GEAR = "[data-mobile-board] [data-mobile-settings]"
 
 test("the phone updates from Settings, and the board gear's dot lights for any named update", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
@@ -144,6 +146,9 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     assert.ok(await page.$("[inert]"), "updating blocks background interaction")
     await page.waitForSelector('[data-mobile-update] [role="alert"]')
     assert.equal(requests, 1)
+    // The board's gear under the sheet stops turning with the rejection and offers the update again.
+    assert.equal(await page.$(`${BOARD_GEAR} [data-mobile-update-ring]`), null)
+    assert.ok(await page.$(`${BOARD_GEAR} [data-mobile-update-notification]`))
     assert.equal(await page.$('[role="alertdialog"]'), null)
     await page.click('[data-mobile-update] button[aria-label="Dismiss"]')
     assert.equal(await page.$('[data-mobile-update] [role="alert"]'), null)
@@ -215,7 +220,11 @@ async function updatingPhones(count: number, timeline: Timeline) {
   const browser = await launchHeadless({ protocolTimeout: 30_000 })
   const errors: string[] = []
   const clock = { acceptedAt: null as number | null }
+  // A test that sets `hold` keeps the update POST in the air until it resolves.
+  const post = { hold: null as Promise<void> | null }
   const pages: Page[] = []
+  /** The state of the last status each page was answered with. */
+  const served = new Map<Page, unknown>()
   for (let n = 0; n < count; n++) {
     const page = await browser.newPage()
     page.on("pageerror", (error) => errors.push(String(error)))
@@ -224,11 +233,13 @@ async function updatingPhones(count: number, timeline: Timeline) {
     page.on("request", async (request) => {
       const path = new URL(request.url()).pathname
       if (path === "/_frizz/control/status") {
-        const status = clock.acceptedAt === null ? before : timeline(Date.now() - clock.acceptedAt)
+        const status: Record<string, unknown> = clock.acceptedAt === null ? before : timeline(Date.now() - clock.acceptedAt)
+        served.set(page, status.state ?? "ready")
         return request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "ready", ...status }) })
       }
       if (path === "/_frizz/control/update-restart" && request.method() === "POST") {
         await new Promise((resolve) => setTimeout(resolve, 300))
+        await post.hold
         clock.acceptedAt = Date.now()
         return request.respond({ status: 202, contentType: "application/json", body: JSON.stringify({ protocol: 1, state: "restarting" }) })
       }
@@ -237,17 +248,22 @@ async function updatingPhones(count: number, timeline: Timeline) {
       }
       return request.continue()
     })
-    // Each document records the row's every state into this tab's sessionStorage, which the reload keeps.
+    // Each document records the row's every state, and the board gear's under the sheet ("ring", "dot" or
+    // "plain"), into this tab's sessionStorage, which the reload keeps.
     await page.evaluateOnNewDocument(() => {
       const doc = String(performance.timeOrigin)
-      let last: string | null = null
-      const record = () => {
-        const label = document.querySelector("[data-mobile-update-state]")?.getAttribute("data-mobile-update-state") ?? null
-        if (label === last) return
-        last = label
-        const log = JSON.parse(sessionStorage.getItem("__updateRowLabels") ?? "[]") as [string, string | null][]
+      const last: Record<string, string | null> = {}
+      const push = (key: string, label: string | null) => {
+        if (key in last && last[key] === label) return
+        last[key] = label
+        const log = JSON.parse(sessionStorage.getItem(key) ?? "[]") as [string, string | null][]
         log.push([doc, label])
-        sessionStorage.setItem("__updateRowLabels", JSON.stringify(log))
+        sessionStorage.setItem(key, JSON.stringify(log))
+      }
+      const record = () => {
+        push("__updateRowLabels", document.querySelector("[data-mobile-update-state]")?.getAttribute("data-mobile-update-state") ?? null)
+        const gear = document.querySelector("[data-mobile-board] [data-mobile-settings]")
+        push("__gearStates", !gear ? null : gear.querySelector("[data-mobile-update-ring]") ? "ring" : gear.querySelector("[data-mobile-update-notification]") ? "dot" : "plain")
       }
       new MutationObserver(record).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
     })
@@ -258,9 +274,9 @@ async function updatingPhones(count: number, timeline: Timeline) {
     loaded = true
     pages.push(page)
   }
-  const labels = async (page: Page) => {
-    const log = JSON.parse(await page.evaluate(() => sessionStorage.getItem("__updateRowLabels") ?? "[]")) as [string, string | null][]
-    const first = log[0][0]
+  const labels = async (page: Page, key = "__updateRowLabels") => {
+    const log = JSON.parse(await page.evaluate((k) => sessionStorage.getItem(k) ?? "[]", key)) as [string, string | null][]
+    const first = log.find(([, label]) => label !== null)![0]
     return {
       /** Every state the first document showed, in order. */
       old: log.filter(([doc, label]) => doc === first && label !== null).map(([, label]) => label),
@@ -269,7 +285,12 @@ async function updatingPhones(count: number, timeline: Timeline) {
       reloaded: log.at(-1)![0] !== first,
     }
   }
-  return { browser, pages, errors, labels }
+  /** Every state the first document's board gear showed from its first dot (it is plain until the first status answers). */
+  const gears = async (page: Page) => {
+    const seen = (await labels(page, "__gearStates")).old
+    return seen.slice(seen.indexOf("dot"))
+  }
+  return { browser, pages, errors, labels, gears, post, served }
 }
 
 async function openPhoneSettings(page: Page) {
@@ -287,10 +308,16 @@ test("a phone's update reads as under way from the tap until the reload, in ever
   const timeline: Timeline = (since) => since < 1_500 ? { ...before, preparing: true }
     : since < 3_500 ? { ...before, preparing: true, progress: prepare(since - 1_500) }
     : after
-  const { browser, pages: [tapper, watcher], errors, labels } = await updatingPhones(2, timeline)
+  const { browser, pages: [tapper, watcher], errors, labels, gears, post } = await updatingPhones(2, timeline)
   try {
-    const reloads = [tapper.waitForNavigation({ timeout: 30_000 }), watcher.waitForNavigation({ timeout: 30_000 })]
+    let accept!: () => void
+    post.hold = new Promise((resolve) => { accept = resolve })
     await tapper.click("[data-mobile-update-action]")
+    // The tapping tab's gear turns while the POST is still in the air, before any answer can carry a
+    // download. Nothing reloads until the POST is accepted.
+    await tapper.waitForSelector(`${BOARD_GEAR} [data-mobile-update-ring="indeterminate"]`, { timeout: 10_000 })
+    const reloads = [tapper.waitForNavigation({ timeout: 30_000 }), watcher.waitForNavigation({ timeout: 30_000 })]
+    accept()
     await Promise.all(reloads)
     for (const page of [tapper, watcher]) {
       await openPhoneSettings(page)
@@ -303,6 +330,14 @@ test("a phone's update reads as under way from the tap until the reload, in ever
     assert.deepEqual(tapped.old.slice(tap + 1), ["updating", "preparing", "updating"], JSON.stringify(tapped.old))
     assert.equal(tapped.last, "current")
     assert.ok(tapped.reloaded, "the up-to-date row is the reloaded page's")
+
+    // The board's gear under the sheet turns from the tap until the reload, never back to the dot or
+    // plain in between: a sheet closed at any point shows the update under way. The other tab's turns
+    // from the first answer it hears after the tap, every one of which is stamped or the new build's.
+    for (const page of [tapper, watcher]) {
+      const seen = await gears(page)
+      assert.deepEqual(seen, ["dot", "ring"], JSON.stringify(seen))
+    }
 
     // The tab that tapped nothing polls at its resting pace, so which of the launcher's answers it hears
     // varies; whatever it hears, it says the update is under way while it reloads onto the new build,
@@ -326,7 +361,7 @@ test("an update the launcher abandons offers the update again", { skip: !url, ti
   const timeline: Timeline = (since) => since < 1_500 ? { ...before, preparing: true }
     : since < 3_000 ? { ...before, preparing: true, progress: prepare(since - 1_500) }
     : before
-  const { browser, pages: [page], errors, labels } = await updatingPhones(1, timeline)
+  const { browser, pages: [page], errors, labels, gears } = await updatingPhones(1, timeline)
   try {
     await page.click("[data-mobile-update-action]")
     // The attempt ends on the first unstamped answer: the row offers the update again at once, and the
@@ -338,6 +373,43 @@ test("an update the launcher abandons offers the update again", { skip: !url, ti
     const tap = seen.old.indexOf("offer")
     assert.deepEqual(seen.old.slice(tap + 1), ["updating", "preparing", "updating", "offer"], JSON.stringify(seen.old))
     assert.equal(seen.last, "offer")
+    // The gear stops turning with it.
+    const gear = await gears(page)
+    assert.deepEqual(gear, ["dot", "ring", "dot"], JSON.stringify(gear))
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// The launcher reports the update failed: the gear stops turning in the tab that tapped and in every
+// other tab, with no reload, and the tab that tapped shows the reason. The download runs long enough for
+// the other tab's resting poll to hear it first: it does not fail until that tab's gear has turned, so a
+// slow poll cannot skip the ring and fail the test with a working gear.
+test("an update the launcher reports failed stops the gear in every tab", { skip: !url, timeout: 120_000 }, async () => {
+  let failed = false
+  const timeline: Timeline = (since) => failed ? { ...before, state: "failed", message: "Type-checking failed" }
+    : since < 1_500 ? { ...before, preparing: true }
+    : { ...before, preparing: true, progress: prepare(since - 1_500) }
+  const { browser, pages: [tapper, watcher], errors, gears, served } = await updatingPhones(2, timeline)
+  try {
+    await tapper.click("[data-mobile-update-action]")
+    await watcher.waitForSelector(`${BOARD_GEAR} [data-mobile-update-ring]`, { timeout: 30_000 })
+    failed = true
+    await tapper.waitForSelector('[data-mobile-update] [role="alert"]', { timeout: 30_000 })
+    // The other tab polls at its resting pace: wait until it has been told.
+    const deadline = Date.now() + 30_000
+    while (served.get(watcher) !== "failed") {
+      assert.ok(Date.now() < deadline, "the other tab never heard the failure")
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+    for (const page of [tapper, watcher]) {
+      await page.waitForFunction((gear) => !document.querySelector(`${gear} [data-mobile-update-ring]`), { timeout: 5_000 }, BOARD_GEAR)
+    }
+    for (const page of [tapper, watcher]) {
+      const seen = await gears(page)
+      assert.deepEqual(seen, ["dot", "ring", "dot"], JSON.stringify(seen))
+    }
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
