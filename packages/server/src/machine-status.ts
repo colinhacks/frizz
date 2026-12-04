@@ -73,16 +73,56 @@ async function sampleCpu(): Promise<number | undefined> {
 
 // THE BATTERY (2026-12-04): a laptop running Frizz on battery while its owner is away on the phone stops every
 // thread when it runs out, so this is the reading the computer page most needs to show. macOS answers through
-// `pmset -g batt` (a few ms), Linux through the kernel's power-supply files. Windows has no reading cheap
-// enough to take every few seconds (PowerShell's Win32_Battery starts a whole shell), so it gets none, the same
-// as a machine with no battery. Asks that overlap share one read.
+// `pmset -g batt` (a few ms), Linux through the kernel's power-supply files, and Windows through PowerShell,
+// which takes about a second to start, so that one is read at most once a minute. Asks that overlap share one
+// read.
 let batteryRead: Promise<Battery | undefined> | undefined
 
 export function readBattery(): Promise<Battery | undefined> {
-  batteryRead ??= (platform() === "darwin" ? readPmset() : platform() === "linux" ? readSysBattery() : Promise.resolve(undefined))
+  const os = platform()
+  batteryRead ??= (os === "darwin" ? readPmset() : os === "linux" ? readSysBattery() : os === "win32" ? readWindowsBattery() : Promise.resolve(undefined))
     .catch(() => undefined)
     .finally(() => { batteryRead = undefined })
   return batteryRead
+}
+
+// Windows' own power status (GetSystemPowerStatus, what the taskbar's battery reads), through .NET: Win32_Battery
+// is the other way in, and it reports "on AC" while a battery charges, which would read as "not charging".
+const WINDOWS_BATTERY_MS = 60_000
+const WINDOWS_POWER_STATUS = "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus | ConvertTo-Json -Compress"
+let windowsBattery: { at: number; value: Battery | undefined } | undefined
+
+async function readWindowsBattery(): Promise<Battery | undefined> {
+  if (windowsBattery && performance.now() - windowsBattery.at < WINDOWS_BATTERY_MS) return windowsBattery.value
+  // A failed read is kept for the minute too, so a machine where it fails is not asked every few seconds.
+  const value = await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_POWER_STATUS], { timeout: 10_000, windowsHide: true })
+    .then(({ stdout }) => parseWindowsPowerStatus(stdout), () => undefined)
+  windowsBattery = { at: performance.now(), value }
+  return value
+}
+
+// PowerStatus's enums, which ConvertTo-Json writes as numbers (and as names under -EnumsAsStrings).
+const POWER_LINE: Record<string, "offline" | "online"> = { "0": "offline", Offline: "offline", "1": "online", Online: "online" }
+const CHARGING_FLAG = 8
+const NO_BATTERY_FLAG = 128
+
+/**
+ * `[System.Windows.Forms.SystemInformation]::PowerStatus` as JSON: PowerLineStatus (0 offline, 1 online, 255
+ * unknown), BatteryChargeStatus (flags: 8 charging, 128 no battery, 255 unknown), BatteryLifePercent (0 to 1)
+ * and BatteryLifeRemaining (seconds, -1 while on power or unknown). Windows gives no time to full.
+ */
+export function parseWindowsPowerStatus(text: string): Battery | undefined {
+  let s: Record<string, unknown>
+  try { s = JSON.parse(text.trim()) } catch { return undefined }
+  if (!s || typeof s !== "object") return undefined
+  const flags = typeof s.BatteryChargeStatus === "number" ? s.BatteryChargeStatus
+    : String(s.BatteryChargeStatus ?? "").split(/,\s*/).reduce((t, n) => t | ({ High: 1, Low: 2, Critical: 4, Charging: 8, NoSystemBattery: 128, Unknown: 255 }[n] ?? 0), 0)
+  const share = Number(s.BatteryLifePercent)
+  const line = POWER_LINE[String(s.PowerLineStatus)]
+  if (flags === 255 || flags & NO_BATTERY_FLAG || !line || !Number.isFinite(share) || share < 0 || share > 1) return undefined
+  const state: BatteryState = line === "offline" ? "discharging" : flags & CHARGING_FLAG ? "charging" : share >= 1 ? "charged" : "plugged"
+  const seconds = Number(s.BatteryLifeRemaining)
+  return { share, state, ...(state === "discharging" && seconds > 0 ? { minutesLeft: Math.round(seconds / 60) } : {}) }
 }
 
 async function readPmset(): Promise<Battery | undefined> {

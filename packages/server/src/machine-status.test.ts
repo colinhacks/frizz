@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parsePmsetBatt, parseSysBattery, readBattery, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus } from "./machine-status.ts"
+import { parsePmsetBatt, parseWindowsPowerStatus, parseSysBattery, readBattery, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus } from "./machine-status.ts"
 
 test("a folder whose file system cannot be read gives no disk reading rather than an error", async () => {
   assert.equal(await readDiskUsage(join(tmpdir(), "frizz-no-such-folder", String(process.pid))), undefined)
@@ -102,4 +102,19 @@ test("a USB-C supply online through programmable power (online=2) counts as on p
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test("Windows' power status reads as the same battery", () => {
+  const status = (line: number | string, flags: number | string, pct: number, seconds = -1) => JSON.stringify({ PowerLineStatus: line, BatteryChargeStatus: flags, BatteryFullLifetime: -1, BatteryLifePercent: pct, BatteryLifeRemaining: seconds })
+  assert.deepEqual(parseWindowsPowerStatus(status(0, 1, 0.62, 14_220)), { share: 0.62, state: "discharging", minutesLeft: 237 })
+  assert.deepEqual(parseWindowsPowerStatus(status(0, 2, 0.12)), { share: 0.12, state: "discharging" })
+  assert.deepEqual(parseWindowsPowerStatus(status(1, 9, 0.41)), { share: 0.41, state: "charging" })
+  assert.deepEqual(parseWindowsPowerStatus(status(1, 1, 0.8)), { share: 0.8, state: "plugged" })
+  assert.deepEqual(parseWindowsPowerStatus(status(1, 1, 1)), { share: 1, state: "charged" })
+  // As names, under ConvertTo-Json -EnumsAsStrings.
+  assert.deepEqual(parseWindowsPowerStatus(status("Online", "High, Charging", 0.9)), { share: 0.9, state: "charging" })
+  // A desktop with no battery, and readings Windows cannot make.
+  assert.equal(parseWindowsPowerStatus(status(1, 128, 1)), undefined)
+  assert.equal(parseWindowsPowerStatus(status(255, 255, 1)), undefined)
+  assert.equal(parseWindowsPowerStatus(""), undefined)
 })

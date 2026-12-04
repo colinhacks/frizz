@@ -5778,7 +5778,7 @@ export const MachineStatus = z.object({
   /** How busy the processor is, 0 to 1, from its cores' idle time; absent where the platform reports none. */
   cpuBusy: z.number().optional(),
   cpus: z.number(),
-  /** Absent on a machine with no battery, and where the platform's reading is not supported (Windows). */
+  /** Absent on a machine with no battery, and where the platform gives no reading. */
   battery: Battery.optional(),
 })
 export type MachineStatus = z.infer<typeof MachineStatus>
