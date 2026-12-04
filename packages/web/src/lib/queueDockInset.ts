@@ -1,3 +1,5 @@
+import { createListeners } from "./listeners.ts"
+
 // THE BAND AT THE BOTTOM OF THE SCREEN THAT THE QUEUE'S DOCKED PROMPT BOXES COVER, published as
 // `--queue-dock-inset` on <html> so everything else that lives at the viewport bottom stands clear of it:
 //
@@ -18,8 +20,10 @@
 //
 // A layer drawn over the whole board COVERS those floats (coverBottomFloats): the phone's Settings sheet hides
 // the bar and the +, and a toast still lifted above them stood a third of the way up the sheet, over nothing
-// (2026-12-04). While one is up the floats count for nothing, and the toast sits at the bottom again.
+// (2026-12-04). While one is up the floats count for nothing, and the toast sits at the bottom again. The
+// same holds for a thread drawer's prompt box under it, which the toaster clears on its own (bottomCovered).
 const heights = new Map<string, number>()
+const coverListeners = createListeners()
 const floats = new Set<string>()
 const covers = new Set<string>()
 
@@ -67,8 +71,16 @@ export function trackBottomFloat(key: string, el: HTMLElement): () => void {
 export function coverBottomFloats(key: string): () => void {
   covers.add(key)
   publish()
+  coverListeners.notify()
   return () => {
     covers.delete(key)
     publish()
+    coverListeners.notify()
   }
 }
+
+/** Whether a layer over the whole page hides what sits on its bottom edge, for `useSyncExternalStore`. */
+export function bottomCovered(): boolean {
+  return covers.size > 0
+}
+export const subscribeBottomCovered = coverListeners.subscribe

@@ -305,6 +305,45 @@ test("on the phone the restart dialog and a toast are drawn over the Settings sh
   }
 })
 
+// The board lifts a toast above its bottom bar and +, and a drawer above its prompt box. The Settings sheet
+// covers both, and a toast raised under it kept the lift: over the board it stood a third of the way up the
+// sheet, over nothing (lib/queueDockInset.ts `coverBottomFloats`, 2026-12-04).
+test("on the phone a toast under the Settings sheet sits at the bottom, over the board and over a drawer", { skip: !url, timeout: 120_000 }, async () => {
+  const { page, errors } = await open("phone")
+  const toastFloor = async () => {
+    await page.evaluate(async () => {
+      const { showToast } = await import("/src/store.ts" as string)
+      showToast("Updated to 0.15.71", { sticky: true })
+    })
+    await page.waitForSelector("[data-toast]")
+    await settle(400)
+    return page.evaluate(() => Math.round(innerHeight - document.querySelector("[data-toast]")!.getBoundingClientRect().bottom))
+  }
+  try {
+    await page.goto(url!, { waitUntil: "networkidle2" })
+    await (await page.waitForSelector("[data-mobile-settings]"))!.click()
+    await page.waitForSelector("[data-settings-sheet]")
+    await waitForSettingsSheetRisen(page)
+    // 1rem, and the safe area, which headless Chrome reads as 0.
+    assert.equal(await toastFloor(), 16, "over the board, the toast is not lifted above the hidden bar and +")
+
+    await openDrawer(page, "phone")
+    await openPalette(page)
+    await page.keyboard.type("settings")
+    await page.keyboard.press("Enter")
+    await page.waitForSelector("[data-mobile-settings-page]")
+    await waitForSettingsSheetRisen(page)
+    assert.equal(await toastFloor(), 16, "over a drawer, the toast is not lifted above the hidden prompt box")
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[data-mobile-settings-page]", { hidden: true, timeout: 5_000 })
+    await settle(400)
+    assert.equal(await page.evaluate(() => Math.round(innerHeight - document.querySelector("[data-toast]")!.getBoundingClientRect().bottom)), 80, "the drawer's lift comes back with Settings closed")
+    assert.deepEqual(errors, [])
+  } finally {
+    await page.close()
+  }
+})
+
 test("on the phone board a toast rides above the bottom bar", { skip: !url, timeout: 120_000 }, async () => {
   const { page, errors } = await open("phone")
   try {

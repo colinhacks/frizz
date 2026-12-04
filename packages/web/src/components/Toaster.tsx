@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { useSnapshot } from "valtio"
 import { Loader2 } from "lucide-react"
 import { store, pushDrawer, toastLifeMs } from "../store.ts"
 import { Z_TOAST } from "../lib/layers.ts"
+import { bottomCovered, subscribeBottomCovered } from "../lib/queueDockInset.ts"
 import { TopLayer } from "./ui/TopLayer.tsx"
 
 // Minimal toast (no dep): rises in at the BOTTOM RIGHT, holds, then sinks back down and fades.
@@ -28,7 +29,10 @@ export function Toaster() {
   // drawer, the queue's docked prompt boxes hold that corner instead — send, paperclip and Goal — so the
   // toast rides above the band they cover (`--queue-dock-inset`, lib/queueDockInset.ts; 0 off the queue).
   // With nothing docked it stands clear of a phone's home indicator instead (the safe area; 0 on a desktop).
-  const drawerOpen = snap.drawers.some((drawer) => !drawer.closing)
+  // The phone's Settings sheet covers a drawer's prompt box as it covers the board's bar, so over a drawer it
+  // drops the lift too (lib/queueDockInset.ts `coverBottomFloats`).
+  const covered = useSyncExternalStore(subscribeBottomCovered, bottomCovered)
+  const drawerOpen = !covered && snap.drawers.some((drawer) => !drawer.closing)
 
   useEffect(() => {
     if (!toast) return
