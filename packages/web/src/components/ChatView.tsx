@@ -853,7 +853,7 @@ type VirtualThreadRow =
   | ({ kind: "message"; restGap: string | null } & VirtualTranscriptMessageRow)
   // THE WORK BETWEEN THE WORKER'S FIRST WORDS AND ITS SIGN-OFF, as one elision hairline — see
   // lib/stretchFolds. It expands one way, into the rows it stood for.
-  | { key: string; kind: "fold"; rounds: number; calls: number; gap: number }
+  | { key: string; kind: "fold"; rounds: number; messages: number; calls: number; gap: number }
   | { key: "runtime-status"; kind: "runtime-status" }
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
@@ -2868,7 +2868,7 @@ function VirtualizedThreadTranscript({
               </div>
             ) : row.kind === "fold" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
-                <StretchFold rounds={row.rounds} calls={row.calls} onExpand={() => openFold(row.key)} />
+                <StretchFold rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={() => openFold(row.key)} />
               </div>
             ) : row.kind === "runtime-status" ? (
               <div className="px-6">
@@ -3519,28 +3519,32 @@ function prettyToolName(name: string): string {
 // The fold (lib/stretchFolds): the work between the worker's first words and its sign-off, as ONE elision
 // hairline, which is what the queue card drew there until the one-thread pane replaced it (maintainer
 // 2026-11-12, choosing it back over a meta-label row: "I kind of like the old hairline approach"). Its
-// words are the card's: the rounds the worker went round (each begun by a wake) and the tool calls folded,
-// then the hint. It expands ONE WAY and unmounts, as the card's did, so it carries no disclosure state.
-function StretchFold({ rounds, calls, onExpand }: { rounds: number; calls: number; onExpand: () => void }) {
-  const roundsLabel = rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : ""
-  const callsLabel = calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : ""
+// words are the card's: the rounds the worker went round (each begun by a wake), the messages other threads
+// sent in, and the tool calls folded, then the hint. It expands ONE WAY and unmounts, as the card's did, so
+// it carries no disclosure state.
+function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; messages: number; calls: number; onExpand: () => void }) {
+  const labels = [
+    rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : "",
+    messages > 0 ? `${messages} incoming message${messages === 1 ? "" : "s"}` : "",
+    calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : "",
+  ].filter(Boolean)
   return (
     <WakeDivider
       icon={FoldGlyph}
       marker="stretch-fold"
       onClick={onExpand}
-      ariaLabel={`Expand ${[roundsLabel, callsLabel].filter(Boolean).join(" and ") || "the work"} before the sign-off`}
+      ariaLabel={`Expand ${labels.join(" and ") || "the work"} before the sign-off`}
     >
-      {roundsLabel || callsLabel ? (
+      {labels.length > 0 ? (
         <>
-          <span className="shrink-0 tabular-nums">{roundsLabel || callsLabel}</span>
-          {roundsLabel && callsLabel && (
-            <>
-              {/* Wide only, as the card's was: on a phone's row the rounds are the count this line is for. */}
-              <span aria-hidden="true" className={`shrink-0 opacity-50 ${WAKE_DIVIDER_WIDE_ONLY}`}>·</span>
-              <span className={`shrink-0 tabular-nums ${WAKE_DIVIDER_WIDE_ONLY}`}>{callsLabel}</span>
-            </>
-          )}
+          {labels.map((label, i) => (
+            <Fragment key={label}>
+              {/* Wide only past the first, as the card's was: on a phone's row the first count is the one
+                  this line is for. */}
+              {i > 0 && <span aria-hidden="true" className={`shrink-0 opacity-50 ${WAKE_DIVIDER_WIDE_ONLY}`}>·</span>}
+              <span className={`shrink-0 tabular-nums ${i > 0 ? WAKE_DIVIDER_WIDE_ONLY : ""}`}>{label}</span>
+            </Fragment>
+          ))}
           <DividerHint />
         </>
       ) : (
