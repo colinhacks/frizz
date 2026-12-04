@@ -1034,9 +1034,8 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
 /**
  * THE RAIL'S FOOT: reload, then Settings, pinned under the scrolling band as the house is pinned over it.
  *
- * The gear is LAST, in the window's bottom-left corner, so it is the one mark whose place depends on
- * nothing: reload renders only once a supervisor has answered (RestartFrizzButton), and it comes and goes
- * ABOVE the gear rather than pushing it. A hairline sets the two apart from the list, as the one under the
+ * The gear is LAST, in the window's bottom-left corner. Reload sits above it and is always drawn
+ * (RestartFrizzButton), greyed while there is nothing to install. A hairline sets the two apart from the list, as the one under the
  * house does at the top, so the column reads house │ projects │ controls.
  *
  * Rendered only while the rail actually shows. The rail stays MOUNTED below 800px and on a phone (hidden
