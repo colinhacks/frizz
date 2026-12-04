@@ -551,9 +551,18 @@ const CUTOFF_FENCE_PREFIX = "cutoff:"
 // A turn cut off more than a day ago is not restarted unannounced: whatever it was doing may no longer be
 // wanted. The Stalled row still offers Retry. The network block's cutoff, for the same reason.
 const CUTOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
-// Keyed on the turn's newest record, which is what the resume moves past: one continue per cut-off.
-function cutOffFenceId(lastActivityAt: string): string {
-  return `${CUTOFF_FENCE_PREFIX}${lastActivityAt}`
+// Keyed on the turn's newest record, which is what the resume moves past: one continue per cut-off. A
+// continue the operator's snooze cancelled before it went out has not answered its cut-off, so the cut-off
+// is offered again once the snooze ends, as a new generation (`cutoff:<at>#2`), the way networkFenceId does.
+function cutOffFenceId(lastActivityAt: string, generation = 1): string {
+  return generation === 1 ? `${CUTOFF_FENCE_PREFIX}${lastActivityAt}` : `${CUTOFF_FENCE_PREFIX}${lastActivityAt}#${generation}`
+}
+function cutOffFenceAt(fenceId: string): string {
+  return fenceId.slice(CUTOFF_FENCE_PREFIX.length).replace(/#\d+$/, "")
+}
+function cutOffIsStale(lastActivityAt: string, nowMs: number): boolean {
+  const atMs = Date.parse(lastActivityAt)
+  return !Number.isFinite(atMs) || nowMs - atMs > CUTOFF_RESUME_MAX_AGE_MS
 }
 function isCutOffFenceId(fenceId: string): boolean {
   return fenceId.startsWith(CUTOFF_FENCE_PREFIX)
@@ -1797,10 +1806,21 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // human's Retry, the resume itself reaching the worker) supersedes it, and so does a live process,
     // which means someone already brought the thread back. Only a dead worker is addressable, and a dead
     // worker is idle by definition: the in-flight turn is the cut-off, not work in progress.
+    //
+    // Some things end it whether or not it went out: the operator stopping the thread (`exited`, which only
+    // a stop writes on a broker row), and the cut-off passing its day, so a send that kept failing cannot
+    // restart a day-old turn. Once SENT, the rest of the reading is the ordinary sent-wake path: the cold
+    // start's own placeholder record and its live daemon are the resume arriving, not news superseding it,
+    // so a live worker confirms it and a dead one is sent again (reconcileOutbox).
     if (isCutOffFenceId(item.fenceId)) {
-      if (!tele.lastActivityAt || cutOffFenceId(tele.lastActivityAt) !== item.fenceId) return "superseded"
+      if (row.exited === 1 || cutOffIsStale(cutOffFenceAt(item.fenceId), now())) return "superseded"
+      const runtime = deps.wakeRuntimeState?.(row.slug, row.session_id)
+      if (item.sentAt !== null) return runtime === "dead" ? "current-idle" : "current-busy"
       if (snoozedNow(row, now())) return "superseded"
-      return deps.wakeRuntimeState?.(row.slug, row.session_id) === "dead" ? "current-idle" : "superseded"
+      // Newer records supersede it only before Frizz has tried it: after an attempt, they may be that
+      // attempt's own cold start, written before the daemon died again.
+      if (item.attempts === 0 && tele.lastActivityAt !== cutOffFenceAt(item.fenceId)) return "superseded"
+      return runtime === "dead" ? "current-idle" : "superseded"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
     // a re-snooze (a different fence id) and an ordinary follow-up (clears the row too — see
@@ -2337,19 +2357,31 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
       if (row.backend !== "claude" || row.claude_runtime !== "broker") continue
+      // The operator stopped it: a stop is never undone by a restart.
+      if (row.exited === 1) continue
       const tele = deps.tailer.get(row.slug)
       if (!tele || tele.turn !== "in-flight" || !tele.lastActivityAt) continue
       // A frozen AskUserQuestion was waiting on the human, and a continue would answer it for them.
       if (tele.pendingAsk) continue
       const atMs = Date.parse(tele.lastActivityAt)
       // Died after this boot: a crash, not a shutdown (see CUTOFF_FENCE_PREFIX).
-      if (!Number.isFinite(atMs) || atMs >= bootedAtMs || nowMs - atMs > CUTOFF_RESUME_MAX_AGE_MS) continue
+      if (!Number.isFinite(atMs) || atMs >= bootedAtMs || cutOffIsStale(tele.lastActivityAt, nowMs)) continue
       // The operator snoozed it: their park holds.
       if (snoozedNow(row, nowMs)) continue
       if (deps.wakeRuntimeState(row.slug, row.session_id) !== "dead") continue
-      const fenceId = cutOffFenceId(tele.lastActivityAt)
-      const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
-      if (outbox.get(deliveryId)) continue
+      // One live continue per cut-off; a generation superseded before it went out (a snooze) leaves the
+      // cut-off standing, so the next may go.
+      let generation = 1
+      let fenceId = cutOffFenceId(tele.lastActivityAt)
+      let deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+      let prior = outbox.get(deliveryId)
+      while (prior?.state === "superseded" && prior.sentAt === null) {
+        generation++
+        fenceId = cutOffFenceId(tele.lastActivityAt, generation)
+        deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+        prior = outbox.get(deliveryId)
+      }
+      if (prior) continue
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,

@@ -406,6 +406,12 @@ export interface ContextOptions {
 // process-spawn on the maintainer's board and grew linearly with thread count, the larger half of the
 // "context" boot phase. Batching that inventory into one ≤900ms-old snapshot removed the cost; the
 // transport cutover removed the question.
+/** When this machine last booted (epoch ms). `uptime` counts from boot through sleep, so a laptop that only
+ *  slept never reads as restarted. */
+export function machineBootedAtMs(): number {
+  return Date.now() - uptime() * 1000
+}
+
 export function reconcileSessions(storage: Storage) {
   for (const row of storage.allSessions()) {
     // A headless thread (codex app-server OR broker Claude) has NO process of frizz's own to look at by
@@ -1328,18 +1334,21 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.
     accountHandover: accountHelper(home),
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
+    // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
+    // off by the machine going down.
+    machineBootedAtMs,
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
     // took this wake survive" is one directory read. Codex and any row whose session moved on answer
     // "unknown", which keeps their wakes on the delivered-on-return path they always had.
-    // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
-    // off by the machine going down. `uptime` counts from boot through sleep, so a laptop that only slept
-    // never reads as restarted.
-    machineBootedAtMs: () => Date.now() - uptime() * 1000,
     wakeRuntimeState: (slug, sessionId) => {
       const row = storage.getSession(slug)
       if (!row || row.session_id !== sessionId || row.backend !== "claude" || row.claude_runtime !== "broker" || !claudeBroker) return "unknown"
-      return liveBrokerRecords(project.stateDir).some((r) => r.sessionId === sessionId) ? "alive" : "dead"
+      // A record written before this machine booted cannot name a live daemon, however its pid answers:
+      // after a power loss the pid can belong to any process now (daemon-identity.ts). Read as dead, so a
+      // turn the shutdown cut off is resumed rather than skipped as alive.
+      const bootedAtMs = machineBootedAtMs()
+      return liveBrokerRecords(project.stateDir).some((r) => r.sessionId === sessionId && !(Date.parse(r.createdAt ?? "") < bootedAtMs)) ? "alive" : "dead"
     },
     resume: (slug, message, deliveryId) => {
       // An answer wake carrying a secret's path: its 15 minutes run from here (rearmSecretsIn).

@@ -4086,6 +4086,9 @@ test("restart resume: every turn the machine's shutdown cut off continues once, 
   h.tele.set("asking", cutOffTele(beforeBoot, { pendingAsk: { questions: [] } as unknown as SessionTelemetry["pendingAsk"] }))
   upsertBroker(h, brokerRow("filed", { state: "archived", archived: 1 }))
   h.tele.set("filed", cutOffTele(beforeBoot))
+  // The operator stopped it before the machine went down: a stop is never undone by a restart.
+  upsertBroker(h, brokerRow("stopped", { exited: 1 }))
+  h.tele.set("stopped", cutOffTele(beforeBoot))
   const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: (slug) => (slug === "alive" ? "alive" : "dead") })
   await s.tick()
   assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["also-cut", "cut"])
@@ -4111,6 +4114,83 @@ test("restart resume: the resume reaching the worker settles it, and a newer cut
   h.clock.ms += 2_000
   await s.tick()
   assert.equal(h.resumes.length, 1, "delivered, and the new turn is after the boot")
+  h.storage.close()
+})
+
+test("restart resume: a cold start's own records and live daemon confirm the wake, and a daemon that dies first is sent it again", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  let runtime: "alive" | "dead" = "dead"
+  const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => runtime, confirmGraceMs: 5_000, retryBaseMs: 100, retryMaxMs: 100 })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  // The cold start writes its placeholder before the wake's own record, and its daemon is up.
+  runtime = "alive"
+  h.tele.set("t", cutOffTele(iso(h.clock.ms)))
+  h.clock.ms += 1_000
+  await s.tick()
+  // …and dies before the worker ever reads the wake, inside the confirmation window.
+  runtime = "dead"
+  for (let i = 0; i < 9; i++) { h.clock.ms += 1_000; await s.tick() }
+  assert.equal(h.resumes.length, 2, "the sent wake stays on the sent-wake path: lost, so sent again")
+  h.storage.close()
+})
+
+test("restart resume: a send that keeps failing never restarts a turn past its day", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  let failing = true
+  const s = h.make({
+    machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+    resume: (slug, message, deliveryId) => {
+      h.resumes.push({ slug, message, deliveryId })
+      if (failing) throw new Error("the daemon exited before it became ready")
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  failing = false
+  h.clock.ms += 25 * 3_600_000
+  for (let i = 0; i < 3; i++) { await s.tick(); h.clock.ms += 1_100 }
+  assert.equal(h.resumes.length, 1, "a day later the cut-off is the human's")
+  h.storage.close()
+})
+
+test("restart resume: a snooze holds the resume, and it goes once the snooze ends; a stop cancels it", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  upsertBroker(h, brokerRow("u"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  h.tele.set("u", cutOffTele(iso(bootedAt - 60_000)))
+  // Each send is deferred (a quiet window that is not exempt would do it); a failing send here.
+  let failing = true
+  const s = h.make({
+    machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+    resume: (slug, message, deliveryId) => {
+      h.resumes.push({ slug, message, deliveryId })
+      if (failing) throw new Error("the daemon exited before it became ready")
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  // The operator snoozes one thread for an hour and stops the other while their retries are pending.
+  h.storage.upsertSession(brokerRow("t", { snoozed_until: iso(h.clock.ms + 3_600_000) }))
+  h.storage.setClaudeRuntime("t", "broker")
+  h.storage.upsertSession(brokerRow("u", { exited: 1 }))
+  h.storage.setClaudeRuntime("u", "broker")
+  failing = false
+  for (let i = 0; i < 3; i++) { h.clock.ms += 1_100; await s.tick() }
+  assert.equal(h.resumes.length, 2, "nothing goes while snoozed or stopped")
+  h.storage.upsertSession(brokerRow("t", { snoozed_until: null }))
+  h.storage.setClaudeRuntime("t", "broker")
+  h.clock.ms += 1_100
+  await s.tick()
+  assert.deepEqual(h.resumes.slice(2).map((r) => r.slug), ["t"], "the snoozed one goes once its snooze ends; the stopped one never")
   h.storage.close()
 })
 
