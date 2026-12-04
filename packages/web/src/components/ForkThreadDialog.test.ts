@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ThreadView, TranscriptMessage } from "@frizz/shared"
-import { forkPoints } from "./ForkThreadDialog.tsx"
+import { forkPointOption, forkPoints } from "./ForkThreadDialog.tsx"
 import { forkDividerOf, withForkDividers } from "../lib/forkDividers.ts"
 import type { ChatMessage } from "../hooks.ts"
 
@@ -24,6 +24,13 @@ test("the picker lists every finished turn and every message after one, newest f
     ["After turn 1", "claude:s:10#rest", "ALPHA", undefined],
   ])
   assert.deepEqual(forkPoints(transcript.slice(0, 2)), [], "no finished turn, nothing to fork from")
+})
+
+test("each picker row says what the turn was, so a long thread's hundred turns can be told apart", () => {
+  assert.deepEqual(forkPoints(transcript).map(forkPointOption), ["After turn 2, the latest · BETA", "Rewrite message 2 · Now reply BETA", "After turn 1 · ALPHA"])
+  const long = { at: "a", label: "After turn 37", excerpt: "x".repeat(80) }
+  assert.equal(forkPointOption(long), `After turn 37 · ${"x".repeat(60)}…`)
+  assert.equal(forkPointOption({ ...long, excerpt: "" }), "After turn 37")
 })
 
 test("a queued message is not a rewrite point: it has not reached the worker", () => {
@@ -51,16 +58,25 @@ test("a fork's copied messages fold into one line that opens its original", () =
   assert.deepEqual(forkDividerOf(orphan[0]), { direction: "from", slug: "" }, "an original that is gone still folds the copy")
 })
 
-test("the original draws a line under each turn a fork was cut after", () => {
+test("the original draws ONE line under each turn forks were cut after, however many", () => {
+  const fork = (id: string, at: string, spawnedAt: string, from = "t") => thread({ id, spawnedAt, forkedFrom: { slug: from, at, cutAt: "x" } })
   const forks = [
-    thread({ id: "f1", forkedFrom: { slug: "t", at: "claude:s:10#rest", cutAt: "x" } }),
-    thread({ id: "f2", forkedFrom: { slug: "t", at: "claude:s:10#rest", cutAt: "x" } }),
-    thread({ id: "other", forkedFrom: { slug: "someone-else", at: "claude:s:30#rest", cutAt: "x" } }),
+    fork("f2", "claude:s:10#rest", "2026-12-04T10:02:00.000Z"),
+    fork("f1", "claude:s:10#rest", "2026-12-04T10:01:00.000Z"),
+    fork("f3", "claude:s:30#rest", "2026-12-04T10:03:00.000Z"),
+    fork("other", "claude:s:30#rest", "2026-12-04T10:04:00.000Z", "someone-else"),
   ]
   const shown = withForkDividers(transcript as ChatMessage[], thread({ id: "t" }), forks)
   assert.deepEqual(shown.map((m) => forkDividerOf(m) ?? m.sourceId), [
     "claude:s:0", "claude:s:10", "claude:s:10#rest",
-    { direction: "into", slug: "f1" }, { direction: "into", slug: "f2" },
+    { direction: "into", slugs: ["f1", "f2"] },
     "claude:s:20", "claude:s:30", "claude:s:30#rest",
+    { direction: "into", slugs: ["f3"] },
   ])
+
+  const hundred = Array.from({ length: 100 }, (_, i) => fork(`f${i}`, "claude:s:10#rest", new Date(Date.UTC(2026, 11, 4, 10, i)).toISOString()))
+  const crowded = withForkDividers(transcript as ChatMessage[], thread({ id: "t" }), hundred)
+  const lines = crowded.map(forkDividerOf).filter((d) => d !== undefined)
+  assert.equal(lines.length, 1, "a hundred forks of one turn are one line")
+  assert.equal(lines[0]!.direction === "into" && lines[0]!.slugs.length, 100)
 })

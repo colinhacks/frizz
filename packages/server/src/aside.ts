@@ -8,12 +8,15 @@
 // the conversation up to the thread's last FINISHED turn, so a running turn's half-written records are
 // never part of it, and the thread itself is never touched: nothing reaches it unless the human sends it.
 //
-// The page polls a run (`asideRun`) rather than holding one request open for the minute an answer can
-// take. Runs are kept in memory and dropped after RUN_TTL_MS: an aside is ephemeral by design, and a
-// server restart losing one costs a re-ask.
-import { randomUUID } from "node:crypto"
-import { query } from "@frizz/claude-agent-sdk-runtime"
-import type { AsideRunView } from "@frizz/shared"
+// WHAT IT COSTS, AND THE CAP (stress-tested 2026-12-04). Each aside is one Claude Code process, measured
+// at a 270MB peak, so a hundred asked at once would be 27GB on the human's machine. One runner serves the
+// whole server (every project), answering MAX_RUNNING at a time and queueing up to MAX_WAITING more in
+// the order they were asked; past that, and past MAX_PER_THREAD unfinished on one thread, it refuses with
+// a reason the dialog shows. The page polls an aside rather than holding a request open, and the router
+// keeps each one's progress in the thread's aside table (storage.ts thread_aside), so this module holds
+// only what is unfinished: a restart loses those, and the router reports them as lost.
+import { query as sdkQuery } from "@frizz/claude-agent-sdk-runtime"
+import type { AsideStatus } from "@frizz/shared"
 import { sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 
@@ -21,8 +24,11 @@ import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 export const ASIDE_TOOLS = ["Read", "Grep", "Glob"] as const
 const MAX_TURNS = 16
 const RUN_TIMEOUT_MS = 5 * 60_000
-const RUN_TTL_MS = 60 * 60_000
 const MAX_STEPS = 40
+/** An answer is kept up to this many characters. */
+export const MAX_ANSWER_CHARS = 40_000
+
+export const ASIDE_LIMITS = { maxRunning: 3, maxWaiting: 20, maxPerThread: 3 }
 
 const ORIENTATION = [
   "You are answering a SIDE QUESTION about the conversation above, asked by the human who is reading it.",
@@ -32,16 +38,12 @@ const ORIENTATION = [
   "directly and briefly, in plain Markdown.",
 ].join(" ")
 
-interface Run {
-  slug: string
-  view: AsideRunView
-  startedAt: number
-}
-
-const runs = new Map<string, Run>()
-
-function prune(now: number): void {
-  for (const [id, run] of runs) if (now - run.startedAt > RUN_TTL_MS) runs.delete(id)
+/** What tells the page how an aside is going. */
+export interface AsideProgress {
+  status: AsideStatus
+  answer: string
+  steps: string[]
+  error?: string
 }
 
 /** What a tool call read, in one short line. */
@@ -57,7 +59,10 @@ export function asidePrompt(question: string, quote?: string): string {
 }
 
 export interface StartAsideOptions {
+  id: string
   slug: string
+  /** The project the thread is in: the per-thread cap is per (project, slug). */
+  projectId: string
   /** The thread's Claude session, whose conversation the aside copies. */
   transcriptId: string
   /** The chain uuid of the last finished turn's final record: where the copy is cut. */
@@ -67,84 +72,148 @@ export interface StartAsideOptions {
   question: string
   quote?: string
   model?: string
+  /** Each change of progress, in order; the last one is final (done or failed). */
+  onChange: (progress: AsideProgress) => void
 }
 
-/** Start an aside and return its id; `asideRun` reads its progress. */
-export function startAside(options: StartAsideOptions): string {
-  const now = Date.now()
-  prune(now)
-  const id = randomUUID()
-  const run: Run = { slug: options.slug, view: { status: "running", answer: "", steps: [] }, startedAt: now }
-  runs.set(id, run)
-  void drive(run, options)
-  return id
+type Query = typeof sdkQuery
+
+interface Job {
+  options: StartAsideOptions
+  progress: AsideProgress
 }
 
-export function asideRun(id: string): AsideRunView | undefined {
-  return runs.get(id)?.view
+export interface AsideRunner {
+  /** Why a new aside on this thread would be refused now, or undefined when it would be taken. */
+  refusal(projectId: string, slug: string): string | undefined
+  /** Take an aside: it runs now, or waits its turn. Call `refusal` first. */
+  start(options: StartAsideOptions): void
+  /** Whether this process is still answering (or holding) the aside. */
+  isLive(id: string): boolean
+  /** How many asides a waiting one is behind: every one answering, and those queued before it. */
+  ahead(id: string): number | undefined
 }
 
-async function drive(run: Run, options: StartAsideOptions): Promise<void> {
-  const q = query({
-    prompt: asidePrompt(options.question, options.quote),
-    options: {
-      cwd: options.cwd,
-      env: sanitizeProviderChildEnvironment(inheritWorkerEnvironment()),
-      pathToClaudeCodeExecutable: options.executable,
-      resume: options.transcriptId,
-      forkSession: true,
-      resumeSessionAt: options.at,
-      persistSession: false,
-      tools: [...ASIDE_TOOLS],
-      allowedTools: [...ASIDE_TOOLS],
-      permissionMode: "dontAsk",
-      strictMcpConfig: true,
-      mcpServers: {},
-      settingSources: [],
-      maxTurns: MAX_TURNS,
-      systemPrompt: { type: "preset", preset: "claude_code", append: ORIENTATION },
-      ...(options.model ? { model: options.model } : {}),
-    },
-  })
-  const timer = setTimeout(() => {
-    if (run.view.status === "running") run.view = { ...run.view, status: "failed", error: "The aside took longer than 5 minutes and was stopped." }
-    q.close()
-  }, RUN_TIMEOUT_MS)
-  // The stream can carry one assistant message more than once as it grows, so a call is counted by its id.
-  const seenCalls = new Set<string>()
-  try {
-    for await (const message of q) {
-      if (run.view.status !== "running") break
-      if (message.type === "assistant") {
-        const content = (message.message as { content?: unknown }).content
-        if (!Array.isArray(content)) continue
-        const text = content.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n\n").trim()
-        const steps = content
-          .filter((b) => b?.type === "tool_use" && !seenCalls.has(String(b.id)))
-          .map((b) => {
-            seenCalls.add(String(b.id))
-            return stepLine(String(b.name), b.input as Record<string, unknown> | undefined)
-          })
-        run.view = {
-          ...run.view,
-          ...(text ? { answer: text } : {}),
-          steps: [...run.view.steps, ...steps].slice(-MAX_STEPS),
-        }
-      } else if (message.type === "result") {
-        const result = message as { subtype?: string; result?: unknown; is_error?: boolean }
-        if (result.subtype === "success" && !result.is_error) {
-          run.view = { ...run.view, status: "done", ...(typeof result.result === "string" && result.result.trim() ? { answer: result.result.trim() } : {}) }
-        } else {
-          run.view = { ...run.view, status: "failed", error: result.subtype === "error_max_turns" ? "The aside read too much without answering. Ask something narrower." : "The aside could not answer." }
-        }
-        break
-      }
+export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, timeoutMs = RUN_TIMEOUT_MS }: { query?: Query; limits?: typeof ASIDE_LIMITS; timeoutMs?: number } = {}): AsideRunner {
+  const live = new Map<string, Job>()
+  const waiting: Job[] = []
+  let running = 0
+
+  const emit = (job: Job, next: Partial<AsideProgress>) => {
+    job.progress = { ...job.progress, ...next }
+    if (job.progress.answer.length > MAX_ANSWER_CHARS) job.progress.answer = `${job.progress.answer.slice(0, MAX_ANSWER_CHARS)}…`
+    try {
+      job.options.onChange(job.progress)
+    } catch {
+      // A sink that throws (its project closed) must not stop the queue.
     }
-    if (run.view.status === "running") run.view = { ...run.view, status: run.view.answer ? "done" : "failed", ...(run.view.answer ? {} : { error: "The aside ended without an answer." }) }
-  } catch (err) {
-    run.view = { ...run.view, status: "failed", error: `The aside failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}` }
-  } finally {
-    clearTimeout(timer)
-    q.close()
+  }
+
+  const pump = () => {
+    while (running < limits.maxRunning && waiting.length) {
+      const job = waiting.shift()!
+      running++
+      void drive(job).finally(() => {
+        running--
+        live.delete(job.options.id)
+        pump()
+      })
+    }
+  }
+
+  async function drive(job: Job): Promise<void> {
+    const { options } = job
+    emit(job, { status: "running" })
+    let q: ReturnType<Query> | undefined
+    // A stuck aside gives its place up when it is stopped, whether or not its stream ever ends.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        if (job.progress.status === "running") emit(job, { status: "failed", error: "The aside took longer than 5 minutes and was stopped." })
+        q?.close()
+        resolve()
+      }, timeoutMs)
+    })
+    // The stream can carry one assistant message more than once as it grows, so a call is counted by its id.
+    const seenCalls = new Set<string>()
+    try {
+      q = query({
+        prompt: asidePrompt(options.question, options.quote),
+        options: {
+          cwd: options.cwd,
+          env: sanitizeProviderChildEnvironment(inheritWorkerEnvironment()),
+          pathToClaudeCodeExecutable: options.executable,
+          resume: options.transcriptId,
+          forkSession: true,
+          resumeSessionAt: options.at,
+          persistSession: false,
+          tools: [...ASIDE_TOOLS],
+          allowedTools: [...ASIDE_TOOLS],
+          permissionMode: "dontAsk",
+          strictMcpConfig: true,
+          mcpServers: {},
+          settingSources: [],
+          maxTurns: MAX_TURNS,
+          systemPrompt: { type: "preset", preset: "claude_code", append: ORIENTATION },
+          ...(options.model ? { model: options.model } : {}),
+        },
+      })
+      const stream = q
+      await Promise.race([timedOut, (async () => { for await (const message of stream) {
+        if (job.progress.status !== "running") break
+        if (message.type === "assistant") {
+          const content = (message.message as { content?: unknown }).content
+          if (!Array.isArray(content)) continue
+          const text = content.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n\n").trim()
+          const steps = content
+            .filter((b) => b?.type === "tool_use" && !seenCalls.has(String(b.id)))
+            .map((b) => {
+              seenCalls.add(String(b.id))
+              return stepLine(String(b.name), b.input as Record<string, unknown> | undefined)
+            })
+          if (!text && !steps.length) continue
+          emit(job, { ...(text ? { answer: text } : {}), steps: [...job.progress.steps, ...steps].slice(-MAX_STEPS) })
+        } else if (message.type === "result") {
+          const result = message as { subtype?: string; result?: unknown; is_error?: boolean }
+          if (result.subtype === "success" && !result.is_error) {
+            emit(job, { status: "done", ...(typeof result.result === "string" && result.result.trim() ? { answer: result.result.trim() } : {}) })
+          } else {
+            emit(job, { status: "failed", error: result.subtype === "error_max_turns" ? "The aside read too much without answering. Ask something narrower." : "The aside could not answer." })
+          }
+          break
+        }
+      } })()])
+      if (job.progress.status === "running") {
+        emit(job, job.progress.answer ? { status: "done" } : { status: "failed", error: "The aside ended without an answer." })
+      }
+    } catch (err) {
+      if (job.progress.status === "running") emit(job, { status: "failed", error: `The aside failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}` })
+    } finally {
+      clearTimeout(timer)
+      q?.close()
+    }
+  }
+
+  return {
+    refusal(projectId, slug) {
+      const mine = [...live.values()].filter((j) => j.options.projectId === projectId && j.options.slug === slug).length
+      if (mine >= limits.maxPerThread) return `this thread already has ${mine} asides answering; wait for one to finish`
+      if (running >= limits.maxRunning && waiting.length >= limits.maxWaiting) return `Frizz is already answering ${running + waiting.length} asides; try again in a minute`
+      return undefined
+    },
+    start(options) {
+      const job: Job = { options, progress: { status: "waiting", answer: "", steps: [] } }
+      live.set(options.id, job)
+      waiting.push(job)
+      pump()
+    },
+    isLive: (id) => live.has(id),
+    ahead(id) {
+      const at = waiting.findIndex((j) => j.options.id === id)
+      return at < 0 ? undefined : running + at
+    },
   }
 }
+
+/** The server's one runner: the cap is on the machine, so it spans every project. */
+export const asides = createAsideRunner()

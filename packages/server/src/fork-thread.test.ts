@@ -12,7 +12,8 @@ import type { Project } from "./project.ts"
 import { syncQuestionFences } from "./question-fences.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import { claudeLastTurnEnd, claudeTurnEnd, parseTranscript } from "./transcript.ts"
-import { asidePrompt } from "./aside.ts"
+import { asidePrompt, createAsideRunner, type AsideProgress, type StartAsideOptions } from "./aside.ts"
+import { forkTitle } from "./dispatch.ts"
 
 const SID = "6f1d3c8e-2b4a-4c1e-9f0a-1b2c3d4e5f60"
 
@@ -136,4 +137,140 @@ test("an aside reads up to the last FINISHED turn, never into one still being wr
 test("an aside about a passage sees the passage quoted above the question", () => {
   assert.equal(asidePrompt("  why 100ms?  "), "why 100ms?")
   assert.equal(asidePrompt("Why?", "first line\nsecond line"), "About this passage:\n\n> first line\n> second line\n\nWhy?")
+})
+
+test("a thread forked many times names each fork apart, and a fork of a fork joins the series", () => {
+  assert.equal(forkTitle("Retry policy", []), "Retry policy (fork)")
+  assert.equal(forkTitle("Retry policy", ["Retry policy", "Retry policy (fork)"]), "Retry policy (fork 2)")
+  const taken = ["Retry policy"]
+  for (let i = 0; i < 100; i++) taken.push(forkTitle("Retry policy", taken))
+  assert.equal(new Set(taken).size, 101, "a hundred forks, a hundred names")
+  assert.equal(taken.at(-1), "Retry policy (fork 100)")
+  assert.equal(forkTitle("Retry policy (fork 7)", taken), "Retry policy (fork 101)", "a fork of a fork is numbered, not \"(fork) (fork)\"")
+  assert.equal(forkTitle("Retry policy (forked by hand)", taken), "Retry policy (forked by hand) (fork)", "only the suffix a fork was given is read as one")
+})
+
+/** A stand-in for the SDK's query: each call waits until the test answers it. */
+function fakeQuery() {
+  const calls: { prompt: string; answer: (text: string) => void; closed: boolean }[] = []
+  let running = 0
+  let peak = 0
+  const query = ((args: { prompt: string }) => {
+    let resolve!: (text: string) => void
+    const answered = new Promise<string>((r) => { resolve = r })
+    const call = { prompt: args.prompt, answer: resolve, closed: false }
+    calls.push(call)
+    running++
+    peak = Math.max(peak, running)
+    let finished = false
+    const finish = () => { if (!finished) { finished = true; running-- } }
+    return {
+      async *[Symbol.asyncIterator]() {
+        try {
+          const text = await answered
+          yield { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "config.ts" } }, { type: "text", text }] } }
+          yield { type: "result", subtype: "success", result: text }
+        } finally { finish() }
+      },
+      close() { call.closed = true; finish() },
+    }
+  }) as unknown as NonNullable<Parameters<typeof createAsideRunner>[0]>["query"]
+  return { query, calls, peak: () => peak }
+}
+
+const flush = () => new Promise((r) => setImmediate(r))
+
+test("a hundred asides at once run three at a time, in the order asked, and the rest are refused or wait", async () => {
+  const fake = fakeQuery()
+  const runner = createAsideRunner({ query: fake.query, limits: { maxRunning: 3, maxWaiting: 20, maxPerThread: 3 } })
+  const seen = new Map<string, AsideProgress[]>()
+  const ask = (id: string, slug: string, projectId = "p"): StartAsideOptions => ({
+    id, slug, projectId, transcriptId: "t", at: "u", cwd: "/", executable: "claude", question: `q ${id}`,
+    onChange: (p) => seen.set(id, [...(seen.get(id) ?? []), p]),
+  })
+  const taken: string[] = []
+  const refused: string[] = []
+  for (let i = 0; i < 100; i++) {
+    const slug = `thread-${i}`
+    const why = runner.refusal("p", slug)
+    if (why) refused.push(why)
+    else { runner.start(ask(`a${i}`, slug)); taken.push(`a${i}`) }
+  }
+  await flush()
+  assert.equal(taken.length, 23, "three answering and twenty waiting")
+  assert.equal(refused.length, 77)
+  assert.match(refused[0], /already answering 23 asides; try again in a minute/)
+  assert.equal(fake.calls.length, 3, "only three Claude processes")
+  assert.equal(runner.ahead("a3"), 3, "the first in line waits on the three answering")
+  assert.equal(runner.ahead("a22"), 22)
+  assert.equal(seen.has("a3"), false, "a waiting aside has nothing to report until it starts")
+
+  for (let answered = 0; answered < taken.length; answered++) {
+    fake.calls[answered].answer(`answer ${answered}`)
+    for (let i = 0; i < 5; i++) await flush()
+  }
+  assert.equal(fake.peak(), 3, "never more than three at once")
+  assert.deepEqual(fake.calls.map((c) => c.prompt), taken.map((id) => `q ${id}`), "answered in the order asked")
+  for (const id of taken) {
+    const last = seen.get(id)!.at(-1)!
+    assert.equal(last.status, "done")
+    assert.deepEqual(last.steps, ["Read config.ts"])
+    assert.equal(runner.isLive(id), false)
+  }
+  assert.equal(runner.refusal("p", "thread-0"), undefined, "a finished queue takes new asides")
+})
+
+test("one thread holds at most three unfinished asides, counted per project", async () => {
+  const fake = fakeQuery()
+  const runner = createAsideRunner({ query: fake.query, limits: { maxRunning: 3, maxWaiting: 20, maxPerThread: 3 } })
+  const ask = (id: string, projectId: string): StartAsideOptions => ({ id, slug: "same", projectId, transcriptId: "t", at: "u", cwd: "/", executable: "claude", question: id, onChange: () => {} })
+  for (const id of ["a", "b", "c"]) runner.start(ask(id, "p1"))
+  assert.match(runner.refusal("p1", "same") ?? "", /already has 3 asides answering/)
+  assert.equal(runner.refusal("p2", "same"), undefined, "the same slug in another project is another thread")
+  await flush()
+  fake.calls[0].answer("done")
+  for (let i = 0; i < 5; i++) await flush()
+  assert.equal(runner.refusal("p1", "same"), undefined)
+  fake.calls[1].answer("done")
+  fake.calls[2].answer("done")
+  for (let i = 0; i < 5; i++) await flush()
+})
+
+test("an aside that never answers is stopped, and the queue moves on", async () => {
+  const fake = fakeQuery()
+  const runner = createAsideRunner({ query: fake.query, limits: { maxRunning: 1, maxWaiting: 5, maxPerThread: 3 }, timeoutMs: 50 })
+  const last = new Map<string, AsideProgress>()
+  for (const id of ["slow", "next"]) runner.start({ id, slug: id, projectId: "p", transcriptId: "t", at: "u", cwd: "/", executable: "claude", question: id, onChange: (p) => last.set(id, p) })
+  for (let i = 0; i < 200 && fake.calls.length < 2; i++) await new Promise((r) => setTimeout(r, 2))
+  assert.equal(last.get("slow")?.status, "failed")
+  assert.match(last.get("slow")?.error ?? "", /longer than 5 minutes/)
+  assert.equal(fake.calls[0].closed, true, "its process is closed")
+  assert.equal(fake.calls.length, 2, "the next one started, though the stuck stream never ended")
+  fake.calls[1].answer("done")
+  for (let i = 0; i < 5; i++) await flush()
+  assert.equal(last.get("next")?.status, "done")
+})
+
+test("a thread keeps its newest asides, and forgets them with the thread", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-asides-"))
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  try {
+    storage.upsertSession({
+      slug: "t", session_id: "sid-t", thread_name: "frizz-t", spawned_at: "2026-10-01T00:00:00.000Z",
+      last_read_at: null, unread: 0, exited: 0, archived: 0, rested_at: null, title_auto: 0,
+      title: "t", state: "open", meta: null, seen_at: null, transcript_id: null,
+    })
+    for (let i = 0; i < 120; i++) storage.addThreadAside({ id: `a${i}`, slug: "t", question: `q${i}`, passage: null, askedAtMs: 1_000 + i }, 50)
+    const listed = storage.listThreadAsides("t", 50)
+    assert.equal(listed.length, 50)
+    assert.equal(listed[0].id, "a119", "newest first")
+    assert.equal(storage.getThreadAside("a69"), undefined, "the oldest are dropped")
+    assert.equal(storage.updateThreadAside("a119", { status: "done", answer: "yes", steps: "[]", error: null }), true)
+    assert.equal(storage.getThreadAside("a119")?.answer, "yes")
+    storage.forgetSession("t")
+    assert.deepEqual(storage.listThreadAsides("t", 50), [])
+  } finally {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

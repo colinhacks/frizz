@@ -413,6 +413,23 @@ export function forkOrientation(from: { slug: string; title: string }): string {
   return `This thread is a FORK. Everything above this message was copied from the thread "${from.title}" (\`${from.slug}\`), which carries on by itself. What that thread registered stayed with it: its watches, timers, shells, sub-agents, questions, goal, to-do steps, saved links and scratch directory. This thread owns none of them, and every \`frizzctl\` call above acted for that thread, not this one. This thread's own work starts with the task below, in the same checkout as the original.`
 }
 
+// A fork's own name (2026-12-04): its original's, numbered so a thread forked many times gives each fork a
+// name of its own ("X (fork)", "X (fork 2)", …, rather than a hundred "X (fork)"s), and a fork of a fork
+// is numbered in the same series instead of growing "X (fork) (fork)". `taken` is every title in the
+// project, archived threads included, so a number is never reused.
+export function forkTitle(originalTitle: string, taken: Iterable<string>): string {
+  const base = originalTitle.replace(/ \(fork(?: \d+)?\)$/, "")
+  const prefix = `${base} (fork`
+  let highest = 0
+  for (const title of taken) {
+    if (!title.startsWith(prefix) || !title.endsWith(")")) continue
+    const rest = title.slice(prefix.length, -1)
+    const n = rest === "" ? 1 : /^ \d+$/.test(rest) ? Number(rest) : 0
+    highest = Math.max(highest, n)
+  }
+  return highest === 0 ? `${base} (fork)` : `${base} (fork ${highest + 1})`
+}
+
 // The appended SYSTEM prompt a broker Claude worker runs under: the worker contract and the project's
 // FRIZZ.md. Compaction never touches it — it is not a message — but a cold resume forks the daemon with
 // whatever its caller passed, and a fork without it is a worker with no contract for as long as that

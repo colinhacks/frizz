@@ -5,7 +5,9 @@
 //   • in the FORK, the copied messages fold into one line, "Forked from «original»", that opens the
 //     original. The copy is the original's history, which the original still shows in full, with its
 //     questions and sign-offs live; here they would be cards that are not this thread's to answer.
-//   • in the ORIGINAL, a line "Forked into «fork»" under the turn each fork was cut after.
+//   • in the ORIGINAL, one line under each turn forks were cut after: "Forked into «fork»" for one, and
+//     "Forked into N threads" for several, which opens a list of them. One line per fork stacked a
+//     hundred of them under a turn forked a hundred times (stress test, 2026-12-04).
 //
 // The copied messages are the ones at or before `forkedFrom.cutAt`: the copy keeps every record's own
 // timestamp, and the fork's first message is written after the cut by construction.
@@ -21,27 +23,28 @@ export function offersFork(thread: Pick<ThreadView, "kind" | "foreign" | "backen
 /** The sourceId prefix of a fork divider, which components/ChatView draws as a ForkDivider. */
 export const FORK_DIVIDER_PREFIX = "frizz-fork:"
 
-export interface ForkDividerTarget {
-  direction: "from" | "into"
-  /** The other thread. Empty on a "from" line whose original no longer exists. */
-  slug: string
-}
+export type ForkDividerTarget =
+  /** The original. Empty when it no longer exists. */
+  | { direction: "from"; slug: string }
+  /** The forks cut after this turn, oldest first. */
+  | { direction: "into"; slugs: string[] }
 
 /** The divider a synthetic message stands for, or undefined for an ordinary message. */
 export function forkDividerOf(m: Pick<ChatMessage, "sourceId">): ForkDividerTarget | undefined {
   if (!m.sourceId?.startsWith(FORK_DIVIDER_PREFIX)) return undefined
-  const [direction, ...slug] = m.sourceId.slice(FORK_DIVIDER_PREFIX.length).split(":")
-  if (direction !== "from" && direction !== "into") return undefined
-  return { direction, slug: slug.join(":") }
+  const [direction, ...rest] = m.sourceId.slice(FORK_DIVIDER_PREFIX.length).split(":")
+  if (direction === "from") return { direction, slug: rest.join(":") }
+  if (direction === "into") return { direction, slugs: rest.join(":").split(",").filter(Boolean) }
+  return undefined
 }
 
-function divider(direction: "from" | "into", slug: string, at: string | undefined): ChatMessage {
-  return { sourceId: `${FORK_DIVIDER_PREFIX}${direction}:${slug}`, role: "assistant", kind: "event", text: "", tools: [], parts: [], ...(at ? { at } : {}) }
+function divider(direction: "from" | "into", slugs: string, at: string | undefined): ChatMessage {
+  return { sourceId: `${FORK_DIVIDER_PREFIX}${direction}:${slugs}`, role: "assistant", kind: "event", text: "", tools: [], parts: [], ...(at ? { at } : {}) }
 }
 
 /**
  * The transcript as a thread surface draws it: a fork's copied messages folded into one "from" line, and
- * an original's "into" line after each turn a fork was cut at. `threads` is the board's, for the forks.
+ * an original's "into" line after each turn forks were cut at. `threads` is the board's, for the forks.
  */
 export function withForkDividers(messages: ChatMessage[], thread: ThreadView | undefined, threads: readonly ThreadView[]): ChatMessage[] {
   if (!thread) return messages
@@ -56,11 +59,13 @@ export function withForkDividers(messages: ChatMessage[], thread: ThreadView | u
   }
   const forks = threads.filter((t) => t.forkedFrom?.slug === thread.id)
   if (forks.length) {
-    const byRest = new Map<string, string[]>()
-    for (const f of forks) byRest.set(f.forkedFrom!.at, [...(byRest.get(f.forkedFrom!.at) ?? []), f.id])
+    const byRest = new Map<string, ThreadView[]>()
+    for (const f of forks) byRest.set(f.forkedFrom!.at, [...(byRest.get(f.forkedFrom!.at) ?? []), f])
     out = out.flatMap((m) => {
       const into = m.sourceId ? byRest.get(m.sourceId) : undefined
-      return into ? [m, ...into.map((slug) => divider("into", slug, m.at))] : [m]
+      if (!into) return [m]
+      const oldestFirst = into.sort((a, b) => (a.spawnedAt ?? "").localeCompare(b.spawnedAt ?? "")).map((f) => f.id)
+      return [m, divider("into", oldestFirst.join(","), m.at)]
     })
   }
   return out

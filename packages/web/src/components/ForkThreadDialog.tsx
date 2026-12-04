@@ -41,7 +41,7 @@ export function ForkDialogHost() {
 export interface ForkPoint {
   /** The rest divider the fork is cut after (its sourceId). */
   at: string
-  /** What the picker shows. */
+  /** Which point it is ("After turn 12", "Rewrite message 13"). */
   label: string
   /** The words the cut keeps last, or the message being rewritten. */
   excerpt: string
@@ -50,6 +50,12 @@ export interface ForkPoint {
 }
 
 const firstLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 140)
+
+/** A picker row: the point, then the start of its words. A long thread lists a hundred or more points,
+ *  and "After turn 37" alone says nothing about which turn that was (stress test, 2026-12-04). */
+export function forkPointOption(p: ForkPoint): string {
+  return p.excerpt ? `${p.label} · ${p.excerpt.length > 60 ? `${p.excerpt.slice(0, 60).trimEnd()}…` : p.excerpt}` : p.label
+}
 
 /**
  * Every place this page of the transcript can be forked from, newest first: after each finished turn (its
@@ -174,7 +180,7 @@ export function ForkThreadDialog({ thread, initialPrompt = "", onClose }: { thre
                 menuZClass={OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z}
                 value={`${point.at}|${point.rewrite ?? ""}`}
                 onValueChange={setChoice}
-                options={points.map((p) => ({ value: `${p.at}|${p.rewrite ?? ""}`, label: p.label }))}
+                options={points.map((p) => ({ value: `${p.at}|${p.rewrite ?? ""}`, label: forkPointOption(p), title: p.excerpt }))}
               />
               {point.excerpt ? <p className="m-0 line-clamp-2 border-l-2 border-border-strong pl-2 text-[12px] leading-snug text-muted">{point.excerpt}</p> : null}
             </>

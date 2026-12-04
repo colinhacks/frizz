@@ -29,6 +29,9 @@ import {
   AskAsideResult,
   AsideRunInput,
   AsideRunView,
+  AsidePassage,
+  AsidesInput,
+  AsidesResult,
   ForkThreadResult,
   childThreadFooter,
   type ThreadMessageSender,
@@ -266,7 +269,7 @@ import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSear
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -292,7 +295,7 @@ import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-t
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { claudeLastTurnEnd, claudeTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
-import { asideRun, startAside } from "./aside.ts"
+import { asides, type AsideProgress } from "./aside.ts"
 import { resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
@@ -311,6 +314,13 @@ import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
 
 const SlugInput = z.object({ slug: ThreadSlug }).strict()
+
+/** How many asides a thread keeps (storage.ts thread_aside); the oldest go as new ones come. */
+const ASIDE_KEEP = 50
+/** An aside the table says is unfinished that this process is not answering: a restart lost it. */
+function unfinishedLost(id: string, status: string): boolean {
+  return (status === "waiting" || status === "running") && !asides.isLive(id)
+}
 
 /** A watch on something Frizz's own GitHub sign-in cannot read. When a missing GitHub App install explains
  *  it, the refusal hands the worker that step for the human instead of the generic checklist, which left
@@ -3830,7 +3840,7 @@ export function createRouter(ctx: AppContext) {
         // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
         // outranks that inherited ai-title, while the worker's `frizzctl title` and a human rename still
         // replace it.
-        const title = input.title ?? `${threadTitleOf(source)} (fork)`
+        const title = input.title ?? forkTitle(threadTitleOf(source), ctx.storage.allSessions().map(threadTitleOf))
         const made = await ctx.dispatcher.dispatch(
           {
             ...rest,
@@ -3850,14 +3860,15 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // ASK ASIDE (aside.ts): a read-only, unsaved answer about this thread's conversation up to its last
-    // finished turn. The mutation starts it and returns at once; the page polls `asideRun`.
+    // finished turn. The mutation keeps the aside in the thread's aside table and hands it to the server's
+    // one runner, which answers a few at a time and queues the rest; the page polls `asideRun`.
     askAside: mutation({
       input: AskAsideInput,
       output: AskAsideResult,
       handler: ({ input }) => audit("askAside", {
         project: thisProject,
         thread: input.slug,
-        detail: { question: textDigest(input.question), quoted: Boolean(input.quote) },
+        detail: { question: textDigest(input.question), quoted: Boolean(input.passage) },
       }, async (): Promise<AskAsideResult> => {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`no thread ${input.slug} in this project`)
@@ -3865,26 +3876,66 @@ export function createRouter(ctx: AppContext) {
         const transcriptId = row.transcript_id ?? row.session_id
         const end = claudeLastTurnEnd(ctx.project, transcriptId)
         if (!end) throw new RpcRefusal("this thread has no finished turn to ask about yet")
-        const id = startAside({
+        const refused = asides.refusal(ctx.project.id, input.slug)
+        if (refused) throw new RpcRefusal(refused)
+        const id = randomUUID()
+        ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, passage: input.passage ? JSON.stringify(input.passage) : null, askedAtMs: Date.now() }, ASIDE_KEEP)
+        asides.start({
+          id,
           slug: input.slug,
+          projectId: ctx.project.id,
           transcriptId,
           at: end.uuid,
           cwd: ctx.project.dir,
           executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
           question: input.question,
-          ...(input.quote ? { quote: input.quote } : {}),
+          ...(input.passage ? { quote: input.passage.quote } : {}),
           ...(row.model ? { model: row.model } : {}),
+          onChange: (p: AsideProgress) => void ctx.storage.updateThreadAside(id, { status: p.status, answer: p.answer, steps: JSON.stringify(p.steps), error: p.error ?? null }),
         })
         return { id, seenUntil: end.at }
+      }),
+    }),
+    asides: query({
+      input: AsidesInput,
+      output: AsidesResult,
+      handler: async ({ input }) => ({
+        asides: ctx.storage.listThreadAsides(input.slug, ASIDE_KEEP).map((a) => ({
+          id: a.id,
+          question: a.question,
+          at: new Date(a.asked_at).toISOString(),
+          status: unfinishedLost(a.id, a.status) ? "failed" as const : a.status,
+        })),
       }),
     }),
     asideRun: query({
       input: AsideRunInput,
       output: AsideRunView,
       handler: async ({ input }) => {
-        const run = asideRun(input.id)
-        if (!run) throw new RpcRefusal("that aside is gone; ask again")
-        return run
+        const row = ctx.storage.getThreadAside(input.id)
+        if (!row) throw new RpcRefusal("that aside is gone; ask again")
+        const lost = unfinishedLost(row.id, row.status)
+        const passage = AsidePassage.safeParse(row.passage ? JSON.parse(row.passage) : undefined)
+        const steps = (() => {
+          try {
+            const list: unknown = JSON.parse(row.steps)
+            return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []
+          } catch {
+            return []
+          }
+        })()
+        const ahead = row.status === "waiting" ? asides.ahead(row.id) : undefined
+        return {
+          id: row.id,
+          question: row.question,
+          at: new Date(row.asked_at).toISOString(),
+          status: lost ? "failed" : row.status,
+          ...(passage.success ? { passage: passage.data } : {}),
+          answer: row.answer,
+          steps,
+          ...(lost ? { error: "This aside was lost when Frizz restarted. Ask it again." } : row.error ? { error: row.error } : {}),
+          ...(ahead !== undefined ? { ahead } : {}),
+        }
       },
     }),
 

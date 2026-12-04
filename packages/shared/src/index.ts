@@ -6195,12 +6195,22 @@ export const ForkThreadResult = z.object({ slug: ThreadSlug, sessionId: z.string
 
 // ASK ASIDE (2026-12-04): a question about a thread that must not change it. The server answers it from a
 // read-only, unsaved copy of the thread's conversation up to its last finished turn (aside.ts), and the
-// page polls the run (`asideRun`) until it ends. Nothing reaches the thread unless the human sends it.
+// page polls the aside (`asideRun`) until it ends. Nothing reaches the thread unless the human sends it.
+// The server keeps each thread's recent asides (`asides`), so closing the dialog or switching device
+// loses none, and answers a few at a time across the whole server, queueing the rest.
+export const AsidePassage = z.object({
+  // The message the passage is in, and where in its text, so Keep as comment can anchor on it.
+  sourceId: z.string().min(1).max(600),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().nonnegative(),
+  quote: z.string().max(4000),
+}).strict()
+export type AsidePassage = z.infer<typeof AsidePassage>
 export const AskAsideInput = z.object({
   slug: ThreadSlug,
   question: z.string().trim().min(1).max(8000),
   // The passage the aside was asked about, when it started from a selection.
-  quote: z.string().max(4000).optional(),
+  passage: AsidePassage.optional(),
 }).strict()
 export type AskAsideInput = z.infer<typeof AskAsideInput>
 export const AskAsideResult = z.object({
@@ -6209,15 +6219,35 @@ export const AskAsideResult = z.object({
   seenUntil: z.string(),
 }).strict()
 export type AskAsideResult = z.infer<typeof AskAsideResult>
+export const AsideStatus = z.enum(["waiting", "running", "done", "failed"])
+export type AsideStatus = z.infer<typeof AsideStatus>
+// One line of a thread's aside list.
+export const AsideSummary = z.object({
+  id: z.string(),
+  question: z.string(),
+  // When it was asked (ISO).
+  at: z.string(),
+  status: AsideStatus,
+}).strict()
+export type AsideSummary = z.infer<typeof AsideSummary>
+export const AsidesInput = z.object({ slug: ThreadSlug }).strict()
+export type AsidesInput = z.infer<typeof AsidesInput>
+export const AsidesResult = z.object({
+  // Newest first.
+  asides: z.array(AsideSummary),
+}).strict()
+export type AsidesResult = z.infer<typeof AsidesResult>
 export const AsideRunInput = z.object({ id: z.string().min(1).max(100) }).strict()
 export type AsideRunInput = z.infer<typeof AsideRunInput>
-export const AsideRunView = z.object({
-  status: z.enum(["running", "done", "failed"]),
+export const AsideRunView = AsideSummary.extend({
+  passage: AsidePassage.optional(),
   // The answer so far: the newest words the aside has written, and its final reply once it is done.
   answer: z.string(),
   // What it read on the way, one short line each ("Read src/app.ts").
   steps: z.array(z.string()),
   error: z.string().optional(),
+  // While it waits: how many asides are ahead of it.
+  ahead: z.number().int().nonnegative().optional(),
 }).strict()
 export type AsideRunView = z.infer<typeof AsideRunView>
 export type ForkThreadResult = z.infer<typeof ForkThreadResult>

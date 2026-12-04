@@ -248,9 +248,6 @@ export const draftKey = {
   // The thread's PENDING INLINE COMMENTS, as one JSON list (lib/transcriptComments.ts). No session in the
   // key: a comment is on a passage of the transcript, which a resumed session still draws.
   comments: (projectDir: string | undefined, slug: string) => `comments:${threadDraftScope(projectDir, slug)}`,
-  // The thread's recent ASIDES, as one JSON list (lib/asideHistory.ts): the questions asked aside and
-  // their answers, so closing the dialog does not lose one.
-  asides: (projectDir: string | undefined, slug: string) => `asides:${threadDraftScope(projectDir, slug)}`,
   answer: (projectDir: string | undefined, slug: string, sessionId: string | undefined, messageId: string, block: number) => `answer:${threadDraftScope(projectDir, slug)}:${encodeURIComponent(sessionId ?? "unowned")}:${encodeURIComponent(messageId)}:${block}`,
   interaction: (projectDir: string | undefined, projectId: string, slug: string, sessionId: string, epoch: number, id: string, field: string) => `interaction:${projectDraftScope(projectDir)}:${encodeURIComponent(projectId)}:${draftSlug(projectDir, slug)}:${encodeURIComponent(sessionId)}:${epoch}:${encodeURIComponent(id)}:${encodeURIComponent(field)}`,
   // A REGISTERED question's free-text box. Keyed by the question's own durable id and its node path in
