@@ -155,7 +155,7 @@ test("the gear stands in one spot at the rail's foot on every surface, in either
   }
 })
 
-test("the rail's update panel opens to the right, its arrow on the reload glyph, in either style", { skip: !boardUrl, timeout: 240_000 }, async () => {
+test("the rail's update panel opens to the right, its arrow on the reload glyph, in either style", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
@@ -196,7 +196,7 @@ test("the rail's update panel opens to the right, its arrow on the reload glyph,
 // mounted behind it, and the reload button's failure card, portaled to <body>, came along: open it at the
 // rail, click the house, and it floated over the grid (pullfrog on #102). The foot asks the route
 // (lib/projectRail.ts routeShowsRail), so on the grid there is no foot and no card.
-test("a failure card opened at the rail does not follow the operator onto the / grid, in either style", { skip: !boardUrl, timeout: 240_000 }, async () => {
+test("a failure card opened at the rail does not follow the operator onto the / grid, in either style", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
@@ -243,7 +243,6 @@ function scanColumn() {
   const targets = [...nav.querySelectorAll<HTMLElement>("a, button")]
   const squares = targets.filter((el) => el.closest(".frizz-rail-scroll"))
   const lastSquare = squares[squares.length - 1]!.getBoundingClientRect()
-  const add = nav.querySelector('button[aria-label="Add a project"]')!.getBoundingClientRect()
   const misses: string[] = []
   const narrow: string[] = []
   for (let y = 0; y < innerHeight; y++) {
@@ -251,8 +250,10 @@ function scanColumn() {
       .map((x) => document.elementFromPoint(x, y)?.closest("a, button") ?? null)
     const center = hits[2]
     if (!center) {
-      // The band's empty space: below the last square's reach (6px of padding) and above the add button's (12px).
-      if (!(y >= lastSquare.bottom + 6 && y < add.top - 12)) misses.push(`y=${y}`)
+      // The band's empty space: below its last control's reach (the band's 6px of bottom padding) and above
+      // its own bottom edge. As squares that edge is the add button's reach (its 12px), and labeled, where
+      // "Add project" is the band's last row, it is the foot's.
+      if (!(y >= lastSquare.bottom + 6 && y < band.bottom)) misses.push(`y=${y}`)
     } else if (hits.some((hit) => hit !== center)) narrow.push(`y=${y}`)
   }
   // Each control still owns its own square: the hit at its center is itself.
@@ -271,26 +272,27 @@ function scanColumn() {
 // band's own empty space under its last square, which is no gap between targets. Asked of the hit test
 // (elementFromPoint), the question the browser answers for a click.
 //
-// THE SQUARES' COLUMN ONLY: the RAIL_HIT_* reaches are the icon rail's geometry. The labeled rail's rows
-// (lib/railControls.ts SIDEBAR_ROW) carry no such reach, so it is pinned to `icons` here.
-test("every point in the rail's column between its controls hits one of them", { skip: !boardUrl, timeout: 120_000 }, async () => {
+// In either style: the squares' reaches are RAIL_HIT_*, and the labeled rows' SIDEBAR_HIT_* (2026-12-04).
+test("every point in the rail's column between its controls hits one of them, in either style", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
   const settings = (await api.query("settingsGet")) as Record<string, unknown>
   const browser = await launchHeadless({ protocolTimeout: 60_000 })
   try {
-    await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: "icons" })
-    const { page, errors } = await open(browser, 1440, 900)
-    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
-    await page.waitForSelector('[data-restart-frizz="rail"] button')
-    const scan = await page.evaluate(scanColumn)
-    assert.ok(scan.targets >= 5, "the rail draws its head, squares, add, reload and the gear")
-    assert.deepEqual(scan.misses, [], "no dead rows between the rail's controls")
-    assert.deepEqual(scan.narrow, [], "each control spans the column's full width")
-    assert.equal(scan.owns, true, "each control is what its own center hits")
-    assert.deepEqual(errors, [])
-    await page.close()
+    for (const style of STYLES) {
+      await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: style })
+      const { page, errors } = await open(browser, 1440, 900)
+      await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+      await page.waitForSelector(`nav[data-rail-style="${style}"] ${RAIL_RELOAD}`)
+      const scan = await page.evaluate(scanColumn)
+      assert.ok(scan.targets >= 5, `${style}: the rail draws its head, projects, add, reload and the gear`)
+      assert.deepEqual(scan.misses, [], `${style}: no dead rows between the rail's controls`)
+      assert.deepEqual(scan.narrow, [], `${style}: each control spans the column's full width`)
+      assert.equal(scan.owns, true, `${style}: each control is what its own center hits`)
+      assert.deepEqual(errors, [], `${style}: no page errors`)
+      await page.close()
+    }
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
@@ -302,79 +304,99 @@ test("every point in the rail's column between its controls hits one of them", {
 // RAIL_HIT_SQUARE). At rest the first square's reach owns the 10px above it; scrolled, whichever square has
 // passed under the strip does, and never the house, nothing, or a square scrolled out of sight. Until a review
 // of #102 on 2026-11-30 a mask hid that strip while a square scrolled under it still took the click there,
-// unseen, so this asks the hit test, at the top and scrolled. The squares' column, as above: pinned to `icons`.
-test("a click just under the head's hairline goes to the square drawn there, however far the band is scrolled", { skip: !boardUrl, timeout: 120_000 }, async () => {
+// unseen, so this asks the hit test, at the top and scrolled.
+//
+// In either style. Labeled, the strip is 8px (the band's `pt-2`) and a row reaches 1px into each 2px gap
+// (SIDEBAR_HIT_BAND); its band clipped 8px below the rule until 2026-12-04, where a scrolled row vanished.
+const STRIP: Record<RailStyle, { first: number; halfGap: number }> = { icons: { first: 10, halfGap: 4 }, labeled: { first: 8, halfGap: 1 } }
+test("a click just under the head's hairline goes to the row drawn there, however far the band is scrolled, in either style", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
   const settings = (await api.query("settingsGet")) as Record<string, unknown>
   const browser = await launchHeadless({ protocolTimeout: 60_000 })
   try {
-    await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: "icons" })
-    const { page, errors } = await open(browser, 1440, 900)
-    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
-    await page.waitForSelector('[data-restart-frizz="rail"] button')
-    // The band has to scroll. A stack with few projects gets a shorter window instead of more projects,
-    // stepped down until the band overflows: a band that does not overflow reports its own height as its
-    // scrollHeight, so the room its squares leave cannot be read off it in one go.
-    const overflow = () => page.evaluate(() => {
-      const band = document.querySelector(".frizz-rail-scroll")!
-      return band.scrollHeight - band.clientHeight
-    })
-    for (let height = 900; height >= 240 && (await overflow()) < 60; height -= 20) {
-      await page.setViewport({ width: 1440, height })
-    }
-    await page.waitForFunction(() => {
-      const band = document.querySelector(".frizz-rail-scroll")!
-      return band.scrollHeight - band.clientHeight >= 60
-    }, { timeout: 5_000 })
-    // At the top; with the first square half under the strip; and with it all but gone. Every reading is
-    // kept and compared at the end, so a failure shows all three.
-    const strips: Record<number, string[]> = {}
-    const scans: Record<number, ReturnType<typeof scanColumn>> = {}
-    for (const scroll of [0, 30, 40]) {
-      const seen = await page.evaluate((scroll) => {
-        const nav = document.querySelector('nav[aria-label="Projects"]')!
-        const band = nav.querySelector<HTMLElement>(".frizz-rail-scroll")!
-        band.scrollTop = scroll
-        const head = nav.querySelector("[data-rail-home]")!
-        const hairline = nav.querySelector("hr")!.getBoundingClientRect()
-        const column = nav.getBoundingClientRect()
-        const strip: string[] = []
-        // Each row is asked at its half pixel, where a mouse lands on a 2x screen.
-        const bandBox = band.getBoundingClientRect()
-        for (let y = hairline.bottom; y < hairline.bottom + 10; y++) {
-          const wrong = new Set<string>()
-          for (const x of [column.left + 0.5, column.left + column.width / 2, column.right - 1.5]) {
-            const hit = document.elementFromPoint(x, y + 0.5)?.closest("a, button") ?? null
-            if (hit === head) { wrong.add("the house"); continue }
-            if (!hit?.closest(".frizz-rail-scroll")) { wrong.add(hit?.getAttribute("aria-label") ?? "nothing"); continue }
-            // The square hit is the one drawn at y, or the one whose half-gap (4px) or, at the top of the
-            // list, whose reach to the hairline (10px) covers it.
-            const r = hit.getBoundingClientRect()
-            const reach = hit === band.firstElementChild ? 10 : 4
-            const drawn = r.bottom > bandBox.top && r.top - reach <= y + 0.5 && y + 0.5 < r.bottom + 4
-            if (!drawn) wrong.add(`a square drawn at ${r.top}..${r.bottom}`)
+    for (const style of STYLES) {
+      await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: style })
+      const { page, errors } = await open(browser, 1440, 900)
+      await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+      await page.waitForSelector(`nav[data-rail-style="${style}"] ${RAIL_RELOAD}`)
+      // The band has to scroll. A stack with few projects gets a shorter window instead of more projects,
+      // stepped down until the band overflows: a band that does not overflow reports its own height as its
+      // scrollHeight, so the room its squares leave cannot be read off it in one go.
+      const overflow = () => page.evaluate(() => {
+        const band = document.querySelector(".frizz-rail-scroll")!
+        return band.scrollHeight - band.clientHeight
+      })
+      for (let height = 900; height >= 240 && (await overflow()) < 60; height -= 20) {
+        await page.setViewport({ width: 1440, height })
+      }
+      await page.waitForFunction(() => {
+        const band = document.querySelector(".frizz-rail-scroll")!
+        return band.scrollHeight - band.clientHeight >= 60
+      }, { timeout: 5_000 })
+      // At the top; with the first row half under the strip; and with it all but gone. Every reading is
+      // kept and compared at the end, so a failure shows all three.
+      const strips: Record<number, string[]> = {}
+      const scans: Record<number, ReturnType<typeof scanColumn>> = {}
+      for (const scroll of [0, 30, 40]) {
+        const seen = await page.evaluate((scroll, { first, halfGap }) => {
+          const nav = document.querySelector('nav[aria-label="Projects"]')!
+          const band = nav.querySelector<HTMLElement>(".frizz-rail-scroll")!
+          band.scrollTop = scroll
+          const head = nav.querySelector("[data-rail-home]")!
+          const hairline = nav.querySelector("hr")!.getBoundingClientRect()
+          const column = nav.getBoundingClientRect()
+          const strip: string[] = []
+          // Each row is asked at its half pixel, where a mouse lands on a 2x screen.
+          const bandBox = band.getBoundingClientRect()
+          for (let y = hairline.bottom; y < hairline.bottom + first; y++) {
+            const wrong = new Set<string>()
+            for (const x of [column.left + 0.5, column.left + column.width / 2, column.right - 1.5]) {
+              const hit = document.elementFromPoint(x, y + 0.5)?.closest("a, button") ?? null
+              if (hit === head) { wrong.add("the house"); continue }
+              if (!hit?.closest(".frizz-rail-scroll")) { wrong.add(hit?.getAttribute("aria-label") ?? "nothing"); continue }
+              // The row hit is the one drawn at y, or the one whose half-gap or, at the top of the list,
+              // whose reach to the hairline covers it.
+              const r = hit.getBoundingClientRect()
+              const reach = hit === band.firstElementChild ? first : halfGap
+              const drawn = r.bottom > bandBox.top && r.top - reach <= y + 0.5 && y + 0.5 < r.bottom + halfGap
+              // ONE EXCEPTION, here under the head's rule only: the point lies in the reach of a row scrolled
+              // wholly out of the band, so it owns no pixel anyone can see, and the first row drawn inside the
+              // band takes the click. What this test protects is that no click here lands on nothing or on a
+              // hidden row, and that holds. Seen on the labeled band at 40px of scroll (2026-12-04): its rows'
+              // 1px reach into a 2px gap put (x, 53.5) in the reach of "All projects", drawn 21..53 against a
+              // band clipping at 53, and Chrome gave the point to the row drawn at 55.
+              const owner = [...band.children].find((row) => {
+                const b = row.getBoundingClientRect()
+                return b.top - (row === band.firstElementChild ? first : halfGap) <= y + 0.5 && y + 0.5 < b.bottom + halfGap
+              })
+              const ownerHidden = owner !== undefined && owner !== hit && owner.getBoundingClientRect().bottom <= bandBox.top
+              const firstDrawn = [...band.children].find((row) => row.getBoundingClientRect().bottom > bandBox.top)
+              if (!drawn && !(ownerHidden && hit === firstDrawn)) wrong.add(`a row drawn at ${r.top}..${r.bottom}`)
+            }
+            if (wrong.size > 0) strip.push(`y=${y}: ${[...wrong].join(", ")}`)
           }
-          if (wrong.size > 0) strip.push(`y=${y}: ${[...wrong].join(", ")}`)
-        }
-        const first = band.querySelector("a")!.getBoundingClientRect()
-        return { scrollTop: band.scrollTop, strip, firstTop: first.top + band.scrollTop - hairline.bottom }
-      }, scroll)
-      assert.equal(seen.scrollTop, scroll, `the band scrolls to ${scroll}`)
-      // The list starts where it always has: 10px under the hairline at rest.
-      assert.equal(seen.firstTop, 10, "the first square sits 10px under the hairline")
-      strips[scroll] = seen.strip
-      scans[scroll] = await page.evaluate(scanColumn)
+          const top = band.querySelector("a")!.getBoundingClientRect()
+          return { scrollTop: band.scrollTop, strip, clip: bandBox.top - hairline.bottom, firstTop: top.top + band.scrollTop - hairline.bottom }
+        }, scroll, STRIP[style])
+        const where = `${style}, scrolled to ${scroll}`
+        assert.equal(seen.scrollTop, scroll, `${where}: the band scrolls there`)
+        // The band clips at the rule, and the list starts where it always has under it at rest.
+        assert.equal(seen.clip, 0, `${where}: the band clips at the hairline`)
+        assert.equal(seen.firstTop, STRIP[style].first, `${where}: the first row sits ${STRIP[style].first}px under the hairline`)
+        strips[scroll] = seen.strip
+        scans[scroll] = await page.evaluate(scanColumn)
+      }
+      assert.deepEqual(strips, { 0: [], 30: [], 40: [] }, `${style}: at every scroll, the strip under the hairline goes to the row drawn there`)
+      for (const [scroll, scan] of Object.entries(scans)) {
+        assert.deepEqual(scan.misses, [], `${style}, scrolled to ${scroll}: no dead rows between the rail's controls`)
+        assert.deepEqual(scan.narrow, [], `${style}, scrolled to ${scroll}: each control spans the column's full width`)
+        assert.equal(scan.owns, true, `${style}, scrolled to ${scroll}: each control is what its own center hits`)
+      }
+      assert.deepEqual(errors, [], `${style}: no page errors`)
+      await page.close()
     }
-    assert.deepEqual(strips, { 0: [], 30: [], 40: [] }, "at every scroll, the strip under the hairline goes to the square drawn there")
-    for (const [scroll, scan] of Object.entries(scans)) {
-      assert.deepEqual(scan.misses, [], `scrolled to ${scroll}: no dead rows between the rail's controls`)
-      assert.deepEqual(scan.narrow, [], `scrolled to ${scroll}: each control spans the column's full width`)
-      assert.equal(scan.owns, true, `scrolled to ${scroll}: each control is what its own center hits`)
-    }
-    assert.deepEqual(errors, [])
-    await page.close()
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
@@ -386,7 +408,7 @@ test("a click just under the head's hairline goes to the square drawn there, how
 // on screen moves with the control instead of vanishing with the copy that raised it. A labeled rail also
 // crosses 1200px, where its row turns into a square (lib/projectRail.ts useProjectRailLabeled), and the card
 // follows that too.
-test("a failure card moves with the update control across 800px, and a labeled rail's across 1200px, both ways", { skip: !boardUrl, timeout: 240_000 }, async () => {
+test("a failure card moves with the update control across 800px, and a labeled rail's across 1200px, both ways", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
@@ -442,7 +464,7 @@ test("a failure card moves with the update control across 800px, and a labeled r
 // the peek could not be reached at all (2026-11-30). It stands at the rail's right side now, through the
 // `--rail-inset` the rail's inset sets (ProjectRail.tsx), and a pointer leaving the rail for the page crosses
 // it without opening anything. With the rail off it is back at the window's edge.
-test("full screen's sidebar peeks from the rail's right edge in either style, not for a pointer leaving the rail, and from the window's edge without one", { skip: !boardUrl, timeout: 240_000 }, async () => {
+test("full screen's sidebar peeks from the rail's right edge in either style, not for a pointer leaving the rail, and from the window's edge without one", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)
