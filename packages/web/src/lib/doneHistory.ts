@@ -3,6 +3,7 @@ import { proxy, subscribe, useSnapshot } from "valtio"
 import type { BoardDoneInput, BoardDonePage, BoardSnapshot, BoardThreadsInput, BoardThreadsResult, DoneCursor, ThreadView } from "@frizz/shared"
 import { compareDone, doneBandThread, doneCursorOf, isChildThread } from "@frizz/shared"
 import { listedChildThread } from "./childThreads.ts"
+import { createListeners, type Listeners } from "./listeners.ts"
 import { splitThreadKey } from "./threadKey.ts"
 
 // THE DONE THREADS A BOARD DID NOT SEND, read as they are needed.
@@ -353,25 +354,25 @@ const LOOKUP_RETRY_MS = 2_000
 const LOOKUP_RETRY_MAX_MS = 30_000
 // The lookups waiting out a failed read, by scope. A new board read of the scope ends their wait at once:
 // it outdates their question, and whoever waits on one has to ask the new read instead (requestThread).
-const retryWaits = new Map<string, Set<() => void>>()
+const retryWaits = new Map<string, Listeners>()
 
 function endRetryWaits(scope: string): void {
   const waiting = retryWaits.get(scope)
   retryWaits.delete(scope)
-  for (const end of waiting ?? []) end()
+  waiting?.notify()
 }
 
 function retryWait(scope: string, ms: number): Promise<void> {
   return new Promise((resolve) => {
-    const waiting = retryWaits.get(scope) ?? new Set<() => void>()
+    const waiting = retryWaits.get(scope) ?? createListeners()
     retryWaits.set(scope, waiting)
     const end = () => {
       clearTimeout(timer)
-      waiting.delete(end)
+      off()
       resolve()
     }
     const timer = setTimeout(end, ms)
-    waiting.add(end)
+    const off = waiting.subscribe(end)
   })
 }
 
