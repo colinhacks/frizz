@@ -6329,6 +6329,7 @@ export function createRouter(ctx: AppContext) {
           path: relative(entry.path, choice.path),
           reason: choice.reason,
           version: choice.hash,
+          bytes: choice.bytes,
         }))
         const current = icon && choices.find((choice) => join(entry.path, choice.path) === icon)
         return { choices, current: current ? current.path : null }

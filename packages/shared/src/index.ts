@@ -8775,6 +8775,8 @@ export const ProjectIconChoices = z.object({
     reason: z.string(),
     /** A hash of its bytes, so a tile's URL changes when the file does. */
     version: z.string(),
+    /** Its size on disk: the tile draws the original, and a 1.5 MB PNG of a logo also shipped as an 8 KB SVG is a cost worth seeing. */
+    bytes: z.number(),
   })),
   /** The choice the project wears now, or null when it wears none of them (an upload, or no icon). */
   current: z.string().nullable(),
