@@ -339,8 +339,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
       "x-content-type-options": "nosniff",
     }
-    const known = (c.req.header("if-none-match") ?? "").split(",").map((tag) => tag.trim().replace(/^W\//u, ""))
-    if (known.includes(r.etag.replace(/^W\//u, "")) || known.includes("*")) return c.body(null, 304, headers)
+    if (etagMatches(c.req.header("if-none-match"), r.etag)) return c.body(null, 304, headers)
     // An SVG is text and has no rendition, so compression is its size win: the logos on the maintainer's
     // machine shrink 3–6x as brotli (keyward's 2.8 KB to 0.5 KB). A PNG is compressed already. The
     // ETag is weak, so one tag serves either encoding.
