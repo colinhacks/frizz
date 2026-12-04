@@ -157,6 +157,16 @@ export const BOOT_FILL_FOLLOW_MS = 450
 export const BOOT_FILL_CREEP_MS = 2500
 export const BOOT_FILL_CREEP_SETTLED_MS = 6 * BOOT_FILL_CREEP_MS
 
+/**
+ * Silence a card shows. The launcher answers the status poll all through a restart, its own child down or
+ * not, so a launcher that stops answering is gone (killed, crashed) or out of reach. The card used to go on
+ * as if the step were running until a page gave up minutes later, and the track's creeping fill made that
+ * read as further along than a spinner had. After this long the running step is stalled, its reading the
+ * silence: `${BOOT_SILENT_LEAD} 12s`. Both renderers (web PageFrame.tsx and the recovery page) take both.
+ */
+export const BOOT_SILENT_MS = 10_000
+export const BOOT_SILENT_LEAD = "Nothing has answered for"
+
 export interface BootPhase {
   key: BootPhaseKey
   label: string

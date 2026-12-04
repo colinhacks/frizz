@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS } from "@frizz/shared/boot-view"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_SILENT_LEAD, BOOT_SILENT_MS } from "@frizz/shared/boot-view"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
@@ -372,21 +372,26 @@ const RECOVERY_SCRIPT = `
   function phases(view){
     var ps=view.phases
     if(!ps){track.hidden=true;nowBox.hidden=true;steps.classList.remove("sr");return}
-    var key=ps.map(function(p){return p.key}).join(),t=performance.now()
+    var key=ps.map(function(p){return p.key}).join(),t=performance.now(),changed=key!==run
     if(key!==run){
       run=key;bars.textContent="";names.textContent=""
       fills=ps.map(function(p){
         var i=document.createElement("i"),b=document.createElement("b"),n=document.createElement("span"),l=document.createElement("span"),sh=document.createElement("span")
         i.appendChild(b);bars.appendChild(i);l.className="long";sh.className="short";l.textContent=p.label;sh.textContent=p.short;n.appendChild(l);n.appendChild(sh);names.appendChild(n)
-        return {i:i,b:b,n:n,v:p.exact!=null?p.exact:p.creep?p.creep[0]:0,base:p.creep?p.creep[0]:0,since:t}
+        // Drawn at its reading from the start: the frames write a width only when it moves.
+        var v=p.exact!=null?p.exact:p.creep?p.creep[0]:0;b.style.width=(v*100).toFixed(2)+"%"
+        return {i:i,b:b,n:n,v:v,base:p.creep?p.creep[0]:0,since:t}
       })
     }
     ps.forEach(function(p,k){
-      var f=fills[k];f.i.className=p.state;f.n.className=p.state
+      var f=fills[k]
+      // The poll answers every second with the same reading most of the time: only a change runs frames.
+      if(f.i.className!==p.state||f.exact!==p.exact||String(f.creep)!==String(p.creep))changed=true
+      f.i.className=p.state;f.n.className=p.state
       if(p.exact==null&&p.creep&&(f.exact!=null||!f.creep||f.creep[0]!==p.creep[0]||f.creep[1]!==p.creep[1])){f.base=Math.max(f.v,p.creep[0]);f.since=t}
       f.exact=p.exact;f.creep=p.creep
     })
-    track.hidden=false;steps.classList.add("sr");track.classList.remove("held");kick()
+    track.hidden=false;steps.classList.add("sr");track.classList.remove("held");if(changed)kick()
     var now=view.now
     if(now){
       nowBox.hidden=false;nowBox.className="now "+now.state;mark(nowIc,now.state)
@@ -420,6 +425,18 @@ const RECOVERY_SCRIPT = `
     cancelAnimationFrame(raf);raf=0;track.classList.add("held")
     if(!nowBox.hidden&&nowBox.classList.contains("live"))mark(nowIc,"todo")
     if(openNow.hidden)callout.hidden=true
+  }
+  // The launcher stopped answering mid-boot (BOOT_SILENT_MS): the running step is stalled, its fill held,
+  // its reading the silence, and Open Frizz now withdrawn, as the board's card does. The next answer
+  // draws the view again.
+  var heard=Date.now(),SILENT=${BOOT_SILENT_MS}
+  function silence(ms){
+    if(nowBox.hidden)return
+    nowBox.className="now stalled";mark(nowIc,"stalled");nowNote.hidden=true;nowLine.classList.remove("refused")
+    nowLine.textContent=${JSON.stringify(BOOT_SILENT_LEAD)}+" "+(ms<60000?Math.floor(ms/1000)+"s":Math.floor(ms/60000)+"m")
+    fills.forEach(function(f){if(f.i.className==="live"){f.i.className="stalled";f.n.className="stalled";f.exact=null;f.creep=null}})
+    openNow.hidden=true;calloutText.textContent="";calloutText.title=""
+    if(dot.getAttribute("data-state")!=="stalled")dot.setAttribute("data-state","stalled")
   }
 
   function render(view){
@@ -482,7 +499,7 @@ const RECOVERY_SCRIPT = `
     }
     showLog("")
     if(status.state==="restarting"&&status.progress){
-      told="progress"
+      told="progress";heard=Date.now()
       render(status.progress)
       actions.hidden=true
       var now=JSON.stringify(status.progress.steps)+(status.progress.opening?"o":"")
@@ -519,6 +536,7 @@ const RECOVERY_SCRIPT = `
       return readStatus().then(function(status){
         var advanced=narrate(status)
         if(stopped)return
+        if(!status&&told==="progress"&&Date.now()-heard>=SILENT)silence(Date.now()-heard)
         if(advanced)deadline=Date.now()+BUDGET
         if(Date.now()>deadline){halt(told==="progress"?"Nothing has moved for 2m. This page stopped checking.":"No answer after 2m. This page stopped checking.",false);return}
         if(told==="progress"){delay=LIVE}

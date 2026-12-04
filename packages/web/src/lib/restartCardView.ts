@@ -1,4 +1,4 @@
-import { BOOT_PREPARED_LABELS, BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
+import { BOOT_PREPARED_LABELS, BOOT_RUNTIME_NAMES, BOOT_SILENT_LEAD, BOOT_SILENT_MS, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
 import { formatBootElapsed } from "../components/BootProgress.tsx"
 
 // ONE CARD FOR THE WHOLE RESTART (2026-12-02). The overlay drew two cards for one restart: a plain one
@@ -171,13 +171,8 @@ export function readyCardView(last: BootView, version: string | undefined): Boot
 /** How long the ready frame holds before the page reloads or the card closes. */
 export const READY_BEAT_MS = 500
 
-/**
- * Silence the card shows. The launcher answers the status poll all through a restart, its own child down
- * or not, so a launcher that stops answering is gone (killed, crashed) or out of reach. The card used to
- * go on as if the step were running until the hold's three-minute deadline put up "Frizz did not come
- * back", and the phase track's creeping fill made that read as further along than a spinner had.
- */
-export const CARD_SILENT_MS = 10_000
+/** Silence the card shows (@frizz/shared BOOT_SILENT_MS): before it, the hold's three-minute notice was all. */
+export const CARD_SILENT_MS = BOOT_SILENT_MS
 
 /**
  * The card's view once nothing has answered for `silentFor` (house grammar): the running step, or the next
@@ -190,7 +185,7 @@ export function silentCardView(view: BootView, silentFor: string): BootView {
   const silent: BootView = {
     ...view,
     openNow: false,
-    steps: view.steps.map((step, i) => (i === at ? { ...step, state: "stalled", meta: `Nothing has answered for ${silentFor}` } : step)),
+    steps: view.steps.map((step, i) => (i === at ? { ...step, state: "stalled", meta: `${BOOT_SILENT_LEAD} ${silentFor}` } : step)),
   }
   // Nothing is there to take "Open Frizz now", so neither the button nor the words about it stay.
   delete silent.callout

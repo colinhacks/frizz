@@ -260,8 +260,10 @@ function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) 
       kick.current = () => {}
     }
   }, [])
-  // Each render carries a reading (a poll, a tick, the ready frame): run the frames until it is reached.
-  useEffect(() => kick.current())
+  // A new reading (a poll that moved a phase, the ready frame) runs the frames until it is reached. Keyed on
+  // the reading, not the render: the 500ms poll and the clock's tick render the card with nothing new.
+  const reading = `${ready}|${phases.map((phase) => `${phase.key}:${phase.state}:${phase.exact ?? ""}:${phase.creep?.join("-") ?? ""}`).join()}`
+  useEffect(() => kick.current(), [reading])
   return (
     // The names switch to their short spelling where four phases share a phone's width.
     <div aria-hidden="true" className="@container mt-4 grid gap-1">
