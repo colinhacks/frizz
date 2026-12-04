@@ -209,12 +209,14 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   const labelled = tiles.some((tile) => tile.entry.caption)
   const images: LightboxImage[] = shown.map((tile) => ({ ...lightboxImage(tile.entry, tile.path!), ...(project ? { project } : {}) }))
   const strip = shown.length > 1 && width < STRIP_WIDTH && rows.some((row) => row.height < STRIP_BELOW)
-  const pictureProps = (tile: Tile, index: number) => {
+  // `drawnWidth` is the tile's width in CSS px as it is laid out, which sizes the copy it asks for.
+  const pictureProps = (tile: Tile, index: number, drawnWidth: number) => {
     const drawn = knownRatioOf(tile)
     return {
       tile,
       project,
       lazy,
+      drawnWidth,
       ratio: ratioOf(tile),
       labelled,
       onOpen: () => openLightbox(images, index),
@@ -249,14 +251,14 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
     <div ref={setRowsEl} data-lightbox-gallery className="flex w-full min-w-0 flex-col gap-1.5">
       {strip ? (
         <GalleryStrip width={width} ratios={shown.map(ratioOf)} labelled={labelled}>
-          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index)} drawnWidth={box.width} box={box} />}
+          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index, box.width)} box={box} />}
         </GalleryStrip>
       ) : rows.map((row) => (
         // A row capped at MAX_ROW_HEIGHT is narrower than the mat, and centers in it the way a lone
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
           {shown.slice(row.start, row.end).map((tile, offset) => (
-            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset)} drawnWidth={row.height * ratioOf(tile)} />
+            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
           ))}
         </div>
       ))}
