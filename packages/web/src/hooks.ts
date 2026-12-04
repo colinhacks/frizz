@@ -383,6 +383,11 @@ export function useTranscript(slug: string, opts: { poll: boolean }) {
     // window a second time, on every return to the app. The file groups the page also carries are
     // refreshed by a read of their own while the rail lists them (lib/threadFilesRefresh.ts).
     refetchOnWindowFocus: () => !transcriptFedBySocket(slug),
+    // The network coming back (a phone changing networks) is the same return: the socket's reconnect
+    // resubscribes naming the window held and gets the tail. Read here as well, the window came down
+    // twice, and the resubscribe, sent before this read landed, named the stale window (driven
+    // 2026-12-04: 13 new messages sent twice).
+    refetchOnReconnect: () => !transcriptFedBySocket(slug),
     // Serve a revisited thread from cache instead of re-reading it — see transcriptStaleTime above for
     // the activity gate that keeps that from ever showing a transcript the board says has moved on.
     // Nothing that keeps a LIVE thread live goes through here: the socket push writes the cache
