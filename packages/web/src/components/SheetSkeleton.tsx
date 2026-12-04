@@ -75,6 +75,20 @@ export function DocumentSkeleton({ label }: { label: string }) {
   )
 }
 
+/** A PDF on its way: a page in a letter page's shape at the sheet's width, its first lines as bones. The
+ *  browser's own viewer only mounts once the file's read lands (MarkdownDrawer.tsx PdfView), so until then
+ *  this is the reader's only sign of the wait; the viewer draws its own from there. */
+export function PdfSkeleton({ label }: { label: string }) {
+  const reveal = useSkeletonReveal(label)
+  return (
+    <div role="status" aria-label={label} data-pdf-skeleton className={`skeleton-reveal ${FADES_OUT}`} style={reveal}>
+      <div className="aspect-[8.5/11] w-full rounded-sm border border-border px-[8%] py-[9%]">
+        <DocumentBones />
+      </div>
+    </div>
+  )
+}
+
 /** The type of a file's source view, shared by its `<pre>` (MarkdownDrawer, FileViewerPanel) and its placeholder. */
 export const SOURCE_TYPE_CLASS = "font-mono-keep text-[12px] leading-5"
 
@@ -194,7 +208,11 @@ export function ChangelogSkeleton({ nav }: { nav: ChangelogNav }) {
         <ReleasePageSkeleton />
       ) : (
         <div className={CHANGELOG_CLASS.page}>
-          <ChangelogPackageSwitch product={nav.product} onChange={nav.setProduct} />
+          {/* Drawn for real but inert: the view replaces this tree when its code lands, so a switch that could
+              take focus here would drop it at the hand-over. */}
+          <div inert>
+            <ChangelogPackageSwitch product={nav.product} onChange={nav.setProduct} />
+          </div>
           <ReleaseListSkeleton />
         </div>
       )}

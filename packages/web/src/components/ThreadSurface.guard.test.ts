@@ -207,8 +207,8 @@ test("every sheet draws its own placeholders while it reads, and nothing draws t
   assert.deepEqual(production.filter((file) => mark.test(sources.get(file)!)), [], "no file names the mark's loader")
   const sheets: [file: string, placeholders: string[]][] = [
     ["components/ThreadDrawer.tsx", ["DocumentSkeleton"]],
-    ["components/MarkdownDrawer.tsx", ["DocumentSkeleton", "SourceSkeleton"]],
-    ["components/FileViewerPanel.tsx", ["DocumentSkeleton", "SourceSkeleton"]],
+    ["components/MarkdownDrawer.tsx", ["DocumentSkeleton", "SourceSkeleton", "PdfSkeleton"]],
+    ["components/FileViewerPanel.tsx", ["DocumentSkeleton", "SourceSkeleton", "PdfSkeleton"]],
     ["components/ChangelogDrawer.tsx", ["ReleaseListSkeleton", "ReleasePageSkeleton"]],
     ["components/lazySurfaces.tsx", ["ChangelogSkeleton"]],
   ]

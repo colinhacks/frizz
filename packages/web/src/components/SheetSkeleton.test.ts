@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { createElement, type ReactElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { ChangelogNav } from "../lib/changelogNav.ts"
-import { ChangelogSkeleton, DocumentSkeleton, ReleaseListSkeleton, ReleasePageSkeleton, SourceSkeleton } from "./SheetSkeleton.tsx"
+import { ChangelogSkeleton, DocumentSkeleton, PdfSkeleton, ReleaseListSkeleton, ReleasePageSkeleton, SourceSkeleton } from "./SheetSkeleton.tsx"
 
 // A sheet that is still reading draws the shape of what it will show, never the Frizz mark, and a screen
 // reader hears the one wait it is in.
@@ -16,6 +16,7 @@ test("each sheet's placeholder is one status named by its wait, drawn in bones r
   const cases: [name: string, element: ReactElement, label: string][] = [
     ["document", createElement(DocumentSkeleton, { label: "Loading document" }), "Loading document"],
     ["source", createElement(SourceSkeleton, { label: "Loading file" }), "Loading file"],
+    ["pdf", createElement(PdfSkeleton, { label: "Loading file" }), "Loading file"],
     ["release list", createElement(ReleaseListSkeleton), "Loading changelog"],
     ["release page", createElement(ReleasePageSkeleton), "Loading changelog"],
   ]
@@ -44,6 +45,7 @@ test("a document's placeholder is real headings and paragraphs under .md-body, s
 test("the changelog's fallback draws the real package switch over the list's placeholder, or a release's page", () => {
   const list = renderToStaticMarkup(createElement(ChangelogSkeleton, { nav: nav(null) }))
   assert.match(list, /role="radiogroup" aria-label="Package"/, "the switch is drawn for real")
+  assert.match(list, /<div inert="">[^]*role="radiogroup"/, "but inert, so the hand-over to the view drops no focus")
   assert.match(list, />Frizz</)
   assert.match(list, />npx frizz</)
   assert.deepEqual(statuses(list), ["Loading changelog"])

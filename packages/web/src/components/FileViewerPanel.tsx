@@ -18,7 +18,7 @@ import { BinaryFileNotice, Frontmatter, FOOTER_STYLE, OpenAction, PdfView } from
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
-import { DocumentSkeleton, SOURCE_TYPE_CLASS, SourceSkeleton } from "./SheetSkeleton.tsx"
+import { DocumentSkeleton, PdfSkeleton, SOURCE_TYPE_CLASS, SourceSkeleton } from "./SheetSkeleton.tsx"
 
 // The /full page's SPLIT file viewer: the same built-in markdown reader as MarkdownDrawer, framed as
 // a PANEL BESIDE the thread instead of a sheet over it — on /full the transcript is the whole point,
@@ -224,8 +224,8 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
         {pdf && body.data ? (
           <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
         ) : body.isLoading ? (
-          // A PDF's frame is the browser's own viewer, which draws its own wait: nothing stands in for it.
-          pdf ? null : view === "source" ? <SourceSkeleton label="Loading file" /> : <DocumentSkeleton label="Loading file" />
+          // A PDF's viewer mounts only once this read lands, so its page stands in until then.
+          pdf ? <PdfSkeleton label="Loading file" /> : view === "source" ? <SourceSkeleton label="Loading file" /> : <DocumentSkeleton label="Loading file" />
         ) : body.error ? (
           <div className="text-[13px] text-danger-90">Couldn’t read this file: {(body.error as Error).message}</div>
         ) : body.data?.binary ? (
