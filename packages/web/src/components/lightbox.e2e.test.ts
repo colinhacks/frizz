@@ -266,14 +266,17 @@ test("on a phone, a gallery whose rows would be thumbnails is a strip that scrol
     const strips = await page.$$("[data-fixture-message] [data-lightbox-strip]")
     const last = strips[strips.length - 1]
     await last.evaluate((el) => el.scrollIntoView({ block: "center" }))
-    const stops: { count: string | null | undefined; left: number }[] = []
+    const stops: { current: number; left: number }[] = []
     for (const n of [3, 2, 1]) {
       await last.evaluate((el, n) => el.querySelector<HTMLElement>(`button[aria-label='Show picture ${n} of 3']`)!.click(), n)
       // Settled: a smooth scroll names its picture before it stops moving.
       await new Promise((r) => setTimeout(r, 800))
-      stops.push(await last.evaluate((el) => ({ count: el.querySelector("[data-lightbox-strip-count]")?.textContent, left: Math.round(el.querySelector<HTMLElement>(":scope > div")!.scrollLeft) })))
+      stops.push(await last.evaluate((el) => ({
+        current: [...el.querySelectorAll("button[aria-label^='Show picture']")].findIndex((dot) => dot.getAttribute("aria-current") === "true"),
+        left: Math.round(el.querySelector<HTMLElement>(":scope > div")!.scrollLeft),
+      })))
     }
-    assert.deepEqual(stops.map((stop) => stop.count), ["3 / 3", "2 / 3", "1 / 3"])
+    assert.deepEqual(stops.map((stop) => stop.current), [2, 1, 0])
     assert.equal(new Set(stops.map((stop) => stop.left)).size, 3, `two dots scrolled to one place: ${JSON.stringify(stops)}`)
     assert.deepEqual(errors, [])
   } finally {
@@ -775,7 +778,7 @@ test("on a phone's answer sheet, a picture in an option opens the viewer without
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
     // The sheet's gallery is a strip at this width, and its dots page through it without picking.
     await (await page.$("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']"))!.tap()
-    await page.waitForFunction(() => document.querySelector("[data-answer-sheet] [data-lightbox-strip-count]")?.textContent === "2 / 2")
+    await page.waitForFunction(() => document.querySelector("[data-answer-sheet] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")?.getAttribute("aria-current") === "true")
     assert.deepEqual(await page.evaluate(() => window.__sheetPicks), [], "paging the gallery picked its option")
     await (await page.$("[data-answer-sheet] [data-answer-option] img[data-local-path]"))!.tap()
     await page.waitForSelector("[data-lightbox]")
