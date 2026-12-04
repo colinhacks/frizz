@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { QueryClient } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
-import { FILES_RETURN_STALE_MS, noteThreadFilesRead, refreshThreadFilesOnReturn } from "./threadFilesRefresh.ts"
+import { DrawnRefreshGate, FILES_RETURN_STALE_MS, noteThreadFilesRead, refreshThreadFiles, refreshThreadFilesOnReturn } from "./threadFilesRefresh.ts"
 
 // A return to the app on a thread the socket pushes skips the page's focus read (it would be the whole
 // window again), so the rail's file groups — which ride only that read — are refreshed by a read of their
@@ -47,4 +47,61 @@ test("a return to a socket-fed thread refreshes the rail's file groups alone, ke
   assert.equal(await refreshThreadFilesOnReturn(qc, "t", deps), true)
   assert.equal(await refreshThreadFilesOnReturn(qc, "uncached", deps), false)
   qc.clear()
+})
+
+// The rail's edges (a file-changing tool call landing, a turn ending) read the groups alone too. They
+// re-read the whole transcript page until 2026-12-04: the full window again on every edit.
+test("an edge reads the file groups alone, whatever their age, and never refetches the transcript", async () => {
+  const qc = new QueryClient()
+  const messages = [{ role: "assistant", text: "wrote it" }]
+  let pageReads = 0
+  qc.setQueryDefaults(["transcript", "e"], { queryFn: async () => (pageReads++, { messages: [] }) })
+  qc.setQueryData(["transcript", "e"], { messages, editedFiles: [] }, { updatedAt: 2_000 })
+  const reads: string[] = []
+  const read = async (key: string): Promise<ThreadFiles> => (reads.push(key), { editedFiles: [{ path: "/repo/new.ts" }] as never })
+
+  noteThreadFilesRead("e") // a page read a moment ago: an edge reads anyway, because the edge is news
+  assert.equal(await refreshThreadFiles(qc, "e", read), true)
+  assert.equal(await refreshThreadFiles(qc, "e", read), true)
+  assert.deepEqual(reads, ["e", "e"])
+  assert.equal(pageReads, 0, "the transcript page is not read")
+  const data = qc.getQueryData<{ messages: unknown[]; editedFiles?: { path: string }[] }>(["transcript", "e"])
+  assert.equal(data?.messages, messages)
+  assert.equal(data?.editedFiles?.[0]?.path, "/repo/new.ts")
+  assert.equal(qc.getQueryState(["transcript", "e"])?.dataUpdatedAt, 2_000)
+
+  // An edge's read counts toward a return's staleness: a return right after it reads nothing.
+  assert.equal(await refreshThreadFilesOnReturn(qc, "e", { fedBySocket: () => true, read }), false)
+  assert.equal(await refreshThreadFiles(qc, "uncached-edge", read), false)
+  qc.clear()
+})
+
+// The full-screen page mounts the rail in a side pane that is hidden below the split width, so on a phone
+// it is mounted and never drawn. Its reads are owed instead of made, and paid once when it is drawn.
+test("a rail that is mounted but not drawn owes its reads, and pays them once when it is drawn", () => {
+  let drawn = false
+  let refreshes = 0
+  const refresh = () => void refreshes++
+  const gate = new DrawnRefreshGate(() => drawn)
+
+  gate.run(refresh)
+  gate.run(refresh)
+  gate.settle(refresh) // the box changed while still hidden
+  assert.equal(refreshes, 0, "nothing is read for a rail nobody sees")
+
+  drawn = true
+  gate.settle(refresh)
+  assert.equal(refreshes, 1, "drawn: one read for every edge that went by")
+  gate.settle(refresh)
+  assert.equal(refreshes, 1, "and not again on the next resize")
+
+  gate.run(refresh)
+  assert.equal(refreshes, 2, "a drawn rail reads on the edge itself")
+
+  drawn = false
+  gate.run(refresh)
+  gate.reset() // another thread: its own page read brings its groups
+  drawn = true
+  gate.settle(refresh)
+  assert.equal(refreshes, 2)
 })

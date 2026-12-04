@@ -8,7 +8,7 @@ import { shellWatched, threadOps } from "../lib/threadOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
 import { newestFileChangeKey } from "../lib/editedFilesRefresh.ts"
-import { refreshThreadFilesOnReturn } from "../lib/threadFilesRefresh.ts"
+import { DrawnRefreshGate, refreshThreadFiles, refreshThreadFilesOnReturn } from "../lib/threadFilesRefresh.ts"
 import { transcriptFedBySocket } from "../api/transcript-live.ts"
 import { rpc } from "../api/rpc.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -256,10 +256,40 @@ function urlHost(target: string): string {
 // and one read after the burst is the whole point.
 const FILES_REFRESH_DEBOUNCE_MS = 1500
 
-// Re-reads the transcript page — the only carrier of `editedFiles` — on the two edges
-// lib/editedFilesRefresh.ts describes: a newer file-changing tool call, and the turn ending. Neither
-// fires on mount, nor when the first page lands: that read is already fresh.
-function useEditedFilesRefresh(slug: string, loaded: boolean, changeKey: string | undefined, turnLive: boolean) {
+const readThreadFiles = (key: string) => rpc.threadFiles({ slug: key })
+
+// Whether the rail is drawn, not merely mounted: below the split width the full-screen page's side pane is
+// `hidden`, and an element under `display: none` has no client rects.
+function railDrawn(rail: { current: HTMLElement | null }): boolean {
+  return (rail.current?.getClientRects().length ?? 0) > 0
+}
+
+// The gate every rail read goes through (lib/threadFilesRefresh.ts DrawnRefreshGate): a rail mounted
+// under a hidden pane owes its reads instead of making them, and pays once when it is drawn. A
+// ResizeObserver sees the box go from nothing to something, which is what being drawn again is.
+function useDrawnRefreshGate(slug: string, rail: { current: HTMLElement | null }): DrawnRefreshGate {
+  const client = useQueryClient()
+  const gate = useRef<DrawnRefreshGate | null>(null)
+  gate.current ??= new DrawnRefreshGate(() => railDrawn(rail))
+  useEffect(() => {
+    const owner = gate.current!
+    owner.reset()
+    const el = rail.current
+    if (!el || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => owner.settle(() => void refreshThreadFiles(client, slug, readThreadFiles)))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [client, slug, rail])
+  return gate.current
+}
+
+// Reads the file groups alone (`threadFiles`) on the two edges lib/editedFilesRefresh.ts describes: a newer
+// file-changing tool call, and the turn ending. Neither fires on mount, nor when the first page lands: that
+// read is already fresh. It re-read the whole transcript page for them until 2026-12-04, the full window
+// again on every edit, and on a phone, where the rail is mounted but never drawn, for nobody (audit
+// finding 11). The messages need no read here: the socket pushes them, and a thread it does not push
+// polls its page on its own.
+function useEditedFilesRefresh(slug: string, loaded: boolean, changeKey: string | undefined, turnLive: boolean, gate: DrawnRefreshGate) {
   const client = useQueryClient()
   const seen = useRef({ slug, loaded, changeKey, turnLive })
   // The pending read lives in a ref, not in the edge effect's cleanup: that cleanup runs on EVERY dep
@@ -275,19 +305,19 @@ function useEditedFilesRefresh(slug: string, loaded: boolean, changeKey: string 
     if (!wrote && !rested) return
     clearTimeout(timer.current)
     timer.current = setTimeout(() => {
-      void client.refetchQueries({ queryKey: ["transcript", slug], exact: true, type: "active" })
+      gate.run(() => void refreshThreadFiles(client, slug, readThreadFiles))
     }, FILES_REFRESH_DEBOUNCE_MS)
-  }, [client, slug, loaded, changeKey, turnLive])
+  }, [client, slug, loaded, changeKey, turnLive, gate])
 }
 
 // On a return to the app, the file groups alone, while the socket keeps the messages current and the
 // transcript's own focus read is skipped (lib/threadFilesRefresh.ts). Mounted with the rail: the groups
-// are only read where something lists them.
-function useFilesRefreshOnReturn(slug: string) {
+// are only read where something lists them, and only while it is drawn.
+function useFilesRefreshOnReturn(slug: string, gate: DrawnRefreshGate) {
   const client = useQueryClient()
   useEffect(() => focusManager.subscribe((focused) => {
-    if (focused) void refreshThreadFilesOnReturn(client, slug, { fedBySocket: transcriptFedBySocket, read: (key) => rpc.threadFiles({ slug: key }) })
-  }), [client, slug])
+    if (focused) gate.run(() => void refreshThreadFilesOnReturn(client, slug, { fedBySocket: transcriptFedBySocket, read: readThreadFiles }))
+  }), [client, slug, gate])
 }
 
 // Toggle one registered checkout's fold without moving any sibling checkout on the same thread.
@@ -322,8 +352,10 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   const changeHeads = changesHeads(changes)
   const homeDir = useHomeDir()
   const changeKey = useMemo(() => newestFileChangeKey(transcript.data?.messages ?? []), [transcript.data?.messages])
-  useEditedFilesRefresh(thread.id, transcript.data !== undefined, changeKey, thread.runtime === "running" || thread.runtime === "spawning")
-  useFilesRefreshOnReturn(thread.id)
+  const rail = useRef<HTMLElement | null>(null)
+  const filesGate = useDrawnRefreshGate(thread.id, rail)
+  useEditedFilesRefresh(thread.id, transcript.data !== undefined, changeKey, thread.runtime === "running" || thread.runtime === "spawning", filesGate)
+  useFilesRefreshOnReturn(thread.id, filesGate)
   // THE ROWS ARE lib/threadOps' — what the line of counts over the prompt box and its panels list, by the
   // same rules, because on /full this rail is that line's replacement (ff185621) and a row it drops is
   // shown nowhere. All but the human's to-dos, which beside this rail the line keeps drawing (ChatView
@@ -429,7 +461,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     //
     // Keyed on the thread, so another thread's rail opens at its top: the full-screen page moves from one
     // thread to the next without remounting this (scrollViews.guard.test.ts).
-    <aside key={thread.id} data-focus-rail aria-label="Thread activity" className="flex h-full shrink-0 flex-col overflow-y-auto px-4 [view-transition-name:thread-rail]" style={{ width: RAIL_WIDTH }}>
+    <aside key={thread.id} ref={rail} data-focus-rail aria-label="Thread activity" className="flex h-full shrink-0 flex-col overflow-y-auto px-4 [view-transition-name:thread-rail]" style={{ width: RAIL_WIDTH }}>
       <div className={groups.length === 0 || centred ? "my-auto py-6" : "pb-6 pt-14"}>
         {groups.length === 0
           ? <div className="text-[11.5px] text-muted-50">Nothing running, watched or edited yet.</div>
