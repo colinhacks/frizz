@@ -4043,3 +4043,82 @@ test("run-watch: a poll that did not read the holds or the attempt does not re-a
   await pollRun(h, s, runSnap({ status: "WAITING", attempt: 2, deployments: [npmHold] }))
   assert.equal(h.resumes.length, 1, "a reading with no attempt is not a re-run")
 })
+
+// ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
+const BLOCK_AT = "2026-07-09T11:59:30.000Z"
+function blockedTele(at = BLOCK_AT, turn: TurnState = "idle"): SessionTelemetry {
+  return { turn, permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, apiFault: true, networkBlock: { at } }
+}
+
+test("network block: every blocked thread continues once the probe reaches the API, once each", async () => {
+  const h = harness()
+  for (const slug of ["a", "b"]) {
+    h.storage.upsertSession(row(slug))
+    h.tele.set(slug, blockedTele())
+  }
+  h.storage.upsertSession(row("busy"))
+  h.tele.set("busy", blockedTele(BLOCK_AT, "in-flight"))
+  h.storage.upsertSession(row("gone", { state: "archived", archived: 1 }))
+  h.tele.set("gone", blockedTele())
+  let reachable: boolean | undefined = false
+  const asked: number[] = []
+  const s = h.make({ probeNetwork: async (fresh) => { asked.push(fresh); return reachable } })
+  await s.tick()
+  assert.deepEqual(h.resumes, [], "still blocked")
+  assert.equal(asked[0], Date.parse(BLOCK_AT), "the probe must postdate the block")
+  reachable = undefined
+  await s.tick()
+  assert.deepEqual(h.resumes, [], "could not tell: wait")
+  reachable = true
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["a", "b"])
+  assert.ok(h.resumes.every((r) => r.message.includes("Anthropic's API is reachable from this network again")))
+  await s.tick()
+  assert.equal(h.resumes.length, 2, "one continue per block")
+  h.storage.close()
+})
+
+test("network block: nothing is probed while nothing is blocked, and an aged block is left to the human", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("old"))
+  h.tele.set("old", blockedTele(iso(h.clock.ms - 25 * 3_600_000)))
+  let probes = 0
+  const s = h.make({ probeNetwork: async () => { probes++; return true } })
+  await s.tick()
+  assert.equal(probes, 0)
+  assert.deepEqual(h.resumes, [])
+  h.storage.close()
+})
+
+test("network block: a continue that is refused again backs off instead of looping on the probe", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  // `claude` is refused again although the probe got through (a proxy only one of them uses).
+  h.clock.ms += 5_000
+  h.tele.set("a", blockedTele(iso(h.clock.ms)))
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the second continue waits a minute")
+  h.clock.ms += 61_000
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  h.clock.ms += 5_000
+  h.tele.set("a", blockedTele(iso(h.clock.ms)))
+  h.clock.ms += 61_000
+  await s.tick()
+  assert.equal(h.resumes.length, 2, "the third waits two")
+  h.clock.ms += 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 3)
+  // A real answer resets it: the next block continues at once.
+  h.tele.set("a", { turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false })
+  await s.tick()
+  h.clock.ms += 1_000
+  h.tele.set("a", blockedTele(iso(h.clock.ms)))
+  await s.tick()
+  assert.equal(h.resumes.length, 4)
+  h.storage.close()
+})

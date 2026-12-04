@@ -1,4 +1,4 @@
-import type { LimitPause, LimitWindow } from "@frizz/shared"
+import type { LimitPause, LimitWindow, NetworkBlock } from "@frizz/shared"
 import { limitResumeClock } from "./activityTime.ts"
 
 // WHY A STOPPED THREAD STOPPED, in one set of words for every surface that says it: the desktop rail's
@@ -32,6 +32,13 @@ export function limitWindowName(window: LimitWindow | undefined): string {
 export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt"> | undefined): string | null {
   if (!p?.autoResume) return null
   return p.resumesAt ? `at ${limitResumeClock(p.resumesAt)}` : "once the window resets"
+}
+
+/** When Frizz continues a thread Anthropic refused the network for: once its probe reaches the API again,
+ *  and null when it will not (a block too old to resume, NetworkBlock.autoResume), where Retry is the way
+ *  back. */
+export function networkResumeWhen(b: Pick<NetworkBlock, "autoResume"> | undefined): string | null {
+  return b?.autoResume ? "once the network is allowed" : null
 }
 
 /** How a stalled thread's process went. The server's `crashed` bit (exited with a turn in flight or live

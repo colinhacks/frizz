@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { questionAnswerMessage, questionsCancelledWakeMessage, type InteractionRequest } from "@frizz/shared"
 import { deriveWaitStatus, githubWithRunReadings } from "./board.ts"
 import { runWatchLiveKeys } from "./awaiting.ts"
-import { ANSWER_IN_FLIGHT_EXCUSAL_MS, DELIVERY_IN_FLIGHT_SPIN_MS, answerAwaitingDelivery, deriveDeliveryInFlight, answersInFlight, answersReceivedAt, wakeQuestionAnswer, appServerTurnStalled, createBoard, deriveAwaitingBackground, deriveNeedsYou, degradeIfAwaitingAnswer, degradeIfNoTranscript, fenceWatchViews, hasDeclaredWait, hasParkedTimerWatch, hasRegisteredBackgroundPark, isBoardRelevantFrizzPath, registeredDoneFence, resolveLimitPause, resolveSessionPermission, resolveSessionProfile, resolveSessionTitle, wakesOnItsOwn, type RegisteredWatch } from "./board.ts"
+import { ANSWER_IN_FLIGHT_EXCUSAL_MS, DELIVERY_IN_FLIGHT_SPIN_MS, answerAwaitingDelivery, deriveDeliveryInFlight, answersInFlight, answersReceivedAt, wakeQuestionAnswer, appServerTurnStalled, createBoard, deriveAwaitingBackground, deriveNeedsYou, degradeIfAwaitingAnswer, degradeIfNoTranscript, fenceWatchViews, hasDeclaredWait, hasParkedTimerWatch, hasRegisteredBackgroundPark, isBoardRelevantFrizzPath, registeredDoneFence, resolveLimitPause, resolveNetworkBlock, resolveSessionPermission, resolveSessionProfile, resolveSessionTitle, wakesOnItsOwn, type RegisteredWatch } from "./board.ts"
 import { Bus } from "./bus.ts"
 import { captureLogRecords } from "./logging.ts"
 import { createStorage, type ThreadQuestionRow } from "./storage.ts"
@@ -2337,6 +2337,18 @@ test("deriveNeedsYou: a limit fault outranks the stale park the worker declared 
 
 test("deriveNeedsYou: the operator's own snooze still parks a limit-killed thread", () => {
   assert.equal(deriveNeedsYou(row({ snoozed_until: new Date(NOW + 60 * 60_000).toISOString() }), tele({ turn: "idle" }), "turn-idle", false, NOW, LIMIT_PAUSE), false)
+})
+
+test("deriveNeedsYou: a network block queues the thread as failed, and the operator's snooze still parks it", () => {
+  const blocked = tele({ turn: "idle", apiFault: true, networkBlock: { at: new Date(NOW - 60_000).toISOString() } })
+  assert.equal(deriveNeedsYou(row(), blocked, "turn-idle", false, NOW), true)
+  assert.equal(deriveNeedsYou(row({ snoozed_until: new Date(NOW + 60 * 60_000).toISOString() }), blocked, "turn-idle", false, NOW), false)
+})
+
+test("resolveNetworkBlock: promises the continue only while the scheduler would still send it", () => {
+  assert.equal(resolveNetworkBlock(tele({}), NOW), undefined)
+  assert.deepEqual(resolveNetworkBlock(tele({ networkBlock: { at: new Date(NOW - 60_000).toISOString() } }), NOW)?.autoResume, true)
+  assert.deepEqual(resolveNetworkBlock(tele({ networkBlock: { at: new Date(NOW - 25 * 3_600_000).toISOString() } }), NOW)?.autoResume, false)
 })
 
 test("resolveLimitPause: Codex recovery preserves the provider error card rather than promising a timed reset", () => {

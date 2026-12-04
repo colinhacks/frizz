@@ -30,8 +30,8 @@
 // shell has a body; and three marks on one row that all looked clickable (an underlined title, an
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
-import { AlarmClock, Bell, Bot, Github, Hourglass, MessageCircleOff, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { AlarmClock, Bell, Bot, Github, Globe, Hourglass, MessageCircleOff, Radio, RefreshCw, TerminalSquare } from "lucide-react"
+import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -93,6 +93,7 @@ export function FrizzWake({ steer: served, text, sourceId, at }: { steer?: Githu
   if (timer) return <TimerDivider wake={timer} sourceId={sourceId} />
   const limit = parseLimitResumeWake(text)
   if (limit) return <LimitResumeDivider window={limit.window} sourceId={sourceId} at={at} />
+  if (isNetworkResumeWake(text)) return <NetworkResumeDivider sourceId={sourceId} at={at} />
   const switched = parseLimitModelSwitchWake(text)
   if (switched) return <LimitModelSwitchDivider capped={switched.capped} to={switched.to} sourceId={sourceId} at={at} />
   const accountSwitch = parseLimitAccountSwitchWake(text)
@@ -611,6 +612,18 @@ function LimitResumeDivider({ window, sourceId, at }: { window: LimitWindow; sou
       <span className="min-w-0 truncate">
         {named ? <>{named}<span className={WAKE_DIVIDER_WIDE_ONLY}> usage</span> limit</> : which} reset
         <span className={WAKE_DIVIDER_WIDE_ONLY}> — resuming</span>
+      </span>
+    </WakeDivider>
+  )
+}
+
+// The network Anthropic refused is allowed again (scheduler evalNetworkBlocks). The amber card above it
+// carried the interruption; this line says only that it ended and the thread picked up.
+function NetworkResumeDivider({ sourceId, at }: { sourceId?: string; at?: string }) {
+  return (
+    <WakeDivider icon={Globe} sourceId={sourceId} marker="network-resume" ariaLabel="Network allowed again — resuming" at={at}>
+      <span className="min-w-0 truncate">
+        Network allowed again<span className={WAKE_DIVIDER_WIDE_ONLY}> — resuming</span>
       </span>
     </WakeDivider>
   )

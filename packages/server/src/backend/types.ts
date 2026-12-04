@@ -160,6 +160,7 @@ export interface NormalizedTail {
   apiFault?: boolean // the turn ended in a provider failure (see FoldState.apiFault)
   providerError?: ProviderError
   limitFault?: LimitFault // subscription window exhausted mid-turn (see FoldState.limitFault)
+  networkBlock?: { at: string } // Anthropic refused the network (see FoldState.networkBlock)
   contextTokens?: number // tokens the last request carried (see FoldState.contextTokens)
   contextWindow?: number // the context size this session RUNS IN (see FoldState.contextWindow)
   // ISO8601 of the newest CONTEXT COMPACTION, or absent if this session has never been compacted. It is
@@ -346,6 +347,11 @@ export interface FoldState {
   // match — and cleared by the next real assistant text OR any user record. That clearing rule is
   // what makes a delivered "continue" supersede the fault it was fired for.
   limitFault?: LimitFault
+  // ANTHROPIC REFUSED THE NETWORK the last request left from (backend/network-block.ts), so the turn never
+  // reached the model. Set from the synthetic 403 record only, cleared by the next real assistant text or
+  // any user record — limitFault's lifecycle, for the same reason: the continue the scheduler delivers
+  // erases the very fault that selected the thread.
+  networkBlock?: { at: string }
   // ---- context occupancy (the header's fullness readout) ----
   // How many tokens the model's LAST request actually carried — i.e. how full its context is right
   // now. Both providers measure this themselves and both write it to their transcript, so this is

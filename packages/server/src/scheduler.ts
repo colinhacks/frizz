@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
+import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
@@ -11,6 +11,7 @@ import type { SessionTelemetry } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shared"
+import { networkBlockIsStale } from "./backend/network-block.ts"
 import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
@@ -511,6 +512,20 @@ function limitFenceId(fault: LimitFault): string {
 }
 function isLimitFenceId(fenceId: string): boolean {
   return fenceId.startsWith(LIMIT_FENCE_PREFIX)
+}
+
+// ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
+// Anthropic refused the network a thread's request left from (backend/network-block.ts) — an unsupported
+// region, mostly, which a VPN ends at once. The fault standing on the tail is the set to continue, exactly
+// as a limit fault is, and it clears on the first user record, so the continue delivered here is one per
+// block. What decides WHEN is a probe of the API from this machine, so turning a VPN on continues every
+// blocked thread within a probe interval and nobody has to type "try again" into each one.
+const NETWORK_FENCE_PREFIX = "network:"
+function networkFenceId(at: string): string {
+  return `${NETWORK_FENCE_PREFIX}${at}`
+}
+function isNetworkFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(NETWORK_FENCE_PREFIX)
 }
 
 // The message the resumed worker actually receives now lives in @frizz/shared (imported above), beside
@@ -1453,6 +1468,10 @@ export interface SchedulerDeps {
   // limit message's own text can't say (every weekly limit, since its clock carries no date). Absent
   // in tests that exercise the text path; a read that throws is treated as indeterminate.
   readQuota?: () => Promise<QuotaSnapshot>
+  // Can this machine reach Anthropic's API right now (backend/network-block.ts)? Read only while a thread
+  // stands blocked by the network, to decide when to continue it. `undefined` is "could not tell". Absent
+  // in tests that do not exercise it, where a network block simply waits for the human.
+  probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined>
   // The operator's account helper (account-helper.ts), when one is configured: the switch to another
   // account it made after a fault, and the background request for one. Absent in tests that do not
   // exercise it, and on a machine with no helper, where every limit waits out its window as before.
@@ -1705,6 +1724,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (isLimitFenceId(item.fenceId)) {
       const fault = tele.limitFault
       if (!fault || limitFenceId(fault) !== item.fenceId) return "superseded"
+      return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
+    // A network-block continue is bound to its block in the same way: any user record clears the fault,
+    // so a delivery that already reached the worker reads as superseded rather than being sent twice.
+    if (isNetworkFenceId(item.fenceId)) {
+      const block = tele.networkBlock
+      if (!block || networkFenceId(block.at) !== item.fenceId) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -2158,6 +2184,56 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // left, but only once per thread: a thread it already resumed is on the new account, so a second fault
   // there is that account's own wall (two accounts that reset at the same minute), and asks again.
   const resumedBySwitch = new Map<string, number>()
+
+  // Each thread's continues since its last real answer. A thread the probe says can go, and that is refused
+  // again anyway — the probe and `claude` disagree about the network, a proxy only one of them uses — would
+  // otherwise be continued once per probe forever, a user record and an error record each time. So the
+  // second continue waits a minute, and each after that twice as long, up to half an hour. A real answer
+  // (apiFault gone) resets it. In memory: a restart costs one extra attempt per thread.
+  const networkContinues = new Map<string, { count: number; lastMs: number }>()
+  function networkBackoffMs(count: number): number {
+    return count === 0 ? 0 : Math.min(30 * 60_000, 60_000 * 2 ** (count - 1))
+  }
+
+  async function evalNetworkBlocks(nowMs: number): Promise<void> {
+    if (!deps.probeNetwork) return
+    const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
+    let newestBlockMs = 0
+    for (const row of deps.storage.allSessions()) {
+      if (row.state === "archived" || row.archived === 1) continue
+      const tele = deps.tailer.get(row.slug)
+      const block = tele?.networkBlock
+      if (!block) {
+        if (tele && !tele.apiFault) networkContinues.delete(row.slug)
+        continue
+      }
+      if (tele?.turn !== "idle" || networkBlockIsStale(block.at, nowMs)) continue
+      const spent = networkContinues.get(row.slug)
+      if (spent && nowMs < spent.lastMs + networkBackoffMs(spent.count)) continue
+      const fenceId = networkFenceId(block.at)
+      const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
+      if (outbox.get(deliveryId)) continue // this block already has its one continue
+      blocked.push({ slug: row.slug, sessionId: row.session_id, at: block.at, deliveryId, fenceId })
+      newestBlockMs = Math.max(newestBlockMs, Date.parse(block.at) || 0)
+    }
+    // No probe at all while nothing is blocked: the request goes out only for a reason.
+    if (blocked.length === 0) return
+    if ((await deps.probeNetwork(newestBlockMs)) !== true) return
+    for (const b of blocked) {
+      const item = outbox.enqueue({
+        id: b.deliveryId,
+        slug: b.slug,
+        sessionId: b.sessionId,
+        fenceId: b.fenceId,
+        hintKey: NETWORK_FENCE_PREFIX,
+        message: networkResumeSteer(),
+        reason: `Anthropic's API is reachable again (blocked ${b.at})`,
+      }, now()).delivery
+      networkContinues.set(b.slug, { count: (networkContinues.get(b.slug)?.count ?? 0) + 1, lastMs: now() })
+      log(`waker: queued ${b.slug} — ${item.reason}`)
+      checkpoint("after-enqueue", item)
+    }
+  }
 
   async function evalLimits(nowMs: number): Promise<void> {
     const candidates = limitCandidates(nowMs)
@@ -5980,6 +6056,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     } catch (err) {
       if (err instanceof InjectedSchedulerCrash) throw err
       log(`waker: limit-resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      await evalNetworkBlocks(now())
+    } catch (err) {
+      if (err instanceof InjectedSchedulerCrash) throw err
+      log(`waker: network-block resume pass failed: ${err instanceof Error ? err.message : String(err)}`)
     }
     try {
       evalSnoozes(now())

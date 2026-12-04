@@ -2653,6 +2653,18 @@ export function parseLimitResumeWake(text: string): { window: LimitWindow } | nu
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
 }
 
+/** The message a worker receives when the network Anthropic refused (NetworkBlock) is allowed again: the
+ *  server's probe reached the API, so the turn that was cut off can simply be taken again. A plain
+ *  continue for the reason `limitResumeSteer` is one. */
+export function networkResumeSteer(): string {
+  return "🌐 Anthropic's API is reachable from this network again. Continue exactly where you left off."
+}
+
+/** True when this is a network-resume wake. The chat draws it as one hairline. */
+export function isNetworkResumeWake(text: string): boolean {
+  return text.trim() === networkResumeSteer()
+}
+
 // ---- THE PARK-INTEGRITY WAKES (scheduler SOURCE 12) ------------------------------------------------
 // THE RULE THIS FILE ALREADY STATES, applied to the three formatters that never made it here: a wake
 // frizz composes ITSELF is a hairline, because it is one line of news about something outside the turn,
@@ -4561,6 +4573,20 @@ export const LimitPause = z.object({
 })
 export type LimitPause = z.infer<typeof LimitPause>
 
+// The provider refused the NETWORK the request came from, before it reached the model: Claude's synthetic
+// 403 "Request blocked before it reached Anthropic's API … usually an unsupported region, or a VPN, proxy
+// or hosting network". Neither the credential nor the quota is at fault, and a VPN usually ends it at
+// once, so the recovery is the network coming back: the server probes the API while one stands and
+// continues every blocked thread when it answers (scheduler evalNetworkBlocks). Typed data only, like LimitPause.
+export const NetworkBlock = z.object({
+  backend: z.literal("claude"),
+  at: z.string(), // ISO8601 of the blocked record
+  // Whether Frizz will continue the thread itself once the API answers. False when the block is too old
+  // to resume safely.
+  autoResume: z.boolean(),
+})
+export type NetworkBlock = z.infer<typeof NetworkBlock>
+
 // Provider-authored failure data, never inferred from assistant prose. Unknown codes are retained so
 // a new provider error cannot silently turn into an ordinary rest. Render the message as plain text.
 export const ProviderError = z.object({
@@ -4811,6 +4837,9 @@ export const ThreadView = z.object({
   // is to WAIT and continue — not to sign in. Same discipline as providerFault: only typed data
   // travels, never the provider's own error text. Optional so old snapshots/servers parse.
   limitPause: LimitPause.optional(),
+  // Anthropic refused the network this thread's last request came from (NetworkBlock). Optional so old
+  // snapshots/servers parse.
+  networkBlock: NetworkBlock.optional(),
   providerError: ProviderError.optional(),
 
   // ---- Session-first fields (ALL optional: absent ⇒ a legacy .frizz-file row / pre-restart server;

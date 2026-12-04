@@ -35,6 +35,7 @@ import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { limitPauseIsStale, textResetInstant } from "./backend/usage-limit.ts"
+import { networkBlockIsStale } from "./backend/network-block.ts"
 import { getSettings } from "./settings.ts"
 
 // The read model is provenance-bound to the durable session registry. A session row exists only after
@@ -1368,6 +1369,10 @@ export function deriveNeedsYou(
   // stale ```awaiting fence from the rest BEFORE the kill must not bury it. The operator's own snooze
   // still wins (futureSnooze, checked first), so a card can be parked deliberately.
   if (limitPause) return true
+  // A NETWORK BLOCK QUEUES THE SAME WAY, for the same reason: every turn this thread takes is refused until
+  // the network changes, and only the human can change it. The scheduler continues it once the API
+  // answers again, and that continue clears the fault, which is what dequeues it.
+  if (tele?.networkBlock) return true
   // Completion is a handoff even when an older background registration still holds. Keep this
   // above the legacy park/CI excusals; only a newer delivery (checked above) can spend the handoff.
   if (tele?.lastFence?.kind === "done") return true
@@ -1699,7 +1704,7 @@ export function deriveAwaitingBackground(
   // deriveNeedsYou call for free (a limit pause was a queue EXCUSAL, so it returned false); now that a
   // limit fault is a hard queue MEMBER there, it would flip this fact-flag true — and with it
   // hasLiveOps client-side, spinning a dead thread — unless stopped here explicitly.
-  if (limitPause || tele?.providerError) return false
+  if (limitPause || tele?.networkBlock || tele?.providerError) return false
   // Any hard human gate or completion signal outranks this reason → the thread cards as THAT, not here.
   //
   // A REGISTERED QUESTION DOES NOT (2026-11-19). From 2026-08-26 an open one did, so the human would look
@@ -1923,6 +1928,14 @@ export function resolveRecurringPrompt(
 //
 // Auto-resume is ALWAYS armed — there is no setting to turn it off. `autoResume` is therefore purely a
 // staleness verdict: a fault whose window is long past no longer promises a wake it will never deliver.
+// The view of a network block (backend/network-block.ts). `autoResume` is the scheduler's own staleness
+// rule, so the card never promises a continue the waker has written off.
+export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number): ThreadView["networkBlock"] {
+  const block = tele?.networkBlock
+  if (!block) return undefined
+  return { backend: "claude", at: block.at, autoResume: !networkBlockIsStale(block.at, nowMs) }
+}
+
 export function resolveLimitPause(
   row: Pick<SessionRow, "backend">,
   tele: Pick<SessionTelemetry, "limitFault"> | undefined,
@@ -2374,7 +2387,7 @@ function sessionThreadView(
     runtime,
     actionableInteraction: interactionPresence.needsUser,
     pendingAsk: Boolean(tele?.pendingAsk),
-    limitPause: Boolean(limitPause),
+    limitPause: Boolean(limitPause || tele?.networkBlock),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
   const needsYou = queuesForHuman && !handoffToParent
@@ -2422,7 +2435,7 @@ function sessionThreadView(
     // The shared predicate needsAction reads, over the fields this view carries, so the two cannot drift.
     humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, humanTodos }),
     crashed,
-    limitPause: Boolean(limitPause),
+    limitPause: Boolean(limitPause || tele?.networkBlock),
     providerError: Boolean(tele?.providerError && !tele.providerError.retrying),
   })
   const snoozedUntil = futureSnooze(row, nowMs)
@@ -2488,6 +2501,7 @@ function sessionThreadView(
     // Subscription window exhausted mid-turn — the credential is fine, so this is a WAIT, not a
     // sign-in. Drives the pause card and (while an auto-resume is promised) the queue excusal above.
     limitPause,
+    networkBlock: resolveNetworkBlock(tele, nowMs),
     providerError,
     kind: "session",
     foreign: false,

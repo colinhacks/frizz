@@ -1,0 +1,48 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { cachedProbe, isNetworkBlockRecord, networkBlockIsStale, probeAnthropicReachable } from "./network-block.ts"
+
+// The record Claude Code 2.1.330 wrote on 2026-12-04, verbatim.
+export const BLOCKED_TEXT = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting network · signing in again won't change this · check your VPN or network and retry · supported regions: https://anthropic.com/supported-countries"
+
+test("network block: the real 403 record is one, and other API errors are not", () => {
+  assert.equal(isNetworkBlockRecord({ isApiErrorMessage: true, apiErrorStatus: 403 }, BLOCKED_TEXT), true)
+  assert.equal(isNetworkBlockRecord({ isApiErrorMessage: true, apiErrorStatus: 400 }, BLOCKED_TEXT), false, "a 400 is not the block")
+  assert.equal(isNetworkBlockRecord({ isApiErrorMessage: true, apiErrorStatus: 403 }, "API Error: 403 forbidden"), false, "another 403 is not the block")
+  assert.equal(isNetworkBlockRecord({ apiErrorStatus: 403 }, BLOCKED_TEXT), false, "only the synthetic record counts, never quoted text")
+})
+
+test("network block: older than a day is stale", () => {
+  const at = "2026-12-04T09:53:11.180Z"
+  assert.equal(networkBlockIsStale(at, Date.parse(at) + 23 * 3_600_000), false)
+  assert.equal(networkBlockIsStale(at, Date.parse(at) + 25 * 3_600_000), true)
+})
+
+function response(status: number, headers: Record<string, string> = {}): Response {
+  return new Response("{}", { status, headers })
+}
+
+test("probe: a reply from the API is reachable, a bare 403 is blocked, anything else is unknown", async () => {
+  assert.equal(await probeAnthropicReachable(async () => response(401, { "request-id": "req_1" })), true)
+  assert.equal(await probeAnthropicReachable(async () => response(403)), false)
+  assert.equal(await probeAnthropicReachable(async () => response(502)), undefined)
+  assert.equal(await probeAnthropicReachable(async () => { throw new Error("offline") }), undefined)
+})
+
+test("probe cache: reuses an answer inside the interval, but never one measured before the block", async () => {
+  let clock = 1_000
+  let calls = 0
+  let value: boolean | undefined = true
+  const probe = cachedProbe(async () => { calls++; return value }, 20_000, () => clock)
+  assert.equal(await probe(0), true)
+  clock += 5_000
+  assert.equal(await probe(0), true)
+  assert.equal(calls, 1, "inside the interval")
+  value = false
+  assert.equal(await probe(clock), false, "a block newer than the cached answer measures again")
+  assert.equal(calls, 2)
+  clock += 25_000
+  value = true
+  assert.equal(await probe(0), true, "past the interval")
+  assert.equal(calls, 3)
+})

@@ -2,7 +2,7 @@ import { HEAD_MARKERS, awaitingFenceTitle, futureSnoozedUntil, type ThreadView }
 import type { SessionIndicatorKind } from "../groups.ts"
 import { awaitingProse, awaitingWaitClause, hintGloss } from "./awaitingPresentation.ts"
 import { toolActivityLabel } from "./toolActivity.ts"
-import { limitResumeWhen, limitWindowName, stallReason } from "./stopReason.ts"
+import { limitResumeWhen, limitWindowName, networkResumeWhen, stallReason } from "./stopReason.ts"
 
 // THE PHONE BOARD ROW'S SECOND LINE — what the thread wants, in one line.
 //
@@ -246,6 +246,10 @@ function ownLine(
     const when = limitResumeWhen(t.limitPause)
     const which = limitWindowName(t.limitPause?.window)
     return { text: `${which.charAt(0).toUpperCase()}${which.slice(1)} — ${when ? `continues ${when}` : "Retry to continue"}` }
+  }
+  if (kind === "network") {
+    const when = networkResumeWhen(t.networkBlock)
+    return { text: `Network blocked by Anthropic — ${when ? `continues ${when}` : "Retry to continue"}` }
   }
   // A stall keeps what the agent last said or did, the one clue to what Retry picks up; only a stall with
   // nothing to show says how the process went.

@@ -6070,3 +6070,30 @@ test("a steps report is the human coming in: the fence again after it is a reply
   assert.equal(run("Done 1 of 2:\n- [x] Approve the npm sign-in.\n- [ ] Merge it."), false, "a partial report too")
   assert.equal(run("Done 1 of 1:\n- [x] Approve the npm sign-in."), false, "and one of every step done")
 })
+
+// ---- ANTHROPIC REFUSED THE NETWORK (backend/network-block.ts) ----
+const NETWORK_BLOCKED_TEXT = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting network · signing in again won't change this · check your VPN or network and retry"
+const networkBlocked = (at: string) => ({
+  type: "assistant", isApiErrorMessage: true, error: "invalid_request", apiErrorStatus: 403, timestamp: at,
+  message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: NETWORK_BLOCKED_TEXT }] },
+})
+
+test("networkBlock: the blocked record raises it, a user record clears it, and it reaches telemetry's shape", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, networkBlocked("2026-12-04T09:53:11.180Z"))
+  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:53:11.180Z" })
+  assert.equal(s.apiFault, true)
+  assert.equal(s.limitFault, undefined)
+  applyRecord(s, { type: "user", timestamp: "2026-12-04T09:54:00.000Z", message: { content: [{ type: "text", text: "try again" }] } })
+  assert.equal(s.networkBlock, undefined, "the continue that answers it is what clears it")
+  applyRecord(s, networkBlocked("2026-12-04T09:54:01.000Z"))
+  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:54:01.000Z" }, "a second block is a new one")
+  applyRecord(s, { type: "assistant", timestamp: "2026-12-04T09:55:00.000Z", message: { model: "claude-opus-4-8", content: [{ type: "text", text: "On it." }] } })
+  assert.equal(s.networkBlock, undefined, "a real answer clears it")
+})
+
+test("networkBlock: an ordinary 400 never raises it", () => {
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, error400("2026-07-01T00:00:01.000Z"))
+  assert.equal(s.networkBlock, undefined)
+})

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -55,7 +55,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -932,6 +932,8 @@ export function RuntimeStatusLadder({
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
       return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} />
+    case "network-block":
+      return <NetworkBlockCard slug={slug} block={thread!.networkBlock!} />
     case "pending-ask":
       return <PendingAskCard ask={frozenPendingAsk(thread)!} />
     case "working":
@@ -5815,6 +5817,45 @@ export function ProviderFaultCard({
           onAuthed={() => setSignIn(false)}
         />
       )}
+    </TranscriptCard>
+  )
+}
+
+// ANTHROPIC REFUSED THE NETWORK. Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
+// rule. The provider's own line sits directly above it and already says what happened and why, so this
+// says only what that line cannot: what to do, and that Frizz takes it from there — the probe continues
+// every blocked thread once the API answers, so a VPN switched on is the whole fix. "Retry now" is for
+// a network the probe cannot see (a proxy only `claude` uses), and sends what the limit card sends.
+export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNullable<ThreadViewData["networkBlock"]> }) {
+  const when = networkResumeWhen(block)
+  const [retrying, setRetrying] = useState(false)
+  const queryClient = useQueryClient()
+  const retryNow = () => {
+    setRetrying(true)
+    const started = sendEagerFollowUp(queryClient, slug, RETRY_FOLLOW_UP, {
+      onSuccess: () => { setRetrying(false); showToast("Retrying…") },
+      onRollback: () => setRetrying(false),
+      failureToast: (m) => `Retry failed: ${m.slice(0, 80)}`,
+    })
+    if (!started) setRetrying(false)
+  }
+  return (
+    <TranscriptCard data-network-block tone="caution" icon={Globe} label="Anthropic blocked this network">
+      <span className={CARD_BODY}>
+        {when
+          ? "Turn on a VPN or switch networks. Frizz continues this thread as soon as Anthropic's API answers."
+          : "Turn on a VPN or switch networks, then retry."}
+      </span>
+      <CardActions>
+        <button
+          onClick={retryNow}
+          disabled={retrying}
+          onMouseDown={(e) => e.preventDefault()}
+          className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
+        >
+          Retry now
+        </button>
+      </CardActions>
     </TranscriptCard>
   )
 }
