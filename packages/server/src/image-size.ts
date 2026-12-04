@@ -1,6 +1,6 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
-import type { TranscriptMessage } from "@frizz/shared"
+import { parseLightboxLine, type TranscriptMessage } from "@frizz/shared"
 import { resolveLocalImage } from "./local-image.ts"
 
 // A PICTURE IS DRAWN AT ITS OWN SHAPE ON ITS FIRST FRAME. The transcript draws every picture a worker shows
@@ -15,6 +15,10 @@ import { resolveLocalImage } from "./local-image.ts"
 // each picture out at its real shape before a byte of it has downloaded. A path the server cannot place —
 // one that names nothing, a relative path it resolves differently, a format it does not read — has no
 // entry, and that picture is laid out the way it always was, once it loads.
+//
+// A size says a file exists, so it reaches a reader only for a file that reader may open: a read-and-answer
+// session is sent the sizes of the files /local-image would serve it (remote-reads.ts), and no others
+// (`mayRead`, below; the live push filters per socket in app-socket.ts).
 
 /** Width and height as the browser DRAWS the picture: a JPEG's EXIF rotation already applied. */
 export type ImageSize = [width: number, height: number]
@@ -198,6 +202,9 @@ export function imagePathFor(token: string, base: { dir: string; home: string })
       return null
     }
   }
+  // A Windows drive path, as the board takes one (web markdownTargets WINDOWS_ABSOLUTE_PATH), before the
+  // scheme test below reads its drive letter as a URL scheme.
+  if (/^[a-z]:[\\/]/i.test(decode(raw))) return decode(raw)
   if (/^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("//")) return null
   const path = decode(raw)
   if (path.startsWith("/")) return path
@@ -206,20 +213,35 @@ export function imagePathFor(token: string, base: { dir: string; home: string })
   return join(base.dir, path)
 }
 
-/** Every image a message's text and picture deliveries name that the server can size, by resolved path. */
-export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }): Record<string, ImageSize> | undefined {
+/**
+ * Every image a message's text and tool pictures name that the server can size, by resolved path. A path
+ * is read two ways: each line through the gallery's own line grammar (a ```lightbox entry, or a bare path
+ * line, either of which may hold spaces), and each whitespace-separated token, for a path in a sentence.
+ * `mayRead` keeps only the files the reader may open.
+ */
+export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }, mayRead?: (path: string) => boolean): Record<string, ImageSize> | undefined {
   const paths = new Set<string>()
-  for (const tool of message.tools) for (const sent of tool.sentImages ?? []) paths.add(sent)
+  for (const tool of message.tools) {
+    for (const sent of tool.sentImages ?? []) paths.add(sent)
+    // A screenshot or an image Read, drawn in its collapsed card (web ChatView ToolImageCard).
+    if (tool.outputImage) paths.add(tool.outputImage)
+  }
+  const add = (raw: string) => {
+    const path = imagePathFor(raw, base)
+    if (path) paths.add(path)
+  }
   if (MAY_NAME_IMAGE.test(message.text)) {
-    for (const token of message.text.split(PATH_BREAK)) {
+    for (const line of message.text.split("\n")) {
       if (paths.size >= MAX_CANDIDATES) break
-      if (!MAY_NAME_IMAGE.test(token)) continue
-      const path = imagePathFor(token, base)
-      if (path) paths.add(path)
+      if (!MAY_NAME_IMAGE.test(line)) continue
+      const entry = parseLightboxLine(line)
+      if (entry) add(entry.target)
+      for (const token of line.split(PATH_BREAK)) if (MAY_NAME_IMAGE.test(token)) add(token)
     }
   }
   let out: Record<string, ImageSize> | undefined
   for (const path of paths) {
+    if (mayRead && !mayRead(path)) continue
     const size = localImageSize(path)
     if (size) (out ??= {})[path] = size
   }
@@ -230,14 +252,29 @@ export function messageImageSizes(message: TranscriptMessage, base: { dir: strin
  * Fill in `imageSizes` on every message that names a picture the server can size. Returns the input
  * array unchanged when none does, so a transcript with no pictures costs one regex test per message.
  */
-export function projectTranscriptImageSizes(messages: readonly TranscriptMessage[], base: { dir: string; home: string }): TranscriptMessage[] {
+export function projectTranscriptImageSizes(messages: readonly TranscriptMessage[], base: { dir: string; home: string }, mayRead?: (path: string) => boolean): TranscriptMessage[] {
   let changed = false
   const out = messages.map((message) => {
     if (message.kind === "event") return message
-    const imageSizes = messageImageSizes(message, base)
+    const imageSizes = messageImageSizes(message, base, mayRead)
     if (!imageSizes) return message
     changed = true
     return { ...message, imageSizes }
   })
   return changed ? out : (messages as TranscriptMessage[])
+}
+
+/**
+ * A message's sizes cut to the files a confined reader may open, as JSON: for a live push already encoded
+ * for every reader (app-socket.ts), where only a message that carries sizes is re-encoded.
+ */
+export function confineImageSizesJson(json: string, mayRead: (path: string) => boolean): string {
+  if (!json.includes('"imageSizes"')) return json
+  const message = JSON.parse(json) as TranscriptMessage
+  const sizes = message.imageSizes
+  if (!sizes) return json
+  const kept = Object.fromEntries(Object.entries(sizes).filter(([path]) => mayRead(path)))
+  if (Object.keys(kept).length === Object.keys(sizes).length) return json
+  const { imageSizes: _dropped, ...rest } = message
+  return JSON.stringify(Object.keys(kept).length ? { ...rest, imageSizes: kept } : rest)
 }

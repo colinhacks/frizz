@@ -2815,8 +2815,12 @@ export function createRouter(ctx: AppContext) {
     // long-gone worker as well as a dead broker daemon. Asking the broker bridge directly, as this first
     // did, was both a second implementation of the same question and blind to every non-broker row.
     const gone = ctx.tailer.ownerGone?.(slug) ?? false
-    // Every page leaves through here, so it is where each picture's size rides out (image-size.ts).
-    const sized = { ...page, messages: projectTranscriptImageSizes(page.messages, { dir: ctx.project.dir, home: homedir() }) }
+    // Every page leaves through here, so it is where each picture's size rides out (image-size.ts): to a
+    // read-and-answer caller, only for the files it may open (remote-reads.ts), as /local-image serves them.
+    const confined = accessOf(currentRequestOrigin()) === "read-and-answer"
+    const dirs = confined ? remoteProjectDirs(ctx.project.dir) : []
+    const mayRead = confined ? (path: string) => remoteReadablePath(path, dirs) !== null : undefined
+    const sized = { ...page, messages: projectTranscriptImageSizes(page.messages, { dir: ctx.project.dir, home: homedir() }, mayRead) }
     if (retired.size === 0 && !gone) return sized
     return { ...sized, messages: projectRetiredBackgroundOps(sized.messages, retired, gone) }
   }

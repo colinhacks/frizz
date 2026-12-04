@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { TranscriptMessage } from "@frizz/shared"
-import { imagePathFor, projectTranscriptImageSizes, readImageSize } from "./image-size.ts"
+import { confineImageSizesJson, imagePathFor, projectTranscriptImageSizes, readImageSize } from "./image-size.ts"
 import { localImageEtag, localImageNotModified, resolveLocalImage } from "./local-image.ts"
 
 function png(width: number, height: number): Buffer {
@@ -122,6 +122,9 @@ test("a path is resolved to what the board resolves the same text to", () => {
   assert.equal(imagePathFor("//cdn/a.png", base), null)
   assert.equal(imagePathFor("/tmp/a.txt", base), null)
   assert.equal(imagePathFor("shots/a.png", { dir: "", home: "" }), null)
+  // A Windows drive path is a path, not a URL whose scheme is its drive letter.
+  assert.equal(imagePathFor("C:\\shots\\a.png", base), "C:\\shots\\a.png")
+  assert.equal(imagePathFor("D:/shots/a.png", base), "D:/shots/a.png")
 })
 
 test("each message carries the sizes of the pictures it shows, and nothing else changes", (t) => {
@@ -129,6 +132,8 @@ test("each message carries the sizes of the pictures it shows, and nothing else 
   writeFileSync(join(root, "before.png"), png(1440, 900))
   writeFileSync(join(root, "after.png"), png(390, 844))
   writeFileSync(join(root, "sent.png"), png(100, 50))
+  writeFileSync(join(root, "Screen Shot 2026-12-04 at 11.02.13.png"), png(2880, 1800))
+  writeFileSync(join(root, "tool.png"), png(1280, 720))
   const message = (text: string, tools: TranscriptMessage["tools"] = []) => ({ role: "assistant", text, tools }) as TranscriptMessage
   const plain = message("No pictures here.")
   const messages = [
@@ -136,14 +141,35 @@ test("each message carries the sizes of the pictures it shows, and nothing else 
     message(`Fixed.\n\n\`\`\`lightbox\n${root}/before.png  Before: the old one\nafter.png  After\n${root}/gone.png\n\`\`\``),
     message(`![shot](${root}/before.png) and a link to (${root}/after.png).`),
     message("", [{ name: "SendUserFile", sentImages: [join(root, "sent.png")] }]),
+    // The commonest macOS screenshot name, as a gallery line with a caption and as a bare line of its own.
+    message(`\`\`\`lightbox\n${root}/Screen Shot 2026-12-04 at 11.02.13.png  The board\n\`\`\`\n\nScreen Shot 2026-12-04 at 11.02.13.png`),
+    // A screenshot a tool returned, on a message with no text.
+    message("", [{ name: "mcp__chrome-devtools__take_screenshot", outputImage: join(root, "tool.png") }]),
   ]
   const out = projectTranscriptImageSizes(messages, { dir: root, home: "/nowhere" })
   assert.equal(out[0], plain)
   assert.deepEqual(out[1].imageSizes, { [join(root, "before.png")]: [1440, 900], [join(root, "after.png")]: [390, 844] })
   assert.deepEqual(out[2].imageSizes, { [join(root, "before.png")]: [1440, 900], [join(root, "after.png")]: [390, 844] })
   assert.deepEqual(out[3].imageSizes, { [join(root, "sent.png")]: [100, 50] })
+  assert.deepEqual(out[4].imageSizes, { [join(root, "Screen Shot 2026-12-04 at 11.02.13.png")]: [2880, 1800] })
+  assert.deepEqual(out[5].imageSizes, { [join(root, "tool.png")]: [1280, 720] })
+  // A reader confined to some files is sent only their sizes, and a message left with none carries none.
+  const confined = projectTranscriptImageSizes(messages, { dir: root, home: "/nowhere" }, (path) => path.endsWith("before.png"))
+  assert.deepEqual(confined[1].imageSizes, { [join(root, "before.png")]: [1440, 900] })
+  assert.equal(confined[3], messages[3])
   // A transcript with no picture is handed back as it came.
   assert.equal(projectTranscriptImageSizes([plain], { dir: root, home: "" })[0], plain)
+})
+
+test("a push already encoded for every reader is cut to what a confined reader may open", () => {
+  const full: TranscriptMessage = { role: "assistant", text: "x", tools: [], parts: [], imageSizes: { "/repo/a.png": [10, 20], "/home/me/b.png": [30, 40] } }
+  const json = JSON.stringify(full)
+  assert.deepEqual(JSON.parse(confineImageSizesJson(json, (path) => path.startsWith("/repo/"))).imageSizes, { "/repo/a.png": [10, 20] })
+  assert.equal(JSON.parse(confineImageSizesJson(json, () => false)).imageSizes, undefined)
+  // Nothing to cut: the same string, so the window's parts still compare equal.
+  assert.equal(confineImageSizesJson(json, () => true), json)
+  const plain = JSON.stringify({ role: "assistant", text: "no pictures", tools: [] })
+  assert.equal(confineImageSizesJson(plain, () => false), plain)
 })
 
 test("a picture asked for again with its tag answers 304, until the file changes", (t) => {

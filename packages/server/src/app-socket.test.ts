@@ -1490,6 +1490,45 @@ test("a remote socket reads the board, and watches only files a remote caller ma
   }
 })
 
+// A picture's size says its file exists, so a read-and-answer socket is sent only the sizes of files it may
+// open, even when a local tab already holds the same window and the shared snapshot carries them all.
+test("a remote socket that may only read and answer gets the sizes of the pictures it may open, and no others", async () => {
+  const sized = (text: string): TranscriptMessage => ({ ...msg(text), imageSizes: { "/repo/shot.png": [1440, 900], "/home/me/private.png": [800, 600] } })
+  const h = await startHarness({ mayReadRemotely: (path: string) => path.startsWith("/repo/") })
+  const stamp = { headers: { "x-frizz-caller": encodeCallerStamp({ via: "public", remote: "127.0.0.1", session: "Ab3dE9xY", access: "read-and-answer" }) } }
+  try {
+    const window = ["one", "two", "three", "four", "five", "six"].map(sized)
+    h.transcripts.set("t", window)
+    const local = await connectClient(h.port, "/_frizz/ws?patch=1")
+    await local.next()
+    local.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t" }))
+    const localFirst = await local.next()
+    assert.ok(localFirst.t === "transcript")
+    assert.deepEqual(localFirst.messages[0].imageSizes, { "/repo/shot.png": [1440, 900], "/home/me/private.png": [800, 600] })
+
+    const remote = await connectClient(h.port, "/_frizz/ws?patch=1", stamp)
+    await remote.next()
+    remote.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t" }))
+    const remoteFirst = await remote.next()
+    assert.ok(remoteFirst.t === "transcript")
+    assert.deepEqual(remoteFirst.messages[0].imageSizes, { "/repo/shot.png": [1440, 900] })
+
+    // The next message reaches the remote socket as a tail of the window it holds, cut the same way.
+    h.transcripts.set("t", [...window, sized("seven")])
+    h.transcriptChange.emit(["t"])
+    const remoteNext = await remote.next()
+    assert.ok(remoteNext.t === "transcript-tail", `expected a tail, got ${remoteNext.t}`)
+    assert.deepEqual(remoteNext.messages.map((m) => m.imageSizes), [{ "/repo/shot.png": [1440, 900] }])
+    const localNext = await local.next()
+    assert.ok(localNext.t === "transcript-tail")
+    assert.deepEqual(localNext.messages[0].imageSizes, { "/repo/shot.png": [1440, 900], "/home/me/private.png": [800, 600] })
+    local.ws.close()
+    remote.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
 test("file topic: a closed connection releases every watch it held", async () => {
   const fake = fakeWatcher()
   const h = await startHarness({ watchFile: fake.watchFile })

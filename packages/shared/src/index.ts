@@ -5,6 +5,7 @@ import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
 import { ThreadSlug } from "./thread-slug.ts"
 
 export * from "./attachments.ts"
+export * from "./lightbox-lines.ts"
 
 // ---- Frizz board vocabulary (mirrors board/config.mjs) ----
 
