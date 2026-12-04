@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { RestartOverlay, STALLED_HEADING, stalledRestartCopy, swallowsInteractionKey } from "./RestartOverlay.tsx"
 import { SHORTCUTS } from "../lib/shortcuts.ts"
-import { bootViewTitle } from "@frizz/shared"
+import { bootViewTitle, BOOT_STEP_LABELS } from "@frizz/shared"
 import { BOOT_READY_DETAIL } from "./BootProgress.tsx"
 
 test("the blocking overlay swallows every chord Frizz answers in this window, and leaves the browser its own", () => {
@@ -50,7 +50,7 @@ test("with no view handed over the overlay is still the checklist, in the launch
   const html = renderToStaticMarkup(createElement(RestartOverlay, { open: true }))
   assert.ok(html.includes(`aria-label="${bootViewTitle("restart")}"`))
   assert.match(html, /data-boot-progress="restart"/)
-  assert.deepEqual([...html.matchAll(/data-step="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`), ["stop:live", "start:todo"])
+  assert.deepEqual([...html.matchAll(/data-step="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`), ["stop:live", "start:todo", "claude:todo", "codex:todo", "threads:todo"])
 })
 
 test("a supervisor message renders as a status line under the sentence, blank ones are dropped", () => {
@@ -121,7 +121,7 @@ const slowUpdate = {
   steps: [
     { key: "stop", label: "Stopped", version: "0.15.55", state: "done" as const, note: "900ms" },
     { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live" as const, note: "60%", fraction: 0.6, meta: "212 of 348 MB · 480 KB/s · about 5m left" },
-    { key: "threads", label: "Load threads", state: "todo" as const },
+    { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" as const },
   ],
   openNow: true,
   hint: "slow" as const,
