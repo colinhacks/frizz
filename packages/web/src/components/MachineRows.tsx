@@ -1,11 +1,11 @@
-import { Clock, Cpu, HardDrive, type LucideIcon } from "lucide-react"
+import { Battery, BatteryCharging, Clock, Cpu, HardDrive, type LucideIcon } from "lucide-react"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
-import { busyTone, coresLine, diskLine, diskTone, usedFraction } from "../lib/machineReadings.ts"
+import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, usedFraction } from "../lib/machineReadings.ts"
 import { SettingsRow } from "./SettingsParts.tsx"
 
 // THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). Storage sits in the desktop's Status group; on the
-// phone all three are the computer page behind the Connected row (SettingsDrawer's ComputerPage). Each reads
+// phone all of them are the computer page behind the Connected row (SettingsDrawer's ComputerPage). Each reads
 // useMachineStatus, which asks only while one of them is mounted, so they cost nothing while nobody looks.
 //
 // On a phone this is the machine across the connection, not the phone: a browser cannot read its own
@@ -60,6 +60,26 @@ export function UptimeRow({ phone }: { phone: boolean }) {
       leading={<RowMark phone={phone} icon={Clock} oneLine />}
       label="Uptime"
       control={status ? <span data-uptime className={`shrink-0 tabular-nums text-fg ${phone ? "text-[15.5px]" : "text-[13px]"}`}>{formatRuntimeElapsed(status.uptimeSec * 1000)}</span> : undefined}
+    />
+  )
+}
+
+/**
+ * The machine's battery, as the same ring, and whether it is draining or filling (server: machine-status.ts).
+ * Nothing at all on a machine with no battery, or before the first reading says it has one: the row sits last
+ * on the computer page, so it arrives without moving the rows above it.
+ */
+export function BatteryRow({ phone }: { phone: boolean }) {
+  const b = useMachineStatus().status?.battery
+  if (!b) return null
+  return (
+    <SettingsRow
+      phone={phone}
+      setting="battery"
+      leading={<RowMark phone={phone} icon={b.state === "discharging" ? Battery : BatteryCharging} />}
+      label="Battery"
+      description={<span data-battery-line className="block truncate tabular-nums">{batteryLine(b)}</span>}
+      control={<Ring share={b.share} tone={batteryTone(b)} phone={phone} label="charged" data="data-battery-meter" />}
     />
   )
 }

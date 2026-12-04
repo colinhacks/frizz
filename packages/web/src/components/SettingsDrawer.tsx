@@ -15,7 +15,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
-import { ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
+import { BatteryRow, ProcessorRow, StorageRow, UptimeRow } from "./MachineRows.tsx"
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatBytes } from "../lib/machineReadings.ts"
 import { navigate } from "../lib/navigation.ts"
@@ -302,6 +302,7 @@ function ComputerPage() {
         <StorageRow phone />
         <ProcessorRow phone />
         <UptimeRow phone />
+        <BatteryRow phone />
       </SettingsGroup>
     </div>
   )
