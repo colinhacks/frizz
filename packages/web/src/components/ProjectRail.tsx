@@ -925,7 +925,7 @@ export function ProjectRail() {
       data-project-rail
       data-rail-style={labeled ? "labeled" : "icons"}
       className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${
-        labeled ? `px-2 ${LABELED_RAIL_WIDTH_CLASS}` : `items-center ${RAIL_WIDTH_CLASS}`
+        labeled ? LABELED_RAIL_WIDTH_CLASS : `items-center ${RAIL_WIDTH_CLASS}`
       }`}
     >
       {/* A HOME GLYPH, not the Frizz mark. Two reasons, and the second is why it stopped being the
@@ -942,25 +942,30 @@ export function ProjectRail() {
           Its label is "Projects", the grid's own name. It read "All projects" until 2026-11-11, when the
           grid's way to the Console took that name, and one name cannot point at two pages. */}
       {/* Labeled, the row says its own name, so it carries no tooltip repeating it. */}
-      <Tooltip side="right" label="Projects" disabled={labeled}>
-        <Link
-          to={PROJECTS_HREF}
-          aria-label="Projects"
-          aria-current={onGrid ? "page" : undefined}
-          data-rail-home
-          className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_HEAD} ${onGrid ? "bg-elevated text-fg" : "text-muted-80"}` : `${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
-        >
-          {labeled ? (
-            <>
-              <span className={SIDEBAR_ICON_SLOT}><House size={SIDEBAR_ICON} className={SIDEBAR_HOUSE_NUDGE} /></span>
-              Projects
-            </>
-          ) : (
-            <House size={RAIL_ICON} />
-          )}
-        </Link>
-      </Tooltip>
-      <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "mt-2 w-full" : "mt-2.5 w-6"}`} />
+      {/* Labeled, the column's 8px inset is on each part rather than on the nav, so the scroll band below can
+          span the full width: its overflow clips at its own edge, and a row's reach (SIDEBAR_HIT_BAND) has to
+          run to the column's. */}
+      <div className={labeled ? "px-2" : "contents"}>
+        <Tooltip side="right" label="Projects" disabled={labeled}>
+          <Link
+            to={PROJECTS_HREF}
+            aria-label="Projects"
+            aria-current={onGrid ? "page" : undefined}
+            data-rail-home
+            className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_HEAD} ${onGrid ? "bg-elevated text-fg" : "text-muted-80"}` : `${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
+          >
+            {labeled ? (
+              <>
+                <span className={SIDEBAR_ICON_SLOT}><House size={SIDEBAR_ICON} className={SIDEBAR_HOUSE_NUDGE} /></span>
+                Projects
+              </>
+            ) : (
+              <House size={RAIL_ICON} />
+            )}
+          </Link>
+        </Tooltip>
+      </div>
+      <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "mx-2 mt-2" : "mt-2.5 w-6"}`} />
 
       {/* The scrolling band. `min-h-0` is what lets it actually scroll inside a flex column, and the
           hidden scrollbar keeps a 57px column from spending 8px of itself on a track (the bottom fade
@@ -979,7 +984,7 @@ export function ProjectRail() {
         // that seats the first square under the rule at rest is the band's own `pt-2.5`, which scrolls.
         // Labeled, the rows sit 2px apart (SIDEBAR_STEP_PX) with no badge hanging below the last one, and the
         // add button is the list's last row rather than a slot under it.
-        className={`frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 pt-2 pb-1.5" : "items-center gap-2 pt-2.5 pb-1.5"}`}
+        className={`frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 px-2 pt-2 pb-1.5" : "items-center gap-2 pt-2.5 pb-1.5"}`}
       >
         {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} labeled={labeled} /> : null}
         {pinned.map((project, index) => (
@@ -1124,7 +1129,7 @@ function RailFoot({ labeled }: { labeled: boolean }) {
   return (
     // The hairline's 10px each side is the head's (the house's `mt-2.5` over it, the band's `pt-2.5` under
     // it), and `gap-2` the band's 8px between squares. Labeled, both are rows of the list's own kind.
-    <div data-rail-foot className={`flex w-full shrink-0 flex-col ${labeled ? "" : "items-center"}`}>
+    <div data-rail-foot className={`flex w-full shrink-0 flex-col ${labeled ? "px-2" : "items-center"}`}>
       <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "my-2 w-full" : "my-2.5 w-6"}`} />
       <div className={labeled ? "flex w-full flex-col gap-0.5" : "flex flex-col items-center gap-2"}>
         <RestartFrizzButton placement={labeled ? "sidebar" : "rail"} />
