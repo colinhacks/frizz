@@ -1,10 +1,12 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { TranscriptMessage } from "@frizz/shared"
-import { confineImageSizesJson, imagePathFor, projectTranscriptImageSizes, readImageSize } from "./image-size.ts"
+import { splitComposerValue, splitProseAttachments } from "../../web/src/lib/imagePaths.ts"
+import { isLightboxVideo, resolveLightboxPath } from "../../web/src/lib/lightbox.ts"
+import { confineImageSizesJson, imagePathFor, knownImageSizeCount, localImageSize, messageImageSizes, projectTranscriptImageSizes, readImageSize } from "./image-size.ts"
 import { localImageEtag, localImageNotModified, resolveLocalImage } from "./local-image.ts"
 
 function png(width: number, height: number): Buffer {
@@ -38,6 +40,7 @@ function webp(chunk: "VP8X" | "VP8L" | "VP8 ", width: number, height: number): B
     b[20] = 0x2f
     b.writeUInt32LE(((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14), 21)
   } else {
+    b.set([0x9d, 0x01, 0x2a], 23) // a key frame's start code
     b.writeUInt16LE(width, 26)
     b.writeUInt16LE(height, 28)
   }
@@ -122,6 +125,7 @@ test("a path is resolved to what the board resolves the same text to", () => {
   assert.equal(imagePathFor("//cdn/a.png", base), null)
   assert.equal(imagePathFor("/tmp/a.txt", base), null)
   assert.equal(imagePathFor("shots/a.png", { dir: "", home: "" }), null)
+  assert.equal(imagePathFor("cursor://file/tmp/a.png", base), "/tmp/a.png")
   // A Windows drive path is a path, not a URL whose scheme is its drive letter.
   assert.equal(imagePathFor("C:\\shots\\a.png", base), "C:\\shots\\a.png")
   assert.equal(imagePathFor("D:/shots/a.png", base), "D:/shots/a.png")
@@ -183,6 +187,8 @@ test("a picture asked for again with its tag answers 304, until the file changes
   assert.equal(localImageNotModified(first, etag), true)
   assert.equal(localImageNotModified(first, `W/"other", ${etag}`), true)
   assert.equal(localImageNotModified(first, undefined), false)
+  // The same tag in its strong form names the same version (weak comparison, as the RPC's tags compare).
+  assert.equal(localImageNotModified(first, etag.replace(/^W\//, "")), true)
   // Retaken at the same path: a new size, a new tag, the new bytes.
   writeFileSync(file, Buffer.concat([png(20, 10), Buffer.alloc(100)]))
   const retaken = resolveLocalImage(file)
@@ -194,4 +200,109 @@ test("a picture asked for again with its tag answers 304, until the file changes
   const ranged = resolveLocalImage(file, "bytes=0-3")
   assert.equal(ranged.status, 206)
   if (ranged.status === 206) assert.equal(localImageNotModified(ranged, localImageEtag(ranged)), false)
+})
+
+// The server reads files it did not write, so a damaged or hostile header has to fail to "no size" (the
+// picture is then laid out on load, as before) after a bounded read, never throw or spin.
+test("a damaged or hostile header is no size, never an error", (t) => {
+  const root = dir(t)
+  const segment = (marker: number, length: number) => {
+    const head = Buffer.from([0xff, marker, 0, 0])
+    head.writeUInt16BE(length + 2, 2)
+    return Buffer.concat([head, Buffer.alloc(length)])
+  }
+  const png4g = png(1, 1)
+  png4g.writeUInt32BE(0xffffffff, 16)
+  const vp8 = webp("VP8 ", 100, 100)
+  vp8.fill(0, 23, 26) // no key-frame start code before the size words
+  const cases: [string, Buffer, [number, number] | null][] = [
+    ["fill.jpg", Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.alloc(1_200_000, 0xff)]), null],
+    ["loop.jpg", Buffer.concat([Buffer.from([0xff, 0xd8]), ...Array.from({ length: 1000 }, () => Buffer.from([0xff, 0xe0, 0, 2]))]), null],
+    ["zero-length.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]), null],
+    ["past-eof.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff, 1, 2, 3]), null],
+    // Twenty full-size metadata segments put the frame header past the scan limit: given up on, unread.
+    ["too-deep.jpg", Buffer.concat([Buffer.from([0xff, 0xd8]), ...Array.from({ length: 20 }, () => segment(0xe2, 65533)), jpeg(640, 480).subarray(2)]), null],
+    ["sos-first.jpg", Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xda, 10), jpeg(10, 10).subarray(2)]), null],
+    ["huge.png", png4g, null],
+    ["unkeyed.webp", vp8, null],
+    ["truncated.png", png(10, 10).subarray(0, 20), null],
+    ["truncated.gif", gif(10, 10).subarray(0, 8), null],
+  ]
+  for (const [name, bytes, size] of cases) {
+    writeFileSync(join(root, name), bytes)
+    assert.deepEqual(readImageSize(join(root, name)), size, name)
+  }
+})
+
+test("the size cache stays bounded, and a path that names nothing is remembered too", (t) => {
+  const root = dir(t)
+  const file = join(root, "a.png")
+  writeFileSync(file, png(30, 20))
+  const now = Date.now()
+  for (let i = 0; i < 4100; i++) localImageSize(join(root, `missing-${i}.png`), now)
+  assert.equal(knownImageSizeCount(), 4000)
+  assert.deepEqual(localImageSize(file, now), [30, 20])
+  // Retaken at the same path, it is read again once the recheck window has passed.
+  writeFileSync(file, Buffer.concat([png(60, 20), Buffer.alloc(10)]))
+  assert.deepEqual(localImageSize(file, now), [30, 20])
+  assert.deepEqual(localImageSize(file, now + 2001), [60, 20])
+})
+
+// THE BOARD AND THE SERVER MUST NAME THE SAME FILES. The sizes are keyed by the absolute path the board
+// resolves a message's text to, and the board finds and resolves pictures with its own parsers (lib/imagePaths
+// for bare path lines and a sent message's attachments, lib/lightbox for gallery entries and for a Markdown
+// image's destination, which markdown.ts resolves the same way). A path the two read differently is a
+// picture that silently jumps again, so this runs the board's own code over every spelling a worker or the
+// human uses and wants the server to have sized exactly those files.
+test("the server sizes every picture the board draws, under the path the board asks for it by", (t) => {
+  const root = dir(t)
+  const home = join(root, "home")
+  mkdirSync(join(root, "shots"))
+  mkdirSync(home)
+  const names = ["a.png", "my shot.png", "shots/c.png", "shots/d e.png", "home/e.png", "f g.png", "h.png", "i.png", "j k.png", "l.png", "m n.png", "p.png", "q r.png", "u v.png", "w.jpg", "x.webp"]
+  names.forEach((name, i) => writeFileSync(join(root, name), png(100 + i, 50 + i)))
+  const base = { dir: root, home }
+  const agent = [
+    `Before the fix:\n\n${root}/a.png\n\nAnd the one with a space:\n\n${root}/my shot.png`,
+    [
+      "```lightbox",
+      "shots/c.png  Before: relative",
+      "./shots/d e.png After, spaced",
+      "~/e.png",
+      `\`${root}/f g.png\` a backticked one`,
+      `- ${root}/h.png`,
+      `![The image](${root}/i.png)`,
+      `![Spaced](<${root}/j k.png>)`,
+      `file://${root}/l.png`,
+      `${root}/m%20n.png  Encoded`,
+      `cursor://file${root}/w.jpg`,
+      "```",
+    ].join("\n"),
+    `Inline: ![shot](p.png) and ![other](<${root}/q r.png>) in a sentence.`,
+    `\`\`\`lightbox\n${root}/x.webp\n\`\`\``,
+  ]
+  const human = `Look at this\n${root}/u v.png`
+  const board = (text: string, role: "assistant" | "user"): string[] => {
+    if (role === "user") return splitComposerValue(text).attachments.filter((a) => a.kind === "image").map((a) => a.path)
+    const paths: string[] = []
+    const resolve = (target: string) => {
+      const path = resolveLightboxPath(target, base)
+      if (path && !isLightboxVideo(path)) paths.push(path)
+    }
+    for (const part of splitProseAttachments(text)) {
+      if (part.kind === "image") paths.push(part.path)
+      else if (part.kind === "lightbox") for (const entry of part.entries) resolve(entry.target)
+      else if (part.kind === "md") for (const image of part.text.matchAll(/!\[[^\]]*\]\(\s*(<[^>]+>|[^\s)]+)/g)) resolve(image[1].replace(/^<|>$/g, ""))
+    }
+    return paths
+  }
+  const drawn = new Set<string>()
+  const sized = new Set<string>()
+  for (const [text, role] of [...agent.map((text) => [text, "assistant"] as const), [human, "user"] as const]) {
+    const message = { role, text, tools: [] } as unknown as TranscriptMessage
+    for (const path of board(text, role)) drawn.add(path)
+    for (const path of Object.keys(messageImageSizes(message, base) ?? {})) sized.add(path)
+  }
+  assert.equal(drawn.size, names.length, "the corpus draws every file once")
+  assert.deepEqual([...sized].sort(), [...drawn].sort())
 })

@@ -1,4 +1,5 @@
 import { createReadStream, realpathSync, statSync, type ReadStream } from "node:fs"
+import { etagMatches } from "./compression.ts"
 import { extname, isAbsolute } from "node:path"
 import { normalizeLocalPath } from "./local-path.ts"
 
@@ -130,8 +131,7 @@ export function localImageEtag(result: LocalImageFile): string {
 /** True when the request's `If-None-Match` already names this version of the file: answer 304, no body. */
 export function localImageNotModified(result: LocalImageFile, ifNoneMatch: string | null | undefined): boolean {
   if (!ifNoneMatch || result.status !== 200) return false
-  const etag = localImageEtag(result)
-  return ifNoneMatch.split(",").some((tag) => tag.trim() === etag || tag.trim() === "*")
+  return etagMatches(ifNoneMatch, localImageEtag(result))
 }
 
 /** The headers every answer that carries bytes sends, from either HTTP caller. */

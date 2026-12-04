@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs"
+import { closeSync, openSync, readSync } from "node:fs"
 import { isAbsolute, join } from "node:path"
 import { parseLightboxLine, type TranscriptMessage } from "@frizz/shared"
 import { resolveLocalImage } from "./local-image.ts"
@@ -23,7 +23,12 @@ import { resolveLocalImage } from "./local-image.ts"
 /** Width and height as the browser DRAWS the picture: a JPEG's EXIF rotation already applied. */
 export type ImageSize = [width: number, height: number]
 
-const HEADER = 64 * 1024
+// PNG, GIF and WebP name their size in their first 30 bytes, and a screenshot's JPEG frame header usually
+// sits inside its first few KB; one page covers those, and the marker walk reads on for the rest.
+const HEADER = 4096
+// No screenshot is this big on either side; a header that says so is damaged or hostile, and its picture
+// is laid out on load like any other the server cannot size.
+const MAX_SIDE = 1 << 18
 // A JPEG's frame header follows its metadata segments; a camera's EXIF with an embedded thumbnail can
 // push it past the first read, so the marker walk reads on, segment by segment, up to here.
 const JPEG_SCAN_LIMIT = 1024 * 1024
@@ -52,7 +57,7 @@ export function readImageSize(file: string): ImageSize | null {
   }
 }
 
-const positive = (w: number, h: number): ImageSize | null => (w > 0 && h > 0 ? [w, h] : null)
+const positive = (w: number, h: number): ImageSize | null => (w > 0 && h > 0 && w <= MAX_SIDE && h <= MAX_SIDE ? [w, h] : null)
 
 function pngSize(b: Buffer): ImageSize | null {
   // Signature, then the IHDR chunk: length(4) "IHDR"(4) width(4) height(4).
@@ -73,7 +78,8 @@ function webpSize(b: Buffer): ImageSize | null {
     const bits = b.readUInt32LE(21)
     return positive(1 + (bits & 0x3fff), 1 + ((bits >> 14) & 0x3fff))
   }
-  if (chunk === "VP8 ") return positive(b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff)
+  // A key frame's start code (9d 01 2a) comes right before its width and height.
+  if (chunk === "VP8 ") return b[23] === 0x9d && b[24] === 0x01 && b[25] === 0x2a ? positive(b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff) : null
   return null
 }
 
@@ -83,6 +89,10 @@ function webpSize(b: Buffer): ImageSize | null {
 function jpegSize(fd: number, head: Buffer): ImageSize | null {
   if (head.length < 4 || head[0] !== 0xff || head[1] !== 0xd8) return null
   let pos = 2
+  let fill = 0
+  // A camera's file holds a few dozen segments before its frame header; thousands of empty ones are no
+  // picture, and walking them all to the scan limit cost ~10ms of the server's one thread.
+  let segments = 0
   let orientation = 1
   let buf = head
   let bufStart = 0
@@ -96,11 +106,14 @@ function jpegSize(fd: number, head: Buffer): ImageSize | null {
     const marker = bytes(pos, 4)
     if (marker.length < 4 || marker[0] !== 0xff) return null
     const type = marker[1]
-    // Fill bytes before a marker.
+    // Fill bytes before a marker. An encoder pads with a few; a run of thousands is no picture.
     if (type === 0xff) {
+      if (++fill > 64) return null
       pos += 1
       continue
     }
+    fill = 0
+    if (++segments > 512) return null
     const length = marker.readUInt16BE(2)
     if (length < 2) return null
     if (type >= 0xc0 && type <= 0xcf && type !== 0xc4 && type !== 0xc8 && type !== 0xcc) {
@@ -137,7 +150,9 @@ function exifOrientation(seg: Buffer): number | null {
 
 // One stat per path per few seconds, whatever the push rate: the live push re-projects a thread's latest
 // window on every byte the worker writes, and a screenshot retaken at the same path has to show its new
-// shape. The size itself is read again only when the file's mtime or length moved.
+// shape. The size itself is read again only when the file's mtime or length moved. A path that names no
+// picture is remembered too, for the same few seconds, or a message mentioning `docs/logo.png` that is not
+// there would pay a failed realpath on every push. Bounded, least recently refreshed out first.
 interface Known {
   checkedAt: number
   mtimeMs: number
@@ -148,26 +163,30 @@ const known = new Map<string, Known>()
 const KNOWN_MAX = 4000
 const RECHECK_MS = 2000
 
+function remember(path: string, entry: Known) {
+  known.delete(path)
+  known.set(path, entry)
+  if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!)
+}
+
 /** The drawn size of the image the browser would ask /local-image for at `path`, or null. */
 export function localImageSize(path: string, now = Date.now()): ImageSize | null {
   const hit = known.get(path)
   if (hit && now - hit.checkedAt < RECHECK_MS) return hit.size
   const served = resolveLocalImage(path)
   if (served.status !== 200 || !served.contentType.startsWith("image/")) {
-    known.delete(path)
+    remember(path, { checkedAt: now, mtimeMs: -1, bytes: -1, size: null })
     return null
   }
-  let mtimeMs: number
-  try {
-    mtimeMs = statSync(served.file).mtimeMs
-  } catch {
-    return null
-  }
-  const size = hit && hit.mtimeMs === mtimeMs && hit.bytes === served.size ? hit.size : readImageSize(served.file)
-  known.delete(path)
-  known.set(path, { checkedAt: now, mtimeMs, bytes: served.size, size })
-  if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!)
+  const same = hit && hit.mtimeMs === served.mtimeMs && hit.bytes === served.size
+  const size = same ? hit.size : readImageSize(served.file)
+  remember(path, { checkedAt: now, mtimeMs: served.mtimeMs, bytes: served.size, size })
   return size
+}
+
+/** How many paths the size cache holds — for tests to assert it stays bounded. */
+export function knownImageSizeCount(): number {
+  return known.size
 }
 
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp)$/i
@@ -202,6 +221,9 @@ export function imagePathFor(token: string, base: { dir: string; home: string })
       return null
     }
   }
+  // An editor deep link names a file the same way (web lib/markdownTargets EDITOR_FILE_URL).
+  const editor = /^(?:cursor|vscode|vscode-insiders|windsurf):\/\/file\/+(.*)$/i.exec(raw)
+  if (editor) return editor[1] ? `/${decode(editor[1])}` : null
   // A Windows drive path, as the board takes one (web markdownTargets WINDOWS_ABSOLUTE_PATH), before the
   // scheme test below reads its drive letter as a URL scheme.
   if (/^[a-z]:[\\/]/i.test(decode(raw))) return decode(raw)
@@ -213,20 +235,27 @@ export function imagePathFor(token: string, base: { dir: string; home: string })
   return join(base.dir, path)
 }
 
+// A Markdown image whose destination is <angle-bracketed>, so its path may hold spaces, anywhere in a line.
+const ANGLED_DESTINATION = /!\[[^\]]*\]\(\s*<([^>]+)>/g
+
+// What a message's TEXT names, kept per message while its text and the bases stay the same: the push
+// re-projects the same window on every byte a worker writes, and reading each message's text again for
+// pictures it already listed was most of that projection's cost (300 pictures across a 133-message window:
+// 9ms a push with the size cache warm, 0.07ms with this).
+const scanned = new WeakMap<TranscriptMessage, { text: string; dir: string; home: string; paths: string[] }>()
+
 /**
- * Every image a message's text and tool pictures name that the server can size, by resolved path. A path
- * is read two ways: each line through the gallery's own line grammar (a ```lightbox entry, or a bare path
- * line, either of which may hold spaces), and each whitespace-separated token, for a path in a sentence.
- * `mayRead` keeps only the files the reader may open.
+ * The pictures a message's text names, by resolved path. A path is read three ways: each line through the
+ * gallery's own line grammar (a ```lightbox entry, or a bare path line, either of which may hold spaces),
+ * each <angle-bracketed> Markdown image destination, and each whitespace-separated token, for a path in a
+ * sentence.
  */
-export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }, mayRead?: (path: string) => boolean): Record<string, ImageSize> | undefined {
+function textImagePaths(message: TranscriptMessage, base: { dir: string; home: string }): string[] {
+  const hit = scanned.get(message)
+  if (hit && hit.text === message.text && hit.dir === base.dir && hit.home === base.home) return hit.paths
   const paths = new Set<string>()
-  for (const tool of message.tools) {
-    for (const sent of tool.sentImages ?? []) paths.add(sent)
-    // A screenshot or an image Read, drawn in its collapsed card (web ChatView ToolImageCard).
-    if (tool.outputImage) paths.add(tool.outputImage)
-  }
   const add = (raw: string) => {
+    if (paths.size >= MAX_CANDIDATES) return
     const path = imagePathFor(raw, base)
     if (path) paths.add(path)
   }
@@ -236,8 +265,25 @@ export function messageImageSizes(message: TranscriptMessage, base: { dir: strin
       if (!MAY_NAME_IMAGE.test(line)) continue
       const entry = parseLightboxLine(line)
       if (entry) add(entry.target)
+      for (const angled of line.matchAll(ANGLED_DESTINATION)) add(angled[1].trim())
       for (const token of line.split(PATH_BREAK)) if (MAY_NAME_IMAGE.test(token)) add(token)
     }
+  }
+  const out = [...paths]
+  scanned.set(message, { text: message.text, dir: base.dir, home: base.home, paths: out })
+  return out
+}
+
+/**
+ * Every image a message's text and tool pictures name that the server can size, by resolved path.
+ * `mayRead` keeps only the files the reader may open.
+ */
+export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }, mayRead?: (path: string) => boolean): Record<string, ImageSize> | undefined {
+  const paths = new Set<string>(textImagePaths(message, base))
+  for (const tool of message.tools) {
+    for (const sent of tool.sentImages ?? []) paths.add(sent)
+    // A screenshot or an image Read, drawn in its collapsed card (web ChatView ToolImageCard).
+    if (tool.outputImage) paths.add(tool.outputImage)
   }
   let out: Record<string, ImageSize> | undefined
   for (const path of paths) {
