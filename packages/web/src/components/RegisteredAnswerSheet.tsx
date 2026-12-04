@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -9,6 +9,7 @@ import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { InlineLabel, QUESTION_PROSE } from "./PhoneQuestionCards.tsx"
+import { OptionHitRow } from "./OptionHitRow.tsx"
 import { RecommendedStar } from "./QuestionBlockCard.tsx"
 import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
@@ -175,40 +176,56 @@ function QuestionStep({ a, step, writing, onWrite, onPick }: {
   )
 }
 
-export const ROW = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3 outline-none active:bg-hover focus-visible:bg-hover"
+const ROW_LAYOUT = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3"
+export const ROW = `${ROW_LAYOUT} outline-none active:bg-hover focus-visible:bg-hover`
 
+// The row's hit area, and how a tap inside it is routed, are OptionHitRow's, the desktop card's own: a link
+// in an option follows and picks nothing, and a tap on any other pixel of the row picks it.
 function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi: boolean; on: boolean; onClick: () => void }) {
   const line = oneLineDescription(option.description)
   // A multi-line description (or a legacy `preview`) is the option's rich body — a list, a diff — and
   // it decides the choice, so it renders in full under the label, as the desktop card does.
   const body = [line ? undefined : option.description?.trim(), option.preview?.trim()].filter(Boolean).join("\n\n")
-  // A picture in the body — a gallery tile, a Markdown image — is there to be LOOKED AT before choosing:
-  // its tap opens the lightbox (its own handler, or lib/local-file-links.ts) and does not also pick the
-  // option, as on the desktop card (QuestionBlockCard's Chip).
-  const pick = (e: MouseEvent) => {
-    if ((e.target as Element).closest("[data-lightbox-tile], img[data-local-path]")) return
-    onClick()
-  }
+  const labelId = useId()
+  const lineId = useId()
+  const bodyId = useId()
   return (
-    <button type="button" role={multi ? "checkbox" : "radio"} aria-checked={on} data-answer-option data-on={on || undefined} onClick={pick} className={`${ROW} text-left`}>
+    <OptionHitRow
+      data-answer-option
+      data-on={on || undefined}
+      onPick={onClick}
+      // The row lights while its BUTTON is pressed or keyboard-focused, not while anything in it is: a tap
+      // on a link in the text would otherwise flash the row as if it were being picked.
+      className={`${ROW_LAYOUT} has-[>button:active]:bg-hover has-[>button:focus-visible]:bg-hover`}
+      button={{
+        role: multi ? "checkbox" : "radio",
+        "aria-checked": on,
+        "aria-labelledby": labelId,
+        // What the old wrapping button read out as part of its name: the trade-off line and the body, the
+        // context a screen-reader user needs to choose, as the desktop row describes its own trade-off.
+        "aria-describedby": [line && lineId, body && bodyId].filter(Boolean).join(" ") || undefined,
+      }}
+    >
       <Mark multi={multi} on={on} />
       <span className="min-w-0 flex-1">
-        <span className="block text-[15.5px] font-medium leading-[21px] text-fg">
+        <span id={labelId} className="block text-[15.5px] font-medium leading-[21px] text-fg">
           <InlineLabel md={option.label} />
           {/* The star is the worker's suggestion; once the row is picked the mark says it all. */}
           {option.recommended && !on && <RecommendedStar size={13} />}
         </span>
-        {line && <span className="mt-px block text-[13px] leading-[18px] text-muted">{line}</span>}
-        {body && <OptionBody md={body} />}
+        {/* Inline markdown, as the desktop card's trade-off line is: printed as text it showed a code span's
+            backticks and left an `owner/repo#123` or a URL dead (2026-12-04). */}
+        {line && <span id={lineId} className="mt-px block text-[13px] leading-[18px] text-muted"><InlineLabel md={line} /></span>}
+        {body && <OptionBody id={bodyId} md={body} />}
       </span>
-    </button>
+    </OptionHitRow>
   )
 }
 
-function OptionBody({ md }: { md: string }) {
+function OptionBody({ id, md }: { id: string; md: string }) {
   const html = useMarkdownHtml(md)
   // `card-md` puts md-body on the card's 13px scale with an inherited colour, so the body reads muted.
-  return <div className="card-md mt-1 text-muted"><LinkedHtml className="md-body" html={html} /></div>
+  return <div id={id} className="card-md mt-1 text-muted"><LinkedHtml className="md-body" html={html} /></div>
 }
 
 /** The radio (single) or checkbox (multi) at the head of a row. A dashed ring is the free-text row.
