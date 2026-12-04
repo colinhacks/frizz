@@ -1,0 +1,33 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { knownImageSize, learnImageSizes, learnLoadedImageSize } from "./imageSizes.ts"
+import { localImageUrl } from "./markdownTargets.ts"
+
+// Every picture that learns its size on load goes through learnLoadedImageSize: a gallery tile, a composer
+// chip, a framed picture, the viewer. The ones drawn from a shrunken copy must never teach the copy's size.
+
+test("a picture decoded from the file itself is its size", () => {
+  const path = "/shots/original.png"
+  assert.equal(learnLoadedImageSize(path, 2880, 1800, localImageUrl(path)), true)
+  assert.deepEqual(knownImageSize(path), [2880, 1800])
+  assert.equal(learnLoadedImageSize(path, 2880, 1800, localImageUrl(path)), false, "the same size again changes nothing")
+})
+
+test("a shrunken copy teaches no size, and keeps the one the server read when the shape agrees", () => {
+  const unknown = "/shots/unknown.png"
+  assert.equal(learnLoadedImageSize(unknown, 480, 300, localImageUrl(unknown, { width: 480 })), false)
+  assert.equal(knownImageSize(unknown), undefined)
+
+  const sized = "/shots/sized.png"
+  learnImageSizes({ [sized]: [2880, 1801] })
+  // 480×300 is 1.600 and the file 1.599: the copy's height is rounded to a whole pixel.
+  assert.equal(learnLoadedImageSize(sized, 480, 300, localImageUrl(sized, { width: 480 })), false)
+  assert.deepEqual(knownImageSize(sized), [2880, 1801])
+})
+
+test("a shrunken copy whose shape disagrees corrects the shape at the file's known width", () => {
+  const path = "/shots/misread.png"
+  learnImageSizes({ [path]: [2880, 1800] })
+  assert.equal(learnLoadedImageSize(path, 480, 480, localImageUrl(path, { width: 480 })), true)
+  assert.deepEqual(knownImageSize(path), [2880, 2880])
+})

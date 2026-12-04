@@ -5532,14 +5532,14 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
 
 // A framed picture's box is set from the size the server read (lib/imageSizes framedImageBox), before it
 // loads. Once it has, the decoded size is the authority: when it disagrees, a re-render sets the box from
-// it, so a size the server got wrong costs one late correction instead of a letterboxed picture.
+// it, so a size the server got wrong costs one late correction instead of a letterboxed picture. A shrunken
+// copy corrects only the shape (lib/imageSizes learnLoadedImageSize).
 function useLoadedImageSize(path: string): (e: SyntheticEvent<HTMLImageElement>) => void {
   const [, settle] = useState(0)
   return useCallback((e: SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth, naturalHeight, currentSrc } = e.currentTarget
     const known = knownImageSize(path)
-    if (known && known[0] === naturalWidth && known[1] === naturalHeight) return
-    if (learnLoadedImageSize(path, naturalWidth, naturalHeight, currentSrc) && known) settle((n) => n + 1)
+    if (learnLoadedImageSize(path, naturalWidth, naturalHeight, currentSrc || e.currentTarget.src) && known) settle((n) => n + 1)
   }, [path])
 }
 

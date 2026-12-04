@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { snapLocalImageWidth } from "@frizz/shared/local-image-widths"
 import { frizzPaths } from "./frizz-paths.ts"
-import { resolveLocalImage, type LocalImageFile, type LocalImageResult } from "./local-image.ts"
+import { localImageEtag, resolveLocalImage, type LocalImageFile, type LocalImageResult } from "./local-image.ts"
 import { decodePngAsync, encodePngAsync, MAX_DECODE_PIXELS, pngInfo, rasterDimensions, resizeToAsync } from "./raster.ts"
 
 // SHRUNKEN COPIES OF A WORKER'S SCREENSHOTS — `/local-image?path=…&w=<device px>`.
@@ -55,7 +55,8 @@ export type ServedLocalImage = Exclude<LocalImageResult, LocalImageFile> | (Loca
 
 /**
  * `/local-image`, from its query, for both HTTP callers (app.ts and restart-supervisor.ts, which must
- * answer alike). Without a usable `w` it is resolveLocalImage, byte ranges and all. With one, a PNG is
+ * answer alike). Without a usable `w` it is resolveLocalImage, byte ranges and all, and a whole answer
+ * carries the original's tag (localImageEtag). With one, a PNG is
  * answered whole — a picture is never asked for in ranges, and a copy's bytes are not the original's —
  * with an `etag` naming this version of the file at this width, so a reopened thread revalidates its tiles
  * rather than downloading them again.
@@ -67,7 +68,11 @@ export async function resolveLocalImageRequest(
   options: { restore?: (path: string) => boolean; cacheDir?: string; fresh?: (etag: string) => boolean } = {},
 ): Promise<ServedLocalImage> {
   const snapped = width ? snapLocalImageWidth(Number(width)) : undefined
-  if (snapped === undefined) return resolveLocalImage(rawPath, range, options.restore)
+  if (snapped === undefined) {
+    const plain = resolveLocalImage(rawPath, range, options.restore)
+    // The original's own validator, which a whole answer can be revalidated against (a range never is).
+    return plain.status === 200 ? { ...plain, etag: localImageEtag(plain) } : plain
+  }
   const original = resolveLocalImage(rawPath, null, options.restore)
   if (original.status !== 200 || original.contentType !== "image/png") return original
   const etag = renditionEtag(original, snapped)
@@ -77,10 +82,10 @@ export async function resolveLocalImageRequest(
   if (options.fresh?.(etag)) return { ...original, etag }
   const served = await pictureRendition(original, snapped, options.cacheDir ?? pictureRenditionDir())
   // The original standing in for a copy that could not be made this time (a full or read-only cache, a file
-  // rewritten mid-read) is not what this tag names: tagged with it, a browser would hold it and be answered 304
-  // by `fresh` for as long as the file stands, long after the cache recovered. It goes out under the file's own
-  // tag instead (local-image.ts localImageEtag), which `fresh` never matches, so the next ask tries the copy.
-  if (served === FAILED) return original
+  // rewritten mid-read) is not what this tag names: tagged, a browser would hold it and be answered 304 by
+  // `fresh` for as long as the file stands, long after the cache recovered. Under the original's own tag, as
+  // the plain route answers it, it is revalidated as the original, and asked for again once a copy exists.
+  if (served === FAILED) return { ...original, etag: localImageEtag(original) }
   return { ...served, etag }
 }
 
