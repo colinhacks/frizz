@@ -12,7 +12,9 @@ import { loaderClockFor, type LoaderClock } from "../lib/loaderClock.ts"
 // ONE LOADER FOR ALL OF FRIZZ (2026-12-01). The phone board said "Loading…" in muted text and a thread
 // opened on a 20px ring or a 10px one beside "Loading…": three spinners and a line of copy for the same
 // wait. Each is this mark now, at a size for where it stands: BOARD_LOADER_SIZE for a whole board,
-// THREAD_LOADER_SIZE (ThreadLoader) for a thread's column.
+// THREAD_LOADER_SIZE (ThreadLoader) for a thread's column, and the same for any other sheet (SheetLoader):
+// a document, a file, a sub-agent's transcript, the changelog. Those said "Loading…" or drew the old ring
+// until 2026-12-04.
 export const BOARD_LOADER_SIZE = 96
 export const PHONE_BOARD_LOADER_SIZE = 64
 export const THREAD_LOADER_SIZE = 40
@@ -82,6 +84,15 @@ const BOOT_MARK_MAX_MS = 3000
 /** A thread's column while its route or transcript is on its way: the pane, the drawer and the full-screen page. */
 export function ThreadLoader() {
   return <FrizzLoader label={THREAD_LOADER_LABEL} size={THREAD_LOADER_SIZE} />
+}
+
+/** Any other sheet's body while what it shows is on its way, centered on the space it fills. */
+export function SheetLoader({ label }: { label: string }) {
+  return (
+    <div data-sheet-loading className="flex h-full items-center justify-center">
+      <FrizzLoader label={label} size={THREAD_LOADER_SIZE} />
+    </div>
+  )
 }
 
 /** How long a loader takes to fade out once what it waited for has landed. Matches styles.css `.frizz-loader-exit`. */
