@@ -74,6 +74,9 @@ import {
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
   GithubStatus,
+  GitPushState,
+  GitPushInput,
+  GitPushResult,
   GithubAccount,
   GithubListInput,
   GithubRefPreviewInput,
@@ -253,6 +256,7 @@ import { readSubAgentContextUsage, readSubAgentLastActivityAt } from "./subagent
 import { openExternalUrl } from "./open-external.ts"
 import { localFileApps, openLocalFile, readLocalMarkdown, resolveOpenableFile, readLocalTextFile } from "./local-file.ts"
 import { openableFileRoots } from "./project.ts"
+import { pushCheckout, readPushState } from "./git-push.ts"
 import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } from "./worktree-changes.ts"
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
@@ -1012,6 +1016,12 @@ export function createRouter(ctx: AppContext) {
   const openRoots = () => openableFileRoots(ctx.project, registeredWorktreeRoots(ctx.storage))
   const worktreeView = (row: ThreadWorktreeRow) => ({ id: row.id, path: row.path, ...(row.base ? { base: row.base } : {}) })
   const ownWorktrees = (slug: string) => ctx.storage.listThreadWorktrees(slug).map(worktreeView)
+  // The checkout a push procedure acts on: the project's own, or one a thread of this project registered.
+  const pushRoot = (root: string | undefined): string => {
+    if (root === undefined || root === ctx.project.dir) return ctx.project.dir
+    if (registeredWorktreeRoots(ctx.storage).includes(root)) return root
+    throw new RpcRefusal("That folder is not this project's checkout or one of its threads' registered worktrees.")
+  }
 
   // THE AUDIT TRAIL (audit.ts): every procedure that adds or removes a project, starts a worker, or
   // puts words in front of one records who asked — through this, so each records the same way. This
@@ -6640,6 +6650,28 @@ export function createRouter(ctx: AppContext) {
         const authed = await ghAuthed()
         const nameWithOwner = authed ? await resolveRepo() : (cachedRepo(await gitRemoteConfig(ctx.project.dir)) ?? await gitGithubRemote(ctx.project.dir))
         return { installed: true, inRepo: nameWithOwner !== null, nameWithOwner, authed }
+      },
+    }),
+
+    // WHAT A CHECKOUT HAS NOT PUSHED, and the push button (git-push.ts). `root` absent is the project's own
+    // checkout; otherwise it must be one a thread of this project registered, so a caller cannot point git
+    // at an arbitrary folder.
+    gitPushState: query({
+      input: z.object({ root: z.string().min(1).optional() }).strict(),
+      output: GitPushState,
+      handler: async ({ input }) => readPushState(pushRoot(input.root)),
+    }),
+    gitPush: mutation({
+      input: GitPushInput,
+      output: GitPushResult,
+      handler: async ({ input }) => {
+        const root = pushRoot(input.root)
+        return audit(
+          "gitPush",
+          { detail: { root, destination: input.destination, head: input.head } },
+          () => pushCheckout(root, input),
+          (result) => ({ detail: { root, destination: result.destination, pushed: result.pushed } }),
+        )
       },
     }),
 

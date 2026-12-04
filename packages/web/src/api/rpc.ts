@@ -116,6 +116,8 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   "localFile",
   "resolveLocalPaths",
   "githubStatus",
+  "gitPushState",
+  "gitPush",
   "githubList",
   "githubDispatchBatch",
   "claudeModels",

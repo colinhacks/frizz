@@ -185,6 +185,8 @@ export type AuditAction =
    * session that switched a thread to bypass and then messaged it left only the message on record.
    */
   | "settingsSet"
+  /** A checkout's branch was pushed from the push button (git-push.ts). `detail` has the destination and count. */
+  | "gitPush"
   /** A remote caller asked for what only this machine may do: remote-gate.ts. `detail` says what. */
   | "remoteRefused"
   /** Remote access authentication and supervisor lifecycle events (restart-supervisor.ts). */

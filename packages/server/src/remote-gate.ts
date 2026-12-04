@@ -155,6 +155,10 @@ export const REMOTE_ACCESS = {
   accountLogout: "full",
   githubPromptDefaults: "full",
   githubStatus: "full",
+  // Local git reads of this project's checkout or a registered worktree (git-push.ts). The push itself runs
+  // with this machine's own git sign-in, so only a tab on this machine may press it.
+  gitPushState: "allow",
+  gitPush: "deny",
   githubAccount: "full",
   githubSignInStart: "full",
   githubSignInCancel: "full",

@@ -8524,6 +8524,54 @@ export const WorktreeChanges = z.object({
 }).strict()
 export type WorktreeChanges = z.infer<typeof WorktreeChanges>
 
+// WHAT A CHECKOUT HAS NOT PUSHED (server git-push.ts): the project's own checkout, or one a thread
+// registered. `destination` is git's own `@{push}` for the checked-out branch ("origin/main"), and null
+// when a plain `git push` would not know where to go — then `reason` says why and nothing can be pushed.
+// `publish` marks a branch the remote does not have yet. `ahead`/`behind` are against the last fetch. `outgoing` and `incoming` are the newest commits of each,
+// capped; `incoming[].sensitive` names the paths in it that run as code once checked out (`.github/`,
+// `.claude/`, hooks), which a human should read before a thread merges them.
+export const GitPushCommit = z.object({
+  sha: z.string().min(1),
+  subject: z.string(),
+  author: z.string(),
+  at: z.number(),
+  sensitive: z.array(z.string()).optional(),
+}).strict()
+export type GitPushCommit = z.infer<typeof GitPushCommit>
+
+export const GitPushState = z.object({
+  root: z.string().min(1),
+  branch: z.string().nullable(),
+  head: z.string().nullable(),
+  destination: z.string().nullable(),
+  githubRepo: z.string().nullable(),
+  reason: z.string().optional(),
+  /** The remote does not have this branch yet: the push publishes it. */
+  publish: z.boolean().optional(),
+  ahead: z.number().int().nonnegative(),
+  behind: z.number().int().nonnegative(),
+  outgoing: z.array(GitPushCommit),
+  incoming: z.array(GitPushCommit),
+  uncommitted: z.number().int().nonnegative(),
+}).strict()
+export type GitPushState = z.infer<typeof GitPushState>
+
+export const GitPushInput = z.object({
+  /** Absent: the project's own checkout. Otherwise a checkout a thread of this project registered. */
+  root: z.string().min(1).optional(),
+  /** The HEAD and destination the human saw. The push is refused if either moved since. */
+  head: z.string().min(1),
+  destination: z.string().min(1),
+}).strict()
+export type GitPushInput = z.infer<typeof GitPushInput>
+
+export const GitPushResult = z.object({
+  pushed: z.number().int().nonnegative(),
+  destination: z.string(),
+  output: z.string(),
+}).strict()
+export type GitPushResult = z.infer<typeof GitPushResult>
+
 // The thread's SCRATCH DIRECTORY on the rail (`.frizz/threads/<session id>/`, server dispatch.ts), registered
 // as a root of its own without the worker asking (maintainer 2026-11-14). Every file in it is the thread's,
 // so it is a listing of the folder, not a diff: git ignores `.frizz/` and the transcript misses whatever a

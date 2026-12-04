@@ -11,6 +11,7 @@ import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
+import { GitPushChip } from "./GitPush.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
 import { shortcutHint } from "../lib/shortcuts.ts"
@@ -124,6 +125,8 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
         {/* At the rail's foot while the rail shows (ProjectRail.tsx RailFoot): never in both places. */}
         {!rail && <RestartFrizzButton />}
         {/* Not on the Console: the picker it opens is one project's, mounted by that project's page. */}
+        {/* Only while the project's checkout has commits its branch's push destination lacks (GitPush.tsx). */}
+        {!onConsole && <GitPushChip />}
         {!onConsole && <GithubTrigger />}
         {!rail && (
           <button
