@@ -145,4 +145,6 @@ test("route: a base URL is the probe's route only as the API's own origin with n
   assert.equal(differs("https://api.anthropic.com:8443"), true, "another port")
   assert.equal(differs("https://api.anthropic.com/gateway"), true, "a path prefix")
   assert.equal(differs("http://api.anthropic.com"), true, "another scheme")
+  assert.equal(differs("https://api.anthropic.com/#fragment"), true, "a fragment")
+  assert.equal(differs("https://api.anthropic.com/?"), true, "a bare query")
 })

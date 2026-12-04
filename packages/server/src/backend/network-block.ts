@@ -139,7 +139,7 @@ export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 // not read here. A route this misses costs at most NETWORK_BLOCK_MAX_BOUNCES refused continues, after
 // which the card stops promising one (networkBlockAutoResumes).
 const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
-const API_ORIGIN = new URL(ANTHROPIC_PROBE_URL).origin
+const API_BASES = new Set([new URL(ANTHROPIC_PROBE_URL).origin, `${new URL(ANTHROPIC_PROBE_URL).origin}:443`])
 
 function settingsEnv(file: string): Record<string, string> {
   try {
@@ -207,18 +207,11 @@ export function claudeRouteDiffers(projectDir: string, env: NodeJS.ProcessEnv = 
     }
     return undefined
   }
-  // A base URL is the probe's route only when it IS the API's own origin with no path of its own: Claude
-  // sends Messages to `<base>/v1/messages`, so any other port or path prefix is an endpoint the probe never
-  // asked.
+  // A base URL is the probe's route only when it is written as the API's own origin and nothing else:
+  // Claude appends `/v1/messages` to the text as written, so another port, a path prefix, or even a bare
+  // `?` or `#` sends Messages to an endpoint the probe never asked.
   const base = pick("ANTHROPIC_BASE_URL")
-  if (base) {
-    try {
-      const url = new URL(base)
-      if (url.origin !== API_ORIGIN || url.pathname.replace(/\/+$/, "") !== "" || url.search) return true
-    } catch {
-      return true
-    }
-  }
+  if (base && !API_BASES.has(base.replace(/\/+$/, "").toLowerCase())) return true
   const proxy = pick("https_proxy", "HTTPS_PROXY") ?? pick("http_proxy", "HTTP_PROXY")
   if (!proxy) return false
   const noProxy = pick("no_proxy", "NO_PROXY")
