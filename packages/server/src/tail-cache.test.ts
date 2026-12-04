@@ -495,3 +495,26 @@ test("tail-cache: a DIFFERENT session's file in another bucket is never mistaken
   assert.deepEqual(stored.map((r) => r.path), [join(mine, "sid.jsonl")], "bound to its own file, in its own bucket")
   assert.equal(boot(h, { sessionLogDir: mine })?.lastAssistant, "mine")
 })
+
+test("tail-cache: a fork's fold cached before its cut existed is replayed, and one made since is used", () => {
+  const h = harness()
+  h.storage.upsertSession(row())
+  h.storage.setForkedFrom("t", "orig", "claude:orig:0#rest", stamp(2))
+  writeFileSync(h.path("sid"), [user(1, "the original's task"), assistant(2, "ALPHA"), user(3, "the fork's task"), assistant(4, "BETA")].map((l) => l + "\n").join(""))
+  const cold = boot(h, { tailCache: null })
+  boot(h)
+
+  // A cached fold made after the cut existed is trusted: the forged answer comes back.
+  forgeCachedAnswer(h)
+  assert.equal(boot(h)?.lastAssistant, "from the cache")
+
+  // The same fold without the mark an older build never wrote is replayed from the start.
+  boot(h, { tailCache: null })
+  boot(h)
+  forgeCachedAnswer(h)
+  const stored = h.storage.db.prepare<[], { state: string }>("SELECT state FROM tail_state").get()!
+  const decoded = decodeTailState(stored.state)!
+  delete decoded.forkCutCrossed
+  h.storage.db.prepare("UPDATE tail_state SET state = ?").run(encodeTailState(decoded))
+  assert.deepEqual(boot(h), cold)
+})

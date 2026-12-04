@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { ThreadView, TranscriptMessage } from "@frizz/shared"
-import { forkPointOption, forkPoints } from "./ForkThreadDialog.tsx"
+import { forkPointOption, forkPoints, withChosenPoint } from "./ForkThreadDialog.tsx"
 import { asideForkPrompt } from "./AsideDialog.tsx"
 import { forkDividerOf, withForkDividers } from "../lib/forkDividers.ts"
 import type { ChatMessage } from "../hooks.ts"
@@ -85,4 +85,13 @@ test("the original draws ONE line under each turn forks were cut after, however 
 test("Fork from here asks the fork what the aside was asked, under the passage it was about", () => {
   assert.equal(asideForkPrompt("Why this value?", "RETRY_MS = 250\nexported"), "About this passage:\n\n> RETRY_MS = 250\n> exported\n\nWhy this value?")
   assert.equal(asideForkPrompt("  Where are you with this?  "), "Where are you with this?")
+})
+
+test("a turn chosen before the dialog opened stays chosen when the latest page no longer has it", () => {
+  const page = forkPoints(transcript)
+  assert.equal(withChosenPoint(page, "claude:s:10#rest"), page, "a turn on the page is picked from the page")
+  const older = withChosenPoint(page, "claude:s:2#rest")
+  assert.deepEqual(older[0], { at: "claude:s:2#rest", label: "The turn the aside read up to", excerpt: "" })
+  assert.equal(older.length, page.length + 1)
+  assert.equal(withChosenPoint(page, undefined), page)
 })

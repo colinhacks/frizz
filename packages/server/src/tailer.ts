@@ -1185,6 +1185,9 @@ export interface TailState extends FoldState {
   // them as the conversation, and the transcript shows them folded, but what they started belongs to the
   // original: the first record past the cut drops it (dropForkInheritance), and this is cleared then.
   forkCopyUntilMs?: number
+  // Set once this fold has dropped the copy's work: a cached fork fold without it was made before the
+  // cut existed, carries its original's work, and is replayed from the start instead (hydrateFromCache).
+  forkCutCrossed?: boolean
   slug: string
   sessionId: string
   nativeSessionId: string
@@ -1446,6 +1449,7 @@ export function crossForkCut(state: TailState, line: string): void {
 // original was frozen on. Questions are cut separately, by time (question-fences.ts inheritedUntil).
 function dropForkInheritance(state: TailState): void {
   state.forkCopyUntilMs = undefined
+  state.forkCutCrossed = true
   state.subAgents.clear()
   state.retiredSubAgents.clear()
   state.queuedReports.clear()
@@ -5872,6 +5876,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     if (!current || !fenceMatches(entry, current)) return false
     const decoded = decodeTailState(entry.state)
     if (!decoded) return false
+    // A FORK folded by a build before its cut was applied holds its original's work (TailState.forkCutCrossed).
+    if (row?.fork_cut_at && decoded.forkCutCrossed !== true) return false
     if (decoded.offset !== entry.offset || typeof decoded.partial !== "string") return false
     // Lifecycle collections must survive the round trip with their native collection types; a plain
     // object here crashes the incremental fold on the first completion after restart.

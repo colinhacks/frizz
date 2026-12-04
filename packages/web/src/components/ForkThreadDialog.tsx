@@ -95,6 +95,16 @@ export function forkPoints(messages: readonly TranscriptMessage[]): ForkPoint[] 
   return out.reverse()
 }
 
+/**
+ * The picker's points with a turn chosen before the dialog opened (Fork from here) kept in it. That turn
+ * can be older than the page the picker reads, and swapping it for the latest one would hand the fork
+ * conversation the aside never saw; the server resolves it by its own name (claudeTurnEnd).
+ */
+export function withChosenPoint(points: ForkPoint[], at: string | undefined): ForkPoint[] {
+  if (!at || points.some((p) => p.at === at && !p.rewrite)) return points
+  return [{ at, label: "The turn the aside read up to", excerpt: "" }, ...points]
+}
+
 /** The byte offset a transcript sourceId names (`claude:<id>:<offset>[#rest]`), for ordering within one file. */
 function sourceOffset(sourceId: string): number {
   const bare = sourceId.replace(/#rest$/, "")
@@ -105,7 +115,7 @@ const WORKTREE_ASK = "Work in a git worktree of your own under `.frizz/worktrees
 
 export function ForkThreadDialog({ thread, initialPrompt = "", initialAt, onClose }: { thread: ThreadView; initialPrompt?: string; initialAt?: string; onClose: () => void }) {
   const page = useQuery({ queryKey: ["forkPoints", thread.id], queryFn: () => rpc.threadTranscript({ slug: thread.id }) })
-  const points = useMemo(() => forkPoints(page.data?.messages ?? []), [page.data])
+  const points = useMemo(() => withChosenPoint(forkPoints(page.data?.messages ?? []), initialAt), [page.data, initialAt])
   // A turn chosen before the dialog opened (Fork from here: the turn the aside read up to), when this page
   // of the transcript has it; the latest turn otherwise.
   const [choice, setChoice] = useState<string | undefined>(initialAt ? `${initialAt}|` : undefined)
