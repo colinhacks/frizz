@@ -135,3 +135,14 @@ test("route: no_proxy and NO_PROXY stay two variables, lowercase first; a gatewa
   writeFileSync(join(root, "managed-settings.d", ".hidden.json"), JSON.stringify({ env: { HTTPS_PROXY: "" } }))
   assert.equal(claudeRouteDiffers(project, { CLAUDE_CONFIG_DIR: user }, root), true, "a managed drop-in")
 })
+
+test("route: a base URL is the probe's route only as the API's own origin with no path", () => {
+  const user = mkdtempSync(join(tmpdir(), "nb-route-"))
+  const differs = (base: string) => claudeRouteDiffers(user, { CLAUDE_CONFIG_DIR: user, ANTHROPIC_BASE_URL: base }, NO_MANAGED)
+  assert.equal(differs("https://api.anthropic.com"), false)
+  assert.equal(differs("https://api.anthropic.com/"), false)
+  assert.equal(differs("https://api.anthropic.com:443"), false, "the default port is the same origin")
+  assert.equal(differs("https://api.anthropic.com:8443"), true, "another port")
+  assert.equal(differs("https://api.anthropic.com/gateway"), true, "a path prefix")
+  assert.equal(differs("http://api.anthropic.com"), true, "another scheme")
+})

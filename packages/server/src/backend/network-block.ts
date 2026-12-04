@@ -139,6 +139,7 @@ export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 // not read here. A route this misses costs at most NETWORK_BLOCK_MAX_BOUNCES refused continues, after
 // which the card stops promising one (networkBlockAutoResumes).
 const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
+const API_ORIGIN = new URL(ANTHROPIC_PROBE_URL).origin
 
 function settingsEnv(file: string): Record<string, string> {
   try {
@@ -206,10 +207,14 @@ export function claudeRouteDiffers(projectDir: string, env: NodeJS.ProcessEnv = 
     }
     return undefined
   }
+  // A base URL is the probe's route only when it IS the API's own origin with no path of its own: Claude
+  // sends Messages to `<base>/v1/messages`, so any other port or path prefix is an endpoint the probe never
+  // asked.
   const base = pick("ANTHROPIC_BASE_URL")
   if (base) {
     try {
-      if (new URL(base).hostname !== API_HOST) return true
+      const url = new URL(base)
+      if (url.origin !== API_ORIGIN || url.pathname.replace(/\/+$/, "") !== "" || url.search) return true
     } catch {
       return true
     }
@@ -223,10 +228,10 @@ export function claudeRouteDiffers(projectDir: string, env: NodeJS.ProcessEnv = 
 // Read on every board build and scheduler tick, so cached per project for a probe interval. A `fresh` read
 // (the delivery check) skips the cache and replaces it, so the next selection sees what delivery saw.
 const routeVerdicts = new Map<string, { atMs: number; differs: boolean }>()
-export function workerRouteUnverifiable(projectDir: string, nowMs = Date.now(), fresh = false): boolean {
+export function workerRouteUnverifiable(projectDir: string, nowMs = Date.now(), fresh = false, read: (dir: string) => boolean = claudeRouteDiffers): boolean {
   const hit = routeVerdicts.get(projectDir)
   if (!fresh && hit && nowMs - hit.atMs < NETWORK_PROBE_INTERVAL_MS) return hit.differs
-  const differs = claudeRouteDiffers(projectDir)
+  const differs = read(projectDir)
   routeVerdicts.set(projectDir, { atMs: nowMs, differs })
   return differs
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
@@ -9,6 +10,7 @@ import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { ANSWER_REOFFER_BACKOFF_MS, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
 import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./github-review.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
+import { workerRouteUnverifiable } from "./backend/network-block.ts"
 import { applyRecord, newTailState, type Tailer, type SessionTelemetry, type FenceView, type TurnState, type BgShellView } from "./tailer.ts"
 import { GITHUB_RUN_STATUS_SETTING, readGithubRunStatusBook } from "./awaiting.ts"
 import { createAccountHelper } from "./account-helper.ts"
@@ -4259,23 +4261,24 @@ test("network block: a proxy set while the probe is out stops the send, read fre
 })
 
 test("network block: a fresh route read at delivery is what the next selection sees", async () => {
+  // The REAL per-project cache (workerRouteUnverifiable), with only the settings read injected: the proxy
+  // appears while the probe is out, delivery reads it fresh and cancels, and the next selection must see
+  // that verdict rather than the direct route it cached, so no second continue is queued.
   const h = harness()
   h.storage.upsertSession(row("a"))
   h.tele.set("a", blockedTele())
-  let cached = false
-  let actual = false
+  const dir = `/route-cache-test/${randomUUID()}`
+  let proxied = false
   const s = h.make({
-    probeNetwork: async () => { actual = true; return true },
-    networkRouteUnverifiable: (fresh) => {
-      if (fresh) cached = actual
-      return cached
-    },
+    probeNetwork: async () => { proxied = true; return true },
+    networkRouteUnverifiable: (fresh) => workerRouteUnverifiable(dir, h.clock.ms, fresh === true, () => proxied),
   })
   await s.tick()
-  for (let i = 0; i < 3; i++) {
-    h.clock.ms += 10_000
-    await s.tick()
-  }
+  const store = createWakeDeliveryStore(h.storage.scope)
+  assert.equal(store.list().length, 1)
+  h.clock.ms += 10_000
+  await s.tick()
+  assert.equal(store.list().length, 1, "the next selection saw the fresh verdict and queued nothing")
   assert.equal(h.resumes.length, 0)
   h.storage.close()
 })
