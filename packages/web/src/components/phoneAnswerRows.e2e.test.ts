@@ -49,8 +49,9 @@ test("a recommended option's row is the height of the others on the phone's answ
 // A LINK IN AN OPTION OPENS, AND PICKS NOTHING. The row was one `<button>` around the option's markdown, so
 // a tap on an `owner/repo#123` in it picked the option, and the pick moved the sheet on to the next step
 // (2026-12-04: "basically impossible for me to click those links"). The fixture's SQLite option carries a
-// link in its one-line description and the JSON option one in its multi-line body; a pick of either would
-// replace the question on screen (SQLite opens a follow-up, JSON the review).
+// link and an `owner/repo#123` reference in its one-line description, and the JSON option a link and a
+// disclosure in its multi-line body; a pick of either would replace the question on screen (SQLite opens a follow-up, JSON
+// the review).
 test("a link in an option on the phone's answer sheet opens without picking the option, and the row still picks", {
   skip: !baseUrl,
   timeout: 60_000,
@@ -62,7 +63,7 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     const page = await browser.newPage()
     page.on("pageerror", (e) => errors.push(String(e)))
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
-    await page.goto(`${baseUrl}/registered-question-fixture.html?fence=sheet&font=sans`, { waitUntil: "networkidle0" })
+    await page.goto(`${baseUrl}/registered-question-fixture.html?fence=sheet&font=sans&repo=colinhacks/frizz`, { waitUntil: "networkidle0" })
     await page.waitForSelector("[data-answer-option] a")
     // The sheet slides up; a tap aimed before it settles lands where the link WAS.
     await page.waitForFunction(() => {
@@ -71,11 +72,12 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     })
     const question = () => page.$eval("[data-answer-question]", (el) => el.firstElementChild!.textContent)
     const asked = await question()
-    for (const href of ["https://example.com/sqlite", "https://example.com/json-format"]) {
+    for (const href of ["https://example.com/sqlite", "https://github.com/colinhacks/frizz/issues/42", "https://example.com/json-format"]) {
       const link = (await page.$(`[data-answer-option] a[href="${href}"]`))!
       const box = (await link.boundingBox())!
-      // A real tap at the link's pixels, so the hit test decides what receives it.
-      const opened = browser.waitForTarget((t) => t.url() === href, { timeout: 5_000 })
+      // A real tap at the link's pixels, so the hit test decides what receives it. The tab is known by its
+      // opener, not its URL: github.com redirects an issue number that is a pull request.
+      const opened = browser.waitForTarget((t) => t.opener() === page.target(), { timeout: 5_000 })
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
       const tab = await (await opened).page()
       await tab?.close()
@@ -93,7 +95,7 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     // line and the body, as the old button read them out within its name.
     const described = await page.$$eval("[data-answer-option] > button", (buttons) => buttons.map((b) =>
       (b.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean).map((id) => document.getElementById(id)?.textContent?.trim() ?? "").join(" | ")))
-    assert.equal(described[0], "transactional, and one store to back up (why)")
+    assert.equal(described[0], "transactional, one settings.db to back up (why, colinhacks/frizz#42)")
     assert.match(described[1], /^No dependency, hand-editable\.[^]*Format: the spec/)
     // The control: the JSON row's label, off the link, picks it, and the pick moves the sheet to the review.
     const row = (await page.$$("[data-answer-option]"))[1]

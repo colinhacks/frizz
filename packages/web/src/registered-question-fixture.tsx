@@ -5,6 +5,7 @@ import { ThreadView } from "./components/ChatView.tsx"
 import { RegisteredAnswerSheet } from "./components/RegisteredAnswerSheet.tsx"
 import { RegisteredAnsweringProvider } from "./components/RegisteredQuestionCards.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
+import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { store } from "./store.ts"
 import "./styles.css"
 
@@ -33,6 +34,8 @@ import "./styles.css"
 //                 the marker's slot, its sibling at the tail, and ONE "Send answers" at the tail must send
 //                 both — the marker's card carries no Send of its own.
 //   ?font=sans  — the other of the two fonts this app renders in; mono is the default and the wider.
+//   ?repo=<owner/name> — the GitHub repo `#123` and `owner/repo#123` references link to, as a project's
+//                 would; with none, references stay text.
 //
 // THE QUESTION FENCE (2026-10-13) — a thread dispatched after QUESTION_FENCE_RETIRED_AT asks by writing a
 // structured ```question fence whose `id:` the server registers as a row (shared question-fence.ts). The
@@ -55,6 +58,7 @@ import "./styles.css"
 // thread view under ?view=thread, until the card went (2026-11-10).
 const params = new URLSearchParams(location.search)
 document.documentElement.dataset.font = params.get("font") === "sans" ? "sans" : "mono"
+setGithubRepo(params.get("repo"))
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
 
 const SETTINGS: RegisteredQuestionView = {
@@ -197,13 +201,13 @@ const FENCED: RegisteredQuestionView = {
     options: [
       {
         label: "SQLite",
-        description: "transactional, and one store to back up ([why](https://example.com/sqlite))",
+        description: "transactional, one `settings.db` to back up ([why](https://example.com/sqlite), colinhacks/frizz#42)",
         recommended: true,
         followUps: [{ handle: "sqlite-path", question: "Where should the database file live?", kind: "question", options: [{ label: "Beside the sessions database" }, { label: "In the project's `.frizz/`" }] }],
       },
-      // A link in a one-line description (SQLite's) and in a multi-line body (this one's), and a disclosure
-      // in the body: the phone sheet's row must follow or open each without picking the option
-      // (phoneAnswerRows.e2e.test.ts).
+      // A link and a reference in a one-line description (SQLite's), and a link and a disclosure in a
+      // multi-line body (this one's): the phone sheet's row must follow or open each without picking the
+      // option (phoneAnswerRows.e2e.test.ts).
       { label: "JSON file", description: "No dependency, hand-editable.\n\n- Format: [the spec](https://example.com/json-format)\n\n<details>\n<summary>Sample file</summary>\n\n`{ \"theme\": \"dark\" }`\n\n</details>" },
     ],
     context: [

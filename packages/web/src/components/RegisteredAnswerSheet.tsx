@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -9,6 +9,7 @@ import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { InlineLabel, QUESTION_PROSE } from "./PhoneQuestionCards.tsx"
+import { OptionHitRow } from "./OptionHitRow.tsx"
 import { RecommendedStar } from "./QuestionBlockCard.tsx"
 import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
@@ -175,14 +176,11 @@ function QuestionStep({ a, step, writing, onWrite, onPick }: {
   )
 }
 
-export const ROW = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3 outline-none active:bg-hover focus-visible:bg-hover"
+const ROW_LAYOUT = "flex w-full items-start gap-3 border-t border-border px-[18px] py-3"
+export const ROW = `${ROW_LAYOUT} outline-none active:bg-hover focus-visible:bg-hover`
 
-// THE HIT AREA IS A STRETCHED, EMPTY BUTTON LAID OVER THE ROW, as on the desktop card (QuestionBlockCard's
-// OptionRow), and not a button wrapped around the text. An option's label and body are worker-written
-// markdown that carries links (`owner/repo#123`, a URL, a file path). Wrapped in the button, a tap on one
-// picked the option, and the pick advanced the sheet to the next step, so the link could not be followed
-// (2026-12-04). styles.css raises each live thing in the text above the button, so a tap on a link follows
-// it and picks nothing, and a tap on any other pixel of the row picks the option.
+// The row's hit area, and how a tap inside it is routed, are OptionHitRow's, the desktop card's own: a link
+// in an option follows and picks nothing, and a tap on any other pixel of the row picks it.
 function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi: boolean; on: boolean; onClick: () => void }) {
   const line = oneLineDescription(option.description)
   // A multi-line description (or a legacy `preview`) is the option's rich body — a list, a diff — and
@@ -191,29 +189,23 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
   const labelId = useId()
   const lineId = useId()
   const bodyId = useId()
-  // The row-level tap is for the body's RAISED content that is not itself live: a code block sits above
-  // the button so it can scroll sideways, and a gallery's mat between its tiles. The guards keep it from
-  // double-firing on a tap the button caught (it bubbles here), from taking a link's or a picture's own tap
-  // (a picture is there to be LOOKED AT before choosing: it opens the lightbox), and from turning a text
-  // selection into a pick.
-  const pick = (e: MouseEvent) => {
-    if ((e.target as Element).closest("a, button, summary, [data-lightbox-tile], img[data-local-path], .local-file-action, .local-file-code")) return
-    if (window.getSelection()?.toString()) return
-    onClick()
-  }
   return (
-    <div data-answer-option data-on={on || undefined} onClick={pick} className={`relative ${ROW} has-[>button:focus-visible]:bg-hover`}>
-      <button
-        type="button"
-        role={multi ? "checkbox" : "radio"}
-        aria-checked={on}
-        aria-labelledby={labelId}
+    <OptionHitRow
+      data-answer-option
+      data-on={on || undefined}
+      onPick={onClick}
+      // The row lights while its BUTTON is pressed or keyboard-focused, not while anything in it is: a tap
+      // on a link in the text would otherwise flash the row as if it were being picked.
+      className={`${ROW_LAYOUT} has-[>button:active]:bg-hover has-[>button:focus-visible]:bg-hover`}
+      button={{
+        role: multi ? "checkbox" : "radio",
+        "aria-checked": on,
+        "aria-labelledby": labelId,
         // What the old wrapping button read out as part of its name: the trade-off line and the body, the
         // context a screen-reader user needs to choose, as the desktop row describes its own trade-off.
-        aria-describedby={[line && lineId, body && bodyId].filter(Boolean).join(" ") || undefined}
-        onClick={onClick}
-        className="absolute inset-0 outline-none"
-      />
+        "aria-describedby": [line && lineId, body && bodyId].filter(Boolean).join(" ") || undefined,
+      }}
+    >
       <Mark multi={multi} on={on} />
       <span className="min-w-0 flex-1">
         <span id={labelId} className="block text-[15.5px] font-medium leading-[21px] text-fg">
@@ -226,7 +218,7 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
         {line && <span id={lineId} className="mt-px block text-[13px] leading-[18px] text-muted"><InlineLabel md={line} /></span>}
         {body && <OptionBody id={bodyId} md={body} />}
       </span>
-    </div>
+    </OptionHitRow>
   )
 }
 
