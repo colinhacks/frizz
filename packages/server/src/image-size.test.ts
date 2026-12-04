@@ -131,6 +131,15 @@ test("a path is resolved to what the board resolves the same text to", () => {
   // A Windows drive path is a path, not a URL whose scheme is its drive letter.
   assert.equal(imagePathFor("C:\\shots\\a.png", base), "C:\\shots\\a.png")
   assert.equal(imagePathFor("D:/shots/a.png", base), "D:/shots/a.png")
+  // The size is looked up under the board's own key for the same text, so the two resolvers are held to
+  // each other over every form, not each to a hand-kept answer: a Windows editor link drifted that way.
+  const targets = [
+    "/tmp/a.png", "/tmp/a%20b.png", "shots/a.png", "./shots/a.png", "../up.png", "~/Desktop/a.jpeg", "~",
+    "file:///tmp/a.webp", "file:///C:/shots/a.png", "/tmp/a.png#zoom", "/tmp/a.png?x=1", "https://example.com/a.png",
+    "//cdn/a.png", "/tmp/a.txt", "cursor://file/tmp/a.png", "vscode://file/tmp/a%20b.png", "cursor://file/C:/shots/a.png",
+    "vscode://file/C:%5Cshots%5Ca.png", "C:\\shots\\a.png", "D:/shots/a.png", "C%3A/shots/a.png",
+  ]
+  for (const target of targets) assert.equal(imagePathFor(target, base), resolveLightboxPath(target, base), target)
 })
 
 test("each message carries the sizes of the pictures it shows, and nothing else changes", (t) => {
