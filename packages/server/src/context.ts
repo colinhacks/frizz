@@ -1315,7 +1315,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // across projects sends one request per interval, not one per project.
     // A project whose Claude takes a route the probe cannot follow (a proxy, a gateway) sends nothing on its
     // word, so its blocks wait for Continue (workerRouteUnverifiable).
-    probeNetwork: sharedAnthropicProbe,
+    probeNetwork: async (freshAfterMs) => {
+      const observed = await sharedAnthropicProbe.observe(freshAfterMs)
+      return { reachable: observed.value, atMs: observed.startedAt }
+    },
     networkRouteUnverifiable: (fresh) => workerRouteUnverifiable(project.dir, Date.now(), fresh === true),
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.

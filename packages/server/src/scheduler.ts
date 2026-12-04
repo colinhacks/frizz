@@ -1486,7 +1486,8 @@ export interface SchedulerDeps {
   // Can this machine reach Anthropic's API right now (backend/network-block.ts)? Read only while a thread
   // stands blocked by the network, to decide when to continue it. `undefined` is "could not tell". Absent
   // in tests that do not exercise it, where a network block simply waits for the human.
-  probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined>
+  // A bare boolean is taken as observed now; the server's cached probe says when it really measured.
+  probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined | { reachable: boolean | undefined; atMs: number }>
   // Is Claude set to use a proxy the probe cannot follow (backend/network-block.ts)? Then no continue is
   // queued or sent on the probe's word. Absent in tests that do not exercise it.
   networkRouteUnverifiable?: (fresh?: boolean) => boolean
@@ -1617,6 +1618,8 @@ export const WAKE_HOLD_DEFERRAL = "delivery deferred until exact awaiting teleme
 /** Why a Codex limit resume was handed back unsent: the capacity re-read at the send failed or did not
  *  show room. Its own words, because the hold's read as a busy thread to whoever opened the outbox. */
 export const CODEX_CAPACITY_UNCONFIRMED = "Codex capacity could not be confirmed at the send; held without spending a delivery attempt"
+/** Why a network continue was handed back unsent: no recent probe found Anthropic's API reachable. */
+export const NETWORK_REACHABILITY_UNCONFIRMED = "Anthropic's API was not confirmed reachable at the send; held without spending a delivery attempt"
 
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? Date.now
@@ -1759,10 +1762,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // The operator STOPPED the thread (killAgent marks it exited): a continue would start what they ended.
       // Only an explicit stop sets the flag, and resuming the thread clears it.
       if (row.exited === 1) return "superseded"
-      // A continue held past its probe (a deferred send, one bundled with a later wake) goes out only on a
-      // reading that is still recent; otherwise the network may have dropped again since, so it is
-      // cancelled and selection offers the block again on a fresh probe.
-      if (now() - networkReachableAtMs > NETWORK_PROBE_INTERVAL_MS * 2) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -1949,6 +1948,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // reading goes out anyway, so a turn that never ends — or a reading that never says so — cannot starve
   // the thread's whole queue. Measured from the row's creation, which is the instant the news existed.
   function isDeliverableNow(item: WakeDelivery, context: DeliveryContext, nowMs: number): boolean {
+    // A network continue goes out — alone or bundled with another wake, first send or a resend — only on a
+    // recent reachable reading; otherwise it is HELD, never cancelled, so one already sent keeps its
+    // confirmation window and lost-wake recovery, and selection asks for a fresh probe meanwhile.
+    if (isNetworkFenceId(item.fenceId) && (context === "current-idle" || context === "current-busy") && !networkProbeFresh(nowMs)) return false
     if (context === "current-idle") return true
     if (context !== "current-busy") return false
     // The post-compaction trigger joins the mid-turn pair for the reason it exists at all: a compaction
@@ -2217,13 +2220,24 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // there is that account's own wall (two accounts that reset at the same minute), and asks again.
   const resumedBySwitch = new Map<string, number>()
 
-  // When this scheduler's probe last found the API reachable: what a queued continue is delivered on.
-  let networkReachableAtMs = Number.NEGATIVE_INFINITY
+  // The newest probe verdict this scheduler has seen, and when it was MEASURED (not looked up). A queued
+  // continue is sent only while it says reachable and is recent: a later "blocked" reading, or none for two
+  // probe intervals, holds the send until a fresh reachable one (networkProbeFresh, isDeliverableNow).
+  let networkProbe: { reachable: boolean | undefined; atMs: number } | undefined
+  function noteNetworkProbe(result: boolean | undefined | { reachable: boolean | undefined; atMs: number }): boolean | undefined {
+    const observed = typeof result === "object" ? result : { reachable: result, atMs: now() }
+    if (!networkProbe || observed.atMs >= networkProbe.atMs) networkProbe = observed
+    return observed.reachable
+  }
+  function networkProbeFresh(nowMs: number): boolean {
+    return networkProbe?.reachable === true && nowMs - networkProbe.atMs <= NETWORK_PROBE_INTERVAL_MS * 2
+  }
 
   async function evalNetworkBlocks(nowMs: number): Promise<void> {
     if (!deps.probeNetwork) return
     const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
     let newestBlockMs = 0
+    let probeFor = Number.NEGATIVE_INFINITY
     for (const row of deps.storage.allSessions()) {
       if (row.state === "archived" || row.archived === 1) continue
       const tele = deps.tailer.get(row.slug)
@@ -2248,15 +2262,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
         prior = outbox.get(deliveryId)
       }
+      // A continue still waiting to be sent is held for a fresh reachable reading (isDeliverableNow), so it
+      // asks for a probe without queueing another.
+      if (prior?.state === "pending" || (prior?.state === "leased" && prior.sentAt === null)) {
+        probeFor = Math.max(probeFor, Date.parse(block.at) || 0)
+        continue
+      }
       if (prior) continue
       blocked.push({ slug: row.slug, sessionId: row.session_id, at: block.at, deliveryId, fenceId })
       newestBlockMs = Math.max(newestBlockMs, Date.parse(block.at) || 0)
     }
     // No probe, and no read of Claude's settings files, while nothing is blocked: both go out only for a reason.
-    if (blocked.length === 0) return
+    if (blocked.length === 0 && probeFor === Number.NEGATIVE_INFINITY) return
     if (deps.networkRouteUnverifiable?.() === true) return
-    if ((await deps.probeNetwork(newestBlockMs)) !== true) return
-    networkReachableAtMs = now()
+    if (noteNetworkProbe(await deps.probeNetwork(Math.max(newestBlockMs, probeFor, 0))) !== true) return
     for (const b of blocked) {
       const item = outbox.enqueue({
         id: b.deliveryId,
@@ -5910,6 +5929,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           capacityHoldsLogged.add(item.id)
           log(`waker: holding ${item.slug} — ${item.reason}: ${CODEX_CAPACITY_UNCONFIRMED}`)
         }
+        continue
+      }
+      // The same for a network continue with no recent reachable reading: handed back unsent and uncounted,
+      // so an outage that comes back for an hour cannot use up its attempts, and looked at again next tick
+      // (evalNetworkBlocks asks for a fresh probe while it waits). A resend of a lost wake comes here too:
+      // its claim cleared `sentAt`.
+      const sendContext = deliveryContext(item)
+      if (isNetworkFenceId(item.fenceId) && (sendContext === "current-idle" || sendContext === "current-busy") && !networkProbeFresh(claimedAt)) {
+        const releasedAt = now()
+        outbox.release(item.id, deliveryOwner, releasedAt, releasedAt + 1_000, NETWORK_REACHABILITY_UNCONFIRMED)
         continue
       }
       // The live read awaited above can race a manual follow-up, archival, or a new turn. Re-read

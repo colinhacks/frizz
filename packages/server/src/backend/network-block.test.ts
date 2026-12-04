@@ -70,6 +70,9 @@ test("probe cache: reuses an answer inside the interval, but never one measured 
   value = true
   assert.equal(await probe(0), true, "past the interval")
   assert.equal(calls, 3)
+  const measuredAt = clock
+  clock += 5_000
+  assert.deepEqual(await probe.observe(0), { value: true, startedAt: measuredAt }, "a cached answer keeps the time it was measured")
 })
 
 test("route: a proxy in the environment or in any Claude settings file the worker loads makes the probe's answer not the worker's", () => {

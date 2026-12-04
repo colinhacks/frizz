@@ -4297,6 +4297,68 @@ test("network block: a thread the operator stopped is never continued", async ()
   h.storage.close()
 })
 
+test("network block: a reading measured long ago, or overtaken by a newer blocked one, sends nothing", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let next = (): { reachable: boolean | undefined; atMs: number } => ({ reachable: true, atMs: h.clock.ms - 60_000 })
+  const s = h.make({ probeNetwork: async () => next() })
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "a cached reachable answer from a minute ago is not a reading of now")
+  next = () => ({ reachable: false, atMs: h.clock.ms })
+  await s.tick()
+  next = () => ({ reachable: true, atMs: h.clock.ms - 5_000 })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "a reachable answer measured before the newest blocked one")
+  h.clock.ms += 10_000
+  next = () => ({ reachable: true, atMs: h.clock.ms })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "a reachable reading newer than every other")
+  h.storage.close()
+})
+
+test("network block: a continue held through a long outage spends none of its attempts", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let next = (): { reachable: boolean | undefined; atMs: number } => ({ reachable: true, atMs: h.clock.ms - 60_000 })
+  const s = h.make({ probeNetwork: async () => next() })
+  await s.tick()
+  next = () => ({ reachable: false, atMs: h.clock.ms })
+  for (let i = 0; i < 30; i++) {
+    h.clock.ms += 60_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.clock.ms += 10_000
+  next = () => ({ reachable: true, atMs: h.clock.ms })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "half an hour of holds, and it still goes")
+  h.storage.close()
+})
+
+test("network block: a continue already sent keeps its confirmation when the reading ages", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let reachable = true
+  const s = h.make({ probeNetwork: async () => reachable, wakeRuntimeState: () => "alive", confirmGraceMs: 120_000 })
+  const store = createWakeDeliveryStore(h.storage.scope)
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.ok(store.list()[0]?.sentAt != null, "sent")
+  reachable = false
+  h.clock.ms += 60_000
+  await s.tick()
+  assert.equal(store.list()[0]?.state, "leased", "a stale reading does not cancel a continue on the wire")
+  h.clock.ms += 120_000
+  await s.tick()
+  assert.equal(store.list()[0]?.state, "delivered")
+  assert.equal(h.resumes.length, 1)
+  h.storage.close()
+})
+
 test("network block: a stop after the continue was queued cancels it", async () => {
   const h = harness()
   h.storage.upsertSession(row("a"))

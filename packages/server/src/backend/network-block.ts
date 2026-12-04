@@ -106,21 +106,30 @@ export async function probeAnthropicReachable(fetchImpl: typeof fetch = fetch, t
 export const NETWORK_PROBE_INTERVAL_MS = 20_000
 
 // `freshAfterMs` is the newest block the caller is deciding on: an answer measured before it says nothing
-// about it (the network was fine until the block, by definition), so it is measured again.
+// about it (the network was fine until the block, by definition), so it is measured again. `observe` also
+// says WHEN the answer was measured, which a queued continue is judged by (scheduler networkProbeFresh):
+// a cache hit is not a new observation.
+export interface ProbeObservation {
+  value: boolean | undefined
+  startedAt: number
+}
+
 export function cachedProbe(probe: () => Promise<boolean | undefined>, intervalMs = NETWORK_PROBE_INTERVAL_MS, now: () => number = Date.now) {
-  let last: { startedAt: number; value: boolean | undefined } | undefined
-  let inFlight: { startedAt: number; result: Promise<boolean | undefined> } | undefined
-  return async (freshAfterMs = 0): Promise<boolean | undefined> => {
-    if (last && last.startedAt > freshAfterMs && now() - last.startedAt < intervalMs) return last.value
+  let last: ProbeObservation | undefined
+  let inFlight: { startedAt: number; result: Promise<ProbeObservation> } | undefined
+  const observe = async (freshAfterMs = 0): Promise<ProbeObservation> => {
+    if (last && last.startedAt > freshAfterMs && now() - last.startedAt < intervalMs) return last
     if (inFlight && inFlight.startedAt > freshAfterMs) return inFlight.result
     const startedAt = now()
     const result = probe().then((value) => {
-      if (!last || startedAt >= last.startedAt) last = { startedAt, value }
-      return value
+      const observation = { value, startedAt }
+      if (!last || startedAt >= last.startedAt) last = observation
+      return observation
     }).finally(() => { if (inFlight?.startedAt === startedAt) inFlight = undefined })
     inFlight = { startedAt, result }
     return result
   }
+  return Object.assign(async (freshAfterMs = 0) => (await observe(freshAfterMs)).value, { observe })
 }
 
 // The one the server uses: shared by every project's scheduler.
