@@ -58,6 +58,8 @@ import { navigate } from "../lib/navigation.ts"
 // projects, ~5% of a core in the browser and the same requests' cost on the server (2026-11-09).
 
 const HEARTBEAT_TIMEOUT = 35_000
+// How long a quiet socket has to answer a ping before it is replaced (api/socket.ts PING_WAIT_MS).
+const PING_WAIT_MS = 2_500
 // The same drip api/socket.ts replays with: the server budgets transcript reads per origin per project.
 const REPLAY_BATCH = 6
 const REPLAY_MS = 700
@@ -178,6 +180,11 @@ class ProjectFeed {
   private readonly fileSubs = new Map<string, number>()
   // The last whole window of each subscribed transcript on THIS socket, which its tails splice onto.
   private readonly tails = new TranscriptTails()
+  // The server's hello said it takes a `sub` naming the window held (api/socket.ts `transcriptSub`), and a
+  // `ping` (`checkHealth`).
+  private takesHeld = false
+  private takesPing = false
+  private pingTimer: ReturnType<typeof setTimeout> | null = null
   private readonly budgetRetries = new Map<string, number>()
   private readonly budgetTimers = new Map<string, ReturnType<typeof setTimeout>>()
   state: "connecting" | "open" | "closed" = "connecting"
@@ -208,7 +215,8 @@ class ProjectFeed {
       this.scheduleProbe()
       return this.schedulePoll(0)
     }
-    // A new socket starts every subscription with a whole window, so nothing held for the last one applies.
+    // Nothing held for the last socket applies to this one: each subscription starts from the window it
+    // names as held (`transcriptSub`), or from a whole one.
     this.tails.clear()
     const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}${projectApiBase(this.project)}/ws${WS_PATCH_QUERY}`)
     this.ws = sock
@@ -237,6 +245,8 @@ class ProjectFeed {
       if (this.ws !== sock) return
       this.ws = null
       this.protocolReady = false
+      if (this.pingTimer) clearTimeout(this.pingTimer)
+      this.pingTimer = null
       this.resume.dropped()
       if (this.closed) return
       // Closed before it ever opened: nothing on the way to this server passes a WebSocket.
@@ -303,16 +313,35 @@ class ProjectFeed {
       return
     }
     if (now - this.lastMsg <= HEARTBEAT_TIMEOUT) return
+    // Quiet is not dead: a page back from sleep has heard nothing either way. Ask, and replace the socket
+    // only if nothing comes back (api/socket.ts `checkQuietSocket` has the why).
+    const sock = this.ws
+    if (this.takesPing && this.protocolReady && sock.readyState === WebSocket.OPEN) {
+      if (this.pingTimer) return
+      const askedAt = Date.now()
+      this.send({ t: "ping" })
+      this.pingTimer = setTimeout(() => {
+        this.pingTimer = null
+        if (this.ws === sock && this.lastMsg < askedAt) this.replaceSocket(force)
+      }, PING_WAIT_MS)
+      return
+    }
+    this.replaceSocket(force)
+  }
+
+  private replaceSocket(immediate: boolean): void {
     this.dropSocket()
     this.failures++
     this.setState(this.failures > 3 ? "closed" : "connecting")
-    this.scheduleReconnect(force)
+    this.scheduleReconnect(immediate)
   }
 
   private dropSocket(): void {
     const sock = this.ws
     this.ws = null
     this.protocolReady = false
+    if (this.pingTimer) clearTimeout(this.pingTimer)
+    this.pingTimer = null
     this.resume.dropped()
     if (!sock) return
     sock.onopen = null
@@ -413,6 +442,8 @@ class ProjectFeed {
     switch (msg.t) {
       case "hello":
         noteServerBootId(msg.bootId)
+        this.takesHeld = msg.transcriptHeld === true
+        this.takesPing = msg.ping === true
         this.becomeReady()
         this.resume.hello(msg.bootId)
         return true
@@ -558,6 +589,13 @@ class ProjectFeed {
     if (this.protocolReady && this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg))
   }
 
+  // A transcript subscription naming the window the cache holds, when the server takes that (api/socket.ts
+  // `transcriptSub` has the why). The cache is keyed by the thread's key; the socket names the real slug.
+  private transcriptSub(slug: string): SocketClientMsg {
+    const held = this.takesHeld ? this.tails.claim(slug, cachedMessages(qc, threadKey(this.project, slug))) : undefined
+    return held ? { t: "sub", topic: "transcript", slug, held } : { t: "sub", topic: "transcript", slug }
+  }
+
   private resubscribe(): void {
     for (const slug of this.subs.keys()) delete store.socketTranscriptFallbacks[threadKey(this.project, slug)]
     this.budgetRetries.clear()
@@ -565,7 +603,7 @@ class ProjectFeed {
     const pending = [...this.subs.keys()]
     const batch = (): void => {
       this.replayTimer = null
-      for (const slug of pending.splice(0, REPLAY_BATCH)) if (this.subs.has(slug)) this.send({ t: "sub", topic: "transcript", slug })
+      for (const slug of pending.splice(0, REPLAY_BATCH)) if (this.subs.has(slug)) this.send(this.transcriptSub(slug))
       if (pending.length) this.replayTimer = setTimeout(batch, REPLAY_MS)
     }
     batch()
@@ -575,7 +613,7 @@ class ProjectFeed {
   subscribe(slug: string): void {
     const n = (this.subs.get(slug) ?? 0) + 1
     this.subs.set(slug, n)
-    if (n === 1 && !store.socketTranscriptFallbacks[threadKey(this.project, slug)]) this.send({ t: "sub", topic: "transcript", slug })
+    if (n === 1 && !store.socketTranscriptFallbacks[threadKey(this.project, slug)]) this.send(this.transcriptSub(slug))
   }
 
   unsubscribe(slug: string): void {
@@ -593,7 +631,7 @@ class ProjectFeed {
     const key = threadKey(this.project, slug)
     if (!store.socketTranscriptFallbacks[key]) return
     delete store.socketTranscriptFallbacks[key]
-    if (this.subs.has(slug)) this.send({ t: "sub", topic: "transcript", slug })
+    if (this.subs.has(slug)) this.send(this.transcriptSub(slug))
   }
 
   subscribeFile(path: string): void {
@@ -623,7 +661,7 @@ class ProjectFeed {
       const key = threadKey(this.project, slug)
       if (store.socketTranscriptFallbacks[key]?.kind !== "read-budget") return
       delete store.socketTranscriptFallbacks[key]
-      if (this.subs.has(slug)) this.send({ t: "sub", topic: "transcript", slug })
+      if (this.subs.has(slug)) this.send(this.transcriptSub(slug))
     }, Math.max(1, retryAfterMs) + Math.random() * 400))
   }
 }

@@ -10,6 +10,7 @@ import { childThreadsOf } from "./lib/childThreads.ts"
 import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
+import { transcriptFedBySocket } from "./api/transcript-live.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
@@ -371,7 +372,9 @@ export function useTranscript(slug: string, opts: { poll: boolean }) {
     // edge, owned centrally by api/transcript-live.ts. Ordinary SSE fallback still polls exactly as before.
     refetchInterval: opts.poll && !socket && !transportFallback ? 1500 : false,
     // A window focus is one bounded HTTP read; under a transport pause it is the cheapest recovery there is.
-    refetchOnWindowFocus: true,
+    // Not while the socket's push feeds this transcript (transcriptFedBySocket): that read would be the
+    // window a second time, on every return to the app.
+    refetchOnWindowFocus: () => !transcriptFedBySocket(slug),
     // Serve a revisited thread from cache instead of re-reading it — see transcriptStaleTime above for
     // the activity gate that keeps that from ever showing a transcript the board says has moved on.
     // Nothing that keeps a LIVE thread live goes through here: the socket push writes the cache

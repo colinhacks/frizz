@@ -5,7 +5,7 @@ import { once } from "node:events"
 import type { AddressInfo } from "node:net"
 import { WebSocket, type ClientOptions } from "ws"
 import type { BoardDelta, BoardSnapshot, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
-import { applyJsonPatch, BoardDiffer } from "@frizz/shared"
+import { applyJsonPatch, BoardDiffer, transcriptMessageDigest } from "@frizz/shared"
 import { encodeCallerStamp } from "./audit.ts"
 import { Bus, Emitter } from "./bus.ts"
 import {
@@ -230,7 +230,7 @@ test("board: connect says hello with the boot and seq, and sends no board", asyn
   const h = await startHarness()
   try {
     const c = await connectClient(h.port)
-    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: 7 })
+    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: 7, transcriptHeld: true, ping: true })
     await c.expectNone(50)
     c.ws.close()
   } finally {
@@ -287,7 +287,7 @@ test("board: a delta published between the HTTP read and the socket connecting i
     const read = h.seq()
     const missed = h.publishDelta([view("landed-in-the-gap", { title: "new" })])
     const c = await connectClient(h.port)
-    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: missed.seq })
+    assert.deepEqual(await c.next(), { t: "hello", bootId: "boot-1", seq: missed.seq, transcriptHeld: true, ping: true })
     resume(c.ws, read)
     const got = await c.next()
     assert.equal(deltaSeq(got), missed.seq)
@@ -373,7 +373,7 @@ test("board: a reconnect after any gap is caught up with the threads that change
     for (let i = 0; i < 600; i++) h.publishDelta([view("a", { title: `step ${i}` })])
     h.publishDelta([view("new")], ["gone"])
     const again = await connectClient(h.port)
-    assert.deepEqual(await again.next(), { t: "hello", bootId: "boot-1", seq: 609 })
+    assert.deepEqual(await again.next(), { t: "hello", bootId: "boot-1", seq: 609, transcriptHeld: true, ping: true })
     resume(again.ws, 8)
     const caught = catchUpOf(await again.next())
     assert.equal(caught.from, 8)
@@ -1717,6 +1717,111 @@ test("patches: a window that shares nothing with the last one goes whole", async
     assert.equal(next.t, "transcript")
     if (next.t === "transcript") assert.deepEqual(next.messages, [msg("c"), msg("d")])
     c.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+// A SUBSCRIPTION THAT NAMES THE WINDOW HELD (`sub` with `held`): the window an HTTP read delivered as
+// the thread opened, or the one a dropped socket left behind. It is answered with only what the client
+// lacks, against exactly what it named, and never trusted past a message that differs.
+test("held: a sub naming the window held is answered with the tail it lacks, or an empty tail when it lacks nothing", async () => {
+  const page = { beforeCursor: "c-1", hasEarlier: true, reachedTurnBoundary: true, transcriptKey: "k-1" }
+  const window = (from: number, to: number, last = "") =>
+    Array.from({ length: to - from }, (_, i) => msg(`message ${from + i}${i === to - from - 1 ? last : ""}`))
+  let current = window(0, 40)
+  const h = await startHarness({ readTranscript: () => ({ messages: current, page }) })
+  const digests = (messages: TranscriptMessage[]) => messages.map((m) => transcriptMessageDigest(JSON.stringify(m)))
+  const rebuild = (held: TranscriptMessage[], m: SocketServerMsg) => {
+    if (m.t !== "transcript-tail") return assert.fail(`not a tail: ${JSON.stringify(m).slice(0, 120)}`)
+    assert.equal(m.from, held.length)
+    return held.slice(m.drop, m.drop + m.keep).concat(m.messages)
+  }
+  try {
+    const c = await connectClient(h.port, "/_frizz/ws?patch=1")
+    await c.next() // hello
+
+    // Holding the window as it is: an empty tail with the page, a few hundred bytes for a 40-message window.
+    const held = window(0, 40)
+    c.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: digests(held) }))
+    const same = await c.next()
+    assert.equal(same.t, "transcript-tail")
+    if (same.t === "transcript-tail") {
+      assert.deepEqual(same.messages, [])
+      assert.deepEqual(same.page, page, "the page rides it, so the client's envelope is current too")
+    }
+    assert.deepEqual(rebuild(held, same), current)
+
+    // Away while the thread moved on: the window slid by three and its last message changed in place.
+    // The resumed subscription is sent those messages and nothing else, and the live stream patches on.
+    c.ws.send(JSON.stringify({ t: "unsub", topic: "transcript", slug: "t" }))
+    current = window(3, 43, " (edited)")
+    c.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: digests(held) }))
+    const tail = await c.next()
+    let now = rebuild(held, tail)
+    assert.deepEqual(now, current)
+    if (tail.t === "transcript-tail") assert.equal(tail.messages.length, 3)
+    current = window(3, 44)
+    h.transcriptChange.emit(["t"])
+    now = rebuild(now, await c.next())
+    assert.deepEqual(now, current, "a live tail follows the resumed one, against the window it rebuilt")
+
+    // A window that shares nothing with what the client named (another session) goes whole.
+    c.ws.send(JSON.stringify({ t: "unsub", topic: "transcript", slug: "t" }))
+    c.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: digests([msg("something else")]) }))
+    const whole = await c.next()
+    assert.equal(whole.t, "transcript")
+    c.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+test("held: a message the client holds in another shape ends the kept run; a plain connection ignores the claim", async () => {
+  const current = [msg("a"), msg("b"), msg("c"), msg("d")]
+  const h = await startHarness({ readTranscript: () => ({ messages: current }) })
+  try {
+    const patched = await connectClient(h.port, "/_frizz/ws?patch=1")
+    await patched.next()
+    // The client's "b" differs (a field it holds that the server's does not): kept only up to it.
+    const held = [msg("a"), { ...msg("b"), extra: true } as TranscriptMessage, msg("c"), msg("d")]
+    patched.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: held.map((m) => transcriptMessageDigest(JSON.stringify(m))) }))
+    const tail = await patched.next()
+    // Three of four messages is most of the window, so it goes whole; either way the client ends exact.
+    if (tail.t === "transcript-tail") {
+      assert.equal(tail.keep, 1)
+      assert.deepEqual(held.slice(tail.drop, tail.drop + tail.keep).concat(tail.messages), current)
+    } else {
+      assert.equal(tail.t, "transcript")
+      if (tail.t === "transcript") assert.deepEqual(tail.messages, current)
+    }
+
+    // A connection that did not ask for patches cannot take a tail at all: whole, as before.
+    const plain = await connectClient(h.port)
+    await plain.next()
+    plain.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t", held: current.map((m) => transcriptMessageDigest(JSON.stringify(m))) }))
+    const whole = await plain.next()
+    assert.equal(whole.t, "transcript")
+    patched.ws.close()
+    plain.ws.close()
+  } finally {
+    await h.close()
+  }
+})
+
+test("ping: answered at once with a heartbeat, and a remote caller may send it", async () => {
+  const h = await startHarness()
+  try {
+    // A phone through the relay is a remote caller, and the one that sends it most.
+    const remote = { headers: { "x-frizz-caller": encodeCallerStamp({ via: "public", remote: "127.0.0.1", session: "Ab3dE9xY", access: "read-and-answer" }) } }
+    const c = await connectClient(h.port, "/_frizz/ws?patch=1", remote)
+    await c.next() // hello
+    c.ws.send(JSON.stringify({ t: "ping" }))
+    assert.deepEqual(await c.next(200), { t: "hb" })
+    assert.equal(c.ws.readyState, WebSocket.OPEN)
+    c.ws.send(JSON.stringify({ t: "ping", extra: 1 }))
+    const closed = once(c.ws, "close") as Promise<[number, Buffer]>
+    assert.equal((await closed)[0], 1008, "a malformed ping is rejected like any other message")
   } finally {
     await h.close()
   }

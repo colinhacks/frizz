@@ -126,6 +126,17 @@ function onBoardChange(): void {
   }
 }
 
+/**
+ * Is this transcript kept current by the socket's push right now? A held subscription on a live socket,
+ * not refused. The query's window-focus refetch asks, and skips its HTTP read when it is: the push
+ * already covers the thread, and a return to the app resubscribes through `transcriptSub`, which sends
+ * only what the page lacks. Until 2026-12-04 every return also re-read the window over HTTP, so a phone
+ * coming back to an open thread was sent its transcript twice.
+ */
+export function transcriptFedBySocket(slug: string): boolean {
+  return tracked.get(slug)?.live === true && store.socketTranscripts && !store.socketTranscriptFallbacks[slug]
+}
+
 // Entry point — called once from main alongside connectSync. Idempotent; inert until a transcript query
 // gains an observer.
 export function initTranscriptLive(queryClient: QueryClient): void {

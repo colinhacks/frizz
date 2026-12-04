@@ -3,6 +3,7 @@ import { z } from "zod"
 import { InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug } from "./interactions.ts"
 import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
 import { ThreadSlug } from "./thread-slug.ts"
+import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
 
 export * from "./attachments.ts"
 
@@ -8587,7 +8588,17 @@ export const SocketTranscriptSlug = ThreadSlug
 // file the reader could not read is a file it cannot watch either.
 export const SocketFilePath = z.string().min(1).max(4096)
 const SocketTranscriptClientMsg = z.discriminatedUnion("t", [
-  z.object({ t: z.literal("sub"), topic: z.literal("transcript"), slug: SocketTranscriptSlug }).strict(),
+  z.object({
+    t: z.literal("sub"),
+    topic: z.literal("transcript"),
+    slug: SocketTranscriptSlug,
+    // The window the client already holds, oldest first, one digest per message (wire-patch.ts
+    // transcriptMessageDigest): from an HTTP read, from a socket that dropped, or from a visit seconds
+    // ago. A server that said `transcriptHeld` in its hello answers a patch connection's subscription
+    // with a `transcript-tail` against it — only what the client lacks, or nothing but the page when
+    // it lacks nothing — instead of the whole window. Sent only to such a server.
+    held: z.array(z.string().min(1).max(16)).max(SOCKET_HELD_MAX_MESSAGES).optional(),
+  }).strict(),
   z.object({ t: z.literal("unsub"), topic: z.literal("transcript"), slug: SocketTranscriptSlug }).strict(),
 ])
 // The FILE topic: "tell me when this file changes on disk". The server answers with `file-changed`
@@ -8614,7 +8625,12 @@ const SocketBoardClientMsg = z.object({
   bootId: z.string().min(1).max(200),
   seq: z.number().int().min(0),
 }).strict()
-export const SocketClientMsg = z.union([SocketTranscriptClientMsg, SocketFileClientMsg, SocketBoardClientMsg])
+// "Are you there?" The server answers at once with a heartbeat (`hb`). A page coming back from the
+// background sends it when its socket still reads as open but nothing has arrived for a while, and
+// reconnects only if no answer comes (web api/socket.ts `wake`). Sent only to a server that said `ping`
+// in its hello.
+const SocketPingClientMsg = z.object({ t: z.literal("ping") }).strict()
+export const SocketClientMsg = z.union([SocketTranscriptClientMsg, SocketFileClientMsg, SocketBoardClientMsg, SocketPingClientMsg])
 export type SocketClientMsg = z.infer<typeof SocketClientMsg>
 /** Why the server could not resume a client's board from the seq it named. */
 export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
@@ -8644,7 +8660,10 @@ export type BoardResyncReason = "boot" | "expired" | "ahead" | "oversized"
 export type TranscriptPushPage = Omit<TranscriptPage, "messages" | "editedFiles" | "worktreeChanges" | "scratch">
 
 export type SocketServerMsg =
-  | { t: "hello"; bootId: string; seq: number }
+  // `transcriptHeld` and `ping`: this server takes a `sub` that names the window held, and answers a
+  // `ping`. A server from before either leaves them out, and the client sends neither (a strict server
+  // closes the socket on a field or a message it does not know).
+  | { t: "hello"; bootId: string; seq: number; transcriptHeld?: true; ping?: true }
   | { t: "board-resync"; reason: BoardResyncReason }
   | { t: "event"; event: ServerEvent }
   | { t: "transcript"; slug: ThreadSlug; messages: TranscriptMessage[]; page?: TranscriptPushPage }

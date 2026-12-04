@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
 import type { BoardDelta, BoardResyncReason, ServerEvent, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPushPage } from "@frizz/shared"
-import { diffJson, windowSplice } from "@frizz/shared"
+import { diffJson, heldWindowSplice, windowSplice, type WindowSplice } from "@frizz/shared"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import { SocketClientMsg, frizzRoute, type RelayAccess } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
@@ -817,12 +817,43 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   // generation skipped for backpressure is followed by a patch from what the peer really has.
   const heldTranscripts = new WeakMap<WebSocket, Map<string, { parts: string[]; pageJson: string | undefined }>>()
 
+  // ── what a client says it already holds, on subscribing ───────────────────────────────────────────
+  // A `sub` may name the window the client holds, by one digest per message (wire-patch.ts
+  // transcriptMessageDigest): the window an HTTP read delivered as the thread opened, or the one the
+  // last socket left it with before a phone went to sleep. Until 2026-12-04 every subscription was
+  // answered with the whole window — so opening a thread read its transcript twice, once over HTTP and
+  // once here, and every return to the app sent each open thread's window again (11–44 KB per open in
+  // the 2026-12-04 mobile measurement, up to MBs raw on a long thread). The claim stands in for `held`
+  // above until this connection has been sent a frame for the slug, and only on a patch connection.
+  const claimedTranscripts = new WeakMap<WebSocket, Map<string, string[]>>()
+
+  function forgetClaim(ws: WebSocket, slug?: string): void {
+    if (slug === undefined) claimedTranscripts.delete(ws)
+    else claimedTranscripts.get(ws)?.delete(slug)
+  }
+
+  // A tail frame from a window of `from` messages to this snapshot by `splice`, or null when it is not
+  // worth sending (most of the size of the window, which is then sent whole).
+  function tailFrame(slug: string, from: number, splice: WindowSplice, snapshot: TranscriptSnapshot): EncodedMessage | null {
+    const added = snapshot.parts.slice(splice.keep)
+    const text = `{"t":"transcript-tail","slug":${JSON.stringify(slug)},"from":${from},"drop":${splice.drop},"keep":${splice.keep},"messages":[${added.join(",")}]${snapshot.pageJson === undefined ? "" : `,"page":${snapshot.pageJson}`}}`
+    const bytes = Buffer.byteLength(text)
+    return bytes < snapshot.frame.bytes / 2 ? { text, bytes } : null
+  }
+
   // The frame this connection should get for this snapshot: the whole window, a tail, or null when it
   // already holds exactly this window (nothing to send).
   function transcriptFrameFor(ws: WebSocket, slug: string, snapshot: TranscriptSnapshot): EncodedMessage | null {
     if (!patchSockets.has(ws)) return snapshot.frame
     const held = heldTranscripts.get(ws)?.get(slug)
-    if (!held) return snapshot.frame
+    if (!held) {
+      const claim = claimedTranscripts.get(ws)?.get(slug)
+      if (!claim) return snapshot.frame
+      // Always a frame, even when the client lacks nothing: an empty tail carries the page and tells
+      // the client its window is current (it stamps the query, which the transcript watchdog reads).
+      const splice = heldWindowSplice(claim, snapshot.parts)
+      return (splice.keep > 0 ? tailFrame(slug, claim.length, splice, snapshot) : null) ?? snapshot.frame
+    }
     if (held.parts === snapshot.parts && held.pageJson === snapshot.pageJson) return null
     snapshot.tails ??= new Map()
     if (snapshot.tails.has(held.parts)) return snapshot.tails.get(held.parts) ?? snapshot.frame
@@ -838,19 +869,16 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
       snapshot.tails.set(held.parts, null)
       return null
     }
-    if (splice.keep > 0) {
-      const added = snapshot.parts.slice(splice.keep)
-      const text = `{"t":"transcript-tail","slug":${JSON.stringify(slug)},"from":${held.parts.length},"drop":${splice.drop},"keep":${splice.keep},"messages":[${added.join(",")}]${snapshot.pageJson === undefined ? "" : `,"page":${snapshot.pageJson}`}}`
-      const bytes = Buffer.byteLength(text)
-      // Only when it is worth it: a tail most of the size of the window is sent as the window.
-      if (bytes < snapshot.frame.bytes / 2) tail = { text, bytes }
-    }
+    // Only when it is worth it: a tail most of the size of the window is sent as the window.
+    if (splice.keep > 0) tail = tailFrame(slug, held.parts.length, splice, snapshot)
     snapshot.tails.set(held.parts, tail)
     return tail ?? snapshot.frame
   }
 
   function noteTranscriptSent(ws: WebSocket, slug: string, snapshot: TranscriptSnapshot): void {
     if (!patchSockets.has(ws)) return
+    // Whatever went out — a tail against the claim, or the whole window — the client now holds this.
+    forgetClaim(ws, slug)
     let held = heldTranscripts.get(ws)
     if (!held) heldTranscripts.set(ws, (held = new Map()))
     held.set(slug, { parts: snapshot.parts, pageJson: snapshot.pageJson })
@@ -859,6 +887,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   function forgetTranscriptSent(ws: WebSocket, slug?: string): void {
     if (slug === undefined) heldTranscripts.delete(ws)
     else heldTranscripts.get(ws)?.delete(slug)
+    forgetClaim(ws, slug)
   }
 
   // Send one snapshot of a slug to one subscriber, whole or as a tail. Nothing to send counts as sent.
@@ -1336,7 +1365,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     // The first frame: which server this is and where its board stands. It is also what tells the
     // client the protocol is live, so it can replay its subscriptions.
-    sendMsg(ws, { t: "hello", bootId: deps.bootId, seq: deps.currentSeq() })
+    sendMsg(ws, { t: "hello", bootId: deps.bootId, seq: deps.currentSeq(), transcriptHeld: true, ping: true })
 
     const heartbeat = setInterval(() => sendMsg(ws, { t: "hb" }), HEARTBEAT_MS)
     heartbeat.unref?.()
@@ -1384,6 +1413,12 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
         resumeBoard(msg.bootId, msg.seq)
         return
       }
+      if (msg.t === "ping") {
+        // Answered at once, ahead of anything queued behind it on this side: the page is asking whether
+        // the socket is alive, not what changed (web api/socket.ts `wake`).
+        sendMsg(ws, { t: "hb" })
+        return
+      }
       if (msg.topic === "file") {
         if (msg.t === "sub") subscribeFile(ws, msg.path)
         else unsubscribeFile(ws, msg.path)
@@ -1398,6 +1433,11 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
           return
         }
         registry.subscribe(ws, msg.slug)
+        if (msg.held?.length && patchSockets.has(ws)) {
+          let claims = claimedTranscripts.get(ws)
+          if (!claims) claimedTranscripts.set(ws, (claims = new Map()))
+          claims.set(msg.slug, msg.held)
+        }
         enqueueSubscriptionPush(ws, msg.slug)
       } else if (msg.t === "unsub") {
         cancelPendingSubscriptionPush(ws, msg.slug)

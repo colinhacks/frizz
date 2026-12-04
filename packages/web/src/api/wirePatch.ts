@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import type { BoardDelta, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
-import { applyJsonPatch, applyWindowSplice } from "@frizz/shared"
+import { applyJsonPatch, applyWindowSplice, SOCKET_HELD_MAX_MESSAGES, transcriptMessageDigest } from "@frizz/shared"
 import { sameContent } from "../lib/transcript-sync.ts"
 
 // THE CLIENT HALF OF THE SOCKET'S PATCHES (server: app-socket.ts, shared: wire-patch.ts).
@@ -20,16 +20,44 @@ export const WS_PATCH_QUERY = "?patch=1"
 
 type TranscriptTail = Extract<SocketServerMsg, { t: "transcript-tail" }>
 
+// Each message's digest, by the object: the query cache keeps an unchanged message's object from one
+// frame to the next (preserveMessageIdentity), so a window is serialized and hashed once, not on every
+// subscription that names it.
+const digests = new WeakMap<TranscriptMessage, string>()
+function digestOf(message: TranscriptMessage): string {
+  let digest = digests.get(message)
+  if (digest === undefined) digests.set(message, (digest = transcriptMessageDigest(JSON.stringify(message))))
+  return digest
+}
+
 /**
  * The last whole window each subscribed slug received on ONE socket — what its next tail is spliced
  * onto. Keyed by the slug as the socket names it. Forget a slug on unsubscribe and everything when the
- * socket goes: the server starts each new subscription, and each new socket, with a whole window.
+ * socket goes: a new socket starts each subscription afresh, from the window the client names (`claim`)
+ * or, when it names none, from a whole window.
  */
 export class TranscriptTails {
   private readonly held = new Map<string, TranscriptMessage[]>()
 
   whole(slug: string, messages: TranscriptMessage[]): void {
     this.held.set(slug, messages)
+  }
+
+  /**
+   * What a `sub` names as held: the digests of the window the query cache holds for the thread (from an
+   * HTTP read, or what an earlier socket left there), and that window is what the server's answer — a
+   * tail against it — is spliced onto. Undefined when the cache holds nothing to name, and the server
+   * then sends the window whole. The client's own rows are left out (an optimistic bubble, a message
+   * pinned from earlier history): the server never sent them, so naming them only ends the kept run.
+   */
+  claim(slug: string, cached: readonly TranscriptMessage[] | undefined): string[] | undefined {
+    if (!cached?.length) return undefined
+    const window = cached
+      .filter((message) => !(message as { queued?: boolean }).queued && !message.pinnedFromSourceId)
+      .slice(-SOCKET_HELD_MAX_MESSAGES)
+    if (!window.length) return undefined
+    this.held.set(slug, window)
+    return window.map(digestOf)
   }
 
   /** The whole window a tail stands for, or null when it was not made against the window held. */

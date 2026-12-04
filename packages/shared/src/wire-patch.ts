@@ -48,6 +48,49 @@ export function applyWindowSplice<T>(prev: readonly T[], splice: WindowSplice, t
   return prev.slice(splice.drop, splice.drop + splice.keep).concat(tail)
 }
 
+// ── a window the client already holds, named by digest (a resumed subscription) ─────────────────────
+
+// The most messages a `sub` may name as held. The server's window is at most 300 messages
+// (server transcript.ts MAX_MESSAGES); the client names the last ones it holds, never more than this.
+export const SOCKET_HELD_MAX_MESSAGES = 300
+
+/**
+ * A short digest of one message's JSON — what a client names a window it already holds by when it
+ * subscribes (`sub` with `held`), so the server can send the tail it lacks instead of the whole window.
+ * A 53-bit hash (cyrb53) in base 36, at most 11 characters: two different messages share one about once
+ * in 10^15 comparisons, and the cost of a clash is one message shown as it was until it next changes.
+ * Over UTF-16 code units, which is what both ends hold: the server the part string it would send, the
+ * client `JSON.stringify` of the message it parsed from such a string (which gives that string back).
+ */
+export function transcriptMessageDigest(json: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < json.length; i++) {
+    const ch = json.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)
+}
+
+/**
+ * `windowSplice` against a window the client named by digest (`held`) rather than one this connection
+ * sent: the server's own parts are digested as they are compared, and the kept run is equal digest for
+ * digest. A message the client holds in a different shape (another key order, a field it added) just
+ * ends the run early, and more of the window is sent; it can never be kept wrongly.
+ */
+export function heldWindowSplice(held: readonly string[], next: readonly string[]): WindowSplice {
+  if (!next.length || !held.length) return { drop: held.length, keep: 0 }
+  const drop = held.indexOf(transcriptMessageDigest(next[0]!))
+  if (drop < 0) return { drop: held.length, keep: 0 }
+  let keep = 1
+  const most = Math.min(held.length - drop, next.length)
+  while (keep < most && held[drop + keep] === transcriptMessageDigest(next[keep]!)) keep++
+  return { drop, keep }
+}
+
 // ── a JSON value: one thread's view on the board ──────────────────────────────────────────────────────
 
 /** One edit: `[path, value]` sets the value at `path`, `[path]` deletes the key there. */
