@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { BootViewStep } from "@frizz/shared"
-import { anchorStart, fillSettled, fillTarget, formatBootElapsed, tickSteps, type ClockAnchor } from "./BootProgress.tsx"
+import { anchorStart, formatBootElapsed, tickSteps, type ClockAnchor } from "./BootProgress.tsx"
 
 test("a running clock keeps the start its first reading gave, until a reading says it is another run", () => {
   const first = anchorStart(undefined, 3_000, 10_000)
@@ -88,20 +88,4 @@ test("only a running step with a start is counted; finished and waiting steps ke
   ]
   const ticked = tickSteps(steps, new Map([["typecheck", 0]]), 7_400)
   assert.deepEqual(ticked.map((step) => step.note), ["800ms", "7s", "41%", undefined])
-})
-
-// The track's frames run only while a fill moves (PhaseTrack): a fill at its reading, a held one, and a
-// creep that has run its course all stop them, and a fill with no reading never heads anywhere but forward.
-test("a fill heads for its reading, creeps toward the end of its slice, or holds, and says when it has stopped", () => {
-  assert.equal(fillTarget({ v: 0.2, base: 0, since: 0, exact: 0.6 }, 1_000), 0.6)
-  assert.equal(fillTarget({ v: 0.4, base: 0, since: 0 }, 60_000), 0.4, "a stalled step with no reading holds where it is")
-  const creeping = { v: 0, base: 0, since: 0, creep: [0, 0.75] as [number, number] }
-  const early = fillTarget(creeping, 2_000)
-  assert.ok(early > 0 && early < 0.75)
-  assert.ok(fillTarget(creeping, 60_000) < 0.75, "a creep never claims the step is done")
-  assert.equal(fillSettled({ v: 0.6, base: 0, since: 0, exact: 0.6 }, 1_000), true)
-  assert.equal(fillSettled({ v: 0.2, base: 0, since: 0, exact: 0.6 }, 1_000), false)
-  assert.equal(fillSettled({ v: 0.4, base: 0, since: 0 }, 1_000), true)
-  assert.equal(fillSettled({ ...creeping, v: fillTarget(creeping, 2_000) }, 2_000), false, "a young creep still moves")
-  assert.equal(fillSettled({ ...creeping, v: fillTarget(creeping, 20_000) }, 20_000), true, "an old one has nothing left worth a frame")
 })

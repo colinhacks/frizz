@@ -160,6 +160,69 @@ export const BOOT_FILL_CREEP_MS = 2500
 export const BOOT_FILL_CREEP_SETTLED_MS = 6 * BOOT_FILL_CREEP_MS
 
 /**
+ * ONE BAR'S FILL, FRAME BY FRAME, FOR BOTH RENDERERS. The board's card (web BootProgress.tsx) and the
+ * recovery page (server supervisor-pages.ts) move their bars with bootFillRead and bootFillStep. The page's
+ * inline script cannot import, so it embeds their source text: each refers to nothing but its arguments and
+ * Math, and declares no inner function (a bundler may wrap one in a helper the page does not have).
+ *
+ * A fill heads for its phase's reading (`exact`), or, with none, creeps toward the end of the running step's
+ * slice (`creep`), and never goes back. A reading can land behind it, because a creep runs ahead of a
+ * reading that arrives later: the server starting and then a download, the threads phase begun and then its
+ * count. The bar then sat still until the reading caught it up (pullfrog on #229: Start held at 48% while
+ * Codex went from 12% to 75%). Such a reading is now anchored where the fill is (`at`, `from`), and the
+ * rest of the phase is drawn over the rest of the bar, so every later reading moves it and the phase's end
+ * fills it.
+ */
+export interface BootFill {
+  /** Painted, 0 to 1. */
+  v: number
+  /** Where the running creep set off from, and when. */
+  base: number
+  since: number
+  exact?: number | undefined
+  creep?: [number, number] | undefined
+  /** The fill, and the reading, when a reading last landed behind the fill. */
+  at?: number
+  from?: number
+}
+
+/** Take a phase's reading into its fill: `{}` starts a new one, at the reading. */
+export function bootFillRead(fill: Partial<BootFill>, exact: number | undefined, creep: [number, number] | undefined, now: number): BootFill {
+  if (fill.v === undefined) fill.v = exact !== undefined ? exact : creep ? creep[0] : 0
+  const lower = exact !== undefined ? exact : creep ? creep[0] : undefined
+  const at = fill.at, from = fill.from
+  const mapped = lower === undefined || at === undefined || from === undefined ? lower : lower <= from ? at : at + ((1 - at) * (lower - from)) / (1 - from)
+  if (exact !== undefined && mapped !== undefined && mapped < fill.v - 0.0005) {
+    fill.at = fill.v
+    fill.from = exact
+  }
+  // A new slice to creep through sets off from wherever the fill already is.
+  if (exact === undefined && creep && (fill.since === undefined || fill.exact !== undefined || !fill.creep || fill.creep[0] !== creep[0] || fill.creep[1] !== creep[1])) {
+    fill.base = Math.max(fill.v, mapped === undefined ? 0 : mapped)
+    fill.since = now
+  }
+  if (fill.base === undefined) fill.base = 0
+  if (fill.since === undefined) fill.since = now
+  fill.exact = exact
+  fill.creep = creep
+  return fill as BootFill
+}
+
+/**
+ * Move a fill one frame on, `dt` after the last, and say whether it is still moving: a fill at its reading,
+ * a held one (a stalled step with no reading) and a creep that has run its course stop the frames.
+ */
+export function bootFillStep(fill: BootFill, t: number, dt: number, followMs: number, creepMs: number, settledMs: number, still: boolean): boolean {
+  const end = fill.exact !== undefined ? fill.exact : fill.creep ? fill.creep[1] : undefined
+  const at = fill.at, from = fill.from
+  const mapped = end === undefined || at === undefined || from === undefined ? end : end <= from ? at : at + ((1 - at) * (end - from)) / (1 - from)
+  const heading = mapped === undefined ? fill.v : fill.exact !== undefined ? mapped : fill.base + (mapped - fill.base) * (1 - Math.exp(-(t - fill.since) / creepMs))
+  const target = Math.max(fill.v, heading)
+  fill.v = still || target - fill.v < 0.0005 ? target : fill.v + (target - fill.v) * (1 - Math.exp(-dt / followMs))
+  return target - fill.v >= 0.0005 || (fill.exact === undefined && fill.creep !== undefined && t - fill.since <= settledMs)
+}
+
+/**
  * Silence a card shows. The launcher answers the status poll all through a restart, its own child down or
  * not, so a launcher that stops answering is gone (killed, crashed) or out of reach. The card used to go on
  * as if the step were running until a page gave up minutes later, and the track's creeping fill made that

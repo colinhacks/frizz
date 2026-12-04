@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { recoveryPage, retryTarget, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { bootFillRead, bootFillStep } from "@frizz/shared/boot-view"
 
 // The property two HTTP-level tests in restart-supervisor.test.ts already assert, pinned here as well
 // so it fails at the unit that owns it. A shared document shell is exactly the shape that leaks this
@@ -67,4 +68,16 @@ test("the unlisted-host page escapes the name it echoes, in prose and in both fl
   assert.equal(page.split("a&quot;&lt;b&gt;&amp;c").length - 1, 3, "prose, --allowed-host and the env var")
   assert.match(page, /--allowed-host/)
   assert.match(page, /FRIZZ_ALLOWED_HOSTS/)
+})
+
+// The recovery page moves its bars with the board's own fill functions (@frizz/shared bootFillRead and
+// bootFillStep), carried as their source text because its script cannot import. A function that came to
+// lean on anything outside itself would break the page's script and nothing else.
+test("the recovery page's script parses, and carries the board's fill functions as they are", () => {
+  const page = recoveryPage("/")
+  const scripts = [...page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1]!)
+  assert.ok(scripts.length > 0)
+  for (const script of scripts) assert.doesNotThrow(() => new Function(script))
+  assert.ok(page.includes(`var fillRead=${String(bootFillRead)}`))
+  assert.ok(page.includes(`var fillStep=${String(bootFillStep)}`))
 })

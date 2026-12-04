@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_SILENT_LEAD, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "./boot-view.ts"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_SILENT_LEAD, BOOT_STEP_LABELS, bootFillRead, bootFillStep, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootFill, type BootView, type BootViewStep } from "./boot-view.ts"
 
 // The board reads what an update gets ready back out of the launcher's prepare title, so the reading has
 // to invert the spelling for every title the launcher can write, whatever the words are.
@@ -89,4 +89,53 @@ test("a runtime download fills Start by its own progress, not by the checks besi
   assert.equal(start([onDisk, downloading]).exact, 0.06)
   const fetched: BootViewStep = { key: "codex", label: "Codex", state: "done", note: "downloaded" }
   assert.deepEqual(start([onDisk, fetched, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }]).creep, [0.5, 0.875])
+})
+
+// The track's frames run only while a fill moves: a fill at its reading, a held one, and a creep that has
+// run its course all stop them, and a fill never heads anywhere but forward.
+const frames = (fill: BootFill, from: number, ms: number) => {
+  let moving = true
+  for (let t = from + 16; t <= from + ms; t += 16) moving = bootFillStep(fill, t, 16, BOOT_FILL_FOLLOW_MS, BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, false)
+  return moving
+}
+
+test("a fill heads for its reading, creeps toward the end of its slice, or holds, and says when it has stopped", () => {
+  const reading = bootFillRead({}, 0.2, undefined, 0)
+  bootFillRead(reading, 0.6, undefined, 0)
+  assert.equal(frames(reading, 0, 1_000), true)
+  assert.equal(frames(reading, 1_000, 3_000), false)
+  assert.equal(reading.v, 0.6)
+  const held = bootFillRead({}, 0.4, undefined, 0)
+  bootFillRead(held, undefined, undefined, 0)
+  assert.equal(frames(held, 0, 1_000), false, "a stalled step with no reading holds where it is")
+  assert.equal(held.v, 0.4)
+  const creeping = bootFillRead({}, undefined, [0, 0.75], 0)
+  assert.equal(frames(creeping, 0, 2_000), true, "a young creep still moves")
+  assert.ok(creeping.v > 0 && creeping.v < 0.75)
+  assert.equal(frames(creeping, 2_000, 58_000), false, "an old one has nothing left worth a frame")
+  assert.ok(creeping.v < 0.75, "a creep never claims the step is done")
+})
+
+// A creep runs ahead of a reading that arrives after it (the server starting, then a download), and the bar
+// sat still until the reading caught up: Start held at 48% while Codex went from 12% to 75% (pullfrog on #229).
+test("a reading that lands behind its fill moves the bar from where it is, and the phase's end fills it", () => {
+  const fill = bootFillRead({}, undefined, [0, 0.75], 0)
+  frames(fill, 0, 3_000)
+  const crept = fill.v
+  assert.ok(crept > 0.4)
+  let t = 3_000
+  const at = (exact: number) => {
+    bootFillRead(fill, exact, undefined, t)
+    frames(fill, t, 3_000)
+    t += 3_000
+    return fill.v
+  }
+  assert.equal(at(0.06), crept, "the first reading behind the fill holds it")
+  let last = crept
+  for (const exact of [0.15, 0.25, 0.375, 0.5]) {
+    const v = at(exact)
+    assert.ok(v > last + 0.01, `${exact} moved the bar on from ${last} to ${v}`)
+    last = v
+  }
+  assert.ok(at(1) > 0.999, "the phase's end fills it")
 })

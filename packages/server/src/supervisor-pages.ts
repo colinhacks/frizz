@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_SILENT_LEAD, BOOT_SILENT_MS, BOOT_STATUS_TIMEOUT_MS } from "@frizz/shared/boot-view"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_SILENT_LEAD, BOOT_SILENT_MS, BOOT_STATUS_TIMEOUT_MS, bootFillRead, bootFillStep } from "@frizz/shared/boot-view"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
@@ -241,6 +241,8 @@ const RECOVERY_STYLE = `
   .names{font-size:12.5px}
   .now{height:70px}
   .now .line{font-size:12px}
+  /* The slot's mark sat 0.5px above its label's cap band on a touch screen (ink-align, 2026-12-04). */
+  .now .ic{translate:0 .5px}
   /* The button takes the row on a touch screen; the line beside it is the screen reader's alone. */
   .callout p{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .callout{min-height:42px}
@@ -366,11 +368,14 @@ const RECOVERY_SCRIPT = `
 
   // The track (boot-view.ts withCardReading sends the phases). Each fill eases toward its reading, and a
   // step with none creeps inside its own slice, so the bar keeps moving and never goes backwards: the
-  // board's PhaseTrack, in this page's words.
+  // board's PhaseTrack, moved by the same two functions (@frizz/shared bootFillRead, bootFillStep), whose
+  // source this page carries.
   // A refused "Open Frizz now", read in the running step's slot until the next click: the footer's own line
   // is a screen reader's alone on a touch screen, and the slot is always on screen.
   var refused=""
   var fills=[],run="",FOLLOW=${BOOT_FILL_FOLLOW_MS},CREEP=${BOOT_FILL_CREEP_MS},SETTLED=${BOOT_FILL_CREEP_SETTLED_MS}
+  var fillRead=${String(bootFillRead)}
+  var fillStep=${String(bootFillStep)}
   function phases(view){
     var ps=view.phases
     if(!ps){track.hidden=true;nowBox.hidden=true;steps.classList.remove("sr");return}
@@ -381,8 +386,8 @@ const RECOVERY_SCRIPT = `
         var i=document.createElement("i"),b=document.createElement("b"),n=document.createElement("span"),l=document.createElement("span"),sh=document.createElement("span")
         i.appendChild(b);bars.appendChild(i);l.className="long";sh.className="short";l.textContent=p.label;sh.textContent=p.short;n.appendChild(l);n.appendChild(sh);names.appendChild(n)
         // Drawn at its reading from the start: the frames write a width only when it moves.
-        var v=p.exact!=null?p.exact:p.creep?p.creep[0]:0;b.style.width=(v*100).toFixed(2)+"%"
-        return {i:i,b:b,n:n,v:v,base:p.creep?p.creep[0]:0,since:t}
+        var f=fillRead({i:i,b:b,n:n},p.exact,p.creep,t);b.style.width=(f.v*100).toFixed(2)+"%"
+        return f
       })
     }
     ps.forEach(function(p,k){
@@ -390,8 +395,7 @@ const RECOVERY_SCRIPT = `
       // The poll answers every second with the same reading most of the time: only a change runs frames.
       if(f.i.className!==p.state||f.exact!==p.exact||String(f.creep)!==String(p.creep))changed=true
       f.i.className=p.state;f.n.className=p.state
-      if(p.exact==null&&p.creep&&(f.exact!=null||!f.creep||f.creep[0]!==p.creep[0]||f.creep[1]!==p.creep[1])){f.base=Math.max(f.v,p.creep[0]);f.since=t}
-      f.exact=p.exact;f.creep=p.creep
+      fillRead(f,p.exact,p.creep,t)
     })
     track.hidden=false;steps.classList.add("sr");track.classList.remove("held");if(changed)kick()
     var now=view.now
@@ -411,12 +415,9 @@ const RECOVERY_SCRIPT = `
   function frame(t){
     var dt=Math.min(100,t-last),moving=false;last=t
     fills.forEach(function(f){
-      var target=f.exact!=null?f.exact:f.creep?f.base+(f.creep[1]-f.base)*(1-Math.exp(-(t-f.since)/CREEP)):f.v
-      target=Math.max(target,f.v)
-      var v=still||target-f.v<0.0005?target:f.v+(target-f.v)*(1-Math.exp(-dt/FOLLOW))
-      if(v!==f.v)f.b.style.width=(v*100).toFixed(2)+"%"
-      f.v=v
-      if(target-v>=0.0005||(f.exact==null&&f.creep&&t-f.since<=SETTLED))moving=true
+      var was=f.v
+      if(fillStep(f,t,dt,FOLLOW,CREEP,SETTLED,still))moving=true
+      if(f.v!==was)f.b.style.width=(f.v*100).toFixed(2)+"%"
     })
     raf=moving&&!stopped?requestAnimationFrame(frame):0
   }
@@ -436,7 +437,7 @@ const RECOVERY_SCRIPT = `
     if(nowBox.hidden)return
     nowBox.className="now stalled";mark(nowIc,"stalled");nowNote.hidden=true;nowLine.classList.remove("refused")
     nowLine.textContent=${JSON.stringify(BOOT_SILENT_LEAD)}+" "+(ms<60000?Math.floor(ms/1000)+"s":Math.floor(ms/60000)+"m")
-    fills.forEach(function(f){if(f.i.className==="live"){f.i.className="stalled";f.n.className="stalled";f.exact=null;f.creep=null}})
+    fills.forEach(function(f){if(f.i.className==="live"){f.i.className="stalled";f.n.className="stalled";f.exact=undefined;f.creep=undefined}})
     openNow.hidden=true;calloutText.textContent="";calloutText.title=""
     if(dot.getAttribute("data-state")!=="stalled")dot.setAttribute("data-state","stalled")
   }

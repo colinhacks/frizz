@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
-import { bootNow, bootPhases } from "@frizz/shared/boot-view"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, bootFillRead, bootFillStep, bootNow, bootPhases, type BootFill, type BootPhase } from "@frizz/shared/boot-view"
 import { bootView, THREADS_LOADED_PHASES, formatElapsed, formatOf, formatRemaining, formatSpeed, formatStepDuration, runtimeDownloadChips } from "./boot-view.ts"
 
 // The checklist the recovery page, the restart overlay and the update button all draw. Every word and
@@ -297,4 +297,41 @@ test("through a whole restart or update, the card's track keeps its phases and f
     })
     assert.ok(bootPhases(frames.at(-1)!, true).every((phase) => phase.state === "done" && phase.exact === 1))
   }
+})
+
+// What the bars actually paint over the same kind of run, through the fills both renderers move. A step with
+// no reading creeps, so the server starting and Codex connecting carry Start's bar ahead of the download's
+// first reading, and it held there until the bytes caught up (pullfrog on #229). Three seconds a frame.
+test("through a whole update, every reading that moves a phase on moves its bar", () => {
+  const stopped = { version: "0.15.55", ms: 900 }
+  const claude: BootRuntime = { label: "2.1.325", state: "ready" }
+  const codex = (state: BootRuntime["state"], received = 0): BootRuntime => ({ label: "0.169.0", state, received, total: 348 * MB, bytesPerSecond: 480_000 })
+  const fetched: BootRuntime = { label: "0.169.0", state: "ready", fetched: true }
+  const at = (p: BootProgress | null) => bootView({ kind: "update", version: "0.15.56", startedAt: NOW - 5_000, now: NOW, stopped, progress: p, platform: "darwin" })
+  const run = [
+    at(null),
+    at(progress({}, "launch ownership")),
+    at(progress({ claude, codex: { label: "0.169.0", state: "resolving" } })),
+    ...[12, 87, 174, 261, 340].map((mb) => at(progress({ claude, codex: codex("downloading", mb * MB) }))),
+    at(progress({ claude, codex: codex("unpacking", 348 * MB) })),
+    at(progress({ claude, codex: fetched }, "database")),
+    at(progress({ claude, codex: fetched }, "tailer producer")),
+    ...[0, 10, 25, 40].map((done) => at(progress({ claude, codex: fetched }, `tailer producer ${done}/40`, { threads: { done, total: 40 } }))),
+  ]
+  const fills: BootFill[] = []
+  let t = 0
+  let last: BootPhase[] = []
+  for (const [i, view] of run.entries()) {
+    const phases = bootPhases(view)
+    phases.forEach((phase, k) => { fills[k] = bootFillRead(fills[k] ?? {}, phase.exact, phase.creep, t) })
+    const before = fills.map((fill) => fill.v)
+    for (const end = t + 3_000; t < end; t += 16) for (const fill of fills) bootFillStep(fill, t + 16, 16, BOOT_FILL_FOLLOW_MS, BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, false)
+    phases.forEach((phase, k) => {
+      const was = last[k]?.exact
+      if (phase.exact !== undefined && was !== undefined && phase.exact > was + 1e-9) assert.ok(fills[k]!.v > before[k]! + 0.001, `frame ${i}: ${phase.key} read ${was} then ${phase.exact}, and its bar stayed at ${before[k]}`)
+      assert.ok(fills[k]!.v >= before[k]!, `frame ${i}: ${phase.key}'s bar went back`)
+    })
+    last = phases
+  }
+  assert.ok(fills.every((fill) => fill.v > 0.999), "the run's end fills every bar")
 })
