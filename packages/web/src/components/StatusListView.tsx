@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react"
-import type { FrizzStatus } from "@frizz/shared"
+import type { FrizzStatus, ThreadView } from "@frizz/shared"
 import { doneBandThread } from "@frizz/shared"
 import { pushDrawer } from "../store.ts"
 import { useBoard, useBoardThreads, asThreads } from "../hooks.ts"
@@ -24,6 +24,17 @@ const STATUS_LABEL: Record<string, string> = {
 // band as the rail draws it: its rows down to where the board's window stopped, in the band's order
 // (newest marked done first), the server's true count in the header, and the next page read as the list
 // nears its end. Every other status is a legacy frontmatter status, which only open threads carry.
+//
+// A FRONTMATTER STATUS LIST LEAVES DONE SESSIONS OUT. A session row's `status` is a placeholder the server
+// fills with "active" (board.ts: required by the schema, unused for sessions), so every session matched
+// `/status/active`, Done ones included. The board now holds only its newest Done threads, so that list
+// would have shown whichever of them happened to be loaded, and grown as the Done list paged (Pullfrog on
+// #224). An archived session is the Done list's (`/status/archived` above); here it is never a member,
+// so what the list holds is every open thread and every legacy row, all of which the board always has.
+export function frontmatterStatusRows(threads: readonly ThreadView[], status: string): ThreadView[] {
+  return sortThreads(asThreads(threads)).filter((t) => t.status === (status as FrizzStatus) && !(t.kind === "session" && t.state === "archived"))
+}
+
 export function StatusListView({ status }: { status: string }) {
   const board = useBoard()
   const held = useBoardThreads()
@@ -33,7 +44,7 @@ export function StatusListView({ status }: { status: string }) {
   const threads =
     status === "archived"
       ? done.rows
-      : sortThreads(asThreads(board?.threads ?? [])).filter((t) => t.status === (status as FrizzStatus))
+      : frontmatterStatusRows(board?.threads ?? [], status)
   const count = status === "archived" ? doneTotal : threads.length
   const scroller = useRef<HTMLDivElement>(null)
   const foot = useRef<HTMLDivElement>(null)
