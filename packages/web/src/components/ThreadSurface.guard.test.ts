@@ -174,12 +174,19 @@ test("nothing handed to every message changes on a push that did not move it", (
   assert.doesNotMatch(handed, /\bthread=\{/)
 })
 
-// A THREAD'S LOADING STATE IS ONE COMPONENT (FrizzLoader.tsx `ThreadLoader`). The pane, the drawer, the
-// full-screen page, the transcript and the lazy chunk's fallback each drew a spinner of their own until
-// 2026-12-01, and a change to "the thread's loader" reached three of the five.
-test("every thread surface draws ThreadLoader while it loads, and no spinner of its own", () => {
+// A THREAD'S LOADING STATE IS ONE COMPONENT (ThreadSkeleton.tsx). The pane, the drawer, the full-screen page,
+// the transcript and the lazy chunk's fallback each drew a spinner of their own until 2026-12-01, and a change
+// to "the thread's loader" reached three of the five. Since 2026-12-04 they draw the thread's own parts as
+// placeholders where those parts will land, never a mark or a ring in the middle of the column.
+test("every thread surface draws the thread's placeholders while it loads, and no loader of its own", () => {
   const surfaces = ["components/StandaloneThreadPage.tsx", "components/ThreadPane.tsx", "components/ThreadSheet.tsx", "components/lazySurfaces.tsx"]
-  for (const file of [...surfaces, "components/ChatView.tsx"]) assert.match(sources.get(file)!, /<ThreadLoader\b/, `${file} draws ThreadLoader while it loads`)
+  for (const file of surfaces) assert.match(sources.get(file)!, /<ThreadSkeleton\b/, `${file} draws ThreadSkeleton while its thread loads`)
+  // The transcript's wait has the real header and prompt box around it, so it draws the conversation's part alone.
+  assert.match(sources.get("components/ChatView.tsx")!, /<TranscriptSkeleton \/>/, "ChatView draws TranscriptSkeleton while the transcript loads")
   // ChatView spins elsewhere (a running tool), so only the surfaces' own components are held to no ring at all.
-  for (const file of surfaces) assert.doesNotMatch(sources.get(file)!, /animate-spin/, `${file} draws ThreadLoader, not a ring`)
+  for (const file of surfaces) assert.doesNotMatch(sources.get(file)!, /animate-spin/, `${file} draws ThreadSkeleton, not a ring`)
+  // The mark is the board's loader. lazySurfaces draws it for the phone's changelog, which is not a thread.
+  for (const file of ["components/StandaloneThreadPage.tsx", "components/ThreadPane.tsx", "components/ThreadSheet.tsx", "components/ChatView.tsx"]) {
+    assert.doesNotMatch(sources.get(file)!, /<FrizzLoader\b/, `${file} draws the thread's placeholders, not the Frizz mark`)
+  }
 })
