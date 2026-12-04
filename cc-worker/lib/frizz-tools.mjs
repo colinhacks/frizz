@@ -1228,8 +1228,8 @@ const SCHEDULE = {
     "conventions you found, the traps you hit, and what the run should report.\n\n" +
     "IT IS NOT `goal` OR `timer`. A goal re-prompts THIS thread, on a clock or at every rest; a timer wakes " +
     "THIS thread once. A schedule never comes back to you: it starts someone new every time, and keeps " +
-    "doing so after your own thread is done. Use it only for recurring work that belongs on the board in its " +
-    "own right, and say in your handoff that you made one, because it will keep spending a model's turn on " +
+    "doing so after your own thread is done. Make one only when the human asks for recurring work, and say " +
+    "in your handoff that you made one, because it will keep spending a model's turn on " +
     "every run until the human or a worker pauses or removes it.\n\n" +
     "THE CADENCE is a five-field cron expression: `minute hour day-of-month month day-of-week`, in THIS " +
     "MACHINE'S LOCAL TIME. `0 9 * * 1-5` is every weekday at 09:00, `30 8 * * MON` every Monday at 08:30, " +
