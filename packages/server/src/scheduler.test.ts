@@ -4281,6 +4281,27 @@ test("restart resume: a lost resume carried in another wake's frame is checked l
   }
 })
 
+test("restart resume: a snooze holds a lost resume rather than cancelling it", async () => {
+  for (const snoozeOutlastsRetry of [false, true]) {
+    const h = harness()
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+    const s = h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", confirmGraceMs: 2_000, retryBaseMs: 20_000, retryMaxMs: 20_000 })
+    await s.tick()
+    assert.equal(h.resumes.length, 1)
+    // The send went out, and the daemon died before the worker read it: lost, and waiting out its retry.
+    for (let i = 0; i < 4; i++) { h.clock.ms += 1_000; await s.tick() }
+    const snoozeEnds = h.clock.ms + (snoozeOutlastsRetry ? 60_000 : 10_000)
+    h.storage.upsertSession({ ...h.storage.getSession("t")!, snoozed_until: iso(snoozeEnds) })
+    while (h.clock.ms + 1_000 < snoozeEnds) { h.clock.ms += 1_000; await s.tick() }
+    assert.equal(h.resumes.length, 1, "nothing goes while the snooze holds")
+    for (let i = 0; i < 40; i++) { h.clock.ms += 1_000; await s.tick() }
+    assert.ok(h.resumes.length > 1, snoozeOutlastsRetry ? "the retry fell inside the snooze, and goes once it ends" : "the snooze ended before the retry was due, and the retry goes")
+    h.storage.close()
+  }
+})
+
 test("restart resume: a snooze holds the resume, and it goes once the snooze ends; a stop cancels it", async () => {
   const h = harness()
   const bootedAt = h.clock.ms - 60_000

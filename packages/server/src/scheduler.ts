@@ -1856,7 +1856,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // Sent and awaiting its confirmation. A lost wake handed back to the queue keeps its `sentAt`, but it
       // is not in flight any more, so it takes every check below before it goes again, alone or carried.
       if (item.sentAt !== null && item.state === "leased") return runtime === "dead" ? "current-idle" : "current-busy"
-      if (snoozedNow(row, now())) return "superseded"
+      // A snooze cancels a resume never sent, and selection offers the cut-off again once it ends. One sent
+      // and lost is HELD through it instead (below): selection re-offers only what never went out, so
+      // superseding it here would end the restart for good on a snooze meant only to wait.
+      const snoozed = snoozedNow(row, now())
+      if (snoozed && item.sentAt === null) return "superseded"
       // Any newer record supersedes it before Frizz has tried it. After an attempt, a newer record may be
       // that attempt's own cold start, written before the daemon died again, so only what a cold start never
       // writes supersedes it: a message to the worker that is not this wake (its token would have confirmed
@@ -1866,7 +1870,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (item.attempts === 0 && cutOffAt(tele) !== at) return "superseded"
       const atMs = Date.parse(at)
       if (tele.turn !== "in-flight" || Date.parse(tele.lastUserAt ?? "") > atMs || Date.parse(tele.lastMidTurnDeliveryAt ?? "") > atMs) return "superseded"
-      return runtime === "dead" ? "current-idle" : "superseded"
+      if (runtime !== "dead") return "superseded"
+      return snoozed ? "unknown" : "current-idle"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
     // a re-snooze (a different fence id) and an ordinary follow-up (clears the row too — see
