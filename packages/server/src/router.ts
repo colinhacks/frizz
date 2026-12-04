@@ -11,6 +11,13 @@ import {
   AdoptThreadInput,
   AdoptThreadResult,
   DispatchInput,
+  ScheduleCreateInput,
+  ScheduleDeleteResult,
+  ScheduleIdInput,
+  ScheduleRunNowResult,
+  SchedulesListResult,
+  ScheduleUpdateInput,
+  ScheduleView,
   FollowUpInput,
   humanAnswersMessage,
   type QuestionDismissal,
@@ -3587,6 +3594,32 @@ export function createRouter(ctx: AppContext) {
           (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId, permissionMode: ctx.storage.getSession(result.slug)?.permission_mode ?? null } }),
         )
       },
+    }),
+
+    // ---- SCHEDULED THREADS (2026-12-05) ----
+    schedulesList: query({
+      output: SchedulesListResult,
+      handler: async () => { throw new RpcRefusal("Schedules are not built yet") },
+    }),
+    scheduleCreate: mutation({
+      input: ScheduleCreateInput,
+      output: ScheduleView,
+      handler: async () => { throw new RpcRefusal("Schedules are not built yet") },
+    }),
+    scheduleUpdate: mutation({
+      input: ScheduleUpdateInput,
+      output: ScheduleView,
+      handler: async () => { throw new RpcRefusal("Schedules are not built yet") },
+    }),
+    scheduleDelete: mutation({
+      input: ScheduleIdInput,
+      output: ScheduleDeleteResult,
+      handler: async () => { throw new RpcRefusal("Schedules are not built yet") },
+    }),
+    scheduleRunNow: mutation({
+      input: ScheduleIdInput,
+      output: ScheduleRunNowResult,
+      handler: async () => { throw new RpcRefusal("Schedules are not built yet") },
     }),
 
     // Cold-adopt a pre-existing thread (no session row): spawn a fresh worker on its file.
