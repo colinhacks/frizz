@@ -568,15 +568,11 @@ export interface ThreadHumanTodoRow {
   reported_at: number | null
 }
 
-/** An aside asked about a thread (aside.ts), kept so it can be found again on any device. */
+/** An aside asked about a thread (aside.ts), kept while its answer is read, and after a restart says it was lost. */
 export interface ThreadAsideRow {
   id: string
   thread_slug: string
   question: string
-  /** The passage it was asked about, as JSON (AsidePassage), or null for the whole thread. */
-  passage: string | null
-  /** The rest divider (sourceId) of the turn it read up to. */
-  fork_at: string | null
   status: "waiting" | "running" | "done" | "failed"
   answer: string
   /** JSON array of one-line steps. */
@@ -992,11 +988,9 @@ export interface Storage {
    *  is still how it ended. */
   recordMonitorExit(id: string, run: CommandWatchRunRecord): boolean
   /** Keep a new aside, and drop the thread's oldest past `keep`. */
-  addThreadAside(aside: { id: string; slug: string; question: string; passage: string | null; forkAt: string | null; askedAtMs: number }, keep: number): void
+  addThreadAside(aside: { id: string; slug: string; question: string; askedAtMs: number }, keep: number): void
   updateThreadAside(id: string, progress: { status: ThreadAsideRow["status"]; answer: string; steps: string; error: string | null }): boolean
   getThreadAside(id: string): ThreadAsideRow | undefined
-  /** A thread's asides, newest first, without their answers. */
-  listThreadAsides(slug: string, limit: number): Pick<ThreadAsideRow, "id" | "question" | "status" | "asked_at">[]
   // A label is a stable slot: re-registering it updates the destination without moving the row.
   upsertThreadLink(link: { id: string; slug: string; kind: "link" | "file"; label: string; target: string; createdAtMs: number }): ThreadLinkRow
   listThreadLinks(slug: string): ThreadLinkRow[]
@@ -1563,21 +1557,18 @@ export const STORAGE_SCHEMA = `
       UNIQUE (project_id, thread_slug, label)
     );
     -- Asides asked about a thread (2026-12-04, aside.ts): a question answered from an unsaved, read-only
-    -- copy of its conversation. Kept, newest first, so closing the dialog or picking up another device
-    -- finds one again; the router keeps a thread's newest ASIDE_KEEP and drops older ones as it adds.
+    -- copy of its conversation. Kept so a page polling one reads it from any server process, and one a
+    -- restart cut off reads as lost; the router keeps a thread's newest ASIDE_KEEP and drops older ones.
     CREATE TABLE IF NOT EXISTS thread_aside (
       id          TEXT PRIMARY KEY,
       project_id  TEXT NOT NULL,
       thread_slug TEXT NOT NULL,
       question    TEXT NOT NULL,
-      passage     TEXT,
       status      TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'done', 'failed')),
       answer      TEXT NOT NULL DEFAULT '',
       steps       TEXT NOT NULL DEFAULT '[]',
       error       TEXT,
-      asked_at    INTEGER NOT NULL,
-      -- The rest divider of the turn it read up to, so Fork from here starts at that turn.
-      fork_at     TEXT
+      asked_at    INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS thread_aside_slug
       ON thread_aside(project_id, thread_slug, asked_at);
@@ -1755,12 +1746,6 @@ export function ensureStorageSchema(db: Database): void {
     } catch {
       // duplicate column — the file already has it
     }
-  }
-  // `thread_aside.fork_at` (2026-12-04): a table a build of the same day made without it.
-  try {
-    db.exec("ALTER TABLE thread_aside ADD COLUMN fork_at TEXT")
-  } catch {
-    // duplicate column — the file already has it
   }
   // Same stack, other tables. `pr_watch.kind` (2026-09-14): an issue watcher is a row in the PR
   // watcher's table, and every live file predates the column.
@@ -2474,9 +2459,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
   )
   const dropThreadLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND id = ?")
   const delThreadLinks = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
-  const addThreadAsideStmt = scope.prepare<{ id: string; slug: string; question: string; passage: string | null; forkAt: string | null; askedAtMs: number }>(`
-    INSERT INTO thread_aside (project_id, id, thread_slug, question, passage, fork_at, status, asked_at)
-    VALUES (@project_id, @id, @slug, @question, @passage, @forkAt, 'waiting', @askedAtMs)
+  const addThreadAsideStmt = scope.prepare<{ id: string; slug: string; question: string; askedAtMs: number }>(`
+    INSERT INTO thread_aside (project_id, id, thread_slug, question, status, asked_at)
+    VALUES (@project_id, @id, @slug, @question, 'waiting', @askedAtMs)
   `)
   const pruneThreadAsidesStmt = scope.prepare<[string, string, number]>(`
     DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? AND id IN (
@@ -2488,9 +2473,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "UPDATE thread_aside SET status = ?, answer = ?, steps = ?, error = ? WHERE project_id = @project_id AND id = ?",
   )
   const getThreadAsideStmt = scope.prepare<[string], ThreadAsideRow>("SELECT * FROM thread_aside WHERE project_id = @project_id AND id = ?")
-  const listThreadAsidesStmt = scope.prepare<[string, number], Pick<ThreadAsideRow, "id" | "question" | "status" | "asked_at">>(
-    "SELECT id, question, status, asked_at FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? ORDER BY asked_at DESC, rowid DESC LIMIT ?",
-  )
   const delThreadAsides = scope.prepare("DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ?")
   const findThreadWorktreeStmt = scope.prepare<[string, string], ThreadWorktreeRow>(
     "SELECT * FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? AND path = ?",
@@ -3433,7 +3415,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
     },
     updateThreadAside: (id, p) => updateThreadAsideStmt.run(p.status, p.answer, p.steps, p.error, id).changes > 0,
     getThreadAside: (id) => getThreadAsideStmt.get(id),
-    listThreadAsides: (slug, limit) => listThreadAsidesStmt.all(slug, limit),
     listThreadLinks: (slug) => threadLinksBySlugStmt.all(slug),
     threadLinksBySlug: () => registryBySlug("thread_link", () => groupBySlug(threadLinksStmt.all()), sameRows),
     dropThreadLink: (slug, id) => dropThreadLinkStmt.run(slug, id).changes === 1,

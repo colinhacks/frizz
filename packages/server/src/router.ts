@@ -34,9 +34,6 @@ import {
   AskAsideResult,
   AsideRunInput,
   AsideRunView,
-  AsidePassage,
-  AsidesInput,
-  AsidesResult,
   ForkThreadResult,
   childThreadFooter,
   type ThreadMessageSender,
@@ -301,7 +298,7 @@ import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
-import { claudeLastTurnEnd, claudeTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { claudeLastTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
 import { asides, type AsideProgress } from "./aside.ts"
 import { resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
@@ -3857,8 +3854,8 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // FORK A THREAD (2026-12-04): a new thread whose Claude session starts as a copy of this one's
-    // conversation, cut after the turn the human picked. The original is not touched: not its session,
-    // its transcript or its registrations. The fork runs on the same harness in the same checkout, in
+    // conversation, cut after its latest finished turn — a turn still running is not copied, as an aside
+    // does not read one. The original is not touched: not its session, its transcript or its registrations. The fork runs on the same harness in the same checkout, in
     // the mode the original is in now (as a child on the same harness does), on the model and effort
     // the human picked or else the original's.
     forkThread: mutation({
@@ -3867,16 +3864,16 @@ export function createRouter(ctx: AppContext) {
       handler: ({ input }) => audit("forkThread", {
         project: thisProject,
         thread: input.slug,
-        detail: { prompt: textDigest(input.prompt), at: input.at, model: input.model ?? null, effort: input.effort ?? null },
+        detail: { prompt: textDigest(input.prompt), model: input.model ?? null, effort: input.effort ?? null },
       }, async (): Promise<ForkThreadResult> => {
         const source = ctx.storage.getSession(input.slug)
         if (!source) throw new RpcRefusal(`no thread ${input.slug} in this project`)
         if ((source.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be forked for now")
         const transcriptId = source.transcript_id ?? source.session_id
-        const end = claudeTurnEnd(ctx.project, transcriptId, input.at)
-        if (!end) throw new RpcRefusal("that point is not the end of a finished turn in this thread; pick another")
+        const end = claudeLastTurnEnd(ctx.project, transcriptId)
+        if (!end) throw new RpcRefusal("there's nothing to fork until the thread's first turn finishes")
         const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
-        const { slug: _slug, at: atRest, ...rest } = input
+        const { slug: _slug, ...rest } = input
         // ITS OWN NAME FROM THE START: the copied session keeps writing the ORIGINAL's ai-title records
         // (measured 2026-12-04), and an unlocked dispatch title yields to the ai-title (resolveSessionTitle),
         // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
@@ -3896,7 +3893,7 @@ export function createRouter(ctx: AppContext) {
             {
               backend: "claude",
               ...(mode.success ? { permissionMode: mode.data } : {}),
-              fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
+              fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest: end.rest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
             },
           )
           if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
@@ -3916,14 +3913,14 @@ export function createRouter(ctx: AppContext) {
       handler: ({ input }) => audit("askAside", {
         project: thisProject,
         thread: input.slug,
-        detail: { question: textDigest(input.question), quoted: Boolean(input.passage) },
+        detail: { question: textDigest(input.question) },
       }, async (): Promise<AskAsideResult> => {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`no thread ${input.slug} in this project`)
         if ((row.backend ?? "claude") !== "claude") throw new RpcRefusal("Ask aside is only available on Claude threads")
         const transcriptId = row.transcript_id ?? row.session_id
         const end = claudeLastTurnEnd(ctx.project, transcriptId)
-        if (!end) throw new RpcRefusal("no finished turns yet")
+        if (!end) throw new RpcRefusal("there's nothing to ask about until the thread's first turn finishes")
         const refused = asides.refusal(ctx.project.id, input.slug)
         if (refused) throw new RpcRefusal(refused)
         // The project's Claude launch prefix, as a thread's worker gets it (claude-agent-broker-bridge.ts): an
@@ -3935,7 +3932,7 @@ export function createRouter(ctx: AppContext) {
           throw new RpcRefusal(error instanceof Error ? error.message : String(error))
         }
         const id = randomUUID()
-        ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, passage: input.passage ? JSON.stringify(input.passage) : null, forkAt: end.rest, askedAtMs: Date.now() }, ASIDE_KEEP)
+        ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, askedAtMs: Date.now() }, ASIDE_KEEP)
         asides.start({
           id,
           slug: input.slug,
@@ -3946,23 +3943,10 @@ export function createRouter(ctx: AppContext) {
           executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
           ...(launchPrefix.length ? { launchPrefix } : {}),
           question: input.question,
-          ...(input.passage ? { quote: input.passage.quote } : {}),
           ...(row.model ? { model: row.model } : {}),
           onChange: (p: AsideProgress) => void ctx.storage.updateThreadAside(id, { status: p.status, answer: p.answer, steps: JSON.stringify(p.steps), error: p.error ?? null }),
         })
         return { id, seenUntil: end.at }
-      }),
-    }),
-    asides: query({
-      input: AsidesInput,
-      output: AsidesResult,
-      handler: async ({ input }) => ({
-        asides: ctx.storage.listThreadAsides(input.slug, ASIDE_KEEP).map((a) => ({
-          id: a.id,
-          question: a.question,
-          at: new Date(a.asked_at).toISOString(),
-          status: unfinishedLost(a.id, a.status) ? "failed" as const : a.status,
-        })),
       }),
     }),
     asideRun: query({
@@ -3972,7 +3956,6 @@ export function createRouter(ctx: AppContext) {
         const row = ctx.storage.getThreadAside(input.id)
         if (!row || row.thread_slug !== input.slug) throw new RpcRefusal("This aside is no longer available. Ask again.")
         const lost = unfinishedLost(row.id, row.status)
-        const passage = AsidePassage.safeParse(row.passage ? JSON.parse(row.passage) : undefined)
         const steps = (() => {
           try {
             const list: unknown = JSON.parse(row.steps)
@@ -3987,8 +3970,6 @@ export function createRouter(ctx: AppContext) {
           question: row.question,
           at: new Date(row.asked_at).toISOString(),
           status: lost ? "failed" : row.status,
-          ...(passage.success ? { passage: passage.data } : {}),
-          ...(row.fork_at ? { forkAt: row.fork_at } : {}),
           answer: row.answer,
           steps,
           ...(lost ? { error: "Lost when Frizz restarted. Ask again." } : row.error ? { error: row.error } : {}),

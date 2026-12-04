@@ -12,7 +12,7 @@
 // at a 270MB peak, so a hundred asked at once would be 27GB on the human's machine. One runner serves the
 // whole server (every project), answering MAX_RUNNING at a time and queueing up to MAX_WAITING more in
 // the order they were asked; past that, and past MAX_PER_THREAD unfinished on one thread, it refuses with
-// a reason the dialog shows. The page polls an aside rather than holding a request open, and the router
+// a reason the page shows. The page polls an aside rather than holding a request open, and the router
 // keeps each one's progress in the thread's aside table (storage.ts thread_aside), so this module holds
 // only what is unfinished: a restart loses those, and the router reports them as lost.
 import { query as sdkQuery } from "@frizz/claude-agent-sdk-runtime"
@@ -47,7 +47,7 @@ export interface AsideProgress {
 }
 
 /**
- * An answer as the dialog shows it: without Frizz's own fences, which the copy picks up from the thread it
+ * An answer as the page shows it: without Frizz's own fences, which the copy picks up from the thread it
  * was copied from (a Haiku aside closed its answer with a ```question reference to the thread's open
  * question, 2026-12-03). An aside asks nothing and signs nothing off, and its answer can be added to a
  * prompt, where a fence would be read. The fences are found by the same readers that register them, so one
@@ -66,12 +66,6 @@ function stepLine(name: string, input: Record<string, unknown> | undefined): str
   return typeof arg === "string" && arg ? `${name} ${arg}` : name
 }
 
-/** The question as the aside receives it: the passage it was asked about first, quoted. */
-export function asidePrompt(question: string, quote?: string): string {
-  const passage = quote?.trim()
-  return passage ? `About this passage:\n\n${passage.split("\n").map((l) => `> ${l}`).join("\n")}\n\n${question.trim()}` : question.trim()
-}
-
 export interface StartAsideOptions {
   id: string
   slug: string
@@ -86,8 +80,8 @@ export interface StartAsideOptions {
   /** The project's Claude launch prefix (Settings.launchPrefix.claude, as words): a secret injector or a
    *  sandbox a thread's worker runs under, which an aside runs under too. */
   launchPrefix?: readonly string[]
+  /** As the prompt box sent it: the typed words, with any pending comments quoted above them. */
   question: string
-  quote?: string
   model?: string
   /** Each change of progress, in order; the last one is final (done or failed). */
   onChange: (progress: AsideProgress) => void
@@ -155,7 +149,7 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
     const seenCalls = new Set<string>()
     try {
       q = query({
-        prompt: asidePrompt(options.question, options.quote),
+        prompt: options.question.trim(),
         options: {
           cwd: options.cwd,
           env: sanitizeProviderChildEnvironment(inheritWorkerEnvironment()),

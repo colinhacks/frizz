@@ -1785,38 +1785,16 @@ function readRecordAt(file: string, offset: number): string | undefined {
   }
 }
 
-/**
- * The chain uuid and timestamp of the record that ended a turn, read back from that turn's rest divider (its sourceId
- * is `claude:<transcript id>:<byte offset>#rest`): what a fork hands the SDK as `resumeSessionAt` to
- * keep the conversation up to and including that turn (2026-12-04). Undefined for anything else: a
- * divider from another transcript, or a record that is not an assistant `end_turn`, so a fork can never
- * cut a turn in half.
- */
-export function claudeTurnEnd(project: Project, transcriptId: string, restSourceId: string): { uuid: string; at: string } | undefined {
-  const prefix = `claude:${transcriptId}:`
-  if (!restSourceId.startsWith(prefix) || !restSourceId.endsWith("#rest")) return undefined
-  const offset = Number(restSourceId.slice(prefix.length, -"#rest".length))
-  if (!Number.isSafeInteger(offset) || offset < 0) return undefined
-  const line = readRecordAt(resolveTranscriptPath(project, transcriptId), offset)
-  if (!line) return undefined
-  let rec: Raw
-  try {
-    rec = JSON.parse(line)
-  } catch {
-    return undefined
-  }
-  if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string" || typeof rec.timestamp !== "string") return undefined
-  return { uuid: rec.uuid, at: rec.timestamp }
-}
-
 /** How far back from a transcript's end `claudeLastTurnEnd` looks: a turn's own tool output can run to
  *  megabytes, and an aside about a thread whose last finished turn is further back than this asks about
  *  something stale anyway. */
 const LAST_TURN_TAIL_BYTES = 8 * 1024 * 1024
 
 /**
- * The newest finished turn of a Claude thread: where an aside reads up to (aside.ts). A RUNNING turn is
- * left out, since its records are still being written and the aside must not answer from half of it.
+ * The newest finished turn of a Claude thread: where an aside reads up to (aside.ts), and where a fork is
+ * cut (router.ts forkThread), as the chain uuid the SDK takes as `resumeSessionAt`, its timestamp, and its
+ * rest divider's sourceId. A RUNNING turn is left out, since its records are still being written: an aside
+ * must not answer from half of it, and a fork must never cut a turn in half.
  */
 export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string; rest: string } | undefined {
   let fd: number

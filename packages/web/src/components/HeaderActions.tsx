@@ -1,6 +1,6 @@
 import { useState, type ComponentType } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronsDownUp, ChevronsUpDown, FileText, GitFork, Loader2, MessageCircleQuestion, RotateCcw } from "lucide-react"
+import { ChevronsDownUp, ChevronsUpDown, FileText, Loader2, RotateCcw } from "lucide-react"
 import type { ThreadView } from "@frizz/shared"
 import { Tooltip } from "./Tooltip.tsx"
 import { MarkAsButton } from "./MarkAsButton.tsx"
@@ -10,9 +10,6 @@ import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { RestartWorkerButton } from "./RestartWorkerButton.tsx"
 import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
-import { openForkDialog } from "./ForkThreadDialog.tsx"
-import { offersFork } from "../lib/forkDividers.ts"
-import { openAside } from "./AsideHost.tsx"
 
 // The retry message + follow-up now live in lib/retrySession so the sidebar's hover-revealed Retry
 // shares this exact recovery path. Re-exported for existing importers.
@@ -77,13 +74,6 @@ export function HeaderActions({
           verb you reach for about the worker rather than about the thread. */}
       <RestartWorkerButton thread={thread} />
       {onDoc && <IconBtn label="Frizz document" icon={FileText} size={14} onClick={onDoc} />}
-      {/* FORK (2026-12-04): a new thread from a finished turn of this one's conversation. Claude only:
-          the session fork is the SDK's (router.ts forkThread). Not on a foreign thread, which is
-          read-only here. */}
-      {/* ASK ASIDE (2026-12-04): a read-only question about the thread that never reaches it (AsideDialog).
-          The same threads as Fork, since it is a conversation fork too. */}
-      {offersFork(thread) && <IconBtn label="Ask aside" icon={MessageCircleQuestion} size={14} onClick={() => openAside({ slug: thread.id })} />}
-      {offersFork(thread) && <IconBtn label="Fork thread" icon={GitFork} size={14} onClick={() => openForkDialog(thread.id)} />}
       {/* THE FULLSCREEN DOOR, one slot, both directions — a real anchor that navigates IN PLACE on a
           plain click and leaves ⌘/middle/right-click to the browser. It replaced the ↗ "Open in new
           tab" arrow on 2026-08-28; the queue card and the drawer both mount the expand half here.

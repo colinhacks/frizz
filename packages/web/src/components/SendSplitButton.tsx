@@ -10,6 +10,12 @@ import type { SendMode } from "../lib/sendMode.ts"
 // button and Enter do. The third way, the forced send that interrupts the turn, is not a row: it stays
 // on ⌘/Ctrl-Enter and on the Send now under the queued messages.
 //
+// UNDER THE TICK, THE ONE-SHOT WAYS (2026-12-04, colinhacks/frizz#216): Send as fork and Ask aside, on a
+// thread that has them (SendAction). Each sends what is in the box once, somewhere other than this
+// thread's turn, and never moves the tick: the maintainer asked for the fork to be "in the options of
+// steer versus queue … type in a message and hit fork instead", where a header button and a dialog had
+// been. A phone has no caret, so holding Send opens the same rows there (Composer).
+//
 // ITS FACE IS THE TICKED ROW, "Steer" or "Queue" (maintainer 2026-11-20: "The send button should switch
 // between steer and [queue] depending on the current value. It shouldn't just say 'send' for both"). From
 // 2026-10-11 until then it read "Send" whichever row was ticked, and only the placeholder said which:
@@ -58,6 +64,17 @@ const ROWS: readonly { mode: SendMode; name: string; says: string }[] = [
 ]
 const ROW_NAME: Record<SendMode, string> = { steer: "Send as steer", queue: "Send to queue" }
 
+/** A one-shot way to send what is in the box (Send as fork, Ask aside): a row under the tick here, and a
+ *  row of the menu that holding Send opens on a phone (Composer). Picking one never moves the tick. */
+export interface SendAction {
+  key: string
+  name: string
+  says: string
+  /** Nothing in the box for it to send. */
+  disabled?: boolean
+  run: () => void
+}
+
 export function SendSplitButton({
   armed,
   busy,
@@ -70,6 +87,7 @@ export function SendSplitButton({
   onSend,
   onSendAndNext,
   onMenuClosed,
+  actions,
 }: {
   /** There is something to send: typed text, or an answer staged on any card. */
   armed: boolean
@@ -91,6 +109,8 @@ export function SendSplitButton({
   onSendAndNext?: () => void
   /** The menu closed: put the caret back in the prompt box, where the next keystroke belongs. */
   onMenuClosed?: () => void
+  /** The one-shot rows under the tick (SendAction). */
+  actions?: readonly SendAction[]
 }) {
   const tone = armed ? "bg-fg text-bg" : "bg-panel-2 text-muted"
   // A hovered half tints toward the page rather than fading: the fill under it is the pill's own, so a
@@ -191,6 +211,24 @@ export function SendSplitButton({
               })}
             </RadixMenu.RadioGroup>
             {!running && <div className="px-2 pb-1 pt-1.5 text-[11px] leading-[15px] text-muted-70">The agent is at rest, so both send now.</div>}
+            {actions?.length ? (
+              <>
+                <RadixMenu.Separator className="mx-1 my-1 h-px bg-border" />
+                {actions.map((action) => (
+                  <RadixMenu.Item
+                    key={action.key}
+                    data-send-action={action.key}
+                    disabled={action.disabled}
+                    onSelect={action.run}
+                    // Its words start where the ticked rows' do, past the tick's column.
+                    className="block cursor-pointer select-none rounded-md py-1.5 pl-[30px] pr-2 text-left outline-none transition-colors data-[highlighted]:bg-panel-2 data-[disabled]:cursor-default data-[disabled]:opacity-45"
+                  >
+                    <span className="block text-[12px] font-medium leading-[18px] text-fg">{action.name}</span>
+                    <span className="block text-[11.5px] leading-[16px] text-muted">{action.says}</span>
+                  </RadixMenu.Item>
+                ))}
+              </>
+            ) : null}
             {onSendAndNext && (
               <>
                 <RadixMenu.Separator className="mx-1 my-1 h-px bg-border" />

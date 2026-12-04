@@ -9,7 +9,8 @@ import { splitProseByTokens } from "../lib/composerContext.ts"
 import { boxKey, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
 import { composerRail, MIC_GLYPH, PAPERCLIP_GLYPH, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_ROW_INSET, PROMPT_ROW_INSET_SINGLE_LINE, RAIL_MARK_SQUARE, SEND_SOLO_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
 import type { SendMode } from "../lib/sendMode.ts"
-import { SendSplitButton } from "./SendSplitButton.tsx"
+import { SendSplitButton, type SendAction } from "./SendSplitButton.tsx"
+import { SendHoldMenu } from "./SendHoldMenu.tsx"
 import { paneEnabled } from "../store.ts"
 import { sendAndNext } from "../lib/threadPane.ts"
 import { useDictation } from "../lib/dictation.ts"
@@ -108,9 +109,10 @@ export type PhoneComposerLayout =
       // field has focus or text, the ordinary prompt row returns, and the override comes back when it
       // is empty and blurred again.
       override?: (api: PhoneBarApi) => ReactNode
-      // Long-press (≈500ms) on Send. Only passed where interrupt-and-send is allowed
-      // (canInterruptAndSend); without it a long press is an ordinary send.
-      onLongPressSend?: () => void
+      // HOLDING SEND (≈500ms) opens these one-shot ways to send what is in the box (SendHoldMenu): Send as
+      // fork, Ask aside, and Send now mid-turn, as the thread offers them. Without any, a long press is an
+      // ordinary send.
+      holdActions?: readonly SendAction[]
     }
   | { layout: "page"; tools?: ReactNode }
 
@@ -148,6 +150,8 @@ export interface ComposerSendControl {
   staged: number
   /** The agent can read a message inside a running turn; absent means it can. */
   steerable?: boolean
+  /** The one-shot rows under the menu's tick (SendAction): Send as fork and Ask aside. */
+  actions?: readonly SendAction[]
 }
 
 // Auto-grow: reset to auto, then snap to content height clamped at maxHeight.
@@ -715,6 +719,8 @@ export function Composer({
   const pressTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const longPressedRef = useRef(false)
   useEffect(() => () => clearTimeout(pressTimerRef.current), [])
+  // The menu a long press on the phone's Send opens (SendHoldMenu).
+  const [holdOpen, setHoldOpen] = useState(false)
   const onUploadingChangeRef = useRef(onUploadingChange)
   onUploadingChangeRef.current = onUploadingChange
   useEffect(() => { onUploadingChangeRef.current?.(uploading) }, [uploading])
@@ -987,50 +993,54 @@ export function Composer({
     }
 
     const override = !expanded && phone.override ? phone.override({ editReply: () => taRef.current?.focus() }) : null
-    const sendButton = (compact: boolean) => (
-      <button
-        type="button"
-        data-phone-send
-        // Keep the caret: pressing Send must not blur the field (the desktop send's own rule).
-        onMouseDown={(e) => e.preventDefault()}
-        onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={() => {
-          longPressedRef.current = false
-          clearTimeout(pressTimerRef.current)
-          if (!canSend || !phone.onLongPressSend) return
-          const fire = phone.onLongPressSend
-          pressTimerRef.current = setTimeout(() => {
-            longPressedRef.current = true
-            navigator.vibrate?.(12)
-            closeTray()
-            fire()
-          }, LONG_PRESS_MS)
-        }}
-        onPointerUp={() => clearTimeout(pressTimerRef.current)}
-        onPointerLeave={() => clearTimeout(pressTimerRef.current)}
-        onPointerCancel={() => clearTimeout(pressTimerRef.current)}
-        onClick={() => {
-          // The long press already sent; the click that ends it must not send again.
-          if (longPressedRef.current) {
+    const hold = phone.holdActions?.length ? phone.holdActions : undefined
+    const sendButton = (compact: boolean) => {
+      const button = (
+        <button
+          type="button"
+          data-phone-send
+          // Keep the caret: pressing Send must not blur the field (the desktop send's own rule).
+          onMouseDown={(e) => e.preventDefault()}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={() => {
             longPressedRef.current = false
-            return
-          }
-          // Sent from under the tray: what it was open for has gone with the message.
-          closeTray()
-          onSubmit()
-        }}
-        disabled={!canSend}
-        title={phone.onLongPressSend ? "Send · hold to send now" : "Send"}
-        aria-label="Send"
-        // The ↑ is solid whenever it is the verb; with nothing to send it is the same disc, dimmed.
-        // `[-webkit-touch-callout:none]` + `select-none`: a long press must not raise iOS's callout.
-        className={`relative flex shrink-0 select-none items-center justify-center rounded-full bg-fg text-bg [-webkit-touch-callout:none] disabled:opacity-35 ${
-          compact ? "size-[36px] after:absolute after:-inset-[4px] after:content-['']" : "size-[42px]"
-        }`}
-      >
-        {busy ? <Loader2 size={compact ? 17 : 19} strokeWidth={2.4} className="animate-spin" /> : <ArrowUp size={compact ? 17 : 19} strokeWidth={2.4} />}
-      </button>
-    )
+            clearTimeout(pressTimerRef.current)
+            if (!canSend || !hold) return
+            pressTimerRef.current = setTimeout(() => {
+              longPressedRef.current = true
+              navigator.vibrate?.(12)
+              closeTray()
+              setHoldOpen(true)
+            }, LONG_PRESS_MS)
+          }}
+          onPointerUp={() => clearTimeout(pressTimerRef.current)}
+          onPointerLeave={() => clearTimeout(pressTimerRef.current)}
+          onPointerCancel={() => clearTimeout(pressTimerRef.current)}
+          onClick={() => {
+            // The long press opened the menu; the click that ends it must not send too.
+            if (longPressedRef.current) {
+              longPressedRef.current = false
+              return
+            }
+            // Sent from under the tray: what it was open for has gone with the message.
+            closeTray()
+            onSubmit()
+          }}
+          disabled={!canSend}
+          title={hold ? "Send · hold for more" : "Send"}
+          aria-label="Send"
+          // The ↑ is solid whenever it is the verb; with nothing to send it is the same disc, dimmed.
+          // `[-webkit-touch-callout:none]` + `select-none`: a long press must not raise iOS's callout.
+          className={`relative flex shrink-0 select-none items-center justify-center rounded-full bg-fg text-bg [-webkit-touch-callout:none] disabled:opacity-35 ${
+            compact ? "size-[36px] after:absolute after:-inset-[4px] after:content-['']" : "size-[42px]"
+          }`}
+        >
+          {busy ? <Loader2 size={compact ? 17 : 19} strokeWidth={2.4} className="animate-spin" /> : <ArrowUp size={compact ? 17 : 19} strokeWidth={2.4} />}
+        </button>
+      )
+      // Only one Send is drawn at a time (the open box's or the resting row's), so one menu state serves both.
+      return hold ? <SendHoldMenu open={holdOpen} onOpenChange={setHoldOpen} actions={hold}>{button}</SendHoldMenu> : button
+    }
     const primary = (compact: boolean) => (hasContent ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
 
     return (
@@ -1280,6 +1290,8 @@ export function Composer({
           onSend={submit}
           onSendAndNext={surface === "chatComposer" && paneEnabled() ? () => sendAndNext(armed && !busy && !uploading, submit) : undefined}
           onMenuClosed={() => taRef.current?.focus({ preventScroll: true })}
+          // Held while an upload is in flight, as Send is: sent mid-upload, the words leave without the file.
+          actions={send.actions?.map((action) => (busy || uploading ? { ...action, disabled: true } : action))}
         />
       ) : (
       <button

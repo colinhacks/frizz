@@ -99,7 +99,7 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     await until("the two lines reached the worker as one message", async () => (await received(idle)).includes("phone one\\ntwo"))
     await page.close()
 
-    // Mid-turn: a tap queues, a hold sends now.
+    // Mid-turn: a tap queues, and a hold opens the menu whose last row sends now.
     page = await open(PHONE, `${boardUrl}?thread=${busy}`)
     assert.equal(await twoLines(page, composer, "queued"), "queued one\ntwo")
     await page.tap("[data-phone-send]")
@@ -109,7 +109,11 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     await page.touchscreen.touchStart(box!.x + box!.width / 2, box!.y + box!.height / 2)
     await new Promise((r) => setTimeout(r, 900))
     await page.touchscreen.touchEnd()
-    await until("a hold on Send sent the message now", async () => (await received(busy)).includes("held one\\ntwo"))
+    await page.waitForSelector("[data-send-hold-menu]", { visible: true })
+    assert.deepEqual(await page.$$eval("[data-send-hold-menu] [data-send-action]", (rows) => rows.map((row) => row.getAttribute("data-send-action"))), ["fork", "aside", "now"])
+    assert.equal(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value), "held one\ntwo", "the hold alone sends nothing")
+    await page.tap('[data-send-hold-menu] [data-send-action="now"]')
+    await until("Send now in the hold menu sent the message now", async () => (await received(busy)).includes("held one\\ntwo"))
     assert.equal(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value), "")
     await page.close()
 
