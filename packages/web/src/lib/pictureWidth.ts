@@ -51,25 +51,52 @@ export function useFramedPictureWidth(): [(img: HTMLImageElement | null) => void
 
 /**
  * The Markdown pictures in `ref`'s HTML, each asked for at its own frame's width rather than the window's
- * (viewportPictureWidth). It runs in the same task that set the HTML, before the browser starts the fetch
- * the `src` it was parsed with queued, so the window-wide URL is never requested (checked 2026-12-04 on a
- * phone-sized page: only the narrowed copy was fetched). Only ever narrowed — a URL already as narrow is
- * left alone, so a re-run asks for nothing new.
+ * (viewportPictureWidth), and asked for again when that frame GROWS: a widened pane, a rotated phone.
+ *
+ * The first pass runs in the same task that set the HTML, before the browser starts the fetch the `src` it
+ * was parsed with queued, so the window-wide URL is never requested (checked 2026-12-04 on a phone-sized
+ * page: only the narrowed copy was fetched). It only ever narrows, so a re-run asks for nothing new. After
+ * it, a frame's growth asks for the wider copy it now needs, or the original once that is past the widest
+ * copy, and a frame that shrinks asks for nothing: the wider copy is already in hand. As
+ * useFramedPictureWidth does for a picture drawn from a path.
  */
 export function useMarkdownPictureWidths(ref: RefObject<HTMLElement | null>, html: string): void {
   useLayoutEffect(() => {
     const root = ref.current
     if (!root) return
-    for (const img of root.querySelectorAll<HTMLImageElement>('img[data-local-image="true"][data-local-path]')) {
-      const frame = img.parentElement
-      if (!frame) continue
-      const style = getComputedStyle(frame)
-      const content = frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-      if (!(content > 0)) continue
-      const narrowed = localImageUrl(img.dataset.localPath!, { project: img.dataset.localProject, width: devicePixels(content) })
-      const held = Number(new URLSearchParams(img.getAttribute("src")?.split("?")[1] ?? "").get("w")) || Infinity
-      const wanted = Number(new URLSearchParams(narrowed.split("?")[1]).get("w")) || Infinity
-      if (wanted < held) img.setAttribute("src", narrowed)
+    const pictures = [...root.querySelectorAll<HTMLImageElement>('img[data-local-image="true"][data-local-path]')]
+      .filter((img) => img.parentElement)
+    for (const img of pictures) {
+      const wanted = wantedUrl(img)
+      if (wanted && wanted.width < askedWidth(img.getAttribute("src"))) img.setAttribute("src", wanted.url)
     }
+    if (!pictures.length || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        for (const img of pictures) {
+          if (img.parentElement !== target) continue
+          const wanted = wantedUrl(img)
+          if (wanted && wanted.width > askedWidth(img.getAttribute("src"))) img.setAttribute("src", wanted.url)
+        }
+      }
+    })
+    for (const frame of new Set(pictures.map((img) => img.parentElement!))) observer.observe(frame)
+    return () => observer.disconnect()
   }, [ref, html])
+}
+
+/** The URL for `img` at its frame's content width now, with the width it names (Infinity: the original). */
+function wantedUrl(img: HTMLImageElement): { url: string; width: number } | undefined {
+  const frame = img.parentElement
+  if (!frame) return undefined
+  const style = getComputedStyle(frame)
+  const content = frame.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+  if (!(content > 0)) return undefined
+  const url = localImageUrl(img.dataset.localPath!, { project: img.dataset.localProject, width: devicePixels(content) })
+  return { url, width: askedWidth(url) }
+}
+
+/** The width a `/local-image` URL asks for; Infinity for the original, which has no `w`. */
+function askedWidth(url: string | null): number {
+  return Number(new URLSearchParams(url?.split("?")[1] ?? "").get("w")) || Infinity
 }
