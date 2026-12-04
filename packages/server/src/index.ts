@@ -873,6 +873,10 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     watchFile: (path: string, onChange: () => void) =>
       watchLocalFile(resolveWatchableLocalFile(path, openableFileRoots(c.project, registeredWorktreeRoots(c.storage))), onChange),
     mayReadRemotely: (path: string) => remoteReadablePath(path, remoteProjectDirs(c.project.dir)) !== null,
+    remoteReadPolicy: () => {
+      const dirs = remoteProjectDirs(c.project.dir)
+      return (path: string) => remoteReadablePath(path, dirs)
+    },
     refusedRemotely: (request: { stamp: string | undefined; userAgent: string | undefined }, detail: Record<string, unknown>) => auditRemoteRefusal(c.audit, request, detail, { id: c.project.id, dir: c.project.dir }),
   })
   let githubInit: Promise<void> | undefined

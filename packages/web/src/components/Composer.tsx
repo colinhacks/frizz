@@ -22,6 +22,7 @@ import { useProjectScope } from "../lib/projectScope.tsx"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
+import { learnLoadedImageSize } from "../lib/imageSizes.ts"
 import { rememberUploadedFile, useUploadedFileUrl } from "../lib/uploadedFiles.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { lightboxImageFor } from "../lib/lightbox.ts"
@@ -1381,6 +1382,9 @@ function AttachmentChip({
           <img
             src={src ?? undefined}
             alt={base}
+            // The viewer opens the attachment at this size (Lightbox viewerBox): the server never sized a
+            // file just picked or pasted.
+            onLoad={(e) => learnLoadedImageSize(attachment.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
             onError={() => setBroken(true)}
             className={`${tile} rounded-md border border-border object-cover`}
           />

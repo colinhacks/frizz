@@ -6,6 +6,7 @@ import { ThreadSlug } from "./thread-slug.ts"
 import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
 
 export * from "./attachments.ts"
+export * from "./lightbox-lines.ts"
 
 // ---- Frizz board vocabulary (mirrors board/config.mjs) ----
 
@@ -8551,6 +8552,11 @@ export const TranscriptMessage = z.object({
   // search, and transcript logic; shared chat surfaces use this compact form for generated prompts
   // whose machine-facing tail would otherwise dominate the first user bubble.
   displayText: z.string().optional(),
+  // The drawn [width, height] of each picture this message shows, keyed by the absolute path the board
+  // resolves its text to (server image-size.ts), so a gallery or a lone picture is laid out at its own
+  // shape before its file has downloaded. Added on the way out, never stored; a path with no entry is
+  // laid out once it loads, as it always was.
+  imageSizes: z.record(z.string(), z.tuple([z.number(), z.number()])).optional(),
   providerError: ProviderError.optional(),
   tools: z.array(TranscriptToolCall),
   at: z.string().optional(), // ISO8601

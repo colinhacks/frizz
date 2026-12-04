@@ -29,6 +29,7 @@ import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommen
 import { QuestionNavProvider, useQuestionNavController, type QuestionNav } from "./OpenQuestionsCount.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
 import { RegisteredAnsweringProvider, openQuestionsOf, useArrivedQuestions, useFenceQuestions, useQuestionOwners, useRefusedFences, useClosedQuestionSpecs, useSettledQuestions, type FenceQuestionRow, type SettledQuestion } from "./RegisteredQuestionCards.tsx"
+import { learnImageSizes } from "../lib/imageSizes.ts"
 
 // THE THREAD SURFACE — the one shell around a thread, wherever it is drawn. A thread is drawn in three
 // places: the board's one-thread pane, its drawer and its full-screen page, all three through ChatView's
@@ -106,6 +107,9 @@ export interface ThreadMessages {
 }
 
 export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMessage[]): ThreadMessages {
+  // Every picture's size, before any row draws one (lib/imageSizes): during render, so the rows this
+  // commit mounts already lay their pictures out at their own shapes.
+  useMemo(() => { for (const m of loaded) learnImageSizes(m.imageSizes) }, [loaded])
   const settledQuestions = useSettledQuestions(thread)
   // Read beside the transcript: the done card at its bottom needs an archived thread's whole body, which
   // the board view cuts to its head (lib/registeredDoneBody). The card reads the same cache.
