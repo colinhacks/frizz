@@ -1953,10 +1953,21 @@ function VirtualizedThreadTranscript({
       // tail, and that is where they start reading. Kept aiming at the target, the rest of the hold slid
       // the pane toward it as soon as anything measured or arrived underneath — the turn that had just
       // ended, a card, a row's real height — 274px on a phone 300ms after the thread drew (2026-12-04,
-      // recorded frame by frame in the reader's browser). So the first measured clamp turns the hold into
-      // one on the row at the top of the pane, at the height it was painted.
+      // recorded frame by frame in the reader's browser). So once the clamp has SETTLED, the hold turns into
+      // one on the row at the top of the pane, at the height it was painted. Settled means read on a frame,
+      // the same scroll height two frames running, and every mounted row measured AND drawn at the offset
+      // its measurement gives it: in the commit that mounts them the rows still sit at their estimated
+      // offsets, and the measured ones can wait a while to be drawn. A row taken from that layout held the
+      // pane 304px above the bottom once the measurements landed (Pullfrog on colinhacks/frizz#227).
+      const drawnAsMeasured = (scroller: HTMLElement) => virtualizer.getVirtualItems().every((item) => {
+        if (!virtualizer.itemSizeCache.has(item.key)) return false
+        const row = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(String(item.key))}"]`)
+        return row !== null && row.style.transform === `translateY(${item.start}px)`
+      })
       let painted: RowPlace | null = null
-      const land = (scroller: HTMLElement) => {
+      // The scroll height the last frame clamped at, while it has not yet settled.
+      let clampedAt: number | null = null
+      const land = (scroller: HTMLElement, frame = false) => {
         let top: number | undefined
         // A row the place is measured from that the virtualizer has not mounted.
         let reach: string | undefined
@@ -1985,18 +1996,18 @@ function VirtualizedThreadTranscript({
           top = offset === undefined ? undefined : offset - ((painted ?? placed)?.viewportTop ?? 0)
         }
         const max = scroller.scrollHeight - scroller.clientHeight
-        const clamped = !painted && !placed && reach === undefined && top !== undefined && top > max + 0.5
+        const clamped = frame && !painted && !placed && reach === undefined && top !== undefined && top > max + 0.5
         // Clamped to where the scroller can go: a landing past the bottom (its sign-off is the last thing in
         // the thread) is the bottom. Unclamped, every frame of the hold wrote a scrollTop the browser threw
         // away, about 50 writes per open (measured 2026-12-04).
         if (top !== undefined) top = Math.max(0, Math.min(top, max))
         if (top !== undefined && Math.abs(scroller.scrollTop - top) >= 0.5) scroller.scrollTop = top
-        if (clamped) {
+        if (clamped && clampedAt === scroller.scrollHeight && drawnAsMeasured(scroller)) {
           const scrollerTop = scroller.getBoundingClientRect().top
           const row = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]")).find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
           const rowKey = row?.dataset.transcriptRowKey
           if (row && rowKey) painted = { rowKey, viewportTop: row.getBoundingClientRect().top - scrollerTop }
-        }
+        } else if (frame) clampedAt = clamped ? scroller.scrollHeight : null
         // "Jump to latest" says where the reader IS, from the first frame: a thread that fits its pane
         // lands on its tail. Until 2026-11-18 a landing called itself off the tail for the whole hold and
         // took that back when it ended, so every such thread opened with the button over it for 900ms.
@@ -2032,13 +2043,15 @@ function VirtualizedThreadTranscript({
           setAtEnd(true)
         }
       }
+      // The first call runs in this effect, before any frame; every later one is a frame of the hold.
+      let frames = 0
       const hold = () => {
         if (performance.now() >= until || performance.now() < readerScrollUntilRef.current || staticGrowthActive()) return letGo()
         // No scroller yet on the commit that mounts it along with this transcript (a thread whose
         // transcript was already loaded): its ref is set after this effect has run, so the hold waits for
         // it rather than ending. Ending there handed such a thread to tail-follow.
         const scroller = transcriptRef.current
-        if (scroller) land(scroller)
+        if (scroller) land(scroller, frames++ > 0)
         claim.frame(hold)
       }
       hold()
