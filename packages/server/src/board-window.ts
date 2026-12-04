@@ -17,12 +17,14 @@ import { compareDone, displayTitle, doneCursorOf, windowableDone } from "@frizz/
 // Done thread it was not sent arrives the moment anything about it changes.
 //
 // WHY 50. The window must fill the first screen of every Done list without a read, with a screen to
-// spare so the first scroll does not wait on one. The phone's Done tab draws ~60px rows under a 56px
-// header and above an 83px bar: 844pt of iPhone shows 12 of them, and the 932pt Pro Max 13. The desktop
-// rail's Done band draws 27px rows (Sidebar.tsx DONE_ROW_ESTIMATE): a 1440px-tall window, the band at
-// the rail's top, shows ~50, and 1080px ~38. The Console's Done band opens on 10 rows (BAND_PAGE). 50
-// fills all of them and keeps a phone's cold board at a few KB of Done rows, where 472 Done threads were
-// ~740 KB of it.
+// spare so the first scroll does not wait on one. The phone's Done tab draws 65px rows (a title and a
+// second line; measured 2026-12-04 at 390×844) between its header and its bar: an 844pt iPhone shows 11,
+// a 932pt Pro Max 12, so the window is four screens of them and the tab reads its next page while the
+// reader is still two screens away (MobileBoard DoneMore). The desktop rail's Done band draws 27px rows
+// (Sidebar.tsx DONE_ROW_ESTIMATE): ~25 fill the rail at 1440×900, ~45 a 1440px-tall window, and it opens
+// collapsed, where it shows only its count (`doneCount`). The Console's Done band opens on 10 rows
+// (BAND_PAGE). On a 300-Done board, the seeded one this was measured on, the board read went from 429 KB
+// to 93 KB of JSON (15.3 KB to 4.8 KB brotli).
 export const DONE_WINDOW = 50
 
 // Every windowable thread of a board, newest first — the Done band's order, and the order pages are

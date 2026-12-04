@@ -779,7 +779,9 @@ function DoneBand({
               key={`more-${item.index}`}
               data-index={item.index}
               data-done-placeholder
-              className="absolute left-0 top-0 flex w-full items-center pl-[26px] pr-3"
+              // 44px: where a row's title starts (measured 2026-12-04, the title's text 44px in from the
+              // band's edge past the status box), so the bar reads as a title still to come.
+              className="absolute left-0 top-0 flex w-full items-center pl-[44px] pr-3"
               style={{ height: DONE_ROW_ESTIMATE, transform: `translateY(${item.start - scrollMargin}px)` }}
             >
               {list.failed && item.index === threads.length ? (
