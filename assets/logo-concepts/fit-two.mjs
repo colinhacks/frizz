@@ -71,8 +71,9 @@ export function catmullSample(pts, per) {
   return out
 }
 
-export function catmullPath(pts) {
-  let d = `M${pts[0][0].toFixed(2)} ${pts[0][1].toFixed(2)}`
+export function catmullPath(pts, digits = 2) {
+  const n = (v) => v.toFixed(digits)
+  let d = `M${n(pts[0][0])} ${n(pts[0][1])}`
   for (let i = 0; i < pts.length - 1; i += 1) {
     const p0 = pts[i - 1] ?? pts[i]
     const p1 = pts[i]
@@ -80,7 +81,7 @@ export function catmullPath(pts) {
     const p3 = pts[i + 2] ?? pts[i + 1]
     const c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6]
     const c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6]
-    d += `C${c1[0].toFixed(2)} ${c1[1].toFixed(2)} ${c2[0].toFixed(2)} ${c2[1].toFixed(2)} ${p2[0].toFixed(2)} ${p2[1].toFixed(2)}`
+    d += `C${n(c1[0])} ${n(c1[1])} ${n(c2[0])} ${n(c2[1])} ${n(p2[0])} ${n(p2[1])}`
   }
   return d
 }

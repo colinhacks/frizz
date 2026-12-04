@@ -1036,7 +1036,7 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
 export function resolveProjectIconChoiceResponse(
   id: string | undefined,
   choice: string,
-  options: { home?: string } = {},
+  options: { home?: string; size?: number } = {},
 ): ProjectIconResult {
   if (!id) return { status: 400 }
   const home = options.home ?? homedir()
@@ -1054,6 +1054,9 @@ export function resolveProjectIconChoiceResponse(
     if (!contentType || !real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
     const body = readFileSync(real)
     const hash = iconContentHash(body)
+    // A tile's own size, as the square asks for its icon's: a 512px logo drawn in a 36px tile.
+    const rendition = options.size ? projectIconRendition(id, body, hash, options.size, { home, keep: false }) : undefined
+    if (rendition) return { status: 200, contentType: "image/png", body: rendition, hash, etag: `W/"${hash}-${options.size}.v${RENDITION_VERSION}"` }
     return { status: 200, contentType, body, hash, etag: `W/"${hash}"` }
   } catch {
     return { status: 404 }

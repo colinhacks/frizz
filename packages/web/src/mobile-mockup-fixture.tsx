@@ -1007,7 +1007,7 @@ function EmptyScreen() {
         trailing={<NavAction label="Board actions"><Ellipsis size={20} /></NavAction>}
       />
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-10 pb-[83px]">
-        {/* THE RASTER ICON, not `/favicon.svg`. That file is one 58KB path — the mark's loose fibers as a
+        {/* THE RASTER ICON, not `/favicon.svg`. That file was one 58KB path when this was written (14KB since 2026-12-04) — the mark's loose fibers as a
             single mega-geometry — and Chrome re-tessellates it on every raster: the screens that drew it
             could not complete a 390×844 headless screenshot in TEN MINUTES, while every screen without
             it shot in sixteen seconds. */}
