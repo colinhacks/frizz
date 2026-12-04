@@ -33,6 +33,9 @@ declare global {
 // byte ranges a <video> asks for, as the real route answers them (server/local-image.ts).
 const baseUrl = process.env.FRIZZ_LIGHTBOX_E2E_URL
 const CLIP = readFileSync(new URL("./lightbox-e2e-clip.webm", import.meta.url))
+// 0.6s at 320×180, then 0.6s at 160×320: a stream that changes its resolution mid-play (ffmpeg's concat
+// demuxer joining two VP9 encodes of `testsrc2`, stream-copied).
+const RESIZE_CLIP = readFileSync(new URL("./lightbox-e2e-resize.webm", import.meta.url))
 
 // A solid-colour RGB PNG of the given size — enough to give the gallery real shapes to lay out.
 function png(width: number, height: number): Buffer {
@@ -91,15 +94,16 @@ async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served:
   })
   const answer = (request: { headers(): Record<string, string>; respond(response: { status: number; contentType?: string; headers?: Record<string, string>; body: string | Buffer }): Promise<void> }, path: string) => {
     if (path.endsWith(".webm")) {
+      const clip = path.includes("resize") ? RESIZE_CLIP : CLIP
       const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range ?? "")
-      if (!range) return void request.respond({ status: 200, contentType: "video/webm", headers: { "accept-ranges": "bytes" }, body: CLIP })
+      if (!range) return void request.respond({ status: 200, contentType: "video/webm", headers: { "accept-ranges": "bytes" }, body: clip })
       const start = Number(range[1])
-      const end = range[2] ? Math.min(Number(range[2]), CLIP.length - 1) : CLIP.length - 1
+      const end = range[2] ? Math.min(Number(range[2]), clip.length - 1) : clip.length - 1
       return void request.respond({
         status: 206,
         contentType: "video/webm",
-        headers: { "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${CLIP.length}` },
-        body: CLIP.subarray(start, end + 1),
+        headers: { "accept-ranges": "bytes", "content-range": `bytes ${start}-${end}/${clip.length}` },
+        body: clip.subarray(start, end + 1),
       })
     }
     const size = /-(\d+)x(\d+)\.png$/.exec(path)
@@ -936,6 +940,23 @@ test("the viewer opens a picture or a video at its settled box before its file a
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
 
+    // Once a picture has loaded, its decoded size is the one it keeps: a message re-rendered with the
+    // server's older reading of the file writes that back into the shared cache, and the next render (a
+    // zoom) must not take it.
+    const stale = "/shots/held-stale-240x480.png"
+    await page.evaluate((path) => {
+      window.__learnImageSizes!({ [path]: [640, 320] })
+      window.__openLightbox!([{ path, label: "held-stale-240x480.png", titled: false }], 0)
+    }, stale)
+    release(served)
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>("[data-lightbox] img")?.complete)
+    await page.evaluate((path) => window.__learnImageSizes!({ [path]: [640, 320] }), stale)
+    await page.keyboard.press("+")
+    const decoded = await page.$eval("[data-lightbox] img", (img) => (img as HTMLImageElement).offsetWidth / (img as HTMLImageElement).offsetHeight)
+    assert.ok(close(decoded, 0.5, 0.01), `the picture took the stale 2:1 shape back: ${decoded}`)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
     // A picture of no known size is laid out by its file, as before: nothing to reserve.
     await page.evaluate(() => window.__openLightbox!([{ path: "/shots/held-unknown-1200x800.png", label: "held-unknown-1200x800.png", titled: false }], 0))
     const unknown = (await viewerBox(page, "img"))!
@@ -957,6 +978,15 @@ test("the viewer opens a picture or a video at its settled box before its file a
     await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>("[data-lightbox] video")?.readyState ?? 0) > 0)
     const played = (await viewerBox(page, "video"))!
     assert.ok(close(played.width, video.width, 0.5) && close(played.height, video.height, 0.5), `after the file: ${played.width}×${played.height}`)
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => !document.querySelector("[data-lightbox]"))
+
+    // A video whose resolution changes mid-play refits to the new frames (320×180, then 160×320).
+    await page.evaluate(() => window.__openLightbox!([{ path: "/shots/turn-resize.webm", label: "turn-resize.webm", titled: false }], 0))
+    await page.waitForFunction(() => document.querySelector<HTMLVideoElement>("[data-lightbox] video")?.videoWidth === 160, { timeout: 10_000 })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const turned = (await viewerBox(page, "video"))!
+    assert.ok(close(turned.width, 160) && close(turned.height, 320), `after the resolution change: ${turned.width}×${turned.height}`)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
