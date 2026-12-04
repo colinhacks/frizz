@@ -191,7 +191,12 @@ function ScheduleRow({ project, schedule, onEdit, onClose }: { project: ProjectC
     onMutate: (enabled) => {
       queryClient.setQueryData<SchedulesListResult>(key, (list) => putSchedule(list, { ...schedule, enabled, nextRunAt: enabled ? schedule.nextRunAt : null }))
     },
-    onSuccess: (saved) => queryClient.setQueryData<SchedulesListResult>(key, (list) => putSchedule(list, saved)),
+    // The server pushes nothing about schedules, so every write is followed by a read: resuming recomputes the
+    // next run from now, and the answer carries it, but a read also picks up what frizzctl changed meanwhile.
+    onSuccess: (saved) => {
+      queryClient.setQueryData<SchedulesListResult>(key, (list) => putSchedule(list, saved))
+      void queryClient.invalidateQueries({ queryKey: key })
+    },
     onError: (error) => {
       void queryClient.invalidateQueries({ queryKey: key })
       showToast(`Couldn't ${schedule.enabled ? "pause" : "resume"} ${schedule.title}: ${errorText(error)}`)
