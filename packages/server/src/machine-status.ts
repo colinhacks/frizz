@@ -106,7 +106,8 @@ export function parsePmsetBatt(text: string): Battery | undefined {
   if (!m) return undefined
   const onPower = !/'Battery Power'/.test(text)
   const word = m[2]!.trim().toLowerCase()
-  const state: BatteryState = !onPower ? "discharging"
+  // The battery's own word first: a Mac drawing from a UPS says 'UPS Power' while its battery still drains.
+  const state: BatteryState = !onPower || word === "discharging" ? "discharging"
     : word === "charged" ? "charged"
     : word === "charging" || word === "finishing charge" ? "charging"
     : "plugged"

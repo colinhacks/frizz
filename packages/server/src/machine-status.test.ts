@@ -34,6 +34,7 @@ test("pmset's battery line reads as a share, a state and the time left", () => {
   assert.deepEqual(parsePmsetBatt(batt("AC Power", "96%; finishing charge; 0:12 remaining")), { share: 0.96, state: "charging", minutesLeft: 12 })
   assert.deepEqual(parsePmsetBatt(batt("AC Power", "80%; AC attached; not charging")), { share: 0.8, state: "plugged" })
   assert.deepEqual(parsePmsetBatt(batt("AC Power", "100%; charged; 0:00 remaining")), { share: 1, state: "charged" })
+  assert.deepEqual(parsePmsetBatt("Now drawing from 'UPS Power'\n -InternalBattery-0 (id=1)\t70%; discharging; 2:05 remaining present: true\n -ExternalUPS-1\t90%; discharging; (no estimate)\n"), { share: 0.7, state: "discharging", minutesLeft: 125 })
   // A Mac with no battery prints the source alone.
   assert.equal(parsePmsetBatt("Now drawing from 'AC Power'\n"), undefined)
 })

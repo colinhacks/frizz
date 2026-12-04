@@ -80,7 +80,7 @@ export function BatteryRow({ phone }: { phone: boolean }) {
     <SettingsRow
       phone={phone}
       setting="battery"
-      leading={<RowMark phone={phone} icon={b && b.state !== "discharging" ? BatteryCharging : Battery} />}
+      leading={<RowMark phone={phone} icon={b?.state === "charging" ? BatteryCharging : Battery} />}
       label="Battery"
       description={<span data-battery-line className="block truncate tabular-nums">{b ? batteryLine(b) : NO_READING}</span>}
       control={b ? <Ring share={b.share} tone={batteryTone(b)} phone={phone} label="charged" data="data-battery-meter" /> : undefined}
