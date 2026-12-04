@@ -147,7 +147,7 @@ export function Sidebar() {
   const heldThreads = sections.snoozed
   // The board holds only the newest Done threads (lib/doneHistory.ts): the band draws them down to the
   // oldest it is sure of and reads older pages as it is scrolled, and its count is the server's.
-  const done = useDoneList(sections.inactive)
+  const done = useDoneList(sections.inactive, boardThreads)
   const doneTotal = useDoneTotal(sections.inactive.length, boardThreads)
   // The two bands of the Active section: RESTED is the cue, the threads waiting on the human; RUNNING
   // the rows that are not.

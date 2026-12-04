@@ -120,7 +120,7 @@ export function ConsoleSidebar() {
   const doneBand = useMemo(() => (group === "status" ? consoleDone(all) : []), [group, all])
   // Each project's board holds only its newest Done threads (lib/doneHistory.ts): the band draws the
   // merged list down to where every project's rows are known, and its count is the servers'.
-  const done = useDoneList(doneBand)
+  const done = useDoneList(doneBand, boardThreads)
   const doneTotal = useDoneTotal(doneBand.length, boardThreads)
   const { railRef, activeId } = usePaneMarker()
   // By status and by project are two different lists, so a switch opens the new one at its top

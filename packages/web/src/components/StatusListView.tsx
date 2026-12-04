@@ -40,7 +40,7 @@ export function StatusListView({ status }: { status: string }) {
   const board = useBoard()
   const held = useBoardThreads()
   const doneBand = useMemo(() => (status === "archived" ? orderDone(held.filter(doneBandThread)) : []), [status, held])
-  const done = useDoneList(doneBand)
+  const done = useDoneList(doneBand, held)
   const doneTotal = useDoneTotal(doneBand.length, held)
   const threads =
     status === "archived"

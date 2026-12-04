@@ -4,7 +4,7 @@ import type { BoardDonePage, BoardSnapshot, ThreadView } from "@frizz/shared"
 import { compareDone, doneCursorOf } from "@frizz/shared"
 import { applyDelta, holdThreads, resetProjectState, setBoard, store } from "../store.ts"
 import { orderDone } from "../groups.ts"
-import { doneHistory, doneListMore, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
+import { doneHistory, doneListMore, doneRowsCounted, doneRowsShown, loadMoreDone, requestThread, searchDone, setDoneSource, threadLookupState } from "./doneHistory.ts"
 
 // A PAGE'S BOARD HOLDS ONLY THE NEWEST DONE THREADS (server board-window.ts), and lib/doneHistory.ts reads
 // the rest as they are needed. These pin the client's half of that contract: the Done list never draws a
@@ -397,4 +397,13 @@ test("a Done list that draws every counted row reads no further", () => {
   assert.equal(doneListMore(scopes, 9), true, "a counted row still unread")
   assert.equal(doneListMore({ "": { ...scopes[""]!, doneCount: undefined } }, 10), true, "no count: read to the end")
   assert.equal(doneListMore({ "": { ...scopes[""]!, before: null } }, 0), false, "nothing past the window")
+})
+
+// A row this page has just marked done is drawn before any server counts it. Counted, it would end the
+// list one row early, with a counted row still unread (Pullfrog on #224, 9b0b6b2).
+test("a row only this page has marked done does not count toward the list's end", () => {
+  const held = NEWEST_FIRST.slice(0, 3)
+  const justMarked = { ...done("fresh", 59), id: "fresh" } as ThreadView
+  const heldAsRunning = { ...justMarked, state: "running" } as unknown as ThreadView
+  assert.equal(doneRowsCounted([justMarked, ...held], [heldAsRunning, ...held]), 3)
 })

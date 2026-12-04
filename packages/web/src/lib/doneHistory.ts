@@ -190,22 +190,37 @@ export interface DoneList {
  * a58ef3a: one newest parent over 450 older children read 251 of them in three pages, for no row).
  * A server that sends no count is read to its end, as before.
  */
-export function doneListMore(scopes: Scopes, drawn: number): boolean {
+export function doneListMore(scopes: Scopes, drawnCounted: number): boolean {
   const all = Object.values(scopes)
   if (!all.some((s) => s.before !== null)) return false
   if (all.some((s) => s.doneCount === undefined)) return true
-  return drawn < all.reduce((sum, s) => sum + (s.doneCount ?? 0), 0)
+  return drawnCounted < all.reduce((sum, s) => sum + (s.doneCount ?? 0), 0)
 }
 
-/** The Done band as a list can draw it (see the header). `rows` is the band in its order. */
-export function useDoneList(rows: readonly ThreadView[]): DoneList {
+/** How many of the drawn Done `rows` the servers count: the ones `held`, the board without this page's overlays, has in Done. */
+export function doneRowsCounted(rows: readonly ThreadView[], held: readonly ThreadView[]): number {
+  const counted = new Set<string>()
+  for (const t of held) if (doneBandThread(t)) counted.add(t.id)
+  let n = 0
+  for (const t of rows) if (counted.has(t.id)) n++
+  return n
+}
+
+/**
+ * The Done band as a list can draw it (see the header). `rows` is the band in its order, overlays and
+ * all; `held` the board's threads without them, as useDoneTotal takes them.
+ */
+export function useDoneList(rows: readonly ThreadView[], held: readonly ThreadView[]): DoneList {
   const { scopes } = useSnapshot(doneHistory)
   const boundary = boundaryOf(scopes)
   const shown = useMemo(() => doneRowsShown(rows, boundary), [rows, boundary?.at, boundary?.id])
+  // Only the drawn rows the servers count: a row this page has just marked done is drawn before any
+  // server counts it, and counted it would stop the list one row early (Pullfrog on #224, 9b0b6b2).
+  const counted = useMemo(() => doneRowsCounted(shown, held), [shown, held])
   const all = Object.values(scopes)
   return {
     rows: shown,
-    more: doneListMore(scopes, shown.length),
+    more: doneListMore(scopes, counted),
     loading: all.some((s) => s.loading),
     failed: all.some((s) => s.failed && s.before !== null),
   }

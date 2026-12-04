@@ -881,7 +881,8 @@ export function MobileBoard() {
   // is derived — so a row's appearance and its band always land together. The phone adds a just-swiped
   // Snooze (lib/optimisticSnooze.ts), which moves the row into Snoozed the same way.
   // Untracked, like the desktop rail's (hooks.ts useBoardThreads): the bands below walk every thread.
-  const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useBoardThreads()))))
+  const boardThreads = useBoardThreads()
+  const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads))))
   const { queueOrder, phoneQueueShow } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
 
@@ -944,7 +945,7 @@ export function MobileBoard() {
   const shelfShown = onQueueTab && !!board && (lists.pinned.length > 0 || pinnedShelfUp)
   // The Done tab draws the Done threads down to the oldest the board is sure of: it holds only the newest
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
-  const doneList = useDoneList(lists.done)
+  const doneList = useDoneList(lists.done, boardThreads)
   const rows = statusView ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
