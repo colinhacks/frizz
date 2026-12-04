@@ -647,7 +647,8 @@ export function findProjectBySegment(segment: string, home = homedir()): Registr
  *     icon route, so the square drew its monogram while a file inside the project went unused.
  * 7 — `public/assets/icons` and its siblings are searched, and an SVG favicon scores as the logo. Hey
  *     API had cached its 48px `favicon.ico` and Frizz its `icon-512.png`, while the picker, which scans
- *     fresh, already tagged each one's SVG as Default.
+ *     fresh, already tagged each one's SVG as Default. A starter's favicon is never a candidate
+ *     anywhere, so opencode's leftover Mintlify leaf cannot take its square.
  */
 export const ICON_SCAN_VERSION = 7
 

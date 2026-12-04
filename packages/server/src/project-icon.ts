@@ -144,8 +144,17 @@ interface NativeIcon {
  * the hashes are `ionic-team/capacitor`'s `ios-pods-template`, `ios-spm-template` and
  * `android-template` icons, unchanged since 2018 (read 2026-12-03). Blob hashes rather than content
  * hashes so the next check is one `gh api …/contents/<path>` away, with no download.
+ *
+ * A web starter's favicon is the same trap once a scalable favicon scores as a logo: opencode's
+ * `packages/docs/` still holds Mintlify's leaf as `favicon.svg` beside the `favicon-v3.svg` its
+ * `docs.json` names, and the leaf took the rail from opencode's own mark. The Mintlify hashes are
+ * every `favicon.svg` `mintlify/starter` has shipped (read 2026-12-03).
  */
 const STARTER_ICON_BLOBS = new Set([
+  "6a3233265c1f787e19c4adaab8554241b5526766", // mintlify/starter favicon.svg, 2023-10
+  "b785c738bf178e7072e15ad6770e13ad1032d54b", // mintlify/starter favicon.svg, 2025-02 (the leaf)
+  "9b64609e5d469fdfb9aa39b4828c7ea3c734d0fb", // mintlify/starter favicon.svg, 2026-03
+  "d50ceedd083237a802fb6501277de1f03e7ad07f", // mintlify/starter favicon.svg, 2026-03
   "adf6ba01dbe256605c5152ac1fd78ae99aaa2a8d", // ios AppIcon-512@2x.png
   "72905b854cb4d39e8717090424302e370239a08e", // mipmap-mdpi ic_launcher.png
   "9502e47a2c575c50c925b987f397bc5244c57b90", // mipmap-mdpi ic_launcher_round.png
@@ -704,6 +713,8 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
     // can name `../`, so `public/logo.png` could lead anywhere on the disk. The icon route refuses to
     // serve such a file, so one picked here drew the monogram, and the picker would have offered it.
     if (!insideProject(path)) continue
+    // A starter icon is never a candidate, wherever it sits (STARTER_ICON_BLOBS).
+    if (isStarterIcon(path)) continue
 
     const dimensions = measure(path)
     if (!dimensions) continue
