@@ -1,5 +1,5 @@
 import type { ThreadView } from "@frizz/shared"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
 import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings } from "lucide-react"
@@ -12,6 +12,7 @@ import { Z_PALETTE } from "../lib/layers.ts"
 import { ageSpan } from "../lib/activityTime.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
+import { SheetPresence, useDialogPhase } from "../lib/sheetMotion.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { KeyHint } from "./Tooltip.tsx"
@@ -29,8 +30,17 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // IT IS THE KEYBOARD'S WAY EVERYWHERE THE BROWSER KEEPS A CHORD (2026-11-30). In a tab ⌘1–⌘9 switch the
 // browser's tabs and ⌘, opens its settings, so Frizz binds neither there (lib/shortcuts.ts); "Settings" and
 // the Projects group here reach the same places from any window, and name the chord where it works.
+//
+// It comes and goes as every dialog does (lib/sheetMotion useDialogPhase), so it is drawn inside a
+// <SheetPresence>, and each opening is a fresh mount: an empty query, nothing run yet.
 export function CommandPalette() {
+  const { showPalette } = useSnapshot(store)
+  return <SheetPresence>{showPalette && <PaletteDialog />}</SheetPresence>
+}
+
+function PaletteDialog() {
   const snap = useSnapshot(store)
+  const { phase, drawn, onTransitionEnd } = useDialogPhase()
   const board = useBoard()
   const boardThreads = useBoardThreads()
   const now = useNowMs()
@@ -50,16 +60,10 @@ export function CommandPalette() {
   // to a thread leaves it on the page.
   const ranCommand = useRef(false)
 
-  // Reset the query each time it opens so a stale filter never hides everything.
-  useEffect(() => {
-    if (!snap.showPalette) return
-    setSearch("")
-    ranCommand.current = false
-  }, [snap.showPalette])
+  // Not keyed on whether it is open: while it fades out it still shows what it showed.
+  const threads = useMemo(() => sortThreads(boardThreads), [boardThreads])
 
-  const threads = useMemo(() => (snap.showPalette ? sortThreads(boardThreads) : []), [snap.showPalette, boardThreads])
-
-  if (!snap.showPalette) return null
+  if (!drawn) return null
 
   // "Current thread" = the topmost open thread drawer (there is no nav selection anymore).
   const topSlug = snap.drawers.length ? [...snap.drawers].reverse().find((d) => d.kind === "thread")?.slug : undefined
@@ -85,13 +89,17 @@ export function CommandPalette() {
     <ModalSurface
       label="Command palette"
       returnsFocus={() => !ranCommand.current}
+      leaving={phase === "leaving"}
       // `text-sm`: the app frame's type (App.tsx), which a portal to <body> leaves behind.
-      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center bg-scrim-55 pt-[12vh] text-sm backdrop-blur-[1px]`}
-      onMouseDown={(e) => e.target === e.currentTarget && close()}
+      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center pt-[12vh] text-sm`}
     >
+      {/* The scrim is a layer of its own, so it and the panel each fade once (ui/Overlay says why). */}
+      <div aria-hidden data-sheet-phase={phase} onMouseDown={close} className="dialog-scrim absolute inset-0 bg-scrim-55 backdrop-blur-[1px]" />
       <Command
         label="Command palette"
-        className="pop-in w-[560px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
+        data-sheet-phase={phase}
+        onTransitionEnd={onTransitionEnd}
+        className="dialog-panel relative w-[560px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
         // cmdk defaults to matching the DOM text; we drive matching via each item's `value` instead.
         filter={(value: string, query: string, _keywords?: string[]) => (value.toLowerCase().includes(query.toLowerCase()) ? 1 : 0)}
       >

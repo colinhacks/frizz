@@ -1,8 +1,9 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
-import type { CSSProperties, ReactNode } from "react"
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
+import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../../lib/sheetMotion.tsx"
 import { Z_DIALOG } from "../../lib/layers.ts"
 
 // Centered modal dialog on Radix. Dark scrim, elevated panel with a soft shadow and a titled
@@ -10,6 +11,12 @@ import { Z_DIALOG } from "../../lib/layers.ts"
 //
 // THE FOOTER'S DEFAULT BUTTON, the white one, marked `data-dialog-default`, takes the focus on open and
 // answers Enter from anywhere in the dialog that has no Enter of its own (lib/dialogDefault.ts).
+//
+// IT COMES AND GOES (lib/sheetMotion.tsx useDialogPhase): a fade and a small rise in, a quicker fade out.
+// `open={false}` plays the exit for a dialog its owner keeps mounted; one its owner draws by a flag
+// (`{renaming && <RenameDialog/>}`) needs that flag inside a <SheetPresence>, which
+// sheetPresence.guard.test.ts holds every caller to. As it starts to leave it hands the focus back, and it
+// takes no tap while it fades.
 export function Dialog({
   open,
   onOpenChange,
@@ -39,15 +46,31 @@ export function Dialog({
    */
   onOpenAutoFocus?: (event: Event) => void
 }) {
+  const { phase, drawn, onTransitionEnd } = useDialogPhase(open)
+  const contentRef = useRef<HTMLDivElement>(null)
+  // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
+  const openerRef = useRef<Element | null>(null)
+  useEffect(() => {
+    if (phase === "leaving") releaseFocusFrom(contentRef.current, openerRef.current)
+  }, [phase])
+  if (!drawn) return null
   return (
-    <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
-      <RadixDialog.Portal>
-        <RadixDialog.Overlay className={`overlay-in fixed inset-0 ${Z_DIALOG} bg-scrim-55 backdrop-blur-[1px]`} />
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={onOpenChange}>
+      {/* Drawn through its exit, closed (lib/sheetMotion useDialogPhase). */}
+      <RadixDialog.Portal forceMount>
+        <RadixDialog.Overlay data-sheet-phase={phase} className={`dialog-scrim fixed inset-0 ${Z_DIALOG} bg-scrim-55 backdrop-blur-[1px]`} />
         <RadixDialog.Content
+          ref={contentRef}
+          data-sheet-phase={phase}
+          onTransitionEnd={onTransitionEnd}
           aria-modal="true"
           style={style}
-          onEscapeKeyDown={handleDialogEscape}
+          // Leaving, it is still Radix's top layer until it unmounts: an Escape then is for what is under it.
+          onEscapeKeyDown={(event) => (phase === "leaving" ? event.preventDefault() : handleDialogEscape(event))}
+          // The focus went back as the exit started (above); a focus that went anywhere since stays there.
+          onCloseAutoFocus={keepMovedFocus}
           onOpenAutoFocus={(event) => {
+            openerRef.current = document.activeElement
             onOpenAutoFocus?.(event)
             if (event.defaultPrevented) return
             const button = dialogDefaultButton(event.target as Element)
@@ -67,7 +90,7 @@ export function Dialog({
             event.stopPropagation()
             button.click()
           }}
-          className={`pop-in fixed left-1/2 top-1/2 ${Z_DIALOG} flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
+          className={`dialog-panel fixed left-1/2 top-1/2 ${Z_DIALOG} flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
         >
           {/* The × is the dialog's one way to answer nothing: no footer carries a Cancel beside it (maintainer
               2026-11-24, held by lib/dialogFooter.guard.test.ts). So under a finger its 23px box takes a 44px

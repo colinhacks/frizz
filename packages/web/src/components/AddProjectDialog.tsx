@@ -9,6 +9,7 @@ import { projectHref } from "../lib/base-path.ts"
 import { addsAProject, folderSubmit, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
 import { FrizzLoader } from "./FrizzLoader.tsx"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -87,7 +88,8 @@ export function useAddProject({ proposed, inline = false }: { proposed?: string;
     warm: () => {
       if (!touchScreen()) warmProjectPicker()
     },
-    dialog: open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
+    // In a <SheetPresence>, so it fades out as it faded in (ui/Dialog).
+    dialog: <SheetPresence>{open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null}</SheetPresence>,
     browsing: open,
     stop: () => {
       setOpen(false)
