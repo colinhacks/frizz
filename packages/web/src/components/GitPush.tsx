@@ -231,9 +231,8 @@ function ProjectPushChip({ size }: { size: ChipSize }) {
 }
 
 /**
- * Every open project's push state, read through each one's own RPC under the same cache key its own chip
- * uses, so a header chip and this one share one read. Polled half as often as a single project's: All
- * projects reads every project on the machine. A project with the button switched off is not read at all.
+ * Every open project's push state in one request, by project id (router `gitPushStates`): All projects' chip
+ * reads it, and so does each By project header. A project with the button switched off is not in it.
  */
 async function readAllPushStates({ signal }: { signal?: AbortSignal } = {}): Promise<Record<string, GitPushState>> {
   const states = await rpc.gitPushStates()
