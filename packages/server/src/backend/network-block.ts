@@ -108,7 +108,9 @@ export const NETWORK_PROBE_INTERVAL_MS = 20_000
 // `freshAfterMs` is the newest block the caller is deciding on: an answer measured before it says nothing
 // about it (the network was fine until the block, by definition), so it is measured again. `observe` also
 // says WHEN the answer was measured, which a queued continue is judged by (scheduler networkProbeFresh):
-// a cache hit is not a new observation.
+// a cache hit is not a new observation. Every caller is handed the NEWEST finished measurement, not only its
+// own: when two probes overlap (two projects' schedulers) and the later one finishes first, the earlier
+// one's answer is already out of date when it arrives. `latest()` reads it without probing.
 export interface ProbeObservation {
   value: boolean | undefined
   startedAt: number
@@ -124,12 +126,12 @@ export function cachedProbe(probe: () => Promise<boolean | undefined>, intervalM
     const result = probe().then((value) => {
       const observation = { value, startedAt }
       if (!last || startedAt >= last.startedAt) last = observation
-      return observation
+      return last
     }).finally(() => { if (inFlight?.startedAt === startedAt) inFlight = undefined })
     inFlight = { startedAt, result }
     return result
   }
-  return Object.assign(async (freshAfterMs = 0) => (await observe(freshAfterMs)).value, { observe })
+  return Object.assign(async (freshAfterMs = 0) => (await observe(freshAfterMs)).value, { observe, latest: () => last })
 }
 
 // The one the server uses: shared by every project's scheduler.

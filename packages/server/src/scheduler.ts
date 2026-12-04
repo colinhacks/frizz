@@ -1488,6 +1488,9 @@ export interface SchedulerDeps {
   // in tests that do not exercise it, where a network block simply waits for the human.
   // A bare boolean is taken as observed now; the server's cached probe says when it really measured.
   probeNetwork?: (freshAfterMs: number) => Promise<boolean | undefined | { reachable: boolean | undefined; atMs: number }>
+  // The newest finished probe from ANY caller (the server's probe cache is shared by every project's
+  // scheduler), read at the send: another project's newer "blocked" holds this one's continue too.
+  latestNetworkProbe?: () => { reachable: boolean | undefined; atMs: number } | undefined
   // Is Claude set to use a proxy the probe cannot follow (backend/network-block.ts)? Then no continue is
   // queued or sent on the probe's word. Absent in tests that do not exercise it.
   networkRouteUnverifiable?: (fresh?: boolean) => boolean
@@ -2230,7 +2233,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return observed.reachable
   }
   function networkProbeFresh(nowMs: number): boolean {
-    return networkProbe?.reachable === true && nowMs - networkProbe.atMs <= NETWORK_PROBE_INTERVAL_MS * 2
+    const shared = deps.latestNetworkProbe?.()
+    const probe = shared && (!networkProbe || shared.atMs >= networkProbe.atMs) ? shared : networkProbe
+    return probe?.reachable === true && nowMs - probe.atMs <= NETWORK_PROBE_INTERVAL_MS * 2
   }
 
   async function evalNetworkBlocks(nowMs: number): Promise<void> {

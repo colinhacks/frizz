@@ -75,6 +75,20 @@ test("probe cache: reuses an answer inside the interval, but never one measured 
   assert.deepEqual(await probe.observe(0), { value: true, startedAt: measuredAt }, "a cached answer keeps the time it was measured")
 })
 
+test("probe cache: an older probe that finishes last answers with the newer probe's reading", async () => {
+  let clock = 1_000
+  const pending: ((value: boolean) => void)[] = []
+  const probe = cachedProbe(() => new Promise<boolean>((resolve) => pending.push(resolve)), 20_000, () => clock)
+  const older = probe.observe(0)
+  clock += 1_000
+  const newer = probe.observe(clock - 1)
+  pending[1]!(false)
+  assert.deepEqual(await newer, { value: false, startedAt: 2_000 })
+  pending[0]!(true)
+  assert.deepEqual(await older, { value: false, startedAt: 2_000 }, "its own reachable answer predates the newer blocked one")
+  assert.deepEqual(probe.latest(), { value: false, startedAt: 2_000 })
+})
+
 test("route: a proxy in the environment or in any Claude settings file the worker loads makes the probe's answer not the worker's", () => {
   const root = mkdtempSync(join(tmpdir(), "nb-route-"))
   const user = join(root, "user"), project = join(root, "project")

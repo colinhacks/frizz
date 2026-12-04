@@ -1319,6 +1319,10 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       const observed = await sharedAnthropicProbe.observe(freshAfterMs)
       return { reachable: observed.value, atMs: observed.startedAt }
     },
+    latestNetworkProbe: () => {
+      const observed = sharedAnthropicProbe.latest()
+      return observed && { reachable: observed.value, atMs: observed.startedAt }
+    },
     networkRouteUnverifiable: (fresh) => workerRouteUnverifiable(project.dir, Date.now(), fresh === true),
     // The operator's account helper, shared by every project so one wall asks for one handover. With
     // none configured it answers nothing and asks nothing, and limits wait out their windows as before.

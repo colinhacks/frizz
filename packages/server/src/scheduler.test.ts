@@ -4318,6 +4318,26 @@ test("network block: a reading measured long ago, or overtaken by a newer blocke
   h.storage.close()
 })
 
+test("network block: another project's newer blocked reading holds this one's continue", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let shared: { reachable: boolean | undefined; atMs: number } | undefined
+  const s = h.make({
+    probeNetwork: async () => {
+      const mine = { reachable: true, atMs: h.clock.ms - 2_000 }
+      shared = { reachable: false, atMs: h.clock.ms - 1_000 }
+      return mine
+    },
+    latestNetworkProbe: () => shared,
+  })
+  await s.tick()
+  h.clock.ms += 10_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the newest shared reading says blocked")
+  h.storage.close()
+})
+
 test("network block: a continue held through a long outage spends none of its attempts", async () => {
   const h = harness()
   h.storage.upsertSession(row("a"))
