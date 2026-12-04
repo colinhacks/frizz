@@ -1,4 +1,4 @@
-import type { BootView } from "@frizz/shared"
+import { BOOT_STATUS_TIMEOUT_MS, type BootView } from "@frizz/shared"
 import { evictExpiredRemoteSession } from "./signOut.ts"
 
 export interface RestartFrizzResult {
@@ -343,9 +343,12 @@ export function isDevFrizzBuild(status: FrizzSupervisorStatus | null): boolean {
   return status?.dev === true
 }
 
-export async function getFrizzSupervisorStatus(fetcher: typeof fetch = fetch): Promise<FrizzSupervisorStatus | null> {
+export async function getFrizzSupervisorStatus(fetcher: typeof fetch = fetch, timeoutMs = BOOT_STATUS_TIMEOUT_MS): Promise<FrizzSupervisorStatus | null> {
   try {
-    const response = await fetcher("/_frizz/control/status", { headers: { "cache-control": "no-store" } })
+    // Bounded: a read left pending by a launcher that stopped answering is an answer of nothing, so the
+    // restart hold and the card count the silence (BOOT_STATUS_TIMEOUT_MS).
+    const signal = typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(timeoutMs) : undefined
+    const response = await fetcher("/_frizz/control/status", { headers: { "cache-control": "no-store" }, ...(signal ? { signal } : {}) })
     if (response.status === 401) {
       evictExpiredRemoteSession()
       return null

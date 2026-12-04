@@ -346,7 +346,10 @@ export function BootProgressCard({
   const ticking = useTickingElapsed(ready ? undefined : view)
   const elapsed = ready ? formatBootElapsed(view.elapsedMs) : ticking
   const stalled = view.steps.some((step) => step.state === "stalled")
-  const opening = view.opening === true || (openNowSent && !openNowError)
+  // A click waits for the launcher to report `opening`, and shows "Opening" meanwhile, but only while the
+  // launcher still offers it: a view with no callout (a launcher gone silent, a download that finished)
+  // has nothing to open (pullfrog on #229).
+  const opening = view.opening === true || (openNowSent && !openNowError && view.callout !== undefined)
   const offered = view.openNow || opening
   const phases = bootPhases(view, ready)
   const now = bootNow(view, ready, detail)

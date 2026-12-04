@@ -4,7 +4,9 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { RestartOverlay, STALLED_HEADING, stalledRestartCopy, swallowsInteractionKey } from "./RestartOverlay.tsx"
 import { SHORTCUTS } from "../lib/shortcuts.ts"
-import { BOOT_READY_LABEL, bootViewTitle } from "@frizz/shared"
+import { BOOT_READY_LABEL, bootViewTitle, type BootView } from "@frizz/shared"
+import { BootProgressCard } from "./BootProgress.tsx"
+import { silentCardView } from "../lib/restartCardView.ts"
 
 test("the blocking overlay swallows every chord Frizz answers in this window, and leaves the browser its own", () => {
   const press = (key: string, mods: { meta?: boolean; alt?: boolean; shift?: boolean } = {}) =>
@@ -174,4 +176,14 @@ test("the card draws the phase track, the running step and the versions", () => 
   const ready = renderToStaticMarkup(createElement(RestartOverlay, { open: true, ready: true, progress: { ...slowUpdate, openNow: false, callout: undefined } }))
   assert.ok([...ready.matchAll(/data-phase="[^"]+" data-state="([^"]+)"/g)].every((m) => m[1] === "done"))
   assert.match(ready, /bg-success/)
+})
+
+// A click on Open Frizz now shows "Opening" until the launcher reports it, but only while the launcher still
+// offers it: a launcher gone silent (no callout on the view) leaves nothing to open (pullfrog on #229).
+test("a sent Open Frizz now reads as Opening only while the launcher still offers it", () => {
+  const card = (progress: BootView) => renderToStaticMarkup(createElement(BootProgressCard, { view: progress, onOpenNow: () => {}, openNowSent: true }))
+  assert.match(card(slowUpdate), /data-open-now="true"[^>]*>Opening</)
+  const silent = silentCardView(slowUpdate, "12s")
+  assert.doesNotMatch(card(silent), /data-open-now/)
+  assert.match(card(silent), /Nothing has answered for 12s/)
 })

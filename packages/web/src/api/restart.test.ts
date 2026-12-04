@@ -364,3 +364,14 @@ test("open now reports what the launcher said, and never throws", async () => {
   assert.deepEqual(await requestFrizzOpenNow(fetcher(response("<html>", 404, "text/html"))), { ok: false, message: "The launcher did not take the request." })
   assert.deepEqual(await requestFrizzOpenNow(fetcher(new Error("offline"))), { ok: false, message: "The launcher did not answer." })
 })
+
+// A launcher that accepts the connection and never answers left the read pending for good, so the restart
+// hold and the card never counted the silence (pullfrog on #229). The read gives up and answers nothing.
+test("a status read the launcher never answers ends as no answer", async () => {
+  const pending = ((_url: string, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal!.reason))
+  })) as typeof fetch
+  const started = Date.now()
+  assert.equal(await getFrizzSupervisorStatus(pending, 30), null)
+  assert.ok(Date.now() - started < 2_000)
+})

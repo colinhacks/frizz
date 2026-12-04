@@ -167,6 +167,13 @@ export const BOOT_FILL_CREEP_SETTLED_MS = 6 * BOOT_FILL_CREEP_MS
 export const BOOT_SILENT_MS = 10_000
 export const BOOT_SILENT_LEAD = "Nothing has answered for"
 
+/**
+ * A status read still pending after this long counts as no answer. A launcher that accepts the connection
+ * and then never answers (a wedged process, a connection lost while the Mac slept) left the read pending
+ * for good, so the silence never counted at all (pullfrog on #229).
+ */
+export const BOOT_STATUS_TIMEOUT_MS = 8_000
+
 export interface BootPhase {
   key: BootPhaseKey
   label: string

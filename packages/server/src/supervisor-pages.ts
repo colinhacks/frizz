@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_SILENT_LEAD, BOOT_SILENT_MS } from "@frizz/shared/boot-view"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_SILENT_LEAD, BOOT_SILENT_MS, BOOT_STATUS_TIMEOUT_MS } from "@frizz/shared/boot-view"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
@@ -472,12 +472,14 @@ const RECOVERY_SCRIPT = `
 
   // 503 is this proxy's own "no child". Every other answer — 200, 404, even a 500 from the app — means
   // something is listening again, and the reader's own URL is the right thing to ask.
+  // Both reads are bounded (BOOT_STATUS_TIMEOUT_MS): one a silent launcher leaves pending is no answer.
+  function bound(){return typeof AbortSignal.timeout==="function"?AbortSignal.timeout(${BOOT_STATUS_TIMEOUT_MS}):undefined}
   function alive(){
-    return fetch(target,{method:"HEAD",cache:"no-store",credentials:"same-origin"})
+    return fetch(target,{method:"HEAD",cache:"no-store",credentials:"same-origin",signal:bound()})
       .then(function(r){return r.status!==503}).catch(function(){return false})
   }
   function readStatus(){
-    return fetch("/_frizz/control/status",{cache:"no-store",headers:{"cache-control":"no-store"}})
+    return fetch("/_frizz/control/status",{cache:"no-store",headers:{"cache-control":"no-store"},signal:bound()})
       .then(function(r){return r.ok?r.json():null})
       .then(function(b){return b&&b.protocol===1?b:null}).catch(function(){return null})
   }
