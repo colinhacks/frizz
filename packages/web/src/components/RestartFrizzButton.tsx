@@ -485,7 +485,7 @@ export function RestartActionButton({
   // UP TO DATE IS NOT A DEAD END (2026-12-01): where the launcher can look on request, the button that
   // greyed out says nothing is newer and checks again on a click. A launcher that cannot keeps it greyed.
   const checks = current && onCheck !== undefined
-  const square = sidebar ? `${SIDEBAR_ROW} text-muted-80` : rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
+  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_RELOAD} text-muted-80` : rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button

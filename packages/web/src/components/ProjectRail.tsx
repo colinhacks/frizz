@@ -1020,7 +1020,7 @@ export function ProjectRail() {
             onPointerEnter={addProject.warm}
             onFocus={addProject.warm}
             onClick={addProject.start}
-            className={`${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} mt-0.5 text-muted-70 disabled:opacity-50`}
+            className={`${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} text-muted-70 disabled:opacity-50`}
           >
             <span className={SIDEBAR_ICON_SLOT}><Plus size={SIDEBAR_ICON} /></span>
             Add project
