@@ -14,6 +14,7 @@ import { CALLOUT_CLASS, CALLOUT_TITLE_CLASS, calloutExtension, promoteCallouts }
 import { restoreDisclosure } from "./disclosure.ts"
 import { mintQuoteCopy, quoteSourceFor, renderBlockquote, withQuoteSources, type QuoteSources } from "./quoteCopy.ts"
 import { FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT } from "../components/ImageFrame.tsx"
+import { framedImageBox } from "./imageSizes.ts"
 
 // marked's GFM strikethrough opener is `~~?` — ONE tilde is enough. That misreads the tilde agents
 // actually type: `~` is the approximation sign ("takes ~2.7s", "around ~line 897") and the home
@@ -649,6 +650,9 @@ function frameImage(img: Element) {
   frame.append(mat)
   mat.append(img)
   img.setAttribute("class", FRAMED_IMAGE)
+  // The box the picture settles into, held before it loads (lib/imageSizes), as BlockImage holds it.
+  const box = framedImageBox(img.getAttribute("data-local-path"))
+  if (box) img.setAttribute("style", `width: ${box.width}; aspect-ratio: ${box.aspectRatio}`)
 }
 
 // Splice an element's children in where the element stood. They are sanitized BEFORE the splice: the

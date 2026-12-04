@@ -22,6 +22,7 @@ import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
 import { localImageSrcSet, localImageUrl } from "../lib/markdownTargets.ts"
 import { devicePixels } from "../lib/pictureWidth.ts"
+import { learnLoadedImageSize } from "../lib/imageSizes.ts"
 import { rememberUploadedFile, uploadedFile, useUploadedFileUrl } from "../lib/uploadedFiles.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { lightboxImageFor } from "../lib/lightbox.ts"
@@ -1378,6 +1379,9 @@ function AttachmentChip({
             sizes={sent ? undefined : large ? "64px" : "44px"}
             decoding="async"
             alt={base}
+            // The viewer opens the attachment at this size (Lightbox viewerBox): the server never sized a
+            // file just picked or pasted.
+            onLoad={(e) => learnLoadedImageSize(attachment.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)}
             onError={() => setBroken(true)}
             className={`${tile} rounded-md border border-border object-cover`}
           />
