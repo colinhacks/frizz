@@ -49,6 +49,9 @@ test("the phone updates from Settings, and the board gear's dot lights for any n
     const minor = { updateRestart: true, updateAvailable: true, version: "0.13.8", updateVersion: "0.14.0" }
     const load = async (width: number, next: Record<string, unknown> | null) => {
       status = next
+      // Leave the last page first. Widened and sent to the board straight from the phone's Projects page,
+      // the navigation below was aborted (net::ERR_ABORTED) by a navigation of that page's own.
+      await page.goto("about:blank")
       await page.setViewport({ width, height: 844 })
       await page.goto(url!, { waitUntil: "networkidle2" })
       await page.waitForSelector(width <= 700 ? "[data-mobile-board]" : "[data-status-row]")

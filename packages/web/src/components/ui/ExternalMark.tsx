@@ -2,9 +2,9 @@ import type { CSSProperties } from "react"
 import { ArrowUpRight } from "lucide-react"
 
 // THE "OPENS ELSEWHERE" ARROW after a link that leaves Frizz: a repository on GitHub, a release's page, an
-// account. One component, so every link out of Frizz is marked the same way; it was four hand-copied class
-// strings until 2026-12-04 (GithubPickerModal's repository link, the rail's project crumb, the GitHub row in
-// Settings, the changelog's "View on GitHub").
+// account. One component, so every link out of Frizz is marked the same way; it was a class string copied by
+// hand into each link until 2026-12-04 (GithubPickerModal's repository link, the GitHub row in Settings, the
+// changelog's "View on GitHub", and the rail's project crumb before it was removed).
 //
 // Drawn at `size` em of the link's text, inside a row that is `items-baseline`:
 // - `self-baseline` plus a lift of half the box less half a cap centers the ink on the text's capitals in any

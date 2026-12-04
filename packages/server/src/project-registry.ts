@@ -649,8 +649,10 @@ export function findProjectBySegment(segment: string, home = homedir()): Registr
  *     API had cached its 48px `favicon.ico` and Frizz its `icon-512.png`, while the picker, which scans
  *     fresh, already tagged each one's SVG as Default. A starter's favicon is never a candidate
  *     anywhere, so opencode's leftover Mintlify leaf cannot take its square.
+ * 8 — the icon a site declares (its page's `<link rel="icon">`, its docs framework's favicon setting) is
+ *     read and vouched for, and Docusaurus's dinosaur is a starter: bob, sqlgg and webda.io wore it.
  */
-export const ICON_SCAN_VERSION = 7
+export const ICON_SCAN_VERSION = 8
 
 /**
  * How long one scan's answer stands — a miss or a pick — before the next icon request scans again.

@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { busyTone, diskLine, diskTone, fillRate, formatBytes, keepReadings, usedFraction } from "./machineReadings.ts"
+import { batteryLine, batteryTone, busyTone, diskLine, diskTone, fillRate, formatBytes, keepReadings, usedFraction } from "./machineReadings.ts"
 
 const GB = 1e9
 const reading = (freeGb: number, atSec: number, totalGb = 494.4) => ({ totalBytes: totalGb * GB, freeBytes: freeGb * GB, readAt: atSec * 1000 })
@@ -48,4 +48,19 @@ test("the processor ring turns amber from three quarters busy and red from nine 
   assert.equal(busyTone(0.49), undefined)
   assert.equal(busyTone(0.8), "accent")
   assert.equal(busyTone(0.95), "danger")
+})
+
+test("the battery line says whether it drains or fills, and how long until it is empty or full", () => {
+  assert.equal(batteryLine({ share: 0.98, state: "discharging", minutesLeft: 237 }), "On battery · 3h 57m left")
+  assert.equal(batteryLine({ share: 0.64, state: "discharging" }), "On battery")
+  assert.equal(batteryLine({ share: 0.41, state: "charging", minutesLeft: 80 }), "Charging · 1h 20m to full")
+  assert.equal(batteryLine({ share: 0.8, state: "plugged" }), "Plugged in, not charging")
+  assert.equal(batteryLine({ share: 1, state: "charged" }), "Fully charged")
+})
+
+test("the battery ring turns amber with a fifth left and red with a tenth, only while it drains", () => {
+  assert.equal(batteryTone({ share: 0.5, state: "discharging" }), undefined)
+  assert.equal(batteryTone({ share: 0.2, state: "discharging" }), "accent")
+  assert.equal(batteryTone({ share: 0.08, state: "discharging" }), "danger")
+  assert.equal(batteryTone({ share: 0.08, state: "charging" }), undefined)
 })
