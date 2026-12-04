@@ -140,8 +140,11 @@ import {
   ThreadSlug,
   isDirectSubAgent,
   DirectoryPickResult,
+  type FolderInside,
   FolderListing,
   FolderRow,
+  ProjectAddResult,
+  ProjectPickResult,
   ThreadLocation,
   parseAwaitingDurationRaw,
   AWAITING_FOR_MAX_MS,
@@ -300,12 +303,12 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
 import { homedir } from "node:os"
-import { chosenProjectRoot, ensureProjectIdFile, existingProjectId, isHomeDirectory, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
+import { containingProject, ensureProjectIdFile, existingProjectId, isHomeDirectory, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
 import { resolveProjectLabel } from "./project-identity.ts"
 import { registerProject, seedProjectId } from "./project-registry.ts"
 import { detectProjectIcon, projectIconChoices } from "./project-icon.ts"
 import { pickDirectory, pickImageFile, warmDirectoryPicker, warmImagePicker } from "./directory-picker.ts"
-import { listFolder, suggestFolders } from "./folder-browse.ts"
+import { listFolder, readablePath, suggestFolders } from "./folder-browse.ts"
 import Database from "./sqlite.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
@@ -818,14 +821,6 @@ export async function stopAndForgetRegisteredRuntime(
 // (thread files) or a worker daemon's bridge (agents), then rebuild the board so a fresh snapshot fans
 // out on SSE.
 /**
- * Register a folder as a project: the one implementation behind both the picker and a typed path.
- *
- * Almost everything it does is what the CLI already does on every launch — mint or adopt
- * `.frizz/.id`, write the index — and it dispatches nothing, which is what makes it a strictly
- * smaller authority than running `frizz` in that directory. The one deliberate divergence is the
- * root: an explicit choice resolves through chosenProjectRoot, not the launcher's cwd walk-up.
- */
-/**
  * A registry entry as the grid and the rail see it.
  *
  * One mapper for all four routes that return a card (`projectsList`, `projectAdd`, `projectPick`, and
@@ -861,7 +856,8 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), git
   }
 }
 
-export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
+/** The folder an add names, absolute, or a sentence saying why it names none. */
+function folderToAdd(input: string, home: string): string {
   const typed = input.trim()
   if (!typed) throw new Error("Enter a folder path.")
   // `~` is what a person types; it is not a path any filesystem call understands.
@@ -874,9 +870,20 @@ export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
     throw new Error(`No folder at ${absolute}`)
   }
   if (!stats.isDirectory()) throw new Error(`That is a file, not a folder: ${absolute}`)
-  // A folder INSIDE a checkout still adds the checkout, but an explicitly chosen folder is otherwise
-  // the project itself — an adopted plain-directory ancestor does not capture it (chosenProjectRoot).
-  const root = chosenProjectRoot(absolute, home)
+  return absolute
+}
+
+/**
+ * Register EXACTLY the folder given as a project: the one implementation behind the picker, the folder
+ * browser and a typed path, once the ask about a containing project (folderInside) has been answered.
+ *
+ * Almost everything it does is what the CLI already does on every launch — mint or adopt
+ * `.frizz/.id`, write the index — and it dispatches nothing, which is what makes it a strictly
+ * smaller authority than running `frizz` in that directory. The one deliberate divergence is the
+ * root: the folder chosen is the project, never the launcher's cwd walk-up to an ancestor.
+ */
+export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
+  const root = folderToAdd(input, home)
   // The home directory is a project only through here, chosen by name, and keeps its Frizz folder out of
   // `~/.frizz` (project-root.ts projectFrizzDir). A launch never adopts it (launch-routing.ts).
   // SEEDED, exactly as the launcher seeds it: an established repository whose id lives only in
@@ -893,6 +900,37 @@ export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
   }
   if (!registered.entry) throw new Error("Could not register that folder.")
   return projectCard(registered.entry, false, home)
+}
+
+/**
+ * The ask an add answers with instead of registering anything, when the folder named sits inside another
+ * project (project-root.ts containingProject): which project, and what makes it one. Undefined when it
+ * does not, and for a path that names no folder, which the add itself refuses, on the record.
+ */
+function folderInside(input: string, home = homedir()): FolderInside | undefined {
+  let folder: string
+  try {
+    folder = folderToAdd(input, home)
+  } catch {
+    return undefined
+  }
+  const inside = containingProject(folder, home)
+  if (!inside) return undefined
+  // Compared as the disk spells them, so `/tmp/x` finds the project registered as `/private/tmp/x`.
+  const real = (path: string) => {
+    try {
+      return (realpathSync.native ?? realpathSync)(path)
+    } catch {
+      return path
+    }
+  }
+  const root = real(inside.root)
+  const project = listProjects(home).find((entry) => real(entry.path) === root)
+  return {
+    kind: "inside",
+    folder: { path: folder, name: basename(folder) },
+    container: { path: root, display: readablePath(root, real(home)), name: basename(root), marker: inside.marker, project: project?.slug ?? null },
+  }
 }
 
 /** The audit fields for a project the add or the pick registered: the card names the real root. */
@@ -6516,7 +6554,8 @@ export function createRouter(ctx: AppContext) {
     }),
 
     /**
-     * Open the machine's own folder picker, and add whatever comes back.
+     * Open the machine's own folder picker, and add whatever comes back — unless it sits inside another
+     * project, when nothing is added and the ask comes back instead (folderInside).
      *
      * The SERVER opens it. That is not a shortcut: the browser's File System Access API deliberately
      * withholds the absolute path, and a project IS a path (see directory-picker.ts). One round trip
@@ -6524,7 +6563,7 @@ export function createRouter(ctx: AppContext) {
      */
     projectPick: mutation({
       input: z.object({}),
-      output: DirectoryPickResult,
+      output: ProjectPickResult,
       handler: async () => {
         const elsewhere = pickerOnAnotherScreen("folder")
         if (elsewhere) return elsewhere
@@ -6533,6 +6572,8 @@ export function createRouter(ctx: AppContext) {
         // the next panel is built while this one's board loads. One that is never asked for dies idle.
         if (picked.kind !== "unavailable") warmDirectoryPicker()
         if (picked.kind !== "picked") return picked
+        const inside = folderInside(picked.path)
+        if (inside) return inside
         const project = await audit(
           "projectPick",
           { project: { id: null, dir: picked.path }, detail: { path: picked.path } },
@@ -6572,17 +6613,23 @@ export function createRouter(ctx: AppContext) {
     }),
 
     /**
-     * Register a directory as a project, from the grid's phantom card.
+     * Register a directory as a project: the add dialog's folder browser, a typed path, and either
+     * choice of the ask below.
      *
      * The same authority as running `frizz` in that directory, and strictly less: this registers and
-     * resolves an id, it dispatches nothing. The root comes from chosenProjectRoot — a folder inside
-     * a checkout adds the checkout, but an adopted plain-directory ancestor never captures the pick.
+     * resolves an id, it dispatches nothing. A folder inside another project registers nothing and
+     * answers with the ask (folderInside), which changed nothing and so is not audited; `exact` is the
+     * answer "this folder, not that one", and registers it as it is.
      */
     projectAdd: mutation({
-      input: z.object({ path: z.string().min(1) }),
-      output: ProjectCard,
-      handler: async ({ input }) =>
-        audit("projectAdd", { project: { id: null, dir: input.path }, detail: { path: input.path } }, () => addProjectAtPath(input.path), addedProject),
+      input: z.object({ path: z.string().min(1), exact: z.boolean().optional() }),
+      output: ProjectAddResult,
+      handler: async ({ input }) => {
+        const inside = input.exact ? undefined : folderInside(input.path)
+        if (inside) return inside
+        const project = await audit("projectAdd", { project: { id: null, dir: input.path }, detail: { path: input.path } }, () => addProjectAtPath(input.path), addedProject)
+        return { kind: "added" as const, project }
+      },
     }),
 
     /**

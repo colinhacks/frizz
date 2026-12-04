@@ -247,7 +247,9 @@ test("projectAdd through the app: a refused folder is recorded as refused, an ac
 
   const added = await rpc(app, "projectAdd", { path: folder })
   assert.equal(added.status, 200)
-  const card = ((await added.json()) as { result: { id: string; path: string } }).result
+  const result = ((await added.json()) as { result: { kind: string; project: { id: string; path: string } } }).result
+  assert.equal(result.kind, "added")
+  const card = result.project
   assert.equal(sink.records[1]!.outcome, "ok")
   assert.deepEqual(sink.records[1]!.project, { id: card.id, dir: card.path })
 })

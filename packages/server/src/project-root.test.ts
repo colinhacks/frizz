@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import {
-  chosenProjectRoot,
+  containingProject,
   discoverProjectRoot,
   ensureProjectIdFile,
   existingProjectId,
@@ -105,7 +105,7 @@ test("an explicit pick is not captured by an adopted plain-directory ancestor", 
     const picked = join(umbrella, "projects", "kirby")
     mkdirSync(picked, { recursive: true })
     writeProjectIdFile(umbrella, UUID)
-    assert.equal(chosenProjectRoot(picked, home), picked)
+    assert.equal(containingProject(picked, home), undefined)
     // The launcher's cwd walk-up keeps sub-directory equivalence for the same tree.
     assert.equal(discoverProjectRoot(picked, home), umbrella)
   } finally {
@@ -113,33 +113,60 @@ test("an explicit pick is not captured by an adopted plain-directory ancestor", 
   }
 })
 
-// The reason the walk-up exists at all: a folder inside a checkout is part of that checkout, and
-// making it a project of its own would fragment the repo. An explicit pick still resolves up.
-test("an explicit pick inside a checkout still adds the checkout", () => {
+// The reason the walk-up exists at all: a folder inside a checkout is part of that checkout. An
+// explicit pick there is asked about, naming the checkout and what makes it one.
+test("an explicit pick inside a checkout names the checkout and its marker", () => {
   const home = sandbox("chosen-repo")
   try {
     const repo = join(home, "repo")
     const picked = join(repo, "packages", "web")
     mkdirSync(join(repo, ".git"), { recursive: true })
     mkdirSync(picked, { recursive: true })
-    writeProjectIdFile(repo, UUID) // adopted AND a repository — the marker keeps the capture
-    assert.equal(chosenProjectRoot(picked, home), repo)
+    // Adopted AND a repository AND a manifest: the checkout is what it is named for.
+    writeProjectIdFile(repo, UUID)
+    writeFileSync(join(repo, "package.json"), "{}")
+    assert.deepEqual(containingProject(picked, home), { root: repo, marker: ".git" })
+    const jj = join(home, "jj")
+    mkdirSync(join(jj, ".jj"), { recursive: true })
+    mkdirSync(join(jj, "src"))
+    assert.deepEqual(containingProject(join(jj, "src"), home), { root: jj, marker: ".jj" })
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
 })
 
-test("an explicit pick of an adopted root, or of any marked folder, is that folder", () => {
+// ~/code held a stray empty `package.json`, so picking a brand-new
+// empty folder in it opened the existing `code` project with no word of why. Adopted or not, the manifest
+// is a claim of its own, and the pick is asked about.
+test("an explicit pick under a folder holding a stray manifest names that manifest", () => {
+  const home = sandbox("chosen-manifest")
+  try {
+    const code = join(home, "code")
+    const picked = join(code, "new-app")
+    mkdirSync(picked, { recursive: true })
+    writeFileSync(join(code, "package.json"), "")
+    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json" })
+    writeProjectIdFile(code, UUID)
+    assert.deepEqual(containingProject(picked, home), { root: code, marker: "package.json" }, "an adopted container with a manifest still captures")
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("an explicit pick of an adopted root, or of any marked folder, sits inside nothing", () => {
   const home = sandbox("chosen-self")
   try {
     const adopted = join(home, "Documents")
     mkdirSync(adopted, { recursive: true })
     writeProjectIdFile(adopted, UUID)
-    assert.equal(chosenProjectRoot(adopted, home), adopted)
+    assert.equal(containingProject(adopted, home), undefined)
     const manifest = join(home, "site")
     mkdirSync(manifest, { recursive: true })
     writeFileSync(join(manifest, "package.json"), "{}")
-    assert.equal(chosenProjectRoot(manifest, home), manifest)
+    assert.equal(containingProject(manifest, home), undefined)
+    const loose = join(home, "loose", "deeper")
+    mkdirSync(loose, { recursive: true })
+    assert.equal(containingProject(loose, home), undefined, "no marker anywhere above")
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

@@ -263,7 +263,16 @@ export function isExistingProjectRoot(dir: string, home?: string): boolean {
  * $HOME frequently carries a marker and is still never a project.
  */
 export function hasProjectMarker(dir: string): boolean {
-  return hasAny(dir, REPO_MARKERS) || hasAny(dir, PROJECT_MARKERS)
+  return projectMarkerIn(dir) !== undefined
+}
+
+/**
+ * The marker that makes this directory a project in its own right, or undefined: a VCS marker before a
+ * manifest, so a checkout that also holds a `package.json` is named for its checkout. What the add's ask
+ * tells someone was found, when the folder they chose sits inside another project (containingProject).
+ */
+export function projectMarkerIn(dir: string): string | undefined {
+  return [...REPO_MARKERS, ...PROJECT_MARKERS].find((name) => existsSync(join(dir, name)))
 }
 
 export function discoverProjectRoot(cwd = process.cwd(), home = homedir()): string {
@@ -291,21 +300,27 @@ export function discoverProjectRoot(cwd = process.cwd(), home = homedir()): stri
 }
 
 /**
- * The root an EXPLICIT choice adopts — the native picker and the add dialog's folder browser, never a cwd.
+ * The project an EXPLICITLY chosen folder sits inside, and the marker that makes it one — the native
+ * picker and the add dialog's folder browser, never a cwd. Undefined when the folder is its own root.
  *
  * The walk-up above exists so a folder inside a checkout resolves to the checkout instead of
- * fragmenting it, and that reasoning is about directories that are projects IN THEIR OWN RIGHT — a
- * VCS root, a manifest root. An ancestor whose only claim is `.frizz/.id` — an adopted plain
- * directory, e.g. ~/Documents opened as a project once — is no checkout, and letting it capture a
- * pick turned "add ~/Documents/projects/kirby", a brand-new empty folder, into "reopen documents":
- * the picker navigated to another project's board, and no flow could create the new project at all
- * (2026-09-02). Someone who has pointed at a folder means THAT folder.
+ * fragmenting it. For a launch that is right, but someone who has pointed at a folder means THAT folder,
+ * and silently registering an ancestor instead opened a different project with no word of why: a stray
+ * empty `package.json` in `~/code` turned "add ~/code/new-app", a brand-new
+ * empty folder, into "open code". So the add asks instead, naming what it found, and this is the question.
+ *
+ * An ancestor whose only claim is `.frizz/.id` — an adopted plain directory, e.g. ~/Documents opened as
+ * a project once — is no checkout, and does not capture a pick at all: letting it turned "add
+ * ~/Documents/projects/kirby" into "reopen documents", and no flow could create the new project
+ * (2026-09-02). Only a marker the ancestor holds in its own right makes it worth asking about.
  *
  * A launch cwd still resolves through discoverProjectRoot unchanged — sub-directory equivalence for
  * adopted plain directories is deliberate there, where the directory is incidental to the command.
  */
-export function chosenProjectRoot(chosen: string, home = homedir()): string {
+export function containingProject(chosen: string, home = homedir()): { root: string; marker: string } | undefined {
   const dir = resolve(chosen)
-  const discovered = discoverProjectRoot(dir, home)
-  return discovered === dir || hasProjectMarker(discovered) ? discovered : dir
+  const root = discoverProjectRoot(dir, home)
+  if (root === dir) return undefined
+  const marker = projectMarkerIn(root)
+  return marker ? { root, marker } : undefined
 }

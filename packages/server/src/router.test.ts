@@ -2232,6 +2232,85 @@ test("projectAdd: a folder every account can write to is an ordinary project", (
   }
 })
 
+/**
+ * The router's `projectAdd` on a sandbox HOME: the handler reaches the registry through homedir(), and
+ * the tests in a file run one at a time, so HOME is swapped for the test and put back after it.
+ */
+function addHarness(t: { after: (fn: () => void) => void }) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "frizz-add-ask-")))
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  process.env.HOME = home
+  process.env.USERPROFILE = home
+  const h = harness()
+  t.after(() => {
+    process.env.HOME = previous.HOME
+    process.env.USERPROFILE = previous.USERPROFILE
+    h.storage.close()
+    rmSync(h.dir, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  })
+  const add = (input: { path: string; exact?: boolean }) => h.router.projectAdd.handler({ input })
+  return { home, add }
+}
+
+// ~/code held a stray empty `package.json`, so adding a brand-new
+// empty folder in it silently opened the existing `code` project. Now the add asks first, and the ask
+// registers nothing.
+test("projectAdd: a folder inside a folder holding a manifest asks first, and registers nothing", async (t) => {
+  const { home, add } = addHarness(t)
+  const code = join(home, "code")
+  const picked = join(code, "new-app")
+  mkdirSync(picked, { recursive: true })
+  writeFileSync(join(code, "package.json"), "")
+  assert.deepEqual(await add({ path: picked }), {
+    kind: "inside",
+    folder: { path: picked, name: "new-app" },
+    container: { path: code, display: "~/code", name: "code", marker: "package.json", project: null },
+  })
+  assert.deepEqual(listProjects(home), [], "the ask changed nothing")
+  assert.equal(existsSync(join(code, ".frizz")), false)
+  assert.equal(existsSync(join(picked, ".frizz")), false)
+
+  // "Add new-app": exactly that folder.
+  const exact = await add({ path: picked, exact: true })
+  assert.equal(exact.kind, "added")
+  assert.equal(exact.kind === "added" && exact.project.path, picked)
+  assert.deepEqual(listProjects(home).map((entry) => entry.path), [picked])
+
+  // "Add code": the container, which itself sits inside nothing.
+  const container = await add({ path: code })
+  assert.equal(container.kind === "added" && container.project.path, code)
+  assert.deepEqual(listProjects(home).map((entry) => entry.path).sort(), [code, picked].sort())
+})
+
+test("projectAdd: inside a Git checkout the ask names it, and an already-added container by its slug", async (t) => {
+  const { home, add } = addHarness(t)
+  const repo = join(home, "repo")
+  const web = join(repo, "packages", "web")
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  mkdirSync(web, { recursive: true })
+  const first = await add({ path: "~/repo/packages/web" })
+  assert.equal(first.kind, "inside")
+  assert.deepEqual(first.kind === "inside" && first.container, { path: repo, display: "~/repo", name: "repo", marker: ".git", project: null })
+
+  const added = await add({ path: repo })
+  assert.equal(added.kind, "added")
+  const again = await add({ path: web })
+  assert.equal(again.kind === "inside" && again.container.project, added.kind === "added" ? added.project.slug : "unreachable")
+})
+
+// The kirby bug (2026-09-02) through the route: an adopted plain directory is no checkout, so a folder in
+// it is added as itself with no ask.
+test("projectAdd: a folder inside an adopted plain directory is added as itself", async (t) => {
+  const { home, add } = addHarness(t)
+  const umbrella = join(home, "Documents")
+  const picked = join(umbrella, "projects", "kirby")
+  mkdirSync(picked, { recursive: true })
+  writeProjectIdFile(umbrella, "88abce4f-16e9-42b3-899d-2576382b2ff3")
+  const result = await add({ path: picked })
+  assert.equal(result.kind === "added" && result.project.path, picked)
+})
+
 // ── The interrupt's collateral: background sub-agents ─────────────────────────────────────────────
 // The SDK's interrupt aborts every background task the turn owned, and the runtime tells the worker
 // nothing — so the worker goes on believing the child is live and parks on its id (nub thread
