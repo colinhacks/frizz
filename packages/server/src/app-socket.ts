@@ -182,6 +182,12 @@ export interface AppSocketDeps {
   watchFile?: (path: string, onChange: () => void) => () => void
   /** Whether a read-and-answer session may read this path (remote-reads.ts). Absent means no. */
   mayReadRemotely?: (path: string) => boolean
+  /**
+   * The same check for a batch of paths, its project roots looked up once: a confined snapshot asks it of
+   * every picture in the window, and the registry read behind each single check cost 161ms for 300 pictures
+   * across 25 projects. Absent, the batch falls back to `mayReadRemotely`.
+   */
+  remoteReadPolicy?: () => (path: string) => boolean
   /** Write down what a remote socket was refused. */
   refusedRemotely?: (request: { stamp: string | undefined; userAgent: string | undefined }, detail: Record<string, unknown>) => void
   /** Narrow test/operational seams; production uses the conservative exported defaults below. */
@@ -874,7 +880,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   function confinedSnapshot(slug: string, snapshot: TranscriptSnapshot): TranscriptSnapshot {
     const known = confinedSnapshots.get(snapshot)
     if (known) return known
-    const mayRead = deps.mayReadRemotely ?? (() => false)
+    const mayRead = deps.remoteReadPolicy?.() ?? deps.mayReadRemotely ?? (() => false)
     const parts = snapshot.parts.map((part) => confineImageSizesJson(part, mayRead))
     let confined = snapshot
     if (parts.some((part, i) => part !== snapshot.parts[i])) {

@@ -152,11 +152,14 @@ function exifOrientation(seg: Buffer): number | null {
 // window on every byte the worker writes, and a screenshot retaken at the same path has to show its new
 // shape. The size itself is read again only when the file's mtime or length moved. A path that names no
 // picture is remembered too, for the same few seconds, or a message mentioning `docs/logo.png` that is not
-// there would pay a failed realpath on every push. Bounded, least recently refreshed out first.
+// there would pay a failed realpath on every push. Bounded, least recently refreshed out first. Each size
+// keeps the canonical file it was read from, so a confined reader is checked against THAT file: a symlink
+// retargeted inside the window must not let a reader allowed the new target see the old target's size.
 interface Known {
   checkedAt: number
   mtimeMs: number
   bytes: number
+  file: string | null
   size: ImageSize | null
 }
 const known = new Map<string, Known>()
@@ -169,19 +172,30 @@ function remember(path: string, entry: Known) {
   if (known.size > KNOWN_MAX) known.delete(known.keys().next().value!)
 }
 
-/** The drawn size of the image the browser would ask /local-image for at `path`, or null. */
-export function localImageSize(path: string, now = Date.now()): ImageSize | null {
+function measure(path: string, now = Date.now()): Known {
   const hit = known.get(path)
-  if (hit && now - hit.checkedAt < RECHECK_MS) return hit.size
+  if (hit && now - hit.checkedAt < RECHECK_MS) return hit
   const served = resolveLocalImage(path)
   if (served.status !== 200 || !served.contentType.startsWith("image/")) {
-    remember(path, { checkedAt: now, mtimeMs: -1, bytes: -1, size: null })
-    return null
+    const miss = { checkedAt: now, mtimeMs: -1, bytes: -1, file: null, size: null }
+    remember(path, miss)
+    return miss
   }
-  const same = hit && hit.mtimeMs === served.mtimeMs && hit.bytes === served.size
-  const size = same ? hit.size : readImageSize(served.file)
-  remember(path, { checkedAt: now, mtimeMs: served.mtimeMs, bytes: served.size, size })
-  return size
+  const same = hit && hit.file === served.file && hit.mtimeMs === served.mtimeMs && hit.bytes === served.size
+  const entry = { checkedAt: now, mtimeMs: served.mtimeMs, bytes: served.size, file: served.file, size: same ? hit.size : readImageSize(served.file) }
+  remember(path, entry)
+  return entry
+}
+
+/** The drawn size of the image the browser would ask /local-image for at `path`, or null. */
+export function localImageSize(path: string, now = Date.now()): ImageSize | null {
+  return measure(path, now).size
+}
+
+/** That size, only when `mayRead` allows both the path as asked and the file the size was read from. */
+function readableImageSize(path: string, mayRead: (path: string) => boolean): ImageSize | null {
+  const entry = measure(path)
+  return entry.size && entry.file && mayRead(path) && mayRead(entry.file) ? entry.size : null
 }
 
 /** How many paths the size cache holds — for tests to assert it stays bounded. */
@@ -223,7 +237,12 @@ export function imagePathFor(token: string, base: { dir: string; home: string })
   }
   // An editor deep link names a file the same way (web lib/markdownTargets EDITOR_FILE_URL).
   const editor = /^(?:cursor|vscode|vscode-insiders|windsurf):\/\/file\/+(.*)$/i.exec(raw)
-  if (editor) return editor[1] ? `/${decode(editor[1])}` : null
+  if (editor) {
+    const rest = decode(editor[1])
+    if (!rest) return null
+    // `cursor://file/C:/shots/a.png` names the drive path, as the board reads it.
+    return /^[a-z]:[\\/]/i.test(rest) ? rest : `/${rest}`
+  }
   // A Windows drive path, as the board takes one (web markdownTargets WINDOWS_ABSOLUTE_PATH), before the
   // scheme test below reads its drive letter as a URL scheme.
   if (/^[a-z]:[\\/]/i.test(decode(raw))) return decode(raw)
@@ -260,12 +279,16 @@ function textImagePaths(message: TranscriptMessage, base: { dir: string; home: s
     if (path) paths.add(path)
   }
   if (MAY_NAME_IMAGE.test(message.text)) {
-    for (const line of message.text.split("\n")) {
-      if (paths.size >= MAX_CANDIDATES) break
-      if (!MAY_NAME_IMAGE.test(line)) continue
+    const lines = message.text.split("\n").filter((line) => MAY_NAME_IMAGE.test(line))
+    // Whole paths first, then the tokens of every line: a spaced file name's fragments (`11.02.13.png`)
+    // resolve to nothing, and taken line by line they spent the budget a long gallery's later pictures needed.
+    for (const line of lines) {
       const entry = parseLightboxLine(line)
       if (entry) add(entry.target)
       for (const angled of line.matchAll(ANGLED_DESTINATION)) add(angled[1].trim())
+    }
+    for (const line of lines) {
+      if (paths.size >= MAX_CANDIDATES) break
       for (const token of line.split(PATH_BREAK)) if (MAY_NAME_IMAGE.test(token)) add(token)
     }
   }
@@ -276,7 +299,7 @@ function textImagePaths(message: TranscriptMessage, base: { dir: string; home: s
 
 /**
  * Every image a message's text and tool pictures name that the server can size, by resolved path.
- * `mayRead` keeps only the files the reader may open.
+ * `mayRead` keeps only the files the reader may open: the path as asked and the file its size was read from.
  */
 export function messageImageSizes(message: TranscriptMessage, base: { dir: string; home: string }, mayRead?: (path: string) => boolean): Record<string, ImageSize> | undefined {
   const paths = new Set<string>(textImagePaths(message, base))
@@ -287,8 +310,7 @@ export function messageImageSizes(message: TranscriptMessage, base: { dir: strin
   }
   let out: Record<string, ImageSize> | undefined
   for (const path of paths) {
-    if (mayRead && !mayRead(path)) continue
-    const size = localImageSize(path)
+    const size = mayRead ? readableImageSize(path, mayRead) : localImageSize(path)
     if (size) (out ??= {})[path] = size
   }
   return out
@@ -312,15 +334,23 @@ export function projectTranscriptImageSizes(messages: readonly TranscriptMessage
 
 /**
  * A message's sizes cut to the files a confined reader may open, as JSON: for a live push already encoded
- * for every reader (app-socket.ts), where only a message that carries sizes is re-encoded.
+ * for every reader (app-socket.ts), where only a message that carries sizes is re-encoded. Each size is
+ * taken from the cache again with the file it was read from, so the check and the size name one file even
+ * when the push was encoded before a symlink moved.
  */
 export function confineImageSizesJson(json: string, mayRead: (path: string) => boolean): string {
   if (!json.includes('"imageSizes"')) return json
   const message = JSON.parse(json) as TranscriptMessage
   const sizes = message.imageSizes
   if (!sizes) return json
-  const kept = Object.fromEntries(Object.entries(sizes).filter(([path]) => mayRead(path)))
-  if (Object.keys(kept).length === Object.keys(sizes).length) return json
+  const kept: Record<string, ImageSize> = {}
+  let same = true
+  for (const [path, encoded] of Object.entries(sizes)) {
+    const size = readableImageSize(path, mayRead)
+    if (size) kept[path] = size
+    if (!size || size[0] !== encoded[0] || size[1] !== encoded[1]) same = false
+  }
+  if (same) return json
   const { imageSizes: _dropped, ...rest } = message
   return JSON.stringify(Object.keys(kept).length ? { ...rest, imageSizes: kept } : rest)
 }

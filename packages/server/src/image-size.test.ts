@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -126,6 +126,8 @@ test("a path is resolved to what the board resolves the same text to", () => {
   assert.equal(imagePathFor("/tmp/a.txt", base), null)
   assert.equal(imagePathFor("shots/a.png", { dir: "", home: "" }), null)
   assert.equal(imagePathFor("cursor://file/tmp/a.png", base), "/tmp/a.png")
+  assert.equal(imagePathFor("cursor://file/C:/shots/board.png", base), "C:/shots/board.png")
+  assert.equal(imagePathFor("vscode://file/D:%5Cshots%5Cboard.png", base), "D:\\shots\\board.png")
   // A Windows drive path is a path, not a URL whose scheme is its drive letter.
   assert.equal(imagePathFor("C:\\shots\\a.png", base), "C:\\shots\\a.png")
   assert.equal(imagePathFor("D:/shots/a.png", base), "D:/shots/a.png")
@@ -165,15 +167,56 @@ test("each message carries the sizes of the pictures it shows, and nothing else 
   assert.equal(projectTranscriptImageSizes([plain], { dir: root, home: "" })[0], plain)
 })
 
-test("a push already encoded for every reader is cut to what a confined reader may open", () => {
-  const full: TranscriptMessage = { role: "assistant", text: "x", tools: [], parts: [], imageSizes: { "/repo/a.png": [10, 20], "/home/me/b.png": [30, 40] } }
+test("a push already encoded for every reader is cut to what a confined reader may open", (t) => {
+  const root = dir(t)
+  mkdirSync(join(root, "repo"))
+  mkdirSync(join(root, "home"))
+  const open = join(root, "repo", "a.png")
+  const closed = join(root, "home", "b.png")
+  writeFileSync(open, png(10, 20))
+  writeFileSync(closed, png(30, 40))
+  const mayRead = (path: string) => path.startsWith(join(root, "repo"))
+  const full: TranscriptMessage = { role: "assistant", text: "x", tools: [], parts: [], imageSizes: { [open]: [10, 20], [closed]: [30, 40] } }
   const json = JSON.stringify(full)
-  assert.deepEqual(JSON.parse(confineImageSizesJson(json, (path) => path.startsWith("/repo/"))).imageSizes, { "/repo/a.png": [10, 20] })
+  assert.deepEqual(JSON.parse(confineImageSizesJson(json, mayRead)).imageSizes, { [open]: [10, 20] })
   assert.equal(JSON.parse(confineImageSizesJson(json, () => false)).imageSizes, undefined)
   // Nothing to cut: the same string, so the window's parts still compare equal.
   assert.equal(confineImageSizesJson(json, () => true), json)
   const plain = JSON.stringify({ role: "assistant", text: "no pictures", tools: [] })
   assert.equal(confineImageSizesJson(plain, () => false), plain)
+})
+
+// The size and the check name one file. A link that pointed at a closed picture when it was sized, and at an
+// open one now, is checked against the file its size came from, so the closed picture's size stays closed.
+test("a confined reader never gets the size of a file it may not open, through a link that moved", (t) => {
+  const root = dir(t)
+  mkdirSync(join(root, "repo"))
+  mkdirSync(join(root, "home"))
+  writeFileSync(join(root, "repo", "open.png"), png(10, 20))
+  writeFileSync(join(root, "home", "closed.png"), png(30, 40))
+  const link = join(root, "repo", "link.png")
+  symlinkSync(join(root, "home", "closed.png"), link)
+  const base = { dir: root, home: "" }
+  const message: TranscriptMessage = { role: "assistant", text: link, tools: [], parts: [] }
+  const full = messageImageSizes(message, base)
+  assert.deepEqual(full, { [link]: [30, 40] })
+  rmSync(link)
+  symlinkSync(join(root, "repo", "open.png"), link)
+  const mayRead = (path: string) => realpathSync(path).startsWith(join(root, "repo"))
+  assert.equal(messageImageSizes(message, base, mayRead), undefined)
+  const json = JSON.stringify({ ...message, imageSizes: full })
+  assert.equal(JSON.parse(confineImageSizesJson(json, mayRead)).imageSizes, undefined)
+})
+
+// Every spaced name in a long gallery also splits into fragments that resolve to nothing; whole paths are
+// counted first, so the fragments cannot spend the budget the gallery's later pictures need.
+test("a long gallery of spaced file names is sized to its last picture", (t) => {
+  const root = dir(t)
+  const names = Array.from({ length: 36 }, (_, i) => `Screen Shot 2026-12-04 at 11.02.${String(i).padStart(2, "0")}.png`)
+  names.forEach((name, i) => writeFileSync(join(root, name), png(100 + i, 50)))
+  const text = ["```lightbox", ...names.map((name) => `${root}/${name}`), "```"].join("\n")
+  const sizes = messageImageSizes({ role: "assistant", text, tools: [], parts: [] }, { dir: root, home: "" })
+  assert.equal(Object.keys(sizes ?? {}).length, 36)
 })
 
 test("a picture asked for again with its tag answers 304, until the file changes", (t) => {
