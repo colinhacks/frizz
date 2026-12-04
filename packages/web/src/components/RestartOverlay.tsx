@@ -64,6 +64,7 @@ export function RestartOverlay({
   silentFor,
   progress,
   ready = false,
+  versions,
 }: {
   open: boolean
   message?: string | null
@@ -78,6 +79,8 @@ export function RestartOverlay({
   progress?: BootView
   /** The restart is over and the card holds its last frame for a beat (PageFrame READY_BEAT_MS). */
   ready?: boolean
+  /** The version being left and the one coming, for the card's footer. */
+  versions?: { from?: string; to?: string }
 }) {
   const cardRef = useRef<HTMLDivElement>(null)
   // Dismissal is per stall: a board that answers again and then goes silent again earns a fresh notice.
@@ -177,6 +180,7 @@ export function RestartOverlay({
       cardRef={cardRef}
       ready={ready}
       detail={detail}
+      versions={versions}
       onOpenNow={requestOpenNow}
       openNowSent={openNow.sent}
       openNowError={openNow.error}

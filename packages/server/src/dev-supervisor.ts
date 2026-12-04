@@ -31,7 +31,7 @@ import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
 import { RestartSupervisorProxy, type RestartResult } from "./restart-supervisor.ts"
 import { log as frizzLog } from "./logging.ts"
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress, requestBootOpenNow, type BootRuntime } from "./boot-progress.ts"
-import { bootView, type BootBuildStep, type BootView, type BootViewKind } from "./boot-view.ts"
+import { bootView, withCardReading, type BootBuildStep, type BootView, type BootViewKind } from "./boot-view.ts"
 
 export const DEV_RESTART_DEBOUNCE_MS = 180
 export const DEV_CRASH_STABLE_MS = 5000
@@ -802,7 +802,7 @@ class Supervisor implements DevSupervisor {
     const pid = this.child?.pid
     // Only THIS boot's file: a leftover from the server before it, or a dead boot, must not read as progress.
     const raw = pid !== undefined ? readBootProgress(this.launchTarget.stateDir) : null
-    return bootView({
+    return withCardReading(bootView({
       kind: view.kind,
       ...(view.version ? { version: view.version } : {}),
       startedAt: view.startedAt,
@@ -810,7 +810,7 @@ class Supervisor implements DevSupervisor {
       ...(view.stopped ? { stopped: view.stopped } : {}),
       progress: raw && raw.pid === pid ? raw : null,
       openNowRequested: pid !== undefined && view.openNowFor === pid,
-    })
+    }))
   }
 
   /** What an update is downloading while the old release still serves, for the board's update button. */

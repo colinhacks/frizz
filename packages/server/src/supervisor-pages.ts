@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, BOOT_SILENT_LEAD, BOOT_SILENT_MS, BOOT_STATUS_TIMEOUT_MS, bootFillRead, bootFillStep } from "@frizz/shared/boot-view"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
@@ -187,16 +188,45 @@ const RECOVERY_STYLE = `
 .steps li.stalled .bar>b{background:color-mix(in srgb,var(--accent) 45%,var(--muted))}
 .meta{margin-top:5px;font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
 .steps li.stalled .meta{color:color-mix(in srgb,var(--accent) 80%,var(--muted))}
-.callout{margin-top:14px;padding:11px 12px 12px;border:1px solid color-mix(in srgb,var(--accent) 22%,var(--border));border-radius:9px;background:var(--panel)}
-.callout p{font-size:12px;line-height:1.55;color:var(--muted)}
+/* THE PHASES (2026-12-05), as the board's restart card draws them (web BootProgress.tsx PhaseTrack): a
+   track chosen on the first frame and filled as the boot goes, the running step in a slot of two fixed
+   lines, and "Open Frizz now" in a row of its own. The launcher sends the phases with the view
+   (boot-view.ts withCardReading); the checklist above stays for a screen reader. */
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.track{margin-top:16px;display:grid;gap:4px;container-type:inline-size}
+.bars,.names{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px}
+.bars i{position:relative;display:block;height:4px;border-radius:99px;background:color-mix(in srgb,var(--fg) 9%,transparent);overflow:hidden}
+.bars b{position:absolute;top:0;bottom:0;left:0;width:0;border-radius:99px;background:var(--accent);overflow:hidden}
+.bars i.stalled b{background:color-mix(in srgb,var(--accent) 45%,var(--muted))}
+.bars i.live b::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgb(255 255 255/.35),transparent);animation:frizz-phase-sheen 1.4s ease-in-out infinite}
+.track.held .bars i.live b::after{animation:none;opacity:0}
+@keyframes frizz-phase-sheen{from{translate:-100% 0}to{translate:100% 0}}
+.names{font-size:11px}
+.names>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--muted) 65%,transparent)}
+.names>span.done{color:var(--muted)}
+.names>span.live,.names>span.stalled{color:var(--fg);font-weight:600}
+.names .short{display:none}
+@container (max-width:22.5rem){.names .long{display:none}.names .short{display:inline}}
+.now{margin-top:14px;display:grid;grid-template-columns:14px minmax(0,1fr);column-gap:10px;align-content:center;height:56px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+.now .row>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A download's line drops its middle readings where the slot is narrow (web BootProgress.tsx NowLine). */
+.now .line{container-type:inline-size}
+@container (max-width:18rem){.now .line .mid{display:none}}
+.now .line{grid-column:2;height:1.5em;font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.now.stalled .line{color:color-mix(in srgb,var(--accent) 80%,var(--muted))}
+.now .line.refused{color:var(--fg)}
+/* The footer keeps its row through the whole boot, offer or not, so the offer appearing moves nothing. */
+.callout{margin-top:10px;display:flex;align-items:center;gap:10px;min-height:28px}
+.callout p{flex:1;min-width:0;font-size:11px;line-height:1.55;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .callout b{color:var(--fg);font-weight:600}
-.callout .actions{margin-top:10px}
+.callout .actions{margin:0;flex:none}
 @media (prefers-reduced-motion:reduce){
   .dot{animation:none;background:transparent;border:2px solid var(--accent);box-shadow:none}
   .dot[data-state=idle]{border-color:var(--muted)}
   .dot[data-state=bad]{border-color:var(--danger);background:transparent}
   .spin{animation:none;border-color:var(--accent)}
   .bar>b{transition:none}
+  .bars i.live b::after{animation:none;opacity:0}
 }
 
 /* A TOUCH SCREEN (BASE_STYLE sets the prose): the readings a step up, and every button a thumb's
@@ -208,7 +238,17 @@ const RECOVERY_STYLE = `
   .elapsed,.row em{font-size:12.5px}
   .v{font-size:13.5px}
   .meta,.probe,.log{font-size:12px}
-  .callout p{font-size:14px}
+  .names{font-size:12.5px}
+  .now{height:70px}
+  .now .line{font-size:12px}
+  /* The slot's mark sat 0.5px above its label's cap band on a touch screen (ink-align, 2026-12-04). */
+  .now .ic{translate:0 .5px}
+  /* The button takes the row on a touch screen; the line beside it is the screen reader's alone. */
+  .callout p{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .callout{min-height:42px}
+  .callout .actions,.callout .btn{flex:1;justify-content:center}
+  /* The full-row button's label read 0.67px low on a touch screen (ink-align, 2026-12-04). */
+  .callout .btn{padding-bottom:1px}
   .actions{gap:10px}
   .btn{min-height:42px;padding:0 16px;border-radius:9px;font-size:15px}
 }
@@ -274,13 +314,14 @@ const RECOVERY_SCRIPT = `
   function $(id){return document.getElementById(id)}
   var heading=$("heading"),detail=$("detail"),elapsed=$("elapsed"),steps=$("steps"),callout=$("callout"),calloutText=$("callout-text")
   var openNow=$("open-now"),probe=$("probe"),log=$("log"),dot=$("dot"),note=$("note"),actions=$("actions"),restart=$("restart")
+  var track=$("track"),bars=$("bars"),names=$("names"),nowBox=$("now"),nowIc=$("now-ic"),nowLabel=$("now-label"),nowNote=$("now-note"),nowLine=$("now-line")
   var BUDGET=120000,MIN=600,MAX=4000,GROWTH=1.4,LIVE=1000
   var delay=MIN,deadline=Date.now()+BUDGET,timer=0,stopped=false,busy=false,told="",moved="",clock=null
   var CHECK='<svg class="check" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
   var WARN='<svg class="warn" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
 
   function say(text,live){probe.textContent=text;probe.setAttribute("data-live",live?"yes":"no")}
-  function halt(text,bad){stopped=true;clearTimeout(timer);clock=null;dot.setAttribute("data-state",bad?"bad":"idle");say(text,false);actions.hidden=false}
+  function halt(text,bad){stopped=true;clearTimeout(timer);clock=null;dot.setAttribute("data-state",bad?"bad":"idle");say(text,false);actions.hidden=false;hold()}
   function showLog(message){if(message){log.textContent=message;log.hidden=false}else{log.hidden=true}}
   function resume(){stopped=false;busy=false;delay=MIN;deadline=Date.now()+BUDGET;dot.removeAttribute("data-state");clearTimeout(timer);timer=setTimeout(tick,0)}
 
@@ -319,6 +360,88 @@ const RECOVERY_SCRIPT = `
     return r.li
   }
 
+  function mark(el,state){
+    if(state==="done")el.innerHTML=CHECK
+    else if(state==="stalled")el.innerHTML=WARN
+    else{el.textContent="";var m=document.createElement("span");m.className=state==="live"?"spin":"hollow";el.appendChild(m)}
+  }
+
+  // The track (boot-view.ts withCardReading sends the phases). Each fill eases toward its reading, and a
+  // step with none creeps inside its own slice, so the bar keeps moving and never goes backwards: the
+  // board's PhaseTrack, moved by the same two functions (@frizz/shared bootFillRead, bootFillStep), whose
+  // source this page carries.
+  // A refused "Open Frizz now", read in the running step's slot until the next click: the footer's own line
+  // is a screen reader's alone on a touch screen, and the slot is always on screen.
+  var refused=""
+  var fills=[],run="",FOLLOW=${BOOT_FILL_FOLLOW_MS},CREEP=${BOOT_FILL_CREEP_MS},SETTLED=${BOOT_FILL_CREEP_SETTLED_MS}
+  var fillRead=${String(bootFillRead)}
+  var fillStep=${String(bootFillStep)}
+  function phases(view){
+    var ps=view.phases
+    if(!ps){track.hidden=true;nowBox.hidden=true;steps.classList.remove("sr");return}
+    var key=ps.map(function(p){return p.key}).join(),t=performance.now(),changed=key!==run
+    if(key!==run){
+      run=key;bars.textContent="";names.textContent=""
+      fills=ps.map(function(p){
+        var i=document.createElement("i"),b=document.createElement("b"),n=document.createElement("span"),l=document.createElement("span"),sh=document.createElement("span")
+        i.appendChild(b);bars.appendChild(i);l.className="long";sh.className="short";l.textContent=p.label;sh.textContent=p.short;n.appendChild(l);n.appendChild(sh);names.appendChild(n)
+        // Drawn at its reading from the start: the frames write a width only when it moves.
+        var f=fillRead({i:i,b:b,n:n},p.exact,p.creep,t);b.style.width=(f.v*100).toFixed(2)+"%"
+        return f
+      })
+    }
+    ps.forEach(function(p,k){
+      var f=fills[k]
+      // The poll answers every second with the same reading most of the time: only a change runs frames.
+      if(f.i.className!==p.state||f.exact!==p.exact||String(f.creep)!==String(p.creep))changed=true
+      f.i.className=p.state;f.n.className=p.state
+      fillRead(f,p.exact,p.creep,t)
+    })
+    track.hidden=false;steps.classList.add("sr");track.classList.remove("held");if(changed)kick()
+    var now=view.now
+    if(now){
+      nowBox.hidden=false;nowBox.className="now "+now.state;mark(nowIc,now.state)
+      nowLabel.textContent=now.label+(now.version?" ":"")
+      if(now.version){var v=document.createElement("span");v.className="v";v.textContent=now.version;nowLabel.appendChild(v)}
+      nowNote.textContent=now.note||"";nowNote.hidden=!now.note;nowLine.textContent="";nowLine.title=refused
+      nowLine.classList.toggle("refused",!!refused)
+      var parts=refused?[refused]:now.line?now.line.split(" · "):[]
+      parts.forEach(function(part,k){var sp=document.createElement("span");if(k>0&&k<parts.length-1)sp.className="mid";sp.textContent=(k>0?" · ":"")+part;nowLine.appendChild(sp)})
+    }
+  }
+  // The frames run only while a fill is moving: each answer that brings phases starts them, and they stop
+  // once every fill is at its reading or at the end of its creep, or the page stops checking (hold()).
+  var still=matchMedia("(prefers-reduced-motion: reduce)").matches,last=0,raf=0
+  function frame(t){
+    var dt=Math.min(100,t-last),moving=false;last=t
+    fills.forEach(function(f){
+      var was=f.v
+      if(fillStep(f,t,dt,FOLLOW,CREEP,SETTLED,still))moving=true
+      if(f.v!==was)f.b.style.width=(f.v*100).toFixed(2)+"%"
+    })
+    raf=moving&&!stopped?requestAnimationFrame(frame):0
+  }
+  function kick(){if(!raf&&!stopped){last=performance.now();raf=requestAnimationFrame(frame)}}
+  // The page stopped checking or failed: nothing it shows is known to be running any more, so the track
+  // stops where it is, loses its sheen, and the running step its spinner.
+  function hold(){
+    cancelAnimationFrame(raf);raf=0;track.classList.add("held")
+    if(!nowBox.hidden&&nowBox.classList.contains("live"))mark(nowIc,"todo")
+    if(openNow.hidden)callout.hidden=true
+  }
+  // The launcher stopped answering mid-boot (BOOT_SILENT_MS): the running step is stalled, its fill held,
+  // its reading the silence, and Open Frizz now withdrawn, as the board's card does. The next answer
+  // draws the view again.
+  var heard=Date.now(),SILENT=${BOOT_SILENT_MS}
+  function silence(ms){
+    if(nowBox.hidden)return
+    nowBox.className="now stalled";mark(nowIc,"stalled");nowNote.hidden=true;nowLine.classList.remove("refused")
+    nowLine.textContent=${JSON.stringify(BOOT_SILENT_LEAD)}+" "+(ms<60000?Math.floor(ms/1000)+"s":Math.floor(ms/60000)+"m")
+    fills.forEach(function(f){if(f.i.className==="live"){f.i.className="stalled";f.n.className="stalled";f.exact=undefined;f.creep=undefined}})
+    openNow.hidden=true;calloutText.textContent="";calloutText.title=""
+    if(dot.getAttribute("data-state")!=="stalled")dot.setAttribute("data-state","stalled")
+  }
+
   function render(view){
     heading.textContent=view.title
     detail.textContent=${JSON.stringify(RECOVERY_PROGRESS_DETAIL)}
@@ -329,15 +452,22 @@ const RECOVERY_SCRIPT = `
     view.steps.forEach(function(step,i){keep[step.key]=1;var li=row(step);if(steps.children[i]!==li)steps.insertBefore(li,steps.children[i]||null)})
     Object.keys(rows).forEach(function(key){if(!keep[key]){rows[key].li.remove();delete rows[key]}})
     steps.hidden=view.steps.length===0
+    phases(view)
     // The words are the launcher's (boot-view.ts openNowCallout), so this page and the board's overlay agree.
     if(view.callout){
       callout.hidden=false;calloutText.textContent=""
-      if(view.callout.lead){var lead=document.createElement("b");lead.textContent=view.callout.lead;calloutText.appendChild(lead);calloutText.appendChild(document.createTextNode(" "))}
-      calloutText.appendChild(document.createTextNode(view.callout.text))
+      // One line beside the button: the launcher's short form, and the whole sentence for a screen reader.
+      var whole=(view.callout.lead?view.callout.lead+" ":"")+view.callout.text
+      calloutText.title=whole
+      if(view.callout.short){calloutText.appendChild(document.createTextNode(view.callout.short));var full=document.createElement("span");full.className="sr";full.textContent=" "+whole;calloutText.appendChild(full)}
+      else{
+        if(view.callout.lead){var lead=document.createElement("b");lead.textContent=view.callout.lead;calloutText.appendChild(lead);calloutText.appendChild(document.createTextNode(" "))}
+        calloutText.appendChild(document.createTextNode(view.callout.text))
+      }
       openNow.hidden=!view.openNow&&!view.opening
       if(view.opening){openNow.disabled=true;openNow.textContent="Opening"}
       else if(!busy){openNow.disabled=false;openNow.textContent="Open Frizz now"}
-    }else{callout.hidden=true}
+    }else{callout.hidden=!view.phases;calloutText.textContent="";calloutText.title="";openNow.hidden=true}
     if(view.steps.some(function(step){return step.state==="stalled"}))dot.setAttribute("data-state","stalled")
     else if(dot.getAttribute("data-state")==="stalled")dot.removeAttribute("data-state")
     say("",false)
@@ -345,12 +475,14 @@ const RECOVERY_SCRIPT = `
 
   // 503 is this proxy's own "no child". Every other answer — 200, 404, even a 500 from the app — means
   // something is listening again, and the reader's own URL is the right thing to ask.
+  // Both reads are bounded (BOOT_STATUS_TIMEOUT_MS): one a silent launcher leaves pending is no answer.
+  function bound(){return typeof AbortSignal.timeout==="function"?AbortSignal.timeout(${BOOT_STATUS_TIMEOUT_MS}):undefined}
   function alive(){
-    return fetch(target,{method:"HEAD",cache:"no-store",credentials:"same-origin"})
+    return fetch(target,{method:"HEAD",cache:"no-store",credentials:"same-origin",signal:bound()})
       .then(function(r){return r.status!==503}).catch(function(){return false})
   }
   function readStatus(){
-    return fetch("/_frizz/control/status",{cache:"no-store",headers:{"cache-control":"no-store"}})
+    return fetch("/_frizz/control/status",{cache:"no-store",headers:{"cache-control":"no-store"},signal:bound()})
       .then(function(r){return r.ok?r.json():null})
       .then(function(b){return b&&b.protocol===1?b:null}).catch(function(){return null})
   }
@@ -362,7 +494,7 @@ const RECOVERY_SCRIPT = `
     if(!status)return false
     if(status.state==="failed"){
       if(told==="failed")return false
-      told="failed";clock=null;elapsed.hidden=true;steps.hidden=true;callout.hidden=true;note.hidden=false
+      told="failed";clock=null;elapsed.hidden=true;steps.hidden=true;track.hidden=true;nowBox.hidden=true;callout.hidden=true;note.hidden=false
       heading.textContent="Frizz did not restart"
       // Not a second copy of the note below it — a lead-in to the log, which is the next thing down.
       detail.textContent="The launcher could not bring the application server back, and reported this:"
@@ -372,7 +504,7 @@ const RECOVERY_SCRIPT = `
     }
     showLog("")
     if(status.state==="restarting"&&status.progress){
-      told="progress"
+      told="progress";heard=Date.now()
       render(status.progress)
       actions.hidden=true
       var now=JSON.stringify(status.progress.steps)+(status.progress.opening?"o":"")
@@ -409,6 +541,7 @@ const RECOVERY_SCRIPT = `
       return readStatus().then(function(status){
         var advanced=narrate(status)
         if(stopped)return
+        if(!status&&told==="progress"&&Date.now()-heard>=SILENT)silence(Date.now()-heard)
         if(advanced)deadline=Date.now()+BUDGET
         if(Date.now()>deadline){halt(told==="progress"?"Nothing has moved for 2m. This page stopped checking.":"No answer after 2m. This page stopped checking.",false);return}
         if(told==="progress"){delay=LIVE}
@@ -425,6 +558,7 @@ const RECOVERY_SCRIPT = `
 
   openNow.addEventListener("click",function(){
     if(openNow.disabled)return
+    refused=""
     openNow.disabled=true;openNow.textContent="Opening"
     fetch("/_frizz/control/open-now",{method:"POST",headers:{"cache-control":"no-store"}})
       .then(function(r){return r.json().catch(function(){return null}).then(function(b){return{ok:r.ok,body:b}})})
@@ -432,7 +566,8 @@ const RECOVERY_SCRIPT = `
       .then(function(r){
         if(r.ok)return
         openNow.disabled=false;openNow.textContent="Open Frizz now"
-        calloutText.textContent=(r.body&&r.body.message)||"The launcher did not take the request."
+        refused=(r.body&&r.body.message)||"The launcher did not take the request."
+        if(nowBox.hidden)calloutText.textContent=refused;else{nowLine.textContent=refused;nowLine.title=refused;nowLine.classList.add("refused")}
       })
   })
 
@@ -525,6 +660,8 @@ export function recoveryPage(url: string, variant: RecoveryVariant = "starting")
     body: `<h1><span class="dot" id="dot" aria-hidden="true"></span>`
       + `<span id="heading">${copy.heading}</span><span class="elapsed" id="elapsed" hidden></span></h1>`
       + `<p class="detail" id="detail">${copy.detail}</p>`
+      + `<div class="track" id="track" aria-hidden="true" hidden><div class="bars" id="bars"></div><div class="names" id="names"></div></div>`
+      + `<div class="now" id="now" hidden><span class="ic" id="now-ic"></span><div class="row"><span id="now-label"></span><em id="now-note" hidden></em></div><div class="line" id="now-line"></div></div>`
       + `<ol class="steps" id="steps" aria-live="polite" hidden></ol>`
       + `<div class="callout" id="callout" hidden><p id="callout-text"></p>`
       + `<div class="actions"><button class="btn primary" type="button" id="open-now">Open Frizz now</button></div></div>`

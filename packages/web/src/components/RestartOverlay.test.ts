@@ -4,8 +4,9 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { RestartOverlay, STALLED_HEADING, stalledRestartCopy, swallowsInteractionKey } from "./RestartOverlay.tsx"
 import { SHORTCUTS } from "../lib/shortcuts.ts"
-import { bootViewTitle } from "@frizz/shared"
-import { BOOT_READY_DETAIL } from "./BootProgress.tsx"
+import { BOOT_READY_LABEL, BOOT_SILENT_LEAD, bootViewTitle, type BootView } from "@frizz/shared"
+import { BootProgressCard } from "./BootProgress.tsx"
+import { silentCardView } from "../lib/restartCardView.ts"
 
 test("the blocking overlay swallows every chord Frizz answers in this window, and leaves the browser its own", () => {
   const press = (key: string, mods: { meta?: boolean; alt?: boolean; shift?: boolean } = {}) =>
@@ -69,7 +70,7 @@ test("the ready frame shows a steady green dot, the stopped clock and the board 
   assert.match(html, /data-boot-ready="true"/)
   assert.match(html, /aria-label="Ready"/)
   assert.match(html, />19s</)
-  assert.ok(html.includes(BOOT_READY_DETAIL))
+  assert.ok(html.includes(BOOT_READY_LABEL))
   assert.match(html, /rounded-full bg-success/)
 })
 
@@ -139,7 +140,8 @@ test("with the launcher's progress the overlay is the restart screen's checklist
   assert.deepEqual([...html.matchAll(/data-step="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`), ["stop:done", "codex:live", "threads:todo"])
   assert.match(html, /212 of 348 MB · 480 KB\/s · about 5m left/)
   assert.match(html, /width:60\.0%/)
-  assert.match(html, /<b class="font-semibold text-fg">This connection is slow\. <\/b>Frizz can open now/)
+  assert.match(html, /data-boot-callout[^>]*><b class="font-semibold text-fg">This connection is slow\.<\/b>/)
+  assert.match(html, /<span class="sr-only"> This connection is slow\. Frizz can open now and finish Codex in the background\.<\/span>/, "the whole sentence, for a screen reader")
   assert.match(html, /data-open-now="true"[^>]*>Open Frizz now</)
   assert.doesNotMatch(html, /Updating and restarting Frizz/, "not the old spinner card")
 })
@@ -159,4 +161,29 @@ test("past the deadline the stalled notice wins over a stale checklist", () => {
   const html = renderToStaticMarkup(createElement(RestartOverlay, { open: true, stalled: true, silentFor: "3m", progress: slowUpdate }))
   assert.match(html, new RegExp(STALLED_HEADING))
   assert.doesNotMatch(html, /data-boot-progress/)
+})
+
+// The card holds one height (BootProgress.tsx): a track of phases fixed on the first frame, the running step
+// in a slot of two lines, and a footer that holds the versions or the button. Every step is still listed.
+test("the card draws the phase track, the running step and the versions", () => {
+  const html = renderToStaticMarkup(createElement(RestartOverlay, { open: true, progress: slowUpdate, versions: { from: "0.15.55", to: "0.15.56" } }))
+  assert.deepEqual([...html.matchAll(/data-phase="([^"]+)" data-state="([^"]+)"/g)].map((m) => `${m[1]}:${m[2]}`), ["stop:done", "start:live", "threads:todo"])
+  const now = html.match(/data-boot-now[^>]*>(.*?)<\/div><\/div>/)?.[0] ?? html
+  assert.match(now, /Downloading Codex/)
+  assert.match(now, /212 of 348 MB/)
+  const plain = renderToStaticMarkup(createElement(RestartOverlay, { open: true, progress: { ...slowUpdate, openNow: false, callout: undefined, hint: undefined }, versions: { from: "0.15.55", to: "0.15.56" } }))
+  assert.match(plain, /0\.15\.55 <span aria-hidden="true"[^>]*>→<\/span><span class="sr-only">to<\/span> <span class="text-fg">0\.15\.56<\/span>/)
+  const ready = renderToStaticMarkup(createElement(RestartOverlay, { open: true, ready: true, progress: { ...slowUpdate, openNow: false, callout: undefined } }))
+  assert.ok([...ready.matchAll(/data-phase="[^"]+" data-state="([^"]+)"/g)].every((m) => m[1] === "done"))
+  assert.match(ready, /bg-success/)
+})
+
+// A click on Open Frizz now shows "Opening" until the launcher reports it, but only while the launcher still
+// offers it: a launcher gone silent (no callout on the view) leaves nothing to open (pullfrog on #229).
+test("a sent Open Frizz now reads as Opening only while the launcher still offers it", () => {
+  const card = (progress: BootView) => renderToStaticMarkup(createElement(BootProgressCard, { view: progress, onOpenNow: () => {}, openNowSent: true }))
+  assert.match(card(slowUpdate), /data-open-now="true"[^>]*>Opening</)
+  const silent = silentCardView(slowUpdate, "12s")
+  assert.doesNotMatch(card(silent), /data-open-now/)
+  assert.ok(card(silent).includes(`${BOOT_SILENT_LEAD} 12s`))
 })

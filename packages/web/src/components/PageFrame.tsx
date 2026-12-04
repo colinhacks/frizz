@@ -21,10 +21,13 @@ import {
 } from "../api/restart.ts"
 import { formatCompactElapsed } from "../lib/durationLabels.ts"
 import {
+  CARD_SILENT_MS,
   READY_BEAT_MS,
+  notePrepare,
   readyCardView,
   restartCardView,
   sightPrepare,
+  silentCardView,
   startRestartRecord,
   UPDATED_NOTICE,
   updatedNoticeText,
@@ -53,7 +56,7 @@ import { navigate } from "../lib/navigation.ts"
 // server on every page belongs here. (The all-projects grid is not one of the two and has never
 // followed a restart.)
 export function PageFrame({ className, style, children }: { className: string; style?: CSSProperties; children: ReactNode }) {
-  const { restarting, message, hold, view, ready } = useControlPlane()
+  const { restarting, message, hold, view, ready, versions } = useControlPlane()
   // The overlay BLOCKS until the hold stalls; past that it is a notice over a page that is interactive
   // again (RestartOverlay.tsx). `restarting` includes the ready beat, which blocks like the rest of it.
   const blocking = restarting && !hold.stalled
@@ -69,6 +72,7 @@ export function PageFrame({ className, style, children }: { className: string; s
         silentFor={hold.silentSince === null ? undefined : formatCompactElapsed(hold.silentForMs)}
         progress={view}
         ready={ready}
+        versions={versions}
       />
       {/* While restarting, the whole page subtree goes inert so nothing behind the scrim is focusable or
           clickable; the overlay above is a sibling OUTSIDE it so it stays interactive. Once the hold has
@@ -83,7 +87,7 @@ export function PageFrame({ className, style, children }: { className: string; s
   )
 }
 
-function useControlPlane(): { restarting: boolean; message: string | null; hold: RestartHold; view: BootView | undefined; ready: boolean } {
+function useControlPlane(): { restarting: boolean; message: string | null; hold: RestartHold; view: BootView | undefined; ready: boolean; versions?: { from?: string; to?: string } } {
   const snap = useSnapshot(store)
   // The public supervisor survives replacement of the app child. It is consequently the only
   // trustworthy transition signal: an old child can still say ready while the next artifact builds.
@@ -231,10 +235,16 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
     lastView.current = undefined
   }
   if (restarting && supervisorStatus?.progress) launcher.current = supervisorStatus.progress
-  const view = readyView ?? (restarting && record.current ? restartCardView(record.current, launcher.current, Date.now()) : undefined)
-  if (readyView === null && view) lastView.current = view
+  if (record.current) record.current = notePrepare(record.current, launcher.current)
+  const drawn = readyView ?? (restarting && record.current ? restartCardView(record.current, launcher.current, Date.now()) : undefined)
+  if (readyView === null && drawn) lastView.current = drawn
+  // A launcher that stops answering reads as stalled on the card within seconds, not as a step still running.
+  const view = drawn && readyView === null && hold.silentSince !== null && hold.silentForMs >= CARD_SILENT_MS
+    ? silentCardView(drawn, formatCompactElapsed(hold.silentForMs))
+    : drawn
   // The supervisor's status line reads under the card only while the launcher sends no checklist of its own.
-  return { restarting: restarting || readyView !== null, message: launcher.current ? null : snap.controlPlaneMessage, hold, view, ready: readyView !== null }
+  const versions = record.current ? { from: record.current.from, to: record.current.to } : undefined
+  return { restarting: restarting || readyView !== null, message: launcher.current ? null : snap.controlPlaneMessage, hold, view, ready: readyView !== null, versions }
 }
 
 // The page an update reloaded into says it worked, once: the reloading tab left the versions behind

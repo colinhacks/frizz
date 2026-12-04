@@ -1,4 +1,4 @@
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
+import { BOOT_PREPARED_LABELS, BOOT_RUNTIME_NAMES, BOOT_SILENT_LEAD, BOOT_SILENT_MS, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
 import { formatBootElapsed } from "../components/BootProgress.tsx"
 
 // ONE CARD FOR THE WHOLE RESTART (2026-12-02). The overlay drew two cards for one restart: a plain one
@@ -86,11 +86,23 @@ function preparedStep(record: RestartRecord): BootViewStep | null {
   if (!record.prepared) return null
   return {
     key: "prepared",
-    label: record.prepared.build ? "Built" : "Downloaded",
+    label: record.prepared.build ? BOOT_PREPARED_LABELS.build : BOOT_PREPARED_LABELS.download,
     ...(record.to ? { version: record.to } : {}),
     state: "done",
     note: formatBootElapsed(record.prepared.ms),
   }
+}
+
+/**
+ * The record once the launcher has shown this restart's own download or build (frizz-dev builds with the
+ * overlay already up). The restart's steps that follow then lead with it, as they do for a download the
+ * page watched before the click, so the card's first phase stays on its track instead of vanishing when the
+ * build ends.
+ */
+export function notePrepare(record: RestartRecord, launcher: BootView | undefined): RestartRecord {
+  if (launcher?.kind !== "prepare") return record
+  const { build, version } = preparedTarget(launcher.title)
+  return { ...record, ...(version && !record.to ? { to: version } : {}), prepared: { build, ms: launcher.elapsedMs } }
 }
 
 /**
@@ -105,6 +117,11 @@ export function restartCardView(record: RestartRecord, launcher: BootView | unde
   // An update's download view, shown while a source build holds the overlay up from the click, carries
   // its own steps and its own title. The restart's lead row would repeat it, so it is not added there.
   if (launcher && launcher.kind === "prepare") return { ...launcher, elapsedMs: Math.max(launcher.elapsedMs, elapsedMs) }
+  // A launcher that replaced itself (an update of the launcher, or frizz-dev re-running after its build)
+  // reports its first boot, "Starting Frizz". To the reader it is the same restart, so the card keeps its
+  // kind and title, and with them its track: a "start" view alone would drop the Download or Build and
+  // Stop phases mid-run.
+  if (launcher && launcher.kind === "start") return { ...launcher, kind: record.kind, title: bootViewTitle(record.kind, record.to), elapsedMs, steps: lead ? [lead, ...launcher.steps] : launcher.steps }
   if (launcher) return { ...launcher, elapsedMs, steps: lead ? [lead, ...launcher.steps] : launcher.steps }
   return {
     kind: record.kind,
@@ -153,6 +170,29 @@ export function readyCardView(last: BootView, version: string | undefined): Boot
 
 /** How long the ready frame holds before the page reloads or the card closes. */
 export const READY_BEAT_MS = 500
+
+/** Silence the card shows (@frizz/shared BOOT_SILENT_MS): before it, the hold's three-minute notice was all. */
+export const CARD_SILENT_MS = BOOT_SILENT_MS
+
+/**
+ * The card's view once nothing has answered for `silentFor` (house grammar): the running step, or the next
+ * one if none runs, is stalled, with the silence as its reading. The next answer replaces it.
+ */
+export function silentCardView(view: BootView, silentFor: string): BootView {
+  const running = view.steps.findIndex((step) => step.state === "live" || step.state === "stalled")
+  const at = running >= 0 ? running : view.steps.findIndex((step) => step.state === "todo")
+  if (at < 0) return view
+  const silent: BootView = {
+    ...view,
+    openNow: false,
+    steps: view.steps.map((step, i) => (i === at ? { ...step, state: "stalled", meta: `${BOOT_SILENT_LEAD} ${silentFor}` } : step)),
+  }
+  // Nothing is there to take "Open Frizz now", so neither the button nor the words about it stay.
+  delete silent.callout
+  delete silent.hint
+  delete silent.opening
+  return silent
+}
 
 // What a reloading tab leaves for the page it reloads into, so that page can say the update worked. Per
 // tab (sessionStorage), read once. `dev` marks a development build's update (the launcher's `dev`), whose

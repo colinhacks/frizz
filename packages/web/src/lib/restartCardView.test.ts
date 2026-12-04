@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, type BootView } from "@frizz/shared"
+import { BOOT_RUNTIME_NAMES, BOOT_SILENT_LEAD, BOOT_STEP_LABELS, bootPhases, bootViewTitle, type BootView } from "@frizz/shared"
 import {
   doneLabel,
   PREPARE_SIGHTING_MS,
   readyCardView,
   restartCardView,
   sightPrepare,
+  silentCardView,
   startRestartRecord,
   updatedNoticeChangelogVersion,
   updatedNoticeText,
@@ -136,4 +137,32 @@ test("only a published release's notice opens the changelog", () => {
   assert.equal(updatedNoticeText(dev), "Updated Frizz to e4f5a6b-dirty")
   assert.equal(updatedNoticeChangelogVersion(dev), null)
   assert.equal(updatedNoticeChangelogVersion(null), null)
+})
+
+// frizz-dev re-running after its build, or a launcher that updated itself, reports its own first boot. The
+// card is still the same restart: its title and its track (Build, Stop, Start, Load threads) stay.
+test("a launcher that replaced itself mid-restart keeps the card's title and track", () => {
+  const record = { startedAt: 0, kind: "update" as const, from: "a1b2c3d", to: "e4f5a6b", prepared: { build: true, ms: 38_000 } }
+  const first = restartCardView(record, undefined, 1_000)
+  const relaunched: BootView = { kind: "start", title: bootViewTitle("start"), elapsedMs: 900, openNow: false, steps: [{ key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live", fraction: 0.4 }] }
+  const later = restartCardView(record, relaunched, 9_000)
+  assert.equal(later.title, first.title)
+  assert.deepEqual(bootPhases(later).map((phase) => phase.key), bootPhases(first).map((phase) => phase.key))
+  assert.deepEqual(bootPhases(later).map((phase) => phase.state), ["done", "done", "done", "live"])
+})
+
+test("a launcher gone silent stalls the running step, with the silence as its reading and no Open Frizz now", () => {
+  const offered: BootView = {
+    kind: "update", title: bootViewTitle("update", "0.5.0"), elapsedMs: 9_000, openNow: true, hint: "slow",
+    callout: { lead: "This connection is slow.", text: "Frizz can open now.", short: "Slow connection." },
+    steps: [{ key: "stop", label: "Stopped", state: "done" }, { key: "codex", label: "Downloading Codex", state: "live", fraction: 0.4, meta: "140 of 348 MB" }, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }],
+  }
+  const silent = silentCardView(offered, "12s")
+  assert.deepEqual(steps(silent), ["stop:done", "codex:stalled", "threads:todo"])
+  assert.equal(silent.steps[1]!.meta, `${BOOT_SILENT_LEAD} 12s`)
+  assert.equal(silent.openNow, false)
+  assert.equal(silent.callout, undefined)
+  // Between two steps, nothing running: the next one is the one waiting on the silence.
+  const between = silentCardView({ ...offered, steps: [offered.steps[0]!, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }] }, "12s")
+  assert.deepEqual(steps(between), ["stop:done", "threads:stalled"])
 })

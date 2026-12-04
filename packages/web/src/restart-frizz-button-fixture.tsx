@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { useSnapshot } from "valtio"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -11,6 +12,8 @@ const params = new URLSearchParams(window.location.search)
 document.documentElement.dataset.font = params.get("font") === "mono" ? "mono" : "sans"
 // ?preparing is an update downloading ahead of its restart (the button's ring and its checklist popover);
 // ?overlay=slow|stalled|opening|quick|threads|stopping is the restart overlay with the launcher's checklist.
+// ?overlay=run plays a whole update restart through it, frame by frame, and ?overlay=dev a frizz-dev update
+// from its source build: the card has to hold one height and fill its track without a jump through all of it.
 // ?versionless drops the registry launcher's version fields, i.e. the frizz-dev / legacy popover.
 const versions = params.has("versionless")
   ? {}
@@ -56,20 +59,57 @@ const OVERLAYS: Record<string, unknown> = {
   slow: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 192_000, openNow: true, hint: "slow", downloading: ["Codex"],
     steps: [stop, claudeReady, { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "60%", fraction: 0.61, meta: "212 of 348 MB · 480 KB/s · about 5m left" }, threadsTodo],
-    callout: { lead: "This connection is slow.", text: "Frizz can open now and finish Codex in the background. A new Codex thread waits for it; everything else works right away." },
+    callout: { lead: "This connection is slow.", text: "Frizz can open now and finish Codex in the background. A new Codex thread waits for it; everything else works right away.", short: "Slow connection. Finishes in the background." },
   },
   stalled: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 268_000, openNow: true, hint: "stalled", downloading: ["Codex"],
     steps: [stop, claudeReady, { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "stalled", note: "60%", fraction: 0.61, meta: "No data for 42s · 212 MB kept" }, threadsTodo],
-    callout: { lead: "The download stopped receiving data.", text: "It picks up where it stopped when the connection comes back. Frizz can open without it in the meantime." },
+    callout: { lead: "The download stopped receiving data.", text: "It picks up where it stopped when the connection comes back. Frizz can open without it in the meantime.", short: "The download stopped receiving data." },
   },
   opening: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 201_000, openNow: false, opening: true, downloading: ["Codex"],
     steps: [stop, claudeReady, { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "62%", fraction: 0.62, meta: "216 of 348 MB · 480 KB/s · about 5m left" }, threadsTodo],
-    callout: { text: "Opening Frizz. Codex keeps downloading in the background." },
+    callout: { text: "Opening Frizz. Codex keeps downloading in the background.", short: "Downloading in the background." },
   },
 }
 const overlay = params.get("overlay")
+
+const downloaded = { key: "prepared", label: "Downloaded", version: "0.5.0", state: "done", note: "1m 30s" } as const
+const built = { key: "prepared", label: "Built", version: "e4f5a6b", state: "done", note: "38s" } as const
+const codexReady = { key: "codex", label: "Codex", version: "0.169.0", state: "done", note: "on this Mac" } as const
+const build = (live: number) => BUILD_VIEW.steps.map((step, i) => ({ key: step.key, label: step.label, state: i < live ? "done" : i === live ? "live" : "todo" }))
+const restartFrames = (lead: object, title: string, from: string) => [
+  { kind: "update", title, elapsedMs: 0, openNow: false, steps: [lead, { key: "stop", label: "Stopping the server", state: "live" }, { key: "start", label: "Starting the server", state: "todo" }] },
+  { kind: "update", title, elapsedMs: 1_400, openNow: false, steps: [lead, { ...stop, version: from }, { key: "start", label: "Starting the server", state: "live" }] },
+  { kind: "update", title, elapsedMs: 2_800, openNow: false, steps: [lead, { ...stop, version: from }, claudeReady, codexReady, threadsTodo] },
+  { kind: "update", title, elapsedMs: 3_800, openNow: false, steps: [lead, { ...stop, version: from }, claudeReady, codexReady, { key: "threads", label: "Loading threads", state: "live", note: "1,240 of 4,880", fraction: 0.254 }] },
+  { kind: "update", title, elapsedMs: 5_000, openNow: false, steps: [lead, { ...stop, version: from }, claudeReady, codexReady, { key: "threads", label: "Loading threads", state: "live", note: "3,902 of 4,880", fraction: 0.8 }] },
+]
+const RUNS: Record<string, { frames: unknown[]; versions: { from: string; to: string } }> = {
+  run: { frames: restartFrames(downloaded, "Updating Frizz to 0.5.0", "0.4.2"), versions: { from: "0.4.2", to: "0.5.0" } },
+  dev: {
+    frames: [
+      { ...BUILD_VIEW, title: "Building e4f5a6b", elapsedMs: 0, steps: build(0) },
+      { ...BUILD_VIEW, title: "Building e4f5a6b", elapsedMs: 1_200, steps: build(1) },
+      { ...BUILD_VIEW, title: "Building e4f5a6b", elapsedMs: 2_400, steps: build(3) },
+      ...restartFrames(built, "Updating Frizz to e4f5a6b", "a1b2c3d"),
+    ],
+    versions: { from: "a1b2c3d", to: "e4f5a6b" },
+  },
+}
+
+/** One frame every 1.2s, then the ready frame, then the run again. */
+function RunOverlay({ run }: { run: (typeof RUNS)[string] }) {
+  const [{ at, pass }, setStep] = useState({ at: 0, pass: 0 })
+  useEffect(() => {
+    const last = at === run.frames.length
+    const timer = window.setTimeout(() => setStep(last ? { at: 0, pass: pass + 1 } : { at: at + 1, pass }), last ? 2_000 : 1_200)
+    return () => window.clearTimeout(timer)
+  }, [at, pass, run])
+  const frame = run.frames[Math.min(at, run.frames.length - 1)] as never
+  // Each pass is a new restart, as a real one is a new card: a fill never goes back within one.
+  return <RestartOverlay key={pass} open ready={at === run.frames.length} progress={frame} versions={run.versions} />
+}
 
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
@@ -140,7 +180,7 @@ function Fixture() {
   const restarting = snap.controlPlaneState === "restarting"
   return (
     <main className="min-h-screen bg-bg p-3 sm:p-8">
-      <RestartOverlay open={restarting || overlay !== null} message={snap.controlPlaneMessage} progress={overlay ? OVERLAYS[overlay] as never : undefined} />
+      {overlay && RUNS[overlay] ? <RunOverlay run={RUNS[overlay]} /> : <RestartOverlay open={restarting || overlay !== null} message={snap.controlPlaneMessage} progress={overlay ? OVERLAYS[overlay] as never : undefined} versions={overlay ? { from: "0.4.2", to: "0.5.0" } : undefined} />}
       <div inert={restarting}>
         {/* A focusable background control so QA can prove Tab cannot reach behind the scrim. */}
         <button type="button" data-testid="decoy" className="mb-4 rounded border border-border px-2 py-1">decoy</button>
