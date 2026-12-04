@@ -184,9 +184,10 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
   const body = [line ? undefined : option.description?.trim(), option.preview?.trim()].filter(Boolean).join("\n\n")
   // A picture in the body — a gallery tile, a Markdown image — is there to be LOOKED AT before choosing:
   // its tap opens the lightbox (its own handler, or lib/local-file-links.ts) and does not also pick the
-  // option, as on the desktop card (QuestionBlockCard's Chip).
+  // option, as on the desktop card (QuestionBlockCard's Chip). A gallery drawn as a strip is the same
+  // in all of it: its dots page through the pictures, and a tap between them is a miss, not a choice.
   const pick = (e: MouseEvent) => {
-    if ((e.target as Element).closest("[data-lightbox-tile], img[data-local-path]")) return
+    if ((e.target as Element).closest("[data-lightbox-tile], [data-lightbox-strip], img[data-local-path]")) return
     onClick()
   }
   return (

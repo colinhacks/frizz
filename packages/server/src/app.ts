@@ -12,7 +12,7 @@ import { secretsMatch } from "./access-codes.ts"
 import type { AppContext } from "./context.ts"
 import { allowedLocalCorsOrigin, isTrustedLocalHttpRequest, missingOriginAllowed, VOUCHED_HEADER } from "./local-origin.ts"
 import { compress, etagMatches, MIN_COMPRESS_BYTES, negotiateEncoding, RPC_CACHE_CONTROL, rpcEtag, shouldCompress } from "./compression.ts"
-import { localImageHeaders, localImageStream } from "./local-image.ts"
+import { localImageEtag, localImageHeaders, localImageNotModified, localImageStream } from "./local-image.ts"
 import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { restoreToolImage } from "./transcript.ts"
 import { LOCAL_FILE_COMPRESS_MAX_BYTES, localFileHeaders, resolveServedLocalFile } from "./local-file.ts"
@@ -267,12 +267,11 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     const r = await resolveLocalImageRequest(effectivePath ?? undefined, c.req.header("range"), c.req.query("w"), { restore: restoreToolImage, cacheDir: options.pictureRenditionDir, fresh: (etag) => etagMatches(ifNoneMatch, etag) })
     if (r.status === 416) return c.body(null, 416, { "content-range": `bytes */${r.size}`, "accept-ranges": "bytes" })
     if (r.status === 400 || r.status === 404) return c.text(String(r.status), r.status)
-    const headers: Record<string, string> = { ...localImageHeaders(r), ...(r.etag ? { etag: r.etag } : {}) }
-    if (r.etag && etagMatches(ifNoneMatch, r.etag)) return c.body(null, 304, { etag: r.etag, "cache-control": headers["cache-control"]! })
+    if (localImageNotModified(r, ifNoneMatch)) return c.body(null, 304, { etag: localImageEtag(r), "cache-control": localImageHeaders(r)["cache-control"] })
     // Hono answers a HEAD by running this handler and dropping the body, so open no file for one.
     const stream = c.req.method === "HEAD" ? null : localImageStream(r)
-    if (!stream) return c.body(null, r.status, headers)
-    return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, r.status, headers)
+    if (!stream) return c.body(null, r.status, localImageHeaders(r))
+    return c.body(Readable.toWeb(stream) as ReadableStream<Uint8Array>, r.status, localImageHeaders(r))
   })
 
   // A local file's bytes — a PDF inline for the reader's PDF view, an HTML page as a sandboxed tab of

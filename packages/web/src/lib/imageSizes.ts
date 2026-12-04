@@ -1,0 +1,67 @@
+// What every picture's SIZE is before its file has arrived (server image-size.ts). A transcript message
+// carries `imageSizes` — the drawn [width, height] of each local picture it shows, keyed by the absolute
+// path this page resolves its text to — and the thread's message list hands each one here before any of
+// its rows render (ThreadSurface useThreadMessages). A ```lightbox gallery then tiles every picture at
+// its real shape on its first frame, and a lone picture (BlockImage, a Markdown image, a tool's
+// screenshot) reserves its box, so nothing in the message grows as the files come in.
+//
+// Module-level, like the gallery's own shape cache it feeds: a size is a fact about the file, on the one
+// machine the server reads, and the same picture drawn in a message, a done card and the drawer is one
+// entry. Bounded, because a board stays open for days over thousands of screenshots.
+
+import { isShrunkCopy } from "./markdownTargets.ts"
+
+export type ImageSize = readonly [width: number, height: number]
+
+const sizes = new Map<string, ImageSize>()
+const REMEMBERED = 4000
+
+function remember(path: string, size: ImageSize) {
+  const known = sizes.get(path)
+  if (known && known[0] === size[0] && known[1] === size[1]) return
+  sizes.delete(path)
+  sizes.set(path, size)
+  if (sizes.size > REMEMBERED) sizes.delete(sizes.keys().next().value!)
+}
+
+/** Take in the sizes a transcript message carries. Idempotent, so a render may call it. */
+export function learnImageSizes(known: Readonly<Record<string, readonly [number, number]>> | undefined): void {
+  if (!known) return
+  for (const path in known) {
+    const [width, height] = known[path]
+    if (width > 0 && height > 0) remember(path, [width, height])
+  }
+}
+
+/**
+ * A picture's size as the browser decoded it from `src`: the authority, over anything the server said. A
+ * shrunken copy (`&w=`, server/local-image-renditions.ts) decodes at the copy's size, which says nothing
+ * about the file's, so it teaches nothing here. True when the size was taken.
+ */
+export function learnLoadedImageSize(path: string, width: number, height: number, src: string): boolean {
+  if (!(width > 0 && height > 0) || isShrunkCopy(src)) return false
+  remember(path, [width, height])
+  return true
+}
+
+export function knownImageSize(path: string | null | undefined): ImageSize | undefined {
+  return path ? sizes.get(path) : undefined
+}
+
+// The `max-h-[420px]` of FRAMED_IMAGE (components/ImageFrame.tsx), which this box has to agree with.
+const FRAMED_MAX_HEIGHT = 420
+
+/**
+ * The box a FRAMED_IMAGE picture of a known size settles into once loaded — its own pixel width, never
+ * wider than the mat nor taller than the cap, at its own aspect — set before it loads, so the frame is
+ * already that tall. Undefined when the size is unknown: the picture is laid out on load, as before.
+ */
+export function framedImageBox(path: string | null | undefined): { width: string; aspectRatio: string } | undefined {
+  const size = knownImageSize(path)
+  if (!size) return undefined
+  const [width, height] = size
+  return {
+    width: `min(100%, ${width}px, ${((FRAMED_MAX_HEIGHT * width) / height).toFixed(2)}px)`,
+    aspectRatio: `${width} / ${height}`,
+  }
+}

@@ -219,9 +219,11 @@ test("public supervisor answers /local-image?w= as the app does: a shrunken copy
     const again = await getBytes(port, path, { "sec-fetch-site": "same-origin", "if-none-match": etag })
     assert.equal(again.status, 304)
     assert.equal(again.body.length, 0)
-    // The original is still the original, untagged by this change.
+    // The original is still the original, under the file's own tag rather than the copy's.
     const whole = await getBytes(port, `/_frizz/local-image?path=${encodeURIComponent(shot)}`, { "sec-fetch-site": "same-origin" })
     assert.deepEqual(whole.body, original)
+    assert.ok(whole.headers.etag)
+    assert.notEqual(whole.headers.etag, etag)
   } finally {
     await proxy.close().catch(() => undefined)
   }

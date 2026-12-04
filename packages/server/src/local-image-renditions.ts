@@ -77,8 +77,9 @@ export async function resolveLocalImageRequest(
   if (options.fresh?.(etag)) return { ...original, etag }
   const served = await pictureRendition(original, snapped, options.cacheDir ?? pictureRenditionDir())
   // The original standing in for a copy that could not be made this time (a full or read-only cache, a file
-  // rewritten mid-read) is not what this tag names: tagged, a browser would hold it and be answered 304 by
-  // `fresh` for as long as the file stands, long after the cache recovered. Untagged, it asks again.
+  // rewritten mid-read) is not what this tag names: tagged with it, a browser would hold it and be answered 304
+  // by `fresh` for as long as the file stands, long after the cache recovered. It goes out under the file's own
+  // tag instead (local-image.ts localImageEtag), which `fresh` never matches, so the next ask tries the copy.
   if (served === FAILED) return original
   return { ...served, etag }
 }

@@ -127,6 +127,14 @@ export function localImageUrl(path: string, options: { project?: string; width?:
   return width === undefined ? base : `${base}&w=${width}`
 }
 
+/**
+ * True for a URL `localImageUrl` built with a width: what decodes from it is a shrunken copy, whose pixels
+ * say nothing about the file's size (lib/imageSizes learns only from the file itself).
+ */
+export function isShrunkCopy(src: string): boolean {
+  return /[?&]w=\d/.test(src)
+}
+
 // The pictures the server makes copies of: a still PNG, which is what a screenshot is. The server decides
 // for itself (an animated PNG passes through); this only keeps a JPEG's or a GIF's URL the original's.
 const RENDITION_PATH = /\.png$/i

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { pathToFileURL } from "node:url"
-import { byteRange, localImageHeaders, localImageStream, resolveLocalImage, type LocalImageFile } from "./local-image.ts"
+import { byteRange, localImageEtag, localImageHeaders, localImageStream, resolveLocalImage, type LocalImageFile } from "./local-image.ts"
 
 test("a Windows image URL pathname reads the same file as either drive separator", { skip: process.platform !== "win32" }, (t) => {
   const root = mkdtempSync(join(tmpdir(), "frizz-local-image-win-"))
@@ -71,6 +71,7 @@ test("a video resolves like a picture, and answers a range with exactly those by
     assert.deepEqual(await bytesOf(part), bytes.subarray(100, 200))
     assert.deepEqual(localImageHeaders(part), {
       "content-type": "video/webm",
+      etag: localImageEtag(part),
       "content-length": "100",
       "accept-ranges": "bytes",
       "x-content-type-options": "nosniff",
