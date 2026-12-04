@@ -79,7 +79,7 @@ const NOT_A_FIELD: Record<string, { focuses: number; why: string }> = {
   "components/ProjectRail.tsx": { focuses: 1, why: "Alt+arrow moves a square, and focus follows it" },
   "components/QueueOpsSummary.tsx": { focuses: 1, why: "Enter on a count moves focus to a button in its panel" },
   "components/Sidebar.tsx": { focuses: 1, why: "Alt+arrow moves a pinned row, and focus follows it" },
-  "components/ThreadPane.tsx": { focuses: 1, why: "the desktop pane hands the prompt box the caret it had" },
+  "lib/threadPane.ts": { focuses: 1, why: "the desktop pane puts the caret in the prompt box of the thread it opens" },
 }
 
 const files = globSync("**/*.{ts,tsx}", { cwd: src })

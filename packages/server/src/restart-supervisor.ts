@@ -1066,7 +1066,7 @@ export class RestartSupervisorProxy {
     if (this.callerVia(req) !== "loopback") {
       this.auditSupervisorEvent(req, "localImage", "ok", { path: result.file })
     }
-    if (result.etag && etagMatches(ifNoneMatch, result.etag)) {
+    if (result.status === 200 && result.etag && etagMatches(ifNoneMatch, result.etag)) {
       res.writeHead(304, { ...sharedHeaders, etag: result.etag, "cache-control": localImageHeaders(result)["cache-control"] })
       res.end()
       return

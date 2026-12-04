@@ -30,9 +30,9 @@ import { showsSnoozeCard } from "./SnoozeCard.tsx"
 // decides which rung wins, and everything else is derived from that answer rather than re-deriving it.
 /** The fields the ladder reads, so a caller holding part of a thread (the resting card's own Snooze rule,
  *  restSnoozeSlot) can ask it too. */
-export type RungThread = Pick<ThreadView, "providerError" | "providerFault" | "foreign" | "limitPause" | "runtime" | "pendingAsk" | "pendingInteraction" | "actionableInteraction" | "snoozedUntil" | "awaitingBackground" | "bgSnoozed" | "lastFence">
+export type RungThread = Pick<ThreadView, "providerError" | "providerFault" | "foreign" | "limitPause" | "networkBlock" | "runtime" | "pendingAsk" | "pendingInteraction" | "actionableInteraction" | "snoozedUntil" | "awaitingBackground" | "bgSnoozed" | "lastFence">
 
-export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
+export type RuntimeStatusRung = "provider-fault" | "provider-error" | "limit-pause" | "network-block" | "pending-ask" | "working" | "snooze" | "resting" | "registered-done" | "rested"
 
 /** What each caller knows that the ladder cannot work out for itself. `registeredDone`/`restedCard` are
  *  keyed on the final assistant message, which each path computes off its own list. */
@@ -57,6 +57,7 @@ export function runtimeStatusRung({ thread, showWorking, registeredDone, restedC
   if (thread?.providerError?.retrying) return "provider-error"
   if (thread?.providerFault && !thread.foreign) return "provider-fault"
   if (thread?.limitPause && !thread.foreign) return "limit-pause"
+  if (thread?.networkBlock && !thread.foreign) return "network-block"
   if (frozenPendingAsk(thread)) return "pending-ask"
   if (drawsWorking(thread, showWorking)) return "working"
   if (thread?.providerError) return errorVisible ? null : "provider-error"

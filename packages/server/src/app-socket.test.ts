@@ -3,6 +3,9 @@ import assert from "node:assert/strict"
 import { createServer, type Server } from "node:http"
 import { once } from "node:events"
 import type { AddressInfo } from "node:net"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { WebSocket, type ClientOptions } from "ws"
 import type { BoardDelta, BoardSnapshot, JsonPatchOp, SocketServerMsg, ThreadView, TranscriptMessage } from "@frizz/shared"
 import { applyJsonPatch, BoardDiffer, transcriptMessageDigest } from "@frizz/shared"
@@ -1533,6 +1536,80 @@ test("a remote socket reads the board, and watches only files a remote caller ma
       await waitFor(() => !fake.armed.has("/home/me/.ssh/id_rsa"), "the release")
     }
     assert.deepEqual(refusals, [])
+  } finally {
+    await h.close()
+  }
+})
+
+// The header of a PNG of this size: all the server reads to size one.
+function png(width: number, height: number): Buffer {
+  const b = Buffer.alloc(33)
+  b.writeUInt32BE(0x89504e47, 0)
+  b.writeUInt32BE(0x0d0a1a0a, 4)
+  b.writeUInt32BE(13, 8)
+  b.write("IHDR", 12, "latin1")
+  b.writeUInt32BE(width, 16)
+  b.writeUInt32BE(height, 20)
+  return b
+}
+
+// A picture's size says its file exists, so a read-and-answer socket is sent only the sizes of files it may
+// open, even when a local tab already holds the same window and the shared snapshot carries them all.
+test("a remote socket that may only read and answer gets the sizes of the pictures it may open, and no others", async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "frizz-socket-sizes-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, "repo"))
+  mkdirSync(join(root, "home"))
+  const shot = join(root, "repo", "shot.png")
+  const secret = join(root, "home", "private.png")
+  writeFileSync(shot, png(1440, 900))
+  writeFileSync(secret, png(800, 600))
+  const sized = (text: string): TranscriptMessage => ({ ...msg(text), imageSizes: { [shot]: [1440, 900], [secret]: [800, 600] } })
+  // One look at the project roots per snapshot, never one per picture.
+  let policies = 0
+  const h = await startHarness({
+    remoteReadPolicy: () => {
+      policies += 1
+      return (path: string) => (path.startsWith(join(root, "repo")) ? path : null)
+    },
+  })
+  const stamp = { headers: { "x-frizz-caller": encodeCallerStamp({ via: "public", remote: "127.0.0.1", session: "Ab3dE9xY", access: "read-and-answer" }) } }
+  try {
+    const window = ["one", "two", "three", "four", "five", "six"].map(sized)
+    h.transcripts.set("t", window)
+    const local = await connectClient(h.port, "/_frizz/ws?patch=1")
+    await local.next()
+    local.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t" }))
+    const localFirst = await local.next()
+    assert.ok(localFirst.t === "transcript")
+    assert.deepEqual(localFirst.messages[0].imageSizes, { [shot]: [1440, 900], [secret]: [800, 600] })
+
+    const remote = await connectClient(h.port, "/_frizz/ws?patch=1", stamp)
+    await remote.next()
+    remote.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "t" }))
+    const remoteFirst = await remote.next()
+    assert.ok(remoteFirst.t === "transcript")
+    assert.deepEqual(remoteFirst.messages[0].imageSizes, { [shot]: [1440, 900] })
+
+    // The next message reaches the remote socket as a tail of the window it holds, cut the same way.
+    h.transcripts.set("t", [...window, sized("seven")])
+    h.transcriptChange.emit(["t"])
+    const remoteNext = await remote.next()
+    assert.ok(remoteNext.t === "transcript-tail", `expected a tail, got ${remoteNext.t}`)
+    assert.deepEqual(remoteNext.messages.map((m) => m.imageSizes), [{ [shot]: [1440, 900] }])
+    assert.equal(policies, 2, "one policy per confined snapshot")
+    const localNext = await local.next()
+    assert.ok(localNext.t === "transcript-tail")
+    assert.deepEqual(localNext.messages[0].imageSizes, { [shot]: [1440, 900], [secret]: [800, 600] })
+
+    // A window with no picture in it never looks the roots up at all.
+    h.transcripts.set("words", [msg("no pictures"), msg("still none")])
+    remote.ws.send(JSON.stringify({ t: "sub", topic: "transcript", slug: "words" }))
+    const words = await remote.next()
+    assert.ok(words.t === "transcript" && words.slug === "words")
+    assert.equal(policies, 2, "no policy for a window without pictures")
+    local.ws.close()
+    remote.ws.close()
   } finally {
     await h.close()
   }

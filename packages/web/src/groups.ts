@@ -530,7 +530,7 @@ export function awaitingMonitor(t: Pick<ThreadView, "runtime" | "watches">): boo
 // an archived row at rest stays archived even if stale attention metadata lingers; a real human ask
 // stays a question after the worker exits; live work stays working; and a completed handoff stays a
 // check instead of being mislabelled as a crash merely because `needsYou` also puts it in the queue.
-export type SessionIndicatorKind = "archived" | "needs-input" | "working" | "background" | "pr" | "monitor" | "timer" | "done" | "stalled" | "limit" | "snoozed" | "rest"
+export type SessionIndicatorKind = "archived" | "needs-input" | "working" | "background" | "pr" | "monitor" | "timer" | "done" | "stalled" | "limit" | "network" | "snoozed" | "rest"
 
 // NO RAIL MARK FOR AN ARMED STOP HOOK, and the reason is worth keeping because one shipped briefly
 // (2026-08-02, removed the same day — maintainer: "the whole point of a stop hook is that it means the
@@ -614,6 +614,10 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // back until the window resets). PRESENCE, not `autoResume`: a pause frizz will not resume by itself
   // (an unknown phrasing, an aged-out fault) is still a limit kill, and the tip says which story holds.
   if (t.limitPause && t.foreign !== true) return "limit"
+  // REFUSED BY ANTHROPIC FOR THE NETWORK IT CAME FROM — the limit's sibling, at the limit's height and for
+  // its reasons: a dead thread the server queues as failed, the yellow [!] and the same Retry, and Frizz
+  // continues it by itself once Anthropic's API answers again (scheduler evalNetworkBlocks).
+  if (t.networkBlock && t.foreign !== true) return "network"
   // A cardless rest can be a follow-up whose delivery spinner has expired before the transcript
   // catches up. Its fence still describes the PREVIOUS turn: keep the queue excusal, not its checkmark.
   if (t.lastFence?.kind === "done" && atRest(t)) return t.foreign !== true && t.needsYou === false ? "rest" : "done"
@@ -691,7 +695,7 @@ export function offersRetry(t: ThreadView): boolean {
   // Gated on the RESOLVED kinds (never raw limitPause/canRetry) so a higher-priority state that stole
   // the row — a fresh ask, live work, the operator's own snooze — never sprouts a Retry. Both kinds
   // are non-foreign by construction, so each stays a session frizz can actually restart.
-  return kind === "stalled" || kind === "limit"
+  return kind === "stalled" || kind === "limit" || kind === "network"
 }
 
 // This section is TWO rule-separated bands (the Sidebar draws the rule): the RESTED band (a.k.a. the

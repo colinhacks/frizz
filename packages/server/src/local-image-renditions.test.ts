@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { deflateSync } from "node:zlib"
 import { resolveLocalImageRequest, type ServedLocalImage } from "./local-image-renditions.ts"
+import { localImageEtag } from "./local-image.ts"
 import { decodeRaster, encodePng, pngInfo } from "./raster.ts"
 
 function scratch(t: { after: (fn: () => void) => void }) {
@@ -84,7 +85,7 @@ test("a page that already holds a copy is answered by its tag, without the copy 
   assert.deepEqual(readdirSync(root), ["shot.png"], "no copy made to answer a 304")
 })
 
-test("an original served because the copy could not be written carries no tag, so the copy is fetched once the cache recovers", async (t) => {
+test("an original served because the copy could not be written carries its own tag, not the copy's, so the copy is fetched once the cache recovers", async (t) => {
   const { root, cacheDir } = scratch(t)
   const file = join(root, "shot.png")
   writeFileSync(file, screenshot(1200, 600))
@@ -92,13 +93,14 @@ test("an original served because the copy could not be written carries no tag, s
   writeFileSync(cacheDir, "")
   const fallback = served(await resolveLocalImageRequest(file, null, "480", { cacheDir }))
   assert.equal(fallback.file, file, "the original is served")
-  assert.equal(fallback.etag, undefined, "untagged: no copy's tag for a browser to hold it under")
+  assert.equal(fallback.etag, localImageEtag(fallback), "the original's own tag, not the copy's for a browser to hold it under")
 
   // Recovered: the copy, under its tag.
   rmSync(cacheDir)
   const copy = served(await resolveLocalImageRequest(file, null, "480", { cacheDir }))
   assert.notEqual(copy.file, file)
   assert.match(copy.etag ?? "", /-w480\./)
+  assert.notEqual(copy.etag, fallback.etag, "so the original's tag is not answered 304 for the copy")
 })
 
 test("an original that is the answer at a width keeps the tag even when its verdict cannot be kept", async (t) => {
@@ -121,7 +123,7 @@ test("concurrent asks for one copy make it once", async (t) => {
   assert.deepEqual(readdirSync(cacheDir).filter((name) => name.endsWith(".png")).length, 1)
 })
 
-test("no usable width is the plain route: the original, byte ranges and all, with no tag of ours", async (t) => {
+test("no usable width is the plain route: the original, byte ranges and all, under the original's own tag", async (t) => {
   const { root, cacheDir } = scratch(t)
   const file = join(root, "shot.png")
   const original = screenshot(1200, 600)
@@ -129,7 +131,7 @@ test("no usable width is the plain route: the original, byte ranges and all, wit
   for (const width of [undefined, null, "", "abc", "0", "-5", "5000"]) {
     const plain = served(await resolveLocalImageRequest(file, null, width, { cacheDir }))
     assert.equal(plain.file, file, String(width))
-    assert.equal(plain.etag, undefined, String(width))
+    assert.equal(plain.etag, localImageEtag(plain), String(width))
   }
   assert.equal((await resolveLocalImageRequest(file, "bytes=0-9", null, { cacheDir })).status, 206)
   // With a width, a range is ignored: a copy's bytes are not the original's.

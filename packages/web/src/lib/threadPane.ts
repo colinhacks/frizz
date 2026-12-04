@@ -109,8 +109,7 @@ export function takeComposerFocus(): boolean {
 export function focusPaneComposer(): () => void {
   const from = document.activeElement
   let frames = 120
-  let frame = 0
-  const attempt = () => {
+  let frame = requestAnimationFrame(function attempt() {
     const now = document.activeElement
     if (now && now !== from && now !== document.body) return
     const box = document.querySelector<HTMLTextAreaElement>("[data-thread-chat-footer] textarea")
@@ -119,8 +118,7 @@ export function focusPaneComposer(): () => void {
       return
     }
     if (--frames > 0) frame = requestAnimationFrame(attempt)
-  }
-  frame = requestAnimationFrame(attempt)
+  })
   return () => cancelAnimationFrame(frame)
 }
 
