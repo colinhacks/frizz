@@ -1215,10 +1215,64 @@ const MODELS = {
   },
 }
 
-// WATCH_ISSUE rides at the END (2026-09-14), and SECRET, STEER, WATCH_COMMAND, MONITOR and THREADS after it: the tool list is
+// SCHEDULED THREADS (2026-12-05). The server's schedule RPCs (router.ts) are the whole of it; this is their
+// spelling, on the worker's own project. The human's door is the Schedules dialog on the board.
+const SCHEDULE = {
+  name: "schedule",
+  description:
+    "OPEN A NEW THREAD ON A CLOCK. A schedule is a prompt and a cadence; each time it comes due, Frizz opens a " +
+    "FRESH thread on this project with that prompt, exactly as the human's prompt box would (\"every weekday at " +
+    "9, triage new issues\"). Each run is its own thread, with no memory of the last one, so write the prompt " +
+    "self-contained: it is the whole of what that thread starts with.\n\n" +
+    "IT IS NOT `goal` OR `timer`. A goal re-prompts THIS thread, on a clock or at every rest; a timer wakes " +
+    "THIS thread once. A schedule never comes back to you: it starts someone new every time, and keeps " +
+    "doing so after your own thread is done. Use it only for recurring work that belongs on the board in its " +
+    "own right, and say in your handoff that you made one, because it will keep spending a model's turn on " +
+    "every run until the human or a worker pauses or removes it.\n\n" +
+    "THE CADENCE is a five-field cron expression: `minute hour day-of-month month day-of-week`, in THIS " +
+    "MACHINE'S LOCAL TIME. `0 9 * * 1-5` is every weekday at 09:00, `30 8 * * MON` every Monday at 08:30, " +
+    "`0 */2 * * *` every two hours, `0 9 1 * *` the 1st of every month. Names (`MON`–`SUN`, `JAN`–`DEC`), " +
+    "ranges, lists and steps are fine. Runs at most every 15 minutes: a tighter cadence is refused. A run " +
+    "missed while Frizz was down happens once when it comes back, not once per miss.\n\n" +
+    "THE PROFILE: `--model`, `--effort` and `--backend` as `spawn-thread` takes them. Leave them out and every " +
+    "run uses the project's new-thread default as it is at run time, which is usually what you want.\n\n" +
+    "`add` prints the schedule's id, its cadence in words and its next run. `list` shows every schedule on this " +
+    "project. `update <id>` changes what you pass and leaves the rest (`--default-profile` drops the profile); " +
+    "`pause` and `resume` stop and restart it (a resumed schedule does not make up the runs it was paused " +
+    "across); `remove` deletes it and leaves the threads it opened alone; `run` opens a thread from it now " +
+    "and leaves its next run where it was.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["add", "list", "update", "pause", "resume", "remove", "run"],
+        description: "`add` a schedule; `list` them; `update`, `pause`, `resume`, `remove` or `run` one by `id`.",
+      },
+      id: { type: "string", description: "Required for every action but `add` and `list`: the schedule id `add` printed (`sch_…`), or one `list` shows." },
+      title: {
+        type: "string",
+        description: "Required for `add`. The schedule's name, in sentence case (\"Triage new issues\"): the human sees it in the Schedules list, and every thread a run opens takes it as its title. At most 120 characters.",
+      },
+      prompt: { type: "string", description: "Required for `add`. The prompt each run's new thread starts with, verbatim. Self-contained: the thread has nothing else." },
+      cron: { type: "string", description: "Required for `add`. The cadence, as five-field cron in this machine's local time (quote it: `--cron \"0 9 * * 1-5\"`)." },
+      model: { type: "string", description: "Optional: the model each run uses, as `spawn-thread --model` takes it. Omitted ⇒ the project's new-thread default at run time." },
+      effort: { type: "string", description: "Optional: the reasoning effort each run uses (`low`, `medium`, `high`, `xhigh`, `max`; Claude also `ultracode`, Codex also `ultra`)." },
+      backend: {
+        type: "string",
+        enum: ["claude", "codex", "antigravity", "opencode", "acp"],
+        description: "Optional: the agent backend each run uses. A prefixed model (`opencode:…`, `acp:…`, `antigravity:…`) infers it.",
+      },
+      default_profile: { type: "boolean", description: "For `update`: drop the schedule's model, effort and backend, so each run uses the project's new-thread default." },
+    },
+    required: ["action"],
+  },
+}
+
+// WATCH_ISSUE rides at the END (2026-09-14), and SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS and SCHEDULE after it: the tool list is
 // read by position in frizz-mcp.test.ts, and a worker's runtime reads it by name, so the order costs nothing and appending
 // breaks nothing.
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, SCHEDULE]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1246,6 +1300,7 @@ const HANDLERS = {
   [MONITOR.name]: monitor,
   [THREADS.name]: threads,
   [MODELS.name]: models,
+  [SCHEDULE.name]: schedule,
 }
 
 // The slug out of whatever a worker has in hand for a thread: the slug itself, the `[title](/thread/<slug>)`
@@ -2216,6 +2271,8 @@ const UNANSWERED_NOT_REPEATABLE = {
   spawnChild: "Whether the child thread was started is not known: run `frizzctl activity`, and start it again only if it is not listed.",
   dispatch: "Whether the thread was started is not known: look at the board before starting it again.",
   setOwnThreadTimer: "Whether the timer was set is not known: run `frizzctl timer list`, and set it again only if it is not listed.",
+  scheduleCreate: "Whether the schedule was added is not known: run `frizzctl schedule list`, and add it again only if it is not listed.",
+  scheduleRunNow: "Whether the run opened a thread is not known: run `frizzctl schedule list`, whose last thread says, before running it again.",
 }
 
 /**
@@ -2476,6 +2533,114 @@ async function goal(args) {
     "Signing off with a ```done fence stops it too, but only when there is genuinely nothing left: it " +
     "files the thread away until the human sends more work."
   )
+}
+
+/** An instant as this machine's wall clock reads it, which is how a cadence is written, then the exact
+ *  instant: `Mon 2026-12-07 09:00 (2026-12-07T14:00:00.000Z)`. @param {string|null|undefined} iso */
+function localWhen(iso) {
+  const ms = Date.parse(iso ?? "")
+  if (!Number.isFinite(ms)) return undefined
+  const d = new Date(ms)
+  const pad = (/** @type {number} */ n) => String(n).padStart(2, "0")
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]
+  return `${day} ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())} (${d.toISOString()})`
+}
+
+/** One schedule, as `add`, `list` and every change read it back. @param {any} s */
+function scheduleLines(s) {
+  const profile = [s.backend, s.model, s.effort].filter(Boolean).join(" · ") || "the project's new-thread default"
+  const facts = [
+    s.enabled ? `next run ${localWhen(s.nextRunAt) ?? "none"}` : "PAUSED",
+    `profile: ${profile}`,
+    s.lastThread ? `last thread ${s.lastThread}` : s.lastRunAt ? null : "not run yet",
+    s.lastError ? `last run FAILED: ${s.lastError}` : null,
+    s.createdBy ? `made by ${s.createdBy}` : null,
+  ].filter(Boolean)
+  return `  ${s.id} — ${s.title} — ${s.description}\n    ${facts.join(" · ")}`
+}
+
+/** The `schedule` handler: add, list, change and run this project's scheduled threads.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function schedule(args) {
+  const action = actionOf("schedule", args.action)
+  const actions = ["add", "list", "update", "pause", "resume", "remove", "run"]
+  if (!actions.includes(action)) throw new Error(`\`action\` must be one of ${actions.map((a) => `"${a}"`).join(", ")}`)
+  const text = (/** @type {unknown} */ v) => (typeof v === "string" ? v.trim() : "")
+
+  if (action === "list") {
+    const result = (await queryRpc("schedulesList"))?.result
+    if (!Array.isArray(result?.schedules)) throw new Error(`schedulesList returned no list: ${JSON.stringify(result)?.slice(0, 300)}`)
+    if (!result.schedules.length) return "No schedules on this project. `frizzctl schedule add` makes one."
+    return `Schedules on this project (${result.schedules.length}), in this machine's local time:\n${result.schedules.map(scheduleLines).join("\n")}`
+  }
+
+  /** The profile flags as the RPC takes them. @param {boolean} clearing */
+  const profile = (clearing) => {
+    if (clearing) {
+      if (text(args.model) || text(args.effort) || text(args.backend)) throw new Error("`--default-profile` drops the profile; give it alone, or give `--model`/`--effort`/`--backend` instead")
+      return { backend: null, model: null, effort: null }
+    }
+    return {
+      ...(text(args.backend) ? { backend: text(args.backend) } : {}),
+      ...(text(args.model) ? { model: text(args.model) } : {}),
+      ...(text(args.effort) ? { effort: text(args.effort).toLowerCase() } : {}),
+    }
+  }
+
+  if (action === "add") {
+    const title = text(args.title).replace(/\s+/g, " ")
+    const prompt = text(args.prompt)
+    const cron = text(args.cron)
+    if (!title) throw new Error("`title` is required to add a schedule — its name in a few words, sentence case (\"Triage new issues\"), which every thread it opens takes as its title")
+    if (!prompt) throw new Error("`prompt` is required to add a schedule — what each run's new thread starts with")
+    if (!cron) throw new Error("`cron` is required to add a schedule — five fields in this machine's local time, like `--cron \"0 9 * * 1-5\"` for every weekday at 09:00")
+    if (args.default_profile !== undefined) throw new Error("`--default-profile` is for `update`; a schedule added with no `--model` already runs on the project's default")
+    const made = (await callRpc("scheduleCreate", { title, prompt, cron, ...profile(false), from: threadSlug() }))?.result
+    if (!made?.id) throw new Error(`scheduleCreate returned no schedule: ${JSON.stringify(made)?.slice(0, 300)}`)
+    return (
+      `Schedule ${made.id} added: «${made.title}», ${made.description[0].toLowerCase()}${made.description.slice(1)}. ` +
+      `The next run is ${localWhen(made.nextRunAt) ?? "not scheduled"}.\n\n${scheduleLines(made)}\n\n` +
+      "Every run opens a NEW thread on this board with the prompt; none of them comes back to you. Say in your " +
+      `handoff that you made it. \`frizzctl schedule pause ${made.id}\` stops it, \`frizzctl schedule run ${made.id}\` tries it now.`
+    )
+  }
+
+  const id = text(args.id)
+  if (!id) throw new Error(`\`id\` is required to ${action} a schedule — take it from \`frizzctl schedule add\`'s reply or from \`frizzctl schedule list\``)
+
+  if (action === "remove") {
+    const result = (await callRpc("scheduleDelete", { id }))?.result
+    return result?.deleted
+      ? `Schedule ${id} removed. It will not run again; the threads it opened are untouched.`
+      : `No schedule ${id} on this project (it may already have been removed). \`frizzctl schedule list\` shows what there is.`
+  }
+
+  if (action === "run") {
+    const result = (await callRpc("scheduleRunNow", { id }))?.result
+    if (!result?.slug) throw new Error(`scheduleRunNow returned no thread: ${JSON.stringify(result)?.slice(0, 300)}`)
+    return `Schedule ${id} opened a new thread now: [the new thread](/thread/${result.slug}) (\`${result.slug}\`). Its next scheduled run is unchanged.`
+  }
+
+  /** @type {Record<string, unknown>} */
+  const change = { id }
+  if (action === "pause") change.enabled = false
+  else if (action === "resume") change.enabled = true
+  else {
+    const title = text(args.title).replace(/\s+/g, " ")
+    if (title) change.title = title
+    if (text(args.prompt)) change.prompt = text(args.prompt)
+    if (text(args.cron)) change.cron = text(args.cron)
+    Object.assign(change, profile(args.default_profile === true))
+    if (Object.keys(change).length === 1) throw new Error("`update` changes what you pass: give at least one of `--title`, `--prompt`, `--cron`, `--model`, `--effort`, `--backend` or `--default-profile`")
+  }
+  const updated = (await callRpc("scheduleUpdate", change))?.result
+  if (!updated?.id) throw new Error(`scheduleUpdate returned no schedule: ${JSON.stringify(updated)?.slice(0, 300)}`)
+  const head = action === "pause"
+    ? `Schedule ${id} paused. It will not run until \`frizzctl schedule resume ${id}\`.`
+    : action === "resume"
+      ? `Schedule ${id} resumed. The next run is ${localWhen(updated.nextRunAt) ?? "not scheduled"}; runs it was paused across are not made up.`
+      : `Schedule ${id} updated.`
+  return `${head}\n\n${scheduleLines(updated)}`
 }
 
 /** How a timer reads back to the worker: its id, when it fires, and enough of its text to tell two apart —
@@ -3396,6 +3561,22 @@ const CLI = {
       'frizzctl spawn-child --backend codex --model gpt-5.6-sol --effort high --prompt-file prompt.md',
       'frizzctl spawn-child --backend antigravity --model gemini-4-neon --effort high --prompt-file prompt.md',
       'frizzctl spawn-child --backend acp --model gemini --prompt-file prompt.md',
+    ],
+  },
+  schedule: {
+    group: "Other threads",
+    summary: "Open a new thread on a clock: add, list, change, pause, remove or run a schedule",
+    positional: ["action"],
+    alias: { drop: "remove", rm: "remove", delete: "remove", cancel: "remove" },
+    then: { update: ["id"], pause: ["id"], resume: ["id"], remove: ["id"], run: ["id"] },
+    examples: [
+      'frizzctl schedule add --title "Triage new issues" --cron "0 9 * * 1-5" --prompt-file prompt.md',
+      'frizzctl schedule add --title "Nightly dependency audit" --cron "30 2 * * *" --model sonnet --effort medium --prompt "Audit the dependencies for new advisories and report what needs a bump."',
+      "frizzctl schedule list",
+      'frizzctl schedule update sch_a1b2c3d4e5f6 --cron "0 10 * * 1-5"',
+      "frizzctl schedule pause sch_a1b2c3d4e5f6",
+      "frizzctl schedule run sch_a1b2c3d4e5f6",
+      "frizzctl schedule remove sch_a1b2c3d4e5f6",
     ],
   },
   models: {

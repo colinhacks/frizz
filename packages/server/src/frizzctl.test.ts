@@ -23,6 +23,11 @@ const FRIZZCTL = join(BIN, "frizzctl.mjs")
 interface Seen { url: string; body: any }
 interface Fake { port: number; seen: Seen[]; close(): void; stateDir: string }
 
+const SCHEDULE_FIXTURE = {
+  id: "sch_a1b2c3d4e5f6", title: "Triage new issues", prompt: "Triage.", cron: "0 9 * * 1-5", description: "Every weekday at 09:00",
+  enabled: true, nextRunAt: "2026-12-07T14:00:00.000Z", lastRunAt: null, lastThread: null, lastError: null, createdBy: null, createdAt: "2026-12-05T12:00:00.000Z",
+}
+
 /** What a procedure answers when a test has nothing particular to say about it: the smallest result
  *  its handler accepts as success. A handler that reads a field this leaves out fails the examples test. */
 function plausible(procedure: string, body: any): unknown {
@@ -50,6 +55,11 @@ function plausible(procedure: string, body: any): unknown {
     case "addOwnCommandWatch": return { id: "cmw_1", alreadyArmed: false, passed: false, every: "5m", expiresAt: "2026-10-11T20:00:00.000Z", firstRun: { at: "2026-10-11T14:00:00.000Z", outcome: "exit", exitCode: 1, output: "" }, watches: [] }
     case "dropOwnCommandWatch": return { dropped: true, watches: [] }
     case "listOwnCommandWatches": return { watches: [] }
+    case "schedulesList": return { schedules: [SCHEDULE_FIXTURE] }
+    case "scheduleCreate": return { ...SCHEDULE_FIXTURE, title: body.title, prompt: body.prompt, cron: body.cron, createdBy: body.from }
+    case "scheduleUpdate": return { ...SCHEDULE_FIXTURE, id: body.id, ...(body.enabled === false ? { enabled: false, nextRunAt: null } : {}) }
+    case "scheduleDelete": return { deleted: true }
+    case "scheduleRunNow": return { slug: "scheduled-run" }
     case "setOwnThreadTimer": return { id: "tmr_1", fireAt: "2026-10-11T20:00:00.000Z", prompt: body.prompt, timers: [] }
     case "cancelOwnThreadTimer": return { cancelled: true, timers: [] }
     case "setOwnThreadRecurringPrompt": return { recurringPrompt: body.action === "stop" ? null : { prompt: body.prompt, stopHook: !!body.stopHook, postCompaction: !!body.postCompaction } }
@@ -1256,5 +1266,70 @@ test("`frizzctl models` lists models across all backends, ACP agents, `acp:<agen
     assert.match(out.stdout, /unavailable: Antigravity is not installed/)
   } finally {
     noAgy.close()
+  }
+})
+
+// `frizzctl schedule` (2026-12-05): the server's schedule RPCs, on the worker's own project. The caller is
+// named from the environment on `add`, the id rides the bare word after every other action, a refusal
+// (a cadence under 15 minutes) exits 2 in the server's own sentence, and what is missing is said before
+// any server is asked.
+test("`schedule` adds as the calling thread, takes the id bare, and exits 2 on the server's refusal", async () => {
+  const fake = await fakeFrizz((procedure, body) =>
+    procedure === "scheduleCreate" && body.cron === "*/5 * * * *"
+      ? { status: 409, error: "A schedule can run at most every 15 minutes, because each run opens a new thread; this one runs more often." }
+      : undefined)
+  try {
+    const added = await run(["schedule", "add", "--title", "Triage new issues", "--cron", "0 9 * * 1-5", "--prompt", "Triage the new issues.", "--model", "sonnet", "--effort", "HIGH"], { env: worker(fake) })
+    assert.equal(added.code, 0, added.stderr)
+    assert.equal(fake.seen[0]!.url, "/_frizz/proj-1/rpc/scheduleCreate")
+    assert.deepEqual(fake.seen[0]!.body, { title: "Triage new issues", prompt: "Triage the new issues.", cron: "0 9 * * 1-5", model: "sonnet", effort: "high", from: "the-caller" })
+    assert.match(added.stdout, /^Schedule sch_a1b2c3d4e5f6 added: «Triage new issues», every weekday at 09:00\. The next run is \w{3} \d{4}-\d\d-\d\d \d\d:\d\d \(2026-12-07T14:00:00\.000Z\)\./)
+    assert.match(added.stdout, /Every run opens a NEW thread/)
+
+    const tight = await run(["schedule", "add", "--title", "x", "--cron", "*/5 * * * *", "--prompt", "x"], { env: worker(fake) })
+    assert.equal(tight.code, 2)
+    assert.match(tight.stdout, /^`frizzctl schedule` was refused: A schedule can run at most every 15 minutes/)
+
+    fake.seen.length = 0
+    for (const [argv, procedure, body] of [
+      [["schedule", "pause", "sch_a1b2c3d4e5f6"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", enabled: false }],
+      [["schedule", "resume", "sch_a1b2c3d4e5f6"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", enabled: true }],
+      [["schedule", "update", "sch_a1b2c3d4e5f6", "--cron", "0 10 * * 1-5"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", cron: "0 10 * * 1-5" }],
+      [["schedule", "update", "sch_a1b2c3d4e5f6", "--default-profile"], "scheduleUpdate", { id: "sch_a1b2c3d4e5f6", backend: null, model: null, effort: null }],
+      [["schedule", "rm", "sch_a1b2c3d4e5f6"], "scheduleDelete", { id: "sch_a1b2c3d4e5f6" }],
+      [["schedule", "run", "sch_a1b2c3d4e5f6"], "scheduleRunNow", { id: "sch_a1b2c3d4e5f6" }],
+    ] as Array<[string[], string, unknown]>) {
+      fake.seen.length = 0
+      const ran = await run(argv, { env: worker(fake) })
+      assert.equal(ran.code, 0, `${argv.join(" ")}: ${ran.stderr}`)
+      assert.equal(fake.seen[0]!.url, `/_frizz/proj-1/rpc/${procedure}`, argv.join(" "))
+      assert.deepEqual(fake.seen[0]!.body, body, argv.join(" "))
+    }
+
+    fake.seen.length = 0
+    const listed = await run(["schedule", "list"], { env: worker(fake) })
+    assert.equal(listed.code, 0, listed.stderr)
+    assert.match(fake.seen[0]!.url, /^\/_frizz\/proj-1\/rpc\/schedulesList/)
+    assert.match(listed.stdout, /^ {2}sch_a1b2c3d4e5f6 — Triage new issues — Every weekday at 09:00\n {4}next run .* · profile: the project's new-thread default · not run yet$/m)
+
+    fake.seen.length = 0
+    const missing = await Promise.all([
+      run(["schedule", "add", "--title", "x", "--prompt", "x"], { env: worker(fake) }),
+      run(["schedule", "pause"], { env: worker(fake) }),
+      run(["schedule", "update", "sch_a1b2c3d4e5f6"], { env: worker(fake) }),
+      run(["schedule", "every-day"], { env: worker(fake) }),
+    ])
+    assert.match(missing[0]!.stderr, /`cron` is required to add a schedule/)
+    assert.match(missing[1]!.stderr, /`id` is required to pause a schedule/)
+    assert.match(missing[2]!.stderr, /`update` changes what you pass/)
+    assert.match(missing[3]!.stderr, /`action` must be one of "add", "list", "update", "pause", "resume", "remove", "run"/)
+    for (const ran of missing) assert.equal(ran.code, 1)
+    assert.deepEqual(fake.seen, [], "nothing incomplete reached the server")
+
+    const help = await run(["schedule", "--help"])
+    assert.match(help.stdout, /IT IS NOT `goal` OR `timer`\. A goal re-prompts THIS thread/)
+    assert.match(help.stdout, /THIS\s+MACHINE'S LOCAL TIME/)
+  } finally {
+    fake.close()
   }
 })
