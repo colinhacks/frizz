@@ -298,10 +298,10 @@ const HEARTBEAT_MS = 10_000
 export const APP_SOCKET_MAX_MESSAGE_BYTES = 1_048_576
 export const APP_SOCKET_MAX_LOGICAL_FRAME_BYTES = 4 * 1_024 * 1_024
 export const APP_SOCKET_MAX_OUTPUT_BUFFER_BYTES = 4 * 1_024 * 1_024
-// The most a resume replays before it answers `board-resync` instead. A replay goes out in one burst, so
-// it has to stay well inside the output buffer above (past it the socket is closed as a slow consumer,
-// and the reconnect would replay the same burst again); past ~1 MiB of deltas, reading the board over
-// gzipped HTTP is also simply the cheaper way to catch up.
+// The most a resume sends before it answers `board-resync` instead. Its catch-up goes out in one burst,
+// so it has to stay well inside the output buffer above (past it the socket is closed as a slow consumer,
+// and the reconnect would send the same burst again); past ~1 MiB of changed threads, reading the board
+// over gzipped HTTP is also simply the cheaper way to catch up.
 export const APP_SOCKET_MAX_REPLAY_BYTES = 1 * 1_024 * 1_024
 export const APP_SOCKET_MAX_CONNECTIONS = 64
 export const APP_SOCKET_MAX_SUBSCRIPTIONS = 32
@@ -634,14 +634,14 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   // `boardViews` is that — the thread as the newest delta carried it — kept from a bus subscription
   // made here, before any connection's, so it runs first and the patch is taken against the view from
   // BEFORE this delta. A thread no delta has carried since this server started has no entry and goes
-  // whole. A replay on resume always goes whole (`resumeBoard` encodes it), so this is only ever applied
-  // to the live delta that follows a connection's held seq.
+  // whole. A catch-up on resume always goes whole (`resumeBoard` encodes it), so this is only ever
+  // applied to the live delta that follows a connection's held seq.
   //
   // The views are the board's own objects, which are never written once published (shared delta.ts).
   const boardViews = new Map<string, ThreadView>()
   // The encodings of the delta being published now. A publish reaches every connection synchronously
-  // (bus.ts), so one slot is enough, and it keeps no frame alive past its publish; the ring holds the
-  // events themselves for a resume, which encodes its replay afresh.
+  // (bus.ts), so one slot is enough, and it keeps no frame alive past its publish; a resume encodes its
+  // catch-up afresh.
   let encodedFor: BoardDelta | null = null
   let wholeFrame: EncodedMessage | null | undefined
   let patchedFrame: EncodedMessage | null = null
@@ -1247,13 +1247,13 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     // THE BOARD CHANNEL CARRIES DELTAS, NEVER A BOARD. The client reads the board over HTTP (the
     // `boardState` query) and then names the (boot, seq) it holds with a {t:"board"} message; from then
-    // on this connection forwards every delta after that seq — the ones it missed first, from the
-    // board's ring of recent deltas, then live ones — and nothing before. `boardSeq` is the last seq
+    // on this connection forwards every change after that seq — what it missed first, as one catch-up
+    // delta (board.ts deltasSince), then live deltas — and nothing before. `boardSeq` is the last seq
     // this connection has delivered, null while the client has not asked (or must read the board
     // again). The bus is subscribed for the connection's whole life, so the notify/invalidation events
     // flow from the first frame; only board deltas wait for the client's seq.
     //
-    // Everything here is synchronous, from the ring read to the live subscription: no publish can land
+    // Everything here is synchronous, from the catch-up read to the live subscription: no publish can land
     // between the replay and the first live delta, and the seq check below would drop a duplicate if
     // one did. A board too big for one frame is therefore never a reason to leave the socket — the
     // only multi-megabyte board message there ever was is gone (it went out as the connect keyframe
@@ -1272,8 +1272,9 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     const sendBoardDelta = (event: BoardDelta, encoded?: EncodedMessage): void => {
       if (boardSeq === null || event.seq <= boardSeq) return
-      if (event.seq !== boardSeq + 1) {
-        // Not reachable from the ring, which is contiguous; refusing it beats delivering a hole.
+      // A live delta follows the last one sent; a catch-up (`from`) follows the seq the client named.
+      if (event.from !== undefined ? event.from !== boardSeq : event.seq !== boardSeq + 1) {
+        // Not reachable: the bus publishes in order and a resume is synchronous. Refusing beats a hole.
         resyncBoard("expired")
         return
       }
@@ -1297,9 +1298,14 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     const resumeBoard = (bootId: string, seq: number): void => {
       boardSeq = null
       if (bootId !== deps.bootId) return resyncBoard("boot")
+      // One catch-up delta (board.ts deltasSince): every thread that changed since `seq`, as it stands
+      // now, whatever the gap within this boot. It goes whole, never as patches: the views this
+      // connection could patch against are the ones it held at `seq`, which nothing here keeps. After
+      // it the client holds every thread as the newest delta left it, which is what `boardViews` holds,
+      // so the live deltas that follow patch exactly as they would have without the gap.
       const missed = deps.boardDeltasSince(seq)
       if (!missed) return resyncBoard(seq > deps.currentSeq() ? "ahead" : "expired")
-      // Encoded before anything is sent, so a replay too big to burst is answered with a resync rather
+      // Encoded before anything is sent, so a catch-up too big to burst is answered with a resync rather
       // than started and cut off.
       const frames: EncodedMessage[] = []
       let bytes = 0

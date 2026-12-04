@@ -41,7 +41,7 @@ import { navigate } from "../lib/navigation.ts"
 // pass WebSocket upgrades) falls back to SSE (api/socket.ts). The Console cannot: browsers allow about six
 // connections per host over HTTP/1.1, and an EventSource per project would hold one each, starving every
 // other request once five projects were open. So a feed whose socket never opened asks its project for
-// the deltas after the board it holds (`boardDeltas`, from the same ring a socket's resume replays) every
+// what changed after the board it holds (`boardDeltas`, the same catch-up a socket's resume sends) every
 // POLL_MS, and applies them through the very path a socket's deltas take; a `resync` answer reads the
 // board again. One short request per project per poll, none held open.
 //
@@ -481,7 +481,7 @@ class ProjectFeed {
           this.resume.resync()
           return true
         }
-        switch (deltaAction(this.seq, event.seq)) {
+        switch (deltaAction(this.seq, event.seq, event.from)) {
           case "apply": {
             const board = store.board ?? staged
             if (!board) {

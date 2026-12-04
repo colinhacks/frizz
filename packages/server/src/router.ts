@@ -3088,7 +3088,7 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
-    // The deltas after a board the client holds, from the ring a socket's resume replays — what the
+    // What changed after a board the client holds, as the catch-up a socket's resume sends — what the
     // Console polls for a project whose /ws never opened (@frizz/shared BoardDeltasResult has the why).
     boardDeltas: query({
       input: BoardDeltasInput,

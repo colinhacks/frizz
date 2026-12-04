@@ -8012,7 +8012,14 @@ const BoardDeltaEvent = z.object({
   upserts: z.array(ThreadView),
   removed: z.array(ThreadSlug),
   meta: BoardMeta.optional(),
-  // Only on a /ws connection that asked for patches (`?patch=1`, app-socket.ts), and never in the ring,
+  // Set only on a CATCH-UP (shared delta.ts BoardDiffer.since): one delta standing for every one published
+  // after the board held at `from`, with each thread that changed in between as it stands now. A resume
+  // answers with one, over the socket or from `boardDeltas`, so a client away for an hour is sent the
+  // threads that moved and not every delta that moved them. It applies to a board held at any seq from
+  // `from` up to `seq` (deltaAction); a client from before catch-ups (which ignores the field) sees a seq
+  // gap and reads the board whole, exactly as it did for a resume its ring could not cover.
+  from: z.number().int().min(0).optional(),
+  // Only on a /ws connection that asked for patches (`?patch=1`, app-socket.ts), and never on a catch-up,
   // over SSE or from `boardDeltas`: threads that CHANGED, each as the edits (wire-patch.ts diffJson)
   // that turn the view the client holds into the new one. A thread is in `upserts` or here, never both.
   // The client expands them back into upserts before applying the delta (web api/wirePatch.ts).
@@ -8063,10 +8070,11 @@ export type BoardDelta = Extract<ServerEvent, { type: "board-delta" }>
 
 // THE BOARD'S DELTAS OVER HTTP — the `boardDeltas` query. The Console's fallback when a project's /ws
 // never opens (web api/consoleFeed.ts): it cannot fall back to an EventSource per project, since those
-// hold one of the browser's ~six HTTP/1.1 connections to the host each, so it asks for the deltas after
-// the seq it holds, from the same ring a socket's resume replays (board.ts DeltaRing). `resync` says the
-// ring cannot answer — another boot, a seq older than the ring, or newer than anything published — and
-// the client reads the board whole, exactly as for a socket's board-resync.
+// hold one of the browser's ~six HTTP/1.1 connections to the host each, so it asks for what changed after
+// the seq it holds: the same catch-up a socket's resume sends (one delta with `from`, BoardDiffer.since),
+// or none when it is current. `resync` says no catch-up can be made — another boot, a seq from before the
+// oldest removal the board still remembers, or newer than anything published — and the client reads the
+// board whole, exactly as for a socket's board-resync.
 export const BoardDeltasInput = z.object({
   bootId: z.string().min(1).max(200),
   seq: z.number().int().min(0),
@@ -8589,11 +8597,12 @@ const SocketFileClientMsg = z.discriminatedUnion("t", [
   z.object({ t: z.literal("sub"), topic: z.literal("file"), path: SocketFilePath }).strict(),
   z.object({ t: z.literal("unsub"), topic: z.literal("file"), path: SocketFilePath }).strict(),
 ])
-// THE BOARD TOPIC: "I hold the board as of (bootId, seq); send me every delta after it." The socket
+// THE BOARD TOPIC: "I hold the board as of (bootId, seq); send me what changed after it." The socket
 // never carries a whole board. A client reads the board over HTTP (the `boardState` query, gzipped, with
-// the seq and boot it reflects), then sends this; the server replays the deltas it published since from
-// a bounded ring and streams the rest live. When it cannot (another boot, a seq older than the ring, a
-// seq it never published) it answers `board-resync` and the client reads the board over HTTP again. Sent
+// the seq and boot it reflects), then sends this; the server answers with one catch-up delta (`from`,
+// every thread changed since, as it stands now) and streams the rest live. When it cannot (another boot,
+// a seq from before the oldest removal it remembers, a seq it never published) it answers
+// `board-resync` and the client reads the board over HTTP again. Sent
 // again after every reconnect and every resync, so one message both starts and resumes the stream.
 //
 // Why (2026-10-14): a page load used to download the board twice, once over HTTP and once as the socket's
