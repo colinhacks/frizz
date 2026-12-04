@@ -13,7 +13,7 @@ import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type P
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
-import { FrizzLoader } from "./FrizzLoader.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 
 /**
@@ -113,13 +113,13 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
           and Newer move within the step: Back from any of them is the list. */}
       {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
       {changelog.isLoading ? (
-        <Loading />
+        <SheetLoader label="Loading changelog" />
       ) : changelog.error ? (
         <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
       ) : entries.length === 0 ? (
         <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
       ) : nav.release ? (
-        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <Loading />
+        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <SheetLoader label="Loading changelog" />
       ) : (
         <div className="px-5 pb-5 pt-3 phone:px-4">
           {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
@@ -132,16 +132,6 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
           {note ? <p className="mt-3 text-center text-[12px] text-muted-60 phone:text-[13px]">{note}</p> : null}
         </div>
       )}
-    </div>
-  )
-}
-
-// The house loader, at a sheet's size, centered on the sheet as a thread's is (ThreadSheet.tsx). It fades in
-// only once the wait has lasted 250ms, so the list the server already holds opens with no flash of it.
-function Loading() {
-  return (
-    <div data-changelog-loading className="flex h-full items-center justify-center">
-      <FrizzLoader label="Loading changelog" size={40} />
     </div>
   )
 }

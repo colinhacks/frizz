@@ -18,6 +18,7 @@ import { DrawerStopCheck } from "./DrawerStopCheck.tsx"
 import { HeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { LifecycleReadout } from "./ThreadLifecycle.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader.tsx"
 
 // One SUB-AGENT layer of the side-drawer stack: a right sheet (same slide/backdrop family as the
@@ -236,9 +237,7 @@ export function SubAgentSheet({
                 Transcript unavailable (agent completed or cleaned up).
               </div>
             ) : !bodyReady || q.isLoading || messages.length === 0 ? (
-              <div className="flex h-full items-center justify-center">
-                <span className="block h-5 w-5 rounded-full border-2 border-muted/50 border-t-transparent animate-spin" />
-              </div>
+              <SheetLoader label="Loading transcript" />
             ) : (
               // A child that dispatched children of its OWN renders Agent cards and completion
               // dividers in here. Without a slug those titles were dead text — the maintainer's "some

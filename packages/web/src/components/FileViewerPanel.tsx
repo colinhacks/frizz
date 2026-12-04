@@ -18,6 +18,7 @@ import { BinaryFileNotice, Frontmatter, FOOTER_STYLE, OpenAction, PdfView } from
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { useLightboxIslands } from "./Lightbox.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
+import { SheetLoader } from "./FrizzLoader.tsx"
 
 // The /full page's SPLIT file viewer: the same built-in markdown reader as MarkdownDrawer, framed as
 // a PANEL BESIDE the thread instead of a sheet over it — on /full the transcript is the whole point,
@@ -223,7 +224,7 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
         {pdf && body.data ? (
           <PdfView path={resolved} revision={body.data.modifiedAt} title={title} />
         ) : body.isLoading ? (
-          <div className="text-[13px] text-muted">Loading…</div>
+          <SheetLoader label="Loading file" />
         ) : body.error ? (
           <div className="text-[13px] text-danger-90">Couldn’t read this file: {(body.error as Error).message}</div>
         ) : body.data?.binary ? (
