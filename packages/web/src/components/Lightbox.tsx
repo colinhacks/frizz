@@ -1,5 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { ChevronLeft, ChevronRight, Download, ExternalLink, Play, Trash2, X, ZoomIn, ZoomOut } from "lucide-react"
+import { releaseFocusFrom, SheetPresence, useDialogPhase } from "../lib/sheetMotion.tsx"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { useSnapshot } from "valtio"
@@ -360,12 +361,16 @@ export function useLightboxIslands(ref: RefObject<HTMLElement | null>, html: str
  */
 export function LightboxHost() {
   const { lightbox } = useSnapshot(store)
-  if (!lightbox) return null
   // Its own provider for the header buttons' tooltips: the /full page hosts this outside every other.
+  // In a <SheetPresence>, so it fades out as it faded in, from wherever a swipe left it.
   return (
-    <TooltipProvider>
-      <LightboxViewer images={lightbox.images} index={lightbox.index} draft={!!lightbox.remove} />
-    </TooltipProvider>
+    <SheetPresence>
+      {lightbox && (
+        <TooltipProvider>
+          <LightboxViewer images={lightbox.images} index={lightbox.index} draft={!!lightbox.remove} />
+        </TooltipProvider>
+      )}
+    </SheetPresence>
   )
 }
 
@@ -419,14 +424,20 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 // and the path under the name is Frizz's attachment store, which tells them nothing. The viewer is there
 // to check the right picture is attached, so its one action is Remove.
 function LightboxViewer({ images, index, draft }: { images: readonly LightboxImage[]; index: number; draft: boolean }) {
+  // It fades out as every dialog does (lib/sheetMotion useDialogPhase), on a keyframe rather than a
+  // transition: a swipe sets the viewer's opacity inline, and an animation is the one thing that outranks it.
+  const { phase, drawn, onTransitionEnd: onExitEnd } = useDialogPhase()
   // On a phone the viewer takes a history entry of its own, so Back closes it and not the thread under
   // it (lib/backDismiss) — the same rule every sheet over a phone thread follows.
-  useBackClosesLayer(useIsMobile(), false, closeLightbox)
+  useBackClosesLayer(useIsMobile(), phase === "leaving", closeLightbox)
   const homeDir = useHomeDir()
   // Frizz opens this by writing store state, not through a Radix Trigger, so Radix has no element to
   // hand focus back to on close. Remember the thumbnail that opened it, as NewThreadDialog does.
   const opener = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null)
   const contentRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (phase === "leaving") releaseFocusFrom(contentRef.current, opener.current)
+  }, [phase])
   // The stage is held in STATE as well as in a ref, because the effect that wires its native listeners
   // has to run again once it exists: Radix's portal mounts the dialog's content a render AFTER this
   // component, so on the first pass there is no stage yet, and an effect keyed on anything else never
@@ -724,30 +735,37 @@ function LightboxViewer({ images, index, draft }: { images: readonly LightboxIma
   // A vertical swipe dims the viewer as it goes, so the release that closes it is already half done.
   const fade = 1 - Math.min(Math.abs(shown.pull.y) / (CLOSE_SWIPE * 3), 0.6)
 
+  if (!drawn) return null
   return (
-    <RadixDialog.Root open onOpenChange={(open) => { if (!open) closeLightbox() }}>
-      <RadixDialog.Portal>
+    <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) closeLightbox() }}>
+      {/* Drawn through its exit, closed (lib/sheetMotion useDialogPhase). */}
+      <RadixDialog.Portal forceMount>
         {/* Near-black in BOTH themes: a lightbox exists to put the picture on a neutral dark field, and
             a light-mode scrim would wash a dark screenshot out. 95% and blurred: at 90% the transcript's
             own text still read through around a narrow picture, and a light page came through as a
             muddy grey with its dark screenshots floating in it as blobs. */}
-        <RadixDialog.Overlay className={`overlay-in fixed inset-0 ${Z_DIALOG} bg-black/95 backdrop-blur-md`} style={{ opacity: fade }} />
+        <RadixDialog.Overlay data-sheet-phase={phase} className={`overlay-in lightbox-motion fixed inset-0 ${Z_DIALOG} bg-black/95 backdrop-blur-md`} style={{ opacity: fade }} />
         <RadixDialog.Content
           ref={contentRef}
           data-lightbox
+          data-sheet-phase={phase}
+          onAnimationEnd={onExitEnd}
           aria-modal="true"
           aria-describedby={image.caption ? captionId : undefined}
-          onEscapeKeyDown={handleDialogEscape}
+          onEscapeKeyDown={(event) => (phase === "leaving" ? event.preventDefault() : handleDialogEscape(event))}
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             contentRef.current?.focus({ preventScroll: true })
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault()
+            // Handed back as the exit started (above); a focus that went anywhere since stays there.
+            const active = document.activeElement
+            if (active && active !== document.body) return
             if (opener.current?.isConnected) opener.current.focus({ preventScroll: true })
           }}
           onKeyDown={onKeyDown}
-          className={`overlay-in fixed inset-0 ${Z_DIALOG} flex flex-col text-white outline-none`}
+          className={`overlay-in lightbox-motion fixed inset-0 ${Z_DIALOG} flex flex-col text-white outline-none`}
         >
           {/* The side padding clears a phone's rounded corners and notch in landscape. */}
           <header

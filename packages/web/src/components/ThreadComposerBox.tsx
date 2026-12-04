@@ -13,6 +13,7 @@ import { Composer } from "./Composer.tsx"
 import { ReadAndAnswerNote } from "./ReadAndAnswerNote.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { draftKey, mergeIntoDraft, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { noteFailedDraftOrigin, takeSupersededFailure } from "../lib/failedDelivery.ts"
 import { parseAccountAlias } from "../lib/signIn.ts"
@@ -381,8 +382,8 @@ function LocalThreadComposerBox({
           }}
         />
         {controls.status}
-        {signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}
-        {logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}
+        <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
+        <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
       </div>
     )
   }
@@ -418,8 +419,8 @@ function LocalThreadComposerBox({
         send={thread?.foreign ? undefined : { mode, onMode: setSendMode, running: behind, staged, steerable }}
       />
       {controls.status}
-      {signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}
-      {logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}
+      <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
+      <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
     </div>
   )
 }

@@ -32,6 +32,7 @@ import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./Pr
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { useProjectIconChange } from "./ProjectRail.tsx"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 import { MenuItem, MenuSeparator } from "./ui/Menu.tsx"
 
@@ -136,9 +137,10 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     host: (
       <>
         {icon.fileInput}
-        {choosingIcon ? <IconDialog project={project} icon={icon} onClose={() => setChoosingIcon(false)} /> : null}
-        {renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}
-        {removing ? <RemoveProjectDialog project={project} home={home} onRemoved={afterRemove} onClose={() => setRemoving(false)} /> : null}
+        {/* Each in a <SheetPresence>, so it fades out as it faded in (ui/Dialog). */}
+        <SheetPresence>{choosingIcon ? <IconDialog project={project} icon={icon} onClose={() => setChoosingIcon(false)} /> : null}</SheetPresence>
+        <SheetPresence>{renaming ? <RenameProjectDialog project={project} home={home} onRenamed={onRenamed} onClose={() => setRenaming(false)} /> : null}</SheetPresence>
+        <SheetPresence>{removing ? <RemoveProjectDialog project={project} home={home} onRemoved={afterRemove} onClose={() => setRemoving(false)} /> : null}</SheetPresence>
       </>
     ),
   }
