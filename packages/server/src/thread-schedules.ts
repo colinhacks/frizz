@@ -1,5 +1,5 @@
-import { describeCron, nextCronRun, parseCron, type ScheduleView } from "@frizz/shared"
-import type { Storage, ThreadScheduleRow } from "./storage.ts"
+import { describeCron, localClock, nextCronRun, parseCron, type ScheduleView } from "@frizz/shared"
+import type { ScheduleOutcome, Storage, ThreadScheduleRow } from "./storage.ts"
 
 // SCHEDULED THREADS (2026-12-05): the runner. A schedule is a prompt and a cron cadence (storage.ts
 // `thread_schedule`); each time it comes due this opens a FRESH thread with that prompt, through the same
@@ -28,7 +28,7 @@ import type { Storage, ThreadScheduleRow } from "./storage.ts"
 // the run it missed. Nobody wants five triage threads at once because the laptop was shut over a weekend.
 //
 // ONE RUN AT A TIME. A run that comes due while the thread the last run opened is still working (in the
-// board's Active band) is skipped, and says so: a slow run on a short cadence would otherwise stack a new
+// board's Active band) is skipped, and records that it was (`last_skipped`, not an error): a slow run on a short cadence would otherwise stack a new
 // thread every 15m on top of one still doing the same job. A thread that has rested, even one waiting on
 // the human, does not hold the next run back. Run now is the human's own act and is never skipped.
 //
@@ -42,7 +42,7 @@ export interface ScheduleRunnerDeps {
   /** Whether this thread, the one a schedule's last run opened, is still working (ONE RUN AT A TIME). */
   stillWorking?: (slug: string) => boolean | Promise<boolean>
   /** After a run's outcome is recorded, so the page can show it. */
-  onRun?: (schedule: ThreadScheduleRow, outcome: { threadSlug: string } | { error: string }) => void
+  onRun?: (schedule: ThreadScheduleRow, outcome: ScheduleOutcome) => void
   log?: { info(message: string): void; warn(message: string): void }
   now?: () => number
 }
@@ -58,9 +58,6 @@ export interface ScheduleRunner {
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err)).trim() || "the dispatch failed with no message"
-
-/** What a skipped run records as its outcome (ONE RUN AT A TIME). */
-export const SCHEDULE_SKIPPED_WORKING = "Skipped: the last run's thread was still working."
 
 export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
   const now = deps.now ?? Date.now
@@ -102,7 +99,9 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
       }
       // The run is claimed, so a skip spends it: the next one is already armed.
       if (row.last_thread_slug && deps.stillWorking && await Promise.resolve(deps.stillWorking(row.last_thread_slug)).catch(() => false)) {
-        deps.storage.recordScheduleOutcome(row.id, { error: SCHEDULE_SKIPPED_WORKING })
+        const outcome = { skipped: true } as const
+        deps.storage.recordScheduleOutcome(row.id, outcome)
+        deps.onRun?.(row, outcome)
         deps.log?.info(`schedule ${row.id} ("${row.title}") skipped a run: ${row.last_thread_slug} is still working`)
         continue
       }
@@ -144,12 +143,12 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
   }
 }
 
-/** What a scheduled run appends to its prompt, after a blank line: where the thread came from, and that
- *  the next run is not coming back to it. */
+/** What a scheduled run appends to its prompt, after a blank line: which schedule started the thread. The
+ *  human reads it in the thread's first message, so its time is written as the page writes one. */
 export function scheduledThreadFooter(row: Pick<ThreadScheduleRow, "title" | "cron">): string {
-  const description = describeCron(row.cron)
+  const description = describeCron(row.cron, localClock)
   const when = description.charAt(0).toLowerCase() + description.slice(1)
-  return `\n\nFrizz opened this thread on the schedule "${row.title}" (${when}). Each run gets its own thread, so this one starts fresh.`
+  return `\n\nStarted by schedule "${row.title}" (${when}).`
 }
 
 const isoOrNull = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
@@ -170,6 +169,7 @@ export function scheduleView(row: ThreadScheduleRow): ScheduleView {
     lastRunAt: isoOrNull(row.last_run_at),
     lastThread: row.last_thread_slug,
     lastError: row.last_error,
+    lastSkipped: row.last_skipped === 1,
     createdBy: row.created_by,
     createdAt: new Date(row.created_at).toISOString(),
   }

@@ -17,6 +17,7 @@ import { formatRuntimeElapsed } from "./durationLabels.ts"
 import {
   cronFromPreset,
   describeCron,
+  localClock,
   nextCronRun,
   parseCron,
   presetFromCron,
@@ -122,7 +123,7 @@ export function cadenceReadout(cron: string, nowMs: number): CadenceReadout {
   const parsed = parseCron(cron)
   // scheduleCronProblem has parsed it and found a next run, so neither fallback is reached.
   const nextRunMs = parsed.ok ? nextCronRun(parsed.spec, nowMs) ?? nowMs : nowMs
-  return { problem: null, description: describeCron(cron), nextRunMs }
+  return { problem: null, description: describeCron(cron, localClock), nextRunMs }
 }
 
 const DAY_MS = 86_400_000
@@ -144,12 +145,12 @@ export function nextRunReading(at: string | number | null, nowMs: number): strin
 
 /**
  * What the project menu's "Schedules…" row reads at its end, so whether any are running is read without
- * opening it: `2 on`, `1 paused` when every one is paused, `None`. Undefined while the list loads or
- * cannot be read, and then the row reads its label alone.
+ * opening it: `2 on`, or `1 paused` when every one is paused. Undefined when there are none, while the
+ * list loads, or when it cannot be read, and then the row reads its label alone.
  */
 export function schedulesStatus(schedules: readonly ScheduleView[] | undefined): string | undefined {
   if (!schedules) return undefined
-  if (schedules.length === 0) return "None"
+  if (schedules.length === 0) return undefined
   const on = schedules.filter((schedule) => schedule.enabled).length
   return on > 0 ? `${on} on` : `${schedules.length} paused`
 }
@@ -252,6 +253,6 @@ export function updateChangesSomething(input: ScheduleUpdateInput): boolean {
  */
 export function scheduleErrorText(error: string): string {
   const auth = /^AUTH_REQUIRED:(claude|codex)$/.exec(error.trim())
-  if (auth) return `${auth[1] === "claude" ? "Claude" : "Codex"} isn't signed in on this computer. Sign in from the prompt box, and the next run tries again.`
+  if (auth) return `${auth[1] === "claude" ? "Claude" : "Codex"} isn't signed in on this machine. Sign in from the prompt box; the next run will retry.`
   return error
 }

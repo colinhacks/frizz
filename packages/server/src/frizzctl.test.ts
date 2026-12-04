@@ -25,7 +25,7 @@ interface Fake { port: number; seen: Seen[]; close(): void; stateDir: string }
 
 const SCHEDULE_FIXTURE = {
   id: "sch_a1b2c3d4e5f6", title: "Triage new issues", prompt: "Triage.", cron: "0 9 * * 1-5", description: "Every weekday at 09:00",
-  enabled: true, nextRunAt: "2026-12-07T14:00:00.000Z", lastRunAt: null, lastThread: null, lastError: null, createdBy: null, createdAt: "2026-12-05T12:00:00.000Z",
+  enabled: true, nextRunAt: "2026-12-07T14:00:00.000Z", lastRunAt: null, lastThread: null, lastError: null, lastSkipped: false, createdBy: null, createdAt: "2026-12-05T12:00:00.000Z",
 }
 
 /** What a procedure answers when a test has nothing particular to say about it: the smallest result
@@ -1276,7 +1276,7 @@ test("`frizzctl models` lists models across all backends, ACP agents, `acp:<agen
 test("`schedule` adds as the calling thread, takes the id bare, and exits 2 on the server's refusal", async () => {
   const fake = await fakeFrizz((procedure, body) =>
     procedure === "scheduleCreate" && body.cron === "*/5 * * * *"
-      ? { status: 409, error: "A schedule can run at most every 15 minutes, because each run opens a new thread; this one runs more often." }
+      ? { status: 409, error: "Schedules can run at most every 15m." }
       : undefined)
   try {
     const added = await run(["schedule", "add", "--title", "Triage new issues", "--cron", "0 9 * * 1-5", "--prompt", "Triage the new issues.", "--model", "sonnet", "--effort", "HIGH"], { env: worker(fake) })
@@ -1288,7 +1288,7 @@ test("`schedule` adds as the calling thread, takes the id bare, and exits 2 on t
 
     const tight = await run(["schedule", "add", "--title", "x", "--cron", "*/5 * * * *", "--prompt", "x"], { env: worker(fake) })
     assert.equal(tight.code, 2)
-    assert.match(tight.stdout, /^`frizzctl schedule` was refused: A schedule can run at most every 15 minutes/)
+    assert.match(tight.stdout, /^`frizzctl schedule` was refused: Schedules can run at most every 15m/)
 
     fake.seen.length = 0
     for (const [argv, procedure, body] of [

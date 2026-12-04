@@ -6072,6 +6072,9 @@ export const ScheduleView = z.object({
   lastThread: z.string().nullable(),
   /** Why the newest run failed to open a thread (signed out, a runtime missing). Cleared by a run that opens one. */
   lastError: z.string().nullable(),
+  /** The newest run was skipped, because the thread the run before it opened was still working
+   *  (thread-schedules.ts, ONE RUN AT A TIME). Cleared by the next run that opens a thread or fails. */
+  lastSkipped: z.boolean(),
   /** The thread that made it with `frizzctl schedule add`; null when the human made it. */
   createdBy: z.string().nullable(),
   createdAt: z.string(),

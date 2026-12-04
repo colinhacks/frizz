@@ -3745,7 +3745,7 @@ export function createRouter(ctx: AppContext) {
             throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
           }
           if (ctx.storage.listSchedules().length >= SCHEDULES_MAX) {
-            throw new RpcRefusal(`This project already has ${SCHEDULES_MAX} schedules, the most it can hold. Remove one first.`)
+            throw new RpcRefusal(`This project already has the maximum of ${SCHEDULES_MAX} schedules. Delete one first.`)
           }
           const profile = await scheduleProfileWrite({ backend: input.backend ?? null, model: input.model ?? null, effort: input.effort ?? null })
           const id = `sch_${randomUUID().replace(/-/g, "").slice(0, 12)}`

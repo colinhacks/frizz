@@ -22,7 +22,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { CalendarClock, Loader2, Pencil, Play } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { SCHEDULE_PROMPT_MAX_CHARS, SCHEDULE_TITLE_MAX_CHARS, type ProjectCard, type ScheduleView, type SchedulesListResult } from "@frizz/shared"
+import { describeCron, localClock, SCHEDULE_PROMPT_MAX_CHARS, SCHEDULE_TITLE_MAX_CHARS, type ProjectCard, type ScheduleView, type SchedulesListResult } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { relativeAge, wallClock } from "../lib/activityTime.ts"
@@ -158,9 +158,6 @@ function ScheduleList({ project, onClose, onNew, onEdit }: {
       }
     >
       <div className={`flex flex-col gap-3 p-4 ${BODY}`}>
-        <p className="m-0">
-          Each run starts a new thread with the schedule's prompt. Times follow the clock of the computer running Frizz.
-        </p>
         {list.isPending ? (
           <p className="m-0 flex items-center gap-2"><Loader2 size={13} className="animate-spin" /> Loading schedules…</p>
         ) : list.isError ? (
@@ -173,7 +170,7 @@ function ScheduleList({ project, onClose, onNew, onEdit }: {
           <div data-schedule-empty="" className="flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-border px-4 py-6 text-center">
             <SCHEDULES_ICON size={18} className="text-muted-60" aria-hidden />
             <p className="m-0 text-fg/85">No schedules yet</p>
-            <p className="m-0 text-[11.5px] text-muted-80 phone:text-[13px]">Start a thread with the same prompt every hour, day or week.</p>
+            <p className="m-0 text-[11.5px] text-muted-80 phone:text-[13px]">Start a new thread on an hourly, daily, or weekly schedule.</p>
           </div>
         )}
       </div>
@@ -208,7 +205,7 @@ function ScheduleRow({ project, schedule, onEdit, onClose }: { project: ProjectC
     onSuccess: ({ slug }) => {
       void queryClient.invalidateQueries({ queryKey: key })
       const target = threadTarget(project.slug, slug)
-      showToast(`Started a run of ${schedule.title}`, target ? { link: { label: "Open thread", slug: target } } : undefined)
+      showToast(`Started ${schedule.title}`, target ? { link: { label: "Open thread", slug: target } } : undefined)
     },
     onError: (error) => {
       // The failed run is on the schedule now (its lastError), so the row is read again to show it.
@@ -237,12 +234,12 @@ function ScheduleRow({ project, schedule, onEdit, onClose }: { project: ProjectC
         </span>
       </div>
       <p className="m-0 min-w-0 truncate" data-schedule-cadence="">
-        {schedule.description}
+        {describeCron(schedule.cron, localClock)}
         <span className="text-muted-60"> · </span>
         {schedule.enabled
           ? next
             ? <span title={schedule.nextRunAt ? wallClock(Date.parse(schedule.nextRunAt), nowMs) : undefined}>Next run {next}</span>
-            : "Next run not set"
+            : "No upcoming run"
           : <span data-schedule-paused="" className="text-fg/70">Paused</span>}
       </p>
       {lastRun || schedule.lastThread ? (
@@ -267,7 +264,9 @@ function ScheduleRow({ project, schedule, onEdit, onClose }: { project: ProjectC
         </p>
       ) : null}
       {schedule.lastError ? (
-        <p data-schedule-error="" className="m-0 text-[11.5px] text-danger phone:text-[13px]">Couldn't open a thread: {scheduleErrorText(schedule.lastError)}</p>
+        <p data-schedule-error="" className="m-0 text-[11.5px] text-danger phone:text-[13px]">Last run failed: {scheduleErrorText(schedule.lastError)}</p>
+      ) : schedule.lastSkipped ? (
+        <p data-schedule-skipped="" className="m-0 text-[11.5px] text-muted-80 phone:text-[13px]">Last run skipped — previous thread was still running.</p>
       ) : null}
     </li>
   )
@@ -350,7 +349,6 @@ function ScheduleFormDialog({ project, schedule, onDone, onDelete }: {
             autoComplete="off"
             className={`${FIELD} border-border-strong`}
           />
-          <Hint>Each new thread starts with this name.</Hint>
         </Field>
         <Field label="Prompt" htmlFor="schedule-prompt">
           <textarea
@@ -515,15 +513,14 @@ function ScheduleModelField({ profile, onChange }: { profile: ScheduleProfile | 
         />
       </div>
       {shown && !shown.modelAvailable ? (
-        <p className="m-0 text-[11.5px] text-danger phone:text-[13px]">This model isn't available on this computer. Choose another, or runs will fail.</p>
+        <p className="m-0 text-[11.5px] text-danger phone:text-[13px]">This model isn't available on this machine. Choose another, or runs will fail.</p>
       ) : null}
       {profile === null ? (
-        <Hint>Follows the model new threads start on, whichever it is when a run comes due.</Hint>
+        <Hint>Uses the default new-thread model.</Hint>
       ) : profile !== undefined ? (
         <Hint>
-          Every run uses this model.{" "}
           <button type="button" data-schedule-follow-default="" onClick={() => onChange(null)} className="rounded-sm text-fg/80 underline decoration-border-strong underline-offset-2 outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60">
-            Follow the new-thread model instead
+            Use default model
           </button>
         </Hint>
       ) : null}
@@ -562,7 +559,7 @@ function DeleteScheduleDialog({ project, schedule, onBack, onDeleted }: {
       }
     >
       <div className={`flex flex-col gap-3 p-4 ${BODY}`}>
-        <p className="m-0">It stops opening threads. The threads it already opened stay where they are.</p>
+        <p className="m-0">Future runs will stop. Existing threads won't be deleted.</p>
         {remove.error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{errorText(remove.error)}</p> : null}
       </div>
     </Dialog>

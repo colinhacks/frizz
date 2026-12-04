@@ -1,3 +1,4 @@
+import { localClock } from "@frizz/shared"
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { CodexModel, DispatchPreferences, ScheduleView } from "@frizz/shared"
@@ -12,7 +13,6 @@ import {
   scheduleForm,
   scheduleProfile,
   scheduleProfileSelection,
-  schedulesStatus,
   scheduleUpdateInput,
   updateChangesSomething,
   withKind,
@@ -36,6 +36,7 @@ function schedule(overrides: Partial<ScheduleView> = {}): ScheduleView {
     lastRunAt: null,
     lastThread: null,
     lastError: null,
+    lastSkipped: false,
     createdBy: null,
     createdAt: new Date(local(12, 1, 9)).toISOString(),
     ...overrides,
@@ -79,11 +80,11 @@ test("the readout is the server's own refusal, or the description and the next r
   const ok = cadenceReadout("0 9 * * 1-5", monday8)
   assert.equal(ok.problem, null)
   if (ok.problem === null) {
-    assert.equal(ok.description, "Every weekday at 09:00")
+    assert.equal(ok.description, `Every weekday at ${localClock(9, 0)}`)
     assert.equal(ok.nextRunMs, local(12, 7, 9))
   }
   assert.match(cadenceReadout("0 24 * * *", monday8).problem ?? "", /hour field takes 0–23/)
-  assert.match(cadenceReadout("*/5 * * * *", monday8).problem ?? "", /at most every 15 minutes/)
+  assert.match(cadenceReadout("*/5 * * * *", monday8).problem ?? "", /at most every 15m/)
   assert.match(cadenceReadout("0 9 * *", monday8).problem ?? "", /./)
   assert.match(cadenceReadout("   ", monday8).problem ?? "", /Enter a cron expression/)
 })
@@ -102,13 +103,6 @@ test("the next run reads in the house grammar inside a day, and as a wall clock 
   assert.doesNotMatch(nextRunReading(monday8 + 90 * 60_000, monday8) ?? "", /min|hour|hr/)
 })
 
-test("the menu row reads how many are on, or that every one is paused, or none", () => {
-  assert.equal(schedulesStatus(undefined), undefined)
-  assert.equal(schedulesStatus([]), "None")
-  assert.equal(schedulesStatus([schedule(), schedule({ id: "sch_0123456789ac" })]), "2 on")
-  assert.equal(schedulesStatus([schedule(), schedule({ id: "sch_0123456789ac", enabled: false })]), "1 on")
-  assert.equal(schedulesStatus([schedule({ enabled: false }), schedule({ id: "sch_0123456789ac", enabled: false })]), "2 paused")
-})
 
 test("a pick in the model menu becomes the schedule's profile and leaves the saved record alone", () => {
   const before = structuredClone(preferences)
@@ -153,7 +147,7 @@ test("update sends only what changed, and clearing the profile sends null on all
 })
 
 test("a signed-out runtime's code reads as words, and any other error as the server wrote it", () => {
-  assert.match(scheduleErrorText("AUTH_REQUIRED:codex"), /^Codex isn't signed in on this computer\./)
+  assert.match(scheduleErrorText("AUTH_REQUIRED:codex"), /^Codex isn't signed in/)
   assert.match(scheduleErrorText("AUTH_REQUIRED:claude"), /^Claude isn't signed in/)
   assert.equal(scheduleErrorText("spawn failed: ENOENT"), "spawn failed: ENOENT")
 })

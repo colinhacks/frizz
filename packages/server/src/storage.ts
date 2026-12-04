@@ -460,7 +460,12 @@ export interface ThreadScheduleRow {
   last_run_at: number | null
   last_thread_slug: string | null
   last_error: string | null
+  /** 1 when the newest run was skipped because the last run's thread was still working. */
+  last_skipped: 0 | 1
 }
+
+/** How one run of a schedule ended (thread-schedules.ts). */
+export type ScheduleOutcome = { threadSlug: string } | { error: string } | { skipped: true }
 
 /** What a caller writes into a schedule: everything but its identity and its run history. */
 export interface ScheduleWrite {
@@ -956,9 +961,9 @@ export interface Storage {
    * a tick racing a restart, finds the value moved and must not open a thread.
    */
   claimScheduleRun(id: string, expectedNextRunAt: number, newNextRunAt: number | null, nowMs: number): boolean
-  /** A run's outcome: the thread it opened (clearing any old error), or why it opened none. `ranAtMs`
-   *  stamps `last_run_at` too, for a run that took no claim (`scheduleRunNow`). */
-  recordScheduleOutcome(id: string, outcome: { threadSlug: string } | { error: string }, ranAtMs?: number): void
+  /** A run's outcome, which replaces the one before it: the thread it opened, why it opened none, or that
+   *  it was skipped. `ranAtMs` stamps `last_run_at` too, for a run that took no claim (`scheduleRunNow`). */
+  recordScheduleOutcome(id: string, outcome: ScheduleOutcome, ranAtMs?: number): void
   // ---- REGISTERED PR WATCHERS --------------------------------------------------------------------
   // The same shape as the timers above and for the same reason: a thread may hold many, each with its own
   // identity, so the record of intent is a TABLE. `id` is minted by the caller so the row and the
@@ -1529,6 +1534,7 @@ export const STORAGE_SCHEMA = `
       last_run_at      INTEGER,
       last_thread_slug TEXT,
       last_error       TEXT,
+      last_skipped     INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (project_id, id)
     );
     CREATE INDEX IF NOT EXISTS thread_schedule_due
@@ -1805,6 +1811,9 @@ export function ensureStorageSchema(db: Database): void {
     // `thread_done.archive_at_rest` (2026-12-02): `frizzctl done --archive`, a thread marking itself done
     // when its human asked it to. Set until the archive lands at the turn's end (router selfArchive).
     ["thread_done", "archive_at_rest INTEGER NOT NULL DEFAULT 0"],
+    // `thread_schedule.last_skipped` (2026-12-04, review of colinhacks/frizz#234): a run skipped because the
+    // last run's thread was still working. Its branch made the table without it.
+    ["thread_schedule", "last_skipped INTEGER NOT NULL DEFAULT 0"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2354,11 +2363,15 @@ export function createStorage(source: string | Database, projectId: string): Sto
     WHERE project_id = @project_id AND id = @id AND enabled = 1 AND next_run_at = @expectedNextRunAt
   `)
   const scheduleThreadStmt = scope.prepare(`
-    UPDATE thread_schedule SET last_thread_slug = @threadSlug, last_error = NULL, last_run_at = COALESCE(@ranAtMs, last_run_at)
+    UPDATE thread_schedule SET last_thread_slug = @threadSlug, last_error = NULL, last_skipped = 0, last_run_at = COALESCE(@ranAtMs, last_run_at)
     WHERE project_id = @project_id AND id = @id
   `)
   const scheduleErrorStmt = scope.prepare(`
-    UPDATE thread_schedule SET last_error = @error, last_run_at = COALESCE(@ranAtMs, last_run_at)
+    UPDATE thread_schedule SET last_error = @error, last_skipped = 0, last_run_at = COALESCE(@ranAtMs, last_run_at)
+    WHERE project_id = @project_id AND id = @id
+  `)
+  const scheduleSkippedStmt = scope.prepare(`
+    UPDATE thread_schedule SET last_skipped = 1, last_error = NULL, last_run_at = COALESCE(@ranAtMs, last_run_at)
     WHERE project_id = @project_id AND id = @id
   `)
   const scheduleWrite = (write: ScheduleWrite) => ({
@@ -3553,7 +3566,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
       claimScheduleStmt.run({ id, expectedNextRunAt, newNextRunAt, nowMs }).changes > 0,
     recordScheduleOutcome: (id, outcome, ranAtMs) => {
       if ("threadSlug" in outcome) scheduleThreadStmt.run({ id, threadSlug: outcome.threadSlug, ranAtMs: ranAtMs ?? null })
-      else scheduleErrorStmt.run({ id, error: outcome.error, ranAtMs: ranAtMs ?? null })
+      else if ("error" in outcome) scheduleErrorStmt.run({ id, error: outcome.error, ranAtMs: ranAtMs ?? null })
+      else scheduleSkippedStmt.run({ id, ranAtMs: ranAtMs ?? null })
     },
     armThreadTimer: (timer) => void armTimerStmt.run({ ...timer, description: timer.description?.trim() || null }),
     listThreadTimers: (slug, opts) =>

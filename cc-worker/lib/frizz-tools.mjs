@@ -2556,6 +2556,7 @@ function scheduleLines(s) {
     `profile: ${profile}`,
     s.lastThread ? `last thread ${s.lastThread}` : s.lastRunAt ? null : "not run yet",
     s.lastError ? `last run FAILED: ${s.lastError}` : null,
+    s.lastSkipped ? "last run SKIPPED: the thread the run before it opened was still working" : null,
     s.createdBy ? `made by ${s.createdBy}` : null,
   ].filter(Boolean)
   return `  ${s.id} — ${s.title} — ${s.description}\n    ${facts.join(" · ")}`

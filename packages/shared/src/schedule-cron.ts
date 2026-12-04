@@ -205,10 +205,8 @@ export function cronMinGapMs(spec: CronSpec, fromMs: number, runs = 100): number
 export function scheduleCronProblem(expr: string, nowMs: number): string | null {
   const parsed = parseCron(expr)
   if (!parsed.ok) return parsed.error
-  if (nextCronRun(parsed.spec, nowMs) === undefined) return "This schedule never comes due: no date in the next five years matches it."
-  if (cronMinGapMs(parsed.spec, nowMs) < SCHEDULE_MIN_GAP_MS) {
-    return `A schedule can run at most every ${SCHEDULE_MIN_GAP_MS / 60_000} minutes, because each run opens a new thread; this one runs more often.`
-  }
+  if (nextCronRun(parsed.spec, nowMs) === undefined) return "This cron expression never matches a valid date."
+  if (cronMinGapMs(parsed.spec, nowMs) < SCHEDULE_MIN_GAP_MS) return `Schedules can run at most every ${SCHEDULE_MIN_GAP_MS / 60_000}m.`
   return null
 }
 
@@ -227,13 +225,22 @@ function listed(words: string[]): string {
   return words.length <= 1 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
 }
 
+/** A time of day in 24-hour form, `09:00`: how a worker reads a cadence beside its cron line. */
+export const clock24 = (hour: number, minute: number): string => `${pad(hour)}:${pad(minute)}`
+
+/** A time of day as this runtime's locale writes it (`9:00 AM` in en-US), the way the page writes every
+ *  other wall clock (web lib/activityTime.ts wallClock), so a cadence and its next run read alike. */
+export const localClock = (hour: number, minute: number): string =>
+  new Date(2000, 0, 1, hour, minute).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+
 /**
  * The expression as a sentence-case English phrase, for the shapes the web form offers and a few
  * neighbours (`Every hour at :15`, `Every day at 09:00`, `Every weekday at 09:00`, `Every Monday at
- * 09:00`, `Every Mon, Wed and Fri at 09:00`, `On day 1 of every month at 09:00`), in 24-hour time. Any
- * other expression reads as itself: a wrong paraphrase of a cron line is worse than the line.
+ * 09:00`, `Every Mon, Wed and Fri at 09:00`, `On day 1 of every month at 09:00`), its times written by
+ * `clock` (24-hour unless told otherwise). Any other expression reads as itself: a wrong paraphrase of a
+ * cron line is worse than the line.
  */
-export function describeCron(expr: string): string {
+export function describeCron(expr: string, clock: (hour: number, minute: number) => string = clock24): string {
   const parsed = parseCron(expr)
   if (!parsed.ok) return expr.trim()
   const s = parsed.spec
@@ -242,7 +249,7 @@ export function describeCron(expr: string): string {
   const anyDay = sameSet(s.dayOfMonth, ALL_DAYS) && sameSet(s.dayOfWeek, ALL_WEEKDAYS)
   if (sameSet(s.hour, ALL_HOURS)) return anyDay ? `Every hour at :${pad(minute)}` : expr.trim()
   if (s.hour.length !== 1) return expr.trim()
-  const at = `${pad(s.hour[0]!)}:${pad(minute)}`
+  const at = clock(s.hour[0]!, minute)
   if (anyDay) return `Every day at ${at}`
   if (s.dayOfMonthAny && sameSet(s.dayOfMonth, ALL_DAYS)) {
     if (sameSet(s.dayOfWeek, WORKWEEK)) return `Every weekday at ${at}`

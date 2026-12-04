@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { RpcRefusal } from "@frizz/rpc/server"
-import { ScheduleCreateInput, ScheduleUpdateInput, type BoardSnapshot, type DispatchInput, type DispatchPreferences, type Settings } from "@frizz/shared"
+import { localClock, ScheduleCreateInput, ScheduleUpdateInput, type BoardSnapshot, type DispatchInput, type DispatchPreferences, type Settings } from "@frizz/shared"
 import type { BoardManager } from "./board.ts"
 import type { AppContext } from "./context.ts"
 import type { DispatchOptions } from "./dispatch.ts"
@@ -16,7 +16,7 @@ import { createRouter } from "./router.ts"
 import Database from "./sqlite.ts"
 import { createStorage, type Storage } from "./storage.ts"
 import type { Tailer } from "./tailer.ts"
-import { createScheduleRunner, SCHEDULE_SKIPPED_WORKING, scheduledThreadFooter } from "./thread-schedules.ts"
+import { createScheduleRunner, scheduledThreadFooter } from "./thread-schedules.ts"
 
 const HOUR = 3_600_000
 const quiet = { info: () => {}, warn: () => {} }
@@ -157,7 +157,8 @@ test("a run that comes due while the last run's thread is still working is skipp
     await runner.tick()
     let row = t.storage.getSchedule(id)!
     assert.deepEqual(opened, [], "no second thread while the first is working")
-    assert.equal(row.last_error, SCHEDULE_SKIPPED_WORKING)
+    assert.equal(row.last_skipped, 1)
+    assert.equal(row.last_error, null)
     assert.equal(row.next_run_at, Date.parse("2026-12-05T13:00:00Z"), "the skipped run is spent")
     // Run now is the human's own act: never skipped.
     assert.deepEqual(await runner.runNow(id), { slug: "run-1" })
@@ -167,15 +168,15 @@ test("a run that comes due while the last run's thread is still working is skipp
     row = t.storage.getSchedule(id)!
     assert.deepEqual(opened, ["new", "new"])
     assert.equal(row.last_thread_slug, "run-2")
-    assert.equal(row.last_error, null)
+    assert.equal(row.last_skipped, 0)
     runner.stop()
   } finally { t.close() }
 })
 
-test("the footer says where the thread came from and that the next run is someone else's", () => {
+test("the footer names the schedule and its cadence, in the page's clock", () => {
   assert.equal(
     scheduledThreadFooter({ title: "Triage new issues", cron: "0 9 * * 1-5" }),
-    '\n\nFrizz opened this thread on the schedule "Triage new issues" (every weekday at 09:00). Each run gets its own thread, so this one starts fresh.',
+    `\n\nStarted by schedule "Triage new issues" (every weekday at ${localClock(9, 0)}).`,
   )
   assert.match(scheduledThreadFooter({ title: "Odd", cron: "*/30 9-17 * * 1-5" }), /\(\*\/30 9-17 \* \* 1-5\)/)
 })
@@ -228,8 +229,8 @@ test("scheduleCreate refuses a cadence the parser cannot read, or one under 15 m
     const create = (cron: string) => h.router.scheduleCreate.handler({ input: { title: "Triage", prompt: "Triage the issues.", cron } })
     await refusal(create("0 24 * * *"), /^The hour field takes 0–23; got 24\.$/)
     await refusal(create("0 9 * *"), /^A schedule takes five fields/)
-    await refusal(create("*/5 * * * *"), /^A schedule can run at most every 15 minutes/)
-    await refusal(create("0 0 30 2 *"), /never comes due/)
+    await refusal(create("*/5 * * * *"), /^Schedules can run at most every 15m/)
+    await refusal(create("0 0 30 2 *"), /never matches/)
     assert.deepEqual(h.storage.listSchedules(), [])
     // The wire shape refuses what no handler should see.
     assert.equal(ScheduleCreateInput.safeParse({ title: "", prompt: "x", cron: "0 9 * * *" }).success, false)
@@ -266,7 +267,7 @@ test("create, pause, resume, edit and delete: the next run follows the cadence a
     assert.equal(new Date(moved.nextRunAt!).getDay(), 5)
     assert.equal(moved.title, "Friday wrap-up")
     assert.equal(moved.prompt, "Triage the issues.")
-    await refusal(h.router.scheduleUpdate.handler({ input: { id: made.id, cron: "* * * * *" } }), /at most every 15 minutes/)
+    await refusal(h.router.scheduleUpdate.handler({ input: { id: made.id, cron: "* * * * *" } }), /at most every 15m/)
     await refusal(h.router.scheduleUpdate.handler({ input: { id: "sch_ffffffffffff", title: "x" } }), /There is no schedule sch_ffffffffffff/)
 
     assert.equal((await h.router.schedulesList.handler({ input: undefined })).schedules.length, 1)
