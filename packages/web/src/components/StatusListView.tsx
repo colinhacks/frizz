@@ -142,7 +142,7 @@ export function StatusListSkeleton({ status }: { status: string }) {
         <span className="skeleton-reveal flex h-[1lh] items-center text-[11px]" style={reveal}><Bone className="h-2 w-3.5 rounded-full" /></span>
       </header>
       {/* overflow-y-auto for the list's reserved scrollbar gutter (styles.css), so the rows are as wide as its. */}
-      <div role="status" aria-label={PROJECT_LOADER_LABEL} data-status-list-skeleton className="skeleton-reveal overflow-y-auto py-1.5 [mask-image:linear-gradient(to_bottom,black_55%,transparent)]" style={reveal}>
+      <div role="status" aria-label={PROJECT_LOADER_LABEL} data-status-list-skeleton data-scroll-view="one" className="skeleton-reveal overflow-y-auto py-1.5 [mask-image:linear-gradient(to_bottom,black_55%,transparent)]" style={reveal}>
         {SKELETON_TITLES.map((width, i) => (
           <div key={i} className={ROW_CLASS}>
             <div className="flex h-[1lh] items-center leading-snug"><Bone className="h-2.5 rounded-full" style={{ width }} /></div>
