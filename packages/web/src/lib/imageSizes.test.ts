@@ -30,6 +30,13 @@ test("a shrunken copy teaches no size, and keeps the one the server read when th
   learnImageSizes({ [banner]: [2880, 200] })
   assert.equal(learnLoadedImageSize(banner, 240, 17, localImageUrl(banner, { width: 240 })), false)
   assert.deepEqual(knownImageSize(banner), [2880, 200])
+
+  // Under a `srcset`, the size is corrected for density with the fraction dropped: a 240×57 copy of a
+  // 3440×824 file, drawn 223px wide, reports 223×52 (Chromium, measured by Pullfrog on #222), 2.7% off.
+  const wide = "/shots/wide.png"
+  learnImageSizes({ [wide]: [3440, 824] })
+  assert.equal(learnLoadedImageSize(wide, 223, 52, localImageUrl(wide, { width: 240 })), false)
+  assert.deepEqual(knownImageSize(wide), [3440, 824])
 })
 
 test("a shrunken copy whose shape disagrees corrects the shape at the file's known width", () => {
