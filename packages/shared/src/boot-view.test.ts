@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "./boot-view.ts"
+import { BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_RUNTIME_BACKGROUND_NOTE, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "./boot-view.ts"
 
 // The board reads what an update gets ready back out of the launcher's prepare title, so the reading has
 // to invert the spelling for every title the launcher can write, whatever the words are.
@@ -60,4 +60,21 @@ test("the running step's slot names the step, its reading, and what is worth a s
   assert.deepEqual(bootNow(view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }])), { state: "live", label: BOOT_STEP_LABELS.start.live, line: "Stopped 0.4.2 · 900ms" })
   assert.equal(bootNow(view("restart", [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }]), false, "Waiting for the old server").line, "Waiting for the old server")
   assert.deepEqual(bootNow(view("restart", [stopped]), true), { state: "done", label: BOOT_READY_LABEL })
+})
+
+// Open Frizz now leaves a runtime downloading behind the board: its step is done, but it is not ready.
+test("a runtime the boot stopped waiting on reads as finishing, never as ready", () => {
+  const behind: BootViewStep = { key: "claude", label: "Claude Code", version: "2.1.325", state: "done", note: BOOT_RUNTIME_BACKGROUND_NOTE }
+  const threads: BootViewStep = { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live" }
+  assert.equal(bootNow(view("update", [stopped, behind, codex, threads])).line, `Claude Code ${BOOT_RUNTIME_BACKGROUND_NOTE}`)
+  assert.equal(bootNow(view("update", [stopped, claude, codex, threads])).line, "Claude Code and Codex ready")
+})
+
+test("a stalled step with no reading holds its fill, and the slot names it stalled", () => {
+  const silent = view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "stalled", meta: "Nothing has answered for 12s" }])
+  const start = bootPhases(silent)[1]!
+  assert.equal(start.state, "stalled")
+  assert.equal(start.exact, undefined)
+  assert.equal(start.creep, undefined)
+  assert.deepEqual(bootNow(silent), { state: "stalled", label: BOOT_STEP_LABELS.start.live, line: "Nothing has answered for 12s" })
 })

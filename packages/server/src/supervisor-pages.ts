@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS } from "@frizz/shared/boot-view"
 import { DOCUMENT_ISOLATION_HEADERS, isDocumentNavigation, safeSameOriginTarget } from "./local-origin.ts"
 
 // The pages the DURABLE launcher draws itself, with no disposable child behind it: the recovery page a
@@ -198,6 +199,7 @@ const RECOVERY_STYLE = `
 .bars b{position:absolute;top:0;bottom:0;left:0;width:0;border-radius:99px;background:var(--accent)}
 .bars i.stalled b{background:color-mix(in srgb,var(--accent) 45%,var(--muted))}
 .bars i.live b::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgb(255 255 255/.35),transparent);animation:frizz-phase-sheen 1.4s ease-in-out infinite}
+.track.held .bars i.live b::after{animation:none;opacity:0}
 @keyframes frizz-phase-sheen{from{translate:-100% 0}to{translate:100% 0}}
 .names{font-size:11px}
 .names>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--muted) 65%,transparent)}
@@ -315,7 +317,7 @@ const RECOVERY_SCRIPT = `
   var WARN='<svg class="warn" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>'
 
   function say(text,live){probe.textContent=text;probe.setAttribute("data-live",live?"yes":"no")}
-  function halt(text,bad){stopped=true;clearTimeout(timer);clock=null;dot.setAttribute("data-state",bad?"bad":"idle");say(text,false);actions.hidden=false}
+  function halt(text,bad){stopped=true;clearTimeout(timer);clock=null;dot.setAttribute("data-state",bad?"bad":"idle");say(text,false);actions.hidden=false;hold()}
   function showLog(message){if(message){log.textContent=message;log.hidden=false}else{log.hidden=true}}
   function resume(){stopped=false;busy=false;delay=MIN;deadline=Date.now()+BUDGET;dot.removeAttribute("data-state");clearTimeout(timer);timer=setTimeout(tick,0)}
 
@@ -366,7 +368,7 @@ const RECOVERY_SCRIPT = `
   // A refused "Open Frizz now", read in the running step's slot until the next click: the footer's own line
   // is a screen reader's alone on a touch screen, and the slot is always on screen.
   var refused=""
-  var fills=[],run="",FOLLOW=450,CREEP=2500
+  var fills=[],run="",FOLLOW=${BOOT_FILL_FOLLOW_MS},CREEP=${BOOT_FILL_CREEP_MS},SETTLED=${BOOT_FILL_CREEP_SETTLED_MS}
   function phases(view){
     var ps=view.phases
     if(!ps){track.hidden=true;nowBox.hidden=true;steps.classList.remove("sr");return}
@@ -384,7 +386,7 @@ const RECOVERY_SCRIPT = `
       if(p.exact==null&&p.creep&&(f.exact!=null||!f.creep||f.creep[0]!==p.creep[0]||f.creep[1]!==p.creep[1])){f.base=Math.max(f.v,p.creep[0]);f.since=t}
       f.exact=p.exact;f.creep=p.creep
     })
-    track.hidden=false;steps.classList.add("sr")
+    track.hidden=false;steps.classList.add("sr");track.classList.remove("held");kick()
     var now=view.now
     if(now){
       nowBox.hidden=false;nowBox.className="now "+now.state;mark(nowIc,now.state)
@@ -396,17 +398,29 @@ const RECOVERY_SCRIPT = `
       parts.forEach(function(part,k){var sp=document.createElement("span");if(k>0&&k<parts.length-1)sp.className="mid";sp.textContent=(k>0?" · ":"")+part;nowLine.appendChild(sp)})
     }
   }
-  var still=matchMedia("(prefers-reduced-motion: reduce)").matches,last=performance.now()
-  requestAnimationFrame(function frame(t){
-    var dt=Math.min(100,t-last);last=t
+  // The frames run only while a fill is moving: each answer that brings phases starts them, and they stop
+  // once every fill is at its reading or at the end of its creep, or the page stops checking (hold()).
+  var still=matchMedia("(prefers-reduced-motion: reduce)").matches,last=0,raf=0
+  function frame(t){
+    var dt=Math.min(100,t-last),moving=false;last=t
     fills.forEach(function(f){
       var target=f.exact!=null?f.exact:f.creep?f.base+(f.creep[1]-f.base)*(1-Math.exp(-(t-f.since)/CREEP)):f.v
       target=Math.max(target,f.v)
-      f.v=still||target-f.v<0.0005?target:f.v+(target-f.v)*(1-Math.exp(-dt/FOLLOW))
-      f.b.style.width=(f.v*100).toFixed(2)+"%"
+      var v=still||target-f.v<0.0005?target:f.v+(target-f.v)*(1-Math.exp(-dt/FOLLOW))
+      if(v!==f.v)f.b.style.width=(v*100).toFixed(2)+"%"
+      f.v=v
+      if(target-v>=0.0005||(f.exact==null&&f.creep&&t-f.since<=SETTLED))moving=true
     })
-    requestAnimationFrame(frame)
-  })
+    raf=moving&&!stopped?requestAnimationFrame(frame):0
+  }
+  function kick(){if(!raf&&!stopped){last=performance.now();raf=requestAnimationFrame(frame)}}
+  // The page stopped checking or failed: nothing it shows is known to be running any more, so the track
+  // stops where it is, loses its sheen, and the running step its spinner.
+  function hold(){
+    cancelAnimationFrame(raf);raf=0;track.classList.add("held")
+    if(!nowBox.hidden&&nowBox.classList.contains("live"))mark(nowIc,"todo")
+    if(openNow.hidden)callout.hidden=true
+  }
 
   function render(view){
     heading.textContent=view.title

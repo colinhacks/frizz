@@ -21,11 +21,13 @@ import {
 } from "../api/restart.ts"
 import { formatCompactElapsed } from "../lib/durationLabels.ts"
 import {
+  CARD_SILENT_MS,
   READY_BEAT_MS,
   notePrepare,
   readyCardView,
   restartCardView,
   sightPrepare,
+  silentCardView,
   startRestartRecord,
   UPDATED_NOTICE,
   updatedNoticeText,
@@ -234,8 +236,12 @@ function useControlPlane(): { restarting: boolean; message: string | null; hold:
   }
   if (restarting && supervisorStatus?.progress) launcher.current = supervisorStatus.progress
   if (record.current) record.current = notePrepare(record.current, launcher.current)
-  const view = readyView ?? (restarting && record.current ? restartCardView(record.current, launcher.current, Date.now()) : undefined)
-  if (readyView === null && view) lastView.current = view
+  const drawn = readyView ?? (restarting && record.current ? restartCardView(record.current, launcher.current, Date.now()) : undefined)
+  if (readyView === null && drawn) lastView.current = drawn
+  // A launcher that stops answering reads as stalled on the card within seconds, not as a step still running.
+  const view = drawn && readyView === null && hold.silentSince !== null && hold.silentForMs >= CARD_SILENT_MS
+    ? silentCardView(drawn, formatCompactElapsed(hold.silentForMs))
+    : drawn
   // The supervisor's status line reads under the card only while the launcher sends no checklist of its own.
   const versions = record.current ? { from: record.current.from, to: record.current.to } : undefined
   return { restarting: restarting || readyView !== null, message: launcher.current ? null : snap.controlPlaneMessage, hold, view, ready: readyView !== null, versions }

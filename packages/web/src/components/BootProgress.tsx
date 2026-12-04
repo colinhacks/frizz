@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from "react"
 import { AlertTriangle, Check } from "lucide-react"
-import { bootNow, bootPhases, type BootPhase, type BootView, type BootViewStep } from "@frizz/shared"
+import { BOOT_FILL_CREEP_MS, BOOT_FILL_CREEP_SETTLED_MS, BOOT_FILL_FOLLOW_MS, bootNow, bootPhases, type BootPhase, type BootView, type BootViewStep } from "@frizz/shared"
 import { LiveDot } from "./LiveDot.tsx"
 
 // WHAT A RESTART OR AN UPDATE IS DOING, ON THE BOARD (2026-11-15). The launcher derives the view
@@ -170,9 +170,15 @@ export function BootSteps({ steps, className = "" }: { steps: BootViewStep[]; cl
 // and a footer of fixed height that holds the versions or "Open Frizz now". Every step is still listed for a
 // screen reader, in the order the launcher sends them.
 
-/** How long the fill takes to cover most of the way to a new reading, and to creep through a step's slice. */
-const FOLLOW_MS = 450
-const CREEP_MS = 2500
+/**
+ * The fills' motion (@frizz/shared, which the recovery page's script takes too). The ready frame is held for
+ * READY_BEAT_MS (500ms), in which the usual follow covers only two thirds of the way, so it fills at
+ * READY_FOLLOW_MS and the board's last frame shows every phase full.
+ */
+const FOLLOW_MS = BOOT_FILL_FOLLOW_MS
+const READY_FOLLOW_MS = 90
+const CREEP_MS = BOOT_FILL_CREEP_MS
+const CREEP_SETTLED_MS = BOOT_FILL_CREEP_SETTLED_MS
 
 interface FillState {
   v: number
@@ -182,20 +188,32 @@ interface FillState {
   creep?: [number, number]
 }
 
-/** Where a fill heads at `t`: the reading, or a slow approach to the end of the running step's slice. */
+/**
+ * Where a fill heads at `t`: the reading, or a slow approach to the end of the running step's slice, or,
+ * with neither (a stalled step), where it already is.
+ */
 export function fillTarget(state: FillState, t: number): number {
   if (state.exact !== undefined) return state.exact
-  const [, to] = state.creep ?? [0, 0]
-  return state.base + (to - state.base) * (1 - Math.exp(-(t - state.since) / CREEP_MS))
+  if (!state.creep) return state.v
+  return state.base + (state.creep[1] - state.base) * (1 - Math.exp(-(t - state.since) / CREEP_MS))
+}
+
+/** Whether a fill has stopped moving: at its reading, or held, or at the end of its creep. */
+export function fillSettled(state: FillState, t: number): boolean {
+  return Math.max(state.v, fillTarget(state, t)) - state.v < 0.0005 && (state.exact !== undefined || !state.creep || t - state.since > CREEP_SETTLED_MS)
 }
 
 /**
  * The track: one bar per phase, filled per animation frame so a reading glides in and a step with none
- * keeps moving. A fill never goes backwards within a run; a new set of phases is a new run.
+ * keeps moving. A fill never goes backwards within a run; a new set of phases is a new run. The frames
+ * run only while a fill is moving, and every new reading (a render) starts them again.
  */
 function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) {
   const fills = useRef<(HTMLElement | null)[]>([])
   const states = useRef<FillState[]>([])
+  const follow = useRef(FOLLOW_MS)
+  follow.current = ready ? READY_FOLLOW_MS : FOLLOW_MS
+  const kick = useRef<() => void>(() => {})
   const run = phases.map((phase) => phase.key).join()
   const heldRun = useRef(run)
   if (heldRun.current !== run) {
@@ -215,20 +233,35 @@ function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) 
   })
   useEffect(() => {
     const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
-    let last = performance.now()
-    let frame = requestAnimationFrame(function step(t) {
+    let frame = 0
+    let last = 0
+    const step = (t: number) => {
       const dt = Math.min(100, t - last)
       last = t
+      let moving = false
       states.current.forEach((state, i) => {
         const target = Math.max(state.v, fillTarget(state, t))
-        state.v = still || target - state.v < 0.0005 ? target : state.v + (target - state.v) * (1 - Math.exp(-dt / FOLLOW_MS))
+        const v = still || target - state.v < 0.0005 ? target : state.v + (target - state.v) * (1 - Math.exp(-dt / follow.current))
         const fill = fills.current[i]
-        if (fill) fill.style.width = `${(state.v * 100).toFixed(2)}%`
+        if (fill && v !== state.v) fill.style.width = `${(v * 100).toFixed(2)}%`
+        state.v = v
+        if (!fillSettled(state, t)) moving = true
       })
+      frame = moving ? requestAnimationFrame(step) : 0
+    }
+    kick.current = () => {
+      if (frame !== 0) return
+      last = performance.now()
       frame = requestAnimationFrame(step)
-    })
-    return () => cancelAnimationFrame(frame)
+    }
+    kick.current()
+    return () => {
+      cancelAnimationFrame(frame)
+      kick.current = () => {}
+    }
   }, [])
+  // Each render carries a reading (a poll, a tick, the ready frame): run the frames until it is reached.
+  useEffect(() => kick.current())
   return (
     // The names switch to their short spelling where four phases share a phone's width.
     <div aria-hidden="true" className="@container mt-4 grid gap-1">

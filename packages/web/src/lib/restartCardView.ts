@@ -117,6 +117,11 @@ export function restartCardView(record: RestartRecord, launcher: BootView | unde
   // An update's download view, shown while a source build holds the overlay up from the click, carries
   // its own steps and its own title. The restart's lead row would repeat it, so it is not added there.
   if (launcher && launcher.kind === "prepare") return { ...launcher, elapsedMs: Math.max(launcher.elapsedMs, elapsedMs) }
+  // A launcher that replaced itself (an update of the launcher, or frizz-dev re-running after its build)
+  // reports its first boot, "Starting Frizz". To the reader it is the same restart, so the card keeps its
+  // kind and title, and with them its track: a "start" view alone would drop the Download or Build and
+  // Stop phases mid-run.
+  if (launcher && launcher.kind === "start") return { ...launcher, kind: record.kind, title: bootViewTitle(record.kind, record.to), elapsedMs, steps: lead ? [lead, ...launcher.steps] : launcher.steps }
   if (launcher) return { ...launcher, elapsedMs, steps: lead ? [lead, ...launcher.steps] : launcher.steps }
   return {
     kind: record.kind,
@@ -165,6 +170,34 @@ export function readyCardView(last: BootView, version: string | undefined): Boot
 
 /** How long the ready frame holds before the page reloads or the card closes. */
 export const READY_BEAT_MS = 500
+
+/**
+ * Silence the card shows. The launcher answers the status poll all through a restart, its own child down
+ * or not, so a launcher that stops answering is gone (killed, crashed) or out of reach. The card used to
+ * go on as if the step were running until the hold's three-minute deadline put up "Frizz did not come
+ * back", and the phase track's creeping fill made that read as further along than a spinner had.
+ */
+export const CARD_SILENT_MS = 10_000
+
+/**
+ * The card's view once nothing has answered for `silentFor` (house grammar): the running step, or the next
+ * one if none runs, is stalled, with the silence as its reading. The next answer replaces it.
+ */
+export function silentCardView(view: BootView, silentFor: string): BootView {
+  const running = view.steps.findIndex((step) => step.state === "live" || step.state === "stalled")
+  const at = running >= 0 ? running : view.steps.findIndex((step) => step.state === "todo")
+  if (at < 0) return view
+  const silent: BootView = {
+    ...view,
+    openNow: false,
+    steps: view.steps.map((step, i) => (i === at ? { ...step, state: "stalled", meta: `Nothing has answered for ${silentFor}` } : step)),
+  }
+  // Nothing is there to take "Open Frizz now", so neither the button nor the words about it stay.
+  delete silent.callout
+  delete silent.hint
+  delete silent.opening
+  return silent
+}
 
 // What a reloading tab leaves for the page it reloads into, so that page can say the update worked. Per
 // tab (sessionStorage), read once. `dev` marks a development build's update (the launcher's `dev`), whose

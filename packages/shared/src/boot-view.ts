@@ -64,6 +64,12 @@ export interface BootView {
 /** The runtimes a boot may fetch, by the names every surface gives them. */
 export const BOOT_RUNTIME_NAMES = { claude: "Claude Code", codex: "Codex" } as const
 
+/**
+ * A runtime's reading once a boot stopped waiting on it ("Open Frizz now"): its step is done, but the
+ * download is not, so a card that sums up the runtimes must not call it ready.
+ */
+export const BOOT_RUNTIME_BACKGROUND_NOTE = "finishing in the background"
+
 /** The server's own steps, by their keys, in each state the checklist draws them. */
 export const BOOT_STEP_LABELS = {
   stop: { live: "Stopping the server", done: "Stopped the server" },
@@ -141,6 +147,16 @@ export const BOOT_PHASE_LABELS: Record<BootPhaseKey | "build", { label: string; 
 /** The running step's slot once every step is done. */
 export const BOOT_READY_LABEL = "Opening the board"
 
+/**
+ * The fills' motion, for both of the card's renderers (web BootProgress.tsx PhaseTrack and the recovery
+ * page's inline script, which takes them as literals): how long a fill takes to cover most of the way to a
+ * new reading, how long a step with none takes to creep most of the way through its slice, and the age at
+ * which a creep has covered all but a quarter of a percent of it and the frames can stop.
+ */
+export const BOOT_FILL_FOLLOW_MS = 450
+export const BOOT_FILL_CREEP_MS = 2500
+export const BOOT_FILL_CREEP_SETTLED_MS = 6 * BOOT_FILL_CREEP_MS
+
 export interface BootPhase {
   key: BootPhaseKey
   label: string
@@ -150,7 +166,8 @@ export interface BootPhase {
   exact?: number
   /**
    * With no reading, the running step's slice of the phase, [from, to]: a surface moves the fill slowly
-   * inside it, so the bar never stands still and never claims the step is done.
+   * inside it, so the bar keeps moving for the first seconds of a step and never claims the step is done.
+   * Neither this nor `exact` (a stalled step with no reading): the fill holds where it is.
    */
   creep?: [number, number]
 }
@@ -197,6 +214,8 @@ export function bootPhases(view: BootView, ready = false): BootPhase[] {
     if (!live) return done > 0 && done === own.length ? { ...base, state: "done", exact: 1 } : { ...base, state: "todo", exact: own.length ? done / own.length : 0 }
     const state = live.state === "stalled" ? "stalled" : "live"
     if (typeof live.fraction === "number") return { ...base, state, exact: (done + Math.max(0, Math.min(1, live.fraction))) / own.length }
+    // A stalled step with no reading holds its fill where it is: creeping on would read as progress.
+    if (state === "stalled") return { ...base, state }
     return { ...base, state, creep: [done / own.length, (done + 0.75) / own.length] }
   })
 }
@@ -221,8 +240,11 @@ export function bootNow(view: BootView, ready = false, detail?: string | null): 
   if (!live) return { state: "done", label: BOOT_READY_LABEL }
   const done = view.steps.filter((step) => step.state === "done")
   const runtimes = done.filter((step) => step.key in BOOT_RUNTIME_NAMES)
+  // A runtime the boot stopped waiting on is still downloading, so it is named as that and not as ready.
+  const behind = runtimes.filter((step) => step.note === BOOT_RUNTIME_BACKGROUND_NOTE)
+  const names = (steps: BootViewStep[]) => steps.map((step) => step.label).join(" and ")
   let line = live.meta ?? (detail?.trim() || undefined)
-  if (!line && live.key === "threads" && runtimes.length > 0) line = `${runtimes.map((step) => step.label).join(" and ")} ready`
+  if (!line && live.key === "threads" && runtimes.length > 0) line = behind.length > 0 ? `${names(behind)} ${BOOT_RUNTIME_BACKGROUND_NOTE}` : `${names(runtimes)} ready`
   const last = done.at(-1)
   if (!line && last) line = [`${last.label}${last.version ? ` ${last.version}` : ""}`, last.note].filter(Boolean).join(" · ")
   return {
