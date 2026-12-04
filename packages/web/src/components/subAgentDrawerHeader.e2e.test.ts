@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE SUB-AGENT DRAWER'S HEADER reads like a thread header: "Last active · ◔ context" under the name,
-// and the stop as the check at the far right — not a labelled button in a footer of its own — which
+// and the stop as the check at the far right (a ⋯ sheet on a phone) — not a labelled button in a footer of its own — which
 // gives way to how the run ended once it has. Driven off subagent-steer-fixture.html, whose mocked RPC
 // answers are the router's own shape.
 //
@@ -66,12 +66,21 @@ test("the sub-agent drawer states its facts in the header and stops from the hea
     assert.ok(narrow.stop)
 
     // On a phone the sheet is the whole screen and wears the phone's bar (ui/SheetHeader, since
-    // 2026-11-19): the thread header's own 56px, the facts on a second line under the title, and the
-    // check still on the bar.
-    const phone = await header(await open("rich", 430))
+    // 2026-11-19): the thread header's own 56px, the facts on a second line under the title, and in the
+    // check's place the thread header's ⋯, whose sheet names the stop and says what it ends
+    // (DrawerStopCheck): a touch screen has no tooltip to read a bare check by.
+    const phonePage = await open("rich", 430)
+    const phone = await header(phonePage)
     assert.equal(phone.height, 56, "the phone thread header's height")
-    assert.ok(phone.stop)
+    assert.ok(!phone.stop, "no bare check on a phone's bar")
     assert.match(phone.text, /Last active \d+s ago/)
+    await phonePage.click("[data-subagent-header] [data-drawer-actions]")
+    const row = await phonePage.waitForSelector("[data-drawer-stop-sheet] [data-stop-subagent]")
+    assert.match(await row!.evaluate((element) => (element as HTMLElement).innerText), /^Stop sub-agent\n\S/, "a labeled row with a line under it")
+    await new Promise((resolve) => setTimeout(resolve, 400)) // the sheet slides up
+    await row!.click()
+    await phonePage.waitForSelector("[data-subagent-header] [data-subagent-outcome=killed]")
+    await phonePage.waitForSelector("[data-drawer-stop-sheet]", { hidden: true })
 
     for (const [state, outcome, word] of [["settled", "completed", "Finished"], ["stopped", "killed", "Stopped"], ["failed", "failed", "Failed"]] as const) {
       const settled = await header(await open(state))

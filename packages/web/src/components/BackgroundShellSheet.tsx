@@ -16,7 +16,11 @@ import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { LiveDot } from "./LiveDot.tsx"
 
 // Shared by the command block and its no-command fallback so the two cannot drift apart.
-const commandBlockClass = `font-mono-keep overflow-x-auto whitespace-pre-wrap break-words ${BLOCK_RADIUS} border border-border bg-bg/75 px-4 py-2.5 text-[12px] leading-relaxed text-fg/85`
+// What a monitor's stop ends, on a phone's stop sheet (DrawerStopCheck): a Claude Code Monitor and a Frizz
+// monitor alike wake the worker from what their script prints.
+const MONITOR_STOP_DETAIL = "Ends the script. It won't wake the worker again."
+
+const commandBlockClass =`font-mono-keep overflow-x-auto whitespace-pre-wrap break-words ${BLOCK_RADIUS} border border-border bg-bg/75 px-4 py-2.5 text-[12px] leading-relaxed text-fg/85`
 
 export function BackgroundShellSheet({
   id,
@@ -110,7 +114,7 @@ export function BackgroundShellSheet({
       emptyText={isMonitor
         ? (state === "done" ? "It delivered no events." : "No events yet.")
         : (state === "done" ? "No output was captured." : "No output yet.")}
-      stop={!unavailable && query.data?.stoppable ? { label: isMonitor ? "Stop monitor" : "Stop shell", stopping, onStop: stop } : undefined}
+      stop={!unavailable && query.data?.stoppable ? { label: isMonitor ? "Stop monitor" : "Stop shell", detail: isMonitor ? MONITOR_STOP_DETAIL : "Ends the running command.", stopping, onStop: stop } : undefined}
       // A RUNNING shell frizz cannot reach states why where nothing offers to stop it, because "no
       // control and no explanation" is what sent the maintainer looking for a stop in the first place.
       // A finished shell needs neither (its state readout already says "finished").
@@ -218,7 +222,7 @@ export function MonitorSheet({
             : `Frizz ran this every ${check.every} until it exited 0, then woke the worker.`
           : "Frizz keeps this script running, and every line it prints wakes the worker."}
       outputNote={lastRun ? `${checkRunClause(lastRun)} · ${formatAgo(lastRun.at)}` : undefined}
-      stop={!unavailable && data?.stoppable ? { label: "Stop monitor", stopping, onStop: stop } : undefined}
+      stop={!unavailable && data?.stoppable ? { label: "Stop monitor", detail: MONITOR_STOP_DETAIL, stopping, onStop: stop } : undefined}
     />
   )
 }
@@ -290,7 +294,7 @@ function OutputSheet({
   description?: string
   /** One sentence under the command saying what Frizz does with it (a monitor's drawer). */
   intro?: string
-  stop?: { label: string; stopping: boolean; onStop: () => void }
+  stop?: { label: string; detail: string; stopping: boolean; onStop: () => void }
   footer?: string
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
@@ -315,9 +319,10 @@ function OutputSheet({
             meta={stateLabel ? <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted-60">{stateLabel}</span> : undefined}
             // The stop, as the sub-agent drawer's: the header's far-right check (DrawerStopCheck), only
             // for an operation frizz can really end. `-mr-1` puts its ink 21px from the edge, where the
-            // thread header's sits — this header's `px-4` is 4px wider than that one's `px-3`.
+            // thread header's sits — this header's `px-4` is 4px wider than that one's `px-3`. A phone's bar
+            // pads both alike (PHONE_SHEET_BAR), so there it takes none.
             actions={stop
-              ? <span className="-mr-1 flex shrink-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} stopping={stop.stopping} onStop={stop.onStop} /></span>
+              ? <span className="-mr-1 flex shrink-0 phone:mr-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} sheetDetail={stop.detail} stopping={stop.stopping} onStop={stop.onStop} /></span>
               : undefined}
             onClose={close}
           />
