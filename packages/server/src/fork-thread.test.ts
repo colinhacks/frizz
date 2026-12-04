@@ -312,6 +312,8 @@ test("a thread keeps its newest asides, and forgets them with the thread", () =>
     assert.equal(storage.getThreadAside("a70")?.question, "q70", "the newest 50 are kept")
     assert.equal(storage.updateThreadAside("a119", { status: "done", answer: "yes", steps: "[]", error: null }), true)
     assert.equal(storage.getThreadAside("a119")?.answer, "yes")
+    assert.deepEqual(storage.listThreadAsides("t", 3).map((a) => [a.id, a.answer]), [["a119", "yes"], ["a118", ""], ["a117", ""]], "the rail lists the newest first, answers and all")
+    assert.deepEqual(storage.listThreadAsides("other", 3), [])
     storage.forgetSession("t")
     assert.equal(storage.getThreadAside("a119"), undefined)
   } finally {

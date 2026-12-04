@@ -6417,6 +6417,11 @@ export const AsideRunView = z.object({
   ahead: z.number().int().nonnegative().optional(),
 }).strict()
 export type AsideRunView = z.infer<typeof AsideRunView>
+// A thread's asides, newest first, for the rail that lists them (web FocusRail).
+export const ThreadAsidesInput = z.object({ slug: ThreadSlug }).strict()
+export type ThreadAsidesInput = z.infer<typeof ThreadAsidesInput>
+export const ThreadAsidesResult = z.object({ asides: z.array(AsideRunView) }).strict()
+export type ThreadAsidesResult = z.infer<typeof ThreadAsidesResult>
 
 // Dismiss a FAILED send — the × on its bubble, or the second half of Edit (the text goes back into the
 // prompt box first). Only a failed entry can go: every other ledger state belongs to its transport.

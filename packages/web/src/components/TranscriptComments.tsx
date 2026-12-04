@@ -45,7 +45,11 @@ import {
   type SentComment,
   type SentEdit,
   type TranscriptComment,
+  buildMessageWithComments,
 } from "../lib/transcriptComments.ts"
+import { askAside } from "../lib/aside.ts"
+import { offersFork } from "../lib/forkDividers.ts"
+import { useThreadSnapshot } from "../hooks.ts"
 
 // INLINE COMMENTS, DRAWN. lib/transcriptComments.ts says what a comment is and what a send carries; this
 // draws them on a thread's surface: the Comment button over a selection in an agent message, the highlight
@@ -68,6 +72,8 @@ import {
 export type Draft = Omit<TranscriptComment, "id" | "text">
 
 export interface TranscriptComments {
+  /** The thread the comments are on. */
+  slug: string
   /** The pending comments, in transcript order. */
   comments: readonly TranscriptComment[]
   /** The comment being written, whose card is open. */
@@ -164,6 +170,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   const focusRef = useRef(focus)
   focusRef.current = focus
   return useMemo<TranscriptComments>(() => ({
+    slug,
     comments,
     draft,
     startDraft: (from) => {
@@ -221,7 +228,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setBars((n) => n + 1)
       return () => setBars((n) => n - 1)
     },
-  }), [comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
+  }), [slug, comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
@@ -420,6 +427,8 @@ function onTheWay(x: number, y: number, rects: DOMRect[]): boolean {
  */
 export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): ReactElement | null {
   const controller = useTranscriptComments()
+  const layerThread = useThreadSnapshot(controller?.slug)
+  const asideable = layerThread ? offersFork(layerThread) : false
   const coarse = useTouchPrimary()
   const projectDir = useProjectDir()
   const [paintKey] = useState(() => Symbol("transcript-comments"))
@@ -717,6 +726,12 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
 
   if (!controller || !root) return null
   const open = focus.id && !draft ? controller.comments.find((c) => c.id === focus.id) : undefined
+  // ASK ASIDE ON A PASSAGE (2026-12-04, colinhacks/frizz#216): a new comment's words, with the passage
+  // they are on, asked as a side question the thread never sees (lib/aside.ts) instead of left for the
+  // next send. A Claude thread's only (offersFork).
+  const askAsideOn = asideable && draft
+    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]))
+    : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
   // behind the keyboard the moment its box took focus, its 13px box made iOS zoom the page, and its
   // buttons were 26px. Only a TAP opens one there (`pinned`), since a finger has no hover to show one.
@@ -734,6 +749,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
               saved=""
               onClose={() => controller.cancelDraft()}
               onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
+              onAskAside={askAsideOn}
             />
           )}
         </SheetPresence>
@@ -796,6 +812,10 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
                 controller.cancelDraft()
               }}
               onCancel={() => controller.cancelDraft()}
+              onAskAside={askAsideOn && ((text) => {
+                askAsideOn(text)
+                controller.cancelDraft()
+              })}
             />
           </PopoverContent>
         )}
@@ -892,7 +912,7 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onClose }: {
+function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
   /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
   lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
@@ -900,6 +920,8 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onClose 
   saved: string
   onSave: (text: string) => void
   onDelete?: () => void
+  /** Ask the new comment aside instead (CommentCard). */
+  onAskAside?: (text: string) => void
   /** The sheet has closed. Unmount it. */
   onClose: () => void
 }): ReactElement {
@@ -935,6 +957,7 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onClose 
           onSave={(text) => dismiss(() => onSave(text))}
           onCancel={() => dismiss()}
           onDelete={onDelete && (() => dismiss(onDelete))}
+          onAskAside={onAskAside && ((text) => dismiss(() => onAskAside(text)))}
         />
       </div>
     </MobileBottomSheet>
@@ -968,7 +991,7 @@ function linesSubject(root: HTMLElement, draft: Draft): Subject {
  * 2026-11-18: "You should just be able to click into the box and start editing"), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
-function CommentCard({ saved, subject, onSave, onCancel, onDelete, onDirty, onEngage, touch = false }: {
+function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
   /** Drawn in a touch screen's sheet (CommentSheet): 16px words in a box, and the sheet's 46px buttons. */
   touch?: boolean
   /** The words as they stand, "" for a new comment. */
@@ -979,6 +1002,8 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onDirty, onEn
   onCancel: () => void
   /** Absent for a new comment, which has nothing to delete. */
   onDelete?: () => void
+  /** A new comment's other way out: asked aside, with its passage, instead of kept for the next send. */
+  onAskAside?: (text: string) => void
   onDirty: (dirty: boolean) => void
   onEngage?: () => void
 }): ReactElement {
@@ -1040,6 +1065,11 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onDirty, onEn
           {textarea("block min-h-[66px] w-full resize-none rounded-[12px] border border-border-strong bg-bg px-3 py-2.5 text-[16px] leading-[22px] text-fg outline-none [overflow-wrap:anywhere] placeholder:text-muted focus:border-muted")}
         </div>
         <SheetKeyboardFooter dataAttr="data-comment-sheet-footer">
+          {isNew && onAskAside && (
+            <button type="button" data-comment-aside disabled={!text} onClick={() => onAskAside(text)} className={`${SHEET_BUTTON} -ml-2.5 px-2.5 font-medium text-fg/80 active:bg-hover focus-visible:bg-hover disabled:opacity-35`}>
+              Ask aside
+            </button>
+          )}
           {onDelete && (
             <button type="button" data-comment-delete onClick={onDelete} className={`${SHEET_BUTTON} -ml-2.5 px-2.5 font-medium text-danger active:bg-hover focus-visible:bg-hover`}>
               Delete
@@ -1066,6 +1096,11 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onDirty, onEn
       <div className="-mx-3 -mb-2.5 mt-2.5 flex items-center justify-end gap-1 rounded-b-[7px] border-t border-border bg-fg/[0.03] px-3 py-[7px]">
         {isNew || changed ? (
           <>
+            {isNew && onAskAside && (
+              <button type="button" data-comment-aside disabled={!text} onClick={() => onAskAside(text)} className={`mr-auto -ml-2 ${GHOST_BUTTON} disabled:opacity-40`}>
+                Ask aside
+              </button>
+            )}
             <button type="button" onClick={onCancel} className={GHOST_BUTTON}>
               Cancel
             </button>

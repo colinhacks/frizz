@@ -991,6 +991,8 @@ export interface Storage {
   addThreadAside(aside: { id: string; slug: string; question: string; askedAtMs: number }, keep: number): void
   updateThreadAside(id: string, progress: { status: ThreadAsideRow["status"]; answer: string; steps: string; error: string | null }): boolean
   getThreadAside(id: string): ThreadAsideRow | undefined
+  /** A thread's newest asides, newest first. */
+  listThreadAsides(slug: string, limit: number): ThreadAsideRow[]
   // A label is a stable slot: re-registering it updates the destination without moving the row.
   upsertThreadLink(link: { id: string; slug: string; kind: "link" | "file"; label: string; target: string; createdAtMs: number }): ThreadLinkRow
   listThreadLinks(slug: string): ThreadLinkRow[]
@@ -2473,6 +2475,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "UPDATE thread_aside SET status = ?, answer = ?, steps = ?, error = ? WHERE project_id = @project_id AND id = ?",
   )
   const getThreadAsideStmt = scope.prepare<[string], ThreadAsideRow>("SELECT * FROM thread_aside WHERE project_id = @project_id AND id = ?")
+  const listThreadAsidesStmt = scope.prepare<[string, number], ThreadAsideRow>(
+    "SELECT * FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? ORDER BY asked_at DESC, rowid DESC LIMIT ?",
+  )
   const delThreadAsides = scope.prepare("DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ?")
   const findThreadWorktreeStmt = scope.prepare<[string, string], ThreadWorktreeRow>(
     "SELECT * FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? AND path = ?",
@@ -3415,6 +3420,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     },
     updateThreadAside: (id, p) => updateThreadAsideStmt.run(p.status, p.answer, p.steps, p.error, id).changes > 0,
     getThreadAside: (id) => getThreadAsideStmt.get(id),
+    listThreadAsides: (slug, limit) => listThreadAsidesStmt.all(slug, limit),
     listThreadLinks: (slug) => threadLinksBySlugStmt.all(slug),
     threadLinksBySlug: () => registryBySlug("thread_link", () => groupBySlug(threadLinksStmt.all()), sameRows),
     dropThreadLink: (slug, id) => dropThreadLinkStmt.run(slug, id).changes === 1,

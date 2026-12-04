@@ -116,6 +116,7 @@ export const REMOTE_ACCESS = {
   // An aside runs a model over the thread's conversation and reads the checkout, so it is a worker's reach.
   askAside: "full",
   asideRun: "full",
+  threadAsides: "full",
   adoptThread: "full",
   followUp: "full",
   dismissFailedFollowUp: "full",

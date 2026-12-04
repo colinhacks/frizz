@@ -82,6 +82,8 @@ import type {
   AskAsideResult,
   AsideRunInput,
   AsideRunView,
+  ThreadAsidesInput,
+  ThreadAsidesResult,
   SetOwnThreadTitleResult,
   GetOwnThreadRecurringPromptInput,
   OwnThreadRecurringPromptResult,
@@ -348,6 +350,7 @@ export interface Api {
   forkThread(input: ForkThreadInput): Promise<ForkThreadResult>
   askAside(input: AskAsideInput): Promise<AskAsideResult>
   asideRun(input: AsideRunInput): Promise<AsideRunView>
+  threadAsides(input: ThreadAsidesInput): Promise<ThreadAsidesResult>
   // THE PR WATCHER REGISTRY, called by `frizzctl watch-pr` rather than by this client. Declared here
   // for the same reason as its neighbours: rpc-contract.ts proves the two procedure NAME SETS are equal,
   // so an RPC the client cannot name is one nothing checks the shape of. No browser call site uses these.
@@ -613,6 +616,7 @@ export const PROCEDURES = {
   forkThread: "mutation",
   askAside: "mutation",
   asideRun: "query",
+  threadAsides: "query",
   addOwnPrWatch: "mutation",
   dropOwnPrWatch: "mutation",
   listOwnPrWatches: "mutation",

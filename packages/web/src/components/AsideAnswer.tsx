@@ -1,5 +1,6 @@
-// ASK ASIDE'S ANSWER (2026-12-04): a panel over the thread's prompt box, where the question was sent from
-// (the Send menu's "Ask aside", and holding Send on a phone). The server answers it from a read-only,
+// ASK ASIDE'S ANSWER (2026-12-04): a panel over the thread's prompt box, where the question was asked from
+// (`/btw`, or Ask aside on a comment), when no rail beside the thread lists its asides (FocusRail, which
+// draws the same answer there: AsideRail). The server answers it from a read-only,
 // unsaved copy of the thread's conversation up to its last finished turn (server aside.ts), and this panel
 // polls the run until it ends, the answer filling in as it is written. Nothing reaches the thread unless
 // the human takes the answer: Add to prompt puts the question and answer into the draft.
@@ -10,27 +11,13 @@
 // chunk (threadSurfaces.ts), loaded through lazySurfaces.tsx the first time an aside is asked.
 import { useQuery } from "@tanstack/react-query"
 import { Loader2, X } from "lucide-react"
-import type { AsideStatus } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { PopoverContent } from "./ui/Popover.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
-import { parseSentComments } from "../lib/transcriptComments.ts"
-
-/** The question and answer as one block of text, for the prompt box. */
-export function asideTranscript(question: string, answer: string): string {
-  return `Asked aside: ${question.trim()}\n\n${answer.trim()}`
-}
-
-/** The question as the panel's heading: the typed words, or, for a question that was only comments, theirs. */
-export function asideHeading(question: string): string {
-  const sent = parseSentComments(question)
-  if (!sent) return question.trim()
-  return sent.note.trim() || sent.items.map((item) => item.text.trim()).join(" · ")
-}
+import { asideHeading, asideStatusLine, asideTranscript, asideUnfinished } from "../lib/aside.ts"
 
 const POLL_MS = 1000
-const unfinished = (status: AsideStatus | undefined) => status === "waiting" || status === "running"
 
 export function AsideAnswer({ slug, question, id, onAdd, onClose }: {
   slug: string
@@ -45,26 +32,15 @@ export function AsideAnswer({ slug, question, id, onAdd, onClose }: {
     queryKey: ["asideRun", id],
     queryFn: () => rpc.asideRun({ slug, id: id! }),
     enabled: id !== undefined,
-    refetchInterval: (q) => (q.state.data && !unfinished(q.state.data.status) ? false : POLL_MS),
+    refetchInterval: (q) => (q.state.data && !asideUnfinished(q.state.data.status) ? false : POLL_MS),
     retry: false,
   })
   const shown = run.data
   const answer = shown?.answer ?? ""
   const answerHtml = useMarkdownHtml(answer)
   const status = shown?.status
-  const step = shown?.steps.at(-1)
 
-  const line = run.isError
-    ? { failed: true, text: (run.error as Error).message || "This aside is no longer available. Ask again." }
-    : !shown
-      ? { text: "Starting…" }
-      : status === "waiting"
-        ? { text: shown.ahead ? `${shown.ahead} ahead in queue…` : "Queued…" }
-        : status === "running"
-          ? { text: answer ? "Answering…" : step ?? "Reading thread…" }
-          : status === "failed"
-            ? { failed: true, text: shown.error ?? "Couldn't answer." }
-            : null
+  const line = asideStatusLine(shown, run.isError ? run.error as Error : null)
 
   return (
     <PopoverContent

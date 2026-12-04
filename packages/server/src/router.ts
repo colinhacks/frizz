@@ -34,6 +34,8 @@ import {
   AskAsideResult,
   AsideRunInput,
   AsideRunView,
+  ThreadAsidesInput,
+  ThreadAsidesResult,
   ForkThreadResult,
   childThreadFooter,
   type ThreadMessageSender,
@@ -293,7 +295,7 @@ import { threadProfileOptions, validateThreadProfile } from "./backend/thread-pr
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
-import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
+import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -325,6 +327,31 @@ const ASIDE_KEEP = 50
 /** An aside the table says is unfinished that this process is not answering: a restart lost it. */
 function unfinishedLost(id: string, status: string): boolean {
   return (status === "waiting" || status === "running") && !asides.isLive(id)
+}
+/** How many of a thread's asides its rail lists (threadAsides). */
+const ASIDE_LIST = 10
+/** An aside as the page reads it: one being answered, or one its thread keeps. */
+function asideView(row: ThreadAsideRow): AsideRunView {
+  const lost = unfinishedLost(row.id, row.status)
+  const steps = (() => {
+    try {
+      const list: unknown = JSON.parse(row.steps)
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []
+    } catch {
+      return []
+    }
+  })()
+  const ahead = row.status === "waiting" ? asides.ahead(row.id) : undefined
+  return {
+    id: row.id,
+    question: row.question,
+    at: new Date(row.asked_at).toISOString(),
+    status: lost ? "failed" : row.status,
+    answer: row.answer,
+    steps,
+    ...(lost ? { error: "Lost when Frizz restarted. Ask again." } : row.error ? { error: row.error } : {}),
+    ...(ahead !== undefined ? { ahead } : {}),
+  }
 }
 
 /** A watch on something Frizz's own GitHub sign-in cannot read. When a missing GitHub App install explains
@@ -3962,27 +3989,14 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         const row = ctx.storage.getThreadAside(input.id)
         if (!row || row.thread_slug !== input.slug) throw new RpcRefusal("This aside is no longer available. Ask again.")
-        const lost = unfinishedLost(row.id, row.status)
-        const steps = (() => {
-          try {
-            const list: unknown = JSON.parse(row.steps)
-            return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []
-          } catch {
-            return []
-          }
-        })()
-        const ahead = row.status === "waiting" ? asides.ahead(row.id) : undefined
-        return {
-          id: row.id,
-          question: row.question,
-          at: new Date(row.asked_at).toISOString(),
-          status: lost ? "failed" : row.status,
-          answer: row.answer,
-          steps,
-          ...(lost ? { error: "Lost when Frizz restarted. Ask again." } : row.error ? { error: row.error } : {}),
-          ...(ahead !== undefined ? { ahead } : {}),
-        }
+        return asideView(row)
       },
+    }),
+    // A thread's asides, newest first, for the rail beside it (web FocusRail), which polls while one runs.
+    threadAsides: query({
+      input: ThreadAsidesInput,
+      output: ThreadAsidesResult,
+      handler: async ({ input }) => ({ asides: ctx.storage.listThreadAsides(input.slug, ASIDE_LIST).map(asideView) }),
     }),
 
     // The × on a FAILED send's bubble, and the second half of its Edit (the client has already put the

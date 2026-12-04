@@ -34,12 +34,12 @@ import { PhoneCommentsLine, useTranscriptComments } from "./TranscriptComments.t
 import { buildMessageWithComments } from "../lib/transcriptComments.ts"
 import { offersFork } from "../lib/forkDividers.ts"
 import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
+import { parseThreadCommand, withThreadCommands } from "../lib/threadCommands.ts"
+import { askAside } from "../lib/aside.ts"
+import { registerForkBox } from "../lib/forkBox.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
 import { Popover, PopoverAnchor } from "./ui/Popover.tsx"
 import { AsideAnswer } from "./lazySurfaces.tsx"
-import type { SendAction } from "./SendSplitButton.tsx"
-
-// Which Ask aside is the newest, so the answer to an older one asked just before it is not put on screen.
-let asideSeq = 0
 
 // THE prompt box for a registered thread — the single block every "steer this thread" surface renders.
 // The <Composer> leaf was already shared; the ~14 lines AROUND it were not, and the queue card's copy had
@@ -187,7 +187,9 @@ function LocalThreadComposerBox({
   const controls = useThreadComposerControls(slug)
   const followUp = useEagerFollowUp(slug)
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
-  const slashSuggest = useMemo(() => () => fetchThreadSkills(slug), [slug])
+  // `/fork` and `/btw` (lib/threadCommands) head the list on a Claude thread, which is the one that has them.
+  const forkable = thread ? offersFork(thread as ThreadView) : false
+  const slashSuggest = useMemo(() => (forkable ? () => fetchThreadSkills(slug).then(withThreadCommands) : () => fetchThreadSkills(slug)), [slug, forkable])
   const [logoutFor, setLogoutFor] = useState<AccountBackend | null>(null)
 
   // The ⌘I roster and its tokens. DELETING A TOKEN IS THE REMOVAL GESTURE: whenever the draft or
@@ -235,6 +237,19 @@ function LocalThreadComposerBox({
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
 
   function send(interrupt = false) {
+    // `/fork` and `/btw` (lib/threadCommands) take the words after them, with the comments under them,
+    // somewhere other than this turn, before anything staged is taken: the answers on the cards and the
+    // ticks on the to-do list answer THIS thread, so they stay for its next send.
+    const command = forkable ? parseThreadCommand(message) : null
+    if (command) {
+      if (!command.text && !(transcriptComments?.comments.length)) {
+        showToast(command.name === "fork" ? "Type the fork's first message after /fork" : "Type the question after /btw")
+        return
+      }
+      if (command.name === "fork") sendAsFork(command.text)
+      else askAsideNow(command.text)
+      return
+    }
     const text = message.trim()
     // The answers staged on the cards ride this send, on the desktop box only: the phone bar's answers
     // go through its own sheet (PhoneQuestionCards), which this bar never registered a send for.
@@ -328,21 +343,17 @@ function LocalThreadComposerBox({
     surfaceExit?.sent?.()
   }
 
-  // SEND AS FORK and ASK ASIDE (2026-12-04, colinhacks/frizz#216): what is in the box, sent once somewhere
-  // other than this thread's turn: to a new thread that starts as a copy of this conversation up to its
-  // latest finished turn (server router.ts forkThread), or as a read-only question about it (server
-  // aside.ts), whose answer comes up over the box (AsideAnswer). Composed as a send is, from the typed words,
-  // the pending comments under them and the ⌘I context, and put back if the call fails. Never the answers
-  // staged on the cards or the ticks on the to-do list: those answer THIS thread. Claude threads only
-  // (offersFork), since both are a fork of its Claude session.
-  const forkable = thread ? offersFork(thread as ThreadView) : false
-  const typed = message.trim() !== "" || pendingComments > 0
-  function compose(): { text: string; putBack: () => void } | null {
-    if (!message.trim() && !(transcriptComments?.comments.length)) return null
+  // FORK and ASK ASIDE (2026-12-04, colinhacks/frizz#216): words sent once somewhere other than this thread's
+  // turn, by `/fork` and `/btw` (lib/threadCommands): to a new thread that starts as a copy of this
+  // conversation up to its latest finished turn (server router.ts forkThread), or as a read-only question
+  // about it (lib/aside.ts). Composed as a send is, from the words, the pending comments under them and the
+  // ⌘I context, and put back if the call fails. Claude threads only (offersFork), since both are a fork of
+  // its Claude session.
+  function compose(words: string): { text: string; putBack: () => void } {
     const draft = message
     const comments = transcriptComments?.take() ?? []
     const context = takeContextItems(slug)
-    const withComments = buildMessageWithComments(draft.trim(), comments)
+    const withComments = buildMessageWithComments(words, comments)
     const text = withComments ? buildMessageWithContext(withComments, context, projectDir) : ""
     const putBack = () => {
       mergeIntoDraft(key, draft)
@@ -351,9 +362,8 @@ function LocalThreadComposerBox({
     }
     return { text, putBack }
   }
-  function sendAsFork() {
-    const composed = compose()
-    if (!composed) return
+  function sendAsFork(words: string) {
+    const composed = compose(words)
     clearMessage()
     const screen = screenNow()
     showToast("Forking…", { spinner: true, sticky: true })
@@ -368,39 +378,33 @@ function LocalThreadComposerBox({
       },
     )
   }
-  function askAside() {
-    const composed = compose()
-    if (!composed) return
+  function askAsideNow(words: string) {
+    const composed = compose(words)
     clearMessage()
-    const asked = ++asideSeq
-    store.aside = { slug, question: composed.text }
     // On a phone the keyboard goes down, so the answer has the screen above the bar to itself.
     if (phoneBar && document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    rpc.askAside({ slug, question: composed.text }).then(
-      (res) => {
-        if (asked === asideSeq && store.aside?.slug === slug) store.aside = { slug, question: composed.text, id: res.id }
-      },
-      (error: Error) => {
-        if (asked === asideSeq && store.aside?.slug === slug) store.aside = null
-        composed.putBack()
-        showToast(`Ask aside failed: ${error.message.slice(0, 120)}`)
-      },
-    )
+    askAside(slug, composed.text, composed.putBack)
   }
-  const actions: SendAction[] | undefined = forkable
-    ? [
-        { key: "fork", name: "Send as fork", says: "Starts a new thread from this conversation.", disabled: !typed, run: sendAsFork },
-        { key: "aside", name: "Ask aside", says: "A side question this thread never sees.", disabled: !typed, run: askAside },
-      ]
-    : undefined
-  // Holding Send on a phone offers the same two, and Send now mid-turn, which a long press used to be.
-  const holdActions: SendAction[] = [
-    ...(actions ?? []),
-    ...(canInterrupt ? [{ key: "now", name: "Send now", says: "Interrupts the turn to send it now.", run: () => send(true) }] : []),
-  ]
-  // The aside on screen, when it is this thread's: over this box, on whichever surface draws it.
-  const aside = snap.aside?.slug === slug ? snap.aside : null
+  // THE HEADER'S FORK (HeaderActions, and the phone's actions sheet) acts on this box: words in it are the
+  // fork's first message and go now; an empty box starts `/fork ` for them, with the caret after it, focused
+  // in the click or tap that asked (lib/focusInTap.ts). A `/fork` already typed is the same Fork: its words
+  // go, or with none yet the caret goes after it.
   const boxRef = useRef<HTMLDivElement>(null)
+  const typedCommand = parseThreadCommand(message)
+  const typedFork = typedCommand?.name === "fork" ? typedCommand : null
+  const forkWords = typedFork ? typedFork.text : message.trim()
+  const forkEmpty = !forkWords && pendingComments === 0
+  const forkRef = useRef<{ fork: () => void; empty: () => boolean }>({ fork: () => {}, empty: () => true })
+  forkRef.current = {
+    empty: () => forkEmpty,
+    fork: () => {
+      if (!forkEmpty) return sendAsFork(forkWords)
+      focusInTap(() => boxRef.current?.querySelector("textarea"), { commit: () => { if (!typedFork) setMessage("/fork ") }, caretAtEnd: true })
+    },
+  }
+  useEffect(() => (forkable ? registerForkBox(slug, { fork: () => forkRef.current.fork(), empty: () => forkRef.current.empty() }) : undefined), [slug, forkable])
+  // The aside on screen, when it is this thread's: over this box, on whichever surface draws it.
+  const aside = snap.aside?.slug === slug && !(snap.asideRails[slug] > 0) ? snap.aside : null
   const asidePanel = aside ? (
     <AsideAnswer
       slug={slug}
@@ -486,7 +490,7 @@ function LocalThreadComposerBox({
                       ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
                       : undefined,
                   override: phoneBarOverride,
-                  holdActions,
+                  onLongPressSend: canInterrupt ? () => send(true) : undefined,
                   armed: pendingComments > 0,
                 }}
               />
@@ -534,7 +538,7 @@ function LocalThreadComposerBox({
               onUploadingChange={onUploadingChange}
               // An external session keeps the ↑: sending there takes the session over, and there is no turn
               // of Frizz's to steer or queue behind until it has.
-              send={thread?.foreign ? undefined : { mode, onMode: setSendMode, running: behind, staged, steerable, actions }}
+              send={thread?.foreign ? undefined : { mode, onMode: setSendMode, running: behind, staged, steerable }}
             />
           </div>
         </PopoverAnchor>

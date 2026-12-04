@@ -99,7 +99,7 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     await until("the two lines reached the worker as one message", async () => (await received(idle)).includes("phone one\\ntwo"))
     await page.close()
 
-    // Mid-turn: a tap queues, and a hold opens the menu whose last row sends now.
+    // Mid-turn: a tap queues, a hold sends now.
     page = await open(PHONE, `${boardUrl}?thread=${busy}`)
     assert.equal(await twoLines(page, composer, "queued"), "queued one\ntwo")
     await page.tap("[data-phone-send]")
@@ -109,11 +109,7 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     await page.touchscreen.touchStart(box!.x + box!.width / 2, box!.y + box!.height / 2)
     await new Promise((r) => setTimeout(r, 900))
     await page.touchscreen.touchEnd()
-    await page.waitForSelector("[data-send-hold-menu]", { visible: true })
-    assert.deepEqual(await page.$$eval("[data-send-hold-menu] [data-send-action]", (rows) => rows.map((row) => row.getAttribute("data-send-action"))), ["fork", "aside", "now"])
-    assert.equal(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value), "held one\ntwo", "the hold alone sends nothing")
-    await page.tap('[data-send-hold-menu] [data-send-action="now"]')
-    await until("Send now in the hold menu sent the message now", async () => (await received(busy)).includes("held one\\ntwo"))
+    await until("a hold on Send sent the message now", async () => (await received(busy)).includes("held one\\ntwo"))
     assert.equal(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value), "")
     await page.close()
 
@@ -176,19 +172,11 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     assert.ok(add.bottom <= 844 - 336 && add.hit, `Add comment is above the keyboard and tappable: ${JSON.stringify(add)}`)
     await shot(page, "phone-comment")
     // Saved over an empty prompt box, the comment is what the bar's Send carries, as the desktop's does: Send
-    // stands where the resting Done was, and holding it offers the comment as a fork or an aside.
+    // stands where the resting Done was.
     await page.tap("[data-comment-save]")
     await page.waitForSelector('[data-pending-comments="1"]', { visible: true })
     assert.equal(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value), "")
-    const sendWithComment = await (await page.waitForSelector("[data-phone-send]:not([disabled])", { visible: true }))!.boundingBox()
-    await page.touchscreen.touchStart(sendWithComment!.x + sendWithComment!.width / 2, sendWithComment!.y + sendWithComment!.height / 2)
-    await new Promise((r) => setTimeout(r, 900))
-    await page.touchscreen.touchEnd()
-    await page.waitForSelector("[data-send-hold-menu]", { visible: true })
-    const offered = await page.$$eval("[data-send-hold-menu] [data-send-action]", (rows) => rows.map((row) => `${row.getAttribute("data-send-action")}${(row as HTMLButtonElement).disabled ? " (disabled)" : ""}`))
-    assert.deepEqual(offered.filter((row) => !row.startsWith("now")), ["fork", "aside"])
-    await page.keyboard.press("Escape")
-    await page.waitForFunction(() => !document.querySelector("[data-send-hold-menu]"))
+    await page.waitForSelector("[data-phone-send]:not([disabled])", { visible: true })
     await page.tap("[data-phone-send]")
     await until("the comment alone was sent from the phone", async () => (await received(idle)).includes("comment one"))
     await page.close()
