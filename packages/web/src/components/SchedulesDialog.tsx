@@ -67,14 +67,15 @@ export const SCHEDULES_ICON = CalendarClock
 /** The project's schedules. Keyed by project, since a rail square's menu asks about a project not in view. */
 export const schedulesQueryKey = (project: string) => ["schedulesList", project] as const
 
-export function useSchedules(project: string, enabled = true) {
+export function useSchedules(project: string, { enabled = true, watching = false }: { enabled?: boolean; watching?: boolean } = {}) {
   return useQuery({
     queryKey: schedulesQueryKey(project),
     queryFn: () => rpcFor(project).schedulesList(),
     enabled,
-    // The list moves on its own as runs come due (next run, last thread), so it is re-read while it is looked
-    // at, and on every open.
-    refetchInterval: 60_000,
+    // The server pushes nothing about schedules, and the list moves on its own as runs come due (next run,
+    // last thread). So the dialog re-reads it every minute while it is open, and on every open (a new
+    // observer refetches a stale list). The menu row's count is read when its door mounts, and not polled.
+    refetchInterval: watching ? 60_000 : false,
     retry: false,
   })
 }
@@ -142,7 +143,7 @@ function ScheduleList({ project, onClose, onNew, onEdit }: {
   onNew: () => void
   onEdit: (schedule: ScheduleView) => void
 }) {
-  const list = useSchedules(project.slug)
+  const list = useSchedules(project.slug, { watching: true })
   const schedules = list.data?.schedules
   return (
     <Dialog

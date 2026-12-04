@@ -103,7 +103,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const [scheduling, setScheduling] = useState(false)
   // How many schedules are on, read for the row (schedulesStatus). Not asked of a session that may not
   // change projects, which is offered no row.
-  const schedules = useSchedules(project.slug, mayChange)
+  const schedules = useSchedules(project.slug, { enabled: mayChange })
   const icon = useProjectIconChange(project)
   const location = useLocation()
   const navigate = useNavigate()
