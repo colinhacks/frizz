@@ -55,8 +55,18 @@ async function settle(key: string): Promise<"held" | "elsewhere"> {
   return placeOnConsole(key) === "held" ? "held" : "elsewhere"
 }
 
+// The latest click this listener took. A delayed open or redirect is the click's only while nothing has
+// moved since: not another link, not another thread opened some other way (a row, the palette), not the
+// page itself. Otherwise an empty answer to a link tapped and then abandoned navigated away from the thread
+// opened after it (Pullfrog on #224).
+let latestClick = 0
+
 function openOrFollow(key: string, href: string): void {
+  const click = latestClick
+  const top = topThreadSlug()
+  const at = location.href
   void settle(key).then((place) => {
+    if (click !== latestClick || topThreadSlug() !== top || location.href !== at) return
     if (place === "held") openThread(key)
     else navigate(href, { reason: "a thread link the Console's boards do not have" })
   })
@@ -93,6 +103,7 @@ export function installThreadLinkInterceptor(): () => void {
     if (place === "elsewhere") return // not on the Console — let the browser go
     event.preventDefault()
     event.stopPropagation()
+    latestClick++
     if (place === "ask") openOrFollow(target, href)
     else openThread(target)
   }

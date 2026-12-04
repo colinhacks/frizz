@@ -41,6 +41,7 @@ test("a Console click on a thread its project's board left out opens it in place
     doneHistory.lookups["nub~gone"] = "missing"
     assert.equal(click("/project/nub/thread/gone"), false, "the server has said it is not there")
     assert.equal(click("/project/elsewhere/thread/x"), false, "no board on the Console for that project")
+    await new Promise((resolve) => setTimeout(resolve, 0)) // the taken click's answer, before the stubs go
     forgetDoneHistory()
   } finally {
     for (const [key, descriptor] of Object.entries(saved)) {
@@ -235,5 +236,40 @@ test("a Console click whose read a keyframe outdates waits on the current board'
     await h.settle()
     assert.deepEqual(h.opened(), ["nub~older-hit"], "the current board's hit opens in place")
     assert.deepEqual(h.navigations, [])
+  })
+})
+
+// A CLICK ABANDONED FOR ANOTHER THREAD. Tap a link the board cannot place yet, then open a thread it holds
+// before the answer comes: the late, empty answer navigated away from the thread now open (Pullfrog on
+// #224). A delayed open or redirect is applied only while that click is still the last thing that moved.
+test("a Console click's late answer is dropped once another thread has been opened", async () => {
+  const { pushDrawer, store } = await import("../store.ts")
+  await consoleHarness(async (h) => {
+    // Another link, taken by the same listener.
+    assert.equal(h.click("/project/nub/thread/lives-elsewhere"), true)
+    assert.equal(h.click("/project/nub/thread/recent"), true)
+    assert.deepEqual(h.opened(), ["nub~recent"])
+    h.answer("lives-elsewhere", false)
+    await h.settle()
+    assert.deepEqual(h.navigations, [], "the late miss does not leave the thread opened after it")
+    assert.deepEqual(h.opened(), ["nub~recent"])
+
+    // A thread opened some other way (a row tap).
+    store.drawers = []
+    store.paneSlug = null
+    assert.equal(h.click("/project/nub/thread/older-hit"), true)
+    pushDrawer("thread", "nub~recent")
+    h.answer("older-hit", true)
+    await h.settle()
+    assert.deepEqual(h.opened(), ["nub~recent"], "the late hit does not open over it")
+    assert.deepEqual(h.navigations, [])
+
+    // Untouched, the click still lands.
+    store.drawers = []
+    store.paneSlug = null
+    assert.equal(h.click("/project/nub/thread/gone-elsewhere"), true)
+    h.answer("gone-elsewhere", false)
+    await h.settle()
+    assert.deepEqual(h.navigations, ["/project/nub/thread/gone-elsewhere"])
   })
 })
