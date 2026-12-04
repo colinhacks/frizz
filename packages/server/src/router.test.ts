@@ -2330,10 +2330,12 @@ test("projectAdd: a folder of a checkout that is a project already opens as itse
   assert.equal(opened.kind === "added" && opened.project.id, own, "its own id, never the checkout's")
   assert.deepEqual(listProjects(home).map((entry) => `${entry.path} ${entry.id}`).sort(), [`${repo} ${legacy}`, `${web} ${own}`].sort())
 
-  // Renamed, with a symlink left where it was registered: the listing still finds the project, and so does the add.
+  // Renamed, with a symlink left where it was registered and its `.frizz/` deleted: the listing still finds
+  // the project, and so does the add, which keeps the board the registry remembers.
   const renamed = join(repo, "packages", "web-app")
   renameSync(web, renamed)
   symlinkSync(renamed, web)
+  rmSync(join(renamed, ".frizz"), { recursive: true, force: true })
   const reopened = await add({ path: renamed })
   assert.equal(reopened.kind === "added" && reopened.project.id, own)
 })
