@@ -21,6 +21,31 @@ export function noteThreadFilesRead(key: string, at = Date.now()): void {
   readAt.set(key, at)
 }
 
+// THE NEWEST READ WINS, NOT THE LAST ONE TO LAND. A thread's groups come from three reads that can overlap:
+// a return's, an edge's, and the page read (which carries them too). A return's read still in flight when
+// the turn ends would land after the turn-end read and write the older groups over the newer ones, and
+// nothing would correct them until the next refresh. So each read takes a ticket when it is SENT, and its
+// groups are written only if no read sent after it has written its own already.
+const ticketIssued = new Map<string, number>()
+const ticketWritten = new Map<string, number>()
+
+/** A read of `key`'s file groups is about to be sent: its place in the order they were asked for. */
+export function threadFilesTicket(key: string): number {
+  const ticket = (ticketIssued.get(key) ?? 0) + 1
+  ticketIssued.set(key, ticket)
+  return ticket
+}
+
+/**
+ * The read holding `ticket` landed: may it write its groups? True, and recorded, unless a read sent
+ * after it has already written. False means the cache holds newer groups than this read's.
+ */
+export function claimThreadFilesWrite(key: string, ticket: number): boolean {
+  if ((ticketWritten.get(key) ?? 0) > ticket) return false
+  ticketWritten.set(key, ticket)
+  return true
+}
+
 export interface ThreadFilesRefreshDeps {
   /** Whether the socket pushes this transcript, so its own focus read was skipped. */
   fedBySocket(key: string): boolean
@@ -31,7 +56,7 @@ export interface ThreadFilesRefreshDeps {
 /**
  * Refresh the file groups of a transcript the page holds, on its coming back to the front. Does nothing
  * when the page read will run anyway (the transcript is not socket-fed), when nothing is cached to merge
- * into, or when the groups are fresh. Resolves true when it read.
+ * into, or when the groups are fresh. Resolves true when it wrote.
  */
 export async function refreshThreadFilesOnReturn(qc: QueryClient, key: string, deps: ThreadFilesRefreshDeps): Promise<boolean> {
   if (!deps.fedBySocket(key)) return false
@@ -47,14 +72,15 @@ export async function refreshThreadFilesOnReturn(qc: QueryClient, key: string, d
  * until 2026-12-04 they re-read the whole transcript page for the three groups it carries, the full
  * window again on every edit. The groups are written with the entry's `dataUpdatedAt` kept: that stamp
  * says when the SERVER last confirmed the messages (the transcript watchdog and the revisit cache read
- * it), and this read confirms none. Does nothing when nothing is cached to merge into. Resolves true when
- * it read.
+ * it), and this read confirms none. Does nothing when nothing is cached to merge into, and writes nothing
+ * when a read sent after it has written first. Resolves true when it wrote.
  */
 export async function refreshThreadFiles(qc: QueryClient, key: string, read: (key: string) => Promise<ThreadFiles>, now = Date.now()): Promise<boolean> {
   const queryKey = ["transcript", key]
   if (qc.getQueryData(queryKey) === undefined) return false
   const before = readAt.get(key)
   readAt.set(key, now) // set before the read, so a second return while this one is in flight reads nothing
+  const ticket = threadFilesTicket(key)
   let files: ThreadFiles
   try {
     files = await read(key)
@@ -64,6 +90,7 @@ export async function refreshThreadFiles(qc: QueryClient, key: string, read: (ke
     else readAt.set(key, before)
     return false
   }
+  if (!claimThreadFilesWrite(key, ticket)) return false // a read sent after this one has written newer groups
   const updatedAt = qc.getQueryState(queryKey)?.dataUpdatedAt
   qc.setQueryData<Record<string, unknown>>(
     queryKey,

@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { QueryClient } from "@tanstack/react-query"
 import type { ThreadFiles } from "@frizz/shared"
-import { DrawnRefreshGate, FILES_RETURN_STALE_MS, noteThreadFilesRead, refreshThreadFiles, refreshThreadFilesOnReturn } from "./threadFilesRefresh.ts"
+import { DrawnRefreshGate, FILES_RETURN_STALE_MS, claimThreadFilesWrite, noteThreadFilesRead, refreshThreadFiles, refreshThreadFilesOnReturn, threadFilesTicket } from "./threadFilesRefresh.ts"
 
 // A return to the app on a thread the socket pushes skips the page's focus read (it would be the whole
 // window again), so the rail's file groups — which ride only that read — are refreshed by a read of their
@@ -104,4 +104,32 @@ test("a rail that is mounted but not drawn owes its reads, and pays them once wh
   drawn = true
   gate.settle(refresh)
   assert.equal(refreshes, 2)
+})
+
+// A return's read still in flight when the turn ends: the turn-end read is sent second and lands first. The
+// return's older groups must not land on top of it (Pullfrog on #223, 2d93fdf).
+test("of two overlapping reads of a thread's groups, the one sent last wins, whichever lands last", async () => {
+  const qc = new QueryClient()
+  qc.setQueryData(["transcript", "o"], { messages: [], editedFiles: [] })
+  const pending: { resolve(files: ThreadFiles): void }[] = []
+  const read = () => new Promise<ThreadFiles>((resolve) => pending.push({ resolve }))
+  const listed = () => qc.getQueryData<{ editedFiles?: { path: string }[] }>(["transcript", "o"])?.editedFiles?.map((f) => f.path)
+
+  const onReturn = refreshThreadFilesOnReturn(qc, "o", { fedBySocket: () => true, read })
+  const onTurnEnd = refreshThreadFiles(qc, "o", read)
+  assert.equal(pending.length, 2)
+  pending[1].resolve({ editedFiles: [{ path: "/repo/a.ts" }, { path: "/repo/b.ts" }] as never })
+  assert.equal(await onTurnEnd, true)
+  pending[0].resolve({ editedFiles: [{ path: "/repo/a.ts" }] as never })
+  assert.equal(await onReturn, false, "the older read lands last and writes nothing")
+  assert.deepEqual(listed(), ["/repo/a.ts", "/repo/b.ts"])
+
+  // In order, each writes; and the page read takes its place in the same order (hooks.ts fetchTranscript).
+  const page = threadFilesTicket("o")
+  const later = refreshThreadFiles(qc, "o", read)
+  pending[2].resolve({ editedFiles: [{ path: "/repo/c.ts" }] as never })
+  assert.equal(await later, true)
+  assert.equal(claimThreadFilesWrite("o", page), false, "a page sent before that read keeps the read's groups")
+  assert.equal(claimThreadFilesWrite("o", threadFilesTicket("o")), true, "a page sent after it writes its own")
+  qc.clear()
 })

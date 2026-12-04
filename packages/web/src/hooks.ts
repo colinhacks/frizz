@@ -11,7 +11,7 @@ import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
-import { noteThreadFilesRead } from "./lib/threadFilesRefresh.ts"
+import { claimThreadFilesWrite, noteThreadFilesRead, threadFilesTicket } from "./lib/threadFilesRefresh.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
@@ -324,12 +324,16 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // exactly the one the hook would have written.
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
+  const ticket = threadFilesTicket(slug)
   const res = await rpc.threadTranscript({ slug })
   noteThreadFilesRead(slug) // the page carries the rail's file groups too (lib/threadFilesRefresh.ts)
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
+  // A groups-only read sent after this page and landed before it holds newer groups: keep those.
+  const groups = claimThreadFilesWrite(slug, ticket) || !prev ? {} : { editedFiles: prev.editedFiles, worktreeChanges: prev.worktreeChanges, scratch: prev.scratch }
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
   return {
     ...reconciled,
+    ...groups,
     // preserveMessageIdentity: unchanged messages keep their previous object so memoized rows
     // bail out of re-render — a refetch repaints only what actually changed.
     messages: preserveMessageIdentity(
