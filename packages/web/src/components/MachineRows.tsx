@@ -5,11 +5,9 @@ import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, used
 import { SettingsRow } from "./SettingsParts.tsx"
 
 // THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). Storage sits in the desktop's Status group; on the
-// phone all of them are the computer page behind the Connected row (SettingsDrawer's ComputerPage). Each reads
-// useMachineStatus, which asks only while one of them is mounted, so they cost nothing while nobody looks.
-//
-// On a phone this is the machine across the connection, not the phone: a browser cannot read its own
-// device's storage or processor.
+// phone they are the computer page behind the Connected row (SettingsDrawer's ComputerPage), Uptime beside
+// the connection and the rings under it. Each reads useMachineStatus, which asks only while one of them is
+// mounted, so they cost nothing while nobody looks.
 
 type Tone = "danger" | "accent" | undefined
 
@@ -64,22 +62,28 @@ export function UptimeRow({ phone }: { phone: boolean }) {
   )
 }
 
+// Whether the last reading had a battery, kept across openings of the page: before this opening's first
+// reading lands, a machine known to have one draws the row with a dash, so the rows below it do not jump down.
+let hadBattery = false
+
 /**
  * The machine's battery, as the same ring, and whether it is draining or filling (server: machine-status.ts).
- * Nothing at all on a machine with no battery, or before the first reading says it has one: the row sits last
- * on the computer page, so it arrives without moving the rows above it.
+ * Nothing at all on a machine with no battery. Before the first reading it shows a dash if the last one had
+ * a battery, and nothing otherwise, so only the first opening on a laptop moves the rows below it.
  */
 export function BatteryRow({ phone }: { phone: boolean }) {
-  const b = useMachineStatus().status?.battery
-  if (!b) return null
+  const { status } = useMachineStatus()
+  const b = status?.battery
+  if (status) hadBattery = Boolean(b)
+  if (!b && !(hadBattery && !status)) return null
   return (
     <SettingsRow
       phone={phone}
       setting="battery"
-      leading={<RowMark phone={phone} icon={b.state === "discharging" ? Battery : BatteryCharging} />}
+      leading={<RowMark phone={phone} icon={b && b.state !== "discharging" ? BatteryCharging : Battery} />}
       label="Battery"
-      description={<span data-battery-line className="block truncate tabular-nums">{batteryLine(b)}</span>}
-      control={<Ring share={b.share} tone={batteryTone(b)} phone={phone} label="charged" data="data-battery-meter" />}
+      description={<span data-battery-line className="block truncate tabular-nums">{b ? batteryLine(b) : NO_READING}</span>}
+      control={b ? <Ring share={b.share} tone={batteryTone(b)} phone={phone} label="charged" data="data-battery-meter" /> : undefined}
     />
   )
 }
