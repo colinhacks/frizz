@@ -181,3 +181,12 @@ test("the window counts rows of the Done band: a finished child is kept where it
   assert.deepEqual(ids(w.threads).sort(), ["kid-a", "kid-b", "mid", "new"], "two band rows, and the children between them")
   assert.deepEqual(w.olderDone, { before: doneCursorOf(b.threads[3]!), count: 1 })
 })
+
+test("the window stops at its ceiling of threads, however few band rows it has reached", () => {
+  const kids = Array.from({ length: 30 }, (_, i) => done(`kid-${i}`, 49 - i, { parentSlug: "new" }))
+  const b = board([done("new", 50), ...kids, done("old", 1)])
+  const w = windowBoard(b, 2, 8)
+  assert.equal(w.threads.length, 8, "two band rows were never reached; eight threads, and no more")
+  assert.equal(w.olderDone?.count, b.threads.length - 8)
+  assert.deepEqual(w.olderDone?.before, doneCursorOf(w.threads.at(-1)!), "and the page reads on from the last one kept")
+})

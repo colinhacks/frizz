@@ -150,24 +150,73 @@ test("a new board read starts the window over, and a page read for the old one i
   assert.deepEqual(doneHistory.scopes[""]!.before, serverBoard(10).olderDone!.before)
 })
 
-test("a lookup that fails in transit is not an answer: it stays pending and asks again", async (t) => {
+test("a lookup that fails in transit is not an answer: it stays pending, and its askers wait through the retries", async (t) => {
   resetProjectState()
   let fail = true
+  let asks = 0
   const old = NEWEST_FIRST[20]!
   source({ calls: 0 }, 7, (slugs) => {
+    asks++
     if (fail) throw new Error("network")
     return NEWEST_FIRST.filter((x) => slugs.includes(x.id))
   })
   setBoard(serverBoard(10))
   t.mock.timers.enable({ apis: ["setTimeout"] })
-  await requestThread(old.id)
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+  }
+  let answered = false
+  void requestThread(old.id).then(() => (answered = true))
+  await flush()
   assert.equal(threadLookupState(old.id), "pending", "a dropped read never says missing")
+  assert.equal(answered, false, "a failure is not an answer: whoever waits keeps waiting")
+  // A parked route or a Console click asks again as soon as its wait ends: it must get the same lookup.
+  void requestThread(old.id)
+  await flush()
+  t.mock.timers.tick(1_999)
+  await flush()
+  assert.equal(asks, 1, "nothing asks again before the wait is up")
+  t.mock.timers.tick(1)
+  await flush()
+  assert.equal(asks, 2, "then once")
+  assert.equal(answered, false)
   fail = false
-  t.mock.timers.tick(2_000)
-  for (let i = 0; i < 6; i++) await Promise.resolve()
+  t.mock.timers.tick(3_999)
+  await flush()
+  assert.equal(asks, 2, "the wait doubles")
+  t.mock.timers.tick(1)
+  await flush()
   t.mock.timers.reset()
-  assert.ok(store.board!.threads.some((x) => x.id === old.id), "the second ask found it")
+  assert.equal(asks, 3)
+  assert.equal(answered, true, "the answer settles it")
+  assert.ok(store.board!.threads.some((x) => x.id === old.id), "found")
   assert.equal(doneHistory.lookups[old.id], undefined, "settled")
+})
+
+test("a new board read ends a failed lookup's wait, and the same id is asked of the new read", async (t) => {
+  resetProjectState()
+  let fail = true
+  let asks = 0
+  const old = NEWEST_FIRST[20]!
+  source({ calls: 0 }, 7, (slugs) => {
+    asks++
+    if (fail) throw new Error("network")
+    return NEWEST_FIRST.filter((x) => slugs.includes(x.id))
+  })
+  setBoard(serverBoard(10))
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  let answered = false
+  void requestThread(old.id).then(() => (answered = true))
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  fail = false
+  setBoard(serverBoard(10)) // the network is back: a resync lands while the lookup waits
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+  assert.equal(answered, true, "the wait ends with the read it was waiting on")
+  assert.equal(asks, 1, "and the old read's retry never runs")
+  await requestThread(old.id)
+  t.mock.timers.reset()
+  assert.equal(asks, 2)
+  assert.ok(store.board!.threads.some((x) => x.id === old.id))
 })
 
 test("a new board read drops a lookup in flight, and the same id is asked of the new read", async () => {

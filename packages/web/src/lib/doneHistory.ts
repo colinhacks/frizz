@@ -59,7 +59,7 @@ interface Scope {
 export const doneHistory = proxy({
   scopes: {} as Record<string, Scope>,
   /** A thread asked for by slug: being read, or the server said it has none. Keyed by the board's id. */
-  lookups: {} as Record<string, "pending" | "missing" | "failed">,
+  lookups: {} as Record<string, "pending" | "missing">,
 })
 
 const sources = new Map<string, DoneSource>()
@@ -96,6 +96,7 @@ export function noteBoardKeyframe(scope: string, board: BoardSnapshot): void {
   }
   removedSince.set(scope, new Set())
   for (const id of Object.keys(doneHistory.lookups)) if (scopeOf(id) === scope) delete doneHistory.lookups[id]
+  endRetryWaits(scope)
 }
 
 /** A delta applied to the scope's board. `removed` as the board names them. */
@@ -133,12 +134,13 @@ export function forgetDoneHistory(scope?: string): void {
     doneHistory.scopes = {}
     doneHistory.lookups = {}
     removedSince.clear()
-    lookupRetries.clear()
+    for (const waiting of [...retryWaits.keys()]) endRetryWaits(waiting)
     return
   }
   delete doneHistory.scopes[scope]
   removedSince.delete(scope)
   for (const id of Object.keys(doneHistory.lookups)) if (scopeOf(id) === scope) delete doneHistory.lookups[id]
+  endRetryWaits(scope)
 }
 
 /** Put a read's threads on the scope's board, less any a delta has removed since; returns those kept. */
@@ -325,10 +327,9 @@ export function searchDone(query: string, onChange?: () => void): DoneSearch {
  * (asked, or about to be: a surface asks with requestThread), `missing` once it said it has not, and
  * undefined when the board left nothing out, so its absence is already the answer.
  */
-export function threadLookupState(id: string, lookups: Readonly<Record<string, "pending" | "missing" | "failed">> = doneHistory.lookups, scopes: Scopes = doneHistory.scopes): "pending" | "missing" | undefined {
+export function threadLookupState(id: string, lookups: Readonly<Record<string, "pending" | "missing">> = doneHistory.lookups, scopes: Scopes = doneHistory.scopes): "pending" | "missing" | undefined {
   const asked = lookups[id]
-  // A read that failed is no answer: it reads as pending while it is asked again (requestThread).
-  if (asked) return asked === "failed" ? "pending" : asked
+  if (asked) return asked
   const scope = scopes[""] ? "" : (splitThreadKey(id)?.project ?? "")
   return scopes[scope]?.windowed && sources.has(scope) ? "pending" : undefined
 }
@@ -347,19 +348,37 @@ export function useThreadLookup(id: string | null | undefined, held: boolean): "
   return state
 }
 
-// How long a lookup that failed in transit waits before it asks again, doubling up to the cap. A failed
-// read says nothing about whether the thread exists (the network dropped, the server was restarting), so
-// it reads as pending, the surface keeps its loader, and it is never an answer of "missing": that sends
-// the surface off to find the thread in another project (MissingThread) when it is right here.
+// How long a lookup that failed in transit waits before it asks again, doubling up to the cap.
 const LOOKUP_RETRY_MS = 2_000
 const LOOKUP_RETRY_MAX_MS = 30_000
-const lookupRetries = new Map<string, number>()
+// The lookups waiting out a failed read, by scope. A new board read of the scope ends their wait at once:
+// it outdates their question, and whoever waits on one has to ask the new read instead (requestThread).
+const retryWaits = new Map<string, Set<() => void>>()
 
-/** Ask the server for a thread the board does not hold. Once per id until its board is read again, or
- *  until a read that failed is asked again. Resolves when the answer has landed, whatever it was. */
+function endRetryWaits(scope: string): void {
+  const waiting = retryWaits.get(scope)
+  retryWaits.delete(scope)
+  for (const end of waiting ?? []) end()
+}
+
+function retryWait(scope: string, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const waiting = retryWaits.get(scope) ?? new Set<() => void>()
+    retryWaits.set(scope, waiting)
+    const end = () => {
+      clearTimeout(timer)
+      waiting.delete(end)
+      resolve()
+    }
+    const timer = setTimeout(end, ms)
+    waiting.add(end)
+  })
+}
+
+/** Ask the server for a thread the board does not hold. Once per id until its board is read again.
+ *  Resolves when the answer has landed, whatever it was, or when a new board read outdated the question. */
 export function requestThread(id: string): Promise<void> {
-  const now = doneHistory.lookups[id]
-  if (now === "missing") return Promise.resolve()
+  if (doneHistory.lookups[id] === "missing") return Promise.resolve()
   const scope = scopeOf(id)
   const s = doneHistory.scopes[scope]
   const source = sources.get(scope)
@@ -368,28 +387,38 @@ export function requestThread(id: string): Promise<void> {
   const asked = inFlight.get(id)
   if (asked?.generation === gen) return asked.read
   doneHistory.lookups[id] = "pending"
-  const read = source.boardThreads({ slugs: [scope === "" ? id : (splitThreadKey(id)?.slug ?? id)] }).then(
-    ({ threads }) => {
-      if (doneHistory.scopes[scope]?.generation !== gen) return
-      lookupRetries.delete(id)
-      // Settled either way: on the board now, or the server has none (a delta removed it meanwhile).
-      if (hold(scope, threads).some((t) => source.key(t.id) === id)) delete doneHistory.lookups[id]
-      else doneHistory.lookups[id] = "missing"
-    },
-    () => {
-      if (doneHistory.scopes[scope]?.generation !== gen) return
-      // Not an answer: the thread may well exist. It reads as pending, and is asked again after a wait.
-      doneHistory.lookups[id] = "failed"
-      const wait = lookupRetries.get(id) ?? LOOKUP_RETRY_MS
-      lookupRetries.set(id, Math.min(wait * 2, LOOKUP_RETRY_MAX_MS))
-      setTimeout(() => {
-        if (doneHistory.scopes[scope]?.generation === gen && doneHistory.lookups[id] === "failed") void requestThread(id)
-      }, wait)
-    },
-  ).finally(() => {
+  const read = lookUp(id, scope, gen, source).finally(() => {
     // Only its own entry: a read of a newer board may have taken the slot meanwhile.
     if (inFlight.get(id)?.read === read) inFlight.delete(id)
   })
   inFlight.set(id, { generation: gen, read })
   return read
+}
+
+// Asks until the server answers, or until a newer board read of the scope outdates the question. A read
+// that fails in transit is no answer: the network dropped, or the server was restarting, and the thread
+// may well exist. So the lookup stays pending, its surface keeps its loader, and it is never "missing",
+// which would send the surface off to find the thread in another project (MissingThread) when it is right
+// here. Whoever waits on the lookup waits through its retries too. Settled at the failure instead, a
+// parked `?thread=` route asked again at once, back to back for the whole outage, and a Console link
+// spent its rounds and left the Console with the answer still to come (Pullfrog on #224).
+async function lookUp(id: string, scope: string, gen: number, source: DoneSource): Promise<void> {
+  const current = () => doneHistory.scopes[scope]?.generation === gen
+  const slug = scope === "" ? id : (splitThreadKey(id)?.slug ?? id)
+  for (let wait = LOOKUP_RETRY_MS; ; wait = Math.min(wait * 2, LOOKUP_RETRY_MAX_MS)) {
+    let threads: ThreadView[]
+    try {
+      ;({ threads } = await source.boardThreads({ slugs: [slug] }))
+    } catch {
+      if (!current()) return
+      await retryWait(scope, wait)
+      if (!current()) return
+      continue
+    }
+    if (!current()) return
+    // Settled either way: on the board now, or the server has none (a delta removed it meanwhile).
+    if (hold(scope, threads).some((t) => source.key(t.id) === id)) delete doneHistory.lookups[id]
+    else doneHistory.lookups[id] = "missing"
+    return
+  }
 }

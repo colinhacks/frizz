@@ -41,16 +41,19 @@ function doneOrder(threads: readonly ThreadView[]): ThreadView[] {
   return out
 }
 
-/** The board a page reads: `board` less its windowable threads past the newest `n`, with `olderDone`
- *  saying where it stopped. The same board when nothing is left out. */
-export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW): BoardSnapshot {
+/** The board a page reads: `board` less its windowable threads past the newest `n` rows of the Done
+ *  band, and never more than `most` of them, with `olderDone` saying where it stopped. The same board
+ *  when nothing is left out. */
+export function windowBoard(board: BoardSnapshot, n: number = DONE_WINDOW, most: number = n * 4): BoardSnapshot {
   const order = doneOrder(board.threads)
   // The window is `n` ROWS of the Done band: a finished child is windowable but drawn nowhere (shared
   // windowableDone), so it is kept where it falls and not counted, or a project with many children would
-  // open on a Done list shorter than its first screen.
+  // open on a Done list shorter than its first screen. Not without end, though: a board of 49 Done rows
+  // and 500 finished children never reached its 50th row and went out whole (Pullfrog on #224). Past
+  // `most` threads the window stops wherever it is, and the Done list reads the rest as it is scrolled.
   let cut = -1
   for (let i = 0, rows = 0; i < order.length; i++) {
-    if (doneBandThread(order[i]!) && ++rows === n) {
+    if ((doneBandThread(order[i]!) && ++rows === n) || i + 1 === most) {
       cut = i + 1
       break
     }
