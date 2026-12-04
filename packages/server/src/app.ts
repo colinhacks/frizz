@@ -283,21 +283,24 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     } catch {
       return c.text("404", 404)
     }
-    const headers = localFileHeaders(file)
+    // An HTML page is text, often a worker's mockup with its pictures inline as data URIs, and the board's
+    // answers carry `no-transform`, so no proxy on the way compresses it either: brotli here, as the icon
+    // route does an SVG. Read whole to do it, so only up to a size a read can hold. Every answer for such a
+    // page says it varies with Accept-Encoding, the 304 and the uncompressed one too, so a cache keeps the
+    // encodings apart (RFC 9110 §12.5.5).
+    const compressible = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES
+    const headers: Record<string, string> = { ...localFileHeaders(file), ...(compressible ? { vary: "Accept-Encoding" } : {}) }
     if (etagMatches(c.req.header("if-none-match"), file.etag)) {
       const { "content-length": _length, ...unchanged } = headers
       return c.body(null, 304, unchanged)
     }
     // A HEAD runs this handler too, and an empty file has no span for createReadStream to express.
     if (c.req.method === "HEAD" || file.size === 0) return c.body(null, 200, headers)
-    // An HTML page is text, often a worker's mockup with its pictures inline as data URIs, and the board's
-    // answers carry `no-transform`, so no proxy on the way compresses it either: brotli here, as the icon
-    // route does an SVG. Read whole to do it, so only up to a size a read can hold.
-    const encoding = file.html && file.size >= MIN_COMPRESS_BYTES && file.size <= LOCAL_FILE_COMPRESS_MAX_BYTES ? negotiateEncoding(c.req.header("accept-encoding")) : null
+    const encoding = compressible ? negotiateEncoding(c.req.header("accept-encoding")) : null
     if (encoding) {
       const { "content-length": _length, ...rest } = headers
       const body = compress(await readFile(file.path), encoding)
-      return c.body(body, 200, { ...rest, "content-encoding": encoding, vary: "Accept-Encoding" })
+      return c.body(body, 200, { ...rest, "content-encoding": encoding })
     }
     // Bounded at the size the headers promised, so a file still being written cannot overrun its length.
     const stream = createReadStream(file.path, { start: 0, end: file.size - 1 })

@@ -598,8 +598,10 @@ test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rew
   const etag = first.headers.get("etag") ?? ""
   assert.match(etag, /^W\/"/u)
 
+  assert.match(first.headers.get("vary") ?? "", /\bAccept-Encoding\b/u)
   const again = await get(page, { "if-none-match": etag, "accept-encoding": "br" })
   assert.equal(again.status, 304)
+  assert.match(again.headers.get("vary") ?? "", /\bAccept-Encoding\b/u, "a 304 names what the answer varies with, as its 200 did")
   assert.equal((await again.arrayBuffer()).byteLength, 0)
   assert.equal(again.headers.get("etag"), etag)
 
@@ -609,6 +611,7 @@ test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rew
   assert.equal(rewritten.status, 200)
   assert.notEqual(rewritten.headers.get("etag"), etag)
   assert.equal(rewritten.headers.get("content-encoding"), null, "no accept-encoding, no compression")
+  assert.match(rewritten.headers.get("vary") ?? "", /\bAccept-Encoding\b/u, "the uncompressed page varies too")
   assert.match(await rewritten.text(), /<title>Choices<\/title>/u)
 
   // A PDF is compressed inside already: whole, as before, but revalidated the same way.
@@ -616,6 +619,7 @@ test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rew
   writeFileSync(pdf, Buffer.from("%PDF-1.7\n" + "x".repeat(4000)))
   const report = await get(pdf, { "accept-encoding": "br" })
   assert.equal(report.headers.get("content-encoding"), null)
+  assert.doesNotMatch(report.headers.get("vary") ?? "", /Accept-Encoding/u, "a PDF is never compressed, so it varies with nothing")
   assert.equal(report.headers.get("content-length"), "4009")
   assert.equal((await get(pdf, { "if-none-match": report.headers.get("etag") ?? "" })).status, 304)
 })
