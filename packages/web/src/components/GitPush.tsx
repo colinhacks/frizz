@@ -278,10 +278,15 @@ function useTurnEndRefresh(enabled = true) {
 /** Every push-state read: a project's own and a worktree's (`gitPushState`, scoped), and All projects' one. */
 export const refreshPushStates = (queryClient: ReturnType<typeof useQueryClient>, { share = false } = {}) => {
   // `share`: several hooks see the same turn end, and a read already in flight answers them all rather than
-  // each cancelling it and starting another. Never after a push or a Hide: a read that started before it
-  // would answer with the state it replaced.
-  void queryClient.invalidateQueries({ queryKey: ["gitPushState"] }, { cancelRefetch: !share })
-  void queryClient.invalidateQueries({ queryKey: ["gitPushStates"] }, { cancelRefetch: !share })
+  // each cancelling it and starting another. Never after a push, a Hide or a Show: a read that started before
+  // it would answer with the state it replaced. Such a read is cancelled outright first, because a query with
+  // no data yet hands its in-flight fetch to an invalidation even with `cancelRefetch` (TanStack's
+  // `Query.fetch`): a Show during All projects' first read left the project off it (Pullfrog on
+  // colinhacks/frizz#218).
+  for (const queryKey of [["gitPushState"], ["gitPushStates"]]) {
+    if (share) void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false })
+    else void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }))
+  }
 }
 
 /** All projects' chip: the one project with something to push, or how many; its panel lists them. */
