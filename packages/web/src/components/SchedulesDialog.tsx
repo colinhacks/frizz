@@ -42,6 +42,7 @@ import {
   profileOfResolved,
   resolveScheduleProfile,
   scheduleCreateInput,
+  scheduleErrorText,
   scheduleForm,
   scheduleProfile,
   scheduleProfileSelection,
@@ -90,9 +91,11 @@ const DANGER_BUTTON =
 const FIELD =
   "w-full rounded-md border bg-bg px-2.5 py-2 text-[12.5px] text-fg outline-none placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-accent-60 phone:text-[16px]"
 const LABEL = "text-[11.5px] font-medium text-fg/80 phone:text-[13px]"
-// A quiet square under the mouse, a 44px target under a finger, as the dialog's own × is (ui/Dialog).
+// A quiet square under the mouse, a 44px target under a finger, as the dialog's own × is (ui/Dialog). On a
+// baseline row its baseline is the 14px glyph's bottom edge (a box with no text synthesizes one there), so
+// lifting it by half the glyph less half a cap puts the glyph's middle on the cap band's.
 const ICON_BUTTON =
-  "relative inline-flex shrink-0 items-center justify-center rounded-md p-1 text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-45 pointer-coarse:after:absolute pointer-coarse:after:-inset-[10px] pointer-coarse:after:content-['']"
+  "relative inline-flex self-baseline translate-y-[calc(7px_-_0.5cap)] shrink-0 items-center justify-center rounded-md p-1 text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-45 pointer-coarse:after:absolute pointer-coarse:after:-inset-[10px] pointer-coarse:after:content-['']"
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : error ? String(error) : null)
 
@@ -201,22 +204,30 @@ function ScheduleRow({ project, schedule, onEdit, onClose }: { project: ProjectC
       const target = threadTarget(project.slug, slug)
       showToast(`Started a run of ${schedule.title}`, target ? { link: { label: "Open thread", slug: target } } : undefined)
     },
-    onError: (error) => showToast(`Couldn't run ${schedule.title}: ${errorText(error)}`),
+    onError: (error) => {
+      // The failed run is on the schedule now (its lastError), so the row is read again to show it.
+      void queryClient.invalidateQueries({ queryKey: key })
+      showToast(`Couldn't run ${schedule.title}: ${scheduleErrorText(errorText(error) ?? "")}`)
+    },
   })
   const next = schedule.enabled ? nextRunReading(schedule.nextRunAt, nowMs) : null
   const lastRun = relativeAge(schedule.lastRunAt ?? undefined, nowMs)
   return (
     <li data-schedule-row={schedule.id} data-schedule-enabled={schedule.enabled ? "true" : "false"} className="flex flex-col gap-0.5 rounded-lg border border-border bg-bg/30 px-3 py-2.5">
-      <div className="flex min-w-0 items-center gap-1">
-        <span className={`min-w-0 flex-1 truncate text-[13px] font-medium phone:text-[15px] ${schedule.enabled ? "text-fg" : "text-fg/60"}`}>{schedule.title}</span>
+      {/* ON THE TITLE'S CAP BAND, each control by its own box: the row is `items-baseline` and the font is the
+          title's, so `1cap` below resolves to the title's cap height in whichever font renders it. Centered
+          on the flex line they read 0.48px high beside the 13px title and 2.11px high beside the phone's
+          15px one (sans, 2026-12-05). The switch does the same itself (ui/Switch, align "cap"). */}
+      <div className="flex min-w-0 items-baseline gap-1 text-[13px] phone:text-[15px]">
+        <span className={`min-w-0 flex-1 truncate font-medium leading-snug ${schedule.enabled ? "text-fg" : "text-fg/60"}`}>{schedule.title}</span>
         <button type="button" aria-label={`Run ${schedule.title} now`} title="Run now" data-schedule-run="" disabled={runNow.isPending} onClick={() => runNow.mutate()} className={ICON_BUTTON}>
           {runNow.isPending ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Play size={14} aria-hidden />}
         </button>
         <button type="button" aria-label={`Edit ${schedule.title}`} title="Edit" data-schedule-edit="" onClick={onEdit} className={ICON_BUTTON}>
           <Pencil size={14} aria-hidden />
         </button>
-        <span className="ml-1.5 flex">
-          <Switch checked={schedule.enabled} onChange={(enabled) => toggle.mutate(enabled)} label={schedule.enabled ? `Pause ${schedule.title}` : `Resume ${schedule.title}`} size="md" align="center" testId="schedule-enabled" />
+        <span className="ml-1.5 flex self-baseline">
+          <Switch checked={schedule.enabled} onChange={(enabled) => toggle.mutate(enabled)} label={schedule.enabled ? `Pause ${schedule.title}` : `Resume ${schedule.title}`} size="md" testId="schedule-enabled" />
         </span>
       </div>
       <p className="m-0 min-w-0 truncate" data-schedule-cadence="">
@@ -250,7 +261,7 @@ function ScheduleRow({ project, schedule, onEdit, onClose }: { project: ProjectC
         </p>
       ) : null}
       {schedule.lastError ? (
-        <p data-schedule-error="" className="m-0 text-[11.5px] text-danger phone:text-[13px]">Last run failed: {schedule.lastError}</p>
+        <p data-schedule-error="" className="m-0 text-[11.5px] text-danger phone:text-[13px]">Couldn't open a thread: {scheduleErrorText(schedule.lastError)}</p>
       ) : null}
     </li>
   )
@@ -386,12 +397,18 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({ value: String(ho
 const minuteOptions = (current: number, prefix = "") =>
   [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), current])].sort((a, b) => a - b).map((minute) => ({ value: String(minute), label: `${prefix}${pad(minute)}` }))
 
-const SELECT_CLASS = "w-auto py-1.5 phone:min-h-[40px] phone:text-[14px]"
+// The bordered select fills its box (ui/Select), so each one's width is the box it sits in, sized for its
+// longest option: the cadence names, a weekday, two digits.
+const SELECT_CLASS = "py-[7px] text-[12.5px] phone:min-h-[40px] phone:text-[14px]"
 
 /** One of the cadence's selects. Its menu opens over the dialog, so it takes the layer above it
  *  (lib/overlaySurface.ts). */
-function FormSelect({ ariaLabel, value, onValueChange, options }: { ariaLabel: string; value: string; onValueChange: (value: string) => void; options: { value: string; label: string }[] }) {
-  return <Select variant="bordered" menuZClass={OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z} ariaLabel={ariaLabel} value={value} onValueChange={onValueChange} options={options} className={SELECT_CLASS} />
+function FormSelect({ ariaLabel, value, onValueChange, options, width }: { ariaLabel: string; value: string; onValueChange: (value: string) => void; options: { value: string; label: string }[]; width: string }) {
+  return (
+    <span className={`flex shrink-0 ${width}`}>
+      <Select variant="bordered" menuZClass={OPAQUE_PORTAL_SURFACE_ABOVE_DIALOG_Z} ariaLabel={ariaLabel} value={value} onValueChange={onValueChange} options={options} className={SELECT_CLASS} />
+    </span>
+  )
 }
 
 /** The cadence: a preset with its time, or Custom with a cron line. */
@@ -399,25 +416,26 @@ function CadenceFields({ form, onChange, problem }: { form: ScheduleForm; onChan
   const set = (patch: Partial<ScheduleForm>) => onChange({ ...form, ...patch })
   const at = <span className="px-0.5 text-muted">at</span>
   const time = (
-    <span className="flex items-center gap-1">
-      <FormSelect ariaLabel="Hour" value={String(form.hour)} onValueChange={(v) => set({ hour: Number(v) })} options={HOUR_OPTIONS} />
-      <span className="text-muted">:</span>
-      <FormSelect ariaLabel="Minute" value={String(form.minute)} onValueChange={(v) => set({ minute: Number(v) })} options={minuteOptions(form.minute)} />
+    <span className="flex items-baseline gap-1">
+      <FormSelect ariaLabel="Hour" value={String(form.hour)} onValueChange={(v) => set({ hour: Number(v) })} options={HOUR_OPTIONS} width="w-[4.25rem] phone:w-[4rem]" />
+      {/* Centered between the two boxes by its ink, which read 5.25px from the hour and 4.43px from the minute; nudged, 5.04 and 4.89 (sans, dsf 4, 2026-12-05). Text snaps, so 0.4px overshot. */}
+      <span className="-translate-x-[0.2px] text-muted">:</span>
+      <FormSelect ariaLabel="Minute" value={String(form.minute)} onValueChange={(v) => set({ minute: Number(v) })} options={minuteOptions(form.minute)} width="w-[4.25rem] phone:w-[4rem]" />
     </span>
   )
   return (
     <div data-schedule-cadence-fields="" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <FormSelect ariaLabel="How often" value={form.kind} onValueChange={(v) => onChange(withKind(form, v as CadenceKind))} options={[...CADENCE_OPTIONS]} />
+      <div className="flex flex-wrap items-baseline gap-1.5">
+        <FormSelect ariaLabel="How often" value={form.kind} onValueChange={(v) => onChange(withKind(form, v as CadenceKind))} options={[...CADENCE_OPTIONS]} width="w-[9.5rem] phone:w-full" />
         {form.kind === "hourly" ? (
           <>
             {at}
-            <FormSelect ariaLabel="Minute past the hour" value={String(form.minute)} onValueChange={(v) => set({ minute: Number(v) })} options={minuteOptions(form.minute, ":")} />
+            <FormSelect ariaLabel="Minute past the hour" value={String(form.minute)} onValueChange={(v) => set({ minute: Number(v) })} options={minuteOptions(form.minute, ":")} width="w-[4.75rem] phone:w-[5.25rem]" />
           </>
         ) : form.kind === "weekly" ? (
           <>
             <span className="px-0.5 text-muted">on</span>
-            <FormSelect ariaLabel="Day of the week" value={String(form.weekday)} onValueChange={(v) => set({ weekday: Number(v) })} options={WEEKDAY_OPTIONS.map((d) => ({ value: String(d.value), label: d.label }))} />
+            <FormSelect ariaLabel="Day of the week" value={String(form.weekday)} onValueChange={(v) => set({ weekday: Number(v) })} options={WEEKDAY_OPTIONS.map((d) => ({ value: String(d.value), label: d.label }))} width="w-[7.75rem] phone:w-[7.5rem]" />
             {at}
             {time}
           </>

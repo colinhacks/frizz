@@ -8,6 +8,7 @@ import {
   nextRunReading,
   profileFromSelection,
   scheduleCreateInput,
+  scheduleErrorText,
   scheduleForm,
   scheduleProfile,
   scheduleProfileSelection,
@@ -149,4 +150,10 @@ test("update sends only what changed, and clearing the profile sends null on all
 
   const repicked = scheduleUpdateInput(saved, form, { backend: "codex", model: "gpt-5.5", effort: "medium" })
   assert.deepEqual(repicked, { id: saved.id, backend: "codex", model: "gpt-5.5", effort: "medium" })
+})
+
+test("a signed-out runtime's code reads as words, and any other error as the server wrote it", () => {
+  assert.match(scheduleErrorText("AUTH_REQUIRED:codex"), /^Codex isn't signed in on this computer\./)
+  assert.match(scheduleErrorText("AUTH_REQUIRED:claude"), /^Claude isn't signed in/)
+  assert.equal(scheduleErrorText("spawn failed: ENOENT"), "spawn failed: ENOENT")
 })

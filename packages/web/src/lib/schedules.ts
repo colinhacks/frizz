@@ -244,3 +244,14 @@ export function sameProfile(a: ScheduleProfile | null, b: ScheduleProfile | null
 export function updateChangesSomething(input: ScheduleUpdateInput): boolean {
   return Object.keys(input).some((key) => key !== "id")
 }
+
+/**
+ * Why a run could not open a thread, as the dialog says it. The server records the dispatcher's error as
+ * it was thrown, and a signed-out runtime throws a code (`AUTH_REQUIRED:codex`) the prompt box turns into
+ * its sign-in modal (NewThreadModal); here it is said in words, with where to fix it.
+ */
+export function scheduleErrorText(error: string): string {
+  const auth = /^AUTH_REQUIRED:(claude|codex)$/.exec(error.trim())
+  if (auth) return `${auth[1] === "claude" ? "Claude" : "Codex"} isn't signed in on this computer. Sign in from the prompt box, and the next run tries again.`
+  return error
+}
