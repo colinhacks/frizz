@@ -6674,11 +6674,24 @@ export function createRouter(ctx: AppContext) {
       output: GitPushResult,
       handler: async ({ input }) => {
         const root = pushRoot(input.root)
+        const project = { id: ctx.project.id, dir: ctx.project.dir }
+        const detail = { root, destination: input.destination, head: input.head }
         return audit(
           "gitPush",
-          { detail: { root, destination: input.destination, head: input.head } },
-          () => pushCheckout(root, input),
-          (result) => ({ detail: { root, destination: result.destination, pushed: result.pushed } }),
+          { project, detail },
+          () => pushCheckout(root, input, {
+            // A push still running when the request answered gets a second line when it ends, under the same
+            // caller (the request's context carries over), so the log says how it really went.
+            onLateEnd: (end) => recordAudit(ctx.audit, () => ({
+              action: "gitPush",
+              outcome: end.error === undefined ? "ok" : "refused",
+              ...(end.error === undefined ? {} : { error: end.error }),
+              project,
+              servedBy: ctx.project.id,
+              detail: { ...detail, endedAfterAnswer: true, ...(end.error === undefined ? { pushed: end.pushed } : {}) },
+            })),
+          }),
+          (result) => ({ detail: { root, destination: result.destination, pushed: result.pushed, ...(result.running ? { running: true } : {}) } }),
         )
       },
     }),

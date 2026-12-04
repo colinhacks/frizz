@@ -4,6 +4,7 @@ import { existsSync } from "node:fs"
 import type { GitPushCommit, GitPushResult, GitPushState } from "@frizz/shared"
 import { RpcRefusal } from "@frizz/rpc/server"
 import { checkoutGitOut as gitOut } from "./checkout-git.ts"
+import { endDaemonTree } from "./backend/daemon-tree.ts"
 import { githubRemoteNameWithOwner } from "./github.ts"
 
 // WHAT A CHECKOUT HAS NOT PUSHED, AND A BUTTON THAT PUSHES IT (colinhacks/frizz#218, 2026-12-03). A project
@@ -22,11 +23,16 @@ import { githubRemoteNameWithOwner } from "./github.ts"
 // repository), gets no button: the panel could not say truthfully what the push would send.
 //
 // NEVER A FORCE, A MERGE, A REBASE OR A PULL. A branch behind its destination cannot be pushed, and the web
-// offers to hand it to a thread instead, which can read what is arriving and use judgment. The push names the
-// exact commit the human was shown (`<sha>:<remote ref>`), so a commit that lands between the click and the
-// push does not ride along; it is refused if the remote's address changed since (`remoteKey`); and it carries no tags (`push.followTags` would publish an annotated tag, which
-// can start a release) and no submodule pushes. A push the remote refuses because it moved since the last
-// fetch fetches that one branch, so the panel then shows what is arriving and offers the thread.
+// offers to hand it to a thread instead, which can read what is arriving and use judgment. The push sends
+// exactly what the human was shown. It names the commit (`<sha>:<remote ref>`), so a commit that lands
+// between the click and the push does not ride along. It is refused if the remote's address, or where this
+// checkout last saw its branch, changed since (`remoteKey`). And it leases on that last-seen position
+// (`--force-with-lease=<ref>:<sha>`): the remote takes the update only if its branch is still exactly there,
+// and HEAD descends from it, so the update is a fast-forward of the commits listed and nothing else. Without
+// the lease, a remote that is BEHIND the last fetch (a remote URL swapped for a mirror, a branch reset) would
+// take more commits than the panel listed. A push refused that way fetches that one branch, so the panel
+// then shows what is really there. It carries no tags (`push.followTags` would publish an annotated tag, which
+// can start a release) and no submodule pushes.
 //
 // IT USES THE PERSON'S OWN GIT SIGN-IN (SSH agent, credential helper), never Frizz's GitHub credential, which
 // stays read-only (github-credential.ts). It runs with no terminal, so a prompt for a password or a passphrase
@@ -49,6 +55,8 @@ const FETCH_TIMEOUT_MS = 2 * 60_000
 const ANSWER_WITHIN_MS = 15_000
 /** How long a failed push's message stays on the panel while the branch has not moved. */
 const FAILURE_SHOWN_MS = 60 * 60_000
+/** Git's output kept from a push: its tail, where the error is. A chatty pre-push hook can print megabytes. */
+const OUTPUT_KEPT = 32_000
 
 /**
  * Paths that run as code, or that a coding agent reads as instructions, once they are checked out. An
@@ -110,17 +118,19 @@ type Summary = {
 }
 
 /**
- * A summary whose push was checked: the branch on the remote it updates, `origin/main` to name it, and the
- * remote's URL, which the push is checked against (`remoteKeyOf`).
+ * A summary whose push was checked: the branch on the remote it updates, `origin/main` to name it, the
+ * remote's URL, and `base`, the commit this checkout last saw that branch at ("" when the remote does not
+ * have it), which the push leases on.
  */
-type Target = Summary & { remoteRef: string; destination: string; url: string }
+type Target = Summary & { remoteRef: string; destination: string; url: string; base: string }
 
 /**
- * What the panel names the remote's address by, so a push can be refused when the URL changed since it was
- * shown: `origin/main` alone would still match after `git remote set-url`. A digest, because a URL can carry
- * a token and the state goes to every device that reads the board.
+ * What the panel names the remote by: its address and where this checkout last saw its branch. A push is
+ * refused when either changed since the panel was shown, since `origin/main` alone would still match after
+ * `git remote set-url` or a fetch. A digest, because a URL can carry a token and the state goes to every
+ * device that reads the board.
  */
-export const remoteKeyOf = (url: string): string => createHash("sha256").update(url).digest("hex").slice(0, 16)
+export const remoteKeyOf = (url: string, base: string): string => createHash("sha256").update(`${url}\0${base}`).digest("hex").slice(0, 16)
 
 const REF_FIELDS = ["objectname", "push", "push:short", "push:remotename", "push:track", "upstream:short", "upstream:remotename"]
 
@@ -199,13 +209,14 @@ export function remoteRefFor(mode: string, branch: string, f: { remote: string; 
 async function confirmTarget(root: string, s: Summary): Promise<Target | Refused> {
   const refused = (reason: string): Refused => ({ ok: false, branch: s.branch, head: s.head, reason })
   const lines = (out: string | undefined) => (out ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
-  const [upstreamRefs, pushSpecs, mirror, url, pushUrls] = await Promise.all([
+  const [upstreamRefs, pushSpecs, mirror, url, pushUrls, base] = await Promise.all([
     gitOut(["config", "--get-all", `branch.${s.branch}.merge`], root).then(lines),
     gitOut(["config", "--get-all", `remote.${s.remote}.push`], root).then(lines),
     gitOut(["config", "--type=bool", "--get", `remote.${s.remote}.mirror`], root).then((v) => v?.trim() === "true"),
     gitOut(["remote", "get-url", s.remote], root).then((v) => v?.trim() ?? ""),
     // Every push URL: git sends to each one, so each must be the repository the tracking refs describe.
     gitOut(["remote", "get-url", "--push", "--all", s.remote], root).then(lines),
+    s.publish ? "" : gitOut(["rev-parse", "--verify", "--quiet", s.trackingRef], root).then((v) => v?.trim() ?? ""),
   ])
   if (pushSpecs.length) return refused(`${s.remote} has push refspecs of its own, so Frizz can't say what a push would send`)
   if (mirror) return refused(`${s.remote} is a mirror, which git pushes every ref to`)
@@ -215,12 +226,13 @@ async function confirmTarget(root: string, s: Summary): Promise<Target | Refused
   const readsUpstream = s.mode === "upstream" || s.mode === "tracking" || (s.mode === "simple" && s.remote === s.upstreamRemote)
   if (readsUpstream && upstreamRefs.length > 1) return refused(`${s.branch} has ${upstreamRefs.length} upstream branches, so a plain git push refuses it`)
   const remoteRef = remoteRefFor(s.mode, s.branch, { remote: s.remote, publish: s.publish, upstreamRemote: s.upstreamRemote, upstreamRef: upstreamRefs[0] ?? "" })
+  if (!s.publish && !base) return refused(`Git can't read where ${s.pushShort} is`)
   if (!remoteRef?.startsWith("refs/heads/")) {
     return refused(s.mode === "matching" && s.publish
       ? `push.default is matching, which skips a branch ${s.remote} doesn't have yet`
       : `A plain git push doesn't push ${s.branch} anywhere (push.default is ${s.mode})`)
   }
-  return { ...s, remoteRef, destination: `${s.remote}/${remoteRef.slice("refs/heads/".length)}`, url }
+  return { ...s, remoteRef, destination: `${s.remote}/${remoteRef.slice("refs/heads/".length)}`, url, base }
 }
 
 async function resolveTarget(root: string): Promise<Target | Refused> {
@@ -245,29 +257,38 @@ export async function readPushState(root: string): Promise<GitPushState> {
   }
   const target = await confirmTarget(root, summary)
   if (!target.ok) return emptyState(root, { branch: target.branch, head: target.head, reason: target.reason, ...job })
-  const { branch, head, remote, trackingRef, destination, publish, ahead, behind, url } = target
+  const { branch, head, remote, trackingRef, destination, publish, ahead, behind, url, base } = target
   const outgoingRange = publish ? [head, "--not", `--remotes=${remote}`] : [`${trackingRef}..${head}`]
-  const [outgoing, status, incoming, incomingPaths] = await Promise.all([
+  const incomingRange = `${head}..${trackingRef}`
+  const [outgoing, status, incomingWithPaths, incomingPaths] = await Promise.all([
     gitOut(["log", LOG_FORMAT, `--max-count=${MAX_COMMITS}`, ...outgoingRange], root),
     gitOut(["status", "--porcelain"], root),
-    behind > 0 ? gitOut(["log", "--format=%x1e%H%x1f%s%x1f%an%x1f%ct", "--name-only", `--max-count=${MAX_COMMITS}`, `${head}..${trackingRef}`], root) : undefined,
+    behind > 0 ? gitOut(["log", "--format=%x1e%H%x1f%s%x1f%an%x1f%ct", "--name-only", `--max-count=${MAX_COMMITS}`, incomingRange], root) : "",
     // Every path the destination changed since the two parted, not only those of the commits listed.
-    behind > 0 ? gitOut(["diff", "--name-only", "-z", "--no-renames", `${head}...${trackingRef}`], root) : undefined,
+    behind > 0 ? gitOut(["diff", "--name-only", "-z", "--no-renames", `${head}...${trackingRef}`], root) : "",
   ])
+  // A partial clone without the incoming commits' trees cannot say which files they change, and the read
+  // never fetches them (checkout-git.ts). The commits themselves are here, so they are still listed, and the
+  // panel says their files went unchecked rather than implying none of them run as code.
+  const incomingUnchecked = incomingWithPaths === undefined || incomingPaths === undefined
+  const incoming = incomingWithPaths === undefined
+    ? parseLog((await gitOut(["log", LOG_FORMAT, `--max-count=${MAX_COMMITS}`, incomingRange], root)) ?? "")
+    : parseLog(incomingWithPaths, true)
   const incomingSensitive = (incomingPaths ?? "").split("\0").filter((p) => p && runsAsCode(p))
   return {
     root,
     branch,
     head,
     destination,
-    remoteKey: remoteKeyOf(url),
+    remoteKey: remoteKeyOf(url, base),
     githubRepo: githubRemoteNameWithOwner(url),
     ...(publish ? { publish } : {}),
     ahead,
     behind,
     outgoing: parseLog(outgoing ?? ""),
-    incoming: parseLog(incoming ?? "", true),
+    incoming,
     ...(incomingSensitive.length ? { incomingSensitive } : {}),
+    ...(incomingUnchecked ? { incomingUnchecked } : {}),
     uncommitted: (status ?? "").split("\n").filter(Boolean).length,
     ...job,
   }
@@ -308,11 +329,17 @@ function jobState(root: string, head: string | null): Pick<GitPushState, "pushin
   return error && job.head === head ? { lastPush, pushError: error } : { lastPush }
 }
 
-/** Push `root`'s branch to where `git push` would, if it is still exactly what the human saw and a fast-forward. */
+/** How a push that outlived its request ended: what it pushed, or why it failed. */
+export type LatePushEnd = { pushed: number; error?: undefined } | { error: string }
+
+/**
+ * Push `root`'s branch to where `git push` would, if it is still exactly what the human saw and a
+ * fast-forward. `onLateEnd` hears how a push ended when the request had already answered that it was running.
+ */
 export async function pushCheckout(
   root: string,
   expect: { head: string; destination: string; remoteKey: string },
-  { timeoutMs = PUSH_TIMEOUT_MS, answerWithinMs = ANSWER_WITHIN_MS } = {},
+  { timeoutMs = PUSH_TIMEOUT_MS, answerWithinMs = ANSWER_WITHIN_MS, onLateEnd }: { timeoutMs?: number; answerWithinMs?: number; onLateEnd?: (end: LatePushEnd) => void } = {},
 ): Promise<GitPushResult> {
   const running = jobs.get(root)
   if (running && !running.ended) throw new RpcRefusal("A push is already running.")
@@ -327,8 +354,8 @@ export async function pushCheckout(
     if (target.head !== expect.head || target.destination !== expect.destination) {
       throw new RpcRefusal("The branch changed. Review the commits and push again.")
     }
-    if (remoteKeyOf(target.url) !== expect.remoteKey) {
-      throw new RpcRefusal(`${target.remote} points somewhere else now. Review the commits and push again.`)
+    if (remoteKeyOf(target.url, target.base) !== expect.remoteKey) {
+      throw new RpcRefusal(`${target.remote} changed since this was shown. Review the commits and push again.`)
     }
     if (target.behind > 0) {
       throw new RpcRefusal(`${target.destination} is ${target.behind} commit${target.behind === 1 ? "" : "s"} ahead. Merge them first.`)
@@ -356,25 +383,32 @@ export async function pushCheckout(
   const stillRunning = new Promise<GitPushResult>((resolve) => {
     timer = setTimeout(() => resolve({ pushed: 0, destination: target.destination, output: "", running: true, since: job.since }), answerWithinMs)
   })
+  let result: GitPushResult
   try {
-    return await Promise.race([pushed, stillRunning])
+    result = await Promise.race([pushed, stillRunning])
   } finally {
     clearTimeout(timer)
   }
+  if (result.running && onLateEnd) pushed.then((done) => onLateEnd({ pushed: done.pushed }), (err: Error) => onLateEnd({ error: err.message }))
+  return result
 }
 
 /** The push itself; a refusal because the remote moved fetches that branch, so the next read shows it. */
 async function runPush(root: string, target: Target, timeoutMs: number): Promise<string> {
   const env = await remoteEnv(root)
-  // The branch alone, as shown: no tags `push.followTags` would carry along, no submodule pushes.
-  const pushed = await runRemote(root, ["push", "--no-follow-tags", "--recurse-submodules=no", target.remote, `${target.head}:${target.remoteRef}`], env, timeoutMs)
+  // The branch alone, as shown: leased on where the panel saw the remote branch (see the header), no tags
+  // `push.followTags` would carry along, no submodule pushes.
+  const pushed = await runRemote(root, [
+    "push", `--force-with-lease=${target.remoteRef}:${target.base}`, "--no-follow-tags", "--recurse-submodules=no",
+    target.remote, `${target.head}:${target.remoteRef}`,
+  ], env, timeoutMs)
   if (pushed.ok) return pushed.output
   if (pushed.stopped) throw new Error(`Push timed out after ${durationLabel(timeoutMs)}.${pushed.output ? `\n\n${pushed.output}` : ""}`)
-  // The remote moved since this checkout last fetched, so the panel's "nothing to merge" was stale and would
-  // offer the same push forever. Fetch that one branch, so the next read shows what is arriving.
-  if (/\((fetch first|non-fast-forward)\)/.test(pushed.output)) {
+  // The remote branch is not where this checkout last saw it, so the panel was stale and would offer the same
+  // push forever. Fetch that one branch, so the next read shows what is really there.
+  if (/\((stale info|fetch first|non-fast-forward)\)/.test(pushed.output)) {
     const fetched = await runRemote(root, ["fetch", "--no-tags", "--no-recurse-submodules", target.remote, target.remoteRef], env, FETCH_TIMEOUT_MS)
-    if (fetched.ok) throw new Error(`${target.destination} has new commits. They're fetched now, so they show here.\n\n${pushed.output}`)
+    if (fetched.ok) throw new Error(`${target.destination} changed since the last fetch. It's fetched now, so this shows what's there.\n\n${pushed.output}`)
   }
   throw new Error(pushFailure(pushed.output))
 }
@@ -390,36 +424,51 @@ async function remoteEnv(root: string): Promise<NodeJS.ProcessEnv> {
   return env
 }
 
-/** A git command that talks to a remote, in its own process group, so one past its time is stopped with its ssh. */
+/**
+ * A git command that talks to a remote, in its own process group, so one past its time is stopped with its
+ * ssh. Settles once, and at the latest shortly after it is stopped: a process that will not die must not hold
+ * the checkout's push slot (`jobs`) forever.
+ */
 function runRemote(root: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ ok: boolean; stopped: boolean; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn("git", ["-c", "core.fsmonitor=false", ...args], { cwd: root, env, detached: true, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
     let output = ""
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => (output += chunk))
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => (output += chunk))
+    const take = (chunk: string) => {
+      output += chunk
+      if (output.length > 2 * OUTPUT_KEPT) output = output.slice(-OUTPUT_KEPT)
+    }
+    child.stdout.setEncoding("utf8").on("data", take)
+    child.stderr.setEncoding("utf8").on("data", take)
     let stopped = false
-    const stopGroup = (signal: NodeJS.Signals) => {
+    let settled = false
+    const settle = (ok: boolean, said: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const trimmed = said.trim()
+      resolve({ ok: ok && !stopped, stopped, output: trimmed.length > OUTPUT_KEPT ? `…${trimmed.slice(-OUTPUT_KEPT)}` : trimmed })
+    }
+    // POSIX: the whole group, `git` and the `ssh` it started. Windows has no process groups (a negative pid
+    // throws), so `taskkill /T` ends the tree there, as it does for the agent daemons (daemon-tree.ts).
+    const stopTree = (signal: NodeJS.Signals) => {
+      if (!child.pid) return
+      if (process.platform === "win32") return endDaemonTree(child.pid, signal)
       try {
-        if (child.pid) process.kill(-child.pid, signal)
+        process.kill(-child.pid, signal)
       } catch {
         // Already gone.
       }
     }
     const timer = setTimeout(() => {
       stopped = true
-      stopGroup("SIGTERM")
-      setTimeout(() => stopGroup("SIGKILL"), 2_000).unref()
+      stopTree("SIGTERM")
+      setTimeout(() => stopTree("SIGKILL"), 2_000).unref()
+      setTimeout(() => settle(false, output), 5_000).unref()
     }, timeoutMs)
-    child.on("error", (err) => {
-      clearTimeout(timer)
-      resolve({ ok: false, stopped, output: err.message })
-    })
+    child.on("error", (err) => settle(false, err.message))
     // `exit`, not `close`: an ssh that outlives git (a ControlPersist master) can hold the pipes open. The
     // short wait lets output already written drain first.
-    child.on("exit", (code) => {
-      clearTimeout(timer)
-      setTimeout(() => resolve({ ok: code === 0 && !stopped, stopped, output: output.trim() }), 50)
-    })
+    child.on("exit", (code) => setTimeout(() => settle(code === 0, output), 50))
   })
 }
 

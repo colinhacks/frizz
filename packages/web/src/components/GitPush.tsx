@@ -333,6 +333,7 @@ export function PushPanel({ state, project: given, onDone }: { state: GitPushSta
         {diverged && state.incoming.length > 0 && (
           <Section label={`Only on ${destination}`}>
             <CommitList commits={state.incoming} total={state.behind} />
+            {state.incomingUnchecked && <Callout tone="attention">Couldn't check which files these commits change.</Callout>}
           </Section>
         )}
         <Section label={diverged ? "Only here" : `${plural(state.ahead, "commit")} not on ${state.publish ? destination.split("/")[0] : destination}`}>
@@ -424,6 +425,7 @@ function mergePrompt(state: GitPushState): string {
     `In \`${state.root}\`, the branch \`${state.branch}\` and \`${state.destination}\` have both moved: ${plural(state.ahead, "commit")} here, ${plural(state.behind, "commit")} there.`,
     `Fetch, read what \`${state.destination}\` has that this branch doesn't, merge it into \`${state.branch}\` following this project's instructions, check the result builds, then push to \`${state.destination}\`. Never force-push.`,
     ...(sensitive.length ? [`The incoming commits change files that run as code once checked out: ${sensitive.map((p) => `\`${p}\``).join(", ")}. Read those changes and ask before merging if anything looks wrong.`] : []),
+    ...(state.incomingUnchecked ? ["Frizz couldn't read which files the incoming commits change (a partial clone). Check whether they touch anything that runs as code, such as CI workflows, hooks or agent config, and ask before merging if so."] : []),
   ].join("\n\n")
 }
 

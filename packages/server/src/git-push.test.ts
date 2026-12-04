@@ -12,8 +12,26 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim()
 }
 
-/** What the panel sends back with a push: the HEAD, destination and remote address it showed. */
-const seen = (repo: string, head: string, destination = "origin/main") => ({ head, destination, remoteKey: remoteKeyOf(git(repo, "remote", "get-url", "origin")) })
+/** What the panel sends back with a push: the HEAD, destination and remote it showed. */
+function seen(repo: string, head: string, destination = "origin/main") {
+  const branch = destination.slice(destination.indexOf("/") + 1)
+  let base = ""
+  try {
+    base = git(repo, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`)
+  } catch {
+    // Not on the remote yet: published.
+  }
+  return { head, destination, remoteKey: remoteKeyOf(git(repo, "remote", "get-url", "origin"), base) }
+}
+
+/** Running, as opposed to gone or a zombie nobody has reaped yet (a container with no init reaps late). */
+function alive(pid: number): boolean {
+  try {
+    return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim().startsWith("Z")
+  } catch {
+    return false
+  }
+}
 
 function commit(repo: string, file: string, subject: string): string {
   mkdirSync(join(repo, file, ".."), { recursive: true })
@@ -227,11 +245,11 @@ test("a remote that moved after the last fetch is fetched on rejection, so the p
     const head = commit(repo, "b.txt", "local work")
     const before = await readPushState(repo)
     assert.deepEqual([before.ahead, before.behind], [1, 0])
-    await assert.rejects(pushCheckout(repo, seen(repo, head)), (err: Error) => /^origin\/main has new commits\. They're fetched now/.test(err.message))
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), (err: Error) => /^origin\/main changed since the last fetch\. It's fetched now/.test(err.message))
     const after = await readPushState(repo)
     assert.deepEqual([after.ahead, after.behind], [1, 1])
     assert.deepEqual(after.incoming.map((c) => c.subject), ["landed elsewhere"])
-    assert.match(after.pushError ?? "", /fetch first/)
+    assert.match(after.pushError ?? "", /stale info/)
     // A new commit is a new question: the old failure no longer describes it.
     commit(repo, "c.txt", "more")
     assert.equal((await readPushState(repo)).pushError, undefined)
@@ -254,7 +272,8 @@ test("a push stuck on its ssh answers that it is running, refuses a second, and 
     const head = commit(repo, "b.txt", "second")
 
     const started = Date.now()
-    const first = await pushCheckout(repo, seen(repo, head), { answerWithinMs: 300, timeoutMs: 2_000 })
+    const late: unknown[] = []
+    const first = await pushCheckout(repo, seen(repo, head), { answerWithinMs: 300, timeoutMs: 2_000, onLateEnd: (end) => late.push(end) })
     assert.equal(first.running, true)
     assert.ok(Date.now() - started < 1_500, "the request answered without waiting out the push")
     const running = await readPushState(repo)
@@ -270,7 +289,10 @@ test("a push stuck on its ssh answers that it is running, refuses a second, and 
     assert.match(ended.pushError ?? "", /^Push timed out after 2s\./)
     assert.deepEqual(ended.lastPush, { since: first.since, ok: false })
     await new Promise((resolve) => setTimeout(resolve, 300))
-    assert.throws(() => process.kill(sshPid, 0), "the stuck ssh was stopped with git")
+    assert.equal(alive(sshPid), false, "the stuck ssh was stopped with git")
+    // The request answered "running", so the audit hears how it ended.
+    assert.equal(late.length, 1)
+    assert.match((late[0] as { error?: string }).error ?? "", /^Push timed out after 2s\./)
     // A commit made meanwhile hides the failure from the panel, but the device that was told "running" still
     // learns the push failed, rather than reading the missing error as a success.
     commit(repo, "c.txt", "made while it ran")
@@ -353,7 +375,7 @@ test("a push is refused when the remote's address changed after the panel showed
     git(repo, "remote", "set-url", "origin", elsewhere)
     // Still `origin/main`, still this HEAD: only the address says it is another repository.
     assert.equal((await readPushState(repo)).destination, "origin/main")
-    await assert.rejects(pushCheckout(repo, shown), /origin points somewhere else now/)
+    await assert.rejects(pushCheckout(repo, shown), /origin changed since this was shown/)
     assert.notEqual(git(elsewhere, "rev-parse", "refs/heads/main"), head)
   } finally {
     done()
@@ -421,10 +443,38 @@ test("a state read runs no signature program and fetches nothing, even in a part
 
     const state = await readPushState(partial)
     assert.deepEqual([state.ahead, state.behind], [1, 1])
+    // The incoming commit is still listed; only its files went unread, and the state says so.
+    assert.deepEqual(state.incoming.map((c) => c.subject), ["landed elsewhere"])
+    assert.equal(state.incomingUnchecked, true)
     assert.equal(existsSync(mark), false, "no signature program ran")
     // Asked without fetching: a plain `cat-file -e` would itself fetch the tree it looks for.
     const local = { cwd: partial, env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }, stdio: "ignore" as const }
     assert.throws(() => execFileSync("git", ["cat-file", "-e", missingTree], local), "the missing tree was not fetched")
+  } finally {
+    done()
+  }
+})
+
+test("a remote behind the last fetch takes no more than the panel listed: the push is leased on what it showed", async () => {
+  const { dir, remote, repo, done } = setup()
+  try {
+    // The remote's main moves to `b`, this checkout fetches it, then the remote is swapped for a mirror
+    // still at `init`: its tracking ref says one commit is unpushed, the mirror lacks two.
+    const init = git(repo, "rev-parse", "HEAD")
+    commit(repo, "b.txt", "already pushed")
+    git(repo, "push", "-q", "origin", "main")
+    const mirror = join(dir, "mirror.git")
+    git(dir, "clone", "-q", "--bare", remote, mirror)
+    git(mirror, "update-ref", "refs/heads/main", init)
+    git(repo, "remote", "set-url", "origin", mirror)
+    const head = commit(repo, "c.txt", "the one commit shown")
+    const shown = await readPushState(repo)
+    assert.equal(shown.ahead, 1)
+
+    await assert.rejects(pushCheckout(repo, seen(repo, head)), (err: Error) => /^origin\/main changed since the last fetch/.test(err.message))
+    assert.equal(git(mirror, "rev-parse", "refs/heads/main"), init, "the mirror took nothing")
+    // Fetched, so the panel now lists both commits the push would send.
+    assert.deepEqual((await readPushState(repo)).outgoing.map((c) => c.subject), ["the one commit shown", "already pushed"])
   } finally {
     done()
   }

@@ -8545,7 +8545,7 @@ export const GitPushState = z.object({
   branch: z.string().nullable(),
   head: z.string().nullable(),
   destination: z.string().nullable(),
-  /** Names the remote's URL (a digest), so a push is refused if it changed since this was shown. */
+  /** Names the remote's URL and where its branch was last fetched (a digest): a push is refused if either changed since. */
   remoteKey: z.string().optional(),
   githubRepo: z.string().nullable(),
   reason: z.string().optional(),
@@ -8556,6 +8556,8 @@ export const GitPushState = z.object({
   outgoing: z.array(GitPushCommit),
   incoming: z.array(GitPushCommit),
   incomingSensitive: z.array(z.string()).optional(),
+  /** Which files the incoming commits change could not be read: a partial clone without their trees. */
+  incomingUnchecked: z.boolean().optional(),
   uncommitted: z.number().int().nonnegative(),
   /** A push from Frizz is running in this checkout, since this time (ms). */
   pushingSince: z.number().optional(),
