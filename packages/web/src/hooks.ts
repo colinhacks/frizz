@@ -11,6 +11,7 @@ import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
+import { noteThreadFilesRead } from "./lib/threadFilesRefresh.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
@@ -324,6 +325,7 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
   const res = await rpc.threadTranscript({ slug })
+  noteThreadFilesRead(slug) // the page carries the rail's file groups too (lib/threadFilesRefresh.ts)
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
   return {
@@ -373,7 +375,8 @@ export function useTranscript(slug: string, opts: { poll: boolean }) {
     refetchInterval: opts.poll && !socket && !transportFallback ? 1500 : false,
     // A window focus is one bounded HTTP read; under a transport pause it is the cheapest recovery there is.
     // Not while the socket's push feeds this transcript (transcriptFedBySocket): that read would be the
-    // window a second time, on every return to the app.
+    // window a second time, on every return to the app. The file groups the page also carries are
+    // refreshed by a read of their own while the rail lists them (lib/threadFilesRefresh.ts).
     refetchOnWindowFocus: () => !transcriptFedBySocket(slug),
     // Serve a revisited thread from cache instead of re-reading it — see transcriptStaleTime above for
     // the activity gate that keeps that from ever showing a transcript the board says has moved on.

@@ -8565,6 +8565,12 @@ export const TranscriptPage = z.object({
 }).strict()
 export type TranscriptPage = z.infer<typeof TranscriptPage>
 
+// The latest page's file groups without its messages — the `threadFiles` query. A page whose transcript
+// the socket keeps current refreshes the Focus Rail's groups with it when it comes back to the front (a
+// file edited in a terminal moves no message), instead of reading the whole window again for them.
+export const ThreadFiles = TranscriptPage.pick({ editedFiles: true, worktreeChanges: true, scratch: true })
+export type ThreadFiles = z.infer<typeof ThreadFiles>
+
 export const TranscriptEarlierInput = z.object({
   slug: ThreadSlug,
   cursor: TranscriptPageCursor,

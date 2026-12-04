@@ -1,6 +1,6 @@
 import { ExternalLink, File, FileDiff, FileMinus, FilePlus, FileText, Folder } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { focusManager, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
 import { isDirectSubAgent, type EditedFile, type ScratchFiles, type ThreadLinkView, type ThreadView, type WorktreeChangedFile, type WorktreeChanges } from "@frizz/shared"
 import { useChildThreads, useHomeDir, useProjectDir, useTranscript } from "../hooks.ts"
@@ -8,6 +8,9 @@ import { shellWatched, threadOps } from "../lib/threadOps.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { editedFileTree, flattenEditedFileTree } from "../lib/editedFileTree.ts"
 import { newestFileChangeKey } from "../lib/editedFilesRefresh.ts"
+import { refreshThreadFilesOnReturn } from "../lib/threadFilesRefresh.ts"
+import { transcriptFedBySocket } from "../api/transcript-live.ts"
+import { rpc } from "../api/rpc.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
 import { prewarmLocalFile } from "../lib/localFileHighlight.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -277,6 +280,16 @@ function useEditedFilesRefresh(slug: string, loaded: boolean, changeKey: string 
   }, [client, slug, loaded, changeKey, turnLive])
 }
 
+// On a return to the app, the file groups alone, while the socket keeps the messages current and the
+// transcript's own focus read is skipped (lib/threadFilesRefresh.ts). Mounted with the rail: the groups
+// are only read where something lists them.
+function useFilesRefreshOnReturn(slug: string) {
+  const client = useQueryClient()
+  useEffect(() => focusManager.subscribe((focused) => {
+    if (focused) void refreshThreadFilesOnReturn(client, slug, { fedBySocket: transcriptFedBySocket, read: (key) => rpc.threadFiles({ slug: key }) })
+  }), [client, slug])
+}
+
 // Toggle one registered checkout's fold without moving any sibling checkout on the same thread.
 // When only one checkout is listed (or all checkouts end up in the same state), persist the choice to
 // `railChangesCollapsed` so folding a large worktree holds across threads and reloads.
@@ -310,6 +323,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   const homeDir = useHomeDir()
   const changeKey = useMemo(() => newestFileChangeKey(transcript.data?.messages ?? []), [transcript.data?.messages])
   useEditedFilesRefresh(thread.id, transcript.data !== undefined, changeKey, thread.runtime === "running" || thread.runtime === "spawning")
+  useFilesRefreshOnReturn(thread.id)
   // THE ROWS ARE lib/threadOps' — what the line of counts over the prompt box and its panels list, by the
   // same rules, because on /full this rail is that line's replacement (ff185621) and a row it drops is
   // shown nowhere. All but the human's to-dos, which beside this rail the line keeps drawing (ChatView
