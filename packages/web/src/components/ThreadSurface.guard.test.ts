@@ -187,21 +187,32 @@ test("every thread surface draws the thread's placeholders while it loads, and n
   assert.match(sources.get("components/SubAgentSheet.tsx")!, /<TranscriptSkeleton\b/, "SubAgentSheet draws TranscriptSkeleton while the transcript loads")
   // ChatView spins elsewhere (a running tool), so only the surfaces' own components are held to no ring at all.
   for (const file of surfaces) assert.doesNotMatch(sources.get(file)!, /animate-spin/, `${file} draws ThreadSkeleton, not a ring`)
-  // The mark is the board's loader and a document's. lazySurfaces draws it for the phone's changelog, which is not a thread.
-  for (const file of ["components/StandaloneThreadPage.tsx", "components/ThreadPane.tsx", "components/ThreadSheet.tsx", "components/ChatView.tsx", "components/SubAgentSheet.tsx"]) {
-    assert.doesNotMatch(sources.get(file)!, /<(?:FrizzLoader|SheetLoader)\b/, `${file} draws the thread's placeholders, not the Frizz mark`)
-  }
 })
 
 // A BOARD'S LOADING STATE draws the board's own parts too (BoardSkeleton.tsx): the desktop's sidebar or a new
 // project's centered prompt box, and the phone's rows. Until 2026-12-04 each drew the Frizz mark, 96px in the
 // middle of the page and 64px between the phone's bars, and the add-project dialog drew it over its folders.
-test("the board draws its placeholders while it loads, and no Frizz mark", () => {
+test("the board draws its placeholders while it loads", () => {
   assert.match(sources.get("App.tsx")!, /<FirstTaskSkeleton \/>/, "App draws the first-task screen's placeholder")
   assert.match(sources.get("App.tsx")!, /<SidebarSkeleton\b/, "App draws the sidebar's placeholder")
   assert.match(sources.get("App.tsx")!, /<StatusListSkeleton\b/, "App draws a status list's placeholder")
   assert.match(sources.get("components/MobileBoard.tsx")!, /<PhoneBoardSkeleton \/>/, "the phone board draws its rows' placeholder")
-  for (const file of ["App.tsx", "components/MobileBoard.tsx", "components/AddProjectDialog.tsx"]) {
-    assert.doesNotMatch(sources.get(file)!, /<FrizzLoader\b/, `${file} draws placeholders, not the Frizz mark`)
+})
+
+// A SHEET'S LOADING STATE draws what the sheet will show (SheetSkeleton.tsx): a document's first blocks, a
+// source file's first lines, the changelog's rows or a release's page. The sheets were the last waits to draw
+// the Frizz mark, until 2026-12-04.
+test("every sheet draws its own placeholders while it reads, and nothing draws the Frizz mark", () => {
+  const mark = /<(?:Frizz|Sheet)Loader\b/
+  assert.deepEqual(production.filter((file) => file !== "components/FrizzLoader.tsx" && mark.test(sources.get(file)!)), [], "nothing outside its own module draws the mark")
+  const sheets: [file: string, placeholders: string[]][] = [
+    ["components/ThreadDrawer.tsx", ["DocumentSkeleton"]],
+    ["components/MarkdownDrawer.tsx", ["DocumentSkeleton", "SourceSkeleton"]],
+    ["components/FileViewerPanel.tsx", ["DocumentSkeleton", "SourceSkeleton"]],
+    ["components/ChangelogDrawer.tsx", ["ReleaseListSkeleton", "ReleasePageSkeleton"]],
+    ["components/lazySurfaces.tsx", ["ChangelogSkeleton"]],
+  ]
+  for (const [file, placeholders] of sheets) {
+    for (const placeholder of placeholders) assert.match(sources.get(file)!, new RegExp(`<${placeholder}\\b`), `${file} draws ${placeholder} while it reads`)
   }
 })

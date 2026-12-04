@@ -5,9 +5,10 @@ import { prefs } from "../lib/prefs.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { FULL_THREAD_COLUMN_CLASS, layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { exitFullscreen } from "./CollapseThreadLink.tsx"
-import { FrizzLoader } from "./FrizzLoader.tsx"
+import { ChangelogSkeleton } from "./SheetSkeleton.tsx"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 import { lazyModule } from "../lib/lazyModule.ts"
+import type { ChangelogNav } from "../lib/changelogNav.ts"
 
 // THE THREAD'S SURFACES LOAD AFTER THE BOARD, not with it.
 //
@@ -113,8 +114,9 @@ export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", (props) 
 // A local Markdown file's reader, and the phone's ⋯ sheet: overlays, like the sheets above.
 export const MarkdownDrawer = lazySurface("MarkdownDrawer", () => null)
 export const ChangelogDrawer = lazySurface("ChangelogDrawer", () => null)
-// The same list inside the phone Settings sheet, as a page of it.
-export const ChangelogView = lazySurface("ChangelogView", () => <div className="flex flex-1 items-center justify-center"><FrizzLoader label="Loading changelog" size={40} /></div>)
+// The same list inside the phone Settings sheet, as a page of it: until the chunk is in, the list's own
+// placeholder under its real package switch, where the view's wait for its rows takes over from it.
+export const ChangelogView = lazySurface("ChangelogView", (props) => <ChangelogSkeleton nav={props.nav as ChangelogNav} />)
 export const ThreadActionsSheet = lazySurface("ThreadActionsSheet", () => null)
 
 const LazyLightboxHost = lazySurface("LightboxHost", () => null)

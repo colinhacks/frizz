@@ -3,8 +3,8 @@ import { loaderClockFor, type LoaderClock } from "../lib/loaderClock.ts"
 
 // WHAT EVERY PLACEHOLDER SHARES (2026-12-04): the bone, its breath, the fade that keeps a fast load from
 // drawing any of it, and the hand-over from the bones index.html drew before any script ran. A surface's
-// placeholder (ThreadSkeleton.tsx, BoardSkeleton.tsx) draws its own parts out of these, in the places its
-// real parts will land; the policy is in AGENTS.md § Loading states.
+// placeholder (ThreadSkeleton.tsx, BoardSkeleton.tsx, SheetSkeleton.tsx) draws its own parts out of these, in
+// the places its real parts will land; the policy is in AGENTS.md § Loading states.
 
 /** What a screen reader hears while each kind of wait lasts; each also names that wait's clock (lib/loaderClock.ts). */
 export const PROJECT_LOADER_LABEL = "Loading project"
@@ -37,10 +37,12 @@ export function useSkeletonReveal(label: string): CSSProperties {
 const PULSE_MS = 1600
 
 /** One placeholder shape. Every bone breathes in step with every other, whenever it mounted: its phase is
- *  read off the page's own clock, so a part that arrives later never pulses against the ones beside it. */
+ *  read off the page's own clock, so a part that arrives later never pulses against the ones beside it. A
+ *  span drawn as a block, so it can stand inside a heading or a paragraph (SheetSkeleton.tsx), where a div
+ *  cannot. */
 export function Bone({ className, style }: { className: string; style?: CSSProperties }) {
   const [phase] = useState(() => -(performance.now() % PULSE_MS))
-  return <div aria-hidden className={`skeleton-bone ${className}`} style={{ ...style, animationDelay: `${phase}ms` }} />
+  return <span aria-hidden className={`skeleton-bone block ${className}`} style={{ ...style, animationDelay: `${phase}ms` }} />
 }
 
 /**

@@ -12,7 +12,7 @@ import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { Composer } from "./Composer.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
-import { SheetLoader } from "./FrizzLoader.tsx"
+import { DocumentSkeleton } from "./SheetSkeleton.tsx"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { fetchDispatchSkills } from "../lib/skillSources.ts"
 
@@ -98,7 +98,7 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
           <SheetHeader title={title} subtitle={`${slug}.md`} onClose={close} />
           <div data-scroll-view="one" className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
             {body.isLoading ? (
-              <SheetLoader label="Loading document" />
+              <DocumentSkeleton label="Loading document" />
             ) : html ? (
               <>
                 <div ref={docRef} className="md-body" dangerouslySetInnerHTML={inner} />
