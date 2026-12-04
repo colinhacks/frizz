@@ -254,14 +254,27 @@ export function isPinned(t: ThreadView): boolean {
   return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt === "string" && !drawnUnderParent(t)
 }
 
-// WHERE DONE MAY GO NEXT, ONE RULE for the phone's triage loop (lib/mobileTriage `nextThreadNeedingYou`)
-// and the desktop pane (lib/threadPane `nextQueuedAfter`), which each order and pick from what this leaves.
-// Off a Queue row, the Queue alone: never the pinned shelf, the desktop's wrap included. Off a pinned
-// thread, the shelf's other rows, then the Queue. A pin is a thread kept aside on purpose, so bringing one
-// up after every Done sent the operator back to pick the next Queue row by hand (colinhacks/frizz#188,
-// 2026-12-03). Stepping row by row and opening the first item still reach a pin: those name a row.
-export function rowsDoneMayOpen<T>(rows: readonly T[], fromPinned: boolean, pinned: (row: T) => boolean): T[] {
-  return fromPinned ? [...rows] : rows.filter((row) => !pinned(row))
+// WHERE DONE GOES NEXT, ONE PICK for the phone's triage loop (lib/mobileTriage `nextThreadNeedingYou`) and
+// the desktop pane (lib/threadPane `nextQueuedAfter`), each handing it its rows in the order it lists them.
+// Two copies of this drifted twice: the phone stepped the pinned shelf first while the desktop stepped down
+// (colinhacks/frizz#188), then the phone took the top row while the desktop took the one below
+// (colinhacks/frizz#215, 2026-12-04).
+//  - The row BELOW the one left, wrapping to the top past the last. Taking the top row brought back the rows
+//    the operator had passed over on purpose, after every Done. A `from` not in the rows starts at the top.
+//  - Off a Queue row, never a pinned one, the wrap included; off a pinned thread, the rest of the shelf,
+//    then the Queue. A pin is a thread kept aside on purpose. Stepping row by row and opening the first
+//    item still reach a pin: those name a row.
+//  - Only a row `open` admits; `from` itself never.
+export function nextAfterDone<T>(
+  rows: readonly T[],
+  from: (row: T) => boolean,
+  fromPinned: boolean,
+  pinned: (row: T) => boolean,
+  open: (row: T) => boolean = () => true,
+): T | undefined {
+  const walk = fromPinned ? rows : rows.filter((row) => !pinned(row))
+  const at = walk.findIndex(from)
+  return [...walk.slice(at + 1), ...walk.slice(0, Math.max(at, 0))].find((row) => !from(row) && open(row))
 }
 
 // The wait kinds that truthfully earn the parked/hourglass presentation. A timer is only a park while

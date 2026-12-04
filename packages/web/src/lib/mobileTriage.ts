@@ -3,7 +3,7 @@ import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, rowsDoneMayOpen, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
@@ -66,19 +66,14 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
 }
 
 /**
- * The next thread that needs you after `fromSlug`: the next row BELOW it in the phone queue holding a queue
- * card (an ask, or a rested handoff waiting to be read), wrapping to the top past the last row, as the
- * desktop pane's `nextQueuedAfter` does. Taking the queue's first row instead meant that working down from
- * the third row brought the first one back after every Done, rows the operator had passed over on purpose
- * (2026-12-04). Only rows holding a card take a turn: an ask alone while
- * Settings › Queue › Show lists the asks alone, so the loop never opens a row the Queue tab hid. A running
- * row is in the Running tab, so the loop never lands on one, and neither is a pinned thread's plain report a turn in
- * it: it waits on the row, on the phone as on the desktop. A thread the operator marked done a
- * moment ago whose archive the board has not echoed yet is folded through the same optimistic overlay
- * the board uses, so the loop cannot bounce back onto it.
- *
- * The loop stays off the Pinned shelf unless it is leaving a pinned thread: groups `rowsDoneMayOpen`, the
- * rule the desktop pane's Done reads too.
+ * The next thread that needs you after `fromSlug`, in the phone queue's order. WHICH row (the one below,
+ * wrapping; the pin rule) is groups `nextAfterDone`, the pick the desktop pane's Done reads too. This says
+ * which rows take a turn: only one holding a queue card (an ask, or a rested handoff waiting to be read),
+ * and an ask alone while Settings › Queue › Show lists the asks alone, so the loop never opens a row the
+ * Queue tab hid. A running row is in the Running tab, so the loop never lands on one, and neither is a
+ * pinned thread's plain report a turn in it: it waits on the row, on the phone as on the desktop. A thread
+ * the operator marked done a moment ago whose archive the board has not echoed yet is folded through the
+ * same optimistic overlay the board uses, so the loop cannot bounce back onto it.
  */
 export function nextThreadNeedingYou(
   threads: readonly ThreadView[],
@@ -95,10 +90,8 @@ export function nextThreadNeedingYou(
   const overlaid = threads.map((t) => (t.id === fromSlug ? t : optimisticallyArchived(t, archivingAt[t.id])))
   const { pinned, queue } = phoneBands(sectionThreads(overlaid, direction), direction)
   const listed = [...pinned, ...queue].some((t) => t.id === fromSlug)
-  const rows = rowsDoneMayOpen([...pinned, ...(from && !fromPinned && !listed ? orderQueue([...queue, from], direction) : queue)], fromPinned, isPinned)
-  const at = rows.findIndex((t) => t.id === fromSlug)
-  return [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0))]
-    .find((t) => t.id !== fromSlug && boardQueuedThread(t) && (show === "all" || needsAction(t)))
+  const rows = [...pinned, ...(from && !fromPinned && !listed ? orderQueue([...queue, from], direction) : queue)]
+  return nextAfterDone(rows, (t) => t.id === fromSlug, fromPinned, isPinned, (t) => boardQueuedThread(t) && (show === "all" || needsAction(t)))
 }
 
 // Leave the thread just filed: open the next one that needs you, or close back to the board.
