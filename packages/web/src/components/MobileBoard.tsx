@@ -903,8 +903,8 @@ export function MobileBoard() {
   const registry = useProjectsList()
   const projectCounts = useProjectCounts()
   // …asked for again when this board's own change (lib/projectsQueries.ts useRefreshCountsOn), counted off the
-  // board as the server counts it, with no optimistic overlay. Not on the Console, whose board is every project's.
-  const boardThreads = useBoardThreads()
+  // board as the server counts it, with no optimistic overlay (`boardThreads`, above). Not on the Console, whose
+  // board is every project's.
   const ownCounts = useMemo(
     () => (board && !onConsole ? { queued: boardThreads.filter(boardQueuedThread).length, running: boardThreads.filter(activeBandThread).length, asks: boardThreads.filter(boardAskThread).length } : undefined),
     [board, onConsole, boardThreads],

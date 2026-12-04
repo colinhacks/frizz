@@ -48,6 +48,7 @@ import { rpc } from "../api/rpc.ts"
 import { threadLifecycleAvailability } from "../lib/threadLifecycle.ts"
 import { SHELL_WATCHED_NOTE } from "../lib/threadOps.ts"
 import { RestSnoozeInBarContext } from "../lib/threadContexts.ts"
+import { useRecommendedAction } from "../lib/sendScope.tsx"
 import { restingCardWins, type RungThread } from "./runtimeStatusRung.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
@@ -811,10 +812,9 @@ function ShellWatchRow({ watch, thread, slug, now }: {
  *  meanings and words. Whether there is a × at all is the caller's `childOpDismisser`, as on the strip.
  *
  *  A RUNNING row that OPENS carries none (maintainer 2026-10-08: "it's fine if you need to open the
- *  subagent to close it"): its drawer has the same stop — the check in the header of SubAgentSheet and
- *  of BackgroundShellSheet (DrawerStopCheck) — and the × cost a wrapped title its width on every live row. The
- *  × stays where nothing else on /full can do its job: CLEAR on a settled row, which no drawer offers,
- *  and STOP on a running row with no drawer to open. */
+ *  subagent to close it"), and the × cost a wrapped title its width on every live row. Its drawer had a
+ *  stop until 2026-12-04 and has none now: the reader tells the worker. The × stays for CLEAR on a
+ *  settled row, which no drawer offers, and STOP on a running row with no drawer to open. */
 function railDismiss(onDismiss: (() => void) | undefined, running: boolean, openable: boolean, kind: "AGENT" | "SHELL", label: string) {
   if (!onDismiss || (running && openable)) return undefined
   const tone = running ? "running" : "settled"
@@ -1345,6 +1345,8 @@ function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
         setPending(false)
       })
   }
+  // The rest's recommendation: Enter in the empty prompt box presses it (lib/sendScope).
+  useRecommendedAction(snooze, !pending)
   return (
     // Button FIRST, explainer immediately to its right and centered against it (maintainer 2026-07-29):
     // the pair reads as one control with its caption. The explainer is not decoration — a snooze whose

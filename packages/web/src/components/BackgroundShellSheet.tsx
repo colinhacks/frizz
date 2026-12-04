@@ -1,8 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { useQueryClient } from "@tanstack/react-query"
+import { useEffect, useRef, type ReactNode } from "react"
 import { Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { showToast } from "../store.ts"
-import { rpc } from "../api/rpc.ts"
 import { useBackgroundShellOutput, useMonitorOutput } from "../hooks.ts"
 import { monitorEventsText } from "../lib/monitorEventsText.ts"
 import { elapsedSince, formatAgo } from "../lib/durationLabels.ts"
@@ -10,7 +7,6 @@ import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
 import { CodeBody } from "./CodeBody.tsx"
-import { DrawerStopCheck } from "./DrawerStopCheck.tsx"
 import { DrawerField } from "./ui/DrawerField.tsx"
 import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { LiveDot } from "./LiveDot.tsx"
@@ -40,8 +36,6 @@ export function BackgroundShellSheet({
 }) {
   const query = useBackgroundShellOutput(slug, shellId)
   const state = query.data?.state
-  const [stopping, setStopping] = useState(false)
-  const qc = useQueryClient()
 
   // A CLAUDE CODE MONITOR opens this drawer too (2026-11-12). It has no output file; what it has is the
   // events it delivered to the worker, which the server keeps from the transcript and answers as `events`
@@ -57,31 +51,6 @@ export function BackgroundShellSheet({
   const baseStateLabel = state === "running" ? `running${age ? ` ${age}` : ""}` : state === "done" ? "finished" : state === "gone" ? "unavailable" : ""
   const stateLabel = isMonitor && eventsLabel && state !== "gone" ? [baseStateLabel, eventsLabel].filter(Boolean).join(" · ") : baseStateLabel
   const unavailable = query.isError || state === "gone"
-  const noun = isMonitor ? "Monitor" : "Background shell"
-
-  // KILL THE SHELL FROM THE DRAWER — the surface where a wedged watcher is actually diagnosed. The ops
-  // strip's × does the same thing in one click, but you only know a shell is stuck AFTER reading its
-  // output, and having to close the drawer to act on what you just read is the gap this closes.
-  //
-  // `subAgentStop`, not `stopBackgroundOp`: the drawer must not force-retire the row it is rendering.
-  // The provider's own terminal task event clears it moments later (measured in
-  // server/backend/_live_shell_stop.mts), so the state readout in this header updates on its own.
-  function stop() {
-    if (stopping) return
-    setStopping(true)
-    rpc.subAgentStop({ slug, id: shellId })
-      .then(({ note }) => {
-        // A shell has no subtree, so `note` can only carry the one failure that is specific to it: the
-        // process is dead but the WORKER could not be told, and is still waiting on it.
-        if (note) showToast(`${noun} stopped. ${note}`, { duration: 7000 })
-        else showToast(`${noun} stopped — the worker was told`)
-        void qc.invalidateQueries({ queryKey: ["backgroundShellOutput", slug, shellId] })
-      })
-      .catch((error: unknown) => {
-        showToast(error instanceof Error ? error.message : `Could not stop this ${noun.toLowerCase()}`)
-      })
-      .finally(() => setStopping(false))
-  }
 
   return (
     <OutputSheet
@@ -110,11 +79,6 @@ export function BackgroundShellSheet({
       emptyText={isMonitor
         ? (state === "done" ? "It delivered no events." : "No events yet.")
         : (state === "done" ? "No output was captured." : "No output yet.")}
-      stop={!unavailable && query.data?.stoppable ? { label: isMonitor ? "Stop monitor" : "Stop shell", stopping, onStop: stop } : undefined}
-      // A RUNNING shell frizz cannot reach states why where nothing offers to stop it, because "no
-      // control and no explanation" is what sent the maintainer looking for a stop in the first place.
-      // A finished shell needs neither (its state readout already says "finished").
-      footer={!unavailable && !query.data?.stoppable && state === "running" ? query.data?.stopNote ?? undefined : undefined}
     />
   )
 }
@@ -125,13 +89,12 @@ export function BackgroundShellSheet({
  * the lines that woke the worker and the ones that did not. The server keeps that log (command-watch.ts,
  * monitorOutputSink); this reads it, polling while the script runs.
  *
- * Its stop is the HUMAN's, and unlike the worker's own drop it wakes the worker with why: the monitor
- * ended under a thread that may be resting on it.
- *
  * A CHECK (`frizzctl monitor add --every`) opens it too, since 2026-11-12 — its row opened nothing until
  * then, and the one place to read why it had not passed was a tooltip. The server keeps no log of a check,
- * only what its LAST run printed, so that is the output, under a heading that says so. It has no stop:
- * nothing would tell its worker it was stopped.
+ * only what its LAST run printed, so that is the output, under a heading that says so.
+ *
+ * Neither drawer can stop what it shows (2026-12-04): the reader tells the worker, which owns its shells
+ * and monitors. See AGENTS.md § Prompt first.
  */
 export function MonitorSheet({
   id,
@@ -150,8 +113,6 @@ export function MonitorSheet({
 }) {
   const query = useMonitorOutput(slug, monitorId)
   const data = query.data
-  const [stopping, setStopping] = useState(false)
-  const qc = useQueryClient()
 
   const check = data?.check ?? null
   const events = data ? `${data.events} event${data.events === 1 ? "" : "s"}` : ""
@@ -166,20 +127,6 @@ export function MonitorSheet({
         : data?.state === "gone" ? "unavailable" : ""
   const unavailable = query.isError || data?.state === "gone"
   const lastRun = check?.lastRun ?? null
-
-  function stop() {
-    if (stopping) return
-    setStopping(true)
-    rpc.stopMonitor({ slug, id: monitorId })
-      .then(({ stopped }) => {
-        showToast(stopped ? "Monitor stopped — the worker was told" : "This monitor had already ended")
-        void qc.invalidateQueries({ queryKey: ["monitorOutput", slug, monitorId] })
-      })
-      .catch((error: unknown) => {
-        showToast(error instanceof Error ? error.message : "Could not stop this monitor")
-      })
-      .finally(() => setStopping(false))
-  }
 
   return (
     <OutputSheet
@@ -218,7 +165,6 @@ export function MonitorSheet({
             : `Frizz ran this every ${check.every} until it exited 0, then woke the worker.`
           : "Frizz keeps this script running, and every line it prints wakes the worker."}
       outputNote={lastRun ? `${checkRunClause(lastRun)} · ${formatAgo(lastRun.at)}` : undefined}
-      stop={!unavailable && data?.stoppable ? { label: "Stop monitor", stopping, onStop: stop } : undefined}
     />
   )
 }
@@ -239,7 +185,7 @@ function checkRunClause(run: { outcome: "exit" | "timeout" | "signal" | "error";
   return "could not start"
 }
 
-/** The sheet both drawers draw: a header with the state and the stop, the command, and the output. */
+/** The sheet both drawers draw: a header with the state, the command, and the output. */
 function OutputSheet({
   id,
   depth,
@@ -261,8 +207,6 @@ function OutputSheet({
   outputNote,
   description,
   intro,
-  stop,
-  footer,
 }: {
   id: number
   depth: number
@@ -290,8 +234,6 @@ function OutputSheet({
   description?: string
   /** One sentence under the command saying what Frizz does with it (a monitor's drawer). */
   intro?: string
-  stop?: { label: string; stopping: boolean; onStop: () => void }
-  footer?: string
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const attr = (part: string) => ({ [`data-${kind}-${part}`]: "" }) as Record<`data-${string}`, string>
@@ -313,12 +255,6 @@ function OutputSheet({
             title={title}
             icon={icon}
             meta={stateLabel ? <span className="shrink-0 whitespace-nowrap text-[11.5px] text-muted-60">{stateLabel}</span> : undefined}
-            // The stop, as the sub-agent drawer's: the header's far-right check (DrawerStopCheck), only
-            // for an operation frizz can really end. `-mr-1` puts its ink 21px from the edge, where the
-            // thread header's sits — this header's `px-4` is 4px wider than that one's `px-3`.
-            actions={stop
-              ? <span className="-mr-1 flex shrink-0"><DrawerStopCheck {...attr("stop")} {...(kind === "background-shell" ? { "data-stop-background-shell": "" } : {})} label={stop.label} stopping={stop.stopping} onStop={stop.onStop} /></span>
-              : undefined}
             onClose={close}
           />
 
@@ -374,15 +310,6 @@ function OutputSheet({
               </div>
             )}
           </div>
-
-          {footer && (
-            <footer
-              {...attr("stop-note")}
-              className="w-full shrink-0 border-t border-border/70 bg-panel/95 px-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-[11.5px] text-muted-70"
-            >
-              {footer}
-            </footer>
-          )}
         </>
       )}
     </Sheet>

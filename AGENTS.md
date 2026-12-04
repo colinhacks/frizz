@@ -33,6 +33,13 @@ When the maintainer says "cut a patch" or "cut a release", this is the whole job
 
 **A version bump on `main` is INERT until step 5 dispatches the workflow.** Pushing `main` publishes nothing, and neither does moving `release`; that silence is by design, and it is why step 4 has two pushes and step 5 exists at all. Release checks must compare both public manifests against their respective npm packages; a provider pin now ships in `frizz-server`, not necessarily a new shell. The trap that has actually broken releases at the install step — `pnpm install --frozen-lockfile` disagreeing with a lockfile `nub` wrote — and the full reasoning live in [`plans/runtime-pin-bumps.md`](plans/runtime-pin-bumps.md) § Then the releaser ships it.
 
+# Prompt first: no UI for what the agent can be told to do
+
+Frizz is driven by the prompt. When something is the agent's to do, the way to get it done is to tell the agent, and Frizz adds no button, menu or setting for it. Every control is UI someone must learn and keep, on the desktop and on a phone, and most first-party agent harnesses get by without them. So before adding a control, ask whether a sentence to the agent already does the job. If it does, leave the control out. Bring the question to the maintainer before building it, not after.
+
+- **Worktrees** are left out on purpose: the agent makes and cleans up its own.
+- **Stopping a shell, a monitor or a sub-agent** has no control in its drawer (removed 2026-12-04, after a check and then a labeled Stop button). Tell the agent to stop it. The maintainer: *"Honestly, most like first-party harnesses don't have like a stop button. It also just seems kind of weird to me that it exists … I want to really avoid this if possible. Like unnecessary UI."*
+
 # Web UI completion rule — proportionate, not reflexive
 
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
