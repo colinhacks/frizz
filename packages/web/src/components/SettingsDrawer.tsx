@@ -203,6 +203,9 @@ function PhoneSettingsSheet({ shown, closing, onClose, saveState, children }: { 
       // SettingsDrawer). On the phone it matters more: a thread drawer there is a MODAL Radix layer, so a
       // sheet outside that stack would draw over it and take no tap.
       label="Settings"
+      // Closed as it starts to slide away, not once it has gone: the board's bar and + are back before
+      // the sheet unmounts, and a toast held at the bottom until then sat on them (ui/ModalSurface).
+      leaving={closing}
       className={`fixed inset-0 ${Z_MODAL} text-sm`}
     >
       <div ref={scrimRef} aria-hidden onClick={onClose} className="absolute inset-0 bg-black opacity-0" />

@@ -86,10 +86,29 @@ export function githubRefsInHtml(html: string): string[] {
 }
 
 /**
- * Register the references one rendered prose block contains. Cheap and idempotent: anything already
- * known or already queued is dropped here, so re-rendering the same message costs nothing.
+ * Can a pointer here hover at all? The cards are read by the hover layer alone (GithubHovercards.tsx), which a
+ * mouse opens and a finger never does, so fetching every reference a phone renders was a request per screenful
+ * that nothing on it could show (audit 2026-12-04). `any-hover`, not `hover`: a touch laptop or an iPad with a
+ * trackpad has a mouse too. No `matchMedia` (a test, a worker) keeps the prefetch.
+ */
+export function canHover(): boolean {
+  return typeof matchMedia !== "function" || matchMedia("(any-hover: hover)").matches
+}
+
+/**
+ * Register the references one rendered prose block contains, ahead of a hover, on a device that has one.
+ * Cheap and idempotent: anything already known or already queued is dropped here, so re-rendering the same
+ * message costs nothing.
  */
 export function noteGithubRefs(refs: readonly string[]): void {
+  if (canHover()) askGithubRefs(refs)
+}
+
+/**
+ * Ask for these references now, hover or not: the hover layer's own ask as the pointer arrives, which is the
+ * only one a device that prefetches nothing makes.
+ */
+export function askGithubRefs(refs: readonly string[]): void {
   let added = false
   for (const ref of refs) {
     if (entries.has(ref) || pending.has(ref)) continue

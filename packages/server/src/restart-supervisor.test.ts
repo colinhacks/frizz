@@ -252,6 +252,40 @@ test("repeat restart clicks coalesce and status is served by the public owner", 
   }
 })
 
+test("an unchanged status is a bodiless 304, and a restart changes its tag", async () => {
+  const current = await child("one")
+  let release: ((result: RestartResult) => void) | undefined
+  const port = await freePort()
+  const proxy = new RestartSupervisorProxy({ port, childPort: () => current.port, restart: () => new Promise<RestartResult>((resolve) => { release = resolve }) })
+  const origin = { origin: `http://127.0.0.1:${port}` }
+  try {
+    await proxy.listen()
+    const first = await getBytes(port, SUPERVISOR_STATUS_PATH, origin)
+    assert.equal(first.status, 200)
+    assert.equal(first.headers["cache-control"], "private, no-cache, no-transform", "stored, and asked for every time")
+    const etag = String(first.headers.etag)
+    assert.match(etag, /^W\/"/)
+    const again = await getBytes(port, SUPERVISOR_STATUS_PATH, { ...origin, "if-none-match": etag })
+    assert.equal(again.status, 304)
+    assert.equal(again.body.length, 0)
+    assert.equal(again.headers.etag, etag)
+
+    // A restart is a different answer: never the cached one.
+    // The restart's own answer waits for the restart, which this test holds open until it has looked.
+    const restart = getBytes(port, SUPERVISOR_RESTART_PATH, origin, "POST")
+    await eventually(() => (release ? true : undefined), "the restart action")
+    const during = await getBytes(port, SUPERVISOR_STATUS_PATH, { ...origin, "if-none-match": etag })
+    assert.equal(during.status, 200)
+    assert.match(during.body.toString(), /"state":"restarting"/)
+    assert.notEqual(during.headers.etag, etag)
+    release!({ state: "ready" })
+    assert.equal((await restart).status, 202)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("public supervisor fails closed on a forbidden restart or occupied public port", async () => {
   const current = await child("one")
   const port = await freePort()
@@ -2055,7 +2089,7 @@ function attachableProject() {
   }
 }
 
-async function posted(port: number, path: string, headers: Record<string, string>, body: string) {
+async function posted(port: number, path: string, headers: Record<string, string>, body: string | Buffer) {
   return new Promise<{ status: number; body: string }>((resolve, reject) => {
     const req = request({ host: "127.0.0.1", port, path, method: "POST", headers: { "content-type": "application/json", ...headers } }, (res) => {
       let text = ""
@@ -2109,6 +2143,23 @@ test("the launcher takes an upload with the child frozen or gone, under the same
     assert.equal(project.stored(), 3)
     assert.equal((await posted(port, `${route}/piece`, {}, JSON.stringify({ upload, part: 0, data: "eA==" }))).status, 403, "a piece without browser authority")
 
+    // The same, as the file's own bytes, which the status tells the page it may send (lib/attachmentUpload.ts).
+    const status = await fetch(`http://127.0.0.1:${port}/_frizz/control/status`, { headers: browser })
+    assert.equal(((await status.json()) as { attachBinary?: boolean }).attachBinary, true)
+    const bytes = { ...browser, "content-type": "application/octet-stream" }
+    const binary = await posted(port, `${route}?name=${encodeURIComponent("Shot #3.png")}`, bytes, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff]))
+    assert.equal(binary.status, 200, binary.body)
+    assert.ok(readFileSync((JSON.parse(binary.body) as { path: string }).path).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff])))
+    const binaryUpload = "ffeeddccbbaa99887766554433221100"
+    for (const [part, text] of [[1, "second"], [0, "first "]] as const) {
+      const piece = await posted(port, `${route}/piece?upload=${binaryUpload}&part=${part}`, bytes, Buffer.from(text))
+      assert.equal(piece.status, 200, piece.body)
+    }
+    const binaryJoined = await posted(port, `${route}/commit`, browser, JSON.stringify({ upload: binaryUpload, parts: 2, name: "IMG_7631.PNG" }))
+    assert.equal(readFileSync((JSON.parse(binaryJoined.body) as { path: string }).path, "utf8"), "first second")
+    assert.equal(project.stored(), 5)
+    assert.equal((await posted(port, `${route}/piece?upload=${binaryUpload}&part=0`, { "content-type": "application/octet-stream" }, Buffer.from("x"))).status, 403, "bytes without browser authority")
+
     // Nobody who could not reach the child's route gets a write out of this one.
     assert.equal((await posted(port, route, {}, attachment("a.md", "x"))).status, 403, "no browser authority at all")
     assert.equal((await posted(port, route, { origin: "http://attacker.invalid" }, attachment("a.md", "x"))).status, 403)
@@ -2129,7 +2180,7 @@ test("the launcher takes an upload with the child frozen or gone, under the same
     assert.equal(await refusal(JSON.stringify({ name: "a.md", data: 7 })), "bad payload")
     assert.equal(await refusal(JSON.stringify({ name: "a.md", data: "x".repeat(ATTACHMENT_MAX_BASE64_CHARS + 1) })), "bad payload")
     assert.equal(await refusal(`{"name":"a.md","data":"${"x".repeat(ATTACHMENT_MAX_BODY_BYTES)}"}`), "bad payload", "past the body cap")
-    assert.equal(project.stored(), 3, "a refusal wrote something")
+    assert.equal(project.stored(), 5, "a refusal wrote something")
     assert.equal(reached, 0, "a refusal was passed on")
 
     // What it cannot name stays the child's to answer: an unregistered project, and the unprefixed spelling,
@@ -2141,7 +2192,7 @@ test("the launcher takes an upload with the child frozen or gone, under the same
 
     // And it needs no child at all, which is a restart's position.
     assert.equal((await posted(port, `${route}?retry=1`, browser, attachment("during-restart.md", "x"))).status, 200)
-    assert.equal(project.stored(), 4)
+    assert.equal(project.stored(), 6)
   } finally {
     await proxy.close().catch(() => undefined)
     await frozen.close().catch(() => undefined)

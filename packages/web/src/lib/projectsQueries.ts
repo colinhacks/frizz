@@ -1,10 +1,11 @@
-import { useCallback, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { keepProjectCards } from "./projectCardKept.ts"
 import { pruneProjectIcons } from "./projectIconSeen.ts"
+import { isLoopbackUrl } from "./mobileThread.ts"
 
 // THE MACHINE'S PROJECT LIST AND ITS RAIL COUNTS, read through these two hooks and nothing else.
 //
@@ -30,11 +31,52 @@ async function readProjectsList() {
 }
 
 /**
+ * How often the counts are asked for. Five seconds in the machine's own tab, where a request costs nothing. On
+ * any other address (a phone through the relay, a tunnel, the LAN) thirty: each ask is about a kilobyte of
+ * headers on mobile data, 12 a minute while the board is on screen (audit 2026-12-04), for badges that are a
+ * "go there" cue. There the counts are also asked for when they are likely to have moved: when the board on
+ * screen changes its own (useRefreshCountsOn), when the project list changes (api/board-stream.ts
+ * refreshProjectList), when the page comes back to the front, and when a reader mounts.
+ *
+ * Not pushed. The counts are of OTHER projects, whose boards this page's socket does not carry; a push would
+ * mean every board's change sent to every open project's socket, and the Console holds one per project.
+ */
+export function railCountsPollMs(href: string | undefined): number {
+  return href === undefined || isLoopbackUrl(href) ? 5_000 : 30_000
+}
+
+/**
  * The rail's counts: one poll feeds the rail on a board, every tile on the grid, the phone board's
  * Projects badge and rows, and the Console's list of open projects.
  */
 export function useProjectCounts({ enabled = true }: { enabled?: boolean } = {}) {
-  return useQuery({ queryKey: ["projectsRailCounts"], queryFn: () => rpc.projectsRailCounts(), refetchInterval: 5_000, enabled })
+  return useQuery({
+    queryKey: ["projectsRailCounts"],
+    queryFn: () => rpc.projectsRailCounts(),
+    refetchInterval: railCountsPollMs(typeof location === "undefined" ? undefined : location.href),
+    // On here though it is off app-wide (main.tsx): a phone returning to the page would otherwise draw counts
+    // up to a poll old. One small read, and react-query folds every reader's into it.
+    refetchOnWindowFocus: true,
+    enabled,
+  })
+}
+
+/**
+ * Ask for the counts again when the board on screen changes its own: a thread entering or leaving its Queue or
+ * Active band. Its own badge is drawn from the board itself, but the answer is what the page draws for this
+ * project once it moves to another one (the phone board's empty Queue at a switch, MobileBoard.tsx), and it
+ * carries every other project's at the same moment. `live` is undefined while no board is loaded.
+ */
+export function useRefreshCountsOn(live: { queued: number; running: number; asks: number } | undefined): void {
+  const queryClient = useQueryClient()
+  const key = live ? `${live.queued}/${live.running}/${live.asks}` : undefined
+  const last = useRef(key)
+  useEffect(() => {
+    const before = last.current
+    last.current = key
+    if (key === undefined || before === undefined || before === key) return
+    void queryClient.invalidateQueries({ queryKey: ["projectsRailCounts"], exact: true })
+  }, [key, queryClient])
 }
 
 /**

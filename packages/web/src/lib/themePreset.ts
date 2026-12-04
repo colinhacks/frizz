@@ -31,8 +31,7 @@ export interface ThemePresetOption {
 // The swatches restate each module's bg, fg and accent; themePresets.guard.test.ts holds them to it.
 export const THEME_PRESETS = [
   { id: "default", label: "Default", swatch: { dark: ["#0d0e10", "#e6e7e9", "#e8b923"], light: ["#f7f7f7", "#292929", "#416896"] } },
-  { id: "slate", label: "Slate", swatch: { dark: ["#0c1218", "#e6eaef", "#eac93b"], light: ["#f1f5f9", "#202730", "#435295"] } },
-  { id: "sand", label: "Sand", swatch: { dark: ["#120f0d", "#ebe7df", "#e8b923"], light: ["#f6f2ea", "#2f2924", "#416896"] } },
+  { id: "sunset", label: "Sunset", swatch: { dark: ["#160921", "#f7edf3", "#ff4cb9"], light: ["#fef4eb", "#380e4c", "#aa167d"] } },
   { id: "contrast", label: "High contrast", swatch: { dark: ["#050506", "#fcfcfc", "#f8cf33"], light: ["#ffffff", "#000000", "#204c96"] } },
 ] as const satisfies readonly ThemePresetOption[]
 

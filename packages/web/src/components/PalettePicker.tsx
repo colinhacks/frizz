@@ -15,8 +15,8 @@ import { THEME_PRESETS, getThemePresetSnapshot, setThemePreset, subscribeThemePr
 // the grid sets, and each label's left edge sits on its tile's. The label hangs 4px under its tile: with
 // the 16px line's half-leading that is 7.5px of air to its cap top (9.5px at the 6px it started on read
 // as a caption floating free), under the 8px between tiles, so a name groups with its own tile. A name
-// wraps rather than truncating: on a phone's settings page a tile is 75px at 393px wide (70.5px at 375px),
-// and "High contrast" is 82px of 13px text.
+// wraps rather than truncating: with three presets a tile on a phone's settings page is about 99px at
+// 375px wide, and "High contrast" is 82px of 13px text.
 //
 // Keyboard: one Tab stop, the chosen tile; the arrows, Home and End move the choice, as the Theme segments
 // in the row above do (ui/SegmentedControl, through lib/radioKeys.ts) and a native radio group does. Each tile was a Tab stop of its
@@ -27,7 +27,7 @@ export function PalettePicker({ touch = false }: { touch?: boolean }) {
   const groupRef = useRef<HTMLDivElement>(null)
   const chosen = THEME_PRESETS.findIndex((p) => p.id === preset.selected)
   return (
-    <div ref={groupRef} role="radiogroup" aria-label="Palette" data-palette-picker className="grid grid-cols-4 gap-2">
+    <div ref={groupRef} role="radiogroup" aria-label="Palette" data-palette-picker className="grid grid-cols-3 gap-2">
       {THEME_PRESETS.map((p, i) => {
         const [bg, fg, accent] = p.swatch[resolved]
         const on = preset.selected === p.id
