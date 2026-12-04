@@ -139,6 +139,11 @@ test("pixel data that inflates past what the header needs is refused before it i
   ])
   assert.equal(decodeRaster(bomb), undefined)
   assert.equal(await decodePngAsync(bomb), undefined)
+  // A bit depth the format does not allow is a broken header, not a reason to allow more output.
+  const deep = png(1, 1, 8, 6, [[1, 2, 3, 4]])
+  deep[24] = 255
+  assert.equal(decodeRaster(deep), undefined)
+  assert.equal(await decodePngAsync(deep), undefined)
 })
 
 test("a picture decoded and shrunk in steps comes out the same as an icon done in one piece", async () => {

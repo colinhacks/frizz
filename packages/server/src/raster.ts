@@ -76,6 +76,9 @@ export function rasterDimensions(bytes: Uint8Array): { width: number; height: nu
 /** Channels per pixel, by PNG colour type. */
 const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }
 
+/** The bit depths each colour type allows (PNG §11.2.2). Any other header is a broken file. */
+const DEPTHS: Record<number, readonly number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] }
+
 /** Adam7: each pass's starting column and row, and its column and row step. */
 const ADAM7 = [
   [0, 0, 8, 8],
@@ -162,6 +165,8 @@ function pngLayout(buffer: Buffer): PngLayout | undefined {
   }
   const channels = CHANNELS[colorType]
   if (!channels || width === 0 || height === 0 || width * height > MAX_DECODE_PIXELS || data.length === 0) return undefined
+  // Checked before the inflate bound below is worked out from it: a depth of 255 would allow ~2 GB.
+  if (!DEPTHS[colorType]!.includes(depth)) return undefined
   if (colorType === 3 && !palette) return undefined
   let inflated = 0
   for (const [x0, y0, dx, dy] of interlace === 1 ? ADAM7 : NOT_INTERLACED) {
