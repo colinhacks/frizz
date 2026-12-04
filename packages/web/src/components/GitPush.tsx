@@ -225,8 +225,13 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
   const queryClient = useQueryClient()
   const readOnlyHost = useReadAndAnswerHost()
   const destination = state.destination ?? ""
+  // The failure of whichever action ran last, push or merge: a refused push can turn the panel into a merge
+  // offer, and a merge that then fails must not be hidden behind the push's older error.
+  const [error, setError] = useState<string | null>(null)
   const push = useMutation({
     mutationFn: () => api.gitPush({ root: state.root, head: state.head ?? "", destination }),
+    onMutate: () => setError(null),
+    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
     onSuccess: (result) => {
       onPushed()
       showToast(`Pushed ${plural(result.pushed, "commit")} to ${result.destination}`)
@@ -239,8 +244,6 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
   const action = diverged ? `${state.branch} and ${destination} have both moved` : `${state.publish ? "Publish" : "Push"} ${state.branch}`
   // On All projects the panel names whose branch it is: several projects push a `main`.
   const title = card ? `${card.name}: ${action}` : action
-  const [mergeError, setMergeError] = useState<string | null>(null)
-  const error = push.error instanceof Error ? push.error.message : mergeError
   const [lead, ...detail] = (error ?? "").split("\n\n")
 
   return (
@@ -306,7 +309,7 @@ export function PushPanel({ state, project: card, onPushed }: { state: GitPushSt
           {readOnlyHost ? `Pushing can only be done on ${readOnlyHost}.` : diverged ? null : state.publish ? "Creates the branch there. Never forces." : "Fast-forward only. Never forces."}
         </span>
         {!readOnlyHost && (diverged ? (
-          <MergeButton state={state} onStarted={onPushed} onError={setMergeError} />
+          <MergeButton state={state} onStarted={onPushed} onError={setError} />
         ) : (
           <PanelButton busy={push.isPending} onClick={() => push.mutate()}>
             {push.isPending ? "Pushing…" : `${state.publish ? "Publish" : "Push"} ${plural(state.ahead, "commit")}`}

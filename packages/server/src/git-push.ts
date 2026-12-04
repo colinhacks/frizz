@@ -72,7 +72,12 @@ function emptyState(root: string, fields: Partial<GitPushState>): GitPushState {
 
 /** What `root`'s checked-out branch has not pushed to where `git push` would send it. Never throws. */
 export async function readPushState(root: string): Promise<GitPushState> {
-  if (!existsSync(root)) return emptyState(root, { reason: "This checkout is no longer on disk" })
+  return (await readState(root)).state
+}
+
+/** The state, with the push target it was read against, so a push sends to exactly what was compared. */
+async function readState(root: string): Promise<{ state: GitPushState; target?: ResolvedTarget }> {
+  if (!existsSync(root)) return { state: emptyState(root, { reason: "This checkout is no longer on disk" }) }
   const [headOut, branchOut, statusOut] = await Promise.all([
     gitOut(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root),
     gitOut(["symbolic-ref", "--quiet", "--short", "HEAD"], root),
@@ -81,11 +86,11 @@ export async function readPushState(root: string): Promise<GitPushState> {
   const head = headOut?.trim() || null
   const branch = branchOut?.trim() || null
   const uncommitted = (statusOut ?? "").split("\n").filter(Boolean).length
-  if (!head) return emptyState(root, { branch, uncommitted, reason: "This checkout has no commits yet" })
-  if (!branch) return emptyState(root, { head, uncommitted, reason: "HEAD is detached, so there is no branch to push" })
+  if (!head) return { state: emptyState(root, { branch, uncommitted, reason: "This checkout has no commits yet" }) }
+  if (!branch) return { state: emptyState(root, { head, uncommitted, reason: "HEAD is detached, so there is no branch to push" }) }
 
   const target = await pushTarget(root, branch)
-  if ("reason" in target) return emptyState(root, { branch, head, uncommitted, reason: target.reason })
+  if ("reason" in target) return { state: emptyState(root, { branch, head, uncommitted, reason: target.reason }) }
   const { destination, remote, trackingRef } = target
   const githubRepo = githubRemoteNameWithOwner((await gitOut(["remote", "get-url", "--push", remote], root)) ?? "")
   const tracking = (await gitOut(["rev-parse", "--verify", "--quiet", `${trackingRef}^{commit}`], root))?.trim()
@@ -97,8 +102,11 @@ export async function readPushState(root: string): Promise<GitPushState> {
       gitOut(["log", LOG_FORMAT, `--max-count=${MAX_COMMITS}`, head, "--not", `--remotes=${remote}`], root),
     ])
     return {
-      root, branch, head, destination, githubRepo, publish: true,
-      ahead: Number(count?.trim()) || 0, behind: 0, outgoing: parseLog(outgoing ?? ""), incoming: [], uncommitted,
+      target,
+      state: {
+        root, branch, head, destination, githubRepo, publish: true,
+        ahead: Number(count?.trim()) || 0, behind: 0, outgoing: parseLog(outgoing ?? ""), incoming: [], uncommitted,
+      },
     }
   }
   const [counts, outgoing, incoming] = await Promise.all([
@@ -108,22 +116,24 @@ export async function readPushState(root: string): Promise<GitPushState> {
   ])
   const [behind = 0, ahead = 0] = (counts ?? "").trim().split(/\s+/).map(Number)
   return {
-    root,
-    branch,
-    head,
-    destination,
-    githubRepo,
-    ahead: ahead || 0,
-    behind: behind || 0,
-    outgoing: parseLog(outgoing ?? ""),
-    incoming: parseLog(incoming ?? "", true),
-    uncommitted,
+    target,
+    state: {
+      root,
+      branch,
+      head,
+      destination,
+      githubRepo,
+      ahead: ahead || 0,
+      behind: behind || 0,
+      outgoing: parseLog(outgoing ?? ""),
+      incoming: parseLog(incoming ?? "", true),
+      uncommitted,
+    },
   }
 }
 
-type PushTarget =
-  | { destination: string; remote: string; remoteRef: string; trackingRef: string }
-  | { reason: string }
+type ResolvedTarget = { destination: string; remote: string; remoteRef: string; trackingRef: string }
+type PushTarget = ResolvedTarget | { reason: string }
 
 /**
  * Where a plain `git push` sends `branch`, worked out the way git does, or why it would not push it.
@@ -154,16 +164,21 @@ async function pushTarget(root: string, branch: string): Promise<PushTarget> {
     }
   }
   const config = (key: string) => gitOut(["config", "--get", key], root).then((v) => v?.trim() ?? "")
-  const [mode, upstreamRemote, upstreamRef, pushSpecs, url, pushUrl] = await Promise.all([
+  const lines = (out: string | undefined) => (out ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
+  const [mode, upstreamRemote, upstreamRefs, pushSpecs, url, pushUrls] = await Promise.all([
     config("push.default"),
     config(`branch.${branch}.remote`),
-    config(`branch.${branch}.merge`),
-    gitOut(["config", "--get-all", `remote.${remote}.push`], root).then((v) => v?.trim() ?? ""),
+    gitOut(["config", "--get-all", `branch.${branch}.merge`], root).then(lines),
+    gitOut(["config", "--get-all", `remote.${remote}.push`], root).then(lines),
     gitOut(["remote", "get-url", remote], root).then((v) => v?.trim() ?? ""),
-    gitOut(["remote", "get-url", "--push", remote], root).then((v) => v?.trim() ?? ""),
+    // Every push URL: git sends to each one, so each must be the repository the tracking refs describe.
+    gitOut(["remote", "get-url", "--push", "--all", remote], root).then(lines),
   ])
-  if (pushSpecs) return { reason: `\`${remote}\` has push refspecs of its own, so Frizz can't say what a push would send` }
-  if (url !== pushUrl) return { reason: `\`${remote}\` pushes somewhere other than it fetches from, so Frizz can't tell what's already there` }
+  if (pushSpecs.length) return { reason: `\`${remote}\` has push refspecs of its own, so Frizz can't say what a push would send` }
+  if (pushUrls.length !== 1 || pushUrls[0] !== url) return { reason: `\`${remote}\` pushes somewhere other than it fetches from, so Frizz can't tell what's already there` }
+  // Git refuses to push a branch with several upstreams to "its upstream"; so does Frizz, under every mode.
+  if (upstreamRefs.length > 1) return { reason: `\`${branch}\` has ${upstreamRefs.length} upstream branches, so a plain \`git push\` refuses it` }
+  const upstreamRef = upstreamRefs[0] ?? ""
   const own = `refs/heads/${branch}`
   const tracked = (await gitOut(["rev-parse", "--verify", "--quiet", `${trackingRef}^{commit}`], root)) !== undefined
   let remoteRef: string | null
@@ -222,7 +237,7 @@ export async function pushCheckout(root: string, expect: { head: string; destina
   if (pushing.has(root)) throw new RpcRefusal("A push from this checkout is already running.")
   pushing.add(root)
   try {
-    const state = await readPushState(root)
+    const { state, target } = await readState(root)
     if (!state.destination || !state.branch || !state.head) throw new RpcRefusal(state.reason ?? "This branch has nowhere to push.")
     if (state.head !== expect.head || state.destination !== expect.destination) {
       throw new RpcRefusal("The branch moved since this was opened. Look again before pushing.")
@@ -231,8 +246,7 @@ export async function pushCheckout(root: string, expect: { head: string; destina
       throw new RpcRefusal(`\`${state.destination}\` has ${state.behind} commit${state.behind === 1 ? "" : "s"} this checkout doesn't. Merge them first.`)
     }
     if (state.ahead === 0) throw new RpcRefusal("Nothing to push.")
-    const target = await pushTarget(root, state.branch)
-    if ("reason" in target) throw new RpcRefusal(target.reason)
+    if (!target) throw new RpcRefusal(state.reason ?? "This branch has nowhere to push.")
     const env = await remoteEnv(root)
     try {
       // The branch alone, as shown: no tags `push.followTags` would carry along, no submodule pushes.

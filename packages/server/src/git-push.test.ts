@@ -224,3 +224,34 @@ test("no button when the remote pushes somewhere other than it fetches from", as
     done()
   }
 })
+
+test("no button when a remote has a second push URL, which would also receive the push", async () => {
+  const { dir, remote, repo, done } = setup()
+  try {
+    const mirror = join(dir, "mirror.git")
+    git(dir, "init", "-q", "--bare", "-b", "main", mirror)
+    git(repo, "remote", "set-url", "--add", "--push", "origin", remote)
+    git(repo, "remote", "set-url", "--add", "--push", "origin", mirror)
+    commit(repo, "b.txt", "second")
+    const state = await readPushState(repo)
+    assert.equal(state.destination, null)
+    assert.match(state.reason ?? "", /somewhere other than it fetches from/)
+  } finally {
+    done()
+  }
+})
+
+test("a branch with several upstreams is refused, as git refuses it", async () => {
+  const { repo, done } = setup()
+  try {
+    git(repo, "config", "push.default", "upstream")
+    git(repo, "config", "--add", "branch.main.merge", "refs/heads/release")
+    const head = commit(repo, "b.txt", "second")
+    const state = await readPushState(repo)
+    assert.equal(state.destination, null)
+    assert.match(state.reason ?? "", /2 upstream branches/)
+    await assert.rejects(pushCheckout(repo, { head, destination: "origin/main" }), /2 upstream branches/)
+  } finally {
+    done()
+  }
+})
