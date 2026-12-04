@@ -4089,9 +4089,11 @@ test("network block: nothing is probed while nothing is blocked, and an aged out
   // Its newest block is a minute old, but the outage began 25h ago: a renewed `at` does not renew the age.
   h.tele.set("old", blockedTele(iso(h.clock.ms - 60_000), "idle", { since: iso(h.clock.ms - 25 * 3_600_000), bounces: 1 }))
   let probes = 0
-  const s = h.make({ probeNetwork: async () => { probes++; return true } })
+  let routeReads = 0
+  const s = h.make({ probeNetwork: async () => { probes++; return true }, networkRouteUnverifiable: () => { routeReads++; return false } })
   await s.tick()
   assert.equal(probes, 0)
+  assert.equal(routeReads, 0, "no settings files are read for a scheduler tick with nothing to continue")
   assert.deepEqual(h.resumes, [])
   h.storage.close()
 })

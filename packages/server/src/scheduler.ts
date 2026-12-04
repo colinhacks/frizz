@@ -2212,7 +2212,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function evalNetworkBlocks(nowMs: number): Promise<void> {
     if (!deps.probeNetwork) return
-    if (deps.networkRouteUnverifiable?.() === true) return
     const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
     let newestBlockMs = 0
     for (const row of deps.storage.allSessions()) {
@@ -2243,8 +2242,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       blocked.push({ slug: row.slug, sessionId: row.session_id, at: block.at, deliveryId, fenceId })
       newestBlockMs = Math.max(newestBlockMs, Date.parse(block.at) || 0)
     }
-    // No probe at all while nothing is blocked: the request goes out only for a reason.
+    // No probe, and no read of Claude's settings files, while nothing is blocked: both go out only for a reason.
     if (blocked.length === 0) return
+    if (deps.networkRouteUnverifiable?.() === true) return
     if ((await deps.probeNetwork(newestBlockMs)) !== true) return
     for (const b of blocked) {
       const item = outbox.enqueue({
