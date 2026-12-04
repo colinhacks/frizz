@@ -4282,7 +4282,12 @@ test("restart resume: a lost resume carried in another wake's frame is checked l
 })
 
 test("restart resume: a snooze holds a lost resume, the same wake, rather than cancelling it", async () => {
-  for (const snoozeOutlastsRetry of [false, true]) {
+  const cases = {
+    "the snooze ended before the retry was due": { snoozeMs: 10_000, clearAfterMs: undefined },
+    "the retry fell due inside the snooze": { snoozeMs: 60_000, clearAfterMs: undefined },
+    "the retry fell due inside a long snooze the operator then woke early": { snoozeMs: 2 * 3_600_000, clearAfterMs: 60_000 },
+  }
+  for (const [label, { snoozeMs, clearAfterMs }] of Object.entries(cases)) {
     const h = harness()
     const bootedAt = h.clock.ms - 60_000
     upsertBroker(h, brokerRow("t"))
@@ -4294,13 +4299,13 @@ test("restart resume: a snooze holds a lost resume, the same wake, rather than c
     // wake: lost, waiting out its retry, and past the point where selection could offer the cut-off again.
     h.tele.set("t", cutOffTele(iso(h.clock.ms)))
     for (let i = 0; i < 4; i++) { h.clock.ms += 1_000; await s.tick() }
-    const snoozeEnds = h.clock.ms + (snoozeOutlastsRetry ? 60_000 : 10_000)
-    h.storage.upsertSession({ ...h.storage.getSession("t")!, snoozed_until: iso(snoozeEnds) })
-    while (h.clock.ms + 1_000 < snoozeEnds) { h.clock.ms += 1_000; await s.tick() }
-    assert.equal(h.resumes.length, 1, "nothing goes while the snooze holds")
+    const holdEnds = h.clock.ms + (clearAfterMs ?? snoozeMs)
+    h.storage.upsertSession({ ...h.storage.getSession("t")!, snoozed_until: iso(h.clock.ms + snoozeMs) })
+    while (h.clock.ms + 1_000 < holdEnds) { h.clock.ms += 1_000; await s.tick() }
+    assert.equal(h.resumes.length, 1, `${label}: nothing goes while the snooze holds`)
+    if (clearAfterMs) h.storage.upsertSession({ ...h.storage.getSession("t")!, snoozed_until: null })
     for (let i = 0; i < 40; i++) { h.clock.ms += 1_000; await s.tick() }
-    const label = snoozeOutlastsRetry ? "the retry fell due inside the snooze" : "the snooze ended before the retry was due"
-    assert.ok(h.resumes.length > 1, `${label}, and the retry goes once it ends`)
+    assert.ok(h.resumes.length > 1, `${label}: the retry goes once the snooze ends`)
     assert.equal(h.resumes[1].deliveryId, h.resumes[0].deliveryId, `${label}: the same wake, not a replacement`)
     const row = createWakeDeliveryStore(h.storage.scope, { quietWindowMs: 0 }).get(h.resumes[0].deliveryId!)!
     assert.equal(row.attempts, h.resumes.length, `${label}: only a send spends an attempt, never the wait`)

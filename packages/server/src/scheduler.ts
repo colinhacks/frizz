@@ -1698,6 +1698,7 @@ export const RESTART_ALLOWANCE_TAKEN = "Another restart resume took the server's
 export const NETWORK_REACHABILITY_UNCONFIRMED = "Anthropic's API was not confirmed reachable at the send; held without spending a delivery attempt"
 /** Why a restart resume already tried was handed back unsent: the operator snoozed the thread. */
 export const CUTOFF_HELD_BY_SNOOZE = "The thread is snoozed; held until the snooze ends without spending a delivery attempt"
+const CUTOFF_SNOOZE_RECHECK_MS = 15_000
 
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const now = deps.now ?? Date.now
@@ -6106,11 +6107,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         continue
       }
       // A restart resume already tried, held by a snooze (deliveryContext's `unknown`): handed back unsent
-      // and uncharged until the snooze ends, so waiting it out cannot spend the attempt it is waiting to use.
+      // and uncharged, so waiting it out cannot spend the attempt it is waiting to use. Looked at again at the
+      // snooze's end or within CUTOFF_SNOOZE_RECHECK_MS, whichever is sooner: wake-now or a shorter snooze
+      // changes only the session row, and must not leave the resume parked until the old deadline.
       if (isCutOffFenceId(item.fenceId) && sendContext === "unknown") {
         const releasedAt = now()
         const snoozeEnds = Date.parse(deps.storage.getSession(item.slug)?.snoozed_until ?? "")
-        outbox.release(item.id, deliveryOwner, releasedAt, Number.isFinite(snoozeEnds) && snoozeEnds > releasedAt ? snoozeEnds : releasedAt + 1_000, CUTOFF_HELD_BY_SNOOZE)
+        const recheckAt = releasedAt + CUTOFF_SNOOZE_RECHECK_MS
+        outbox.release(item.id, deliveryOwner, releasedAt, Number.isFinite(snoozeEnds) && snoozeEnds > releasedAt ? Math.min(snoozeEnds, recheckAt) : recheckAt, CUTOFF_HELD_BY_SNOOZE)
         continue
       }
       // The live read awaited above can race a manual follow-up, archival, or a new turn. Re-read
