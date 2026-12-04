@@ -94,7 +94,7 @@ export function usePushState(root?: string): { data: GitPushState | undefined } 
   const id = project === undefined ? undefined : bySlug.get(project)?.id
   const own = useQuery({
     queryKey: scopedKey(["gitPushState", root ?? ""], project),
-    queryFn: () => api.gitPushState(root ? { root } : {}).then(notePushOutcome),
+    queryFn: ({ signal }) => api.gitPushState(root ? { root } : {}).then((state) => outcomeOf(state, signal)),
     enabled: project !== undefined && !fedByAll || !isConsolePath(),
     staleTime: 10_000,
     refetchInterval: (query) => refetchInterval(query, POLL_MS),
@@ -235,11 +235,18 @@ function ProjectPushChip({ size }: { size: ChipSize }) {
  * uses, so a header chip and this one share one read. Polled half as often as a single project's: All
  * projects reads every project on the machine. A project with the button switched off is not read at all.
  */
-async function readAllPushStates(): Promise<Record<string, GitPushState>> {
+async function readAllPushStates({ signal }: { signal?: AbortSignal } = {}): Promise<Record<string, GitPushState>> {
   const states = await rpc.gitPushStates()
-  for (const state of Object.values(states)) notePushOutcome(state)
+  for (const state of Object.values(states)) outcomeOf(state, signal)
   return states
 }
+
+/**
+ * `notePushOutcome` for a read the cache will keep. A read cancelled by a push or a Hide (`refreshPushStates`)
+ * can still answer, and its answer, from before the push, would spend the push's `awaiting` entry: the read
+ * that then sees the push land would find nothing to announce (Pullfrog on colinhacks/frizz#218).
+ */
+const outcomeOf = (state: GitPushState, signal?: AbortSignal): GitPushState => (signal?.aborted ? state : notePushOutcome(state))
 
 function useAllPushStates(): { project: ProjectCard; state: GitPushState }[] {
   const { projects: all } = useConsoleProjectList()
