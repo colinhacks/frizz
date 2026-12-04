@@ -45,7 +45,14 @@ export interface BootView {
    * The words beside "Open Frizz now", or while the request is being picked up: a bold `lead` and the
    * sentence after it. Composed by the launcher so the recovery page and the board say the same thing.
    */
-  callout?: { lead?: string; text: string }
+  callout?: { lead?: string; text: string; short?: string }
+  /**
+   * The phases and the running step, as `bootPhases` and `bootNow` read this view. Attached by the launcher
+   * for the recovery page, whose inline script cannot import them; the board computes its own from the
+   * view it draws, which may lead with a step the launcher never saw.
+   */
+  phases?: BootPhase[]
+  now?: BootNow
 }
 
 // THE CHECKLIST'S WORDS, ONE COPY (2026-12-02). The launcher writes every view (server/src/boot-view.ts),
@@ -108,4 +115,121 @@ export interface RuntimeDownloadChip {
   fraction?: number
   reading: string
   detail: string
+}
+
+// THE CARD'S PHASES (2026-12-05). The restart card drew the checklist itself, and the checklist changed
+// shape all through a restart: the page's two rows were replaced by the launcher's, the runtimes arrived as
+// rows, a bar and a line of bytes grew under a row, and a dev update's five build rows became three and then
+// five again. The card moved four or five times in every run. It now draws a fixed track of phases, chosen
+// from the view's kind on its first frame, and fills them as the steps go; the running step reads in one
+// slot under it. The steps stay the launcher's, and a screen reader still gets every one of them.
+
+/** A step that was done before the restart began, as the board leads the list with it. */
+export const BOOT_PREPARED_LABELS = { build: "Built", download: "Downloaded" } as const
+
+export type BootPhaseKey = "prepared" | "stop" | "start" | "threads"
+
+/** The track's names: `short` where four phases share a phone's width. */
+export const BOOT_PHASE_LABELS: Record<BootPhaseKey | "build", { label: string; short: string }> = {
+  build: { label: "Build", short: "Build" },
+  prepared: { label: "Download", short: "Download" },
+  stop: { label: "Stop", short: "Stop" },
+  start: { label: "Start", short: "Start" },
+  threads: { label: "Load threads", short: "Threads" },
+}
+
+/** The running step's slot once every step is done. */
+export const BOOT_READY_LABEL = "Opening the board"
+
+export interface BootPhase {
+  key: BootPhaseKey
+  label: string
+  short: string
+  state: "done" | "live" | "stalled" | "todo"
+  /** 0..1: how full the phase is, when a reading says so (a step done, bytes, threads loaded). */
+  exact?: number
+  /**
+   * With no reading, the running step's slice of the phase, [from, to]: a surface moves the fill slowly
+   * inside it, so the bar never stands still and never claims the step is done.
+   */
+  creep?: [number, number]
+}
+
+export interface BootNow {
+  state: BootViewStep["state"]
+  label: string
+  version?: string
+  note?: string
+  /** The line under it: bytes and speed, the runtimes ready, the step that just finished. */
+  line?: string
+}
+
+function phaseOf(view: BootView, step: BootViewStep): BootPhaseKey {
+  if (view.kind === "prepare" || step.key === "prepared") return "prepared"
+  if (step.key === "stop" || step.key === "threads") return step.key
+  return "start"
+}
+
+/**
+ * The phases a card draws for `view`, in order. The set depends only on the view's kind and whether it
+ * leads with something prepared, both of which a restart knows on its first frame, so the track does not
+ * change as the launcher's steps arrive. `ready` fills every phase.
+ */
+export function bootPhases(view: BootView, ready = false): BootPhase[] {
+  const lead = view.kind === "prepare"
+    ? (preparedTarget(view.title).build ? "build" : "prepared")
+    : view.steps.find((step) => step.key === "prepared")?.label === BOOT_PREPARED_LABELS.build ? "build"
+      : view.steps.some((step) => step.key === "prepared") ? "prepared" : null
+  const keys: BootPhaseKey[] = view.kind === "start" ? ["start", "threads"] : [...(lead ? ["prepared" as const] : []), "stop", "start", "threads"]
+  const steps = new Map<BootPhaseKey, BootViewStep[]>(keys.map((key) => [key, []]))
+  for (const step of view.steps) steps.get(phaseOf(view, step))?.push(step)
+  // A phase with nothing listed is done once a later one has begun: the launcher's view drops the stop
+  // and the build once it is past them, and the page's first frame has no threads step at all.
+  const reached = keys.reduce((last, key, i) => (steps.get(key)!.some((step) => step.state !== "todo") ? i : last), -1)
+  const next = nextStep(view)
+  return keys.map((key, i) => {
+    const names = BOOT_PHASE_LABELS[key === "prepared" && lead === "build" ? "build" : key]
+    const own = steps.get(key)!
+    const base = { key, label: names.label, short: names.short }
+    if (ready || (own.length === 0 && i < reached)) return { ...base, state: "done", exact: 1 }
+    const live = own.find((step) => step === next)
+    const done = own.filter((step) => step.state === "done").length
+    if (!live) return done > 0 && done === own.length ? { ...base, state: "done", exact: 1 } : { ...base, state: "todo", exact: own.length ? done / own.length : 0 }
+    const state = live.state === "stalled" ? "stalled" : "live"
+    if (typeof live.fraction === "number") return { ...base, state, exact: (done + Math.max(0, Math.min(1, live.fraction))) / own.length }
+    return { ...base, state, creep: [done / own.length, (done + 0.75) / own.length] }
+  })
+}
+
+/**
+ * The step a card treats as running: the one the launcher says is, or, between two of its steps (the
+ * runtimes checked and the threads not yet loading), the next one, since the boot is working on it.
+ */
+function nextStep(view: BootView): BootViewStep | undefined {
+  return view.steps.find((step) => step.state === "live" || step.state === "stalled") ?? view.steps.find((step) => step.state === "todo")
+}
+
+/**
+ * The step the card names under its track: the running one, or the next to run, or, once every step is
+ * done, the board on its way. `detail` is a status line a supervisor sends beside a view with no steps of
+ * its own to say it with.
+ */
+export function bootNow(view: BootView, ready = false, detail?: string | null): BootNow {
+  const live = ready ? undefined : nextStep(view)
+  if (!live) return { state: "done", label: BOOT_READY_LABEL }
+  // A step the launcher lists as next is named as it reads while it runs ("Loading threads", not "Load threads").
+  const running = live.state === "todo" && live.key in BOOT_STEP_LABELS ? BOOT_STEP_LABELS[live.key as keyof typeof BOOT_STEP_LABELS].live : live.label
+  const done = view.steps.filter((step) => step.state === "done")
+  const runtimes = done.filter((step) => step.key in BOOT_RUNTIME_NAMES)
+  let line = live.meta ?? (detail?.trim() || undefined)
+  if (!line && live.key === "threads" && runtimes.length > 0) line = `${runtimes.map((step) => step.label).join(" and ")} ready`
+  const last = done.at(-1)
+  if (!line && last) line = [`${last.label}${last.version ? ` ${last.version}` : ""}`, last.note].filter(Boolean).join(" · ")
+  return {
+    state: live.state === "todo" ? "live" : live.state,
+    label: running,
+    ...(live.version ? { version: live.version } : {}),
+    ...(live.note && live.state !== "todo" ? { note: live.note } : {}),
+    ...(line ? { line } : {}),
+  }
 }

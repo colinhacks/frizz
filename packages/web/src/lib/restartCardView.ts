@@ -1,4 +1,4 @@
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
+import { BOOT_PREPARED_LABELS, BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
 import { formatBootElapsed } from "../components/BootProgress.tsx"
 
 // ONE CARD FOR THE WHOLE RESTART (2026-12-02). The overlay drew two cards for one restart: a plain one
@@ -86,11 +86,23 @@ function preparedStep(record: RestartRecord): BootViewStep | null {
   if (!record.prepared) return null
   return {
     key: "prepared",
-    label: record.prepared.build ? "Built" : "Downloaded",
+    label: record.prepared.build ? BOOT_PREPARED_LABELS.build : BOOT_PREPARED_LABELS.download,
     ...(record.to ? { version: record.to } : {}),
     state: "done",
     note: formatBootElapsed(record.prepared.ms),
   }
+}
+
+/**
+ * The record once the launcher has shown this restart's own download or build (frizz-dev builds with the
+ * overlay already up). The restart's steps that follow then lead with it, as they do for a download the
+ * page watched before the click, so the card's first phase stays on its track instead of vanishing when the
+ * build ends.
+ */
+export function notePrepare(record: RestartRecord, launcher: BootView | undefined): RestartRecord {
+  if (launcher?.kind !== "prepare") return record
+  const { build, version } = preparedTarget(launcher.title)
+  return { ...record, ...(version && !record.to ? { to: version } : {}), prepared: { build, ms: launcher.elapsedMs } }
 }
 
 /**

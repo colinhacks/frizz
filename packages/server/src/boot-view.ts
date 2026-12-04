@@ -16,7 +16,7 @@
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
 
 import type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip } from "@frizz/shared/boot-view"
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle } from "@frizz/shared/boot-view"
+import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle } from "@frizz/shared/boot-view"
 import type { RuntimeDownload } from "./runtimes.ts"
 
 export type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip }
@@ -267,6 +267,15 @@ export function bootView(input: BootViewInput): BootView {
   }
 }
 
+/**
+ * The view with the card's reading of it attached: its phases and the step that is running
+ * (@frizz/shared/boot-view). The recovery page draws them as they come, since its inline script cannot
+ * import the functions that derive them.
+ */
+export function withCardReading(view: BootView): BootView {
+  return { ...view, phases: bootPhases(view), now: bootNow(view) }
+}
+
 /** `Codex`, `Claude Code and Codex`. */
 function listNames(names: string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
@@ -274,11 +283,13 @@ function listNames(names: string[]): string {
 
 function openNowCallout(why: "opening" | "slow" | "stalled", downloading: string[]): NonNullable<BootView["callout"]> {
   const names = listNames(downloading)
-  if (why === "opening") return { text: `Opening Frizz. ${names || "The download"} keeps downloading in the background.` }
+  // `short` is the card's footer line beside the button, where the whole sentence does not fit.
+  if (why === "opening") return { text: `Opening Frizz. ${names || "The download"} keeps downloading in the background.`, short: `${names || "The download"} ${downloading.length > 1 ? "keep" : "keeps"} downloading in the background.` }
   if (why === "stalled") {
     return {
       lead: "The download stopped receiving data.",
       text: "It picks up where it stopped when the connection comes back. Frizz can open without it in the meantime.",
+      short: "The download stopped receiving data.",
     }
   }
   return {
@@ -286,6 +297,7 @@ function openNowCallout(why: "opening" | "slow" | "stalled", downloading: string
     text: `Frizz can open now and finish ${names || "the download"} in the background. ${
       downloading.length === 1 ? `A new ${names} thread waits for it; everything else works right away.` : "A new thread on either waits for its download."
     }`,
+    short: `This connection is slow. ${names || "The download"} can finish later.`,
   }
 }
 

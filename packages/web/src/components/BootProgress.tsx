@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type Ref } from "react"
 import { AlertTriangle, Check } from "lucide-react"
-import type { BootView, BootViewStep } from "@frizz/shared"
+import { bootNow, bootPhases, type BootPhase, type BootView, type BootViewStep } from "@frizz/shared"
 import { LiveDot } from "./LiveDot.tsx"
 
 // WHAT A RESTART OR AN UPDATE IS DOING, ON THE BOARD (2026-11-15). The launcher derives the view
@@ -16,27 +16,6 @@ import { LiveDot } from "./LiveDot.tsx"
 
 /** The recovery page's sentence under its heading (supervisor-pages.ts RECOVERY_PROGRESS_DETAIL). */
 export const BOOT_PROGRESS_DETAIL = "Running threads keep working. The board opens when it is ready."
-/** The sentence once the restart is over, for the beat before the page reloads (PageFrame READY_BEAT_MS). */
-export const BOOT_READY_DETAIL = "Opening the board…"
-
-/**
- * The height of what `ref` holds, followed as it changes, so a wrapper can animate to it: a card whose
- * checklist grows a row slides to its new height rather than jumping. Undefined until first measured,
- * which leaves the wrapper at its natural height on the first frame.
- */
-function useFollowedHeight(): [Ref<HTMLDivElement>, number | undefined] {
-  const ref = useRef<HTMLDivElement>(null)
-  const [height, setHeight] = useState<number | undefined>(undefined)
-  useEffect(() => {
-    const el = ref.current
-    if (!el || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => setHeight(el.offsetHeight))
-    observer.observe(el)
-    setHeight(el.offsetHeight)
-    return () => observer.disconnect()
-  }, [])
-  return [ref, height]
-}
 
 /** House grammar, two units at most: `24s`, `3m 12s`, `1h 05m` (boot-view.ts formatElapsed). */
 export function formatBootElapsed(ms: number): string {
@@ -183,39 +162,144 @@ export function BootSteps({ steps, className = "" }: { steps: BootViewStep[]; cl
   )
 }
 
+// THE CARD HOLDS ONE HEIGHT (2026-12-05). It drew the checklist itself, and the checklist changed shape all
+// through a restart: the page's two rows gave way to the launcher's, the runtimes arrived as rows, a bar and a
+// line of bytes grew under a row, the supervisor's status line came and went, and a slow download added a
+// callout panel. The card moved four or five times in every run. Now it draws a track of phases chosen on the
+// first frame (@frizz/shared bootPhases), the running step in a slot of two fixed lines under it (bootNow),
+// and a footer of fixed height that holds the versions or "Open Frizz now". Every step is still listed for a
+// screen reader, in the order the launcher sends them.
+
+/** How long the fill takes to cover most of the way to a new reading, and to creep through a step's slice. */
+const FOLLOW_MS = 450
+const CREEP_MS = 2500
+
+interface FillState {
+  v: number
+  base: number
+  since: number
+  exact?: number
+  creep?: [number, number]
+}
+
+/** Where a fill heads at `t`: the reading, or a slow approach to the end of the running step's slice. */
+export function fillTarget(state: FillState, t: number): number {
+  if (state.exact !== undefined) return state.exact
+  const [, to] = state.creep ?? [0, 0]
+  return state.base + (to - state.base) * (1 - Math.exp(-(t - state.since) / CREEP_MS))
+}
+
 /**
- * The restart overlay's card while the launcher reports progress: the title with a live dot and the
- * elapsed clock, the checklist, and — when a download is slow or stalled — the callout that offers to
- * open the board without it.
+ * The track: one bar per phase, filled per animation frame so a reading glides in and a step with none
+ * keeps moving. A fill never goes backwards within a run; a new set of phases is a new run.
+ */
+function PhaseTrack({ phases, ready }: { phases: BootPhase[]; ready: boolean }) {
+  const fills = useRef<(HTMLElement | null)[]>([])
+  const states = useRef<FillState[]>([])
+  const run = phases.map((phase) => phase.key).join()
+  const heldRun = useRef(run)
+  if (heldRun.current !== run) {
+    heldRun.current = run
+    states.current = []
+  }
+  const now = typeof performance === "undefined" ? 0 : performance.now()
+  phases.forEach((phase, i) => {
+    const state = (states.current[i] ??= { v: phase.exact ?? phase.creep?.[0] ?? 0, base: phase.creep?.[0] ?? 0, since: now })
+    // A new slice to creep through starts from wherever the fill already is.
+    if (phase.exact === undefined && phase.creep && (state.exact !== undefined || state.creep?.[0] !== phase.creep[0] || state.creep?.[1] !== phase.creep[1])) {
+      state.base = Math.max(state.v, phase.creep[0])
+      state.since = now
+    }
+    state.exact = phase.exact
+    state.creep = phase.creep
+  })
+  useEffect(() => {
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+    let last = performance.now()
+    let frame = requestAnimationFrame(function step(t) {
+      const dt = Math.min(100, t - last)
+      last = t
+      states.current.forEach((state, i) => {
+        const target = Math.max(state.v, fillTarget(state, t))
+        state.v = still || target - state.v < 0.0005 ? target : state.v + (target - state.v) * (1 - Math.exp(-dt / FOLLOW_MS))
+        const fill = fills.current[i]
+        if (fill) fill.style.width = `${(state.v * 100).toFixed(2)}%`
+      })
+      frame = requestAnimationFrame(step)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  return (
+    // The names switch to their short spelling where four phases share a phone's width.
+    <div aria-hidden="true" className="@container mt-4 grid gap-1">
+      <div className="grid auto-cols-fr grid-flow-col gap-1">
+        {phases.map((phase, i) => (
+          <i key={phase.key} data-phase={phase.key} data-state={phase.state} className="relative block h-1 overflow-hidden rounded-full bg-fg/[0.09]">
+            <b
+              ref={(el) => { fills.current[i] = el }}
+              className={`absolute inset-y-0 left-0 rounded-full transition-colors duration-300 ${ready ? "bg-success" : phase.state === "stalled" ? "bg-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-muted))]" : "bg-accent"} ${phase.state === "live" ? "boot-phase-sheen" : ""}`}
+              style={{ width: `${((states.current[i]?.v ?? 0) * 100).toFixed(2)}%` }}
+            />
+          </i>
+        ))}
+      </div>
+      <div className="grid auto-cols-fr grid-flow-col gap-1 text-[11px] pointer-coarse:text-[12.5px]">
+        {phases.map((phase) => (
+          <span
+            key={phase.key}
+            className={`truncate transition-colors duration-200 ${phase.state === "live" || phase.state === "stalled" ? "font-semibold text-fg" : phase.state === "done" ? "text-muted" : "text-muted/65"}`}
+          >
+            <span className="@max-[22.5rem]:hidden">{phase.label}</span>
+            <span className="hidden @max-[22.5rem]:inline">{phase.short}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The restart overlay's card: the title with a live dot and the elapsed clock, the phase track, the running
+ * step, and a footer with the versions or "Open Frizz now" when a download is slow or stalled.
  */
 export function BootProgressCard({
-  view,
+  view: given,
   cardRef,
   ready = false,
   detail,
+  versions,
   onOpenNow,
   openNowError,
   openNowSent = false,
 }: {
   view: BootView
   cardRef?: Ref<HTMLDivElement>
-  /** The restart is over: a check instead of the live dot, the clock stopped, and the board on its way. */
+  /** The restart is over: a steady dot, the clock stopped, every phase full, and the board on its way. */
   ready?: boolean
-  /** A status line from the supervisor, under the sentence. */
+  /** A status line from the supervisor, read in the running step's slot while nothing else fills it. */
   detail?: string | null
+  /** The version being left and the one coming, for the footer. */
+  versions?: { from?: string; to?: string }
   onOpenNow: () => void
   /** The launcher refused the request, in its words. */
   openNowError?: string
   /** The request is on its way; the next poll reports `opening`. */
   openNowSent?: boolean
 }) {
+  // A build step's reading counts up on this page's clock between polls.
+  const view = useTickingSteps(given) ?? given
   // The ready frame's clock is stopped at its last reading; every other frame counts on this page's clock.
   const ticking = useTickingElapsed(ready ? undefined : view)
   const elapsed = ready ? formatBootElapsed(view.elapsedMs) : ticking
-  const [contentRef, contentHeight] = useFollowedHeight()
   const stalled = view.steps.some((step) => step.state === "stalled")
   const opening = view.opening === true || (openNowSent && !openNowError)
+  const offered = view.openNow || opening
+  const phases = bootPhases(view, ready)
+  const now = bootNow(view, ready, detail)
   const callout = view.callout
+  const footnote = openNowError ?? (callout ? (callout.short ?? callout.lead ?? callout.text) : null)
+  const from = versions?.from
+  const to = versions?.to && versions.to !== from ? versions.to : undefined
   return (
     <div
       ref={cardRef}
@@ -223,63 +307,69 @@ export function BootProgressCard({
       // Where the overlay's ModalSurface puts the focus as it opens: on the card, never behind it.
       data-autofocus=""
       data-boot-progress={view.kind}
-      // 28rem, two over the plain restart card: the sentence under the title fits one line, and a
-      // download's line of bytes, speed and time left fits beside nothing.
       data-boot-ready={ready || undefined}
       // `restart-card-in` lifts the card as the overlay fades in (styles.css).
       className="restart-card-in w-[min(28rem,calc(100vw-2rem))] rounded-2xl border border-border-strong bg-elevated p-5 text-left text-[12.5px] leading-[1.55] text-fg shadow-2xl shadow-shadow-ink/60 outline-none pointer-coarse:text-[15px]"
     >
-      {/* The card slides to its new height as rows arrive and leave, instead of jumping. The clip that
-          hides a growing row until the height catches up stands 4px out to each side (`-mx-1 px-1`), so
-          the title's live dot keeps the 2px halo it pulses at the content's left edge. */}
-      <div style={contentHeight === undefined ? undefined : { height: contentHeight }} className="-mx-1 overflow-hidden px-1 transition-[height] duration-200 ease-out motion-reduce:transition-none">
-      <div ref={contentRef}>
       <h2 className="flex items-baseline gap-2.5 text-[15px] font-semibold tracking-[-0.01em] text-fg pointer-coarse:text-[17px]">
         {/* A baseline-aligned item with no text of its own contributes its border-box BOTTOM as its
-            baseline, so the 6px dot's ink centre sits 3px above the baseline; `0.5cap` is half the
-            resolved font's cap height, which puts it on the cap band's centre at any size (the
-            recovery page's .dot carries the same correction). */}
-        {/* Ready turns the live dot steady green, in the same place, so the title does not move on the last
-            frame (a check mark there was wider than the dot and pushed the title along). */}
+            baseline, so the 6px dot's ink center sits 3px above the baseline; `0.5cap` is half the
+            resolved font's cap height, which puts it on the cap band's center at any size (the
+            recovery page's .dot carries the same correction). Ready turns it steady green in place. */}
         {ready || stalled ? (
           <span aria-hidden="true" className={`block h-1.5 w-1.5 shrink-0 translate-y-[calc(3px_-_0.5cap)] rounded-full ${ready ? "bg-success" : "bg-accent"}`} />
         ) : (
           <LiveDot hue="agent" aria-hidden="true" style={{ transform: "translateY(calc(3px - 0.5cap))" }} />
         )}
-        <span className="min-w-0">{view.title}</span>
+        {/* One line whatever the version's length, so a long dev commit label cannot add a row. */}
+        <span className="min-w-0 truncate">{view.title}</span>
         {elapsed ? <span className="ml-auto whitespace-nowrap pl-2.5 font-mono text-[11px] font-normal tracking-normal tabular-nums text-muted pointer-coarse:text-[12.5px]">{elapsed}</span> : null}
       </h2>
-      <p className="mt-1.5 text-muted">{ready ? BOOT_READY_DETAIL : BOOT_PROGRESS_DETAIL}</p>
+      <p className="mt-1.5 text-muted">{BOOT_PROGRESS_DETAIL}</p>
+      <PhaseTrack phases={phases} ready={ready} />
+      {/* Two lines whatever they hold: the step and its reading, then the bytes, the runtimes or the step
+          before it. A blank second line keeps its height. */}
+      <div data-boot-now className="mt-3.5 grid h-14 grid-cols-[14px_minmax(0,1fr)] content-center gap-x-2.5 rounded-[10px] border border-border bg-panel px-3 pointer-coarse:h-[70px]">
+        <span className="flex h-[1.55em] items-center justify-center"><StepMark state={now.state} /></span>
+        <div className="flex min-w-0 items-baseline gap-2.5">
+          <span key={now.label} className="boot-step-in min-w-0 truncate">
+            {now.label}
+            {now.version ? <> <span className="font-mono text-[11.5px] pointer-coarse:text-[13.5px]">{now.version}</span></> : null}
+          </span>
+          {now.note ? <span className="ml-auto whitespace-nowrap font-mono text-[11px] tabular-nums text-muted pointer-coarse:text-[12.5px]">{now.note}</span> : null}
+        </div>
+        <div className={`col-start-2 h-[1.5em] truncate font-mono text-[11px] tabular-nums pointer-coarse:text-[12px] ${now.state === "stalled" ? "text-[color-mix(in_srgb,var(--color-accent)_80%,var(--color-muted))]" : "text-muted"}`}>
+          {now.line ?? ""}
+        </div>
+      </div>
       {/* Only the supervisor's changing status line is a live region, so a screen reader is not read the
           whole card again on every poll; the alertdialog announces the rest once on open. */}
-      {detail ? <p aria-live="polite" className="mt-1 text-[11.5px] leading-relaxed text-muted-80 pointer-coarse:text-[13px]">{detail}</p> : null}
-      <BootSteps steps={view.steps} className="mt-3 border-t border-border pt-[11px]" />
-      {callout || openNowError ? (
-        <div data-boot-callout className="mt-3.5 rounded-[9px] border border-[color-mix(in_srgb,var(--color-accent)_22%,var(--color-border))] bg-panel px-3 pb-3 pt-[11px]">
-          <p aria-live="polite" className="text-[12px] leading-[1.55] text-muted pointer-coarse:text-[14px]">
-            {openNowError ?? (
-              <>
-                {callout?.lead ? <b className="font-semibold text-fg">{callout.lead} </b> : null}
-                {callout?.text}
-              </>
-            )}
-          </p>
-          {view.openNow || opening ? (
-            <div className="mt-2.5 flex">
-              <button
-                type="button"
-                data-open-now
-                disabled={opening}
-                onClick={onOpenNow}
-                className="button-outline inline-flex items-center rounded-md bg-accent-fill px-2.5 py-[5px] text-[11.5px] font-semibold leading-[1.4] text-on-accent outline-none transition-[filter,opacity] hover:brightness-110 disabled:opacity-60 pointer-coarse:min-h-[42px] pointer-coarse:rounded-[9px] pointer-coarse:px-4 pointer-coarse:py-0 pointer-coarse:text-[15px]"
-              >
-                {opening ? "Opening" : "Open Frizz now"}
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-      </div>
+      {detail?.trim() ? <p aria-live="polite" className="sr-only">{detail.trim()}</p> : null}
+      <BootSteps steps={view.steps} className="sr-only" />
+      <div className="mt-2.5 flex h-7 items-center gap-2.5 text-[11px] text-muted pointer-coarse:mt-3 pointer-coarse:h-[42px] pointer-coarse:text-[12.5px]">
+        {footnote ? (
+          // On a touch screen the button takes the row, and the line beside it is the screen reader's alone.
+          <span data-boot-callout aria-live="polite" title={openNowError ?? callout?.text} className={`min-w-0 truncate ${offered ? "pointer-coarse:sr-only" : ""} ${openNowError ? "text-fg" : ""}`}>
+            {openNowError ?? (callout?.lead && !callout.short ? <b className="font-semibold text-fg">{callout.lead}</b> : footnote)}
+            {!openNowError && callout ? <span className="sr-only"> {callout.lead ? `${callout.lead} ` : ""}{callout.text}</span> : null}
+          </span>
+        ) : from ? (
+          <span className="min-w-0 truncate font-mono">
+            {from}
+            {to ? <> <span aria-hidden="true">→</span><span className="sr-only">to</span> <span className="text-fg">{to}</span></> : null}
+          </span>
+        ) : null}
+        {offered ? (
+          <button
+            type="button"
+            data-open-now
+            disabled={opening}
+            onClick={onOpenNow}
+            className="button-outline ml-auto inline-flex shrink-0 items-center justify-center rounded-md bg-accent-fill px-2.5 py-[5px] text-[11.5px] font-semibold leading-[1.4] text-on-accent outline-none transition-[filter,opacity] hover:brightness-110 disabled:opacity-60 pointer-coarse:ml-0 pointer-coarse:h-[42px] pointer-coarse:flex-1 pointer-coarse:rounded-[9px] pointer-coarse:px-4 pointer-coarse:py-0 pointer-coarse:text-[15px]"
+          >
+            {opening ? "Opening" : "Open Frizz now"}
+          </button>
+        ) : null}
       </div>
     </div>
   )

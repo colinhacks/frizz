@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { bootViewTitle, preparedTarget } from "./boot-view.ts"
+import { BOOT_PHASE_LABELS, BOOT_PREPARED_LABELS, BOOT_READY_LABEL, BOOT_STEP_LABELS, bootNow, bootPhases, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "./boot-view.ts"
 
 // The board reads what an update gets ready back out of the launcher's prepare title, so the reading has
 // to invert the spelling for every title the launcher can write, whatever the words are.
@@ -11,4 +11,50 @@ test("a prepare title reads back as the release or commit it names, and whether 
     }
   }
   assert.deepEqual(preparedTarget("Something else entirely"), { build: false })
+})
+
+const view = (kind: BootView["kind"], steps: BootViewStep[], title = bootViewTitle(kind)): BootView => ({ kind, title, elapsedMs: 0, openNow: false, steps })
+const keys = (v: BootView) => bootPhases(v).map((phase) => phase.key).join()
+const stopped: BootViewStep = { key: "stop", label: "Stopped", version: "0.4.2", state: "done", note: "900ms" }
+const claude: BootViewStep = { key: "claude", label: "Claude Code", state: "done", note: "on this Mac" }
+const codex: BootViewStep = { key: "codex", label: "Codex", state: "done", note: "on this Mac" }
+
+// The card's track is chosen on a restart's first frame and must not change as the launcher's steps arrive:
+// that change is what made the card jump.
+test("a restart's phases are the same from the page's first frame to the threads loading", () => {
+  const frames = [
+    view("restart", [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "todo" }]),
+    view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }]),
+    view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }]),
+    view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live", fraction: 0.25 }]),
+  ]
+  for (const frame of frames) assert.equal(keys(frame), "stop,start,threads")
+  assert.deepEqual(bootPhases(frames[0]!).map((p) => p.state), ["live", "todo", "todo"])
+  assert.deepEqual(bootPhases(frames[1]!).map((p) => p.state), ["done", "live", "todo"])
+  // Between the runtimes and the threads the launcher names nothing running; the next step is.
+  assert.deepEqual(bootPhases(frames[2]!).map((p) => p.state), ["done", "done", "live"])
+  assert.equal(bootPhases(frames[3]!)[2]!.exact, 0.25)
+  assert.deepEqual(bootPhases(frames[1]!)[1]!.creep, [0, 0.75], "a step with no reading creeps inside its slice")
+  assert.deepEqual(bootPhases(frames[0]!, true).map((p) => p.state), ["done", "done", "done"])
+})
+
+test("an update led by a download or a build keeps that phase first, named for which it was", () => {
+  const built = view("update", [{ key: "prepared", label: BOOT_PREPARED_LABELS.build, version: "e4f5a6b", state: "done" }, { key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }])
+  assert.equal(keys(built), "prepared,stop,start,threads")
+  assert.equal(bootPhases(built)[0]!.label, BOOT_PHASE_LABELS.build.label)
+  const downloaded = view("update", [{ key: "prepared", label: BOOT_PREPARED_LABELS.download, state: "done" }, stopped])
+  assert.equal(bootPhases(downloaded)[0]!.label, BOOT_PHASE_LABELS.prepared.label)
+  const building = view("prepare", [{ key: "capture", label: "Copying the source", state: "done" }, { key: "typecheck", label: "Type-checking", state: "live" }, { key: "web", label: "Building the web UI", state: "todo" }], bootViewTitle("prepare", undefined, true))
+  assert.equal(keys(building), "prepared,stop,start,threads")
+  assert.deepEqual(bootPhases(building)[0], { key: "prepared", label: "Build", short: "Build", state: "live", creep: [1 / 3, 1.75 / 3] })
+  assert.equal(keys(view("start", [claude])), "start,threads", "a first boot stops nothing")
+})
+
+test("the running step's slot names the step, its reading, and what is worth a second line", () => {
+  const downloading: BootViewStep = { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "60%", fraction: 0.6, meta: "212 of 348 MB" }
+  assert.deepEqual(bootNow(view("restart", [stopped, claude, downloading])), { state: "live", label: "Downloading Codex", version: "0.169.0", note: "60%", line: "212 of 348 MB" })
+  assert.deepEqual(bootNow(view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }])), { state: "live", label: BOOT_STEP_LABELS.threads.live, line: "Claude Code and Codex ready" })
+  assert.deepEqual(bootNow(view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }])), { state: "live", label: BOOT_STEP_LABELS.start.live, line: "Stopped 0.4.2 · 900ms" })
+  assert.equal(bootNow(view("restart", [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }]), false, "Waiting for the old server").line, "Waiting for the old server")
+  assert.deepEqual(bootNow(view("restart", [stopped]), true), { state: "done", label: BOOT_READY_LABEL })
 })
