@@ -381,14 +381,18 @@ test("an update the launcher abandons offers the update again", { skip: !url, ti
 
 // The launcher reports the update failed: the gear stops turning in the tab that tapped and in every
 // other tab, with no reload, and the tab that tapped shows the reason. The download runs long enough for
-// the other tab's resting poll to hear it first.
+// the other tab's resting poll to hear it first: it does not fail until that tab's gear has turned, so a
+// slow poll cannot skip the ring and fail the test with a working gear.
 test("an update the launcher reports failed stops the gear in every tab", { skip: !url, timeout: 120_000 }, async () => {
-  const timeline: Timeline = (since) => since < 1_500 ? { ...before, preparing: true }
-    : since < 10_000 ? { ...before, preparing: true, progress: prepare(since - 1_500) }
-    : { ...before, state: "failed", message: "Type-checking failed" }
+  let failed = false
+  const timeline: Timeline = (since) => failed ? { ...before, state: "failed", message: "Type-checking failed" }
+    : since < 1_500 ? { ...before, preparing: true }
+    : { ...before, preparing: true, progress: prepare(since - 1_500) }
   const { browser, pages: [tapper, watcher], errors, gears, served } = await updatingPhones(2, timeline)
   try {
     await tapper.click("[data-mobile-update-action]")
+    await watcher.waitForSelector(`${BOARD_GEAR} [data-mobile-update-ring]`, { timeout: 30_000 })
+    failed = true
     await tapper.waitForSelector('[data-mobile-update] [role="alert"]', { timeout: 30_000 })
     // The other tab polls at its resting pace: wait until it has been told.
     const deadline = Date.now() + 30_000
