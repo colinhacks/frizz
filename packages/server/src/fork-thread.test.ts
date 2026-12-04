@@ -260,8 +260,27 @@ test("an aside lists only the reads it made, never a call to a tool it does not 
 })
 
 test("an aside's answer drops the Frizz fences its copy picked up, and keeps every other code block", () => {
-  const answer = "Line 8 waits.\n\n```ts\nawait sleep(100)\n```\n\n```question\nid: backoff\n```\n\n````awaiting\nstatus: working\n````\n"
+  const answer = "Line 8 waits.\n\n```ts\nawait sleep(100)\n```\n\n~~~question\nid: backoff\n~~~\n\n```awaiting\nstatus: working\n`````\n"
   assert.equal(asideAnswer(answer), "Line 8 waits.\n\n```ts\nawait sleep(100)\n```")
+  // One quoted inside another code block is an example, and stays.
+  const example = "The card looks like this:\n\n````md\n```question\nid: backoff\n```\n````"
+  assert.equal(asideAnswer(example), example)
+})
+
+test("an aside whose result is only a fence waits for the real answer", async () => {
+  const query = ((_args: { prompt: string }) => ({
+    async *[Symbol.asyncIterator]() {
+      yield { type: "result", subtype: "success", result: "```question\nid: backoff\n```" }
+      yield { type: "assistant", message: { content: [{ type: "text", text: "line 8" }] } }
+      yield { type: "result", subtype: "success", result: "line 8" }
+    },
+    close() {},
+  })) as unknown as NonNullable<Parameters<typeof createAsideRunner>[0]>["query"]
+  const runner = createAsideRunner({ query })
+  const seen: AsideProgress[] = []
+  runner.start({ id: "a", slug: "s", projectId: "p", transcriptId: "t", at: "u", cwd: "/", executable: "claude", question: "which line?", onChange: (p) => seen.push(p) })
+  for (let i = 0; i < 10; i++) await flush()
+  assert.deepEqual([seen.at(-1)!.status, seen.at(-1)!.answer], ["done", "line 8"])
 })
 
 test("an aside that never answers is stopped, and the queue moves on", async () => {

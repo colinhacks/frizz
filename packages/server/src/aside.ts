@@ -16,7 +16,7 @@
 // keeps each one's progress in the thread's aside table (storage.ts thread_aside), so this module holds
 // only what is unfinished: a restart loses those, and the router reports them as lost.
 import { query as sdkQuery } from "@frizz/claude-agent-sdk-runtime"
-import type { AsideStatus } from "@frizz/shared"
+import { questionFenceBlocks, signalFenceBlocks, type AsideStatus } from "@frizz/shared"
 import { launchPrefixedClaudeSpawn, sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 
@@ -46,14 +46,18 @@ export interface AsideProgress {
   error?: string
 }
 
-/** Frizz's own fences, which the copy picks up from the thread it was copied from (a Haiku aside closed
- *  its answer with a ```question reference to the thread's open question, 2026-12-03). An aside asks
- *  nothing and signs nothing off, and its answer can be added to a prompt, where a fence would be read. */
-const FRIZZ_FENCE = /^(`{3,})(?:question|awaiting|done)\b[^\n]*\n[\s\S]*?^\1[ \t]*$\n?/gm
-
-/** An answer as the dialog shows it: without Frizz's fences. */
+/**
+ * An answer as the dialog shows it: without Frizz's own fences, which the copy picks up from the thread it
+ * was copied from (a Haiku aside closed its answer with a ```question reference to the thread's open
+ * question, 2026-12-03). An aside asks nothing and signs nothing off, and its answer can be added to a
+ * prompt, where a fence would be read. The fences are found by the same readers that register them, so one
+ * quoted inside another code block stays, as an example.
+ */
 export function asideAnswer(text: string): string {
-  return text.replace(FRIZZ_FENCE, "").trim()
+  const spans = [...questionFenceBlocks(text), ...signalFenceBlocks(text)].sort((a, b) => b.start - a.start)
+  let out = text
+  for (const { start, end } of spans) out = out.slice(0, start) + out.slice(end)
+  return out.trim()
 }
 
 /** What a tool call read, in one short line. */
@@ -191,12 +195,14 @@ export function createAsideRunner({ query = sdkQuery, limits = ASIDE_LIMITS, tim
           emit(job, { ...(text ? { answer: text } : {}), steps: [...job.progress.steps, ...steps].slice(-MAX_STEPS) })
         } else if (message.type === "result") {
           const result = message as { subtype?: string; result?: unknown; is_error?: boolean }
+          // Read as the dialog shows it: a result that is only a fence says nothing.
+          const answer = typeof result.result === "string" ? asideAnswer(result.result) : ""
           // A thread with a background shell still running hands the copy that shell's notification first,
           // and Claude Code answers it with a turn of its own: an empty result before the question's
           // (measured 2026-12-04). The question's answer is the next one.
-          if (result.subtype === "success" && !result.is_error && !(typeof result.result === "string" && result.result.trim()) && !job.progress.answer) continue
+          if (result.subtype === "success" && !result.is_error && !answer && !job.progress.answer) continue
           if (result.subtype === "success" && !result.is_error) {
-            emit(job, { status: "done", ...(typeof result.result === "string" && result.result.trim() ? { answer: result.result.trim() } : {}) })
+            emit(job, { status: "done", ...(answer ? { answer } : {}) })
           } else {
             emit(job, { status: "failed", error: result.subtype === "error_max_turns" ? "Read too much without answering. Try a narrower question." : "Couldn't answer." })
           }
