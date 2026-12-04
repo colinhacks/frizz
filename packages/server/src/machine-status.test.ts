@@ -1,8 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parsePmsetBatt, parseSysBattery, readBattery, readCpuBusy, readDiskUsage, readMachineStatus } from "./machine-status.ts"
+import { parsePmsetBatt, parseSysBattery, readBattery, readSysBattery, readCpuBusy, readDiskUsage, readMachineStatus } from "./machine-status.ts"
 
 test("a folder whose file system cannot be read gives no disk reading rather than an error", async () => {
   assert.equal(await readDiskUsage(join(tmpdir(), "frizz-no-such-folder", String(process.pid))), undefined)
@@ -59,6 +60,12 @@ test("Linux reads every pack together, whatever order they are listed in", () =>
   assert.deepEqual(parseSysBattery([{ capacity: "100", status: "Full" }, { capacity: "50", status: "Full" }]), { share: 0.75, state: "charged" })
 })
 
+test("Linux keeps the estimate when the rate is measured as current beside energy counters", () => {
+  // A Smart Battery: energy and charge counters, current but no power.
+  const sbs = { capacity: "55", status: "Discharging", energy_now: "27500000", energy_full: "50000000", charge_now: "2750000", charge_full: "5000000", current_now: "-1100000" }
+  assert.deepEqual(parseSysBattery([sbs]), { share: 0.55, state: "discharging", minutesLeft: 150 })
+})
+
 test("an Unknown Linux status is on power only when a supply says so", () => {
   const unknown = { capacity: "12", status: "Unknown" }
   assert.deepEqual(parseSysBattery([unknown], true), { share: 0.12, state: "plugged" })
@@ -71,4 +78,22 @@ test("an Unknown Linux status is on power only when a supply says so", () => {
 test("this machine's battery, if it has one, reads in range", async () => {
   const b = await readBattery()
   if (b) assert.ok(b.share >= 0 && b.share <= 1 && (b.minutesLeft === undefined || b.minutesLeft > 0), JSON.stringify(b))
+})
+
+test("a USB-C supply online through programmable power (online=2) counts as on power", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-power-supply-"))
+  const supply = (name: string, files: Record<string, string>) => {
+    mkdirSync(join(root, name))
+    for (const [f, v] of Object.entries(files)) writeFileSync(join(root, name, f), `${v}\n`)
+  }
+  try {
+    supply("BAT0", { type: "Battery", capacity: "8", status: "Unknown" })
+    supply("hidpp_battery_0", { type: "Battery", scope: "Device", capacity: "90", status: "Discharging" })
+    supply("ucsi-source-psy-USBC000:001", { type: "USB", online: "2" })
+    assert.deepEqual(await readSysBattery(root), { share: 0.08, state: "plugged" })
+    writeFileSync(join(root, "ucsi-source-psy-USBC000:001", "online"), "0\n")
+    assert.deepEqual(await readSysBattery(root), { share: 0.08, state: "discharging" })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

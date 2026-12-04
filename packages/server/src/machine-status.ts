@@ -126,16 +126,18 @@ const PACK_FILES = ["capacity", "status", "energy_now", "energy_full", "power_no
 /** One battery pack's power-supply files, each as read (trimmed) or undefined when absent. */
 export type SysPack = Partial<Record<(typeof PACK_FILES)[number], string>>
 
-async function readSysBattery(): Promise<Battery | undefined> {
+/** Every battery under the power-supply folder (a fixture's in tests) and whether a supply says it is online. */
+export async function readSysBattery(root = POWER_SUPPLY): Promise<Battery | undefined> {
   const packs: SysPack[] = []
   let mainsOnline: boolean | undefined
-  for (const name of await readdir(POWER_SUPPLY).catch(() => [] as string[])) {
-    const dir = join(POWER_SUPPLY, name)
+  for (const name of await readdir(root).catch(() => [] as string[])) {
+    const dir = join(root, name)
     const read = (f: string) => readFile(join(dir, f), "utf8").then((s) => s.trim(), () => undefined)
     const type = await read("type")
     if (type === "Mains" || type === "USB") {
       const online = await read("online")
-      if (online !== undefined) mainsOnline = mainsOnline || online === "1"
+      // 0 is offline; 1 online, and 2 online through a programmable (USB-PD PPS) supply.
+      if (online !== undefined) mainsOnline = mainsOnline || (online !== "" && online !== "0")
       continue
     }
     // A wireless mouse or keyboard reports a battery too, with scope Device: the machine's own are the ones without.
@@ -169,15 +171,16 @@ export function parseSysBattery(packs: readonly SysPack[], mainsOnline?: boolean
   if (!state) return undefined
 
   // Energy in µWh over power in µW, or charge in µAh over current in µA, summed over every pack: hours either
-  // way. Only when every pack reports the same pair, so the two units never mix.
-  const pair = valid.every((p) => Number.isFinite(num(p.energy_now)) && Number.isFinite(num(p.energy_full))) ? (["energy_now", "energy_full", "power_now"] as const)
-    : valid.every((p) => Number.isFinite(num(p.charge_now)) && Number.isFinite(num(p.charge_full))) ? (["charge_now", "charge_full", "current_now"] as const)
-    : undefined
-  const sum = (f: keyof SysPack, abs = false) => valid.reduce((t, p) => t + (abs ? Math.abs(num(p[f])) : num(p[f])), 0)
-  const now = pair ? sum(pair[0]) : NaN
-  const full = pair ? sum(pair[1]) : NaN
-  const share = full > 0 ? now / full : valid.reduce((t, p) => t + num(p.capacity), 0) / valid.length / 100
-  const rate = pair ? valid.reduce((t, p) => t + (Number.isFinite(num(p[pair[2]])) ? Math.abs(num(p[pair[2]])) : 0), 0) : NaN
+  // way, and only when every pack reports the same set, so the two units never mix. The charge takes the first
+  // set every pack counts in; the estimate takes the first that also has a rate, since a Smart Battery reports
+  // energy and charge but measures its rate as current alone.
+  const sets = [["energy_now", "energy_full", "power_now"], ["charge_now", "charge_full", "current_now"]] as const
+  const sum = (f: keyof SysPack) => valid.reduce((t, p) => t + (Number.isFinite(num(p[f])) ? Math.abs(num(p[f])) : 0), 0)
+  const counted = sets.filter(([n, f]) => valid.every((p) => Number.isFinite(num(p[n])) && Number.isFinite(num(p[f]))))
+  const shareSet = counted[0]
+  const share = shareSet && sum(shareSet[1]) > 0 ? sum(shareSet[0]) / sum(shareSet[1]) : valid.reduce((t, p) => t + num(p.capacity), 0) / valid.length / 100
+  const rateSet = counted.find(([, , r]) => sum(r) > 0)
+  const [now, full, rate] = rateSet ? [sum(rateSet[0]), sum(rateSet[1]), sum(rateSet[2])] : [NaN, NaN, NaN]
   const hours = !(rate > 0) ? NaN : state === "discharging" ? now / rate : state === "charging" ? (full - now) / rate : NaN
   const minutes = Number.isFinite(hours) && hours > 0 ? Math.round(hours * 60) : undefined
   return { share: Math.min(1, Math.max(0, share)), state, ...(minutes ? { minutesLeft: minutes } : {}) }
