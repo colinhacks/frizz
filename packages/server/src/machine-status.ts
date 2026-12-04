@@ -120,38 +120,66 @@ export function parsePmsetBatt(text: string): Battery | undefined {
 }
 
 const POWER_SUPPLY = "/sys/class/power_supply"
+const PACK_FILES = ["capacity", "status", "energy_now", "energy_full", "power_now", "charge_now", "charge_full", "current_now"] as const
+
+/** One battery pack's power-supply files, each as read (trimmed) or undefined when absent. */
+export type SysPack = Partial<Record<(typeof PACK_FILES)[number], string>>
 
 async function readSysBattery(): Promise<Battery | undefined> {
+  const packs: SysPack[] = []
+  let mainsOnline: boolean | undefined
   for (const name of await readdir(POWER_SUPPLY).catch(() => [] as string[])) {
     const dir = join(POWER_SUPPLY, name)
     const read = (f: string) => readFile(join(dir, f), "utf8").then((s) => s.trim(), () => undefined)
-    // A wireless mouse or keyboard reports a battery too, with scope Device: the machine's own is the one without.
-    if ((await read("type")) !== "Battery" || (await read("scope")) === "Device") continue
-    const files = ["capacity", "status", "energy_now", "energy_full", "power_now", "charge_now", "charge_full", "current_now"] as const
-    const values = Object.fromEntries(await Promise.all(files.map(async (f) => [f, await read(f)] as const)))
-    const battery = parseSysBattery(values)
-    if (battery) return battery
+    const type = await read("type")
+    if (type === "Mains" || type === "USB") {
+      const online = await read("online")
+      if (online !== undefined) mainsOnline = mainsOnline || online === "1"
+      continue
+    }
+    // A wireless mouse or keyboard reports a battery too, with scope Device: the machine's own are the ones without.
+    if (type !== "Battery" || (await read("scope")) === "Device") continue
+    packs.push(Object.fromEntries(await Promise.all(PACK_FILES.map(async (f) => [f, await read(f)] as const))))
   }
-  return undefined
+  return parseSysBattery(packs, mainsOnline)
 }
 
-/** The kernel's power-supply files for one battery, each as read (trimmed) or undefined when absent. */
-export function parseSysBattery(v: Partial<Record<string, string | undefined>>): Battery | undefined {
-  const capacity = Number(v.capacity)
-  if (!v.capacity || !Number.isFinite(capacity)) return undefined
-  const status = v.status ?? ""
-  const state: BatteryState = status === "Charging" ? "charging"
-    : status === "Discharging" ? "discharging"
-    : status === "Full" ? "charged"
-    : "plugged"
-  // Energy in µWh over power in µW, or charge in µAh over current in µA: hours either way.
-  const num = (s: string | undefined) => (s === undefined ? NaN : Number(s))
-  const [now, full, rate] = Number.isFinite(num(v.energy_now)) && num(v.power_now) > 0
-    ? [num(v.energy_now), num(v.energy_full), num(v.power_now)]
-    : [num(v.charge_now), num(v.charge_full), Math.abs(num(v.current_now))]
+/**
+ * The machine's battery from all of its packs (a ThinkPad can carry two, one idle while the other powers it),
+ * and whether a mains or USB supply says it is online (undefined when none says).
+ *
+ * The charge is the packs' energy (or charge) over their capacity together, or their average percent where a
+ * pack reports no energy. The state is the machine's: draining if any pack drains, else filling if any fills,
+ * else full if every pack is full. `Not charging` is on power by the kernel's definition, but `Unknown` (or a
+ * status that could not be read) says nothing, so it is on power only when a supply says so, draining when
+ * one says it is offline, and no reading at all when nothing says either.
+ */
+export function parseSysBattery(packs: readonly SysPack[], mainsOnline?: boolean): Battery | undefined {
+  const num = (s: string | undefined) => (s === undefined || s === "" ? NaN : Number(s))
+  const valid = packs.filter((p) => Number.isFinite(num(p.capacity)))
+  if (valid.length === 0) return undefined
+  const statuses = valid.map((p) => p.status ?? "Unknown")
+  let state: BatteryState | undefined = statuses.includes("Discharging") ? "discharging"
+    : statuses.includes("Charging") ? "charging"
+    : statuses.every((s) => s === "Full") ? "charged"
+    : statuses.every((s) => s === "Full" || s === "Not charging") ? "plugged"
+    : undefined
+  state ??= mainsOnline === true ? "plugged" : mainsOnline === false ? "discharging" : undefined
+  if (!state) return undefined
+
+  // Energy in µWh over power in µW, or charge in µAh over current in µA, summed over every pack: hours either
+  // way. Only when every pack reports the same pair, so the two units never mix.
+  const pair = valid.every((p) => Number.isFinite(num(p.energy_now)) && Number.isFinite(num(p.energy_full))) ? (["energy_now", "energy_full", "power_now"] as const)
+    : valid.every((p) => Number.isFinite(num(p.charge_now)) && Number.isFinite(num(p.charge_full))) ? (["charge_now", "charge_full", "current_now"] as const)
+    : undefined
+  const sum = (f: keyof SysPack, abs = false) => valid.reduce((t, p) => t + (abs ? Math.abs(num(p[f])) : num(p[f])), 0)
+  const now = pair ? sum(pair[0]) : NaN
+  const full = pair ? sum(pair[1]) : NaN
+  const share = full > 0 ? now / full : valid.reduce((t, p) => t + num(p.capacity), 0) / valid.length / 100
+  const rate = pair ? valid.reduce((t, p) => t + (Number.isFinite(num(p[pair[2]])) ? Math.abs(num(p[pair[2]])) : 0), 0) : NaN
   const hours = !(rate > 0) ? NaN : state === "discharging" ? now / rate : state === "charging" ? (full - now) / rate : NaN
   const minutes = Number.isFinite(hours) && hours > 0 ? Math.round(hours * 60) : undefined
-  return { share: Math.min(1, Math.max(0, capacity / 100)), state, ...(minutes ? { minutesLeft: minutes } : {}) }
+  return { share: Math.min(1, Math.max(0, share)), state, ...(minutes ? { minutesLeft: minutes } : {}) }
 }
 
 /** The disk, the processor, the battery and how long the machine has been up, read as asked. */

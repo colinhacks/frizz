@@ -39,11 +39,32 @@ test("pmset's battery line reads as a share, a state and the time left", () => {
 })
 
 test("Linux's power-supply files read as the same battery", () => {
-  assert.deepEqual(parseSysBattery({ capacity: "55", status: "Discharging", energy_now: "27500000", energy_full: "50000000", power_now: "11000000" }), { share: 0.55, state: "discharging", minutesLeft: 150 })
-  assert.deepEqual(parseSysBattery({ capacity: "30", status: "Charging", charge_now: "1500000", charge_full: "5000000", current_now: "1750000" }), { share: 0.3, state: "charging", minutesLeft: 120 })
-  assert.deepEqual(parseSysBattery({ capacity: "100", status: "Full" }), { share: 1, state: "charged" })
-  assert.deepEqual(parseSysBattery({ capacity: "80", status: "Not charging", power_now: "0" }), { share: 0.8, state: "plugged" })
-  assert.equal(parseSysBattery({ status: "Unknown" }), undefined)
+  assert.deepEqual(parseSysBattery([{ capacity: "55", status: "Discharging", energy_now: "27500000", energy_full: "50000000", power_now: "11000000" }]), { share: 0.55, state: "discharging", minutesLeft: 150 })
+  assert.deepEqual(parseSysBattery([{ capacity: "30", status: "Charging", charge_now: "1500000", charge_full: "5000000", current_now: "1750000" }]), { share: 0.3, state: "charging", minutesLeft: 120 })
+  assert.deepEqual(parseSysBattery([{ capacity: "100", status: "Full" }]), { share: 1, state: "charged" })
+  assert.deepEqual(parseSysBattery([{ capacity: "80", status: "Not charging", power_now: "0" }]), { share: 0.8, state: "plugged" })
+  assert.equal(parseSysBattery([{ status: "Unknown" }]), undefined)
+  assert.equal(parseSysBattery([]), undefined)
+})
+
+test("Linux reads every pack together, whatever order they are listed in", () => {
+  // A full 24 Wh pack beside a 72 Wh pack at 2% powering the laptop: the machine is at 26.5% and draining.
+  const full = { capacity: "100", status: "Full", energy_now: "24000000", energy_full: "24000000", power_now: "0" }
+  const draining = { capacity: "2", status: "Discharging", energy_now: "1440000", energy_full: "72000000", power_now: "12000000" }
+  const expected = { share: 0.265, state: "discharging", minutesLeft: 127 }
+  assert.deepEqual(parseSysBattery([full, draining]), expected)
+  assert.deepEqual(parseSysBattery([draining, full]), expected)
+  // Without energy figures the percents are averaged.
+  assert.deepEqual(parseSysBattery([{ capacity: "100", status: "Full" }, { capacity: "50", status: "Full" }]), { share: 0.75, state: "charged" })
+})
+
+test("an Unknown Linux status is on power only when a supply says so", () => {
+  const unknown = { capacity: "12", status: "Unknown" }
+  assert.deepEqual(parseSysBattery([unknown], true), { share: 0.12, state: "plugged" })
+  assert.deepEqual(parseSysBattery([unknown], false), { share: 0.12, state: "discharging" })
+  assert.equal(parseSysBattery([unknown]), undefined)
+  // A status that could not be read is the same as Unknown.
+  assert.equal(parseSysBattery([{ capacity: "12" }]), undefined)
 })
 
 test("this machine's battery, if it has one, reads in range", async () => {
