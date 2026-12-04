@@ -555,6 +555,26 @@ const CUTOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
 // queued per tick (10s), so a machine that is still booting is not handed a dozen cold starts in the same
 // second; the rest follow on the next ticks.
 const CUTOFF_RESUMES_PER_TICK = 1
+// …and one per spacing across the whole SERVER: every project runs its own scheduler, each with an
+// immediate first tick, so five projects with one cut-off each would still fork five `claude`s together.
+// The server hands every scheduler the same pacer (context.ts). Just under a tick, so one scheduler's
+// consecutive ticks are never refused by its own previous resume.
+const CUTOFF_RESUME_SPACING_MS = 9_000
+export interface RestartPacer {
+  take(nowMs: number): boolean
+}
+export function createRestartPacer(spacingMs = CUTOFF_RESUME_SPACING_MS): RestartPacer {
+  let lastMs = -Infinity
+  return {
+    take(nowMs) {
+      if (nowMs - lastMs < spacingMs) return false
+      lastMs = nowMs
+      return true
+    },
+  }
+}
+/** The one the server uses: shared by every project's scheduler. */
+export const sharedRestartPacer = createRestartPacer()
 // Keyed on the turn's newest record, which is what the resume moves past: one continue per cut-off. A
 // continue the operator's snooze cancelled before it went out has not answered its cut-off, so the cut-off
 // is offered again once the snooze ends, as a new generation (`cutoff:<at>#2`), the way networkFenceId does.
@@ -1565,6 +1585,9 @@ export interface SchedulerDeps {
   // machine going down, which the restart resume continues by itself (evalCutOffs). Absent in tests that
   // do not exercise it, where a cut-off turn waits for the human's Retry.
   machineBootedAtMs?: () => number
+  // The server-wide allowance for restart resumes (createRestartPacer), shared by every project's
+  // scheduler. Absent in tests that do not exercise it, where only the per-tick limit applies.
+  restartPacer?: RestartPacer
   // How long a sent wake waits for its transcript token before the runtime's survival alone confirms it.
   confirmGraceMs?: number
   // The per-thread quiet window (wake-store.ts WAKE_QUIET_WINDOW_MS): how long after a wake is handed
@@ -2391,6 +2414,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         prior = outbox.get(deliveryId)
       }
       if (prior) continue
+      // Another project's scheduler took this spacing's resume: this one waits for a later tick.
+      if (deps.restartPacer && !deps.restartPacer.take(nowMs)) return
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,

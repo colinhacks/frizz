@@ -32,7 +32,7 @@ import { createSessionPeerResolver, type SessionPeerThread } from "./session-pee
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
 import { createDispatcher, acpWorkerContract, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
-import { createScheduler, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
+import { createScheduler, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
 resumeThread,
@@ -1337,6 +1337,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // The restart resume (scheduler evalCutOffs): a turn whose newest record predates this boot was cut
     // off by the machine going down.
     machineBootedAtMs,
+    restartPacer: sharedRestartPacer,
     // The only runtime that can answer is the broker: its daemon record is on disk while the daemon
     // lives and is unlinked when it dies (liveBrokerRecords checks the pid), so "did the process that
     // took this wake survive" is one directory read. Codex and any row whose session moved on answer

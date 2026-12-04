@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { networkResumeSteer, restartResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
 import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
-import { ANSWER_REOFFER_BACKOFF_MS, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
+import { ANSWER_REOFFER_BACKOFF_MS, createRestartPacer, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
 import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./github-review.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS } from "./wake-store.ts"
 import { workerRouteUnverifiable } from "./backend/network-block.ts"
@@ -4160,6 +4160,23 @@ test("restart resume: a send that keeps failing never restarts a turn past its d
   for (let i = 0; i < 3; i++) { await s.tick(); h.clock.ms += 1_100 }
   assert.equal(h.resumes.length, 1, "a day later the cut-off is the human's")
   h.storage.close()
+})
+
+test("restart resume: every project's scheduler shares one allowance, so a reboot never forks them all at once", async () => {
+  const pacer = createRestartPacer()
+  const projects = [harness(), harness()]
+  const schedulers = projects.map((h) => {
+    const bootedAt = h.clock.ms - 60_000
+    upsertBroker(h, brokerRow("t"))
+    h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+    return h.make({ machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", restartPacer: pacer })
+  })
+  for (const s of schedulers) await s.tick()
+  assert.deepEqual(projects.map((h) => h.resumes.length), [1, 0], "the second project waits for the next spacing")
+  for (const h of projects) h.clock.ms += 10_000
+  for (const s of schedulers) await s.tick()
+  assert.deepEqual(projects.map((h) => h.resumes.length), [1, 1])
+  for (const h of projects) h.storage.close()
 })
 
 test("restart resume: a retry never revives a thread that has since moved on", async () => {
