@@ -149,3 +149,45 @@ test("a new board read starts the window over, and a page read for the old one i
   assert.equal(store.board!.threads.length, 10)
   assert.deepEqual(doneHistory.scopes[""]!.before, serverBoard(10).olderDone!.before)
 })
+
+test("a lookup that failed in transport is not the server's word: it reads missing, and the next ask reads it", async () => {
+  resetProjectState()
+  let fail = true
+  const old = NEWEST_FIRST[20]!
+  setDoneSource("", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: async () => {
+      if (fail) throw new Error("offline")
+      return { threads: [old] }
+    },
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  setBoard(serverBoard(10))
+  await requestThread(old.id)
+  assert.equal(threadLookupState(old.id), "missing")
+  fail = false
+  await requestThread(old.id)
+  assert.ok(store.board!.threads.some((t) => t.id === old.id), "asked again, and found")
+})
+
+test("a new board read drops a lookup in flight, and the same id is asked of the new read", async () => {
+  resetProjectState()
+  const calls: string[][] = []
+  const old = NEWEST_FIRST[20]!
+  setDoneSource("", {
+    boardDone: async () => ({ threads: [] }),
+    boardThreads: async ({ slugs }) => (calls.push(slugs), { threads: [old] }),
+    hold: (threads) => void holdThreads(threads),
+    key: (slug) => slug,
+  })
+  setBoard(serverBoard(10))
+  const first = requestThread(old.id)
+  setBoard(serverBoard(10)) // a resync lands while it is on its way
+  await first
+  assert.ok(!store.board!.threads.some((t) => t.id === old.id), "the outdated answer is dropped")
+  assert.equal(threadLookupState(old.id), "pending", "and the thread is still to be asked for")
+  await requestThread(old.id)
+  assert.equal(calls.length, 2)
+  assert.ok(store.board!.threads.some((t) => t.id === old.id))
+})

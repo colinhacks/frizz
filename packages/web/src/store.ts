@@ -18,7 +18,7 @@ import { setGithubRepo } from "./lib/githubAutolink.ts"
 import { resetGithubCards } from "./lib/githubHovercards.ts"
 import { setLocalPathBase } from "./lib/localPathBase.ts"
 import { basename } from "./lib/paths.ts"
-import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, threadLookupState } from "./lib/doneHistory.ts"
+import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, requestThread, threadLookupState } from "./lib/doneHistory.ts"
 import { prefersReducedMotion, SHEET_CLOSE_MS } from "./lib/sheet.ts"
 import type { RestartAttempt } from "./api/restart.ts"
 
@@ -412,17 +412,27 @@ export function resolveRoutedThread(): void {
   // On the Console, a key waits for its project's first keyframe, and a bare slug for every project's —
   // it could belong to any of them. It stays parked, and the board's next change asks again (App.tsx).
   if (isConsolePath() && boardPending(splitThreadKey(routed)?.project)) return
-  store.routeThreadSlug = null
   // The Console's URL names a thread by key; a bare one is placed by the merged board, or handed to the
   // unprefixed full page, whose MissingThread asks the server which project owns it.
   const slug = consoleThreadKey(routed)
   if (slug === null) {
+    store.routeThreadSlug = null
     navigate(standaloneThreadHref(routed), { replace: true, reason: "a thread link the Console cannot place" })
     return
   }
-  // An older Done thread the board read left out is not missing: the surface it opens on reads it by its
-  // slug, showing its loader meanwhile (lib/doneHistory.ts).
+  // A SLUG THE BOARD READ MAY HAVE LEFT OUT (an older Done thread, lib/doneHistory.ts) is not decided
+  // yet: it stays parked while the server is asked, and is settled here again when the answer lands. On
+  // the board by then, it opens in place; not, and it is a slug this project does not have, which goes
+  // to the relocation below like any other. Settled at once instead, the drawer opened on a loader and
+  // a miss ended in the drawer's own "not found in this project", never asking which project has it.
   const route = resolveThreadRoute(store.board, slug, threadBySlug, threadLookupState(slug))
+  if (route.kind === "loading") {
+    void requestThread(slug).then(() => {
+      if (store.routeThreadSlug === routed) resolveRoutedThread()
+    })
+    return
+  }
+  store.routeThreadSlug = null
   // A slug THIS project does not have. Since one server started serving every project that is usually
   // a thread another project has — a link a worker wrote names its slug alone, so it is not a rare
   // typo. Pushing the drawer anyway opened an empty sheet over the board that said nothing and offered
