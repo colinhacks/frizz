@@ -249,6 +249,15 @@ export function existingProjectId(dir: string, home?: string): string | undefine
   }
 }
 
+/**
+ * existingProjectId for a folder being ADDED by name. `git config --local frizz.id` answers from every folder
+ * in a checkout with the checkout's id, so only the checkout's own top level may claim it: a folder inside
+ * one that did would take the checkout's id, and its board with it.
+ */
+export function ownProjectId(dir: string, home?: string): string | undefined {
+  return readProjectIdFile(dir, home) ?? (gitTopLevel(dir) === canonical(dir) ? existingProjectId(dir, home) : undefined)
+}
+
 /** Whether this directory has already been adopted, under either identity store. */
 export function isExistingProjectRoot(dir: string, home?: string): boolean {
   return existingProjectId(dir, home) !== undefined

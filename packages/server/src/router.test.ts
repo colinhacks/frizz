@@ -2312,6 +2312,25 @@ test("projectAdd: inside a Git checkout the ask offers only the checkout, an alr
   assert.deepEqual(listProjects(home).map((entry) => entry.path), [repo], "and its board stays where it is")
 })
 
+// Before the add asked, a folder of a checkout could be registered on its own (one holding its own manifest
+// was). The folder browser offers to open it, so the add opens it as itself, with its own id, and the
+// checkout's board stays where it is.
+test("projectAdd: a folder of a checkout that is a project already opens as itself", async (t) => {
+  const { home, add } = addHarness(t)
+  const repo = join(home, "repo")
+  const web = join(repo, "packages", "web")
+  const legacy = "6f0b0a52-3c1e-4a8e-9a43-0c5f5d2f1b7e"
+  const own = "3b8f2a1c-9d47-4e6b-8c15-2f7a9e0d4b63"
+  mkdirSync(web, { recursive: true })
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo })
+  execFileSync("git", ["config", "--local", "frizz.id", legacy], { cwd: repo })
+  await add({ path: repo })
+  registerProject({ dir: web, id: own }, home)
+  const opened = await add({ path: web })
+  assert.equal(opened.kind === "added" && opened.project.id, own, "its own id, never the checkout's")
+  assert.deepEqual(listProjects(home).map((entry) => `${entry.path} ${entry.id}`).sort(), [`${repo} ${legacy}`, `${web} ${own}`].sort())
+})
+
 // The kirby bug (2026-09-02) through the route: an adopted plain directory is no checkout, so a folder in
 // it is added as itself with no ask.
 test("projectAdd: a folder inside an adopted plain directory is added as itself", async (t) => {

@@ -297,13 +297,13 @@ import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
 import { projectTranscriptImageSizes } from "./image-size.ts"
-import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
+import { clearProjectIcon, customIconPath, findById, findByPath, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
 import { homedir } from "node:os"
-import { containingProject, ensureProjectIdFile, existingProjectId, isHomeDirectory, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
+import { containingProject, ensureProjectIdFile, isHomeDirectory, ownProjectId, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
 import { resolveProjectLabel } from "./project-identity.ts"
 import { registerProject, seedProjectId } from "./project-registry.ts"
 import { detectProjectIcon, projectIconChoices } from "./project-icon.ts"
@@ -889,8 +889,9 @@ export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
   // SEEDED, exactly as the launcher seeds it: an established repository whose id lives only in
   // `git config frizz.id` keeps that id, and a folder whose `.frizz/` was deleted keeps the id the
   // registry has for it (seedProjectId), so adding it from the grid finds its existing board instead
-  // of minting a fresh one and orphaning every thread on it.
-  const id = ensureProjectIdFile(root, home, seedProjectId(root, home, existingProjectId(root, home)))
+  // of minting a fresh one and orphaning every thread on it. Only the checkout's top level reads the
+  // Git id (ownProjectId): a folder inside it registered before the add asked would otherwise take it.
+  const id = ensureProjectIdFile(root, home, seedProjectId(root, home, ownProjectId(root, home)))
   const remoteOwner = resolveProjectLabel(root)?.split("/")[0]
   let registered = registerProject({ dir: root, id, remoteOwner }, home)
   if (registered.action === "duplicate") {
@@ -914,6 +915,9 @@ function folderInside(input: string, home = homedir()): FolderInside | undefined
   } catch {
     return undefined
   }
+  // A folder that is a project already opens as itself, as the browser's "Open" says it will, even inside a
+  // checkout: it was registered before the add asked about one.
+  if (findByPath(folder, home)) return undefined
   const inside = containingProject(folder, home)
   if (!inside) return undefined
   // Compared as the disk spells them, so `/tmp/x` finds the project registered as `/private/tmp/x`.
