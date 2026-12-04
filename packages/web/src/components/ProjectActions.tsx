@@ -496,8 +496,8 @@ function ProjectSettingsDialog({
             onClick={() => open("remove")}
             className="mr-auto -ml-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-[12.5px] text-danger outline-none transition-colors hover:bg-panel-2 hover:text-danger-soft focus-visible:bg-panel-2"
           >
-            {/* The minus reads 0.78px low beside 12.5px sans centred, as the rows' chevrons do: the same lift. */}
-            <span className="flex w-3.5 shrink-0 -translate-y-[0.06em] justify-center"><CircleMinus size={13} aria-hidden /></span>
+            {/* Centred, as the rows' chevrons are: on a real 2x screen a lift reads high. */}
+            <span className="flex w-3.5 shrink-0 justify-center"><CircleMinus size={13} aria-hidden /></span>
             Remove project…
           </button>
         ) : undefined
@@ -531,13 +531,12 @@ function ProjectSettingsDialog({
                 <span className="min-w-0 flex-1">{row.label}</span>
                 {row.value === undefined ? null : (
                   <span data-project-setting-value={row.key} className={SETTING_VALUE}>
-                    {/* A value that is a picture (the icon's square) is lifted as the chevron is; a word sits on the label's baseline already. */}
-                    {typeof row.value === "string" ? <SettingValueText text={row.value} path={row.path} /> : <span className="-translate-y-[0.06em]">{row.value}</span>}
+                    {typeof row.value === "string" ? <SettingValueText text={row.value} path={row.path} /> : row.value}
                   </span>
                 )}
-                {/* Lifted 0.06em onto the label's cap band: centred in the 34px row, the 14px chevron and the 18px
-                    square both read 0.78px low beside 12.5px sans (dark, 2026-12-05); lifted, 0.03px. */}
-                <ChevronRight size={14} aria-hidden className="shrink-0 -translate-y-[0.06em] text-muted-60" />
+                {/* Centred in the 34px row, the 14px chevron's ink meets the 12.5px sans label's cap band on a real
+                    2x screen. A 0.06em lift tuned under Puppeteer's emulated scale factor read 0.75px HIGH there. */}
+                <ChevronRight size={14} aria-hidden className="shrink-0 text-muted-60" />
               </button>
             ))}
           </div>
