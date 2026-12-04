@@ -191,7 +191,7 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
           {shown.slice(row.start, row.end).map((tile, offset) => {
-            const drawn = knownRatioOf(tile) || DEFAULT_RATIO
+            const drawn = knownRatioOf(tile)
             return <GalleryPicture
               key={row.start + offset}
               tile={tile}
@@ -208,7 +208,9 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
                 // and a remounted gallery re-justified by that much (0.87px, lightbox.e2e). The shape learned
                 // first stands against that rounding. Compared with the shape this gallery DREW, which is
                 // what a re-render would change: one learned by another gallery since then is news to this one.
-                if (Math.abs(drawn / ratio - 1) < 0.01) return
+                // The FIRST shape is always kept, though near the default it lands: dropped, a 16:10 shot
+                // never became known, so its gallery never turned lazy and its tile stayed a pixel off.
+                if (drawn !== undefined && Math.abs(drawn / ratio - 1) < 0.01) return
                 remember(knownShapes, fileKey(tile.path!), ratio)
                 setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
               }}

@@ -235,6 +235,10 @@ test("a gallery that unmounts and mounts again is its settled height from its fi
       assert.equal(atMount.length, settled.length)
       atMount.forEach((height, i) => assert.ok(close(height, settled[i]), `gallery ${i} at ${viewport.width}px mounted at ${height}px, settles at ${settled[i]}px`))
       assert.deepEqual(await heights(), settled)
+      // Every shape is known by now, the 16:10 pictures (the default shape itself) included, so a gallery
+      // drawn again waits to be scrolled to.
+      const eager = await page.$$eval("[data-fixture-message] [data-lightbox-gallery] img", (imgs) => imgs.filter((img) => img.loading !== "lazy").map((img) => img.alt))
+      assert.deepEqual(eager, [])
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()
