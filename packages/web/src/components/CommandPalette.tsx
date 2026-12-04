@@ -40,7 +40,9 @@ export function CommandPalette() {
 
 function PaletteDialog() {
   const snap = useSnapshot(store)
-  const { phase, drawn, onTransitionEnd } = useDialogPhase()
+  // A command hands the screen to what it opened (Settings, New thread, a thread), so the palette goes at once
+  // rather than fading over it; Escape and a click outside fade it.
+  const { phase, drawn, onTransitionEnd } = useDialogPhase(true, { exitsAtOnce: () => ranCommand.current })
   const board = useBoard()
   const boardThreads = useBoardThreads()
   const now = useNowMs()

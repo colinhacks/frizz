@@ -157,8 +157,8 @@ export function keepMovedFocus(event: Event): void {
 
 /** A dialog in, and out a little quicker: the size of a popover's motion, not a sheet's (styles.css,
  *  "dialogs"; sheetMotion.test.ts holds the two together). */
-export const DIALOG_IN_MS = 180
-export const DIALOG_OUT_MS = 130
+export const DIALOG_IN_MS = 120
+export const DIALOG_OUT_MS = 100
 
 /** The one open dialog dropped without an exit in the commit now running, if any (useDialogPhase). */
 let droppedOpen: object | null = null
@@ -179,7 +179,11 @@ let droppedOpen: object | null = null
  * an open one is dropped starts "open": the scrim stays as it was and the new panel replaces the old,
  * as a view changing inside one dialog would.
  */
-export function useDialogPhase(open = true): {
+export function useDialogPhase(open = true, { exitsAtOnce }: {
+  /** Asked as it starts to leave: true skips the fade. ⌘K after a command, which hands the screen to
+   *  whatever the command opened, and must not fade over it. */
+  exitsAtOnce?: () => boolean
+} = {}): {
   phase: SheetPhase
   /** Whether to draw it at all: open, or still fading out. */
   drawn: boolean
@@ -200,6 +204,8 @@ export function useDialogPhase(open = true): {
   }
   const liveRef = useRef(live)
   liveRef.current = live
+  const exitsAtOnceRef = useRef(exitsAtOnce)
+  exitsAtOnceRef.current = exitsAtOnce
   const exitRef = useRef(exit)
   exitRef.current = exit
   const finish = useCallback(() => {
@@ -242,7 +248,7 @@ export function useDialogPhase(open = true): {
   // ever entered has nothing to fade.
   useEffect(() => {
     if (live || !drawn) return
-    if (!entered) {
+    if (!entered || exitsAtOnceRef.current?.()) {
       finish()
       return
     }

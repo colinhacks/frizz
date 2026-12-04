@@ -595,9 +595,10 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
   // A PHONE'S PAGE SLIDES UP OVER THE BOARD AND BACK DOWN (lib/sheetMotion.tsx), as an iOS modal page
   // does; App.tsx holds it in <SheetPresence> while it leaves, whatever closed it: ×, Escape, or Start.
   // The prompt lets go of its focus as the exit starts, so the keyboard goes down WITH the page rather
-  // than after it, over the board. The desktop's dialog fades in and out as every dialog does (styles.css,
-  // "dialogs"), on the same phases, and hands the focus back to its opener as it starts to go.
-  const { phase, settled, onTransitionEnd } = useSheetPhase()
+  // than after it, over the board. The desktop's dialog does not move, and goes at once: it is the step
+  // between ⌘K's Enter and typing, and a 180ms fade in measured 210ms more before it could be read (review of
+  // colinhacks/frizz#234, painted frames). It still hands the focus back to its opener as it goes.
+  const { phase, settled, onTransitionEnd } = useSheetPhase({ animated: isMobile })
   // BACK CLOSES A PHONE'S PAGE, and leaves the board under it (lib/backDismiss): with no entry of its own, a
   // swipe in from the left edge went Back past the board. The desktop's dialog takes none.
   useBackClosesLayer(isMobile, phase === "leaving", onClose)
@@ -656,7 +657,7 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           data-sheet-phase={phase}
           className={isMobile
             ? `phone-page-scrim fixed inset-0 ${Z_MODAL} bg-scrim-40`
-            : `dialog-scrim fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`}
+            : `fixed inset-0 ${Z_MODAL} bg-scrim-30 backdrop-blur-md backdrop-saturate-150`}
         />
         <RadixDialog.Content
           ref={contentRef}
@@ -688,7 +689,7 @@ export function NewThreadDialog({ onClose }: { onClose: () => void }) {
           // phone breakpoint nothing changes.
           className={isMobile
             ? `phone-page fixed inset-0 ${Z_MODAL} flex flex-col bg-bg pt-[env(safe-area-inset-top)] outline-none`
-            : `dialog-panel fixed left-1/2 top-1/2 ${Z_MODAL} w-[640px] max-w-[86vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+56px)] phone:w-[calc(100vw-24px)] phone:max-w-none phone:translate-y-0`}
+            : `fixed left-1/2 top-1/2 ${Z_MODAL} w-[640px] max-w-[86vw] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-border bg-panel p-5 shadow-2xl shadow-shadow-ink/50 outline-none phone:top-[calc(env(safe-area-inset-top)+56px)] phone:w-[calc(100vw-24px)] phone:max-w-none phone:translate-y-0`}
         >
           {onConsole ? <ProjectScope project={target.project?.slug}>{form}</ProjectScope> : form}
         </RadixDialog.Content>
