@@ -23,8 +23,13 @@ const PIECES_AT_ONCE = 3
 /** What `fetch` is to this module, so a test can stand in for the board. */
 export type AttachmentFetch = (url: string, init: { method: "POST"; headers: Record<string, string>; body: string | Blob }) => Promise<Response>
 
-/** The board's answer to a binary body it cannot read: a launcher from before them parses every upload as JSON. */
-const NOT_JSON = "invalid json"
+/**
+ * The board's answers to a binary body it cannot read: a launcher from before them parses every upload as JSON.
+ * Most bytes are not JSON ("invalid json"). A small file whose bytes ARE JSON, a `settings.json`, parses, has
+ * no `name` in it, and is refused as a type: the page checked the name against the same allowlist before
+ * sending, so for a binary body that refusal means the name in the query went unread.
+ */
+const NOT_READ = new Set(["invalid json", "unsupported file type"])
 
 export async function uploadAttachment(
   file: Blob,
@@ -49,10 +54,10 @@ export async function uploadAttachment(
     binary
       ? request(`${route}?${new URLSearchParams(Object.entries(fields).map(([k, v]) => [k, String(v)]))}`, { headers: { "content-type": ATTACHMENT_BINARY_TYPE }, body: bytes })
       : post(route, { ...fields, ...(await data()) })
-  // The board refused the bytes as JSON it could not parse: it predates them, whatever its status said. Once
-  // more as JSON, which it reads. The bytes already sent are lost, which only a launcher that misreported pays.
+  // The board read the bytes as JSON (NOT_READ): it predates them, whatever its status said. Once more as JSON,
+  // which it reads. The bytes already sent are lost, which only a launcher that misreported pays.
   const resendAsJson = (answer: AttachmentUploadResult) =>
-    binary && "error" in answer && answer.error === NOT_JSON ? uploadAttachment(file, name, base, send, false) : answer
+    binary && "error" in answer && NOT_READ.has(answer.error) ? uploadAttachment(file, name, base, send, false) : answer
 
   const whole = async () => answerOf(await put("attach", { name }, file, async () => ({ data: await base64Of(file) })))
   if (file.size <= ATTACHMENT_PIECE_BYTES) return resendAsJson(await whole())

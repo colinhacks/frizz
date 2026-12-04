@@ -171,6 +171,21 @@ test("a board that refuses bytes as unreadable JSON is sent the file again as JS
   assert.deepEqual(await uploadAttachment(new Blob([screenshot(10)]), "a.png", BASE, olderLauncher, true), { path: "/state/attachments/1/a.png" })
 })
 
+test("a small file whose bytes are JSON, read as an envelope by a board from before bytes, is sent again as JSON", async () => {
+  // The older board parses `{"theme":"dark"}`, finds no name in it, and refuses the TYPE.
+  const sent: string[] = []
+  const olderBoard: AttachmentFetch = async (url, init) => {
+    const body = typeof init.body === "string" ? init.body : await init.body.text()
+    sent.push(typeof init.body === "string" ? "json" : "bytes")
+    const { name, data } = JSON.parse(body) as { name?: string; data?: string }
+    if (!name || data === undefined) return Response.json({ error: "unsupported file type" }, { status: 400 })
+    return Response.json({ path: `/state/attachments/1/${name}`, text: Buffer.from(data, "base64").toString() })
+  }
+  const settings = new Blob(['{"theme":"dark"}'])
+  assert.deepEqual(await uploadAttachment(settings, "settings.json", BASE, olderBoard, true), { path: "/state/attachments/1/settings.json" })
+  assert.deepEqual(sent, ["bytes", "json"])
+})
+
 test("bytes go only to a launcher that says it takes them, or to a board with no launcher in front", () => {
   assert.equal(takesBinaryUploads({ attachBinary: true }), true)
   assert.equal(takesBinaryUploads(null), true, "no launcher: the page's own board answers")
