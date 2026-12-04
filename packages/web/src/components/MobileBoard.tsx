@@ -58,6 +58,7 @@ import { PhoneTabBadge } from "./PhoneTabBadge.tsx"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { CountBadge } from "./CountBadge.tsx"
 import { loadMoreDone, useDoneList, type DoneList } from "../lib/doneHistory.ts"
+import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 
 // THE PHONE'S BOARD — a header, ONE list, a bar at the bottom (Queue · Running · Snoozed · Done), and a +.
 //
@@ -674,14 +675,17 @@ function useBoardArrival(loaded: boolean): boolean {
 }
 
 // How far below the screen the end of the Done tab's rows may be before the next page is read: a screen
-// and more, so a reader scrolling at a reading pace meets rows rather than the line below.
+// and more, so a reader scrolling at a reading pace meets rows rather than the placeholders below them.
 const DONE_READ_AHEAD_PX = 1200
+// Placeholder rows under the last Done row read: enough to fill what a fast flick reveals at the end.
+const DONE_PLACEHOLDER_ROWS = 3
 
 /**
- * THE FOOT OF THE DONE TAB while older Done threads are still on the server (lib/doneHistory.ts). It reads
- * the next page once it comes within DONE_READ_AHEAD_PX of the screen — asked on every scroll and after
- * every page lands, since a page that leaves it still in reach must read another — and says so while one
- * is on its way. A read that failed offers to try again rather than trying forever.
+ * THE FOOT OF THE DONE TAB while older Done threads are still on the server (lib/doneHistory.ts): the
+ * placeholder rows every Done list draws for rows still to come (DonePlaceholder.tsx). It reads the next
+ * page once it comes within DONE_READ_AHEAD_PX of the screen — asked on every scroll and after every page
+ * lands, since a page that leaves it still in reach must read another. A read that failed offers to try
+ * again rather than trying forever.
  */
 function DoneMore({ list }: { list: DoneList }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -708,13 +712,17 @@ function DoneMore({ list }: { list: DoneList }) {
     }
   }, [loading, failed, rowCount])
   return (
-    <div ref={ref} data-mobile-done-more className="py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
+    <div ref={ref} data-mobile-done-more aria-busy={loading || undefined}>
       {failed ? (
-        <button type="button" className="text-muted active:text-fg" onClick={() => loadMoreDone()}>
-          Couldn’t load older threads. Try again
-        </button>
+        <div className="py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px]">
+          <DoneReadFailed />
+        </div>
       ) : (
-        <span aria-live="polite">{loading ? "Loading older threads…" : "\u00a0"}</span>
+        Array.from({ length: DONE_PLACEHOLDER_ROWS }, (_, i) => (
+          <div key={i} data-done-placeholder className="flex h-[65px] items-center pl-[46px] pr-4">
+            <DonePlaceholderBar />
+          </div>
+        ))
       )}
     </div>
   )

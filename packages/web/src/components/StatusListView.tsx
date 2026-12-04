@@ -5,6 +5,7 @@ import { pushDrawer } from "../store.ts"
 import { useBoard, useBoardThreads, asThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, orderDone } from "../groups.ts"
 import { loadMoreDone, useDoneList, useDoneTotal } from "../lib/doneHistory.ts"
+import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 
 const STATUS_LABEL: Record<string, string> = {
   planning: "Being designed",
@@ -99,13 +100,17 @@ export function StatusListView({ status }: { status: string }) {
           </button>
         ))}
         {paging ? (
-          <div ref={foot} data-status-list-more className="px-4 py-2 text-[12px] text-muted">
+          <div ref={foot} data-status-list-more aria-busy={done.loading || undefined}>
             {done.failed ? (
-              <button type="button" className="text-muted hover:text-fg" onClick={() => loadMoreDone()}>
-                Couldn’t load older threads. Retry
-              </button>
+              <div className="px-4 py-2 text-[12px]">
+                <DoneReadFailed />
+              </div>
             ) : (
-              <span aria-live="polite">{done.loading ? "Loading older threads…" : "\u00a0"}</span>
+              Array.from({ length: 3 }, (_, i) => (
+                <div key={i} data-done-placeholder className="flex h-9 items-center px-4">
+                  <DonePlaceholderBar />
+                </div>
+              ))
             )}
           </div>
         ) : null}

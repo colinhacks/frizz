@@ -39,6 +39,7 @@ import { unlandedDispatches, usePendingDispatches, type PendingDispatchEntry } f
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
+import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { useInPaneSidebar } from "../lib/threadPane.ts"
@@ -784,13 +785,7 @@ function DoneBand({
               className="absolute left-0 top-0 flex w-full items-center pl-[44px] pr-3"
               style={{ height: DONE_ROW_ESTIMATE, transform: `translateY(${item.start - scrollMargin}px)` }}
             >
-              {list.failed && item.index === threads.length ? (
-                <button type="button" className="text-[12px] text-muted hover:text-fg" onClick={() => loadMoreDone()}>
-                  Couldn’t load older threads. Retry
-                </button>
-              ) : (
-                <span aria-hidden className="h-[9px] w-3/5 rounded-full bg-fg/[0.06]" />
-              )}
+              {list.failed && item.index === threads.length ? <DoneReadFailed className="text-[12px]" /> : <DonePlaceholderBar />}
             </div>
           )
         }
