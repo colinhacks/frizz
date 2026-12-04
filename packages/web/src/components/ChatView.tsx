@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
@@ -127,6 +127,7 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // ONE frame for every image the chat renders — border, inset mat, centered picture. See its module
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
+import { framedImageBox, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
 import { SnoozeCard } from "./SnoozeCard.tsx"
@@ -3950,6 +3951,7 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 function ToolImageCard({ name, detail, outputImage, output, status, durationMs }: { name: string; detail?: string; outputImage: string; output?: string; status?: ToolStatus; durationMs?: number }) {
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState(false)
+  const onLoad = useLoadedImageSize(outputImage)
   const bodyId = useId()
   const label = prettyToolName(name)
   const short = detail ? shortenTarget(detail) : undefined
@@ -3981,6 +3983,8 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                   alt={short ? `${label}: ${short}` : label}
                   data-local-path={outputImage}
                   data-local-image="true"
+                  style={framedImageBox(outputImage)}
+                  onLoad={onLoad}
                   onError={() => setBroken(true)}
                   className={`cursor-zoom-in ${FRAMED_IMAGE}`}
                 />
@@ -5490,6 +5494,7 @@ function ProseHtml({ md, wrap }: { md: string; wrap?: boolean }) {
 // the file already); `altText` overrides the a11y alt (else the basename).
 export function BlockImage({ path, hideCaption, altText }: { path: string; hideCaption?: boolean; altText?: string }) {
   const [broken, setBroken] = useState(false)
+  const onLoad = useLoadedImageSize(path)
   if (broken) return <div className="font-mono-keep text-[12px] text-muted-70 break-all">{path}</div>
   const base = basename(path)
   return (
@@ -5501,11 +5506,27 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
         alt={altText ?? base}
         data-local-path={path}
         data-local-image="true"
+        style={framedImageBox(path)}
+        onLoad={onLoad}
         onError={() => setBroken(true)}
         className={`cursor-zoom-in ${FRAMED_IMAGE}`}
       />
     </ImageFrame>
   )
+}
+
+// A framed picture's box is set from the size the server read (lib/imageSizes framedImageBox), before it
+// loads. Once it has, the decoded size is the authority: when it disagrees, a re-render sets the box from
+// it, so a size the server got wrong costs one late correction instead of a letterboxed picture.
+function useLoadedImageSize(path: string): (e: SyntheticEvent<HTMLImageElement>) => void {
+  const [, settle] = useState(0)
+  return useCallback((e: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget
+    const known = knownImageSize(path)
+    if (known && known[0] === naturalWidth && known[1] === naturalHeight) return
+    learnLoadedImageSize(path, naturalWidth, naturalHeight)
+    if (known) settle((n) => n + 1)
+  }, [path])
 }
 
 // A standalone local NON-image attachment path (pdf/text/code/…): an openable file chip showing the
