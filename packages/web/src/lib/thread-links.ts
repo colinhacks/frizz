@@ -1,6 +1,7 @@
 import { openThread, store, topThreadSlug } from "../store.ts"
 import { innerPath, isConsolePath, projectSlug } from "./base-path.ts"
 import { keyProject, threadKey } from "./threadKey.ts"
+import { threadLookupState } from "./doneHistory.ts"
 
 // A worker can emit a markdown link to another frizz thread — `[label](/thread/<slug>)` — e.g. after
 // spawning one via the frizzctl spawn-thread command. `/thread/<slug>` is a RESERVED SPA route
@@ -24,6 +25,14 @@ import { keyProject, threadKey } from "./threadKey.ts"
 // opens the thread alone; the in-place click opens the drawer, which is the board's `?thread=<slug>`.
 const THREAD_HREF = /^\/thread\/((?:[^/~]+~)?[a-z0-9][a-z0-9-]*)\/?$/
 
+// Is this key's thread one the Console can open in place? On its merged board, or an older Done thread its
+// project's board left out (lib/doneHistory.ts), which the drawer reads by its slug as it opens. Asked of
+// the board alone, a link to an older Done thread left the Console for that project's page (Pullfrog on
+// #224). A key the server has already said is not there is left to the browser.
+function onConsoleBoard(key: string): boolean {
+  return !!store.board?.threads.some((t) => t.id === key) || threadLookupState(key) === "pending"
+}
+
 export function installThreadLinkInterceptor(): () => void {
   const handler = (event: MouseEvent) => {
     if (event.button !== 0 || event.defaultPrevented) return
@@ -42,13 +51,13 @@ export function installThreadLinkInterceptor(): () => void {
     const keyed = keyProject(target) !== undefined
     if (keyed && !onConsole) return // a key is the Console's name; no project page has it
     if (keyed) {
-      if (!store.board?.threads.some((t) => t.id === target)) return // not on the Console — let the browser go
+      if (!onConsoleBoard(target)) return // not on the Console — let the browser go
     } else if (onConsole) {
       // A worker's `/thread/<slug>` names a thread of ITS project: the thread the link is drawn in.
       const from = linked ?? keyProject(anchor.closest("[data-thread-surface]")?.getAttribute("data-thread-surface") ?? topThreadSlug() ?? "")
       if (from) {
         const key = threadKey(from, target)
-        if (!store.board?.threads.some((t) => t.id === key)) return // not on the Console — let the browser go
+        if (!onConsoleBoard(key)) return // not on the Console — let the browser go
         target = key
       }
     }
