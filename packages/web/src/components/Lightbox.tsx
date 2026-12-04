@@ -105,6 +105,21 @@ function recheckBroken(paths: string[], found: (path: string, ratio: number) => 
 // usual ~700px that is ~180px, which lays 2 shots as one row, 4 as two rows of 2 and 6 as two rows of 3.
 const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
 
+// A GALLERY WHOSE ROWS WOULD BE THUMBNAILS IS A STRIP INSTEAD (2026-12-04: "I also find the layout for
+// multiple assets weird … a horizontal carousel would be better on mobile"). At a phone's ~330px a pair of
+// desktop shots tiled as one row 105px tall, and four mixed captures as one row 60px tall: every picture
+// there, too small to read, with nothing to say so. Below this row height the gallery lays its pictures
+// out one beside the next at a readable size and scrolls sideways, snapping to each, with the next one
+// peeking in and a count under them. Where rows stay readable — a desktop thread, a pair of phone shots on
+// a phone — they are kept, because a before and an after side by side is how most hand-offs are meant to
+// be read. The choice is made from the pictures' shapes and the gallery's width, both known before a byte
+// of any picture has arrived (lib/imageSizes), so a gallery never switches as its files come in.
+const STRIP_BELOW = 150
+// The strip's pictures are drawn this tall at most (a share of the width, within reason), and each no
+// wider than this share of the gallery, so the next one always shows at the edge.
+const stripHeight = (width: number) => clamp(Math.round(width * 0.6), 160, 320)
+const STRIP_SLIDE_SHARE = 0.86
+
 interface Tile {
   entry: LightboxEntry
   /** The resolved absolute path, or null when the line names nothing the image proxy can serve. */
@@ -164,6 +179,21 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // register, so the rows stay level.
   const labelled = tiles.some((tile) => tile.entry.caption)
   const images: LightboxImage[] = shown.map((tile) => lightboxImage(tile.entry, tile.path!))
+  const strip = shown.length > 1 && rows.some((row) => row.height < STRIP_BELOW)
+  const pictureProps = (tile: Tile, index: number) => ({
+    tile,
+    ratio: ratioOf(tile),
+    labelled,
+    onOpen: () => openLightbox(images, index),
+    onShape: (ratio: number) => {
+      remember(knownShapes, fileKey(tile.path!), ratio)
+      setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
+    },
+    onBroken: () => {
+      remember(knownBroken, fileKey(tile.path!), true)
+      setBroken((prev) => ({ ...prev, [tile.path!]: true }))
+    },
+  })
 
   if (shown.length === 0) {
     return (
@@ -174,26 +204,16 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   }
   const gallery = (
     <div ref={setRowsEl} data-lightbox-gallery className="flex w-full min-w-0 flex-col gap-1.5">
-      {rows.map((row) => (
+      {strip ? (
+        <GalleryStrip width={width} ratios={shown.map(ratioOf)} labelled={labelled}>
+          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index)} box={box} />}
+        </GalleryStrip>
+      ) : rows.map((row) => (
         // A row capped at MAX_ROW_HEIGHT is narrower than the mat, and centers in it the way a lone
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
           {shown.slice(row.start, row.end).map((tile, offset) => (
-            <GalleryPicture
-              key={row.start + offset}
-              tile={tile}
-              ratio={ratioOf(tile)}
-              labelled={labelled}
-              onOpen={() => openLightbox(images, row.start + offset)}
-              onShape={(ratio) => {
-                remember(knownShapes, fileKey(tile.path!), ratio)
-                setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
-              }}
-              onBroken={() => {
-                remember(knownBroken, fileKey(tile.path!), true)
-                setBroken((prev) => ({ ...prev, [tile.path!]: true }))
-              }}
-            />
+            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset)} />
           ))}
         </div>
       ))}
@@ -209,13 +229,22 @@ function tileStyle(ratio: number) {
   return { flex: `${ratio} 1 0%` }
 }
 
-function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken }: {
+// In a strip each picture has its own box (`box`): its own width, drawn at its own shape and centered in a
+// band as tall as the strip's tallest, so every caption under them sits on one line.
+interface StripBox {
+  width: number
+  height: number
+  band: number
+}
+
+function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken, box }: {
   tile: Tile
   ratio: number
   labelled: boolean
   onOpen: () => void
   onShape: (ratio: number) => void
   onBroken: () => void
+  box?: StripBox
 }) {
   const video = isLightboxVideo(tile.path!)
   const shape = (width: number, height: number) => {
@@ -228,10 +257,11 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken }: {
       data-lightbox-video={video || undefined}
       onClick={onOpen}
       aria-label={`${video ? "Play" : "View"} ${tile.label}`}
-      className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"}`}
-      style={tileStyle(ratio)}
+      className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"} ${box ? "shrink-0 snap-center" : ""}`}
+      style={box ? { width: box.width } : tileStyle(ratio)}
     >
-      <span className="relative block w-full overflow-hidden rounded-md" style={{ aspectRatio: ratio }}>
+      <PictureBand band={box?.band}>
+      <span className="relative block w-full overflow-hidden rounded-md" style={box ? { height: box.height } : { aspectRatio: ratio }}>
         {video ? (
           <>
             {/* The tile is the video's first frame, never a player: it loads only the metadata (its
@@ -265,12 +295,89 @@ function GalleryPicture({ tile, ratio, labelled, onOpen, onShape, onBroken }: {
           />
         )}
       </span>
+      </PictureBand>
       {labelled && (
         <span title={tile.label} className="block truncate font-sans text-[11px] leading-4 text-muted">
           {tile.label}
         </span>
       )}
     </button>
+  )
+}
+
+// A strip's picture sits centered in a band as tall as the strip's tallest; a row's needs none.
+function PictureBand({ band, children }: { band?: number; children: ReactNode }) {
+  if (band === undefined) return <>{children}</>
+  return <span className="flex items-center" style={{ height: band }}>{children}</span>
+}
+
+/**
+ * The strip a gallery becomes when its rows would be thumbnails (STRIP_BELOW): its pictures one beside the
+ * next, scrolling sideways and snapping to each, with a count and a dot per picture under them. The dots
+ * are buttons, for a mouse with no sideways scroll. The strip's height is fixed by the pictures' shapes, so
+ * scrolling through it never moves the transcript.
+ */
+function GalleryStrip({ width, ratios, labelled, children }: {
+  width: number
+  ratios: readonly number[]
+  labelled: boolean
+  children: (index: number, box: StripBox) => ReactNode
+}) {
+  const [stripEl, setStripEl] = useState<HTMLDivElement | null>(null)
+  const [current, setCurrent] = useState(0)
+  const tall = stripHeight(width)
+  const boxes = ratios.map((ratio) => {
+    const boxWidth = Math.min(tall * ratio, width * STRIP_SLIDE_SHARE)
+    return { width: Math.round(boxWidth), height: Math.round(boxWidth / ratio) }
+  })
+  const band = Math.max(...boxes.map((b) => b.height))
+  const onScroll = () => {
+    if (!stripEl) return
+    const middle = stripEl.scrollLeft + stripEl.clientWidth / 2
+    const slides = [...stripEl.children] as HTMLElement[]
+    let nearest = 0
+    slides.forEach((slide, i) => {
+      const off = (el: HTMLElement) => Math.abs(el.offsetLeft + el.offsetWidth / 2 - middle)
+      if (off(slide) < off(slides[nearest])) nearest = i
+    })
+    // At either end a slide can never reach the middle; the end it rests against is the one in view.
+    if (stripEl.scrollLeft <= 1) nearest = 0
+    else if (stripEl.scrollLeft + stripEl.clientWidth >= stripEl.scrollWidth - 1) nearest = slides.length - 1
+    setCurrent(nearest)
+  }
+  const show = (index: number) => {
+    const slide = stripEl?.children[index] as HTMLElement | undefined
+    if (!stripEl || !slide) return
+    stripEl.scrollTo({ left: slide.offsetLeft - (stripEl.clientWidth - slide.offsetWidth) / 2, behavior: "smooth" })
+  }
+  return (
+    <div data-lightbox-strip className="flex min-w-0 flex-col gap-1">
+      <div
+        ref={setStripEl}
+        onScroll={onScroll}
+        // `offsetLeft` is measured from here, so the strip is the slides' positioned parent.
+        className="relative flex snap-x snap-mandatory gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {boxes.map((box, index) => children(index, { ...box, band }))}
+      </div>
+      <div className={`flex items-center justify-between px-0.5 font-sans text-[11px] leading-4 text-muted ${labelled ? "" : "pt-0.5"}`}>
+        <span data-lightbox-strip-count className="tabular-nums">{current + 1} / {ratios.length}</span>
+        <span className="flex">
+          {ratios.map((_, index) => (
+            <button
+              key={index}
+              type="button"
+              aria-label={`Show picture ${index + 1} of ${ratios.length}`}
+              aria-current={index === current || undefined}
+              onClick={() => show(index)}
+              className="group/dot flex h-4 w-3 items-center justify-center outline-none"
+            >
+              <span className={`size-1.5 rounded-full transition-colors group-focus-visible/dot:ring-1 group-focus-visible/dot:ring-focus-ink-60 ${index === current ? "bg-muted" : "bg-border group-hover/dot:bg-muted-60"}`} />
+            </button>
+          ))}
+        </span>
+      </div>
+    </div>
   )
 }
 

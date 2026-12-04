@@ -217,6 +217,55 @@ test("a lightbox fence lays its pictures out in justified rows at their real sha
   }
 })
 
+// A gallery whose rows would be thumbnails is a strip that scrolls sideways (Lightbox.tsx STRIP_BELOW):
+// on a phone a pair of desktop shots tiled as one row about 100px tall. Rows that stay readable are kept,
+// so on a desktop every gallery here is still rows.
+test("on a phone, a gallery whose rows would be thumbnails is a strip that scrolls sideways at one height", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  {
+    const { browser, page, errors } = await launch(DESKTOP)
+    try {
+      assert.equal(await page.$$eval("[data-fixture-message] [data-lightbox-strip]", (els) => els.length), 0, "a desktop gallery became a strip")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+  const { browser, page, errors } = await launch(PHONE)
+  try {
+    const read = () => page.$eval("[data-fixture-message] [data-lightbox-gallery]", (gallery) => {
+      const strip = gallery.querySelector<HTMLElement>("[data-lightbox-strip] > div")
+      return {
+        rows: gallery.querySelectorAll("[data-lightbox-row]").length,
+        height: Math.round(gallery.getBoundingClientRect().height),
+        count: gallery.querySelector("[data-lightbox-strip-count]")?.textContent,
+        tiles: [...gallery.querySelectorAll("[data-lightbox-tile] img")].map((img) => {
+          const box = img.getBoundingClientRect()
+          return { w: box.width, h: box.height }
+        }),
+        scrolls: strip ? strip.scrollWidth > strip.clientWidth : false,
+        width: gallery.getBoundingClientRect().width,
+      }
+    })
+    const first = await read()
+    assert.equal(first.rows, 0)
+    assert.equal(first.count, "1 / 2")
+    assert.ok(first.scrolls, "the strip does not scroll")
+    // Each picture at a readable size, never the whole width, so the next one shows at the edge.
+    for (const tile of first.tiles) {
+      assert.ok(tile.h >= 150, `a picture in the strip is ${tile.h}px tall`)
+      assert.ok(tile.w < first.width, "a picture fills the strip, hiding the next")
+    }
+    // The second dot brings the second picture in, and nothing about the transcript moves.
+    await page.click("[data-fixture-message] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")
+    await page.waitForFunction(() => document.querySelector("[data-fixture-message] [data-lightbox-strip-count]")?.textContent === "2 / 2", { timeout: 5000 })
+    const after = await read()
+    assert.equal(after.height, first.height)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 // The transcript is virtualized: a message scrolled out of range unmounts, and mounts again on the way
 // back. A gallery that re-learned its width and its pictures' shapes on every mount was first drawn at
 // the wrong height, and the virtualizer, which does not compensate a re-measured row above the reader
