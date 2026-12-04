@@ -110,7 +110,7 @@ const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
 // desktop shots tiled as one row 105px tall, and four mixed captures as one row 60px tall: every picture
 // there, too small to read, with nothing to say so. Below this row height the gallery lays its pictures
 // out one beside the next at a readable size and scrolls sideways, snapping to each, with the next one
-// peeking in and a count under them. Where rows stay readable — a desktop thread, a pair of phone shots on
+// peeking in and a dot per picture under them. Where rows stay readable — a desktop thread, a pair of phone shots on
 // a phone — they are kept, because a before and an after side by side is how most hand-offs are meant to
 // be read. The choice is made from the pictures' shapes and the gallery's width, both known before a byte
 // of any picture has arrived (lib/imageSizes), so a gallery never switches as its files come in.
@@ -321,7 +321,7 @@ function PictureBand({ band, children }: { band?: number; children: ReactNode })
 
 /**
  * The strip a gallery becomes when its rows would be thumbnails (STRIP_BELOW): its pictures one beside the
- * next, scrolling sideways and snapping to each, with a count and a dot per picture under them. The dots
+ * next, scrolling sideways and snapping to each, with a dot per picture under them. The dots
  * are buttons, for a mouse with no sideways scroll. The strip's height is fixed by the pictures' shapes, so
  * scrolling through it never moves the transcript.
  */
@@ -369,22 +369,20 @@ function GalleryStrip({ width, ratios, labelled, children }: {
         {boxes.map((box, index) => children(index, { ...box, band }))}
         <span aria-hidden className="shrink-0" style={{ width: tail }} />
       </div>
-      <div className={`flex items-center justify-between px-0.5 font-sans text-[11px] leading-4 text-muted ${labelled ? "" : "pt-0.5"}`}>
-        <span data-lightbox-strip-count className="tabular-nums">{current + 1} / {ratios.length}</span>
-        <span className="flex">
-          {ratios.map((_, index) => (
-            <button
-              key={index}
-              type="button"
-              aria-label={`Show picture ${index + 1} of ${ratios.length}`}
-              aria-current={index === current || undefined}
-              onClick={() => show(index)}
-              className="group/dot flex h-4 w-3 items-center justify-center outline-none"
-            >
-              <span className={`size-1.5 rounded-full transition-colors group-focus-visible/dot:ring-1 group-focus-visible/dot:ring-focus-ink-60 ${index === current ? "bg-muted" : "bg-border group-hover/dot:bg-muted-60"}`} />
-            </button>
-          ))}
-        </span>
+      {/* The dots alone say where the strip is: a "1 / 4" beside them only read the dots back. */}
+      <div className={`flex items-center justify-center ${labelled ? "" : "pt-0.5"}`}>
+        {ratios.map((_, index) => (
+          <button
+            key={index}
+            type="button"
+            aria-label={`Show picture ${index + 1} of ${ratios.length}`}
+            aria-current={index === current || undefined}
+            onClick={() => show(index)}
+            className="group/dot flex h-4 w-3 items-center justify-center outline-none"
+          >
+            <span className={`size-1.5 rounded-full transition-colors group-focus-visible/dot:ring-1 group-focus-visible/dot:ring-focus-ink-60 ${index === current ? "bg-muted" : "bg-border group-hover/dot:bg-muted-60"}`} />
+          </button>
+        ))}
       </div>
     </div>
   )

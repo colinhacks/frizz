@@ -237,7 +237,8 @@ test("on a phone, a gallery whose rows would be thumbnails is a strip that scrol
       return {
         rows: gallery.querySelectorAll("[data-lightbox-row]").length,
         height: Math.round(gallery.getBoundingClientRect().height),
-        count: gallery.querySelector("[data-lightbox-strip-count]")?.textContent,
+        current: [...gallery.querySelectorAll("[data-lightbox-strip] button[aria-label^='Show picture']")].findIndex((dot) => dot.getAttribute("aria-current") === "true"),
+        dots: gallery.querySelectorAll("[data-lightbox-strip] button[aria-label^='Show picture']").length,
         tiles: [...gallery.querySelectorAll("[data-lightbox-tile] img")].map((img) => {
           const box = img.getBoundingClientRect()
           return { w: box.width, h: box.height }
@@ -248,7 +249,8 @@ test("on a phone, a gallery whose rows would be thumbnails is a strip that scrol
     })
     const first = await read()
     assert.equal(first.rows, 0)
-    assert.equal(first.count, "1 / 2")
+    assert.equal(first.dots, 2)
+    assert.equal(first.current, 0)
     assert.ok(first.scrolls, "the strip does not scroll")
     // Each picture at a readable size, never the whole width, so the next one shows at the edge.
     for (const tile of first.tiles) {
@@ -257,7 +259,7 @@ test("on a phone, a gallery whose rows would be thumbnails is a strip that scrol
     }
     // The second dot brings the second picture in, and nothing about the transcript moves.
     await page.click("[data-fixture-message] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")
-    await page.waitForFunction(() => document.querySelector("[data-fixture-message] [data-lightbox-strip-count]")?.textContent === "2 / 2", { timeout: 5000 })
+    await page.waitForFunction(() => document.querySelector("[data-fixture-message] [data-lightbox-strip] button[aria-label='Show picture 2 of 2']")?.getAttribute("aria-current") === "true", { timeout: 5000 })
     const after = await read()
     assert.equal(after.height, first.height)
     // A strip whose narrow pictures come last: every dot reaches its own picture, at its own place.
