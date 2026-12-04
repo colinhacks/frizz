@@ -75,9 +75,13 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     for (const href of ["https://example.com/sqlite", "https://github.com/colinhacks/frizz/issues/42", "https://example.com/json-format"]) {
       const link = (await page.$(`[data-answer-option] a[href="${href}"]`))!
       const box = (await link.boundingBox())!
-      // A real tap at the link's pixels, so the hit test decides what receives it. The tab is known by its
-      // opener, not its URL: github.com redirects an issue number that is a pull request.
-      const opened = browser.waitForTarget((t) => t.opener() === page.target(), { timeout: 5_000 })
+      // A real tap at the link's pixels, so the hit test decides what receives it. The tab must be THIS
+      // link's: a tap that landed on a neighbor opens a tab too. github.com redirects an issue number that
+      // is a pull request, so the reference's tab may arrive at /pull/42.
+      const destination = href.startsWith("https://github.com/")
+        ? (url: string) => /^https:\/\/github\.com\/colinhacks\/frizz\/(issues|pull)\/42(?:[/?#]|$)/.test(url)
+        : (url: string) => url === href
+      const opened = browser.waitForTarget((t) => t.opener() === page.target() && destination(t.url()), { timeout: 5_000 })
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
       const tab = await (await opened).page()
       await tab?.close()
