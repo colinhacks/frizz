@@ -51,7 +51,7 @@ test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches 
   assert.equal(nextThreadNeedingYou(threads, "project-b~pinned-ask", "lifo", {})?.id, "project-a~handoff", "from a pin, on to the Queue, past the running pin")
 })
 
-test("Done on a Queue row never lands on a pin; Done on a pin reaches the shelf's asks, then the Queue", () => {
+test("Done on a Queue row never lands on a pin; Done on a pin walks on down the shelf, then the Queue", () => {
   const pin = (id: string, pinnedAt: string) => row(id, { pendingAsk, lastAssistantAt: "2026-11-18T10:00:00Z", pinnedAt })
   const first = pin("pinned-first", "2026-10-15T09:00:00Z")
   const second = pin("pinned-second", "2026-10-16T09:00:00Z")
@@ -61,8 +61,21 @@ test("Done on a Queue row never lands on a pin; Done on a pin reaches the shelf'
   assert.equal(nextThreadNeedingYou(threads, "current", "fifo", {})?.id, "later")
   assert.equal(nextThreadNeedingYou([current, first, second], "current", "fifo", {}), undefined, "the last Queue row goes back to the board, not to a pin")
   assert.equal(nextThreadNeedingYou(threads, "pinned-first", "fifo", {})?.id, "pinned-second")
-  assert.equal(nextThreadNeedingYou(threads, "pinned-second", "fifo", {})?.id, "pinned-first")
+  assert.equal(nextThreadNeedingYou(threads, "pinned-second", "fifo", {})?.id, "current", "the row below the last pin")
   assert.equal(nextThreadNeedingYou([current, first], "pinned-first", "fifo", {})?.id, "current")
+})
+
+test("Done moves on to the row below the one filed, and reaches the rows above it last", () => {
+  const rows = ["one", "two", "three", "four", "five"].map((id, i) => rested(id, `2026-11-18T0${i + 1}:00:00Z`))
+  const next = (from: string, threads = rows, archivingAt: Record<string, number> = {}) => nextThreadNeedingYou(threads, from, "fifo", archivingAt)?.id
+  assert.equal(next("three"), "four", "not the top row the operator passed over")
+  assert.equal(next("four", rows, { three: Date.now() }), "five", "past a row filed a moment ago")
+  assert.equal(next("five", rows, { three: Date.now(), four: Date.now() }), "one", "then wraps to the top")
+  assert.equal(next("three", rows, { three: Date.now() }), "four", "the filed row's own optimistic Done keeps its place")
+  const movedOut = rows.filter((t) => t.id !== "three").concat({ ...rows[2]!, state: "archived" } as ThreadView)
+  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, "all", true)?.id, "four", "a Queue row the board already moved out goes back by its time")
+  assert.equal(nextThreadNeedingYou(movedOut, "three", "fifo", {}, "all", false)?.id, "one", "one opened from Snoozed or Running had no place: the top row")
+  assert.equal(nextThreadNeedingYou(rows, "three", "lifo", {})?.id, "two", "Newest first walks the other way")
 })
 
 test("while the Queue lists the asks alone, the triage loop passes over the handoffs it hid", () => {
