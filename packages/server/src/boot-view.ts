@@ -242,6 +242,10 @@ export function bootView(input: BootViewInput): BootView {
       return match ? { done: Number(match[1]), total: Number(match[2]) } : undefined
     })()
     const pastRuntimes = !waitingOnRuntimes && progress.phase !== "launch ownership" && progress.phase !== "runtimes" && !progress.phase.startsWith("runtimes:")
+    // Between the stop and the threads, while it takes launch ownership or checks its runtimes with no
+    // download to show, the server is still starting: say so, or the step running reads as nothing (or, to
+    // a card that has to name one, as the threads loading before they are).
+    if (!pastRuntimes && !waitingOnRuntimes) steps.push({ key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" })
     steps.push({
       key: "threads",
       label: pastRuntimes ? BOOT_STEP_LABELS.threads.live : BOOT_STEP_LABELS.threads.todo,

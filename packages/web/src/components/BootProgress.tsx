@@ -316,7 +316,7 @@ export function BootProgressCard({
   const phases = bootPhases(view, ready)
   const now = bootNow(view, ready, detail)
   const callout = view.callout
-  const footnote = openNowError ?? (callout ? (callout.short ?? callout.lead ?? callout.text) : null)
+  const footnote = callout ? (callout.short ?? callout.lead ?? callout.text) : null
   const from = versions?.from
   const to = versions?.to && versions.to !== from ? versions.to : undefined
   return (
@@ -358,7 +358,9 @@ export function BootProgressCard({
           {now.note ? <span className="ml-auto whitespace-nowrap font-mono text-[11px] tabular-nums text-muted pointer-coarse:text-[12.5px]">{now.note}</span> : null}
         </div>
         <div className={`@container col-start-2 h-[1.5em] truncate font-mono text-[11px] tabular-nums pointer-coarse:text-[12px] ${now.state === "stalled" ? "text-[color-mix(in_srgb,var(--color-accent)_80%,var(--color-muted))]" : "text-muted"}`}>
-          <NowLine line={now.line} />
+          {/* A refused "Open Frizz now" reads here until the next click: the footer's line is a screen
+              reader's alone on a touch screen, and this slot is always on screen. */}
+          {openNowError ? <span aria-live="polite" title={openNowError} className="text-fg">{openNowError}</span> : <NowLine line={now.line} />}
         </div>
       </div>
       {/* Only the supervisor's changing status line is a live region, so a screen reader is not read the
@@ -368,9 +370,9 @@ export function BootProgressCard({
       <div className="mt-2.5 flex h-7 items-center gap-2.5 text-[11px] text-muted pointer-coarse:mt-3 pointer-coarse:h-[42px] pointer-coarse:text-[12.5px]">
         {footnote ? (
           // On a touch screen the button takes the row, and the line beside it is the screen reader's alone.
-          <span data-boot-callout aria-live="polite" title={openNowError ?? callout?.text} className={`min-w-0 truncate ${offered ? "pointer-coarse:sr-only" : ""} ${openNowError ? "text-fg" : ""}`}>
-            {openNowError ?? (callout?.lead && !callout.short ? <b className="font-semibold text-fg">{callout.lead}</b> : footnote)}
-            {!openNowError && callout ? <span className="sr-only"> {callout.lead ? `${callout.lead} ` : ""}{callout.text}</span> : null}
+          <span data-boot-callout aria-live="polite" title={callout?.text} className={`min-w-0 truncate ${offered ? "pointer-coarse:sr-only" : ""}`}>
+            {callout?.lead && !callout.short ? <b className="font-semibold text-fg">{callout.lead}</b> : footnote}
+            {callout ? <span className="sr-only"> {callout.lead ? `${callout.lead} ` : ""}{callout.text}</span> : null}
           </span>
         ) : from ? (
           <span className="min-w-0 truncate font-mono">

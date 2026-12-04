@@ -212,6 +212,8 @@ const RECOVERY_STYLE = `
 @container (max-width:18rem){.now .line .mid{display:none}}
 .now .line{grid-column:2;height:1.5em;font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .now.stalled .line{color:color-mix(in srgb,var(--accent) 80%,var(--muted))}
+.now .line.refused{color:var(--fg)}
+/* The footer keeps its row through the whole boot, offer or not, so the offer appearing moves nothing. */
 .callout{margin-top:10px;display:flex;align-items:center;gap:10px;min-height:28px}
 .callout p{flex:1;min-width:0;font-size:11px;line-height:1.55;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .callout b{color:var(--fg);font-weight:600}
@@ -239,6 +241,7 @@ const RECOVERY_STYLE = `
   .now .line{font-size:12px}
   /* The button takes the row on a touch screen; the line beside it is the screen reader's alone. */
   .callout p{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .callout{min-height:42px}
   .callout .actions,.callout .btn{flex:1;justify-content:center}
   .actions{gap:10px}
   .btn{min-height:42px;padding:0 16px;border-radius:9px;font-size:15px}
@@ -360,6 +363,9 @@ const RECOVERY_SCRIPT = `
   // The track (boot-view.ts withCardReading sends the phases). Each fill eases toward its reading, and a
   // step with none creeps inside its own slice, so the bar keeps moving and never goes backwards: the
   // board's PhaseTrack, in this page's words.
+  // A refused "Open Frizz now", read in the running step's slot until the next click: the footer's own line
+  // is a screen reader's alone on a touch screen, and the slot is always on screen.
+  var refused=""
   var fills=[],run="",FOLLOW=450,CREEP=2500
   function phases(view){
     var ps=view.phases
@@ -384,8 +390,9 @@ const RECOVERY_SCRIPT = `
       nowBox.hidden=false;nowBox.className="now "+now.state;mark(nowIc,now.state)
       nowLabel.textContent=now.label+(now.version?" ":"")
       if(now.version){var v=document.createElement("span");v.className="v";v.textContent=now.version;nowLabel.appendChild(v)}
-      nowNote.textContent=now.note||"";nowNote.hidden=!now.note;nowLine.textContent=""
-      var parts=now.line?now.line.split(" · "):[]
+      nowNote.textContent=now.note||"";nowNote.hidden=!now.note;nowLine.textContent="";nowLine.title=refused
+      nowLine.classList.toggle("refused",!!refused)
+      var parts=refused?[refused]:now.line?now.line.split(" · "):[]
       parts.forEach(function(part,k){var sp=document.createElement("span");if(k>0&&k<parts.length-1)sp.className="mid";sp.textContent=(k>0?" · ":"")+part;nowLine.appendChild(sp)})
     }
   }
@@ -426,7 +433,7 @@ const RECOVERY_SCRIPT = `
       openNow.hidden=!view.openNow&&!view.opening
       if(view.opening){openNow.disabled=true;openNow.textContent="Opening"}
       else if(!busy){openNow.disabled=false;openNow.textContent="Open Frizz now"}
-    }else{callout.hidden=true}
+    }else{callout.hidden=!view.phases;calloutText.textContent="";calloutText.title="";openNow.hidden=true}
     if(view.steps.some(function(step){return step.state==="stalled"}))dot.setAttribute("data-state","stalled")
     else if(dot.getAttribute("data-state")==="stalled")dot.removeAttribute("data-state")
     say("",false)
@@ -514,6 +521,7 @@ const RECOVERY_SCRIPT = `
 
   openNow.addEventListener("click",function(){
     if(openNow.disabled)return
+    refused=""
     openNow.disabled=true;openNow.textContent="Opening"
     fetch("/_frizz/control/open-now",{method:"POST",headers:{"cache-control":"no-store"}})
       .then(function(r){return r.json().catch(function(){return null}).then(function(b){return{ok:r.ok,body:b}})})
@@ -521,7 +529,8 @@ const RECOVERY_SCRIPT = `
       .then(function(r){
         if(r.ok)return
         openNow.disabled=false;openNow.textContent="Open Frizz now"
-        calloutText.textContent=(r.body&&r.body.message)||"The launcher did not take the request."
+        refused=(r.body&&r.body.message)||"The launcher did not take the request."
+        if(nowBox.hidden)calloutText.textContent=refused;else{nowLine.textContent=refused;nowLine.title=refused;nowLine.classList.add("refused")}
       })
   })
 

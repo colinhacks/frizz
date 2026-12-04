@@ -202,11 +202,12 @@ export function bootPhases(view: BootView, ready = false): BootPhase[] {
 }
 
 /**
- * The step a card treats as running: the one the launcher says is, or, between two of its steps (the
- * runtimes checked and the threads not yet loading), the next one, since the boot is working on it.
+ * The step a card treats as running: the one the launcher says is. Never a step it lists as next: the
+ * launcher names "Starting the server" while startup runs, and a pending step is not started until it says
+ * so (taking "Load threads" for running showed threads loading during launch ownership).
  */
 function nextStep(view: BootView): BootViewStep | undefined {
-  return view.steps.find((step) => step.state === "live" || step.state === "stalled") ?? view.steps.find((step) => step.state === "todo")
+  return view.steps.find((step) => step.state === "live" || step.state === "stalled")
 }
 
 /**
@@ -215,10 +216,9 @@ function nextStep(view: BootView): BootViewStep | undefined {
  * its own to say it with.
  */
 export function bootNow(view: BootView, ready = false, detail?: string | null): BootNow {
-  const live = ready ? undefined : nextStep(view)
+  // Nothing running and something still to do is a view between two readings: name the next step, as next.
+  const live = ready ? undefined : nextStep(view) ?? view.steps.find((step) => step.state === "todo")
   if (!live) return { state: "done", label: BOOT_READY_LABEL }
-  // A step the launcher lists as next is named as it reads while it runs ("Loading threads", not "Load threads").
-  const running = live.state === "todo" && live.key in BOOT_STEP_LABELS ? BOOT_STEP_LABELS[live.key as keyof typeof BOOT_STEP_LABELS].live : live.label
   const done = view.steps.filter((step) => step.state === "done")
   const runtimes = done.filter((step) => step.key in BOOT_RUNTIME_NAMES)
   let line = live.meta ?? (detail?.trim() || undefined)
@@ -226,8 +226,8 @@ export function bootNow(view: BootView, ready = false, detail?: string | null): 
   const last = done.at(-1)
   if (!line && last) line = [`${last.label}${last.version ? ` ${last.version}` : ""}`, last.note].filter(Boolean).join(" · ")
   return {
-    state: live.state === "todo" ? "live" : live.state,
-    label: running,
+    state: live.state,
+    label: live.label,
     ...(live.version ? { version: live.version } : {}),
     ...(live.note && live.state !== "todo" ? { note: live.note } : {}),
     ...(line ? { line } : {}),

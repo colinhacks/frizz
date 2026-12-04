@@ -25,14 +25,17 @@ test("a restart's phases are the same from the page's first frame to the threads
   const frames = [
     view("restart", [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "todo" }]),
     view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }]),
-    view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }]),
+    view("restart", [stopped, claude, codex, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }]),
     view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live", fraction: 0.25 }]),
   ]
   for (const frame of frames) assert.equal(keys(frame), "stop,start,threads")
   assert.deepEqual(bootPhases(frames[0]!).map((p) => p.state), ["live", "todo", "todo"])
   assert.deepEqual(bootPhases(frames[1]!).map((p) => p.state), ["done", "live", "todo"])
-  // Between the runtimes and the threads the launcher names nothing running; the next step is.
-  assert.deepEqual(bootPhases(frames[2]!).map((p) => p.state), ["done", "done", "live"])
+  // Through launch ownership and the runtime checks the launcher keeps "Starting the server" running, and a
+  // pending "Load threads" stays pending until it says otherwise.
+  assert.deepEqual(bootPhases(frames[2]!).map((p) => p.state), ["done", "live", "todo"])
+  assert.equal(bootNow(frames[2]!).label, BOOT_STEP_LABELS.start.live)
+  assert.deepEqual(bootPhases(view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }])).map((p) => p.state), ["done", "done", "todo"])
   assert.equal(bootPhases(frames[3]!)[2]!.exact, 0.25)
   assert.deepEqual(bootPhases(frames[1]!)[1]!.creep, [0, 0.75], "a step with no reading creeps inside its slice")
   assert.deepEqual(bootPhases(frames[0]!, true).map((p) => p.state), ["done", "done", "done"])
@@ -53,7 +56,7 @@ test("an update led by a download or a build keeps that phase first, named for w
 test("the running step's slot names the step, its reading, and what is worth a second line", () => {
   const downloading: BootViewStep = { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "60%", fraction: 0.6, meta: "212 of 348 MB" }
   assert.deepEqual(bootNow(view("restart", [stopped, claude, downloading])), { state: "live", label: "Downloading Codex", version: "0.169.0", note: "60%", line: "212 of 348 MB" })
-  assert.deepEqual(bootNow(view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" }])), { state: "live", label: BOOT_STEP_LABELS.threads.live, line: "Claude Code and Codex ready" })
+  assert.deepEqual(bootNow(view("restart", [stopped, claude, codex, { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live" }])), { state: "live", label: BOOT_STEP_LABELS.threads.live, line: "Claude Code and Codex ready" })
   assert.deepEqual(bootNow(view("restart", [stopped, { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }])), { state: "live", label: BOOT_STEP_LABELS.start.live, line: "Stopped 0.4.2 · 900ms" })
   assert.equal(bootNow(view("restart", [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }]), false, "Waiting for the old server").line, "Waiting for the old server")
   assert.deepEqual(bootNow(view("restart", [stopped]), true), { state: "done", label: BOOT_READY_LABEL })

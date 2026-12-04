@@ -216,3 +216,16 @@ test("the status row's chip reads a background download as a share and a time le
   assert.equal(stalled[0]!.state, "stalled")
   assert.equal(stalled[0]!.reading, "stalled")
 })
+
+// The board's card and the recovery page name the running step; through launch ownership and the runtime
+// checks that step is the server starting, never the threads loading before they are (pullfrog on #229).
+test("startup before the threads keeps the server starting, and the threads pending until they load", () => {
+  const keys = (view: ReturnType<typeof bootView>) => view.steps.map((step) => `${step.key}:${step.state}`)
+  const stopped = { version: "0.15.55", ms: 900 }
+  const at = (phase: string, runtimes: Parameters<typeof progress>[0] = {}, extra: Parameters<typeof progress>[2] = {}) =>
+    bootView({ kind: "update", version: "0.15.56", startedAt: NOW - 5_000, now: NOW, stopped, progress: progress(runtimes, phase, extra), platform: "darwin" })
+  assert.deepEqual(keys(at("launch ownership")), ["stop:done", "start:live", "threads:todo"])
+  assert.deepEqual(keys(at("runtimes", { claude: { label: "2.1.325", state: "ready" } })), ["stop:done", "claude:done", "start:live", "threads:todo"])
+  assert.deepEqual(keys(at("runtimes", { codex: { label: "0.169.0", state: "downloading", received: MB, total: 348 * MB, bytesPerSecond: MB } })), ["stop:done", "codex:live", "threads:todo"], "a download is the running step itself")
+  assert.deepEqual(keys(at("tailer producer 10/40", { claude: { label: "2.1.325", state: "ready" } }, { threads: { done: 10, total: 40 } })), ["stop:done", "claude:done", "threads:live"])
+})
