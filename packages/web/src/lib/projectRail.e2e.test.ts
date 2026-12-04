@@ -81,6 +81,8 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
     assert.deepEqual(errors, [], "no page errors")
   } finally {
     await browser.close()
+    // The pick changed the style as well as the switch; the next test starts from what this one found.
+    await fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify(current.result) })
   }
 })
 
