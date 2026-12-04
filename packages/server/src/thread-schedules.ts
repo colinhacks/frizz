@@ -51,7 +51,7 @@ export interface ScheduleRunnerDeps {
 export interface ScheduleRunner {
   /** Begin: one pass shortly (the catch-up), then the timer and the sweep. */
   start(): void
-  /** Look again soon: a schedule was written, or a timer fired. */
+  /** Look again soon: a schedule was written, or a timer fired. Nothing until `start`. */
   kick(): void
   /** One pass, resolved when every due run it claimed has been dispatched and recorded. */
   tick(): Promise<void>
@@ -137,13 +137,17 @@ export function createScheduleRunner(deps: ScheduleRunnerDeps): ScheduleRunner {
     return running
   }
 
+  // Only a STARTED runner looks on its own. One that was never started (FRIZZ_WAKERS_OFF) answers a
+  // write's kick with nothing, so a schedule written there never runs by the clock; `runNow` still does.
+  let started = false
   function kick(): void {
-    if (!stopped) void tick()
+    if (started && !stopped) void tick()
   }
 
   return {
     start() {
-      if (stopped || sweep) return
+      if (stopped || started) return
+      started = true
       sweep = setInterval(kick, deps.sweepMs ?? SCHEDULE_SWEEP_MS)
       sweep.unref?.()
       first = setTimeout(kick, deps.startDelayMs ?? SCHEDULE_START_DELAY_MS)

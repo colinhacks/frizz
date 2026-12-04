@@ -160,6 +160,21 @@ test("the runner wakes on its own when the nearest run comes due", async () => {
   } finally { t.close() }
 })
 
+test("a runner that was never started (FRIZZ_WAKERS_OFF) answers a kick with nothing; runNow still runs", async () => {
+  const t = tempStorage()
+  try {
+    const id = seed(t.storage, { nextRunAtMs: Date.now() - 1_000 })
+    let opened = 0
+    const runner = createScheduleRunner({ storage: t.storage, log: quiet, dispatch: async () => ({ slug: `t-${++opened}` }) })
+    runner.kick()
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(opened, 0)
+    await runner.runNow(id)
+    assert.equal(opened, 1)
+    runner.stop()
+  } finally { t.close() }
+})
+
 test("the footer says where the thread came from and that the next run is someone else's", () => {
   assert.equal(
     scheduledThreadFooter({ title: "Triage new issues", cron: "0 9 * * 1-5" }),
