@@ -53,6 +53,12 @@ export interface BootViewInput {
   platform?: NodeJS.Platform
 }
 
+/**
+ * The boot phases after the threads have loaded (server/src/index.ts ServerStartupPhase), in which the board
+ * is finishing. boot-view.test.ts reads that union and fails when a phase after the tailer is missing here.
+ */
+export const THREADS_LOADED_PHASES: ReadonlySet<string> = new Set(["permission producer", "delivery confirmer", "profile producer", "wake scheduler", "Vite", "HTTP server", "HTTP listen", "status publication", "signal handlers"])
+
 /** A download expected to take longer than this is worth an "Open Frizz now". */
 const SLOW_DOWNLOAD_MS = 60_000
 
@@ -241,7 +247,11 @@ export function bootView(input: BootViewInput): BootView {
       const match = /^tailer producer (\d+)\/(\d+)$/u.exec(progress.phase)
       return match ? { done: Number(match[1]), total: Number(match[2]) } : undefined
     })()
-    const pastRuntimes = !waitingOnRuntimes && progress.phase !== "launch ownership" && progress.phase !== "runtimes" && !progress.phase.startsWith("runtimes:")
+    // The threads load in the "tailer producer" phase (server/src/index.ts); the phases after it finish a
+    // board whose threads are loaded. Every phase before it — launch ownership, the runtimes, the database,
+    // the context, the application, the board producer — is the server still starting, and so is a phase
+    // this list does not know yet (pullfrog on #229: the database and context setup showed threads loading).
+    const pastRuntimes = !waitingOnRuntimes && (progress.phase.startsWith("tailer producer") || THREADS_LOADED_PHASES.has(progress.phase))
     // Between the stop and the threads, while it takes launch ownership or checks its runtimes with no
     // download to show, the server is still starting: say so, or the step running reads as nothing (or, to
     // a card that has to name one, as the threads loading before they are).

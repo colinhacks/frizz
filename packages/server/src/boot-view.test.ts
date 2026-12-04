@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
-import { bootView, formatElapsed, formatOf, formatRemaining, formatSpeed, formatStepDuration, runtimeDownloadChips } from "./boot-view.ts"
+import { bootView, THREADS_LOADED_PHASES, formatElapsed, formatOf, formatRemaining, formatSpeed, formatStepDuration, runtimeDownloadChips } from "./boot-view.ts"
 
 // The checklist the recovery page, the restart overlay and the update button all draw. Every word and
 // number on those surfaces is decided here, so these tests read the view as the human would.
@@ -227,5 +228,18 @@ test("startup before the threads keeps the server starting, and the threads pend
   assert.deepEqual(keys(at("launch ownership")), ["stop:done", "start:live", "threads:todo"])
   assert.deepEqual(keys(at("runtimes", { claude: { label: "2.1.325", state: "ready" } })), ["stop:done", "claude:done", "start:live", "threads:todo"])
   assert.deepEqual(keys(at("runtimes", { codex: { label: "0.169.0", state: "downloading", received: MB, total: 348 * MB, bytesPerSecond: MB } })), ["stop:done", "codex:live", "threads:todo"], "a download is the running step itself")
+  for (const phase of ["database", "context: a1b2", "application", "board producer", "a phase added later"])
+    assert.deepEqual(keys(at(phase, { claude: { label: "2.1.325", state: "ready" } })), ["stop:done", "claude:done", "start:live", "threads:todo"], phase)
   assert.deepEqual(keys(at("tailer producer 10/40", { claude: { label: "2.1.325", state: "ready" } }, { threads: { done: 10, total: 40 } })), ["stop:done", "claude:done", "threads:live"])
+  assert.deepEqual(keys(at("HTTP listen", { claude: { label: "2.1.325", state: "ready" } })), ["stop:done", "claude:done", "threads:live"], "the board finishing after its threads loaded")
+})
+
+test("every startup phase after the tailer reads as threads loaded, and none before it does", () => {
+  const source = readFileSync(new URL("./index.ts", import.meta.url), "utf8")
+  const union = /export type ServerStartupPhase =([^;]+?)\n\n/.exec(source)?.[1] ?? ""
+  const phases = [...union.matchAll(/\|\s*"([^"]+)"/g)].map((m) => m[1]!)
+  const tailer = phases.indexOf("tailer producer")
+  assert.ok(tailer > 0, "the union lists the tailer phase")
+  assert.deepEqual(phases.slice(tailer + 1).filter((phase) => !THREADS_LOADED_PHASES.has(phase)), [])
+  assert.deepEqual(phases.slice(0, tailer).filter((phase) => THREADS_LOADED_PHASES.has(phase)), [])
 })
