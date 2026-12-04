@@ -17,7 +17,8 @@ import { DictationLevel } from "./DictationLevel.tsx"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
 import { uploadAttachment, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
-import { localImageUrl } from "../lib/markdownTargets.ts"
+import { localImageSrcSet, localImageUrl } from "../lib/markdownTargets.ts"
+import { devicePixels } from "../lib/pictureWidth.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { lightboxImageFor } from "../lib/lightbox.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
@@ -919,7 +920,7 @@ export function Composer({
             attachment={a}
             disabled={busy}
             large={page}
-            onOpen={() => previewAttachment(attachments, i, removeAttachment)}
+            onOpen={() => previewAttachment(attachments, i, removeAttachment, project)}
             onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
           />
         ))}
@@ -1167,7 +1168,7 @@ export function Composer({
               key={`${a.path}-${i}`}
               attachment={a}
               disabled={busy}
-              onOpen={() => previewAttachment(attachments, i, removeAttachment)}
+              onOpen={() => previewAttachment(attachments, i, removeAttachment, project)}
               onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
             />
           ))}
@@ -1326,6 +1327,7 @@ function AttachmentChip({
   onRemove: () => void
 }) {
   const [broken, setBroken] = useState(false)
+  const project = useProjectScope()
   const base = basename(attachment.path)
   const ext = (base.includes(".") ? base.split(".").pop()! : "").toUpperCase()
   const asImage = attachment.kind === "image" && !broken
@@ -1342,7 +1344,12 @@ function AttachmentChip({
       >
         {asImage ? (
           <img
-            src={localImageUrl(attachment.path)}
+            // The smallest copy that fills the chip at this density (server/local-image-renditions.ts): a
+            // phone photo drawn at 44px was downloaded whole.
+            src={localImageUrl(attachment.path, { project, width: devicePixels(large ? 64 : 44) })}
+            srcSet={localImageSrcSet(attachment.path, project)}
+            sizes={large ? "64px" : "44px"}
+            decoding="async"
             alt={base}
             onError={() => setBroken(true)}
             className={`${tile} rounded-md border border-border object-cover`}
@@ -1378,12 +1385,12 @@ function AttachmentChip({
 // beside it, so a draft of three screenshots pages through all three, and the viewer's one action is to
 // remove the picture on screen from the draft; anything else opens the way a path in a message does
 // (lib/local-file-links.ts).
-function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number, remove: (path: string) => void) {
+function previewAttachment(attachments: readonly { path: string; kind: "image" | "file" }[], index: number, remove: (path: string) => void, project?: string) {
   const picked = attachments[index]
   if (!picked) return
   if (picked.kind !== "image") return openLocalPath(picked.path)
   const pictures = attachments.filter((a) => a.kind === "image")
-  openLightbox(pictures.map((a) => lightboxImageFor(a.path, null)), pictures.indexOf(picked), remove)
+  openLightbox(pictures.map((a) => ({ ...lightboxImageFor(a.path, null), ...(project ? { project } : {}) })), pictures.indexOf(picked), remove)
 }
 
 // The phone page's anchor for the `/` menu: a strip over the line the token sits on. The mirror is the

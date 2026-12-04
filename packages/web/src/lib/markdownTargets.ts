@@ -1,4 +1,4 @@
-import { FRIZZ_ROUTE_PREFIX, HTML_FILE_EXT, MARKDOWN_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared"
+import { FRIZZ_ROUTE_PREFIX, HTML_FILE_EXT, LOCAL_IMAGE_WIDTHS, MARKDOWN_FILE_EXT, PDF_FILE_EXT, snapLocalImageWidth } from "@frizz/shared"
 import { apiBase, innerPath, projectApiBase, projectSlug, APP_ROUTE_SEGMENTS } from "./base-path.ts"
 import { dirnameLike, isRooted, joinLike } from "./paths.ts"
 // Markdown is often written by tools that report local artifacts as links. A browser interprets a
@@ -108,8 +108,42 @@ export function localMarkdownTarget(raw: string | null | undefined): LocalMarkdo
   }
 }
 
-export function localImageUrl(path: string): string {
-  return `${apiBase()}/local-image?path=${encodeURIComponent(path)}`
+/**
+ * Where a local picture or video is served (server/local-image.ts). `project` is the project the surface
+ * drawing it belongs to — its <ProjectScope> on the Console — and the page's own when there is none. That
+ * makes one file ONE URL wherever its thread is drawn: built from the page alone it was
+ * `/_frizz/local-image` on the Console and `/_frizz/<project>/local-image` on the project's page, two
+ * entries in the browser's cache for the same bytes, and a screenshot seen on both downloaded twice. The
+ * route answers any project's spelling alike for the machine's own user (restart-supervisor.ts); for a
+ * read-and-answer caller the project is what gates the read, which is the thread's own.
+ *
+ * `width` is the device pixels the picture is drawn at: a PNG is then asked for as a shrunken copy that
+ * wide (server/local-image-renditions.ts), snapped to the server's widths. Anything else ignores it,
+ * so its URL stays the original's and a picture the server would pass through is not cached twice.
+ */
+export function localImageUrl(path: string, options: { project?: string; width?: number } = {}): string {
+  const base = `${options.project ? projectApiBase(options.project) : apiBase()}/local-image?path=${encodeURIComponent(path)}`
+  const width = options.width !== undefined && RENDITION_PATH.test(path) ? snapLocalImageWidth(options.width) : undefined
+  return width === undefined ? base : `${base}&w=${width}`
+}
+
+// The pictures the server makes copies of: a still PNG, which is what a screenshot is. The server decides
+// for itself (an animated PNG passes through); this only keeps a JPEG's or a GIF's URL the original's.
+const RENDITION_PATH = /\.png$/i
+
+/**
+ * A `srcset` of every copy the server makes of a PNG, for a picture drawn in a box whose size does not
+ * come from the picture — a gallery tile, a composer chip — so the browser takes the copy its own density
+ * needs (`sizes` says the box's width). Undefined for anything that is not a PNG, which keeps its `src`.
+ *
+ * Not for a picture whose box IS its picture (a framed one: `w-auto` capped at the frame). With `w`
+ * descriptors the browser sizes the image as `sizes` × its width ÷ the descriptor, and a file narrower
+ * than the copy it was asked as — served as itself, never enlarged — would come out drawn smaller than it
+ * is. Those ask for one width from their measured frame instead (lib/pictureWidth.ts).
+ */
+export function localImageSrcSet(path: string, project?: string): string | undefined {
+  if (!RENDITION_PATH.test(path)) return undefined
+  return LOCAL_IMAGE_WIDTHS.map((width) => `${localImageUrl(path, { project, width })} ${width}w`).join(", ")
 }
 
 // Where a local file's bytes are served (server/local-file.ts resolveServedLocalFile): `project`'s route,
@@ -125,9 +159,9 @@ export function localFileHref(path: string, project?: string): string {
 // actually eligible by resolving it to a regular image behind the HTTP origin gate.
 const PROXIED_IMAGE_PATH = /\.(?:png|jpe?g|gif|webp)$/i
 
-export function localImageUrlForTarget(target: LocalMarkdownTarget): string | null {
+export function localImageUrlForTarget(target: LocalMarkdownTarget, options: { project?: string; width?: number } = {}): string | null {
   return target.filePath && PROXIED_IMAGE_PATH.test(target.filePath)
-    ? localImageUrl(target.filePath)
+    ? localImageUrl(target.filePath, options)
     : null
 }
 

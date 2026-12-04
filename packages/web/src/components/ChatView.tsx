@@ -14,6 +14,8 @@ import { stripFrontmatter } from "../lib/markdown.ts"
 import { useMarkdownHtml, useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
 import { splitComposerValue, splitProseAttachments } from "../lib/imagePaths.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
+import { useFramedPictureWidth } from "../lib/pictureWidth.ts"
+import { useProjectScope } from "../lib/projectScope.tsx"
 import { basename } from "../lib/paths.ts"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
 import { splitThreadKey } from "../lib/threadKey.ts"
@@ -3898,6 +3900,8 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 function ToolImageCard({ name, detail, outputImage, output, status, durationMs }: { name: string; detail?: string; outputImage: string; output?: string; status?: ToolStatus; durationMs?: number }) {
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState(false)
+  const project = useProjectScope()
+  const [frameRef, width] = useFramedPictureWidth()
   const bodyId = useId()
   const label = prettyToolName(name)
   const short = detail ? shortenTarget(detail) : undefined
@@ -3925,9 +3929,12 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                     would read "9f2c…c1.png". The alt names the real target instead, and the lightbox
                     viewer titles the picture from it (lib/lightbox.lightboxImageFor). */}
                 <img
-                  src={localImageUrl(outputImage)}
+                  ref={frameRef}
+                  src={width === undefined ? undefined : localImageUrl(outputImage, { project, width })}
+                  decoding="async"
                   alt={short ? `${label}: ${short}` : label}
                   data-local-path={outputImage}
+                  data-local-project={project}
                   data-local-image="true"
                   onError={() => setBroken(true)}
                   className={`cursor-zoom-in ${FRAMED_IMAGE}`}
@@ -5438,6 +5445,8 @@ function ProseHtml({ md, wrap }: { md: string; wrap?: boolean }) {
 // the file already); `altText` overrides the a11y alt (else the basename).
 export function BlockImage({ path, hideCaption, altText }: { path: string; hideCaption?: boolean; altText?: string }) {
   const [broken, setBroken] = useState(false)
+  const project = useProjectScope()
+  const [frameRef, width] = useFramedPictureWidth()
   if (broken) return <div className="font-mono-keep text-[12px] text-muted-70 break-all">{path}</div>
   const base = basename(path)
   return (
@@ -5445,9 +5454,15 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
       caption={hideCaption ? undefined : <figcaption className="bg-panel-2 px-2 pb-1.5 font-mono-keep text-[11px] text-muted-60 break-all">{base}</figcaption>}
     >
       <img
-        src={localImageUrl(path)}
+        ref={frameRef}
+        // At the frame's width (lib/pictureWidth.ts), and not before it is known. Never `loading="lazy"`
+        // while its box comes from the picture itself: one arriving as the reader scrolls up grows its row
+        // under them (see LightboxGallery's `lazy`).
+        src={width === undefined ? undefined : localImageUrl(path, { project, width })}
+        decoding="async"
         alt={altText ?? base}
         data-local-path={path}
+        data-local-project={project}
         data-local-image="true"
         onError={() => setBroken(true)}
         className={`cursor-zoom-in ${FRAMED_IMAGE}`}

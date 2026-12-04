@@ -86,7 +86,12 @@ function openPicture(source: HTMLElement, path: string): void {
   }
   const scope = source.closest("[data-frizz-msg]") ?? source.closest(".md-body, .md-inline")
   const pictures = scope ? [...scope.querySelectorAll<HTMLImageElement>('img[data-local-image="true"][data-local-path]')] : [source]
-  openLightbox(pictures.map((img) => lightboxImageFor(img.dataset.localPath!, img.alt)), Math.max(pictures.indexOf(source), 0))
+  // Each at the URL its own surface drew it from (`data-local-project`, lib/markdownTargets localImageUrl).
+  const opened = pictures.map((img) => {
+    const image = lightboxImageFor(img.dataset.localPath!, img.alt)
+    return img.dataset.localProject ? { ...image, project: img.dataset.localProject } : image
+  })
+  openLightbox(opened, Math.max(pictures.indexOf(source), 0))
 }
 
 // Act on a vetted local path. THE RULE (maintainer 2026-10-13, after a PDF opened the /full viewer onto

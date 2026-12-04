@@ -51,6 +51,11 @@ export interface LightboxImage {
   titled: boolean
   /** The worker's caption, drawn under the picture in the viewer as it is under the picture's tile. */
   caption?: string
+  /**
+   * The project of the surface it was opened from (its <ProjectScope>), so the viewer asks for the file at
+   * the URL that surface used (lib/markdownTargets localImageUrl). Absent on a project's own page.
+   */
+  project?: string
 }
 
 // `- /a.png`, `* /a.png`, `1. /a.png`, `2) /a.png`.
