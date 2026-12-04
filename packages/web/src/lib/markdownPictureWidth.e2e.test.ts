@@ -23,15 +23,20 @@ test("a Markdown picture asks for its frame's width, a wider copy when the frame
     // original: the first request has to be the frame's copy, never that.
     await page.setViewport({ width: 2200, height: 900, deviceScaleFactor: 1 })
     const asked: string[] = []
+    const sized: string[] = []
     await page.setRequestInterception(true)
     page.on("request", (request) => {
       if (!request.url().includes("/local-image?path=")) return void request.continue()
+      if (request.url().includes("sized.png")) {
+        sized.push(request.url())
+        return void request.respond({ status: 200, contentType: "image/png", body: PIXEL_PNG })
+      }
       const w = new URL(request.url()).searchParams.get("w")
       asked.push(w ? `w=${w}` : "original")
       void request.respond({ status: 200, contentType: "image/png", body: PIXEL_PNG })
     })
     await page.goto(`${baseUrl}/markdown-picture-width-fixture.html`, { waitUntil: "domcontentloaded" })
-    const picture = ".md-body img[data-local-path]"
+    const picture = "[data-column] > .md-body img[data-local-path]"
     await page.waitForFunction((sel) => {
       const img = document.querySelector<HTMLImageElement>(sel)
       return !!img && img.complete && img.naturalWidth > 0
@@ -58,6 +63,20 @@ test("a Markdown picture asks for its frame's width, a wider copy when the frame
     await page.waitForFunction((sel) => document.querySelector<HTMLImageElement>(sel)!.complete, {}, picture)
     assert.equal(await src(), "original", "past the widest copy it asks for the original")
     assert.deepEqual(asked, ["w=320", "w=800", "original"])
+
+    // A picture whose size the server read has its box reserved, so it is lazy: nothing is asked for it
+    // while it sits far below the fold, and scrolling to it fetches it into the box it already holds.
+    const below = "[data-below] img[data-local-path]"
+    const reserved = await page.$eval(below, (img) => ({ loading: img.getAttribute("loading"), ratio: (img as HTMLElement).style.aspectRatio }))
+    assert.deepEqual(reserved, { loading: "lazy", ratio: "1200 / 800" })
+    assert.equal(await page.$eval(picture, (img) => img.getAttribute("loading")), null, "a picture of no known size stays eager")
+    assert.deepEqual(sized, [], "the reserved picture below the fold was fetched before it was scrolled to")
+    await page.$eval(below, (img) => img.scrollIntoView())
+    await page.waitForFunction((sel) => {
+      const img = document.querySelector<HTMLImageElement>(sel)
+      return !!img && img.complete && img.naturalWidth > 0
+    }, {}, below)
+    assert.equal(sized.length, 1, "scrolling to it fetched it once")
     assert.deepEqual(pageErrors, [])
   } finally {
     await browser.close()

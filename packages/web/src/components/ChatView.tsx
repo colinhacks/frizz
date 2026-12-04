@@ -3985,6 +3985,7 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                 <img
                   ref={frameRef}
                   src={width === undefined ? undefined : localImageUrl(outputImage, { project, width })}
+                  loading={framedImageBox(outputImage) ? "lazy" : "eager"}
                   decoding="async"
                   alt={short ? `${label}: ${short}` : label}
                   data-local-path={outputImage}
@@ -5512,10 +5513,11 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
     >
       <img
         ref={frameRef}
-        // At the frame's width (lib/pictureWidth.ts), and not before it is known. Never `loading="lazy"`
-        // while its box comes from the picture itself: one arriving as the reader scrolls up grows its row
-        // under them (see LightboxGallery's `lazy`).
+        // At the frame's width (lib/pictureWidth.ts), and not before it is known. Lazy only when its box is
+        // reserved (framedImageBox): one whose box comes from the picture itself, arriving as the reader
+        // scrolls up, grows its row under them (see LightboxGallery's `lazy`).
         src={width === undefined ? undefined : localImageUrl(path, { project, width })}
+        loading={framedImageBox(path) ? "lazy" : "eager"}
         decoding="async"
         alt={altText ?? base}
         data-local-path={path}

@@ -584,8 +584,8 @@ function walk(node: ParentNode, ctx: WalkContext) {
       // The project the URL was built for, so the viewer asks for the file at the same one (lib/local-file-links.ts).
       if (ctx.project) el.setAttribute("data-local-project", ctx.project)
     }
-    // Decoded off the main thread. Not `loading="lazy"`: the picture's box is its own size, so one that
-    // arrived as the reader scrolled up from a thread's bottom would grow its row under them (see
+    // Decoded off the main thread. Lazy only once frameImage has reserved its box: one whose box is its own
+    // size, arriving as the reader scrolls up from a thread's bottom, grows its row under them (see
     // LightboxGallery's `lazy`).
     if (localPath !== undefined && tag === "img") el.setAttribute("decoding", "async")
     if (htmlPath !== undefined) el.setAttribute("data-local-path", htmlPath)
@@ -652,7 +652,10 @@ function frameImage(img: Element) {
   img.setAttribute("class", FRAMED_IMAGE)
   // The box the picture settles into, held before it loads (lib/imageSizes), as BlockImage holds it.
   const box = framedImageBox(img.getAttribute("data-local-path"))
-  if (box) img.setAttribute("style", `width: ${box.width}; aspect-ratio: ${box.aspectRatio}`)
+  if (!box) return
+  img.setAttribute("style", `width: ${box.width}; aspect-ratio: ${box.aspectRatio}`)
+  // Its box no longer waits on it, so it can wait until it is scrolled to.
+  img.setAttribute("loading", "lazy")
 }
 
 // Splice an element's children in where the element stood. They are sanitized BEFORE the splice: the
