@@ -1,12 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUp } from "lucide-react"
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ArrowUp, ChevronLeft } from "lucide-react"
 import { useState } from "react"
-import type { GitPushCommit, GitPushState } from "@frizz/shared"
+import type { GitPushCommit, GitPushState, ProjectCard } from "@frizz/shared"
+import { rpcFor } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { isConsolePath } from "../lib/base-path.ts"
-import { scopedKey, useProjectScope, useRpc } from "../lib/projectScope.tsx"
+import { useConsoleProjectList } from "../lib/consoleProjects.ts"
+import { ProjectScope, scopedKey, useProjectScope, useRpc } from "../lib/projectScope.tsx"
 import { openThread, showToast } from "../store.ts"
+import { ProjectSquare } from "./ProjectRail.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
 // THE PUSH BUTTON (server git-push.ts, 2026-12-04). A project whose instructions say "commit locally" leaves
@@ -16,6 +19,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 //    checkout, not to any thread, and the status row is the project's. It shows only while there is
 //    something to push, so the row looks as it always did otherwise;
 //  - the FOOT OF A REGISTERED WORKTREE'S Changes group on the thread rail, for branch-per-thread work.
+//
+// All projects draws the chip twice over (maintainer 2026-12-04: "I usually use the all projects view so I
+// don't see this anywhere"): on each project's header in By project, inside that project's scope, and once
+// in the status row for every project at once, since By status has no project headers and By project shows
+// one only for a project with rows.
 //
 // Frizz pushes only where a plain `git push` would, as a fast-forward, and never merges. A branch that is
 // behind its destination gets no push button: the panel offers a thread to merge and push instead. A
@@ -38,8 +46,30 @@ export function usePushState(root?: string) {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
 
-/** The status row's chip: the project checkout's branch and what it has not pushed. Nothing when nothing is. */
-export function GitPushChip({ size = "row" }: { size?: "row" | "phone" } = {}) {
+type ChipSize = "row" | "phone" | "compact"
+
+const CHIP_SIZE: Record<ChipSize, string> = {
+  row: "h-6 px-2 text-[12px]",
+  phone: "mr-1 h-8 px-3 text-[13.5px]",
+  // A By project header: its 19px line, so the chip adds no height to the header.
+  compact: "h-[19px] px-1.5 text-[11.5px]",
+}
+
+const chipClass = (size: ChipSize) =>
+  `inline-flex shrink-0 items-center gap-1 rounded-full border border-border-strong leading-none ${CHIP_SIZE[size]} text-fg/85 outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-border-strong data-[state=open]:bg-hover`
+
+/**
+ * The chip for the checkout this surface belongs to: a project's own on its board, or inside a
+ * <ProjectScope>; on All projects with no scope, the chip for every project at once.
+ */
+export function GitPushChip({ size = "row" }: { size?: ChipSize } = {}) {
+  const project = useProjectScope()
+  if (project === undefined && isConsolePath()) return <AllProjectsPushChip size={size} />
+  return <ProjectPushChip size={size} />
+}
+
+/** One project's chip: its branch and what it has not pushed. Nothing when nothing is. */
+function ProjectPushChip({ size }: { size: ChipSize }) {
   const { data: state } = usePushState()
   const [open, setOpen] = useState(false)
   if (!state?.destination || state.ahead === 0) return null
@@ -51,7 +81,7 @@ export function GitPushChip({ size = "row" }: { size?: "row" | "phone" } = {}) {
           data-git-push-chip=""
           title={`${plural(state.ahead, "commit")} not pushed to ${state.destination}`}
           aria-label={`${state.branch}: ${plural(state.ahead, "commit")} not pushed to ${state.destination}`}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-full border border-border-strong leading-none ${size === "phone" ? "mr-1 h-8 px-3 text-[13.5px]" : "h-6 px-2 text-[12px]"} text-fg/85 outline-none transition-colors hover:bg-hover focus-visible:ring-1 focus-visible:ring-border-strong data-[state=open]:bg-hover`}
+          className={chipClass(size)}
         >
           <span className="max-w-[9rem] truncate">{state.branch}</span>
           <AheadBehind state={state} />
@@ -59,6 +89,84 @@ export function GitPushChip({ size = "row" }: { size?: "row" | "phone" } = {}) {
       </PopoverTrigger>
       <PopoverContent side="bottom" align="end" className="w-[22rem] max-w-[calc(100vw-24px)]">
         <PushPanel state={state} onPushed={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/**
+ * Every open project's push state, read through each one's own RPC under the same cache key its own chip
+ * uses, so a header chip and this one share one read. Polled half as often as a single project's: All
+ * projects reads every project on the machine.
+ */
+function useAllPushStates(): { project: ProjectCard; state: GitPushState }[] {
+  const { projects } = useConsoleProjectList()
+  const results = useQueries({
+    queries: projects.map((project) => ({
+      queryKey: scopedKey(["gitPushState", ""], project.slug),
+      queryFn: () => rpcFor(project.slug).gitPushState({}),
+      staleTime: 10_000,
+      refetchInterval: POLL_MS * 2,
+      refetchOnWindowFocus: true,
+    })),
+  })
+  return projects.flatMap((project, i) => {
+    const state = results[i]?.data
+    return state?.destination && state.ahead > 0 ? [{ project, state }] : []
+  })
+}
+
+/** All projects' chip: the one project with something to push, or how many; its panel lists them. */
+function AllProjectsPushChip({ size }: { size: ChipSize }) {
+  const pending = useAllPushStates()
+  const [open, setOpen] = useState(false)
+  const [chosen, setChosen] = useState<string | null>(null)
+  if (pending.length === 0) return null
+  const only = pending.length === 1 ? pending[0] : undefined
+  const picked = only ?? pending.find((p) => p.project.slug === chosen)
+  const total = pending.reduce((sum, p) => sum + p.state.ahead, 0)
+  const label = only ? `${only.project.name}: ${plural(only.state.ahead, "commit")} not pushed` : `${plural(pending.length, "project")} with commits not pushed`
+  return (
+    <Popover open={open} onOpenChange={(next) => { setOpen(next); if (!next) setChosen(null) }}>
+      <PopoverTrigger asChild>
+        <button type="button" data-git-push-chip="all" title={label} aria-label={label} className={chipClass(size)}>
+          <span className="max-w-[9rem] truncate">{only ? only.project.name : plural(pending.length, "project")}</span>
+          {only ? <AheadBehind state={only.state} /> : <span className="font-semibold tabular-nums">↑{total}</span>}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="bottom" align="end" className="w-[22rem] max-w-[calc(100vw-24px)]">
+        {picked ? (
+          <ProjectScope project={picked.project.slug}>
+            {!only && (
+              <button
+                type="button"
+                onClick={() => setChosen(null)}
+                className="flex w-full items-center gap-1 border-b border-border px-2.5 py-1.5 text-left text-[12px] text-muted outline-none hover:text-fg focus-visible:text-fg"
+              >
+                <ChevronLeft size={14} aria-hidden="true" className="shrink-0" />
+                All projects
+              </button>
+            )}
+            <PushPanel state={picked.state} project={picked.project} onPushed={() => setOpen(false)} />
+          </ProjectScope>
+        ) : (
+          <div data-git-push-projects="" className="flex flex-col py-1 text-[13px]">
+            <div className="px-3.5 pt-1.5 pb-1 text-[11px] font-semibold tracking-wide text-muted uppercase">Not pushed</div>
+            {pending.map(({ project, state }) => (
+              <button
+                key={project.slug}
+                type="button"
+                onClick={() => setChosen(project.slug)}
+                className="flex min-w-0 items-center gap-2 px-3.5 py-1.5 text-left outline-none hover:bg-hover focus-visible:bg-hover"
+              >
+                <ProjectSquare project={project} size={16} />
+                <span className="min-w-0 flex-1 truncate font-medium text-fg/90">{project.name}</span>
+                <span className="shrink-0 text-[12px] text-muted">{state.branch}</span>
+                <span className="shrink-0 text-[12px] text-fg/85"><AheadBehind state={state} /></span>
+              </button>
+            ))}
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   )
@@ -109,9 +217,8 @@ export function WorktreePushFoot({ root, inset }: { root: string; inset: number 
 }
 
 /** What a push would send, and the button that sends it. Shared by both doors. */
-export function PushPanel({ state, onPushed }: { state: GitPushState; onPushed: () => void }) {
+export function PushPanel({ state, project: card, onPushed }: { state: GitPushState; project?: ProjectCard; onPushed: () => void }) {
   const api = useRpc()
-  const project = useProjectScope()
   const queryClient = useQueryClient()
   const readOnlyHost = useReadAndAnswerHost()
   const destination = state.destination ?? ""
@@ -121,7 +228,9 @@ export function PushPanel({ state, onPushed }: { state: GitPushState; onPushed: 
       onPushed()
       showToast(`Pushed ${plural(result.pushed, "commit")} to ${result.destination}`)
     },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: scopedKey(["gitPushState"], project) }),
+    // Every push-state read, not this project's alone: a scoped key ends in its project, so a prefix that
+    // carried it would match nothing, and All projects' chip reads this project too.
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["gitPushState"] }),
   })
   const merge = useMutation({
     mutationFn: () => api.dispatch({
@@ -134,7 +243,9 @@ export function PushPanel({ state, onPushed }: { state: GitPushState; onPushed: 
     },
   })
   const diverged = state.behind > 0
-  const title = diverged ? `${state.branch} and ${destination} have both moved` : `${state.publish ? "Publish" : "Push"} ${state.branch}`
+  const action = diverged ? `${state.branch} and ${destination} have both moved` : `${state.publish ? "Publish" : "Push"} ${state.branch}`
+  // On All projects the panel names whose branch it is: several projects push a `main`.
+  const title = card ? `${card.name}: ${action}` : action
   const error = push.error instanceof Error ? push.error.message : merge.error instanceof Error ? merge.error.message : null
   const [lead, ...detail] = (error ?? "").split("\n\n")
 

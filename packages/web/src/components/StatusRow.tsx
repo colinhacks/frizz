@@ -125,8 +125,9 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
         {/* At the rail's foot while the rail shows (ProjectRail.tsx RailFoot): never in both places. */}
         {!rail && <RestartFrizzButton />}
         {/* Not on the Console: the picker it opens is one project's, mounted by that project's page. */}
-        {/* Only while the project's checkout has commits its branch's push destination lacks (GitPush.tsx). */}
-        {!onConsole && <GitPushChip />}
+        {/* Only while a checkout has commits its branch's push destination lacks (GitPush.tsx): this project's,
+            or on All projects, every project's at once. */}
+        <GitPushChip />
         {!onConsole && <GithubTrigger />}
         {!rail && (
           <button

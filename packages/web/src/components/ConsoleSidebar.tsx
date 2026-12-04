@@ -38,6 +38,7 @@ import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { GitPushChip } from "./GitPush.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { PinnedBand, SectionHeader, StartingRow, SubAgentRows, ThreadRow, usePaneMarker } from "./Sidebar.tsx"
 import { StatusRow } from "./StatusRow.tsx"
@@ -307,6 +308,12 @@ function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; sl
         </span>
       ) : null}
       <span className="min-w-0 truncate text-[12.5px] font-semibold leading-[19px] text-fg/85">{project?.name ?? slug}</span>
+      {/* What this project's checkout has not pushed (GitPush.tsx), right-justified on the header's line. */}
+      <span className="ml-auto flex shrink-0">
+        <ProjectScope project={slug}>
+          <GitPushChip size="compact" />
+        </ProjectScope>
+      </span>
     </div>
   )
 }
