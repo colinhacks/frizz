@@ -355,6 +355,7 @@ function ScheduleFormDialog({ project, schedule, onDone, onDelete }: {
         <Field label="Prompt" htmlFor="schedule-prompt">
           <textarea
             id="schedule-prompt"
+            data-1p-ignore
             value={form.prompt}
             maxLength={SCHEDULE_PROMPT_MAX_CHARS}
             onChange={(event) => set({ prompt: event.target.value })}
