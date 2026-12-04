@@ -251,7 +251,10 @@ function AllProjectsPushChip({ size }: { size: ChipSize }) {
   showing.current = door.open ? picked?.state.root : undefined
   const chipOnly = chip.length === 1 ? chip[0] : undefined
   const total = chip.reduce((sum, p) => sum + p.state.ahead, 0)
-  const label = chipOnly ? `${chipOnly.project.name}: ${plural(chipOnly.state.ahead, "commit")} not pushed` : `${plural(chip.length, "project")} with unpushed commits`
+  // Landed alone, the chip shows a check, so it says pushed, like a single project's chip.
+  const label = alone && chipOnly
+    ? `${chipOnly.project.name}: pushed to ${chipOnly.state.destination}`
+    : chipOnly ? `${chipOnly.project.name}: ${plural(chipOnly.state.ahead, "commit")} not pushed` : `${plural(chip.length, "project")} with unpushed commits`
   return (
     // The pick is cleared as the panel OPENS, not as it closes: cleared on close, the leaving panel would
     // swap back to the project list for its last 120ms.
@@ -397,11 +400,13 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
   const push = useMutation({
     mutationFn: () => api.gitPush({ root: state.root, head: state.head ?? "", destination, remoteKey: state.remoteKey ?? "" }),
     onError: failed,
+    // A push that landed leaves the last error in place, dimmed, until the panel's exit takes it along.
     onSuccess: (result) => {
-      setError(null)
       // Still going (an SSH agent waiting on a fingerprint): the panel stays, and the read that sees it end
-      // lands the door (`landers`), or says how it went.
+      // lands the door (`landers`), or says how it went. That read owns the outcome now, so the old error goes:
+      // kept, it would cover the failure the read reports.
       if (result.running) {
+        setError(null)
         if (result.since !== undefined) awaiting.set(state.root, { since: result.since, count: state.ahead, destination })
         return
       }
@@ -433,7 +438,8 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
   const title = given ? `${given.name}: ${action}` : action
   // A push that ran on after its request answered reports its failure through the state read. While another
   // runs, the last failure stays, dimmed, rather than leaving the panel to grow back if this one fails too.
-  const shown = landed ? null : (error ?? state.pushError ?? null)
+  // While a landed push holds the panel too: dropped then, the error shrank the panel under its "Pushed".
+  const shown = error ?? state.pushError ?? null
   const [lead, ...detail] = (shown ?? "").split("\n\n")
 
   return (
@@ -482,7 +488,7 @@ export function PushPanel({ state, project: given, landed = false, onPushed, onD
           </Reveal>
         )}
         {shown && (
-          <Reveal dim={pushing}>
+          <Reveal dim={pushing || landed}>
             <Callout tone="danger">
               {lead}
               {detail.length > 0 && (
