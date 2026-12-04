@@ -133,12 +133,14 @@ export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 // the `env` of a Claude settings file — user, project, local, then the managed file and its
 // `managed-settings.d/` drop-ins, each layered over the one before. A `NO_PROXY` covering the API host
 // sends Claude direct again. When the routes differ the probe answers for one the worker does not take,
-// so nothing is promised or sent on its word and Continue is the way back.
+// so nothing is promised or sent on its word and Continue is the way back. A cloud provider selected for
+// Claude (Bedrock, Vertex, Foundry) is another endpoint altogether, so it differs too.
 //
 // Policy Claude reads from elsewhere (server-managed settings, an MDM profile, the Windows registry) is
 // not read here. A route this misses costs at most NETWORK_BLOCK_MAX_BOUNCES refused continues, after
 // which the card stops promising one (networkBlockAutoResumes).
 const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
+const CLOUD_PROVIDER_VARS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] as const
 const API_BASES = new Set([new URL(ANTHROPIC_PROBE_URL).origin, `${new URL(ANTHROPIC_PROBE_URL).origin}:443`])
 
 function settingsEnv(file: string): Record<string, string> {
@@ -210,6 +212,9 @@ export function claudeRouteDiffers(projectDir: string, env: NodeJS.ProcessEnv = 
   // A base URL is the probe's route only when it is written as the API's own origin and nothing else:
   // Claude appends `/v1/messages` to the text as written, so another port, a path prefix, or even a bare
   // `?` or `#` sends Messages to an endpoint the probe never asked.
+  // A cloud provider (Bedrock, Vertex, Foundry) is another endpoint altogether. Read as claude-quota.ts
+  // reads the same selectors: set, and not "0" or "false".
+  if (CLOUD_PROVIDER_VARS.some((name) => { const v = pick(name); return v !== undefined && v !== "" && v !== "0" && v.toLowerCase() !== "false" })) return true
   const base = pick("ANTHROPIC_BASE_URL")
   if (base && !API_BASES.has(base.replace(/\/+$/, "").toLowerCase())) return true
   const proxy = pick("https_proxy", "HTTPS_PROXY") ?? pick("http_proxy", "HTTP_PROXY")

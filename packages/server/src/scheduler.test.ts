@@ -4284,3 +4284,68 @@ test("network block: a fresh route read at delivery is what the next selection s
   assert.equal(h.resumes.length, 0)
   h.storage.close()
 })
+
+test("network block: a thread the operator stopped is never continued", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("stopped", { exited: 1 }))
+  h.tele.set("stopped", blockedTele())
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["a"])
+  h.storage.close()
+})
+
+test("network block: a stop after the continue was queued cancels it", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  const s = h.make({
+    probeNetwork: async () => true,
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  h.storage.setExited("a", true)
+  for (let i = 0; i < 3; i++) {
+    h.clock.ms += 120_000
+    await s.tick()
+  }
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
+test("network block: a continue held past its probe goes out only on a fresh reading", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  h.tele.set("a", blockedTele())
+  let fail = true
+  let reachable = true
+  let probes = 0
+  const s = h.make({
+    probeNetwork: async () => { probes++; return reachable },
+    resume: (slug, message, deliveryId) => {
+      if (fail) throw new Error("server stopping")
+      h.resumes.push({ slug, message, deliveryId })
+    },
+  })
+  await s.tick()
+  fail = false
+  reachable = false
+  h.clock.ms += 10 * 60_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the network dropped again: the old reading does not send it")
+  assert.ok(probes > 1, "it was asked again")
+  reachable = true
+  h.clock.ms += 60_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "a fresh reachable reading sends it")
+  h.storage.close()
+})

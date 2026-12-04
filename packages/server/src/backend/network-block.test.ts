@@ -148,3 +148,17 @@ test("route: a base URL is the probe's route only as the API's own origin with n
   assert.equal(differs("https://api.anthropic.com/#fragment"), true, "a fragment")
   assert.equal(differs("https://api.anthropic.com/?"), true, "a bare query")
 })
+
+test("route: a cloud provider selected for Claude is another endpoint, and an explicitly disabled one is not", () => {
+  const user = mkdtempSync(join(tmpdir(), "nb-route-"))
+  const differs = (env: Record<string, string>) => claudeRouteDiffers(user, { CLAUDE_CONFIG_DIR: user, ...env }, NO_MANAGED)
+  for (const name of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) {
+    assert.equal(differs({ [name]: "1" }), true, `${name}=1`)
+    assert.equal(differs({ [name]: "true" }), true, `${name}=true`)
+    assert.equal(differs({ [name]: "0" }), false, `${name}=0`)
+    assert.equal(differs({ [name]: "false" }), false, `${name}=false`)
+    assert.equal(differs({ [name]: "" }), false, `${name} empty`)
+  }
+  writeFileSync(join(user, "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: "1" } }))
+  assert.equal(differs({}), true, "selected in settings")
+})

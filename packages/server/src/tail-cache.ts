@@ -96,7 +96,7 @@ export interface TailStateCache {
 // fold is listed for the same reason the other two backends are. The signal-fence reader is its own
 // file for the same reason since 2026-11-11 (`lastFence`, `strayFence`).
 const FOLD_SOURCES = [
-  "transcript.ts", "tailer.ts", "human-todos.ts", "backend/claude.ts", "backend/codex.ts", "backend/acp-transcript.ts",
+  "transcript.ts", "tailer.ts", "human-todos.ts", "backend/claude.ts", "backend/codex.ts", "backend/acp-transcript.ts", "backend/network-block.ts",
   "../../shared/src/index.ts", "../../shared/src/question-fence.ts", "../../shared/src/code-fences.ts", "../../shared/src/signal-fence.ts",
 ]
 
@@ -114,11 +114,12 @@ let foldSchemaMemo: string | null = null
  * and questions, without which a cached plain report goes on holding its thread in the queue. v4
  * (2026-11-11): the shared signal-fence rule, a done retiring the steps it found owed, and a cold
  * resume's placeholder record skipped, without which a cached tail keeps a rest read as bare and old
- * steps owed again the moment the human types.
+ * steps owed again the moment the human types. v5 (2026-12-05): FoldState.networkBlock, without
+ * which a tail cached past a blocked record never offers its thread the network continue.
  */
 export function foldSchemaDigest(dir = import.meta.dirname): string {
   if (foldSchemaMemo) return foldSchemaMemo
-  const hash = createHash("sha256").update("frizz-tail-state-v4\0")
+  const hash = createHash("sha256").update("frizz-tail-state-v5\0")
   let read = 0
   for (const name of FOLD_SOURCES) {
     try {
@@ -129,7 +130,7 @@ export function foldSchemaDigest(dir = import.meta.dirname): string {
       hash.update(name).update("\0missing\0")
     }
   }
-  foldSchemaMemo = read === 0 ? "frizz-tail-state-v4-unreadable" : hash.digest("hex").slice(0, 32)
+  foldSchemaMemo = read === 0 ? "frizz-tail-state-v5-unreadable" : hash.digest("hex").slice(0, 32)
   return foldSchemaMemo
 }
 

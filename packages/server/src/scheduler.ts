@@ -11,7 +11,7 @@ import type { SessionTelemetry } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shared"
-import { networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
+import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
 import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
@@ -1756,6 +1756,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // eligible (networkFenceId's generations), so a snooze with no prompt of its own cannot cancel
       // recovery. The route is read FRESH here: a proxy set while the probe was out must stop this send.
       if (snoozedNow(row, now()) || deps.networkRouteUnverifiable?.(true) === true) return "superseded"
+      // The operator STOPPED the thread (killAgent marks it exited): a continue would start what they ended.
+      // Only an explicit stop sets the flag, and resuming the thread clears it.
+      if (row.exited === 1) return "superseded"
+      // A continue held past its probe (a deferred send, one bundled with a later wake) goes out only on a
+      // reading that is still recent; otherwise the network may have dropped again since, so it is
+      // cancelled and selection offers the block again on a fresh probe.
+      if (now() - networkReachableAtMs > NETWORK_PROBE_INTERVAL_MS * 2) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -2210,6 +2217,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // there is that account's own wall (two accounts that reset at the same minute), and asks again.
   const resumedBySwitch = new Map<string, number>()
 
+  // When this scheduler's probe last found the API reachable: what a queued continue is delivered on.
+  let networkReachableAtMs = Number.NEGATIVE_INFINITY
+
   async function evalNetworkBlocks(nowMs: number): Promise<void> {
     if (!deps.probeNetwork) return
     const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
@@ -2223,8 +2233,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // (backend/network-block.ts), so neither the 24h cutoff nor the backoff resets on a restart, and a
       // continue refused again writes a new block without renewing either.
       if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
-      // The operator snoozed it: their park holds, and its own wake picks the thread up.
-      if (snoozedNow(row, nowMs)) continue
+      // The operator snoozed it: their park holds, and its own wake picks the thread up. Or they stopped it.
+      if (snoozedNow(row, nowMs) || row.exited === 1) continue
       // One live continue per block. A generation that was SUPERSEDED before it reached the worker (a
       // snooze, a proxy) leaves the block standing, so the next generation may go; any other state means
       // this block already has its continue.
@@ -2246,6 +2256,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (blocked.length === 0) return
     if (deps.networkRouteUnverifiable?.() === true) return
     if ((await deps.probeNetwork(newestBlockMs)) !== true) return
+    networkReachableAtMs = now()
     for (const b of blocked) {
       const item = outbox.enqueue({
         id: b.deliveryId,
