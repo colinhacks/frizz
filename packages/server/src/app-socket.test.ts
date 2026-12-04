@@ -1789,13 +1789,9 @@ test("held: a message the client holds in another shape ends the kept run; a pla
     const tail = await patched.next()
     // A tail of the three messages after it (still smaller than the window), and the client ends exact.
     assert.equal(tail.t, "transcript-tail")
-    if (tail.t === "transcript-tail") {
-      assert.equal(tail.keep, 1)
-      assert.deepEqual(held.slice(tail.drop, tail.drop + tail.keep).concat(tail.messages), current)
-    } else {
-      assert.equal(tail.t, "transcript")
-      if (tail.t === "transcript") assert.deepEqual(tail.messages, current)
-    }
+    if (tail.t !== "transcript-tail") throw new Error("expected a tail")
+    assert.equal(tail.keep, 1)
+    assert.deepEqual(held.slice(tail.drop, tail.drop + tail.keep).concat(tail.messages), current)
 
     // A connection that did not ask for patches cannot take a tail at all: whole, as before.
     const plain = await connectClient(h.port)
