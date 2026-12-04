@@ -4575,14 +4575,14 @@ export type LimitPause = z.infer<typeof LimitPause>
 
 // The provider refused the NETWORK the request came from, before it reached the model: Claude's synthetic
 // 403 "Request blocked before it reached Anthropic's API … usually an unsupported region, or a VPN, proxy
-// or hosting network". Neither the credential nor the quota is at fault, and a VPN usually ends it at
-// once, so the recovery is the network coming back: the server probes the API while one stands and
-// continues every blocked thread when it answers (scheduler evalNetworkBlocks). Typed data only, like LimitPause.
+// or hosting network". Neither the credential nor the quota is at fault, so the recovery is the network
+// changing: the server probes the API while one stands and continues every blocked thread when it
+// answers (scheduler evalNetworkBlocks). Typed data only, like LimitPause.
 export const NetworkBlock = z.object({
   backend: z.literal("claude"),
   at: z.string(), // ISO8601 of the blocked record
-  // Whether Frizz will continue the thread itself once the API answers. False when the block is too old
-  // to resume safely.
+  // Whether Frizz will continue the thread itself once the API answers. False for an outage over a day
+  // old, or one that kept refusing Frizz's continues (server backend/network-block.ts).
   autoResume: z.boolean(),
 })
 export type NetworkBlock = z.infer<typeof NetworkBlock>
@@ -6558,6 +6558,8 @@ export const ThreadListing = z.object({
   watches: z.array(z.string()),
   /** Killed by a usage limit, waiting for the window to reset. */
   limited: z.literal(true).optional(),
+  /** Its last request was refused before reaching Anthropic (NetworkBlock), waiting for the network. */
+  networkBlocked: z.literal(true).optional(),
   /** Its process is gone with the turn unfinished. */
   crashed: z.literal(true).optional(),
   spawnedAt: z.string().optional(),

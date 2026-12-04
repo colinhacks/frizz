@@ -626,7 +626,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   if (t.limitPause && t.foreign !== true) return "limit"
   // REFUSED BY ANTHROPIC FOR THE NETWORK IT CAME FROM — the limit's sibling, at the limit's height and for
   // its reasons: a dead thread the server queues as failed, the yellow [!] and the same Retry, and Frizz
-  // continues it by itself once the network is allowed again (scheduler evalNetworkBlocks).
+  // continues it by itself once Anthropic's API answers again (scheduler evalNetworkBlocks).
   if (t.networkBlock && t.foreign !== true) return "network"
   // A cardless rest can be a follow-up whose delivery spinner has expired before the transcript
   // catches up. Its fence still describes the PREVIOUS turn: keep the queue excusal, not its checkmark.

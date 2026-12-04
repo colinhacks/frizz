@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { COMMAND_WATCH_FALLBACK, MONITOR_FLOOD_REASON, MONITOR_STOPPED_BY_HUMAN_REASON, monitorCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, commandWatchCancelledWakeMessage, commandWatchExpiredWakeMessage, commandWatchPassedWakeMessage, formatGithubWakeSteer, interruptEndedSubAgentsMessage, limitModelSwitchSteer, limitResumeSteer, mergedWakeMessage, ownWatchExpiredWakeMessage, parkExpiredWakeMessage, parkFinishedWakeMessage, PR_WATCH_ARMED_TRAILER, prWatchExpiredWakeMessage, prWatchGoneWakeMessage, prWatchWakeMessage, questionsCancelledWakeMessage, restPromptMessage, shellDoneMessage, timerPromptMessage } from "@frizz/shared"
+import { COMMAND_WATCH_FALLBACK, MONITOR_FLOOD_REASON, MONITOR_STOPPED_BY_HUMAN_REASON, monitorCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, commandWatchCancelledWakeMessage, commandWatchExpiredWakeMessage, commandWatchPassedWakeMessage, formatGithubWakeSteer, interruptEndedSubAgentsMessage, limitModelSwitchSteer, limitResumeSteer, mergedWakeMessage, networkResumeSteer, ownWatchExpiredWakeMessage, parkExpiredWakeMessage, parkFinishedWakeMessage, PR_WATCH_ARMED_TRAILER, prWatchExpiredWakeMessage, prWatchGoneWakeMessage, prWatchWakeMessage, questionsCancelledWakeMessage, restPromptMessage, shellDoneMessage, timerPromptMessage } from "@frizz/shared"
 import type { ChatMessage } from "./hooks.ts"
 import { Message } from "./components/ChatView.tsx"
 import "./styles.css"
@@ -122,6 +122,9 @@ const messages: ChatMessage[] = [
   // model that ran out AND the one the thread now runs, because that second word is what the composer
   // selector beside it reads and this hairline is the only place the transcript says why it changed.
   wake("w12b", limitModelSwitchSteer("Fable 5", "Opus")),
+  // A NETWORK BLOCK ending: Anthropic's API answers this machine again, so the thread its edge refused
+  // goes on. The amber card it answers keeps its card; this is the line saying it picked up.
+  wake("w12c", networkResumeSteer()),
   // THE ONE WAKE THAT KEEPS A BODY — click it. Its text is the worker's own, and a fired one-off's
   // registration is gone the instant it delivers, so this disclosure is the only rendering that text
   // ever gets. Two of them, because the second is the case a bare hairline would have destroyed.

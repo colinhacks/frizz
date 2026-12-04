@@ -617,13 +617,14 @@ function LimitResumeDivider({ window, sourceId, at }: { window: LimitWindow; sou
   )
 }
 
-// The network Anthropic refused is allowed again (scheduler evalNetworkBlocks). The amber card above it
-// carried the interruption; this line says only that it ended and the thread picked up.
+// Anthropic's API answers this network again (scheduler evalNetworkBlocks). The amber card above it
+// carried the interruption; this line says only that it ended and the thread picked up. Narrow:
+// `Anthropic reachable`, as the limit's line drops its "— resuming".
 function NetworkResumeDivider({ sourceId, at }: { sourceId?: string; at?: string }) {
   return (
-    <WakeDivider icon={Globe} sourceId={sourceId} marker="network-resume" ariaLabel="Network allowed again — resuming" at={at}>
+    <WakeDivider icon={Globe} sourceId={sourceId} marker="network-resume" ariaLabel="Anthropic reachable again — resuming" at={at}>
       <span className="min-w-0 truncate">
-        Network allowed again<span className={WAKE_DIVIDER_WIDE_ONLY}> — resuming</span>
+        Anthropic reachable<span className={WAKE_DIVIDER_WIDE_ONLY}> again — resuming</span>
       </span>
     </WakeDivider>
   )

@@ -1,7 +1,7 @@
-import { isNetworkBlockRecord } from "./backend/network-block.ts"
 import { statSync, openSync, readSync, closeSync, readdirSync, realpathSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs"
 import { execFile } from "node:child_process"
 import { isTaskOutputPath } from "./background-shell-output.ts"
+import { isNetworkBlockRecord } from "./backend/network-block.ts"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { closeHumanSteps, foldHumanSteps, type HumanStep } from "./human-todos.ts"
 import { execFileOffThread } from "./off-thread-exec.ts"
@@ -11,6 +11,7 @@ import { promisify } from "node:util"
 import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
+import { isNetworkResumeWake, stripWakeDeliveryToken } from "@frizz/shared"
 import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
@@ -3180,10 +3181,19 @@ export function applyRecord(state: TailState, rec: Record): void {
     // Same lifecycle as limitFault: a real answer clears it, and so does any user record below, which is
     // what makes the scheduler's continue one-shot.
     if (rec.isApiErrorMessage === true) {
-      if (typeof rec.timestamp === "string" && isNetworkBlockRecord(rec, raw)) state.networkBlock = { at: rec.timestamp }
+      if (typeof rec.timestamp === "string" && isNetworkBlockRecord(rec, raw)) {
+        // One outage, however many blocks (backend/network-block.ts): a block that answers Frizz's own
+        // continue is a bounce, and the outage keeps the instant it began.
+        const outage = state.networkOutage ?? { since: rec.timestamp, bounces: 0, afterContinue: false }
+        const bounces = outage.bounces + (outage.afterContinue ? 1 : 0)
+        state.networkOutage = { since: outage.since, bounces, afterContinue: false }
+        state.networkBlock = { at: rec.timestamp, since: outage.since, bounces }
+      }
     } else if (raw !== undefined) {
       state.networkBlock = undefined
     }
+    // Only the model answering ends the OUTAGE: that request got through. A user record does not.
+    if (rec.isApiErrorMessage !== true && observedModel && observedModel !== "<synthetic>") state.networkOutage = undefined
     if (raw !== undefined) {
       setAssistantPreview(state, raw)
       // Track whether THIS (now the latest) assistant text carries an unanswered question fence.
@@ -3257,6 +3267,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // (with a NEW, later reset instant), so a re-fire can never tighten into a loop.
     state.limitFault = undefined
     state.networkBlock = undefined
+    if (state.networkOutage) state.networkOutage = { ...state.networkOutage, afterContinue: isNetworkResumeWake(stripWakeDeliveryToken(userText)) }
     // `lastUserAt` is the ROW-ORDER key — bump it only for a turn the chat draws. A tool_result is agent
     // activity; a system record (peer/notification), an injected pulse and the runtime's own interrupt
     // receipt are machine motion the human didn't cause — none of them may jump the row to the top (the

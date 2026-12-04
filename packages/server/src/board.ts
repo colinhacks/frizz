@@ -35,7 +35,7 @@ import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { limitPauseIsStale, textResetInstant } from "./backend/usage-limit.ts"
-import { networkBlockIsStale } from "./backend/network-block.ts"
+import { networkBlockAutoResumes } from "./backend/network-block.ts"
 import { getSettings } from "./settings.ts"
 
 // The read model is provenance-bound to the durable session registry. A session row exists only after
@@ -1217,12 +1217,12 @@ export function deriveChildHandoff(input: {
   runtime: RuntimeState
   actionableInteraction: boolean
   pendingAsk: boolean
-  limitPause: boolean
+  faultStop: boolean // a usage-limit stop or a network block: see faultStopped
   secretStanding: boolean
 }): boolean {
   if (!input.parentSlug || !input.queuesForHuman) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
-  if (input.limitPause || input.secretStanding) return false
+  if (input.faultStop || input.secretStanding) return false
   return true
 }
 
@@ -1248,13 +1248,13 @@ export function derivePlainReport(input: {
   standingQuestions: number
   humanSteps: boolean
   crashed: boolean
-  limitPause: boolean
+  faultStop: boolean // a usage-limit stop or a network block: see faultStopped
   providerError: boolean
 }): boolean {
   if (!input.needsYou) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
   if (input.pendingQuestion || input.standingQuestions > 0 || input.humanSteps) return false
-  if (input.crashed || input.limitPause || input.providerError) return false
+  if (input.crashed || input.faultStop || input.providerError) return false
   return true
 }
 
@@ -1920,6 +1920,21 @@ export function resolveRecurringPrompt(
   }
 }
 
+// A thread a provider fault STOPPED: a usage-limit kill or a network block. Both queue as failed and only
+// the human (or the fault clearing) moves them, so neither a parent thread nor a pin may quieten one. One
+// place, so the next stopping fault joins every reader at once.
+function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTelemetry, "networkBlock"> | undefined): boolean {
+  return Boolean(limitPause || tele?.networkBlock)
+}
+
+// The view of a network block (backend/network-block.ts). `autoResume` is the scheduler's own rule (the
+// outage's age and its refused continues), so the card never promises a continue the waker has written off.
+export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number): ThreadView["networkBlock"] {
+  const block = tele?.networkBlock
+  if (!block) return undefined
+  return { backend: "claude", at: block.at, autoResume: networkBlockAutoResumes(block, nowMs) }
+}
+
 // Project a fold-observed limit fault onto the wire view: which window blew, when, when it comes back,
 // and whether frizz will deliver its own "continue". `resumesAt` is present only when the provider's
 // own reset clock resolves it (a weekly clock never does — see textResetInstant); its ABSENCE does not
@@ -1928,14 +1943,6 @@ export function resolveRecurringPrompt(
 //
 // Auto-resume is ALWAYS armed — there is no setting to turn it off. `autoResume` is therefore purely a
 // staleness verdict: a fault whose window is long past no longer promises a wake it will never deliver.
-// The view of a network block (backend/network-block.ts). `autoResume` is the scheduler's own staleness
-// rule, so the card never promises a continue the waker has written off.
-export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number): ThreadView["networkBlock"] {
-  const block = tele?.networkBlock
-  if (!block) return undefined
-  return { backend: "claude", at: block.at, autoResume: !networkBlockIsStale(block.at, nowMs) }
-}
-
 export function resolveLimitPause(
   row: Pick<SessionRow, "backend">,
   tele: Pick<SessionTelemetry, "limitFault"> | undefined,
@@ -2387,7 +2394,7 @@ function sessionThreadView(
     runtime,
     actionableInteraction: interactionPresence.needsUser,
     pendingAsk: Boolean(tele?.pendingAsk),
-    limitPause: Boolean(limitPause || tele?.networkBlock),
+    faultStop: faultStopped(limitPause, tele),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
   const needsYou = queuesForHuman && !handoffToParent
@@ -2435,7 +2442,7 @@ function sessionThreadView(
     // The shared predicate needsAction reads, over the fields this view carries, so the two cannot drift.
     humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, humanTodos }),
     crashed,
-    limitPause: Boolean(limitPause || tele?.networkBlock),
+    faultStop: faultStopped(limitPause, tele),
     providerError: Boolean(tele?.providerError && !tele.providerError.retrying),
   })
   const snoozedUntil = futureSnooze(row, nowMs)

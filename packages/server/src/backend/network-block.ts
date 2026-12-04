@@ -1,39 +1,75 @@
 // ---- ANTHROPIC REFUSED THE NETWORK: the read side and the probe -----------------------------------
-// When the request leaves from a network Anthropic does not serve (an unsupported region, most often, or
-// a hosting network or proxy), Claude Code writes ONE synthetic assistant record and stops. Verified shape
-// (claude-code 2.1.330, real transcripts on 2026-12-04):
+// When the request leaves from a network Anthropic does not serve (an unsupported region, a hosting
+// network, a proxy or VPN it refuses), Claude Code writes ONE synthetic assistant record and stops.
+// Verified shape (claude-code 2.1.330, real transcripts on 2026-12-04; the code checked in 2.1.336):
 //
 //   {"type":"assistant","message":{"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":
 //     "text","text":"API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network
 //     this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting
 //     network · signing in again won't change this · check your VPN or network and retry · …"}]},
-//    "error":"invalid_request","apiErrorStatus":403,"isApiErrorMessage":true}
+//    "error":"invalid_request","apiError":"network_edge_blocked","apiErrorStatus":403,"isApiErrorMessage":true}
 //
-// `error:"invalid_request"` also rides ordinary 400s, so the 403 is required and the text decides: the
-// CLI words this case itself, from a 403 that never reached the API, which is exactly the fact we need.
-// Turning on a VPN ends it at once, and the same `claude` process takes the next turn fine, so recovery is
-// a plain continue once the network is allowed again — which the probe below tells the scheduler.
+// The CLI raises it when a 403 comes back with no Anthropic `request-id` and Cloudflare's marks on it
+// (`HMt` → `JRe(...) === "nonorigin_cf"` in 2.1.336): Anthropic's edge enforcing a region or network
+// policy, or a Cloudflare gateway on this network. `apiError: "network_edge_blocked"` is the CLI's own
+// code for exactly that, so it decides; the wording is the fallback for a record without it, and needs
+// the 403 too, because `error:"invalid_request"` also rides ordinary 400s. A CLI that renames both
+// degrades to today's plain rest, never to a false block. The same `claude` process takes the next turn
+// fine once the network changes, so recovery is a plain continue, which the probe below times.
 
 export interface NetworkBlockRecordLike {
   isApiErrorMessage?: boolean
   apiErrorStatus?: unknown
+  apiError?: unknown
 }
 
 const BLOCKED_TEXT = /blocked before it reached Anthropic'?s API|network this request came from isn'?t allowed/i
 
 export function isNetworkBlockRecord(rec: NetworkBlockRecordLike, text: string | undefined): boolean {
   if (rec.isApiErrorMessage !== true) return false
+  if (rec.apiError === "network_edge_blocked") return true
   if (rec.apiErrorStatus !== 403) return false
   return text !== undefined && BLOCKED_TEXT.test(text)
 }
 
-// A block older than this is not resumed by itself: whatever the thread was doing a day ago is not
-// something to restart unannounced. The card still offers Retry.
+// ---- One outage, however many records it writes ----------------------------------------------------
+// Every refused turn writes its own block, and the continue that answers one clears it, so a thread the
+// probe and `claude` disagree about (a proxy only one of them uses) would write a fresh block, with a
+// fresh `at`, on every continue — and an age or a backoff measured from `at` would never run out. So the
+// fold keeps the OUTAGE: `since` is its first block, `bounces` counts the blocks that answered one of
+// Frizz's own continues (a human's retry is theirs to spend), and only a real answer from the model ends
+// it. Both come from the transcript, so they hold across a restart.
+export interface NetworkBlockFault {
+  at: string // ISO8601 of the newest blocked record
+  since: string // ISO8601 of the outage's first one
+  bounces: number // Frizz's continues the network refused again
+}
+
+// An outage older than this is not resumed by itself: whatever the thread was doing a day ago is not
+// something to restart unannounced. The card still offers Continue.
 export const NETWORK_BLOCK_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
 
-export function networkBlockIsStale(at: string, nowMs: number): boolean {
-  const atMs = Date.parse(at)
+// Continues refused before Frizz stops trying: past this the probe is evidently wrong about this machine's
+// route, and another continue only adds an error to the chat. Their gaps double from a minute (1, 2, 4,
+// 8m), so a network that drops again right after the probe still gets a fair second chance.
+export const NETWORK_BLOCK_MAX_BOUNCES = 4
+
+export function networkBlockIsStale(since: string, nowMs: number): boolean {
+  const atMs = Date.parse(since)
   return !Number.isFinite(atMs) || nowMs - atMs > NETWORK_BLOCK_RESUME_MAX_AGE_MS
+}
+
+/** Will Frizz continue this thread by itself? The scheduler acts on it and the board's card says it, so
+ *  the card can never promise a continue the scheduler has written off. */
+export function networkBlockAutoResumes(block: Pick<NetworkBlockFault, "since" | "bounces">, nowMs: number): boolean {
+  return block.bounces < NETWORK_BLOCK_MAX_BOUNCES && !networkBlockIsStale(block.since, nowMs)
+}
+
+/** The earliest instant the next continue may go: at once for the outage's first block, then a minute
+ *  after the latest refusal, doubling. */
+export function networkContinueNotBefore(block: Pick<NetworkBlockFault, "at" | "bounces">): number {
+  const atMs = Date.parse(block.at)
+  return block.bounces === 0 || !Number.isFinite(atMs) ? 0 : atMs + 60_000 * 2 ** (block.bounces - 1)
 }
 
 // ---- The probe ------------------------------------------------------------------------------------

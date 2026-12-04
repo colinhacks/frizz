@@ -3,7 +3,8 @@ import assert from "node:assert/strict"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { networkResumeSteer, wakeDeliveryToken, type QuotaSnapshot } from "@frizz/shared"
+import { NETWORK_BLOCK_MAX_BOUNCES } from "./backend/network-block.ts"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { ANSWER_REOFFER_BACKOFF_MS, createScheduler, enqueueInterruptEndedWake, parsePrRef, ghPrViewArgs, evalRollup, parseGithubReviewActivities, isBotGithubActor, MID_TURN_HOLD_MAX_MS, type GithubReviewActivity, type PrRef, type PrStatus } from "./scheduler.ts"
 import { createGithubReviewFetcher, type GithubReviewFetchResult } from "./github-review.ts"
@@ -4046,8 +4047,8 @@ test("run-watch: a poll that did not read the holds or the attempt does not re-a
 
 // ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
 const BLOCK_AT = "2026-07-09T11:59:30.000Z"
-function blockedTele(at = BLOCK_AT, turn: TurnState = "idle"): SessionTelemetry {
-  return { turn, permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, apiFault: true, networkBlock: { at } }
+function blockedTele(at = BLOCK_AT, turn: TurnState = "idle", outage: { since?: string; bounces?: number } = {}): SessionTelemetry {
+  return { turn, permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, apiFault: true, networkBlock: { at, since: outage.since ?? at, bounces: outage.bounces ?? 0 } }
 }
 
 test("network block: every blocked thread continues once the probe reaches the API, once each", async () => {
@@ -4072,16 +4073,19 @@ test("network block: every blocked thread continues once the probe reaches the A
   reachable = true
   await s.tick()
   assert.deepEqual(h.resumes.map((r) => r.slug).sort(), ["a", "b"])
-  assert.ok(h.resumes.every((r) => r.message.includes("Anthropic's API is reachable from this network again")))
+  assert.ok(h.resumes.every((r) => r.message.includes(networkResumeSteer())))
   await s.tick()
   assert.equal(h.resumes.length, 2, "one continue per block")
   h.storage.close()
 })
 
-test("network block: nothing is probed while nothing is blocked, and an aged block is left to the human", async () => {
+test("network block: nothing is probed while nothing is blocked, and an aged outage is left to the human", async () => {
   const h = harness()
+  h.storage.upsertSession(row("calm"))
+  h.tele.set("calm", { turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false })
   h.storage.upsertSession(row("old"))
-  h.tele.set("old", blockedTele(iso(h.clock.ms - 25 * 3_600_000)))
+  // Its newest block is a minute old, but the outage began 25h ago: a renewed `at` does not renew the age.
+  h.tele.set("old", blockedTele(iso(h.clock.ms - 60_000), "idle", { since: iso(h.clock.ms - 25 * 3_600_000), bounces: 1 }))
   let probes = 0
   const s = h.make({ probeNetwork: async () => { probes++; return true } })
   await s.tick()
@@ -4090,35 +4094,60 @@ test("network block: nothing is probed while nothing is blocked, and an aged blo
   h.storage.close()
 })
 
-test("network block: a continue that is refused again backs off instead of looping on the probe", async () => {
+test("network block: a continue refused again waits, doubling, and Frizz stops after the last bounce", async () => {
   const h = harness()
   h.storage.upsertSession(row("a"))
-  h.tele.set("a", blockedTele())
+  const since = iso(h.clock.ms)
+  h.tele.set("a", blockedTele(since))
   const s = h.make({ probeNetwork: async () => true })
   await s.tick()
   assert.equal(h.resumes.length, 1)
-  // `claude` is refused again although the probe got through (a proxy only one of them uses).
+  // `claude` is refused again although the probe got through (a proxy only one of them uses): the fold
+  // reads the new block as the outage's first bounce.
+  for (const [bounces, waitMs] of [[1, 60_000], [2, 120_000], [3, 240_000]] as const) {
+    h.clock.ms += 5_000
+    h.tele.set("a", blockedTele(iso(h.clock.ms), "idle", { since, bounces }))
+    await s.tick()
+    assert.equal(h.resumes.length, bounces, `bounce ${bounces}: the next continue waits`)
+    h.clock.ms += waitMs
+    await s.tick()
+    assert.equal(h.resumes.length, bounces + 1, `bounce ${bounces}: it goes after ${waitMs / 60_000}m`)
+  }
   h.clock.ms += 5_000
+  h.tele.set("a", blockedTele(iso(h.clock.ms), "idle", { since, bounces: NETWORK_BLOCK_MAX_BOUNCES }))
+  h.clock.ms += 60 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, NETWORK_BLOCK_MAX_BOUNCES, "past the last bounce it is the human's")
+  h.storage.close()
+})
+
+test("network block: a restart keeps the backoff, because the outage rides the transcript", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
+  const at = iso(h.clock.ms - 10_000)
+  h.tele.set("a", blockedTele(at, "idle", { since: iso(h.clock.ms - 30 * 60_000), bounces: 2 }))
+  // A fresh scheduler, as after a restart: nothing in memory, the fold's outage only.
+  const s = h.make({ probeNetwork: async () => true })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "the second bounce's 2m has not run out")
+  h.clock.ms += 2 * 60_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  h.storage.close()
+})
+
+test("network block: a continue queued before a day-long server outage is not sent past the cutoff", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("a"))
   h.tele.set("a", blockedTele(iso(h.clock.ms)))
-  await s.tick()
-  assert.equal(h.resumes.length, 1, "the second continue waits a minute")
-  h.clock.ms += 61_000
-  await s.tick()
-  assert.equal(h.resumes.length, 2)
-  h.clock.ms += 5_000
-  h.tele.set("a", blockedTele(iso(h.clock.ms)))
-  h.clock.ms += 61_000
-  await s.tick()
-  assert.equal(h.resumes.length, 2, "the third waits two")
-  h.clock.ms += 60_000
-  await s.tick()
-  assert.equal(h.resumes.length, 3)
-  // A real answer resets it: the next block continues at once.
-  h.tele.set("a", { turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false })
-  await s.tick()
-  h.clock.ms += 1_000
-  h.tele.set("a", blockedTele(iso(h.clock.ms)))
-  await s.tick()
-  assert.equal(h.resumes.length, 4)
+  // Queued, then the server goes down before it delivers.
+  const down = h.make({ probeNetwork: async () => true, resume: () => { throw new Error("server going down") } })
+  await down.tick()
+  assert.equal(h.resumes.length, 0)
+  h.clock.ms += 25 * 3_600_000
+  const back = h.make({ probeNetwork: async () => true })
+  await back.tick()
+  await back.tick()
+  assert.equal(h.resumes.length, 0, "the queued continue is past the outage's cutoff")
   h.storage.close()
 })

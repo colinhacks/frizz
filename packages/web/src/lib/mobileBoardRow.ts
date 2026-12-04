@@ -249,7 +249,7 @@ function ownLine(
   }
   if (kind === "network") {
     const when = networkResumeWhen(t.networkBlock)
-    return { text: `Network blocked by Anthropic — ${when ? `continues ${when}` : "Retry to continue"}` }
+    return { text: `Network blocked — ${when ? `continues ${when}` : "Retry to continue"}` }
   }
   // A stall keeps what the agent last said or did, the one clue to what Retry picks up; only a stall with
   // nothing to show says how the process went.

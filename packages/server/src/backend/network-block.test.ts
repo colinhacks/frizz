@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { cachedProbe, isNetworkBlockRecord, networkBlockIsStale, probeAnthropicReachable } from "./network-block.ts"
+import { cachedProbe, isNetworkBlockRecord, NETWORK_BLOCK_MAX_BOUNCES, networkBlockAutoResumes, networkBlockIsStale, networkContinueNotBefore, probeAnthropicReachable } from "./network-block.ts"
 
 // The record Claude Code 2.1.330 wrote on 2026-12-04, verbatim.
 export const BLOCKED_TEXT = "API Error: Request blocked before it reached Anthropic's API (HTTP 403) · the network this request came from isn't allowed: usually an unsupported region, or a VPN, proxy or hosting network · signing in again won't change this · check your VPN or network and retry · supported regions: https://anthropic.com/supported-countries"
@@ -12,10 +12,30 @@ test("network block: the real 403 record is one, and other API errors are not", 
   assert.equal(isNetworkBlockRecord({ apiErrorStatus: 403 }, BLOCKED_TEXT), false, "only the synthetic record counts, never quoted text")
 })
 
+test("network block: the CLI's own code decides, whatever the wording", () => {
+  assert.equal(isNetworkBlockRecord({ isApiErrorMessage: true, apiError: "network_edge_blocked" }, "Reworded by a later CLI"), true)
+  assert.equal(isNetworkBlockRecord({ isApiErrorMessage: true, apiError: "network_edge_blocked", apiErrorStatus: 403 }, BLOCKED_TEXT), true)
+  assert.equal(isNetworkBlockRecord({ isApiErrorMessage: true, apiError: "api_key_auth_disabled", apiErrorStatus: 403 }, "API Error: 403 API key authentication is disabled"), false, "a disabled key is not the network")
+  assert.equal(isNetworkBlockRecord({ apiError: "network_edge_blocked" }, BLOCKED_TEXT), false, "only the synthetic record counts")
+})
+
 test("network block: older than a day is stale", () => {
   const at = "2026-12-04T09:53:11.180Z"
   assert.equal(networkBlockIsStale(at, Date.parse(at) + 23 * 3_600_000), false)
   assert.equal(networkBlockIsStale(at, Date.parse(at) + 25 * 3_600_000), true)
+})
+
+test("network block: Frizz stops continuing an outage that refuses its continues, and backs off between them", () => {
+  const since = "2026-12-04T09:00:00.000Z"
+  const at = "2026-12-04T09:10:00.000Z"
+  const now = Date.parse(at) + 1_000
+  assert.equal(networkBlockAutoResumes({ since, bounces: 0 }, now), true)
+  assert.equal(networkBlockAutoResumes({ since, bounces: NETWORK_BLOCK_MAX_BOUNCES - 1 }, now), true)
+  assert.equal(networkBlockAutoResumes({ since, bounces: NETWORK_BLOCK_MAX_BOUNCES }, now), false)
+  assert.equal(networkBlockAutoResumes({ since, bounces: 0 }, Date.parse(since) + 25 * 3_600_000), false, "the age runs from the outage's first block")
+  assert.equal(networkContinueNotBefore({ at, bounces: 0 }), 0, "the first block continues as soon as the API answers")
+  assert.equal(networkContinueNotBefore({ at, bounces: 1 }), Date.parse(at) + 60_000)
+  assert.equal(networkContinueNotBefore({ at, bounces: 3 }), Date.parse(at) + 4 * 60_000)
 })
 
 function response(status: number, headers: Record<string, string> = {}): Response {

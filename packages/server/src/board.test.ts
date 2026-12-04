@@ -2340,15 +2340,18 @@ test("deriveNeedsYou: the operator's own snooze still parks a limit-killed threa
 })
 
 test("deriveNeedsYou: a network block queues the thread as failed, and the operator's snooze still parks it", () => {
-  const blocked = tele({ turn: "idle", apiFault: true, networkBlock: { at: new Date(NOW - 60_000).toISOString() } })
+  const at = new Date(NOW - 60_000).toISOString()
+  const blocked = tele({ turn: "idle", apiFault: true, networkBlock: { at, since: at, bounces: 0 } })
   assert.equal(deriveNeedsYou(row(), blocked, "turn-idle", false, NOW), true)
   assert.equal(deriveNeedsYou(row({ snoozed_until: new Date(NOW + 60 * 60_000).toISOString() }), blocked, "turn-idle", false, NOW), false)
 })
 
 test("resolveNetworkBlock: promises the continue only while the scheduler would still send it", () => {
   assert.equal(resolveNetworkBlock(tele({}), NOW), undefined)
-  assert.deepEqual(resolveNetworkBlock(tele({ networkBlock: { at: new Date(NOW - 60_000).toISOString() } }), NOW)?.autoResume, true)
-  assert.deepEqual(resolveNetworkBlock(tele({ networkBlock: { at: new Date(NOW - 25 * 3_600_000).toISOString() } }), NOW)?.autoResume, false)
+  const at = new Date(NOW - 60_000).toISOString()
+  assert.equal(resolveNetworkBlock(tele({ networkBlock: { at, since: at, bounces: 0 } }), NOW)?.autoResume, true)
+  assert.equal(resolveNetworkBlock(tele({ networkBlock: { at, since: new Date(NOW - 25 * 3_600_000).toISOString(), bounces: 1 } }), NOW)?.autoResume, false, "an outage over a day old")
+  assert.equal(resolveNetworkBlock(tele({ networkBlock: { at, since: at, bounces: 4 } }), NOW)?.autoResume, false, "an outage that kept refusing Frizz's continues")
 })
 
 test("resolveLimitPause: Codex recovery preserves the provider error card rather than promising a timed reset", () => {

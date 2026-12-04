@@ -13,7 +13,7 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
-import { limitResumeWhen, limitWindowName, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, NETWORK_BLOCK_LABEL, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
@@ -1596,10 +1596,9 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     }
   }
   if (kind === "network") {
-    // REFUSED FOR THE NETWORK — the limit's yellow [!] and Retry, with the drawer's NetworkBlockCard's
-    // words: the network is the story, and Frizz continues the thread once it is allowed again.
+    // REFUSED FOR THE NETWORK — the limit's yellow [!] and Retry, with the NetworkBlockCard's words.
     const when = networkResumeWhen(t.networkBlock)
-    return { node: stoppedMark, tip: `Anthropic blocked this network — ${when ? `continuing automatically ${when}` : "Retry to continue"}` }
+    return { node: stoppedMark, tip: `${NETWORK_BLOCK_LABEL} — ${when ? `continuing automatically ${when}` : "Retry to continue"}` }
   }
   // AWAITING A PR, IN THE QUEUE — the same octocat the Snoozed arm draws, on the rows that never park.
   // A PR wait deliberately stays a visible queue handoff (parkedAwaitingHint excludes it), so this is

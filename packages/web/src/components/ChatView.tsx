@@ -55,7 +55,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName, networkResumeWhen } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, NETWORK_BLOCK_LABEL, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -5822,40 +5822,19 @@ export function ProviderFaultCard({
 }
 
 // ANTHROPIC REFUSED THE NETWORK. Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
-// rule. The provider's own line sits directly above it and already says what happened and why, so this
-// says only what that line cannot: what to do, and that Frizz takes it from there — the probe continues
-// every blocked thread once the API answers, so a VPN switched on is the whole fix. "Retry now" is for
-// a network the probe cannot see (a proxy only `claude` uses), and sends what the limit card sends.
+// rule. The provider's own line sits directly above it and already says what happened, why, and to check
+// the VPN or network, so this says only what that line cannot: that Frizz takes it from there (its probe
+// continues every blocked thread once the API answers). It never suggests turning a VPN ON, which would
+// be advice to get around Anthropic's supported regions. "Continue now" is for a route the probe cannot
+// see (a proxy only `claude` uses).
 export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNullable<ThreadViewData["networkBlock"]> }) {
   const when = networkResumeWhen(block)
-  const [retrying, setRetrying] = useState(false)
-  const queryClient = useQueryClient()
-  const retryNow = () => {
-    setRetrying(true)
-    const started = sendEagerFollowUp(queryClient, slug, RETRY_FOLLOW_UP, {
-      onSuccess: () => { setRetrying(false); showToast("Retrying…") },
-      onRollback: () => setRetrying(false),
-      failureToast: (m) => `Retry failed: ${m.slice(0, 80)}`,
-    })
-    if (!started) setRetrying(false)
-  }
   return (
-    <TranscriptCard data-network-block tone="caution" icon={Globe} label="Anthropic blocked this network">
+    <TranscriptCard data-network-block tone="caution" icon={Globe} label={NETWORK_BLOCK_LABEL}>
       <span className={CARD_BODY}>
-        {when
-          ? "Turn on a VPN or switch networks. Frizz continues this thread as soon as Anthropic's API answers."
-          : "Turn on a VPN or switch networks, then retry."}
+        {when ? "Continuing automatically once Anthropic's API is reachable." : "Continue once Anthropic's API is reachable again."}
       </span>
-      <CardActions>
-        <button
-          onClick={retryNow}
-          disabled={retrying}
-          onMouseDown={(e) => e.preventDefault()}
-          className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
-        >
-          Retry now
-        </button>
-      </CardActions>
+      <ContinueNowButton slug={slug} />
     </TranscriptCard>
   )
 }
@@ -5875,12 +5854,27 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
   const which = limitWindowName(pause.window)
   const when = limitResumeWhen(pause)
+  return (
+    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
+      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
+          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
+          card says only what THAT line cannot: what frizz is going to do about it. */}
+      <span className={CARD_BODY}>
+        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
+// "Continue now" on a fault Frizz would otherwise resume by itself (LimitPauseCard, NetworkBlockCard): a
+// manual override of the auto-resume — a turn-starting action exactly like a steer, so it takes the same
+// eager path: the row leaves the queue for the Active band and its bubble appears the instant it's
+// clicked, rather than after the injection round-trip. `continuing` disables only this button. One
+// component, so the cards cannot drift in what the button sends.
+function ContinueNowButton({ slug }: { slug: string }) {
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
-  // "Continue now" is a manual override of the auto-resume — a turn-starting action exactly like a
-  // steer, so it takes the same eager path: the row leaves the queue for the Active band and its bubble
-  // appears the instant it's clicked, rather than after the injection round-trip. `continuing` disables
-  // only this button.
   const continueNow = () => {
     setContinuing(true)
     // The message is a non-empty constant, so `started` is always true here; the reset-on-false is a
@@ -5893,24 +5887,16 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
     if (!started) setContinuing(false)
   }
   return (
-    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
-      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
-          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
-          card says only what THAT line cannot: what frizz is going to do about it. */}
-      <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
-      </span>
-      <CardActions>
-        <button
-          onClick={continueNow}
-          disabled={continuing}
-          onMouseDown={(e) => e.preventDefault()}
-          className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
-        >
-          Continue now
-        </button>
-      </CardActions>
-    </TranscriptCard>
+    <CardActions>
+      <button
+        onClick={continueNow}
+        disabled={continuing}
+        onMouseDown={(e) => e.preventDefault()}
+        className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
+      >
+        Continue now
+      </button>
+    </CardActions>
   )
 }
 

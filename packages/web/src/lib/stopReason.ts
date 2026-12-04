@@ -34,11 +34,15 @@ export function limitResumeWhen(p: Pick<LimitPause, "autoResume" | "resumesAt"> 
   return p.resumesAt ? `at ${limitResumeClock(p.resumesAt)}` : "once the window resets"
 }
 
-/** When Frizz continues a thread Anthropic refused the network for: once its probe reaches the API again,
- *  and null when it will not (a block too old to resume, NetworkBlock.autoResume), where Retry is the way
- *  back. */
+/** What stopped a thread whose request Anthropic's network edge refused (NetworkBlock). True whether the
+ *  refusal was Anthropic's own policy or a gateway on this network, which is why it names neither. */
+export const NETWORK_BLOCK_LABEL = "Blocked before reaching Anthropic"
+
+/** When Frizz continues a network-blocked thread: once its probe reaches the API again, and null when it
+ *  will not (an outage over a day old, or continues the network kept refusing; NetworkBlock.autoResume),
+ *  where Retry is the way back. */
 export function networkResumeWhen(b: Pick<NetworkBlock, "autoResume"> | undefined): string | null {
-  return b?.autoResume ? "once the network is allowed" : null
+  return b?.autoResume ? "once reachable" : null
 }
 
 /** How a stalled thread's process went. The server's `crashed` bit (exited with a turn in flight or live

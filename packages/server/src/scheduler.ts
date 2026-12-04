@@ -11,7 +11,7 @@ import type { SessionTelemetry } from "./tailer.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shared"
-import { networkBlockIsStale } from "./backend/network-block.ts"
+import { networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
 import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
@@ -516,10 +516,10 @@ function isLimitFenceId(fenceId: string): boolean {
 
 // ---- THE NETWORK-BLOCK RESUME ----------------------------------------------------------------------
 // Anthropic refused the network a thread's request left from (backend/network-block.ts) — an unsupported
-// region, mostly, which a VPN ends at once. The fault standing on the tail is the set to continue, exactly
-// as a limit fault is, and it clears on the first user record, so the continue delivered here is one per
-// block. What decides WHEN is a probe of the API from this machine, so turning a VPN on continues every
-// blocked thread within a probe interval and nobody has to type "try again" into each one.
+// region, a hosting network, a proxy or VPN it refuses. The fault standing on the tail is the set to
+// continue, exactly as a limit fault is, and it clears on the first user record, so the continue delivered
+// here is one per block. What decides WHEN is a probe of the API from this machine, so a network change
+// continues every blocked thread within a probe interval and nobody has to type "try again" into each one.
 const NETWORK_FENCE_PREFIX = "network:"
 function networkFenceId(at: string): string {
   return `${NETWORK_FENCE_PREFIX}${at}`
@@ -1727,10 +1727,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A network-block continue is bound to its block in the same way: any user record clears the fault,
-    // so a delivery that already reached the worker reads as superseded rather than being sent twice.
+    // so a delivery that already reached the worker reads as superseded rather than being sent twice. And
+    // it holds only while Frizz would still choose it: one queued before the server went down for a day
+    // must not go out past the outage's cutoff when it comes back.
     if (isNetworkFenceId(item.fenceId)) {
       const block = tele.networkBlock
-      if (!block || networkFenceId(block.at) !== item.fenceId) return "superseded"
+      if (!block || networkFenceId(block.at) !== item.fenceId || !networkBlockAutoResumes(block, now())) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // A snooze wake is bound to the exact (instant, prompt) the human armed. Wake-now (clears the row),
@@ -2185,16 +2187,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // there is that account's own wall (two accounts that reset at the same minute), and asks again.
   const resumedBySwitch = new Map<string, number>()
 
-  // Each thread's continues since its last real answer. A thread the probe says can go, and that is refused
-  // again anyway — the probe and `claude` disagree about the network, a proxy only one of them uses — would
-  // otherwise be continued once per probe forever, a user record and an error record each time. So the
-  // second continue waits a minute, and each after that twice as long, up to half an hour. A real answer
-  // (apiFault gone) resets it. In memory: a restart costs one extra attempt per thread.
-  const networkContinues = new Map<string, { count: number; lastMs: number }>()
-  function networkBackoffMs(count: number): number {
-    return count === 0 ? 0 : Math.min(30 * 60_000, 60_000 * 2 ** (count - 1))
-  }
-
   async function evalNetworkBlocks(nowMs: number): Promise<void> {
     if (!deps.probeNetwork) return
     const blocked: { slug: string; sessionId: string; at: string; deliveryId: string; fenceId: string }[] = []
@@ -2203,13 +2195,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (row.state === "archived" || row.archived === 1) continue
       const tele = deps.tailer.get(row.slug)
       const block = tele?.networkBlock
-      if (!block) {
-        if (tele && !tele.apiFault) networkContinues.delete(row.slug)
-        continue
-      }
-      if (tele?.turn !== "idle" || networkBlockIsStale(block.at, nowMs)) continue
-      const spent = networkContinues.get(row.slug)
-      if (spent && nowMs < spent.lastMs + networkBackoffMs(spent.count)) continue
+      if (!block || tele?.turn !== "idle") continue
+      // The outage's age and the continues it has already refused both come off the transcript
+      // (backend/network-block.ts), so neither the 24h cutoff nor the backoff resets on a restart, and a
+      // continue refused again writes a new block without renewing either.
+      if (!networkBlockAutoResumes(block, nowMs) || nowMs < networkContinueNotBefore(block)) continue
       const fenceId = networkFenceId(block.at)
       const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
       if (outbox.get(deliveryId)) continue // this block already has its one continue
@@ -2229,7 +2219,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         message: networkResumeSteer(),
         reason: `Anthropic's API is reachable again (blocked ${b.at})`,
       }, now()).delivery
-      networkContinues.set(b.slug, { count: (networkContinues.get(b.slug)?.count ?? 0) + 1, lastMs: now() })
       log(`waker: queued ${b.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)
     }

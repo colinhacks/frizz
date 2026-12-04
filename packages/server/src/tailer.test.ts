@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path"
 import { createStorage, type Storage, type SessionRow } from "./storage.ts"
 import { Bus } from "./bus.ts"
 import type { CodexModel, ServerEvent } from "@frizz/shared"
-import { AwaitingHint, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
+import { AwaitingHint, networkResumeSteer, QUESTION_FENCE_RETIRED_AT, shellDoneMessage, wakeDeliveryToken } from "@frizz/shared"
 import { permMarkerPath, type Project } from "./project.ts"
 import { degradeIfAwaitingAnswer, deriveNeedsYou } from "./board.ts"
 import { frizzHookFailure, hookFailureLine, FRIZZ_HOOK_FILES, HOOK_FAILURE_REPORT_EVERY_MS, type HookFailure, parseLine, applyRecord, applyEvent, computeTurn, newTailState, createTailer, shellProbeTtlMs, defaultBrokerDaemonAlive, hasQuestionBlock, isClaudeAuthErrorText, isRealUserMessage, parseSignalFence, FENCE_BODY_MAX, markerDecision, pendingCallDeadline, unwrapShellCommand, FOREIGN_FRESH_MS, parseWindowsShellHolderReport, probeShellsAlive, probeShellVerdicts, findShellProcesses, shellForkWindow, shellForkWindowClosesAt, windowsShellHolderCommand, type ShellLaunch, type ShellVerdict } from "./tailer.ts"
@@ -6078,18 +6078,56 @@ const networkBlocked = (at: string) => ({
   message: { model: "<synthetic>", stop_reason: "stop_sequence", content: [{ type: "text", text: NETWORK_BLOCKED_TEXT }] },
 })
 
+const userSays = (at: string, text: string) => ({ type: "user", timestamp: at, message: { content: [{ type: "text", text }] } })
+const modelSays = (at: string, text: string) => ({ type: "assistant", timestamp: at, message: { model: "claude-opus-4-8", content: [{ type: "text", text }] } })
+
 test("networkBlock: the blocked record raises it, a user record clears it, and it reaches telemetry's shape", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, networkBlocked("2026-12-04T09:53:11.180Z"))
-  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:53:11.180Z" })
+  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:53:11.180Z", since: "2026-12-04T09:53:11.180Z", bounces: 0 })
   assert.equal(s.apiFault, true)
   assert.equal(s.limitFault, undefined)
-  applyRecord(s, { type: "user", timestamp: "2026-12-04T09:54:00.000Z", message: { content: [{ type: "text", text: "try again" }] } })
+  applyRecord(s, userSays("2026-12-04T09:54:00.000Z", "try again"))
   assert.equal(s.networkBlock, undefined, "the continue that answers it is what clears it")
   applyRecord(s, networkBlocked("2026-12-04T09:54:01.000Z"))
-  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:54:01.000Z" }, "a second block is a new one")
-  applyRecord(s, { type: "assistant", timestamp: "2026-12-04T09:55:00.000Z", message: { model: "claude-opus-4-8", content: [{ type: "text", text: "On it." }] } })
+  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:54:01.000Z", since: "2026-12-04T09:53:11.180Z", bounces: 0 }, "a second block is the same outage, and a human's retry is not Frizz's bounce")
+  applyRecord(s, modelSays("2026-12-04T09:55:00.000Z", "On it."))
   assert.equal(s.networkBlock, undefined, "a real answer clears it")
+})
+
+test("networkBlock: one outage across Frizz's refused continues, ended only by the model answering", () => {
+  const s = newTailState("t", "sid", "/x")
+  const resumed = `${networkResumeSteer()}\n\n${wakeDeliveryToken("abc123")}`
+  applyRecord(s, networkBlocked("2026-12-04T09:00:00.000Z"))
+  applyRecord(s, userSays("2026-12-04T09:05:00.000Z", resumed))
+  applyRecord(s, networkBlocked("2026-12-04T09:05:01.000Z"))
+  assert.deepEqual(s.networkBlock, { at: "2026-12-04T09:05:01.000Z", since: "2026-12-04T09:00:00.000Z", bounces: 1 }, "Frizz's continue refused again is a bounce")
+  applyRecord(s, userSays("2026-12-04T09:07:00.000Z", resumed))
+  applyRecord(s, networkBlocked("2026-12-04T09:07:01.000Z"))
+  assert.equal(s.networkBlock?.bounces, 2)
+  applyRecord(s, userSays("2026-12-04T09:08:00.000Z", resumed))
+  applyRecord(s, modelSays("2026-12-04T09:08:05.000Z", "Picking up where I left off."))
+  assert.equal(s.networkBlock, undefined)
+  applyRecord(s, userSays("2026-12-04T10:00:00.000Z", "next task"))
+  applyRecord(s, networkBlocked("2026-12-04T10:00:01.000Z"))
+  assert.deepEqual(s.networkBlock, { at: "2026-12-04T10:00:01.000Z", since: "2026-12-04T10:00:01.000Z", bounces: 0 }, "after a real answer, a block starts a new outage")
+})
+
+test("networkBlock: a thread resting on a done, a question or steps is never one to continue", () => {
+  const rests = {
+    done: "Shipped.\n\n```done\n- Fixed it.\n```",
+    question: "Which store?\n\n```question\nid: store\nkind: choice\nquestion: Which store?\noptions:\n  - SQLite\n  - JSON file\n```",
+    steps: "```awaiting\nsteps:\n  - Approve the sign-in.\n```",
+  }
+  for (const [kind, text] of Object.entries(rests)) {
+    const s = newTailState("t", "sid", "/x")
+    applyRecord(s, userSays("2026-12-04T09:00:00.000Z", "go"))
+    applyRecord(s, networkBlocked("2026-12-04T09:00:01.000Z"))
+    applyRecord(s, userSays("2026-12-04T09:05:00.000Z", "try again"))
+    applyRecord(s, modelSays("2026-12-04T09:05:05.000Z", text))
+    assert.equal(s.networkBlock, undefined, `${kind}: its rest is the thread's last word, and no block stands under it`)
+    assert.ok(s.lastFence || s.lastAssistantHasQuestion, `${kind}: the rest itself registered`)
+  }
 })
 
 test("networkBlock: an ordinary 400 never raises it", () => {
