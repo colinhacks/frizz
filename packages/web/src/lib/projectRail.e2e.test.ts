@@ -60,15 +60,19 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
       const panel = document.querySelector<HTMLElement>("[data-settings-panel]")
       return panel !== null && panel.getAnimations().length === 0 && getComputedStyle(panel).opacity === "1" && Math.abs(panel.getBoundingClientRect().right - innerWidth) < 0.5
     }, { timeout: 10_000 })
-    // "Project sidebar" is a switch on its row (SettingsDrawer, Appearance group), live once the server
-    // settings have loaded. A real click, so the press has to reach the drawer through whatever sits on
-    // top of it.
-    const on = await page.waitForSelector('[role="dialog"][aria-label="Settings"] [data-setting="project-rail"] [role="switch"]:not([disabled])', { timeout: 10_000 })
-    await on!.click()
+    // "Project sidebar" is a select on its row (SettingsDrawer, Appearance group): Labeled, Icons or Off, live
+    // once the server settings have loaded. Real clicks, so each press has to reach the drawer through whatever
+    // sits on top of it. Icons, so the pick is the style as well as the switch: the rail must arrive drawn as
+    // squares, the style just chosen, and not the labeled default.
+    const select = await page.waitForSelector('[role="dialog"][aria-label="Settings"] [data-setting="project-rail"] button[aria-label="Project sidebar"]:not([disabled])', { timeout: 10_000 })
+    await select!.click()
+    const icons = await page.waitForSelector('[role="menuitemradio"]::-p-text(Icons)', { timeout: 5_000 })
+    await icons!.click()
 
     // The save is one round trip; the rail must follow it on THIS page, not on the next load.
     await page.waitForFunction(() => document.querySelector('nav[aria-label="Projects"]') !== null, { timeout: 10_000 })
       .catch(() => assert.fail("the rail never appeared after the setting flipped — the drawer's save landed in a cache entry the rail was not reading"))
+    assert.equal(await page.$eval('nav[aria-label="Projects"]', (nav) => nav.getAttribute("data-rail-style")), "icons", "the rail draws in the style picked")
     assert.equal(page.url(), `${baseUrl}/project/${slug}`, "no navigation happened along the way")
     // The gear followed the rail to its foot, and the status row let go of it (lib/projectRail.ts
     // useProjectRailShowing): one gear on the page, wherever the rail is.
@@ -89,18 +93,21 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
 // mirror and holds the same response, and the rail must NOT be there — otherwise the check would pass on
 // a page that simply rendered the rail unconditionally. With no mirror at all the rail shows, as the
 // server's default has since 2026-11-30.
-test("reloading with the rail on renders it before settingsGet answers, from the localStorage mirror", {
+//
+// THE MIRROR HOLDS THE STYLE TOO since 2026-12-04 (`icons` or `labeled`, Settings.projectRailStyle): the
+// squares' 57px column against the labeled 224px one is the same shift, so the first render has the width
+// right as well. The mirror's old `shown` reads as the default, labeled.
+test("reloading with the rail on renders it, in its style, before settingsGet answers, from the localStorage mirror", {
   skip: !baseUrl,
   timeout: 90_000,
 }, async () => {
   const rpc = `${baseUrl}/_frizz/rpc`
   const headers = { origin: baseUrl!, "content-type": "application/json" }
   const current = (await (await fetch(`${rpc}/settingsGet`, { headers })).json()) as { result: Record<string, unknown> }
-  const set = async (projectRail: boolean) => {
-    const r = await fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...current.result, projectRail }) })
+  const set = async (patch: Record<string, unknown>) => {
+    const r = await fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...current.result, ...patch }) })
     assert.equal(r.status, 200, `settingsSet must succeed: ${await r.text()}`)
   }
-  await set(true)
 
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
@@ -110,11 +117,23 @@ test("reloading with the rail on renders it before settingsGet answers, from the
     page.on("pageerror", (error) => errors.push(String(error)))
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
     const rail = () => page.evaluate(() => document.querySelector('nav[aria-label="Projects"]') !== null)
+    // The rail's style as drawn, and the space the page leaves for it: the two must agree from the first
+    // render. Read on a board, since the `/` grid keeps the rail hidden (routes.tsx RootLayout).
+    const drawn = () => page.evaluate(() => ({
+      style: document.querySelector('nav[aria-label="Projects"]')?.getAttribute("data-rail-style") ?? null,
+      inset: getComputedStyle(document.querySelector("[data-page-root]")!).paddingLeft,
+    }))
+    const projects = (await (await fetch(`${rpc}/projectsList`, { headers })).json()) as { result: Array<{ slug: string }> }
+    const board = `${baseUrl}/project/${projects.result[0]!.slug}`
 
-    // One ordinary load with the rail on: the server answers, the hook writes the mirror.
-    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
-    assert.equal(await rail(), true, "the rail shows once settings have loaded")
-    assert.equal(await page.evaluate(() => localStorage.getItem("frizz-project-rail")), "shown", "the mirror recorded the answer")
+    // One ordinary load per style: the server answers, the hook writes the mirror.
+    for (const style of ["icons", "labeled"] as const) {
+      await set({ projectRail: true, projectRailStyle: style })
+      await page.goto(board, { waitUntil: "networkidle2" })
+      assert.equal(await rail(), true, `${style}: the rail shows once settings have loaded`)
+      assert.deepEqual(await drawn(), { style, inset: style === "icons" ? "57px" : "224px" }, `${style}: the rail and the inset agree`)
+      assert.equal(await page.evaluate(() => localStorage.getItem("frizz-project-rail")), style, `${style}: the mirror recorded the answer`)
+    }
 
     // From here every settingsGet is HELD: the page renders, mounts, and never hears from the server.
     let held: Array<{ continue: () => Promise<void> }> = []
@@ -127,12 +146,19 @@ test("reloading with the rail on renders it before settingsGet answers, from the
     const mounted = () => page.waitForSelector("#root > *", { timeout: 15_000 })
 
     holding = true
-    await page.reload({ waitUntil: "domcontentloaded" })
-    await mounted()
-    // Give a wrong render every chance to happen: the request is in flight, nothing will answer it.
-    await new Promise((r) => setTimeout(r, 500))
-    assert.ok(held.length > 0, "the reload asked for settings (the hold is real)")
-    assert.equal(await rail(), true, "the rail is on the first render, with settingsGet still unanswered")
+    // The server now says labeled; the mirror, set by hand, is the only thing that can say icons.
+    for (const mirror of ["icons", "labeled", "shown"] as const) {
+      held = []
+      await page.evaluate((value) => localStorage.setItem("frizz-project-rail", value), mirror)
+      await page.reload({ waitUntil: "domcontentloaded" })
+      await mounted()
+      // Give a wrong render every chance to happen: the request is in flight, nothing will answer it.
+      await new Promise((r) => setTimeout(r, 500))
+      assert.ok(held.length > 0, `${mirror}: the reload asked for settings (the hold is real)`)
+      assert.equal(await rail(), true, `${mirror}: the rail is on the first render, with settingsGet still unanswered`)
+      const style = mirror === "icons" ? "icons" : "labeled"
+      assert.deepEqual(await drawn(), { style, inset: style === "icons" ? "57px" : "224px" }, `${mirror}: the first render draws the mirror's style, at its width`)
+    }
 
     // CONTROL: a mirror that says hidden, same hold — the rail must be absent, or the assertion above
     // proved nothing. The held requests are NOT released first: the answer would land in the old
@@ -159,7 +185,7 @@ test("reloading with the rail on renders it before settingsGet answers, from the
     assert.deepEqual(errors, [], "no page errors")
   } finally {
     await browser.close()
-    await set(current.result.projectRail === true)
+    await set({ projectRail: current.result.projectRail, projectRailStyle: current.result.projectRailStyle })
   }
 })
 
@@ -172,15 +198,19 @@ test("reloading with the rail on renders it before settingsGet answers, from the
 //
 // The picker's two procedures are answered HERE, in the page, and never reach the server: a real answer
 // from this machine's own tab is a native panel on the screen of whoever runs the test.
+//
+// In either style: the squares' dotted add button, or the labeled rail's "Add project" row.
 test("the rail's Add a project, told there is no picker, opens the folder browser in place", {
   skip: !baseUrl,
-  timeout: 90_000,
+  timeout: 180_000,
 }, async () => {
   const rpc = `${baseUrl}/_frizz/rpc`
   const headers = { origin: baseUrl!, "content-type": "application/json" }
   const current = (await (await fetch(`${rpc}/settingsGet`, { headers })).json()) as { result: Record<string, unknown> }
-  const set = await fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...current.result, projectRail: true }) })
-  assert.equal(set.status, 200, `settingsSet must succeed: ${await set.text()}`)
+  const set = async (patch: Record<string, unknown>) => {
+    const r = await fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...current.result, ...patch }) })
+    assert.equal(r.status, 200, `settingsSet must succeed: ${await r.text()}`)
+  }
   const projects = (await (await fetch(`${rpc}/projectsList`, { headers })).json()) as { result: Array<{ slug: string }> }
   const slug = projects.result[0]?.slug
   assert.ok(slug, "the stack serves at least one project")
@@ -202,39 +232,46 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
       const result = procedure === "projectPick" ? { kind: "unavailable", reason } : { warming: false }
       void request.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ result }) })
     })
-    const add = 'nav[aria-label="Projects"] button[aria-label="Add a project"]'
+    for (const style of ["icons", "labeled"] as const) {
+      await set({ projectRail: true, projectRailStyle: style })
+      const add = style === "icons"
+        ? 'nav[data-rail-style="icons"] button[aria-label="Add a project"]'
+        : 'nav[data-rail-style="labeled"] button::-p-text(Add project)'
 
-    for (const path of [`/project/${slug}`, "/console"]) {
-      await page.goto(`${baseUrl}${path}`, { waitUntil: "domcontentloaded" })
-      await page.waitForSelector(add, { visible: true, timeout: 30_000 })
-      await page.click(add)
-      await page.waitForFunction(() => document.querySelector('[role="dialog"]') !== null, { timeout: 5_000 })
-        .catch(() => assert.fail(`${path}: no dialog opened, at ${page.url()}`))
-      assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[role="dialog"] input') && document.querySelector('[role="dialog"] [data-folder-list]') !== null), true, `${path}: the folder browser, its field focused`)
-      assert.equal(new URL(page.url()).pathname, path, "the operator is where they were")
-      assert.equal(await page.$eval(add, (button) => (button as HTMLButtonElement).disabled), false, "the square is not left disabled")
+      for (const path of [`/project/${slug}`, "/console"]) {
+        await page.goto(`${baseUrl}${path}`, { waitUntil: "domcontentloaded" })
+        await page.waitForSelector(add, { visible: true, timeout: 30_000 })
+        await page.click(add)
+        await page.waitForFunction(() => document.querySelector('[role="dialog"]') !== null, { timeout: 5_000 })
+          .catch(() => assert.fail(`${style} ${path}: no dialog opened, at ${page.url()}`))
+        assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('[role="dialog"] input') && document.querySelector('[role="dialog"] [data-folder-list]') !== null), true, `${style} ${path}: the folder browser, its field focused`)
+        assert.equal(new URL(page.url()).pathname, path, `${style} ${path}: the operator is where they were`)
+        assert.equal(await page.$eval(add, (button) => (button as HTMLButtonElement).disabled), false, `${style} ${path}: the button is not left disabled`)
+        await page.keyboard.press("Escape")
+        await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
+      }
+      // Closed and opened again, it starts afresh: what was typed is gone, and the field is focused for the next
+      // search (2026-12-02).
+      const reopen = async () => {
+        await page.click(add)
+        await page.waitForSelector('[role="dialog"] input', { visible: true, timeout: 5_000 })
+      }
+      await reopen()
+      await page.type('[role="dialog"] input', "zzq")
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
+      await reopen()
+      assert.deepEqual(await page.$eval('[role="dialog"] input', (input) => {
+        const field = input as HTMLInputElement
+        return { value: field.value, focused: document.activeElement === field, caret: [field.selectionStart, field.selectionEnd] }
+      }), { value: "", focused: true, caret: [0, 0] }, `${style}: a close throws the search away`)
       await page.keyboard.press("Escape")
       await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
     }
-    // Closed and opened again, it starts afresh: what was typed is gone, and the field is focused for the next
-    // search (2026-12-02).
-    const reopen = async () => {
-      await page.click(add)
-      await page.waitForSelector('[role="dialog"] input', { visible: true, timeout: 5_000 })
-    }
-    await reopen()
-    await page.type('[role="dialog"] input', "zzq")
-    await page.keyboard.press("Escape")
-    await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null, { timeout: 5_000 })
-    await reopen()
-    assert.deepEqual(await page.$eval('[role="dialog"] input', (input) => {
-      const field = input as HTMLInputElement
-      return { value: field.value, focused: document.activeElement === field, caret: [field.selectionStart, field.selectionEnd] }
-    }), { value: "", focused: true, caret: [0, 0] }, "a close throws the search away")
-    await page.keyboard.press("Escape")
     assert.ok(asked.includes("projectPick"), "the click asked for the picker, and the page answered it")
     assert.deepEqual(errors, [], "no page errors")
   } finally {
     await browser.close()
+    await set({ projectRail: current.result.projectRail, projectRailStyle: current.result.projectRailStyle })
   }
 })
