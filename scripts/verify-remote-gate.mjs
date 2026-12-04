@@ -44,6 +44,7 @@ import { cloudConfigPath, writeCloudConfig } from "../src/cloud.ts"
 import { serveRelayRequest, serveRelayWebSocket } from "../src/relay-agent.ts"
 import { connectRelay } from "../src/relay-connection.ts"
 import { launchHeadless } from "./lib/headless-browser.mjs"
+import { relayDevConfig } from "./lib/relay-dev-config.mjs"
 import { uploadAttachment } from "../packages/web/src/lib/attachmentUpload.ts"
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..")
@@ -1181,17 +1182,11 @@ try {
     const relayCwd = join(repo, "packages/relay")
     const identity = await generateClaimIdentity()
     const pubkey = await exportClaimPublicKey(identity.publicKey)
-    const seeded = spawn("nubx", ["-y", "wrangler", "kv", "key", "put", "claim:ada", JSON.stringify({ pubkey, tunnelId: "", port: PROXY + 3, claimedAt: Date.now(), renewedAt: Date.now() }), "--binding", "CLAIMS", "--local", "--persist-to", relayState], { cwd: relayCwd, env: wranglerEnv, stdio: "ignore" })
+    const seeded = spawn("nubx", ["-y", "wrangler", "kv", "key", "put", "claim:ada", JSON.stringify({ pubkey, pq: identity.pq.publicKey, tunnelId: "", port: PROXY + 3, claimedAt: Date.now(), renewedAt: Date.now() }), "--binding", "CLAIMS", "--local", "--persist-to", relayState], { cwd: relayCwd, env: wranglerEnv, stdio: "ignore" })
     const seededCode = await new Promise((done) => seeded.once("exit", done))
     if (seededCode !== 0) throw new Error(`seeding the claim failed with exit ${seededCode}`)
     const devConfig = join(relayState, "wrangler.dev.toml")
-    writeFileSync(devConfig, [
-      'name = "frizz-relay-dev"', `main = "${join(repo, "packages/relay/src/worker.ts")}"`, 'compatibility_date = "2026-08-24"', "",
-      "[vars]", 'FRIZZ_ZONE = "localhost"', "",
-      "[[durable_objects.bindings]]", 'name = "BOARD"', 'class_name = "Board"', "",
-      "[[migrations]]", 'tag = "v1"', 'new_sqlite_classes = ["Board"]', "",
-      "[[kv_namespaces]]", 'binding = "CLAIMS"', 'id = "aa4a9c11473d4511a556e3e3a6857058"', "",
-    ].join("\n"))
+    writeFileSync(devConfig, relayDevConfig())
     workerdRelay = spawn("nubx", ["-y", "wrangler", "dev", "-c", devConfig, "--port", String(WORKERD), "--ip", "127.0.0.1", "--persist-to", relayState], { cwd: relayCwd, env: wranglerEnv, stdio: "ignore" })
     const relayOrigin = `http://ada.localhost:${WORKERD}`
     const viaWorkerd = async (path, { cookie, method = "GET", body, headers = {} } = {}) => {

@@ -2,11 +2,16 @@ import { readFileSync, realpathSync, statSync, type Stats } from "node:fs"
 import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
+import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
   BoardSnapshot,
   BoardState,
   BoardDeltasInput,
+  BoardDoneInput,
+  BoardDonePage,
+  BoardThreadsInput,
+  BoardThreadsResult,
   BoardDeltasResult,
   AdoptThreadInput,
   AdoptThreadResult,
@@ -288,6 +293,7 @@ import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-t
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { projectTranscriptImageSizes } from "./image-size.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
@@ -2816,8 +2822,14 @@ export function createRouter(ctx: AppContext) {
     // long-gone worker as well as a dead broker daemon. Asking the broker bridge directly, as this first
     // did, was both a second implementation of the same question and blind to every non-broker row.
     const gone = ctx.tailer.ownerGone?.(slug) ?? false
-    if (retired.size === 0 && !gone) return page
-    return { ...page, messages: projectRetiredBackgroundOps(page.messages, retired, gone) }
+    // Every page leaves through here, so it is where each picture's size rides out (image-size.ts): to a
+    // read-and-answer caller, only for the files it may open (remote-reads.ts), as /local-image serves them.
+    const confined = accessOf(currentRequestOrigin()) === "read-and-answer"
+    const dirs = confined ? remoteProjectDirs(ctx.project.dir) : []
+    const mayRead = confined ? (path: string) => remoteReadablePath(path, dirs) : undefined
+    const sized = { ...page, messages: projectTranscriptImageSizes(page.messages, { dir: ctx.project.dir, home: homedir() }, mayRead) }
+    if (retired.size === 0 && !gone) return sized
+    return { ...sized, messages: projectRetiredBackgroundOps(sized.messages, retired, gone) }
   }
 
   function subAgentStoppable(slug: string, id: string): { sessionId: string; taskId: string; shell: boolean } | { sessionId: null; note: string | null } {
@@ -3086,8 +3098,30 @@ export function createRouter(ctx: AppContext) {
       output: BoardState,
       handler: async () => {
         const { board, seq } = await ctx.board.snapshotState()
-        return { board, seq, bootId: ctx.bootId }
+        // Less its Done threads past the newest DONE_WINDOW (board-window.ts): the page reads the rest
+        // with `boardDone` and `boardThreads` below.
+        return { board: windowBoard(board), seq, bootId: ctx.bootId }
       },
+    }),
+
+    // The Done threads a page's board left out (BoardSnapshot.olderDone): the next page of them as the
+    // Done list is scrolled, or the ones the command palette's search names. Read off the whole board,
+    // so a thread archived since the page's read is simply in its place.
+    boardDone: query({
+      input: BoardDoneInput,
+      output: BoardDonePage,
+      handler: async ({ input }) => {
+        const board = await ctx.board.snapshot()
+        return input.query !== undefined ? doneMatching(board, input.query, input.limit, input.before) : doneAfter(board, input.before, input.limit)
+      },
+    }),
+
+    // Threads by slug whatever the page's board holds: a route, a link or a lookup naming a Done thread
+    // it was not sent. Each comes with the threads it is a child of.
+    boardThreads: query({
+      input: BoardThreadsInput,
+      output: BoardThreadsResult,
+      handler: async ({ input }) => ({ threads: threadsBySlug(await ctx.board.snapshot(), input.slugs) }),
     }),
 
     // What changed after a board the client holds, as the catch-up a socket's resume sends — what the

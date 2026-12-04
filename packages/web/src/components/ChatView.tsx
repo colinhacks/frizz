@@ -1,10 +1,10 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, forwardRef } from "react"
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -14,6 +14,8 @@ import { stripFrontmatter } from "../lib/markdown.ts"
 import { useMarkdownHtml, useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
 import { splitComposerValue, splitProseAttachments } from "../lib/imagePaths.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
+import { useFramedPictureWidth } from "../lib/pictureWidth.ts"
+import { useProjectScope } from "../lib/projectScope.tsx"
 import { basename } from "../lib/paths.ts"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
 import { splitThreadKey } from "../lib/threadKey.ts"
@@ -55,7 +57,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -127,6 +129,7 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // ONE frame for every image the chat renders — border, inset mat, centered picture. See its module
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
+import { framedImageBox, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
 import { SnoozeCard } from "./SnoozeCard.tsx"
@@ -210,12 +213,10 @@ function useChildDrillSlug(): string | null {
 // prompt box until 2026-10-05; its verbs and the context reading moved into ThreadHeader, and the Goal
 // into the prompt box's rail.)
 /** What the one-thread pane hands the thread view it hosts: where acting on the thread takes
- *  the human, whether the header offers full screen, whether the rail stands beside it (full screen or in
- *  the three columns, unless the human put it away), and whether the thread was in the queue when it was
- *  opened, which draws it as its card does. */
+ *  the human, whether the rail stands beside it (full screen or in the three columns, unless the human put
+ *  it away), and whether the thread was in the queue when it was opened, which draws it as its card does. */
 export interface ThreadPaneHooks {
   exit: SurfaceExit
-  expand: boolean
   railBeside?: boolean
   queueWindow?: boolean
 }
@@ -855,7 +856,7 @@ type VirtualThreadRow =
   | ({ kind: "message"; restGap: string | null } & VirtualTranscriptMessageRow)
   // THE WORK BETWEEN THE WORKER'S FIRST WORDS AND ITS SIGN-OFF, as one elision hairline — see
   // lib/stretchFolds. It expands one way, into the rows it stood for.
-  | { key: string; kind: "fold"; rounds: number; calls: number; gap: number }
+  | { key: string; kind: "fold"; rounds: number; messages: number; calls: number; gap: number }
   | { key: "runtime-status"; kind: "runtime-status" }
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
@@ -937,6 +938,8 @@ export function RuntimeStatusLadder({
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
       return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} />
+    case "network-block":
+      return <NetworkBlockCard slug={slug} block={thread!.networkBlock!} />
     case "pending-ask":
       return <PendingAskCard ask={frozenPendingAsk(thread)!} />
     case "working":
@@ -2870,7 +2873,7 @@ function VirtualizedThreadTranscript({
               </div>
             ) : row.kind === "fold" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
-                <StretchFold rounds={row.rounds} calls={row.calls} onExpand={() => openFold(row.key)} />
+                <StretchFold rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={() => openFold(row.key)} />
               </div>
             ) : row.kind === "runtime-status" ? (
               <div className="px-6">
@@ -3012,11 +3015,15 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
             thread={thread}
             // The /full page is the one surface with a fullscreen to LEAVE, and it leaves through the
             // same slot it was entered by.
-            collapse={showReturnToQueue}
-            // The fullscreen door, before Retry — only where there
-            // is a drawer to leave, since the /full page is already there. The drawer mounted its own
-            // after the whole strip until 2026-10-09, so the icon sat on the other side of Retry here.
-            expand={Boolean(onClose) || pane?.expand === true}
+            //
+            // NOT IN THE PANE, either way (maintainer 2026-12-04: "the full screen icon's a little useless").
+            // There full screen is the sidebar hidden, which the line beside the thread (ThreadPane.tsx
+            // PaneEdgeToggle) and ⌘\ already do, and a door here swapped ⤢ for ⤡ as the layout changed.
+            collapse={showReturnToQueue && !pane}
+            // The fullscreen door, before Retry — only where there is a drawer to leave, since the /full
+            // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
+            // the icon sat on the other side of Retry here.
+            expand={Boolean(onClose)}
             onDoc={hasDoc ? () => pushDrawer("doc", thread.id) : undefined}
             onDone={() => markComplete.mutate(undefined, { onSuccess: onStatusApplied ?? pane?.exit.dismiss })}
             doneBusy={markComplete.isPending}
@@ -3517,28 +3524,32 @@ function prettyToolName(name: string): string {
 // The fold (lib/stretchFolds): the work between the worker's first words and its sign-off, as ONE elision
 // hairline, which is what the queue card drew there until the one-thread pane replaced it (maintainer
 // 2026-11-12, choosing it back over a meta-label row: "I kind of like the old hairline approach"). Its
-// words are the card's: the rounds the worker went round (each begun by a wake) and the tool calls folded,
-// then the hint. It expands ONE WAY and unmounts, as the card's did, so it carries no disclosure state.
-function StretchFold({ rounds, calls, onExpand }: { rounds: number; calls: number; onExpand: () => void }) {
-  const roundsLabel = rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : ""
-  const callsLabel = calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : ""
+// words are the card's: the rounds the worker went round (each begun by a wake), the messages other threads
+// sent in, and the tool calls folded, then the hint. It expands ONE WAY and unmounts, as the card's did, so
+// it carries no disclosure state.
+function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; messages: number; calls: number; onExpand: () => void }) {
+  const labels = [
+    rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : "",
+    messages > 0 ? `${messages} incoming message${messages === 1 ? "" : "s"}` : "",
+    calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : "",
+  ].filter(Boolean)
   return (
     <WakeDivider
       icon={FoldGlyph}
       marker="stretch-fold"
       onClick={onExpand}
-      ariaLabel={`Expand ${[roundsLabel, callsLabel].filter(Boolean).join(" and ") || "the work"} before the sign-off`}
+      ariaLabel={`Expand ${labels.join(" and ") || "the work"} before the sign-off`}
     >
-      {roundsLabel || callsLabel ? (
+      {labels.length > 0 ? (
         <>
-          <span className="shrink-0 tabular-nums">{roundsLabel || callsLabel}</span>
-          {roundsLabel && callsLabel && (
-            <>
-              {/* Wide only, as the card's was: on a phone's row the rounds are the count this line is for. */}
-              <span aria-hidden="true" className={`shrink-0 opacity-50 ${WAKE_DIVIDER_WIDE_ONLY}`}>·</span>
-              <span className={`shrink-0 tabular-nums ${WAKE_DIVIDER_WIDE_ONLY}`}>{callsLabel}</span>
-            </>
-          )}
+          {labels.map((label, i) => (
+            <Fragment key={label}>
+              {/* Wide only past the first, as the card's was: on a phone's row the first count is the one
+                  this line is for. */}
+              {i > 0 && <span aria-hidden="true" className={`shrink-0 opacity-50 ${WAKE_DIVIDER_WIDE_ONLY}`}>·</span>}
+              <span className={`shrink-0 tabular-nums ${i > 0 ? WAKE_DIVIDER_WIDE_ONLY : ""}`}>{label}</span>
+            </Fragment>
+          ))}
           <DividerHint />
         </>
       ) : (
@@ -3948,6 +3959,9 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 function ToolImageCard({ name, detail, outputImage, output, status, durationMs }: { name: string; detail?: string; outputImage: string; output?: string; status?: ToolStatus; durationMs?: number }) {
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState(false)
+  const project = useProjectScope()
+  const [frameRef, width] = useFramedPictureWidth()
+  const onLoad = useLoadedImageSize(outputImage)
   const bodyId = useId()
   const label = prettyToolName(name)
   const short = detail ? shortenTarget(detail) : undefined
@@ -3975,10 +3989,15 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                     would read "9f2c…c1.png". The alt names the real target instead, and the lightbox
                     viewer titles the picture from it (lib/lightbox.lightboxImageFor). */}
                 <img
-                  src={localImageUrl(outputImage)}
+                  ref={frameRef}
+                  src={width === undefined ? undefined : localImageUrl(outputImage, { project, width })}
+                  decoding="async"
                   alt={short ? `${label}: ${short}` : label}
                   data-local-path={outputImage}
+                  data-local-project={project}
                   data-local-image="true"
+                  style={framedImageBox(outputImage)}
+                  onLoad={onLoad}
                   onError={() => setBroken(true)}
                   className={`cursor-zoom-in ${FRAMED_IMAGE}`}
                 />
@@ -5488,6 +5507,9 @@ function ProseHtml({ md, wrap }: { md: string; wrap?: boolean }) {
 // the file already); `altText` overrides the a11y alt (else the basename).
 export function BlockImage({ path, hideCaption, altText }: { path: string; hideCaption?: boolean; altText?: string }) {
   const [broken, setBroken] = useState(false)
+  const project = useProjectScope()
+  const [frameRef, width] = useFramedPictureWidth()
+  const onLoad = useLoadedImageSize(path)
   if (broken) return <div className="font-mono-keep text-[12px] text-muted-70 break-all">{path}</div>
   const base = basename(path)
   return (
@@ -5495,15 +5517,36 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
       caption={hideCaption ? undefined : <figcaption className="bg-panel-2 px-2 pb-1.5 font-mono-keep text-[11px] text-muted-60 break-all">{base}</figcaption>}
     >
       <img
-        src={localImageUrl(path)}
+        ref={frameRef}
+        // At the frame's width (lib/pictureWidth.ts), and not before it is known. Never `loading="lazy"`
+        // while its box comes from the picture itself: one arriving as the reader scrolls up grows its row
+        // under them (see LightboxGallery's `lazy`).
+        src={width === undefined ? undefined : localImageUrl(path, { project, width })}
+        decoding="async"
         alt={altText ?? base}
         data-local-path={path}
+        data-local-project={project}
         data-local-image="true"
+        style={framedImageBox(path)}
+        onLoad={onLoad}
         onError={() => setBroken(true)}
         className={`cursor-zoom-in ${FRAMED_IMAGE}`}
       />
     </ImageFrame>
   )
+}
+
+// A framed picture's box is set from the size the server read (lib/imageSizes framedImageBox), before it
+// loads. Once it has, the decoded size is the authority: when it disagrees, a re-render sets the box from
+// it, so a size the server got wrong costs one late correction instead of a letterboxed picture. A shrunken
+// copy corrects only the shape (lib/imageSizes learnLoadedImageSize).
+function useLoadedImageSize(path: string): (e: SyntheticEvent<HTMLImageElement>) => void {
+  const [, settle] = useState(0)
+  return useCallback((e: SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight, currentSrc } = e.currentTarget
+    const known = knownImageSize(path)
+    if (learnLoadedImageSize(path, naturalWidth, naturalHeight, currentSrc || e.currentTarget.src) && known) settle((n) => n + 1)
+  }, [path])
 }
 
 // A standalone local NON-image attachment path (pdf/text/code/…): an openable file chip showing the
@@ -5737,6 +5780,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
           onArchived={queueDismiss?.dismiss}
           onDismissCancel={queueDismiss?.cancel}
           onSnoozed={queueDismiss?.dismiss}
+          recommended
         />
       </CardActions>
     ) : null
@@ -5869,6 +5913,24 @@ export function ProviderFaultCard({
   )
 }
 
+// ANTHROPIC REFUSED THE NETWORK, OR THERE WAS NONE (`cause: "offline"`). Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
+// rule. The provider's own line sits directly above it and already says what happened, why, and to check
+// the VPN or network, so this says only what that line cannot: that Frizz takes it from there (its probe
+// continues every blocked thread once the API answers). It never suggests turning a VPN ON, which would
+// be advice to get around Anthropic's supported regions. "Continue now" is for a route the probe cannot
+// see (a proxy only `claude` uses).
+export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNullable<ThreadViewData["networkBlock"]> }) {
+  const when = networkResumeWhen(block)
+  return (
+    <TranscriptCard data-network-block tone="caution" icon={block.cause === "offline" ? WifiOff : Globe} label={networkBlockLabel(block)}>
+      <span className={CARD_BODY}>
+        {when ? "Continuing automatically once Anthropic's API is reachable." : "Continue once Anthropic's API is reachable again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
 // The usage-limit pause card. Rendered ONLY from the server's TYPED limitPause — the same trust rule
 // as ProviderFaultCard, so an agent quoting a limit message into its own transcript can never
 // fabricate a "paused, resuming later" affordance.
@@ -5884,12 +5946,27 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
   const which = limitWindowName(pause.window)
   const when = limitResumeWhen(pause)
+  return (
+    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
+      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
+          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
+          card says only what THAT line cannot: what frizz is going to do about it. */}
+      <span className={CARD_BODY}>
+        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
+// "Continue now" on a fault Frizz would otherwise resume by itself (LimitPauseCard, NetworkBlockCard): a
+// manual override of the auto-resume — a turn-starting action exactly like a steer, so it takes the same
+// eager path: the row leaves the queue for the Active band and its bubble appears the instant it's
+// clicked, rather than after the injection round-trip. `continuing` disables only this button. One
+// component, so the cards cannot drift in what the button sends.
+function ContinueNowButton({ slug }: { slug: string }) {
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
-  // "Continue now" is a manual override of the auto-resume — a turn-starting action exactly like a
-  // steer, so it takes the same eager path: the row leaves the queue for the Active band and its bubble
-  // appears the instant it's clicked, rather than after the injection round-trip. `continuing` disables
-  // only this button.
   const continueNow = () => {
     setContinuing(true)
     // The message is a non-empty constant, so `started` is always true here; the reset-on-false is a
@@ -5902,24 +5979,16 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
     if (!started) setContinuing(false)
   }
   return (
-    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
-      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
-          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
-          card says only what THAT line cannot: what frizz is going to do about it. */}
-      <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
-      </span>
-      <CardActions>
-        <button
-          onClick={continueNow}
-          disabled={continuing}
-          onMouseDown={(e) => e.preventDefault()}
-          className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
-        >
-          Continue now
-        </button>
-      </CardActions>
-    </TranscriptCard>
+    <CardActions>
+      <button
+        onClick={continueNow}
+        disabled={continuing}
+        onMouseDown={(e) => e.preventDefault()}
+        className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
+      >
+        Continue now
+      </button>
+    </CardActions>
   )
 }
 

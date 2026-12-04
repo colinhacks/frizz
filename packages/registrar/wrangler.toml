@@ -1,6 +1,10 @@
 name = "frizz-registrar"
 main = "src/worker.ts"
 compatibility_date = "2026-08-24"
+# ML-DSA-65 in Web Crypto, which verifies the post-quantum half of every claim and handshake
+# (packages/shared/src/claim.ts). On by default from compatibility date 2026-10-01; named here so the
+# date can stay where it is. Without it every hybrid signature fails to verify.
+compatibility_flags = ["webcrypto_modern_algorithms"]
 
 # The Frizz account, not the personal one. Without this a non-interactive `wrangler deploy` fails with
 # "More than one account available but unable to select one" — a machine with several accounts cannot

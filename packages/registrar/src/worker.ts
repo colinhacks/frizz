@@ -115,8 +115,13 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
 }
 
-/** A claim is a few hundred bytes. Anything far past that is refused before it is parsed. */
-const MAX_CLAIM_BODY_BYTES = 8_192
+/**
+ * A hybrid claim is about 7.5 KB, nearly all of it the ML-DSA-65 key (1952 bytes) and signature (3309
+ * bytes) in base64url. Anything far past that is refused before it is parsed. A board keeps its claims
+ * under the 8,192 this was before the hybrid (claim.test.ts holds it there), so a registrar not yet
+ * deployed still reads them.
+ */
+const MAX_CLAIM_BODY_BYTES = 16_384
 
 /** The body as text, or null once it passes `limit` bytes; whatever is left is never read. */
 async function readAtMost(request: Request, limit: number): Promise<string | null> {
@@ -428,6 +433,8 @@ export default {
       if (!record) return json(404, { error: "not-found" })
       return json(200, {
         pubkeyHash: await sha256Hex(record.pubkey),
+        // Whether a hybrid claim has bound an ML-DSA key to the name yet: how far the migration has got.
+        postQuantum: typeof record.pq === "string",
         renewedAt: Math.floor(record.renewedAt / 3_600_000) * 3_600_000,
       })
     }

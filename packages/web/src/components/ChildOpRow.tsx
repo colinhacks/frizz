@@ -183,10 +183,6 @@ export function ChildOpRow({
   // A panel's rows have no arrow, so its step is what puts a nested row's mark under its parent's label:
   // the 12px mark slot and the 8px gap.
   const nestIndent = Math.min(Math.max((depth ?? 1) - 1, 0), 4) * (panel ? 20 : 13)
-  // Which of the ×'s two honest meanings this row's control carries. A running row only ever receives
-  // an `onDismiss` when the server said it is stoppable (lib/dismissChildOp.ts), so "running" here is
-  // always a real kill; everything else is retiring a finished op.
-  const dismissTone = running ? "running" : "settled"
   const openTitle = CHILD_OPEN_TITLE[kind]
   const rowTitle = ghRef ? undefined : title ?? (clickable ? openTitle : undefined)
 
@@ -361,8 +357,8 @@ export function ChildOpRow({
             onDismiss()
           }}
           onMouseDown={(e) => e.stopPropagation()}
-          title={CHILD_DISMISS_TITLE[dismissTone]}
-          aria-label={`${CHILD_DISMISS_VERB[dismissTone]} ${CHILD_DISMISS_NOUN[kind]}: ${label}`}
+          title={CHILD_DISMISS_TITLE}
+          aria-label={`${CHILD_DISMISS_VERB} ${CHILD_DISMISS_NOUN[kind]}: ${label}`}
           className={`shrink-0 rounded-sm p-0.5 text-muted-45 outline-none transition-colors hover:text-fg focus-visible:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 ${panel ? "-ml-1 self-center" : ""}`}
         >
           <X size={11} />

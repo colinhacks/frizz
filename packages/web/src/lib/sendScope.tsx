@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createListeners } from "./listeners.ts"
 
 // ONE SEND PER SURFACE (maintainer 2026-10-11: "drop the send answers button and instead have it such
@@ -53,8 +53,56 @@ export class ComposerSendHandle {
   subscribe = (listener: () => void): (() => void) => this.listeners.subscribe(listener)
 }
 
+// THE REST'S RECOMMENDED VERB, which Enter in an EMPTY prompt box presses (maintainer 2026-12-04: "if you
+// hit enter in the prompt box when there is a recommendation like a mark as done or a snooze button then
+// pressing enter even with an empty prompt box and no answers filled out should accept that
+// recommendation"). The button the card draws registers its own click here while it is drawn, so Enter
+// can only ever press a button the reader can see, through that button's own path: the pin question, the
+// session confirmation and the queue's exit all come with it. Whoever claimed last holds it, and a release
+// clears it only for its own claim, so a card unmounting after its successor mounted takes nothing away.
+export class RecommendedActionHandle {
+  private action: (() => void) | null = null
+  private listeners = createListeners()
+  claim(action: () => void): () => void {
+    this.action = action
+    this.listeners.notify()
+    return () => {
+      if (this.action !== action) return
+      this.action = null
+      this.listeners.notify()
+    }
+  }
+  /** Press it. False when no card draws one. */
+  run(): boolean {
+    if (!this.action) return false
+    this.action()
+    return true
+  }
+  present = (): boolean => this.action !== null
+  subscribe = (listener: () => void): (() => void) => this.listeners.subscribe(listener)
+}
+
+/** Register `action` as this surface's recommended verb while `active`. Through a ref, so the claim holds
+ *  across renders and always presses the newest closure. */
+export function useRecommendedAction(action: () => void, active: boolean): void {
+  const handle = useContext(SendScopeContext)?.recommended
+  const ref = useRef(action)
+  ref.current = action
+  useEffect(() => {
+    if (!handle || !active) return
+    return handle.claim(() => ref.current())
+  }, [handle, active])
+}
+
+/** Is a recommended verb drawn on this surface? */
+export function useRecommendedPresent(handle: RecommendedActionHandle | undefined): boolean {
+  return useSyncExternalStore(handle?.subscribe ?? never, handle?.present ?? absent, absent)
+}
+
 export interface SendScope {
   composer: ComposerSendHandle
+  /** The rest's recommended verb (Mark as done, Snooze), which Enter in an empty prompt box presses. */
+  recommended: RecommendedActionHandle
   /** The prompt box's send for the to-do list (AwaitingSteps), registered on EVERY surface, the phone bar's
    *  included. On the desktop it is the same send as `composer`; the phone bar registers it alone, since
    *  its cards' answers keep their own sheet. So a tick report and the words in the box always leave as
@@ -84,7 +132,8 @@ export function useComposerSendHandle(): ComposerSendHandle {
 export function useSendScope(composer: ComposerSendHandle, fenced: { stagedCount: number; takeAnswers: () => FencedTake | null }): SendScope {
   const { stagedCount, takeAnswers } = fenced
   const reply = useComposerSendHandle()
-  return useMemo(() => ({ composer, reply, fencedCount: stagedCount, takeFenced: takeAnswers }), [composer, reply, stagedCount, takeAnswers])
+  const recommended = useState(() => new RecommendedActionHandle())[0]
+  return useMemo(() => ({ composer, reply, recommended, fencedCount: stagedCount, takeFenced: takeAnswers }), [composer, reply, recommended, stagedCount, takeAnswers])
 }
 
 /** Is a prompt box registered on this handle? For the component that OWNS the scope, which sits above

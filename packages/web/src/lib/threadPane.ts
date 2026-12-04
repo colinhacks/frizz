@@ -1,7 +1,7 @@
 import { createContext, useContext, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
-import { closeDrawersById, showInPane, store } from "../store.ts"
+import { closeDrawersById, openThread, paneEnabled, showInPane, store } from "../store.ts"
 import { nextAfterDone } from "../groups.ts"
 import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
@@ -91,12 +91,47 @@ export function nextQueuedAfter(slug: string): string | null {
   return nextAfterDone(liveQueue(), (id) => id === slug, pinnedIds.has(slug), (id) => pinnedIds.has(id)) ?? null
 }
 
-// Set by the chord that moves on with a keyboard, so the caret lands in the next prompt box.
+// Set by the chord that moves on with a keyboard, and by a click that opens a thread, so the caret lands in
+// the next prompt box. Not by j/k: those step the queue from outside a text field, and a caret in the box
+// would take the next j as a letter.
 let focusNextComposer = false
 export function takeComposerFocus(): boolean {
   const taken = focusNextComposer
   focusNextComposer = false
   return taken
+}
+
+/**
+ * Put the caret in the pane's prompt box: on the next frame, or on a later one while the thread's column is
+ * still coming in. Gives up after two seconds, and as soon as anything else takes the focus (a card that focuses
+ * its own button, the sidebar's rename box), which is then the reader's to keep.
+ */
+export function focusPaneComposer(): () => void {
+  const from = document.activeElement
+  let frames = 120
+  let frame = requestAnimationFrame(function attempt() {
+    const now = document.activeElement
+    if (now && now !== from && now !== document.body) return
+    const box = document.querySelector<HTMLTextAreaElement>("[data-thread-chat-footer] textarea")
+    if (box && !box.disabled) {
+      box.focus({ preventScroll: true })
+      return
+    }
+    if (--frames > 0) frame = requestAnimationFrame(attempt)
+  })
+  return () => cancelAnimationFrame(frame)
+}
+
+/** CLICKING A THREAD OPENS IT WITH THE CARET IN ITS PROMPT BOX (maintainer 2026-12-04: "when you click on a
+ *  thread the prompt box should automatically focus"). On a desktop board only: a phone's thread opens
+ *  in a drawer, where a focused box would raise the keyboard over the transcript. */
+export function openThreadFocused(slug: string): void {
+  if (paneEnabled()) {
+    // The thread already in the pane is not mounted again, so nothing would read the flag.
+    if (store.paneSlug === slug) focusPaneComposer()
+    else focusNextComposer = true
+  }
+  openThread(slug)
 }
 
 /** Bring up what follows `slug`, or the prompt when nothing does. A no-op once the pane has moved on. */

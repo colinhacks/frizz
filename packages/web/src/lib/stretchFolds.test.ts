@@ -111,9 +111,13 @@ test("Snooze and Mark as done split stretches and fold pre-action work", () => {
 })
 
 test("a hairline counts the rounds begun inside it and every tool call, the lead's included", () => {
-  assert.deepEqual(foldCounts(reylo, { from: 2, to: 3, lead: 1 }), { rounds: 0, calls: 9 })
-  assert.deepEqual(foldCounts(reylo, { from: 5, to: 12 }), { rounds: 2, calls: 1 })
+  assert.deepEqual(foldCounts(reylo, { from: 2, to: 3, lead: 1 }), { rounds: 0, messages: 0, calls: 9 })
+  assert.deepEqual(foldCounts(reylo, { from: 5, to: 12 }), { rounds: 2, messages: 0, calls: 1 })
   // A background task's return re-invokes the worker as a wake boundary, not a user message.
   const returned: FoldMsg = { role: "assistant", kind: "event", text: "Background command completed", boundary: "wake" }
-  assert.deepEqual(foldCounts([human("Go."), work("a", 2), returned, work("b", 1)], { from: 1, to: 3 }), { rounds: 1, calls: 3 })
+  assert.deepEqual(foldCounts([human("Go."), work("a", 2), returned, work("b", 1)], { from: 1, to: 3 }), { rounds: 1, messages: 0, calls: 3 })
+  // Another thread's steer is counted, so a hairline over three of them never reads as one tool call alone.
+  const steer: FoldMsg = { role: "user", text: "Rebase onto main.", sessionPeer: { thread: { slug: "coordinator", title: "Coordinator" } } }
+  const steered = [human("Go."), say("On it."), steer, steer, work("Rebasing.", 1), steer, say("**Fixed**", true)]
+  assert.deepEqual(foldCounts(steered, stretchFoldRanges(steered, { running: false })[0]), { rounds: 0, messages: 3, calls: 1 })
 })

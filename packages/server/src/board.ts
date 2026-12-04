@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, activeBandThreadAt, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -35,6 +35,7 @@ import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { limitPauseIsStale, textResetInstant } from "./backend/usage-limit.ts"
+import { networkBlockAutoResumes, workerRouteUnverifiable } from "./backend/network-block.ts"
 import { getSettings } from "./settings.ts"
 
 // The read model is provenance-bound to the durable session registry. A session row exists only after
@@ -1216,12 +1217,12 @@ export function deriveChildHandoff(input: {
   runtime: RuntimeState
   actionableInteraction: boolean
   pendingAsk: boolean
-  limitPause: boolean
+  faultStop: boolean // a usage-limit stop or a network block: see faultStopped
   secretStanding: boolean
 }): boolean {
   if (!input.parentSlug || !input.queuesForHuman) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
-  if (input.limitPause || input.secretStanding) return false
+  if (input.faultStop || input.secretStanding) return false
   return true
 }
 
@@ -1247,13 +1248,13 @@ export function derivePlainReport(input: {
   standingQuestions: number
   humanSteps: boolean
   crashed: boolean
-  limitPause: boolean
+  faultStop: boolean // a usage-limit stop or a network block: see faultStopped
   providerError: boolean
 }): boolean {
   if (!input.needsYou) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
   if (input.pendingQuestion || input.standingQuestions > 0 || input.humanSteps) return false
-  if (input.crashed || input.limitPause || input.providerError) return false
+  if (input.crashed || input.faultStop || input.providerError) return false
   return true
 }
 
@@ -1368,6 +1369,10 @@ export function deriveNeedsYou(
   // stale ```awaiting fence from the rest BEFORE the kill must not bury it. The operator's own snooze
   // still wins (futureSnooze, checked first), so a card can be parked deliberately.
   if (limitPause) return true
+  // A NETWORK BLOCK QUEUES THE SAME WAY, for the same reason: every turn this thread takes is refused until
+  // the network changes, and only the human can change it. The scheduler continues it once the API
+  // answers again, and that continue clears the fault, which is what dequeues it.
+  if (tele?.networkBlock) return true
   // Completion is a handoff even when an older background registration still holds. Keep this
   // above the legacy park/CI excusals; only a newer delivery (checked above) can spend the handoff.
   if (tele?.lastFence?.kind === "done") return true
@@ -1699,7 +1704,7 @@ export function deriveAwaitingBackground(
   // deriveNeedsYou call for free (a limit pause was a queue EXCUSAL, so it returned false); now that a
   // limit fault is a hard queue MEMBER there, it would flip this fact-flag true — and with it
   // hasLiveOps client-side, spinning a dead thread — unless stopped here explicitly.
-  if (limitPause || tele?.providerError) return false
+  if (limitPause || tele?.networkBlock || tele?.providerError) return false
   // Any hard human gate or completion signal outranks this reason → the thread cards as THAT, not here.
   //
   // A REGISTERED QUESTION DOES NOT (2026-11-19). From 2026-08-26 an open one did, so the human would look
@@ -1913,6 +1918,24 @@ export function resolveRecurringPrompt(
     lastScheduleFiredAt: row.recurring_schedule_fired_at ?? undefined,
     lastCompactFiredAt: row.recurring_compact_fired_at ?? undefined,
   }
+}
+
+// A thread a provider fault STOPPED: a usage-limit kill or a network block. Both queue as failed and only
+// the human (or the fault clearing) moves them, so neither a parent thread nor a pin may quieten one. One
+// place, so the next stopping fault joins every reader at once.
+function faultStopped(limitPause: ThreadView["limitPause"], tele: Pick<SessionTelemetry, "networkBlock"> | undefined): boolean {
+  return Boolean(limitPause || tele?.networkBlock)
+}
+
+// The view of a network block (backend/network-block.ts). `autoResume` is the scheduler's own rule (the
+// outage's age and its refused continues), so the card never promises a continue the waker has written off.
+// `routeUnverifiable`: Claude is set to use a proxy the probe does not follow (workerRouteUnverifiable),
+// so the scheduler sends nothing on its word either. `stopped`: the human stopped the thread (row.exited),
+// which the scheduler honors by sending nothing (evalNetworkBlocks, deliveryContext).
+export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock"> | undefined, nowMs: number, routeUnverifiable = false, stopped = false): ThreadView["networkBlock"] {
+  const block = tele?.networkBlock
+  if (!block) return undefined
+  return { backend: "claude", cause: block.cause, at: block.at, autoResume: !routeUnverifiable && !stopped && networkBlockAutoResumes(block, nowMs) }
 }
 
 // Project a fold-observed limit fault onto the wire view: which window blew, when, when it comes back,
@@ -2374,7 +2397,7 @@ function sessionThreadView(
     runtime,
     actionableInteraction: interactionPresence.needsUser,
     pendingAsk: Boolean(tele?.pendingAsk),
-    limitPause: Boolean(limitPause),
+    faultStop: faultStopped(limitPause, tele),
     secretStanding: questions.some((q) => q.standing && q.spec.secret === true),
   })
   const needsYou = queuesForHuman && !handoffToParent
@@ -2422,7 +2445,7 @@ function sessionThreadView(
     // The shared predicate needsAction reads, over the fields this view carries, so the two cannot drift.
     humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, humanTodos }),
     crashed,
-    limitPause: Boolean(limitPause),
+    faultStop: faultStopped(limitPause, tele),
     providerError: Boolean(tele?.providerError && !tele.providerError.retrying),
   })
   const snoozedUntil = futureSnooze(row, nowMs)
@@ -2488,6 +2511,7 @@ function sessionThreadView(
     // Subscription window exhausted mid-turn — the credential is fine, so this is a WAIT, not a
     // sign-in. Drives the pause card and (while an auto-resume is promised) the queue excusal above.
     limitPause,
+    networkBlock: resolveNetworkBlock(tele, nowMs, tele?.networkBlock ? workerRouteUnverifiable(projectDir, nowMs) : false, row.exited === 1),
     providerError,
     kind: "session",
     foreign: false,
@@ -3212,12 +3236,16 @@ export function createBoard(
     const shipped = new Map<string, ThreadView>()
     for (const t of threads) shipped.set(t.id, t)
     shippedViews = shipped
+    // The Done band's true size: a page's board holds only its newest Done threads (board-window.ts).
+    let doneCount = 0
+    for (const t of threads) if (doneBandThread(t)) doneCount++
     return {
       ...base,
       threads,
       errors: [],
       warnings: [],
       errorItems: [],
+      doneCount,
     }
   }
 
@@ -3290,12 +3318,7 @@ export function createBoard(
   // a 470-thread board, per project. The differ already holds every thread's current view; all a resume
   // adds is a seq per thread and a tombstone per removal, so it reaches back the whole boot at the cost
   // of the threads that changed, and holds no superseded view at all.
-  const deltasSince = (seq: number): BoardDelta[] | null => {
-    const d = differ.since(seq)
-    if (!d) return null
-    if (d.upserts.length === 0 && d.removed.length === 0 && !d.meta) return []
-    return [{ type: "board-delta", seq: d.seq, from: seq, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }]
-  }
+  const deltasSince = (seq: number): BoardDelta[] | null => catchUpDeltas(differ, seq, bootId)
 
   // FULL rebuild: recompute registered-file migration metadata, then assemble.
   async function rebuildOnce(): Promise<BoardSnapshot> {
