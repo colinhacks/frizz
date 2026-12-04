@@ -66,7 +66,7 @@ export function PhoneSettingsButton() {
   // gear opens: the gear is the phone's only sign of an update (updateNews has the rule and its history).
   const supervisor = useSupervisorStatus().data ?? null
   const updateBadge = updateNews({ update: canUpdateRestart(supervisor), version: supervisor?.version, updateVersion: supervisor?.updateVersion }) !== "none"
-  // AN UPDATE UNDER WAY WEARS THE RING FROM THE TAP TO THE RELOAD (2026-12-05), from this tab or another,
+  // AN UPDATE UNDER WAY WEARS THE RING FROM THE TAP TO THE RELOAD (2026-12-04), from this tab or another,
   // read off the same state as the Settings row's "Updating…" (RestartFrizzButton.tsx updateInFlight). It
   // read the launcher's download view alone until then, which arrives a poll or more after the tap and
   // is gone again while the new build starts, so a sheet closed in either gap showed the still dot.
