@@ -175,6 +175,12 @@ export type AuditAction =
   | "interactionResolve"
   | "commandWatchArm"
   | "monitorArm"
+  /** A schedule was written, removed or run by hand (router.ts, 2026-12-05). Each of its runs is
+   *  recorded as a `dispatch` whose `detail.schedule` names it. */
+  | "scheduleCreate"
+  | "scheduleUpdate"
+  | "scheduleDelete"
+  | "scheduleRunNow"
   /** A thread was moved to another permission mode. `detail` has `from`, `to` and how it took effect. */
   | "setThreadPermission"
   /**
