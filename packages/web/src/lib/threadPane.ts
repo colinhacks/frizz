@@ -2,7 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from "react"
 import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, showInPane, store } from "../store.ts"
-import { rowsDoneMayOpen } from "../groups.ts"
+import { nextAfterDone } from "../groups.ts"
 import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 import { createListeners } from "./listeners.ts"
@@ -85,14 +85,10 @@ function liveQueue(): string[] {
   return queueIds.filter((id) => !left.has(id))
 }
 
-/** The thread after `slug`, wrapping to the first; null when nothing else is waiting. A pinned row only
- *  off a pinned thread (groups `rowsDoneMayOpen`); stepping row by row (`stepPane`) still reaches one. */
+/** The thread after `slug` (groups `nextAfterDone`); null when nothing else is waiting. Stepping row by row
+ *  (`stepPane`) still reaches a pin. */
 export function nextQueuedAfter(slug: string): string | null {
-  const live = rowsDoneMayOpen(liveQueue(), pinnedIds.has(slug), (id) => pinnedIds.has(id))
-  const rest = live.filter((id) => id !== slug)
-  if (rest.length === 0) return null
-  const at = live.indexOf(slug)
-  return at === -1 ? rest[0]! : rest[at % rest.length]!
+  return nextAfterDone(liveQueue(), (id) => id === slug, pinnedIds.has(slug), (id) => pinnedIds.has(id)) ?? null
 }
 
 // Set by the chord that moves on with a keyboard, so the caret lands in the next prompt box.
