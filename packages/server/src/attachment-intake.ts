@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
+  ATTACHMENT_BINARY_TYPE,
   ATTACHMENT_MAX_BASE64_CHARS,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_MAX_PIECES,
+  ATTACHMENT_PIECE_BYTES,
   ATTACHMENT_PIECE_MAX_BASE64_CHARS,
   isAllowedAttachmentName,
 } from "@frizz/shared/attachments"
@@ -13,8 +15,10 @@ import {
 // format in @frizz/shared ATTACHMENT_EXTENSIONS) lands on DISK, outside the repo, under the project's state
 // dir, and the client inserts the returned absolute path into the message text. Workers open it with their
 // Read/file tool; the chat renders images via /local-image and non-image files as an openable chip (both
-// roots include the attachments dir). JSON base64 keeps the route dependency-free. The extension allowlist +
-// the char cap are the only trust gates; the file keeps the name it was uploaded under, in a folder of its own.
+// roots include the attachments dir). A file arrives as its own bytes (ATTACHMENT_BINARY_TYPE, its name in the
+// query) or as base64 in JSON, the only form until 2026-12-04 and still what an older page sends. The extension
+// allowlist + the size cap are the only trust gates; the file keeps the name it was uploaded under, in a folder
+// of its own.
 //
 // Two callers, one intake. The launcher answers a browser's upload itself (restart-supervisor.ts), so it never
 // waits on the child's thread, which stalls for seconds at a time under load; the child's own /attach route
@@ -46,6 +50,36 @@ export type AttachmentRoute = "whole" | "piece" | "commit"
 export function attachmentAnswer(result: AttachmentIntake): Record<string, unknown> {
   if (result.status !== 200) return { error: result.error }
   return "path" in result ? { path: result.path } : { piece: result.piece }
+}
+
+/**
+ * One upload request's body as intakeAttachment reads it. A binary body (ATTACHMENT_BINARY_TYPE) is the file's
+ * bytes, with the fields JSON would have carried beside them read from the query; anything else is JSON.
+ */
+export function attachmentRequestBody(contentType: string | undefined, query: URLSearchParams, raw: Buffer): { body: unknown } | { error: string } {
+  if (contentType?.split(";")[0]?.trim().toLowerCase() === ATTACHMENT_BINARY_TYPE) {
+    const part = query.get("part")
+    return {
+      body: {
+        name: query.get("name") ?? undefined,
+        upload: query.get("upload") ?? undefined,
+        part: part !== null && /^\d{1,6}$/.test(part) ? Number(part) : undefined,
+        bytes: raw,
+      },
+    }
+  }
+  try {
+    return { body: JSON.parse(raw.toString("utf8")) as unknown }
+  } catch {
+    return { error: ATTACHMENT_INVALID_JSON }
+  }
+}
+
+/** A body's file bytes: `bytes` from a binary request, or `data` decoded from JSON's base64. Undefined past the cap. */
+function fileBytes(fields: { data?: unknown; bytes?: unknown }, maxBytes: number, maxBase64Chars: number): Buffer | undefined {
+  if (Buffer.isBuffer(fields.bytes)) return fields.bytes.byteLength <= maxBytes ? fields.bytes : undefined
+  if (typeof fields.data === "string" && fields.data.length <= maxBase64Chars) return Buffer.from(fields.data, "base64")
+  return undefined
 }
 
 /** Judge one parsed upload body for `route` and act on it under `stateDir`. See storeAttachment. */
@@ -85,10 +119,12 @@ function attachmentFileName(name: string): string {
  * a synchronous write holds up every other request for as long as the disk takes.
  */
 export async function storeAttachment(stateDir: string, body: unknown): Promise<AttachmentIntake> {
-  const { name, data } = (body && typeof body === "object" ? body : {}) as { name?: unknown; data?: unknown }
+  const fields = (body && typeof body === "object" ? body : {}) as { name?: unknown; data?: unknown; bytes?: unknown }
+  const { name } = fields
   if (typeof name !== "string" || !isAllowedAttachmentName(name)) return { status: 400, error: ATTACHMENT_UNSUPPORTED }
-  if (typeof data !== "string" || data.length > ATTACHMENT_MAX_BASE64_CHARS) return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
-  return { status: 200, path: await writeAttachment(stateDir, name, Buffer.from(data, "base64")) }
+  const bytes = fileBytes(fields, ATTACHMENT_MAX_BYTES, ATTACHMENT_MAX_BASE64_CHARS)
+  if (!bytes) return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
+  return { status: 200, path: await writeAttachment(stateDir, name, bytes) }
 }
 
 async function writeAttachment(stateDir: string, name: string, buf: Buffer): Promise<string> {
@@ -106,7 +142,7 @@ async function writeAttachment(stateDir: string, name: string, buf: Buffer): Pro
 
 // PIECES (ATTACHMENT_PIECE_BYTES in @frizz/shared/attachments has why a file is split at all). The browser
 // names an upload with a random id, sends its pieces in any order and several at once, each to `/attach/piece`
-// as `{ upload, part, data }`, and once every one is taken, sends `{ upload, parts, name }` to `/attach/commit`.
+// as `{ upload, part, data }` (or as its bytes, `?upload=&part=`), and once every one is taken, sends `{ upload, parts, name }` to `/attach/commit`.
 // The commit joins them into the file a whole upload would have written and answers with its path. A piece
 // waits in the state dir's `attachment-pieces/<upload>/`, outside `attachments/`, so nothing half-sent is ever
 // a path /local-image or a worker could be handed. The same gates hold as for a whole file: only a caller who
@@ -129,17 +165,17 @@ function isPart(value: unknown, below: number): value is number {
 }
 
 async function storeAttachmentPiece(stateDir: string, body: unknown): Promise<AttachmentIntake> {
-  const { upload, part, data } = (body && typeof body === "object" ? body : {}) as { upload?: unknown; part?: unknown; data?: unknown }
+  const fields = (body && typeof body === "object" ? body : {}) as { upload?: unknown; part?: unknown; data?: unknown; bytes?: unknown }
+  const { upload, part } = fields
   if (typeof upload !== "string" || !UPLOAD_ID.test(upload) || !isPart(part, ATTACHMENT_MAX_PIECES)) {
     return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
   }
-  if (typeof data !== "string" || data.length === 0 || data.length > ATTACHMENT_PIECE_MAX_BASE64_CHARS) {
-    return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
-  }
+  const bytes = fileBytes(fields, ATTACHMENT_PIECE_BYTES, ATTACHMENT_PIECE_MAX_BASE64_CHARS)
+  if (!bytes || bytes.byteLength === 0) return { status: 400, error: ATTACHMENT_BAD_PAYLOAD }
   await sweepAbandonedPieces(stateDir)
   const dir = piecesOf(stateDir, upload)
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, String(part)), Buffer.from(data, "base64"))
+  await writeFile(join(dir, String(part)), bytes)
   return { status: 200, piece: part }
 }
 

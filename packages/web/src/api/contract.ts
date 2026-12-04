@@ -27,6 +27,10 @@ import type {
   BoardSnapshot,
   BoardState,
   BoardDeltasInput,
+  BoardDoneInput,
+  BoardDonePage,
+  BoardThreadsInput,
+  BoardThreadsResult,
   BoardDeltasResult,
   Settings,
   DispatchInput,
@@ -103,6 +107,7 @@ import type {
   SetThreadSnoozeInput,
   TranscriptMessage,
   TranscriptPage,
+  ThreadFiles,
   TranscriptEarlierInput,
   GithubStatus,
   GithubAccount,
@@ -230,8 +235,14 @@ export interface Api {
   boardState(): Promise<BoardState>
   // The deltas after (bootId, seq), or `resync`: the Console's poll for a project whose /ws never opened.
   boardDeltas(input: BoardDeltasInput): Promise<BoardDeltasResult>
+  // The Done threads the board read left out (BoardSnapshot.olderDone): a page after a cursor, or a search.
+  boardDone(input: BoardDoneInput): Promise<BoardDonePage>
+  // Threads by slug, whatever the board read held: a route or a link to a Done thread it left out.
+  boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
   threadTranscript(input: { slug: string }): Promise<TranscriptPage>
+  // The latest page's file groups alone: the Focus Rail's refresh when the socket keeps the messages current.
+  threadFiles(input: { slug: string }): Promise<ThreadFiles>
   threadTranscriptEarlier(input: TranscriptEarlierInput): Promise<TranscriptPage>
   // The thread's answered registered questions, which the transcript keeps drawing where they stood.
   threadSettledQuestions(input: { slug: string }): Promise<ThreadSettledQuestionsResult>
@@ -549,8 +560,11 @@ export const PROCEDURES = {
   board: "query",
   boardState: "query",
   boardDeltas: "query",
+  boardDone: "query",
+  boardThreads: "query",
   threadBody: "query",
   threadTranscript: "query",
+  threadFiles: "query",
   threadSettledQuestions: "query",
   threadRegisteredDone: "query",
   threadTranscriptEarlier: "query",

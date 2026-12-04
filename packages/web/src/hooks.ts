@@ -11,6 +11,8 @@ import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
 import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
+import { transcriptFedBySocket } from "./api/transcript-live.ts"
+import { commitTranscriptPage, threadFilesTicket, ticketTranscriptPage } from "./lib/threadFilesRefresh.ts"
 import { mergeOptimistic, preserveMessageIdentity, isTranscriptStale, newestRenderedAt } from "./lib/transcript-sync.ts"
 import { pendingInteractionsKey } from "./api/interaction-cache.ts"
 import { reconcileLatestPage, type PaginatedTranscriptData } from "./lib/transcriptPagination.ts"
@@ -330,10 +332,13 @@ export function latestConfirmation(dataUpdatedAt: number | undefined, newestRend
 // exactly the one the hook would have written.
 // Preserve optimistic sends across a poll refetch too (not just the socket push) — see mergeOptimistic.
 async function fetchTranscript(qc: QueryClient, slug: string): Promise<TranscriptData> {
+  const ticket = threadFilesTicket(slug)
   const res = await rpc.threadTranscript({ slug })
   const prev = qc.getQueryData<TranscriptData>(["transcript", slug])
   const reconciled = reconcileLatestPage(prev as PaginatedTranscriptData | undefined, res)
-  return {
+  // The page carries the rail's file groups too. Whether they are written is decided when React Query
+  // commits this result, not here: a read a refetch replaced is never committed (commitTranscriptPage).
+  return ticketTranscriptPage({
     ...reconciled,
     // preserveMessageIdentity: unchanged messages keep their previous object so memoized rows
     // bail out of re-render — a refetch repaints only what actually changed.
@@ -341,7 +346,7 @@ async function fetchTranscript(qc: QueryClient, slug: string): Promise<Transcrip
       prev?.messages,
       mergeOptimistic(prev?.messages, reconciled.messages as ChatMessage[]),
     ),
-  }
+  }, slug, ticket)
 }
 
 /** How long a navigation waits for a thread's transcript before it goes ahead without it. */
@@ -355,7 +360,7 @@ export const WARM_TRANSCRIPT_MS = 300
 // costs the click at most that long and the surface's own query takes over from there.
 export function warmTranscript(qc: QueryClient, slug: string, capMs = WARM_TRANSCRIPT_MS): Promise<void> {
   if (qc.getQueryData(["transcript", slug]) !== undefined) return Promise.resolve()
-  const read = qc.prefetchQuery({ queryKey: ["transcript", slug], queryFn: () => fetchTranscript(qc, slug), gcTime: REVISIT_GC_MS })
+  const read = qc.prefetchQuery({ queryKey: ["transcript", slug], queryFn: () => fetchTranscript(qc, slug), structuralSharing: commitTranscriptPage, gcTime: REVISIT_GC_MS })
   return Promise.race([read, new Promise<void>((resolve) => setTimeout(resolve, capMs))])
 }
 
@@ -373,13 +378,24 @@ export function useTranscript(slug: string, opts: { poll: boolean }) {
   const query = useQuery({
     queryKey: ["transcript", slug],
     queryFn: () => fetchTranscript(qc, slug),
+    // Where a page read's file groups are committed, or not (lib/threadFilesRefresh.ts). Both reads of this
+    // key (here and warmTranscript) set it, since a query keeps the options of whichever set them last.
+    structuralSharing: commitTranscriptPage,
     // A typed per-subscription transport rejection (logical overflow or aggregate read budget) never
     // interval-polls: keep the last complete copy visible and let the banner offer explicit one-shot
     // refresh/retry actions. An overflowed slug is still kept fresh — one paged HTTP pull per activity
     // edge, owned centrally by api/transcript-live.ts. Ordinary SSE fallback still polls exactly as before.
     refetchInterval: opts.poll && !socket && !transportFallback ? 1500 : false,
     // A window focus is one bounded HTTP read; under a transport pause it is the cheapest recovery there is.
-    refetchOnWindowFocus: true,
+    // Not while the socket's push feeds this transcript (transcriptFedBySocket): that read would be the
+    // window a second time, on every return to the app. The file groups the page also carries are
+    // refreshed by a read of their own while the rail lists them (lib/threadFilesRefresh.ts).
+    refetchOnWindowFocus: () => !transcriptFedBySocket(slug),
+    // The network coming back (a phone changing networks) is the same return: the socket's reconnect
+    // resubscribes naming the window held and gets the tail. Read here as well, the window came down
+    // twice, and the resubscribe, sent before this read landed, named the stale window (driven
+    // 2026-12-04: 13 new messages sent twice).
+    refetchOnReconnect: () => !transcriptFedBySocket(slug),
     // Serve a revisited thread from cache instead of re-reading it — see transcriptStaleTime above for
     // the activity gate that keeps that from ever showing a transcript the board says has moved on.
     // Nothing that keeps a LIVE thread live goes through here: the socket push writes the cache

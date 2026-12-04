@@ -1,4 +1,4 @@
-import { ArrowUpRight, House, Settings as SettingsIcon } from "lucide-react"
+import { House, Settings as SettingsIcon } from "lucide-react"
 import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
@@ -10,6 +10,7 @@ import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
+import { ExternalMark } from "./ui/ExternalMark.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
@@ -190,10 +191,8 @@ function RailCrumb({ onConsole }: { onConsole: boolean }) {
       {name === null ? (
         <span className="identity-placeholder w-24" aria-hidden="true" />
       ) : githubRepo ? (
-        // `items-baseline` so the arrow can stand on the name's cap band: `self-baseline` and the
-        // browser-computed `0.5em - 0.5cap` put a symmetric 1em glyph's ink there in any font (STATUS_ROW_CRUMB_CHEVRON
-        // does the same). The arrow paints 10 of its 24 units, centered, so `-mx-[0.29em]` collapses its box onto
-        // its ink and the `gap-1` is 4px of INK between the name and the arrow — RepoLink's numbers.
+        // `items-baseline` so the arrow (ExternalMark) can stand on the name's cap band, and the `gap-1` is 4px of
+        // INK between the name and the arrow, as in RepoLink.
         <a
           href={`https://github.com/${githubRepo}`}
           target="_blank"
@@ -204,7 +203,7 @@ function RailCrumb({ onConsole }: { onConsole: boolean }) {
           className="group flex min-w-0 items-baseline gap-1 rounded-sm font-semibold text-fg/90 no-underline outline-none transition-colors hover:text-fg focus-visible:text-fg focus-visible:ring-1 focus-visible:ring-border-strong"
         >
           <span className="min-w-0 truncate underline-offset-2 group-hover:underline group-focus-visible:underline">{name}</span>
-          <ArrowUpRight aria-hidden="true" className="-mx-[0.29em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-muted-70 transition-colors group-hover:text-fg group-focus-visible:text-fg" />
+          <ExternalMark className="text-muted-70 transition-colors group-hover:text-fg group-focus-visible:text-fg" />
         </a>
       ) : (
         <span className="min-w-0 truncate font-semibold text-fg/90">{name}</span>

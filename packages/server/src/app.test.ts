@@ -2,6 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
+import { brotliDecompressSync } from "node:zlib"
 import { basename, dirname, join } from "node:path"
 import { createApp, resolveLocalImage, type AppOptions } from "./app.ts"
 import type { AppContext } from "./context.ts"
@@ -572,6 +573,57 @@ test("/_frizz/local-file serves a PDF inline, an HTML page as a sandboxed docume
   assert.equal((await get(join(dir, "report (final).pdf"), { headers: { host: `127.0.0.1:${port}`, origin: "https://evil.example" } })).status, 403)
 })
 
+test("/_frizz/local-file revalidates: an unchanged file is a bodiless 304, a rewritten one is new, and a page goes out compressed", async () => {
+  const port = 49_238
+  const app = originTestApp(port, undefined, {}, undefined, { storage: { registeredCheckoutPaths: () => [] } as unknown as AppContext["storage"] })
+  const dir = mkdtempSync(join(tmpdir(), "frizz-local-file-etag-"))
+  const headers = { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin" }
+  const get = (path: string, extra: Record<string, string> = {}) =>
+    app.request(`http://127.0.0.1:${port}/_frizz/local-file?path=${encodeURIComponent(path)}`, { headers: { ...headers, ...extra } })
+  // A worker's mockup: markup repeated, as a page of cards is.
+  const markup = `<!doctype html><title>Options</title>${"<section class=card><h2>Option</h2><p>A card a worker drew.</p></section>".repeat(400)}`
+  const page = join(dir, "options.html")
+  writeFileSync(page, markup)
+
+  const first = await get(page, { "accept-encoding": "gzip, deflate, br" })
+  assert.equal(first.status, 200)
+  assert.equal(first.headers.get("cache-control"), "private, no-cache")
+  assert.equal(first.headers.get("content-encoding"), "br")
+  assert.equal(first.headers.get("content-length"), null, "the file's length is not the compressed body's")
+  const compressed = Buffer.from(await first.arrayBuffer())
+  assert.ok(compressed.length < markup.length / 10, `${compressed.length} bytes for a ${markup.length}-byte page`)
+  assert.equal(brotliDecompressSync(compressed).toString(), markup)
+  // The sandbox and the rest of the page's headers ride along unchanged.
+  assert.match(first.headers.get("content-security-policy") ?? "", /^sandbox allow-scripts /u)
+  const etag = first.headers.get("etag") ?? ""
+  assert.match(etag, /^W\/"/u)
+
+  assert.match(first.headers.get("vary") ?? "", /\bAccept-Encoding\b/u)
+  const again = await get(page, { "if-none-match": etag, "accept-encoding": "br" })
+  assert.equal(again.status, 304)
+  assert.match(again.headers.get("vary") ?? "", /\bAccept-Encoding\b/u, "a 304 names what the answer varies with, as its 200 did")
+  assert.equal((await again.arrayBuffer()).byteLength, 0)
+  assert.equal(again.headers.get("etag"), etag)
+
+  // Rewritten in place, even to the same length: a new tag, and the new bytes.
+  writeFileSync(page, markup.replace("Options", "Choices"))
+  const rewritten = await get(page, { "if-none-match": etag })
+  assert.equal(rewritten.status, 200)
+  assert.notEqual(rewritten.headers.get("etag"), etag)
+  assert.equal(rewritten.headers.get("content-encoding"), null, "no accept-encoding, no compression")
+  assert.match(rewritten.headers.get("vary") ?? "", /\bAccept-Encoding\b/u, "the uncompressed page varies too")
+  assert.match(await rewritten.text(), /<title>Choices<\/title>/u)
+
+  // A PDF is compressed inside already: whole, as before, but revalidated the same way.
+  const pdf = join(dir, "report.pdf")
+  writeFileSync(pdf, Buffer.from("%PDF-1.7\n" + "x".repeat(4000)))
+  const report = await get(pdf, { "accept-encoding": "br" })
+  assert.equal(report.headers.get("content-encoding"), null)
+  assert.doesNotMatch(report.headers.get("vary") ?? "", /Accept-Encoding/u, "a PDF is never compressed, so it varies with nothing")
+  assert.equal(report.headers.get("content-length"), "4009")
+  assert.equal((await get(pdf, { "if-none-match": report.headers.get("etag") ?? "" })).status, 304)
+})
+
 test("/_frizz/local-visualization binds a directive basename to the owning thread session", async () => {
   const port = 49_234
   const projectDir = mkdtempSync(join(tmpdir(), "frizz-inline-vis-route-"))
@@ -739,6 +791,51 @@ test("/_frizz/attach/piece and /commit join a file sent in pieces, in any order,
   ]) assert.deepEqual(await post("attach/piece", body), { status: 400, json: { error: "bad payload" } }, JSON.stringify(body).slice(0, 80))
   assert.equal((await post("attach/commit", { upload, parts: ATTACHMENT_MAX_PIECES + 1, name: "a.png" })).json.error, "bad payload")
   assert.equal((await post("attach/commit", { upload, parts: 0, name: "a.png" })).json.error, "bad payload")
+})
+
+test("/_frizz/attach and /attach/piece take a file's own bytes, its name or place in the query, under the same gates", async () => {
+  const port = 49_239
+  const stateDir = mkdtempSync(join(tmpdir(), "frizz-attach-binary-"))
+  const app = originTestApp(port, undefined, {}, stateDir)
+  const put = async (route: string, bytes: Buffer) => {
+    const res = await app.request(`http://127.0.0.1:${port}/_frizz/${route}`, {
+      method: "POST",
+      headers: { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin", "content-type": "application/octet-stream" },
+      body: new Uint8Array(bytes),
+    })
+    return { status: res.status, json: (await res.json()) as { path?: string; piece?: number; error?: string } }
+  }
+  const file = Buffer.alloc(ATTACHMENT_PIECE_BYTES * 2 + 1000)
+  for (let i = 0; i < file.length; i++) file[i] = (i * 7) % 251
+
+  // Whole: the bytes as sent, under the name as uploaded (a `#` and spaces survive the query).
+  const small = file.subarray(0, 5000)
+  const whole = await put(`attach?name=${encodeURIComponent("Screenshot #2 at 9.41.png")}`, small)
+  assert.equal(whole.status, 200, JSON.stringify(whole.json))
+  assert.equal(basename(whole.json.path ?? ""), "Screenshot #2 at 9.41.png")
+  assert.ok(readFileSync(whole.json.path ?? "").equals(small))
+  assert.equal((await put("attach?name=tool.exe", small)).json.error, "unsupported file type")
+  assert.equal((await put("attach", small)).json.error, "unsupported file type", "no name")
+
+  // Pieces: binary bodies, joined by the same JSON commit.
+  const upload = "0123456789abcdef0123456789abcdef"
+  for (const part of [2, 0, 1]) {
+    const piece = file.subarray(part * ATTACHMENT_PIECE_BYTES, (part + 1) * ATTACHMENT_PIECE_BYTES)
+    assert.deepEqual(await put(`attach/piece?upload=${upload}&part=${part}`, piece), { status: 200, json: { piece: part } })
+  }
+  const commit = await app.request(`http://127.0.0.1:${port}/_frizz/attach/commit`, {
+    method: "POST",
+    headers: { host: `127.0.0.1:${port}`, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    body: JSON.stringify({ upload, parts: 3, name: "IMG_7630.PNG" }),
+  })
+  const done = (await commit.json()) as { path?: string }
+  assert.ok(readFileSync(done.path ?? "").equals(file), "the joined file is not the file sent")
+
+  for (const query of [`upload=../../etc&part=0`, `upload=${upload}&part=-1`, `upload=${upload}&part=1.5`, `upload=${upload}&part=${ATTACHMENT_MAX_PIECES}`, `upload=${upload}`]) {
+    assert.deepEqual(await put(`attach/piece?${query}`, small), { status: 400, json: { error: "bad payload" } }, query)
+  }
+  assert.deepEqual(await put(`attach/piece?upload=${upload}&part=0`, Buffer.alloc(0)), { status: 400, json: { error: "bad payload" } }, "an empty piece")
+  assert.deepEqual(await put(`attach/piece?upload=${upload}&part=0`, Buffer.alloc(ATTACHMENT_PIECE_BYTES + 1)), { status: 400, json: { error: "bad payload" } }, "more than a piece")
 })
 
 // The /events board stream was the single reason a healthy Ctrl-C never finished: Hono wires

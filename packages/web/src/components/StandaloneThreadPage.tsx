@@ -5,6 +5,7 @@ import { useBoard, useThreadSnapshot } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
 import { displayTitle } from "../groups.ts"
 import { resolveThreadRoute } from "../lib/threadRouteState.ts"
+import { useThreadLookup } from "../lib/doneHistory.ts"
 import { setFaviconBadge } from "../lib/faviconBadge.ts"
 import { SPLIT_QUERY } from "../lib/breakpoints.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -44,7 +45,9 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
   // Its thread through its own subscription, not looked up on the tracked board (hooks.ts
   // useThreadSnapshot): this page re-renders on every delta of a thread that is working.
   const tracked = useThreadSnapshot(slug)
-  const route = resolveThreadRoute(board, slug, () => tracked)
+  // A thread the board read left out (an older Done one) is read by its slug before it is called missing.
+  const lookup = useThreadLookup(slug, tracked !== undefined)
+  const route = resolveThreadRoute(board, slug, () => tracked, lookup)
   const thread = route.kind === "found" ? route.thread : undefined
   const projectDir = board?.projectDir
 

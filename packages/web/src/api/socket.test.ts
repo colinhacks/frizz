@@ -465,8 +465,14 @@ test("socket transport bounds oversized frames, only resets reconnect backoff af
     assert.equal(reads.length, 1)
     assert.deepEqual(liveBoard()?.threads.map((t) => t.id), ["a"], "and the board stayed on screen through the drop")
 
-    // The ring has rolled past seq 6: the server says so, the board is read again, and the new seq is
-    // named on the same socket.
+    // However long the drop, the server answers with ONE catch-up made for the seq named (`from`): each
+    // thread that changed, as it stands now, and each one removed. It applies with no read.
+    again.message({ t: "event", event: { type: "board-delta", seq: 8, from: 6, bootId: "boot-test", upserts: [{ ...thread("a"), title: "moved" } as never, thread("b") as never], removed: [] } })
+    assert.equal(reads.length, 1, "a catch-up is not a read")
+    assert.deepEqual(liveBoard()?.threads.map((t) => [t.id, t.title]), [["a", "moved"], ["b", "b"]])
+
+    // No catch-up can be made (a removal the server no longer remembers): the server says so, the board
+    // is read again, and the new seq is named on the same socket.
     boardState = { board: { ...board, threads: [thread("a"), thread("b"), thread("c")] as never }, seq: 9, bootId: "boot-test" }
     again.message({ t: "board-resync", reason: "expired" })
     assert.equal(reads.length, 2)

@@ -21,7 +21,18 @@ function metaOf(b: BoardSnapshot): BoardMeta {
 }
 
 // The shape the differ hands back — the payload of a `board-delta` event minus the type/bootId envelope.
-export type BoardDiff = { seq: number; upserts: ThreadView[]; removed: ThreadSlug[]; meta?: BoardMeta }
+// `from` is set only on a catch-up (`since`): the seq of the board it applies to.
+export type BoardDiff = { seq: number; upserts: ThreadView[]; removed: ThreadSlug[]; meta?: BoardMeta; from?: number }
+
+// HOW FAR BACK A CATCH-UP REACHES (BoardDiffer.since). A catch-up needs nothing per DELTA, only the seq
+// each thread last changed at (a number on an entry the differ keeps anyway) and a tombstone per thread
+// REMOVED since: those are the only things the board holding now does not say for itself. Tombstones are
+// the one part that grows, so they are bounded by age and by count, and a catch-up from before the oldest
+// one forgotten is refused (the client reads the board whole, which is always correct). A day covers a
+// phone left in a pocket overnight; 2,048 is far past the removals a board sees in a day (a thread leaves
+// the board when it is deleted, not when it finishes) at ~100 B each.
+export const BOARD_TOMBSTONE_MAX_AGE_MS = 24 * 60 * 60_000
+export const BOARD_TOMBSTONE_MAX = 2_048
 
 export class BoardDiffer {
   // id -> the last-emitted serialized ThreadView JSON, plus the ThreadView OBJECT that serialization was
@@ -33,12 +44,33 @@ export class BoardDiffer {
   // would have its change silently dropped.
   //
   // Updated in place, so an unchanged board allocates nothing per thread. `seen` is the diff that last
-  // saw the id; an entry a diff did not see was removed.
-  private threads = new Map<string, { json: string; object: ThreadView; seen: number }>()
-  // serialized BoardMeta of the last snapshot (empty = never emitted).
+  // saw the id; an entry a diff did not see was removed. `changed` is the seq of the diff that last
+  // emitted it (added it, or found its serialization changed), which is what a catch-up reads.
+  private threads = new Map<string, { json: string; object: ThreadView; seen: number; changed: number }>()
+  // serialized BoardMeta of the last snapshot (empty = never emitted), the object it was taken from, and
+  // the seq of the diff that last emitted it.
   private meta = ""
+  private metaObject: BoardMeta | undefined
+  private metaChanged = 0
   private seq = 0
   private pass = 0
+  // The threads removed from the board, by id: the seq of the diff that removed each and when. Map order
+  // is removal order (a thread that comes back loses its tombstone, so a later removal is a new entry at
+  // the end), which is what lets `prune` drop from the front. See BOARD_TOMBSTONE_MAX_AGE_MS.
+  private tombstones = new Map<string, { seq: number; at: number }>()
+  // The lowest seq a catch-up can start from: every tombstone a catch-up from below it would need has
+  // been pruned. 0 until one is.
+  private floor = 0
+
+  private readonly now: () => number
+  private readonly tombstoneMaxAgeMs: number
+  private readonly tombstoneMax: number
+
+  constructor(now: () => number = Date.now, tombstoneMaxAgeMs = BOARD_TOMBSTONE_MAX_AGE_MS, tombstoneMax = BOARD_TOMBSTONE_MAX) {
+    this.now = now
+    this.tombstoneMaxAgeMs = tombstoneMaxAgeMs
+    this.tombstoneMax = tombstoneMax
+  }
 
   // The seq the last emitted diff carried (= the seq a fresh connect keyframe must advertise, since the
   // keyframe reflects the same committed state). 0 before anything has been diffed.
@@ -55,6 +87,8 @@ export class BoardDiffer {
   // replaced its predecessor, which is only a cheaper key for the next comparison).
   diff(next: BoardSnapshot): BoardDiff | null {
     const pass = ++this.pass
+    // The seq this diff commits as, should it find anything: what each entry it emits is stamped with.
+    const seq = this.seq + 1
     const upserts: ThreadView[] = []
     // Distinct ids this diff saw. Counted, not taken from next.threads.length, so the removal sweep below
     // stays exact whatever the snapshot holds.
@@ -68,7 +102,8 @@ export class BoardDiffer {
       }
       const json = JSON.stringify(t)
       if (!entry) {
-        this.threads.set(t.id, { json, object: t, seen: pass })
+        this.threads.set(t.id, { json, object: t, seen: pass, changed: seq })
+        this.tombstones.delete(t.id)
         seen++
         upserts.push(t)
         continue
@@ -76,6 +111,7 @@ export class BoardDiffer {
       if (entry.seen !== pass) seen++
       if (entry.json !== json) {
         entry.json = json
+        entry.changed = seq
         upserts.push(t)
       }
       entry.object = t
@@ -83,10 +119,12 @@ export class BoardDiffer {
     }
     const removed: string[] = []
     if (this.threads.size > seen) {
+      const at = this.now()
       for (const [id, entry] of this.threads) {
         if (entry.seen === pass) continue
         removed.push(id)
         this.threads.delete(id)
+        this.tombstones.set(id, { seq, at })
       }
     }
 
@@ -97,9 +135,62 @@ export class BoardDiffer {
     if (upserts.length === 0 && removed.length === 0 && !metaChanged) return null
 
     this.meta = metaS
-    this.seq += 1
+    if (metaChanged) {
+      this.metaObject = meta
+      this.metaChanged = seq
+    }
+    this.seq = seq
+    if (removed.length) this.prune()
     return metaChanged ? { seq: this.seq, upserts, removed, meta } : { seq: this.seq, upserts, removed }
   }
+
+  // EVERYTHING THAT CHANGED SINCE `from`, AS ONE DELTA — what a client that held the board at `from`
+  // needs to hold it now. Each thread that changed is sent once, as it stands now, however many deltas
+  // moved it in between, so a phone back after an hour of busy workers is sent the threads those workers
+  // touched and not the hour of churn. Removals are the tombstones newer than `from`; `meta` comes when
+  // it moved. The result carries `from`, and applies to a board held at any seq from `from` up (the
+  // views are whole and current, so one a client already holds is just written again).
+  //
+  // An empty diff at the current seq when `from` is current. null when it cannot be produced: `from` is
+  // newer than anything published, or older than the oldest tombstone kept (`floor`), so a removal the
+  // client never heard of may have been forgotten. The caller then reads the board whole.
+  since(from: number): BoardDiff | null {
+    if (!Number.isInteger(from) || from < 0 || from > this.seq || from < this.floor) return null
+    if (from === this.seq) return { seq: this.seq, upserts: [], removed: [], from }
+    const upserts: ThreadView[] = []
+    for (const entry of this.threads.values()) if (entry.changed > from) upserts.push(entry.object)
+    const removed: string[] = []
+    for (const [id, stone] of this.tombstones) if (stone.seq > from) removed.push(id)
+    const meta = this.metaChanged > from ? this.metaObject : undefined
+    return meta ? { seq: this.seq, upserts, removed, meta, from } : { seq: this.seq, upserts, removed, from }
+  }
+
+  // Forget the tombstones past the age or count bound, oldest first, and raise `floor` past each. Run on
+  // every diff that removes something and by the board's periodic reconcile, so an idle board's go too.
+  prune(): void {
+    const cutoff = this.now() - this.tombstoneMaxAgeMs
+    for (const [id, stone] of this.tombstones) {
+      if (stone.at >= cutoff && this.tombstones.size <= this.tombstoneMax) break
+      this.tombstones.delete(id)
+      if (stone.seq > this.floor) this.floor = stone.seq
+    }
+  }
+
+  // The tombstones held — for tests to assert the bound.
+  get tombstoneCount(): number {
+    return this.tombstones.size
+  }
+}
+
+// THE CATCH-UP A RESUME SENDS, as the event a client applies (server board.ts deltasSince, for a socket's
+// resume and the `boardDeltas` poll alike): one delta standing for every one published after `from`, or []
+// when `from` is current. null when no catch-up can be made (BoardDiffer.since), and the client reads the
+// board whole.
+export function catchUpDeltas(differ: BoardDiffer, from: number, bootId: string): BoardDelta[] | null {
+  const d = differ.since(from)
+  if (!d) return null
+  if (d.upserts.length === 0 && d.removed.length === 0 && !d.meta) return []
+  return [{ type: "board-delta", seq: d.seq, from, bootId, upserts: d.upserts, removed: d.removed, ...(d.meta ? { meta: d.meta } : {}) }]
 }
 
 // Apply a delta to a board IN PLACE — the client side. Mutates `board.threads` (upsert / splice) and
@@ -159,12 +250,16 @@ export function applyBoardDelta(
 // Client seq-gap decision (pure, so it is unit-tested without a DOM). Given the last-applied seq
 // (-1 = no keyframe adopted yet) and an incoming delta's seq:
 //   - IGNORE  a delta the keyframe already covers (a buffered duplicate: seq ≤ currentSeq).
-//   - APPLY   the exact next delta (seq === currentSeq + 1).
-//   - RESYNC  when there is no keyframe yet, or a delta was dropped (seq > currentSeq + 1) — incremental
-//             state can no longer be trusted, so the client reconnects for a fresh keyframe.
-export function deltaAction(currentSeq: number, deltaSeq: number): "apply" | "ignore" | "resync" {
+//   - APPLY   the exact next delta (seq === currentSeq + 1), or a CATCH-UP (`from`, BoardDiffer.since)
+//             made for a board no newer than the one held: its views are whole and current, so the
+//             threads it carries that the held board already has are only written again.
+//   - RESYNC  when there is no keyframe yet, or a delta was dropped (seq > currentSeq + 1, or a catch-up
+//             from past the held board) — incremental state can no longer be trusted, so the client
+//             reconnects for a fresh keyframe.
+export function deltaAction(currentSeq: number, deltaSeq: number, from?: number): "apply" | "ignore" | "resync" {
   if (currentSeq < 0) return "resync"
   if (deltaSeq <= currentSeq) return "ignore"
+  if (from !== undefined) return from <= currentSeq ? "apply" : "resync"
   if (deltaSeq === currentSeq + 1) return "apply"
   return "resync"
 }

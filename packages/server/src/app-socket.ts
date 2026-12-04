@@ -2,7 +2,8 @@ import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
 import { WebSocketServer, type WebSocket } from "ws"
 import type { BoardDelta, BoardResyncReason, ServerEvent, SocketServerMsg, ThreadView, TranscriptMessage, TranscriptPushPage } from "@frizz/shared"
-import { diffJson, windowSplice } from "@frizz/shared"
+import { heldWindowSplice, windowSplice, type WindowSplice } from "@frizz/shared"
+import { patchedBoardDelta } from "./board-window.ts"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import { SocketClientMsg, frizzRoute, type RelayAccess } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
@@ -298,10 +299,10 @@ const HEARTBEAT_MS = 10_000
 export const APP_SOCKET_MAX_MESSAGE_BYTES = 1_048_576
 export const APP_SOCKET_MAX_LOGICAL_FRAME_BYTES = 4 * 1_024 * 1_024
 export const APP_SOCKET_MAX_OUTPUT_BUFFER_BYTES = 4 * 1_024 * 1_024
-// The most a resume replays before it answers `board-resync` instead. A replay goes out in one burst, so
-// it has to stay well inside the output buffer above (past it the socket is closed as a slow consumer,
-// and the reconnect would replay the same burst again); past ~1 MiB of deltas, reading the board over
-// gzipped HTTP is also simply the cheaper way to catch up.
+// The most a resume sends before it answers `board-resync` instead. Its catch-up goes out in one burst,
+// so it has to stay well inside the output buffer above (past it the socket is closed as a slow consumer,
+// and the reconnect would send the same burst again); past ~1 MiB of changed threads, reading the board
+// over gzipped HTTP is also simply the cheaper way to catch up.
 export const APP_SOCKET_MAX_REPLAY_BYTES = 1 * 1_024 * 1_024
 export const APP_SOCKET_MAX_CONNECTIONS = 64
 export const APP_SOCKET_MAX_SUBSCRIPTIONS = 32
@@ -634,29 +635,21 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   // `boardViews` is that — the thread as the newest delta carried it — kept from a bus subscription
   // made here, before any connection's, so it runs first and the patch is taken against the view from
   // BEFORE this delta. A thread no delta has carried since this server started has no entry and goes
-  // whole. A replay on resume always goes whole (`resumeBoard` encodes it), so this is only ever applied
-  // to the live delta that follows a connection's held seq.
+  // whole. A catch-up on resume always goes whole (`resumeBoard` encodes it), so this is only ever
+  // applied to the live delta that follows a connection's held seq.
   //
   // The views are the board's own objects, which are never written once published (shared delta.ts).
   const boardViews = new Map<string, ThreadView>()
   // The encodings of the delta being published now. A publish reaches every connection synchronously
-  // (bus.ts), so one slot is enough, and it keeps no frame alive past its publish; the ring holds the
-  // events themselves for a resume, which encodes its replay afresh.
+  // (bus.ts), so one slot is enough, and it keeps no frame alive past its publish; a resume encodes its
+  // catch-up afresh.
   let encodedFor: BoardDelta | null = null
   let wholeFrame: EncodedMessage | null | undefined
   let patchedFrame: EncodedMessage | null = null
 
-  function patchedDelta(event: BoardDelta): BoardDelta | null {
-    const upserts: ThreadView[] = []
-    const patches: { id: string; ops: unknown[][] }[] = []
-    for (const thread of event.upserts) {
-      const held = boardViews.get(thread.id)
-      const ops = held ? diffJson(held, thread) : null
-      if (!ops?.length || JSON.stringify(ops).length >= JSON.stringify(thread).length) upserts.push(thread)
-      else patches.push({ id: thread.id, ops })
-    }
-    return patches.length ? { ...event, upserts, patches } : null
-  }
+  // Which threads of a delta go as patches, and which whole: board-window.ts `patchedBoardDelta`, beside
+  // the window that decides which views a page can be holding.
+  const patchedDelta = (event: BoardDelta): BoardDelta | null => patchedBoardDelta(event, (id) => boardViews.get(id))
 
   const offBoardViews = deps.bus.subscribe((event) => {
     if (event.type !== "board-delta") return
@@ -817,12 +810,46 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   // generation skipped for backpressure is followed by a patch from what the peer really has.
   const heldTranscripts = new WeakMap<WebSocket, Map<string, { parts: string[]; pageJson: string | undefined }>>()
 
+  // ── what a client says it already holds, on subscribing ───────────────────────────────────────────
+  // A `sub` may name the window the client holds, by one digest per message (wire-patch.ts
+  // transcriptMessageDigest): the window an HTTP read delivered as the thread opened, or the one the
+  // last socket left it with before a phone went to sleep. Until 2026-12-04 every subscription was
+  // answered with the whole window — so opening a thread read its transcript twice, once over HTTP and
+  // once here, and every return to the app sent each open thread's window again (11–44 KB per open in
+  // the 2026-12-04 mobile measurement, up to MBs raw on a long thread). The claim stands in for `held`
+  // above until this connection has been sent a frame for the slug, and only on a patch connection.
+  const claimedTranscripts = new WeakMap<WebSocket, Map<string, string[]>>()
+
+  function forgetClaim(ws: WebSocket, slug?: string): void {
+    if (slug === undefined) claimedTranscripts.delete(ws)
+    else claimedTranscripts.get(ws)?.delete(slug)
+  }
+
+  // A tail frame from a window of `from` messages to this snapshot by `splice`, or null when it is not
+  // worth sending: past `share` of the whole window's bytes, which is then sent whole.
+  function tailFrame(slug: string, from: number, splice: WindowSplice, snapshot: TranscriptSnapshot, share: number): EncodedMessage | null {
+    const added = snapshot.parts.slice(splice.keep)
+    const text = `{"t":"transcript-tail","slug":${JSON.stringify(slug)},"from":${from},"drop":${splice.drop},"keep":${splice.keep},"messages":[${added.join(",")}]${snapshot.pageJson === undefined ? "" : `,"page":${snapshot.pageJson}`}}`
+    const bytes = Buffer.byteLength(text)
+    return bytes < snapshot.frame.bytes * share ? { text, bytes } : null
+  }
+
   // The frame this connection should get for this snapshot: the whole window, a tail, or null when it
   // already holds exactly this window (nothing to send).
   function transcriptFrameFor(ws: WebSocket, slug: string, snapshot: TranscriptSnapshot): EncodedMessage | null {
     if (!patchSockets.has(ws)) return snapshot.frame
     const held = heldTranscripts.get(ws)?.get(slug)
-    if (!held) return snapshot.frame
+    if (!held) {
+      const claim = claimedTranscripts.get(ws)?.get(slug)
+      if (!claim) return snapshot.frame
+      // Always a frame, even when the client lacks nothing: an empty tail carries the page and tells
+      // the client its window is current (it stamps the query, which the transcript watchdog reads).
+      // Any tail smaller than the window beats it here: this is one frame per subscription, not one per
+      // change, so the live path's reason to prefer a whole window (below) does not apply. A page that
+      // slept through half a thread's window is still sent only that half.
+      const splice = heldWindowSplice(claim, snapshot.parts)
+      return (splice.keep > 0 ? tailFrame(slug, claim.length, splice, snapshot, 1) : null) ?? snapshot.frame
+    }
     if (held.parts === snapshot.parts && held.pageJson === snapshot.pageJson) return null
     snapshot.tails ??= new Map()
     if (snapshot.tails.has(held.parts)) return snapshot.tails.get(held.parts) ?? snapshot.frame
@@ -838,19 +865,16 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
       snapshot.tails.set(held.parts, null)
       return null
     }
-    if (splice.keep > 0) {
-      const added = snapshot.parts.slice(splice.keep)
-      const text = `{"t":"transcript-tail","slug":${JSON.stringify(slug)},"from":${held.parts.length},"drop":${splice.drop},"keep":${splice.keep},"messages":[${added.join(",")}]${snapshot.pageJson === undefined ? "" : `,"page":${snapshot.pageJson}`}}`
-      const bytes = Buffer.byteLength(text)
-      // Only when it is worth it: a tail most of the size of the window is sent as the window.
-      if (bytes < snapshot.frame.bytes / 2) tail = { text, bytes }
-    }
+    // Only when it is worth it: a tail most of the size of the window is sent as the window.
+    if (splice.keep > 0) tail = tailFrame(slug, held.parts.length, splice, snapshot, 1 / 2)
     snapshot.tails.set(held.parts, tail)
     return tail ?? snapshot.frame
   }
 
   function noteTranscriptSent(ws: WebSocket, slug: string, snapshot: TranscriptSnapshot): void {
     if (!patchSockets.has(ws)) return
+    // Whatever went out — a tail against the claim, or the whole window — the client now holds this.
+    forgetClaim(ws, slug)
     let held = heldTranscripts.get(ws)
     if (!held) heldTranscripts.set(ws, (held = new Map()))
     held.set(slug, { parts: snapshot.parts, pageJson: snapshot.pageJson })
@@ -859,6 +883,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   function forgetTranscriptSent(ws: WebSocket, slug?: string): void {
     if (slug === undefined) heldTranscripts.delete(ws)
     else heldTranscripts.get(ws)?.delete(slug)
+    forgetClaim(ws, slug)
   }
 
   // Send one snapshot of a slug to one subscriber, whole or as a tail. Nothing to send counts as sent.
@@ -1247,13 +1272,13 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     // THE BOARD CHANNEL CARRIES DELTAS, NEVER A BOARD. The client reads the board over HTTP (the
     // `boardState` query) and then names the (boot, seq) it holds with a {t:"board"} message; from then
-    // on this connection forwards every delta after that seq — the ones it missed first, from the
-    // board's ring of recent deltas, then live ones — and nothing before. `boardSeq` is the last seq
+    // on this connection forwards every change after that seq — what it missed first, as one catch-up
+    // delta (board.ts deltasSince), then live deltas — and nothing before. `boardSeq` is the last seq
     // this connection has delivered, null while the client has not asked (or must read the board
     // again). The bus is subscribed for the connection's whole life, so the notify/invalidation events
     // flow from the first frame; only board deltas wait for the client's seq.
     //
-    // Everything here is synchronous, from the ring read to the live subscription: no publish can land
+    // Everything here is synchronous, from the catch-up read to the live subscription: no publish can land
     // between the replay and the first live delta, and the seq check below would drop a duplicate if
     // one did. A board too big for one frame is therefore never a reason to leave the socket — the
     // only multi-megabyte board message there ever was is gone (it went out as the connect keyframe
@@ -1272,8 +1297,9 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     const sendBoardDelta = (event: BoardDelta, encoded?: EncodedMessage): void => {
       if (boardSeq === null || event.seq <= boardSeq) return
-      if (event.seq !== boardSeq + 1) {
-        // Not reachable from the ring, which is contiguous; refusing it beats delivering a hole.
+      // A live delta follows the last one sent; a catch-up (`from`) follows the seq the client named.
+      if (event.from !== undefined ? event.from !== boardSeq : event.seq !== boardSeq + 1) {
+        // Not reachable: the bus publishes in order and a resume is synchronous. Refusing beats a hole.
         resyncBoard("expired")
         return
       }
@@ -1297,9 +1323,14 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     const resumeBoard = (bootId: string, seq: number): void => {
       boardSeq = null
       if (bootId !== deps.bootId) return resyncBoard("boot")
+      // One catch-up delta (board.ts deltasSince): every thread that changed since `seq`, as it stands
+      // now, whatever the gap within this boot. It goes whole, never as patches: the views this
+      // connection could patch against are the ones it held at `seq`, which nothing here keeps. After
+      // it the client holds every thread as the newest delta left it, which is what `boardViews` holds,
+      // so the live deltas that follow patch exactly as they would have without the gap.
       const missed = deps.boardDeltasSince(seq)
       if (!missed) return resyncBoard(seq > deps.currentSeq() ? "ahead" : "expired")
-      // Encoded before anything is sent, so a replay too big to burst is answered with a resync rather
+      // Encoded before anything is sent, so a catch-up too big to burst is answered with a resync rather
       // than started and cut off.
       const frames: EncodedMessage[] = []
       let bytes = 0
@@ -1330,7 +1361,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     }
     // The first frame: which server this is and where its board stands. It is also what tells the
     // client the protocol is live, so it can replay its subscriptions.
-    sendMsg(ws, { t: "hello", bootId: deps.bootId, seq: deps.currentSeq() })
+    sendMsg(ws, { t: "hello", bootId: deps.bootId, seq: deps.currentSeq(), transcriptHeld: true, ping: true })
 
     const heartbeat = setInterval(() => sendMsg(ws, { t: "hb" }), HEARTBEAT_MS)
     heartbeat.unref?.()
@@ -1378,6 +1409,12 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
         resumeBoard(msg.bootId, msg.seq)
         return
       }
+      if (msg.t === "ping") {
+        // Answered at once, ahead of anything queued behind it on this side: the page is asking whether
+        // the socket is alive, not what changed (web api/socket.ts `wake`).
+        sendMsg(ws, { t: "hb" })
+        return
+      }
       if (msg.topic === "file") {
         if (msg.t === "sub") subscribeFile(ws, msg.path)
         else unsubscribeFile(ws, msg.path)
@@ -1392,6 +1429,11 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
           return
         }
         registry.subscribe(ws, msg.slug)
+        if (msg.held?.length && patchSockets.has(ws)) {
+          let claims = claimedTranscripts.get(ws)
+          if (!claims) claimedTranscripts.set(ws, (claims = new Map()))
+          claims.set(msg.slug, msg.held)
+        }
         enqueueSubscriptionPush(ws, msg.slug)
       } else if (msg.t === "unsub") {
         cancelPendingSubscriptionPush(ws, msg.slug)

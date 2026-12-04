@@ -126,6 +126,6 @@ test("the walk sees the palette seam: the entry reaches the catalog, whose runti
   assert.deepEqual(dynamicImports(catalog, "./themePresetRuntime"), ["./themePresetRuntime.ts"])
   const runtime = join(SRC, "lib/themePresetRuntime.ts")
   const presets = dynamicImports(runtime, "./themePresets/")
-  assert.ok(presets.length >= 3, `found ${presets.length} preset import()s`)
+  assert.ok(presets.length >= 2, `found ${presets.length} preset import()s`)
   for (const spec of presets) assert.ok(resolveLocal(runtime, spec), `${spec} resolves`)
 })

@@ -29,6 +29,7 @@ import {
   type GithubWakeSteer,
   type TranscriptMessage,
   type TranscriptPage,
+  type ThreadFiles,
   type TranscriptTodo,
   type TranscriptToolCall,
 } from "@frizz/shared"
@@ -5360,6 +5361,27 @@ export async function readLatestThreadTranscriptPageWithFiles(
 ): Promise<TranscriptPage> {
   const { page, projected } = latestThreadPage(project, storage, slug, backendFor)
   if (!projected) return page
+  return { ...page, ...(await threadFilesOf(project, storage, slug, projected)) }
+}
+
+/**
+ * The latest page's file groups alone (`ThreadFiles`): what the Focus Rail lists, without the messages.
+ * A page whose transcript the socket keeps current refreshes these on its own when it comes back to the
+ * front (web FocusRail.tsx), rather than reading the whole window again for them. Empty groups for a
+ * thread with no transcript, as the page read gives.
+ */
+export async function readLatestThreadFiles(
+  project: Project,
+  storage: Storage,
+  slug: string,
+  backendFor?: (kind?: string) => AgentBackend,
+): Promise<ThreadFiles> {
+  const { page, projected } = latestThreadPage(project, storage, slug, backendFor)
+  if (!projected) return { ...(page.editedFiles ? { editedFiles: page.editedFiles } : {}) }
+  return threadFilesOf(project, storage, slug, projected)
+}
+
+async function threadFilesOf(project: Project, storage: Storage, slug: string, projected: readonly TranscriptMessage[]): Promise<ThreadFiles> {
   // The checkouts this thread registered as its own each get a "Changes" group read off git
   // (worktree-changes.ts), and its scratch directory a group listing the folder (scratch-files.ts). A file
   // the transcript shows it writing under any of them is in that group instead of this list.
@@ -5371,7 +5393,7 @@ export async function readLatestThreadTranscriptPageWithFiles(
     repoCarriedEditedFiles(project.dir, editedFilesOf(projected, project.dir).filter((file) => !underAnyRoot(file.path, roots))),
     Promise.all(worktrees.map((worktree) => worktreeChanges(worktree.path, worktree.base ?? undefined))),
   ])
-  return { ...page, editedFiles, ...(changes.length > 0 ? { worktreeChanges: changes } : {}), ...(scratch ? { scratch } : {}) }
+  return { editedFiles, ...(changes.length > 0 ? { worktreeChanges: changes } : {}), ...(scratch ? { scratch } : {}) }
 }
 
 function latestThreadPage(

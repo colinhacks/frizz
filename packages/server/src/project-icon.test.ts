@@ -203,6 +203,70 @@ test("the reason names the size, the evidence and the place", (t) => {
   assert.match(projectIconCandidates(root)[1]!.reason, /^48×48, the favicon, in public$/u)
 })
 
+test("an SVG favicon is the mark itself and beats a raster cut of it (Frizz)", (t) => {
+  // Measured wrong: Frizz's `packages/web/public/` holds `favicon.svg` beside `icon-512.png`, a raster
+  // of the same mark, and the PNG won 75 to 62 because `favicon` scores as the 16px raster browsers ask
+  // for. Scalable, it is the logo, and it outranks the PNG on format as any SVG of equal standing does.
+  const root = project(t, "frizz", {
+    "packages/web/public/favicon.svg": svg(512),
+    "packages/web/public/favicon-32.png": png(32, 32),
+    "packages/web/public/icon-512.png": png(512, 512),
+    "packages/web/public/apple-touch-icon.png": png(180, 180),
+  })
+  assert.equal(picked(root), join("packages", "web", "public", "favicon.svg"))
+})
+
+test("a folder of ordinary images does not spend the scan's budget (Pullfrog, on #217)", (t) => {
+  // 400 photos in a root `public/assets/images` used to fill the 400-file cap before the scan reached
+  // the monorepo member holding the real favicon, and the picker offered nothing at all.
+  const photos = Object.fromEntries(Array.from({ length: 420 }, (_, i) => [`public/assets/images/photo-${i}.svg`, svg(64)]))
+  const root = project(t, "mono", { ...photos, "apps/site/public/favicon.svg": svg(64) })
+  assert.equal(picked(root), join("apps", "site", "public", "favicon.svg"))
+})
+
+test("a favicon under public/assets/icons is found (Hey API)", (t) => {
+  // Measured wrong: Hey API's site declares `web/public/assets/icons/favicon.svg` as its icon, and the
+  // scan never entered `public/assets/icons`, so the picker offered the 48px `favicon.ico` alone.
+  const root = project(t, "hey-api", {
+    "web/public/favicon.ico": png(48, 48),
+    "web/public/assets/icons/favicon.svg": svg(1024),
+  })
+  assert.equal(picked(root), join("web", "public", "assets", "icons", "favicon.svg"))
+})
+
+/** Mintlify's starter `favicon.svg` (a green leaf), byte for byte as `mintlify/starter` shipped it 2025-02 to 2026-03. */
+const MINTLIFY_STARTER_FAVICON = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M9.06145 23.1079C5.26816 22.3769 -3.39077 20.6274 1.4173 5.06384C9.6344 6.09939 16.9728 14.0644 9.06145 23.1079Z" fill="url(#paint0_linear_17557_2021)"/>
+<path d="M8.91928 23.0939C5.27642 21.2223 0.78371 4.20891 17.0071 0C20.7569 7.19341 19.6212 16.5452 8.91928 23.0939Z" fill="url(#paint1_linear_17557_2021)"/>
+<path d="M8.91388 23.0788C8.73534 19.8817 10.1585 9.08525 23.5699 13.1107C23.1812 20.1229 18.984 26.4182 8.91388 23.0788Z" fill="url(#paint2_linear_17557_2021)"/>
+<defs>
+<linearGradient id="paint0_linear_17557_2021" x1="3.77557" y1="5.91571" x2="5.23185" y2="21.5589" gradientUnits="userSpaceOnUse">
+<stop stop-color="#18E299"/>
+<stop offset="1" stop-color="#15803D"/>
+</linearGradient>
+<linearGradient id="paint1_linear_17557_2021" x1="12.1711" y1="-0.718425" x2="10.1897" y2="22.9832" gradientUnits="userSpaceOnUse">
+<stop stop-color="#16A34A"/>
+<stop offset="1" stop-color="#4ADE80"/>
+</linearGradient>
+<linearGradient id="paint2_linear_17557_2021" x1="23.1327" y1="15.353" x2="9.33841" y2="18.5196" gradientUnits="userSpaceOnUse">
+<stop stop-color="#4ADE80"/>
+<stop offset="1" stop-color="#0D9373"/>
+</linearGradient>
+</defs>
+</svg>
+`
+
+test("a docs starter's leftover favicon is never the project's icon (opencode)", (t) => {
+  // Measured wrong: opencode's `packages/docs/` still holds Mintlify's leaf as `favicon.svg`, and once a
+  // scalable favicon scored as a logo, the leaf took the rail from `packages/identity/mark.svg`.
+  const root = project(t, "opencode", {
+    "packages/identity/mark.svg": svg(512),
+    "packages/docs/favicon.svg": MINTLIFY_STARTER_FAVICON,
+  })
+  assert.equal(gitBlobHash(Buffer.from(MINTLIFY_STARTER_FAVICON)), "b785c738bf178e7072e15ad6770e13ad1032d54b")
+  assert.deepEqual(projectIconCandidates(root).map((candidate) => relative(root, candidate.path)), [join("packages", "identity", "mark.svg")])
+})
+
 test("a malformed manifest and an unreadable image are skipped, not thrown", (t) => {
   const root = project(t, "app", {
     "public/manifest.json": "{ this is not json",
