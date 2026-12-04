@@ -4179,6 +4179,35 @@ test("restart resume: every project's scheduler shares one allowance, so a reboo
   for (const h of projects) h.storage.close()
 })
 
+test("restart resume: the allowance is taken at the send, so a retry waits out another project's resume", async () => {
+  const h = harness()
+  const bootedAt = h.clock.ms - 60_000
+  upsertBroker(h, brokerRow("t"))
+  h.tele.set("t", cutOffTele(iso(bootedAt - 60_000)))
+  const pacer = createRestartPacer()
+  let failing = true
+  const s = h.make({
+    machineBootedAtMs: () => bootedAt, wakeRuntimeState: () => "dead", restartPacer: pacer, deliveryLeaseMs: 1_000, retryBaseMs: 100, retryMaxMs: 100,
+    resume: (slug, message, deliveryId) => {
+      h.resumes.push({ slug, message, deliveryId })
+      if (failing) throw new Error("the daemon exited before it became ready")
+    },
+  })
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the first send, which fails")
+  failing = false
+  // Another project's resume goes out just before this one's retry falls due.
+  h.clock.ms += 9_500
+  assert.equal(pacer.take(h.clock.ms), true)
+  h.clock.ms += 1_000
+  await s.tick()
+  assert.equal(h.resumes.length, 1, "the retry is held for the next spacing")
+  h.clock.ms += 9_000
+  await s.tick()
+  assert.equal(h.resumes.length, 2)
+  h.storage.close()
+})
+
 test("restart resume: a retry never revives a thread that has since moved on", async () => {
   for (const moved of ["a message to the worker", "a steer handed over mid-turn", "a finished turn"] as const) {
     const h = harness()

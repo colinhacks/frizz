@@ -557,7 +557,8 @@ const CUTOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60_000
 const CUTOFF_RESUMES_PER_TICK = 1
 // …and one per spacing across the whole SERVER: every project runs its own scheduler, each with an
 // immediate first tick, so five projects with one cut-off each would still fork five `claude`s together.
-// The server hands every scheduler the same pacer (context.ts). Just under a tick, so one scheduler's
+// The server hands every scheduler the same pacer (context.ts), taken at the SEND (deliverDue), so a
+// queued resume, a retry and one whose tick ran late all share it. Just under a tick, so one scheduler's
 // consecutive ticks are never refused by its own previous resume.
 const CUTOFF_RESUME_SPACING_MS = 9_000
 export interface RestartPacer {
@@ -1684,6 +1685,7 @@ export const WAKE_HOLD_DEFERRAL = "delivery deferred until exact awaiting teleme
  *  show room. Its own words, because the hold's read as a busy thread to whoever opened the outbox. */
 export const CODEX_CAPACITY_UNCONFIRMED = "Codex capacity could not be confirmed at the send; held without spending a delivery attempt"
 /** Why a network continue was handed back unsent: no recent probe found Anthropic's API reachable. */
+export const RESTART_ALLOWANCE_TAKEN = "Another restart resume took the server's allowance for this spacing; held without spending a delivery attempt"
 export const NETWORK_REACHABILITY_UNCONFIRMED = "Anthropic's API was not confirmed reachable at the send; held without spending a delivery attempt"
 
 export function createScheduler(deps: SchedulerDeps): Scheduler {
@@ -2416,8 +2418,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         prior = outbox.get(deliveryId)
       }
       if (prior) continue
-      // Another project's scheduler took this spacing's resume: this one waits for a later tick.
-      if (deps.restartPacer && !deps.restartPacer.take(nowMs)) return
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,
@@ -6094,6 +6094,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           deferredAt + Math.max(deliveryLeaseMs, retryDelay(item.attempts)),
           WAKE_HOLD_DEFERRAL,
         )
+        continue
+      }
+      // A restart resume forks a `claude`, and the server's allowance (createRestartPacer) is taken here, at
+      // the handoff, so no two reach their workers together whichever project queued them and however late
+      // its tick ran. One the allowance refuses goes back unsent and uncounted, for a later tick.
+      if (isCutOffFenceId(item.fenceId) && deps.restartPacer && !deps.restartPacer.take(claimedAt)) {
+        const releasedAt = now()
+        outbox.release(item.id, deliveryOwner, releasedAt, releasedAt + 1_000, RESTART_ALLOWANCE_TAKEN)
         continue
       }
 
