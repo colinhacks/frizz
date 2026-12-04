@@ -1948,14 +1948,23 @@ function VirtualizedThreadTranscript({
         const row = scroller.querySelector<HTMLElement>(`[data-transcript-row-key="${CSS.escape(key)}"]`)
         return row ? row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop : null
       }
+      // A LANDING THAT CLAMPS AGAINST THE BOTTOM HOLDS WHAT IT PAINTED. Its target is below the last
+      // screenful (the steer and a short sign-off are the end of the thread), so the reader is shown the
+      // tail, and that is where they start reading. Kept aiming at the target, the rest of the hold slid
+      // the pane toward it as soon as anything measured or arrived underneath — the turn that had just
+      // ended, a card, a row's real height — 274px on a phone 300ms after the thread drew (2026-12-04,
+      // recorded frame by frame in the reader's browser). So the first measured clamp turns the hold into
+      // one on the row at the top of the pane, at the height it was painted.
+      let painted: RowPlace | null = null
       const land = (scroller: HTMLElement) => {
         let top: number | undefined
         // A row the place is measured from that the virtualizer has not mounted.
         let reach: string | undefined
-        if (placed) {
-          const at = topOf(scroller, placed.rowKey)
-          if (at == null) reach = placed.rowKey
-          else top = at - placed.viewportTop
+        const held = painted ?? placed
+        if (held) {
+          const at = topOf(scroller, held.rowKey)
+          if (at == null) reach = held.rowKey
+          else top = at - held.viewportTop
         } else if (landing) {
           const next = landingOffset({
             // The list's own first message opens at the list's top, "Load earlier" in view over it.
@@ -1973,9 +1982,21 @@ function VirtualizedThreadTranscript({
           // library would keep re-aiming at that index for as long as this hold aims anywhere else.
           const index = rowsRef.current.findIndex((row) => row.key === reach)
           const offset = index >= 0 ? virtualizer.getOffsetForIndex(index, "start")?.[0] : undefined
-          top = offset === undefined ? undefined : offset - (placed?.viewportTop ?? 0)
+          top = offset === undefined ? undefined : offset - ((painted ?? placed)?.viewportTop ?? 0)
         }
+        const max = scroller.scrollHeight - scroller.clientHeight
+        const clamped = !painted && !placed && reach === undefined && top !== undefined && top > max + 0.5
+        // Clamped to where the scroller can go: a landing past the bottom (its sign-off is the last thing in
+        // the thread) is the bottom. Unclamped, every frame of the hold wrote a scrollTop the browser threw
+        // away, about 50 writes per open (measured 2026-12-04).
+        if (top !== undefined) top = Math.max(0, Math.min(top, max))
         if (top !== undefined && Math.abs(scroller.scrollTop - top) >= 0.5) scroller.scrollTop = top
+        if (clamped) {
+          const scrollerTop = scroller.getBoundingClientRect().top
+          const row = Array.from(scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]")).find((element) => element.getBoundingClientRect().bottom > scrollerTop + 1)
+          const rowKey = row?.dataset.transcriptRowKey
+          if (row && rowKey) painted = { rowKey, viewportTop: row.getBoundingClientRect().top - scrollerTop }
+        }
         // "Jump to latest" says where the reader IS, from the first frame: a thread that fits its pane
         // lands on its tail. Until 2026-11-18 a landing called itself off the tail for the whole hold and
         // took that back when it ended, so every such thread opened with the button over it for 900ms.
