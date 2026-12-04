@@ -115,6 +115,29 @@ function recheckBroken(paths: string[], project: string | undefined, found: (pat
 // usual ~700px that is ~180px, which lays 2 shots as one row, 4 as two rows of 2 and 6 as two rows of 3.
 const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
 
+// A GALLERY WHOSE ROWS WOULD BE THUMBNAILS IS A STRIP INSTEAD (2026-12-04: "I also find the layout for
+// multiple assets weird … a horizontal carousel would be better on mobile"). At a phone's ~330px a pair of
+// desktop shots tiled as one row 105px tall, and four mixed captures as one row 60px tall: every picture
+// there, too small to read, with nothing to say so. Below this row height the gallery lays its pictures
+// out one beside the next at a readable size and scrolls sideways, snapping to each, with the next one
+// peeking in and a dot per picture under them. Where rows stay readable — a desktop thread, a pair of phone shots on
+// a phone — they are kept, because a before and an after side by side is how most hand-offs are meant to
+// be read. The choice is made from the pictures' shapes and the gallery's width, both known before a byte
+// of any picture has arrived (lib/imageSizes), so a gallery never switches as its files come in.
+//
+// Only a NARROW gallery becomes one. A desktop thread aims its rows at 112–180px (targetRowHeight), so a
+// mixed set there can settle on one row a little under the cut (four captures at ~860px: one row 146px
+// tall) that still reads fine at that width, and a strip there only hid pictures the rows had room for.
+const STRIP_BELOW = 150
+const STRIP_WIDTH = 480
+// The strip's pictures are drawn this tall at most (a share of the width, within reason), and each no
+// wider than this share of the gallery, so the next one always shows at the edge. Each snaps to the
+// strip's START, the transcript's left rule, and a spacer after the last lets every picture reach it: a
+// strip that snapped to center ran out of scroll before a narrow picture near its end could center, so
+// two of its dots scrolled to the same place and both named the last picture.
+const stripHeight = (width: number) => clamp(Math.round(width * 0.6), 160, 320)
+const STRIP_SLIDE_SHARE = 0.86
+
 interface Tile {
   entry: LightboxEntry
   /** The resolved absolute path, or null when the line names nothing the image proxy can serve. */
@@ -185,6 +208,37 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // register, so the rows stay level.
   const labelled = tiles.some((tile) => tile.entry.caption)
   const images: LightboxImage[] = shown.map((tile) => ({ ...lightboxImage(tile.entry, tile.path!), ...(project ? { project } : {}) }))
+  const strip = shown.length > 1 && width < STRIP_WIDTH && rows.some((row) => row.height < STRIP_BELOW)
+  // `drawnWidth` is the tile's width in CSS px as it is laid out, which sizes the copy it asks for.
+  const pictureProps = (tile: Tile, index: number, drawnWidth: number) => {
+    const drawn = knownRatioOf(tile)
+    return {
+      tile,
+      project,
+      lazy,
+      drawnWidth,
+      ratio: ratioOf(tile),
+      labelled,
+      onOpen: () => openLightbox(images, index),
+      onShape: (ratio: number) => {
+        // A tile's picture reports its shape in whole pixels of what it loaded: a shrunken copy, and
+        // under a `srcset` its size corrected for density, which changes with the tile's width. So
+        // one file loaded twice reads a fraction of a percent apart (a 390×844 shot read 118×255),
+        // and a remounted gallery re-justified by that much (0.87px, lightbox.e2e). The shape learned
+        // first stands against that rounding. Compared with the shape this gallery DREW, which is
+        // what a re-render would change: one learned by another gallery since then is news to this one.
+        // The FIRST shape is always kept, though near the default it lands: dropped, a 16:10 shot
+        // never became known, so its gallery never turned lazy and its tile stayed a pixel off.
+        if (drawn !== undefined && Math.abs(drawn / ratio - 1) < 0.01) return
+        remember(knownShapes, fileKey(tile.path!), ratio)
+        setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
+      },
+      onBroken: () => {
+        remember(knownBroken, fileKey(tile.path!), true)
+        setBroken((prev) => ({ ...prev, [tile.path!]: true }))
+      },
+    }
+  }
 
   if (shown.length === 0) {
     return (
@@ -195,40 +249,17 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   }
   const gallery = (
     <div ref={setRowsEl} data-lightbox-gallery className="flex w-full min-w-0 flex-col gap-1.5">
-      {rows.map((row) => (
+      {strip ? (
+        <GalleryStrip width={width} ratios={shown.map(ratioOf)} labelled={labelled}>
+          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index, box.width)} box={box} />}
+        </GalleryStrip>
+      ) : rows.map((row) => (
         // A row capped at MAX_ROW_HEIGHT is narrower than the mat, and centers in it the way a lone
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
-          {shown.slice(row.start, row.end).map((tile, offset) => {
-            const drawn = knownRatioOf(tile)
-            return <GalleryPicture
-              key={row.start + offset}
-              tile={tile}
-              project={project}
-              lazy={lazy}
-              drawnWidth={row.height * ratioOf(tile)}
-              ratio={ratioOf(tile)}
-              labelled={labelled}
-              onOpen={() => openLightbox(images, row.start + offset)}
-              onShape={(ratio) => {
-                // A tile's picture reports its shape in whole pixels of what it loaded: a shrunken copy, and
-                // under a `srcset` its size corrected for density, which changes with the tile's width. So
-                // one file loaded twice reads a fraction of a percent apart (a 390×844 shot read 118×255),
-                // and a remounted gallery re-justified by that much (0.87px, lightbox.e2e). The shape learned
-                // first stands against that rounding. Compared with the shape this gallery DREW, which is
-                // what a re-render would change: one learned by another gallery since then is news to this one.
-                // The FIRST shape is always kept, though near the default it lands: dropped, a 16:10 shot
-                // never became known, so its gallery never turned lazy and its tile stayed a pixel off.
-                if (drawn !== undefined && Math.abs(drawn / ratio - 1) < 0.01) return
-                remember(knownShapes, fileKey(tile.path!), ratio)
-                setRatios((prev) => (prev[tile.path!] === ratio ? prev : { ...prev, [tile.path!]: ratio }))
-              }}
-              onBroken={() => {
-                remember(knownBroken, fileKey(tile.path!), true)
-                setBroken((prev) => ({ ...prev, [tile.path!]: true }))
-              }}
-            />
-          })}
+          {shown.slice(row.start, row.end).map((tile, offset) => (
+            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
+          ))}
         </div>
       ))}
       {missing.map((tile, i) => <MissingPath key={i} tile={tile} />)}
@@ -243,7 +274,15 @@ function tileStyle(ratio: number) {
   return { flex: `${ratio} 1 0%` }
 }
 
-function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOpen, onShape, onBroken }: {
+// In a strip each picture has its own box (`box`): its own width, drawn at its own shape and centered in a
+// band as tall as the strip's tallest, so every caption under them sits on one line.
+interface StripBox {
+  width: number
+  height: number
+  band: number
+}
+
+function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOpen, onShape, onBroken, box }: {
   tile: Tile
   project: string | undefined
   /** Load only when scrolled to: true once the gallery's layout no longer waits on this picture's shape. */
@@ -255,6 +294,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
   onOpen: () => void
   onShape: (ratio: number) => void
   onBroken: () => void
+  box?: StripBox
 }) {
   const video = isLightboxVideo(tile.path!)
   // The copy is chosen for the widest this tile has been drawn, never narrower: before its picture loads a
@@ -278,10 +318,11 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
       data-lightbox-video={video || undefined}
       onClick={onOpen}
       aria-label={`${video ? "Play" : "View"} ${tile.label}`}
-      className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"}`}
-      style={tileStyle(ratio)}
+      className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"} ${box ? "shrink-0 snap-start" : ""}`}
+      style={box ? { width: box.width } : tileStyle(ratio)}
     >
-      <span className="relative block w-full overflow-hidden rounded-md" style={{ aspectRatio: ratio }}>
+      <PictureBand band={box?.band}>
+      <span className="relative block w-full overflow-hidden rounded-md" style={box ? { height: box.height } : { aspectRatio: ratio }}>
         {video ? (
           <>
             {/* The tile is the video's first frame, never a player: it loads only the metadata (its
@@ -322,12 +363,88 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
           />
         )}
       </span>
+      </PictureBand>
       {labelled && (
         <span title={tile.label} className="block truncate font-sans text-[11px] leading-4 text-muted">
           {tile.label}
         </span>
       )}
     </button>
+  )
+}
+
+// A strip's picture sits centered in a band as tall as the strip's tallest; a row's needs none.
+function PictureBand({ band, children }: { band?: number; children: ReactNode }) {
+  if (band === undefined) return <>{children}</>
+  return <span className="flex items-center" style={{ height: band }}>{children}</span>
+}
+
+/**
+ * The strip a gallery becomes when its rows would be thumbnails (STRIP_BELOW): its pictures one beside the
+ * next, scrolling sideways and snapping to each, with a dot per picture under them. The dots
+ * are buttons, for a mouse with no sideways scroll. The strip's height is fixed by the pictures' shapes, so
+ * scrolling through it never moves the transcript.
+ */
+function GalleryStrip({ width, ratios, labelled, children }: {
+  width: number
+  ratios: readonly number[]
+  labelled: boolean
+  children: (index: number, box: StripBox) => ReactNode
+}) {
+  const [stripEl, setStripEl] = useState<HTMLDivElement | null>(null)
+  const [current, setCurrent] = useState(0)
+  const tall = stripHeight(width)
+  const boxes = ratios.map((ratio) => {
+    const boxWidth = Math.min(tall * ratio, width * STRIP_SLIDE_SHARE)
+    return { width: Math.round(boxWidth), height: Math.round(boxWidth / ratio) }
+  })
+  const band = Math.max(...boxes.map((b) => b.height))
+  // What follows the last picture, so it can scroll to the start like every other (STRIP_SLIDE_SHARE).
+  const tail = Math.max(0, width - boxes[boxes.length - 1].width - GAP)
+  const slides = () => (stripEl ? [...stripEl.querySelectorAll<HTMLElement>(":scope > [data-lightbox-tile]")] : [])
+  // The current picture is the one whose start is nearest the strip's, which every picture can reach.
+  const onScroll = () => {
+    if (!stripEl) return
+    const all = slides()
+    let nearest = 0
+    all.forEach((slide, i) => {
+      if (Math.abs(slide.offsetLeft - stripEl.scrollLeft) < Math.abs(all[nearest].offsetLeft - stripEl.scrollLeft)) nearest = i
+    })
+    setCurrent(nearest)
+  }
+  const show = (index: number) => {
+    const slide = slides()[index]
+    if (!stripEl || !slide) return
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    stripEl.scrollTo({ left: slide.offsetLeft, behavior: still ? "auto" : "smooth" })
+  }
+  return (
+    <div data-lightbox-strip className="flex min-w-0 flex-col gap-1">
+      <div
+        ref={setStripEl}
+        onScroll={onScroll}
+        // `offsetLeft` is measured from here, so the strip is the slides' positioned parent.
+        className="relative flex snap-x snap-mandatory gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {boxes.map((box, index) => children(index, { ...box, band }))}
+        <span aria-hidden className="shrink-0" style={{ width: tail }} />
+      </div>
+      {/* The dots alone say where the strip is: a "1 / 4" beside them only read the dots back. */}
+      <div className={`flex items-center justify-center ${labelled ? "" : "pt-0.5"}`}>
+        {ratios.map((_, index) => (
+          <button
+            key={index}
+            type="button"
+            aria-label={`Show picture ${index + 1} of ${ratios.length}`}
+            aria-current={index === current || undefined}
+            onClick={() => show(index)}
+            className="group/dot flex h-4 w-3 items-center justify-center outline-none"
+          >
+            <span className={`size-1.5 rounded-full transition-colors group-focus-visible/dot:ring-1 group-focus-visible/dot:ring-focus-ink-60 ${index === current ? "bg-muted" : "bg-border group-hover/dot:bg-muted-60"}`} />
+          </button>
+        ))}
+      </div>
+    </div>
   )
 }
 
