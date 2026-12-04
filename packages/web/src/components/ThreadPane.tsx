@@ -424,6 +424,9 @@ function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hi
 }
 
 function PaneEmpty({ queue }: { queue: readonly ThreadRow[] }) {
+  // Before the first board the pane knows neither the count nor the first title, and says nothing rather than
+  // "No threads awaiting human input": the sidebar's placeholder beside it is the wait (App.tsx).
+  if (useBoard() === null) return <div data-pane-empty className="h-full" />
   if (queue.length === 0) {
     return (
       <div data-pane-empty className="flex h-full flex-col items-center justify-center gap-2">

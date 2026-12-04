@@ -869,14 +869,15 @@ a[href] {
   cursor: pointer;
 }
 
-/* THE PAGE LOADER (FrizzLoader.tsx): the fff mark writes itself, holds, and lifts off the way it came.
+/* THE SHEET LOADER (FrizzLoader.tsx): the fff mark writes itself, holds, and lifts off the way it came.
    With `pathLength=1` and a dash pattern of `1 1`, an offset of 1 shows none of the stroke, 0 all of it,
    and -1 none again with the pen gone off the far end; the pattern repeats every 2, so -1 and 1 are the
    same frame and the loop has no seam. The write takes 55% of the cycle and the lift the last 32%, so it
    writes deliberately and clears briskly. It waits 250ms before it fades in, so a fast load never
    shows it (it waited 150ms until 2026-12-01, which let the first frames of the fade through on a
-   reload that landed a beat later). The fade takes 400ms, so a board landing just after the
-   delay catches the mark barely visible, and `.frizz-loader-exit` fades it out from there. */
+   reload that landed a beat later). The fade takes 400ms, so a sheet landing just after the
+   delay catches the mark barely visible, and `.frizz-loader-exit` fades it out from there (as it fades
+   the phone board's placeholder rows, below). */
 .frizz-loader {
   opacity: 0;
   animation: frizz-loader-in 0.4s ease-out 0.25s forwards;
@@ -915,12 +916,13 @@ a[href] {
   .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
 }
 
-/* PLACEHOLDERS (ThreadSkeleton.tsx): the parts of a thread still on their way, drawn where they will land.
-   A part's bones wait 250ms and fade in over 400ms, as the loader did, so a warm open draws none of them;
-   ThreadSkeleton sets the delay inline so a part that takes over from another carries on from its fade.
+/* PLACEHOLDERS (Skeleton.tsx): the parts of a board or a thread still on their way, drawn where they will
+   land (BoardSkeleton.tsx, ThreadSkeleton.tsx). A part's bones wait 250ms and fade in over 400ms, as the
+   loader does, so a warm open draws none of them; Skeleton.tsx sets the delay inline so a part that takes
+   over from another carries on from its fade.
    A bone is the muted ink thinned in place, as the phone's ghost rows are (`.pinned-demo-ghost` below, for
    the same reason: light mode's `muted-15` is an opaque gray), and breathes on opacity alone, every bone in
-   one phase (ThreadSkeleton.tsx PULSE_MS). Without motion the bones stand still and appear without the fade. */
+   one phase (Skeleton.tsx PULSE_MS). Without motion the bones stand still and appear without the fade. */
 .skeleton-reveal {
   opacity: 0;
   animation: frizz-loader-in 0.4s ease-out 0.25s forwards;

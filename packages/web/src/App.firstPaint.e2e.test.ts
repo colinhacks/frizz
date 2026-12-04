@@ -19,11 +19,10 @@ const baseUrl = process.env.FRIZZ_FIRST_PAINT_E2E_URL
 // for the first frame; the font stopped being a setting on 2026-09-19 and is pinned sans on <html>. A requestAnimationFrame sampler installed before any script runs records every change to
 // the three, so the assertion is over the whole load rather than a screenshot of one moment.
 //
-// The board is the one-thread pane since 2026-11-09 (components/ThreadPane.tsx), which mounts the sidebar
-// and the thread column together on the board's first frame. So the columns are sampled from that frame
-// on: before it the page holds the loader alone, centred on the page (the test below), beside an EMPTY
-// reserved column and workpane that draw nothing — the old queue's geometry, which the pane does not
-// share, so their place says nothing about what the eye sees.
+// The board is the one-thread pane since 2026-11-09 (components/ThreadPane.tsx). Since 2026-12-04 a reload
+// that remembers a sidebar lays the pane out before the board too, with the sidebar's placeholder in its
+// column (BoardSkeleton.tsx, the test below), so the pane's frames from the first one on are sampled, and
+// the placeholder's columns are held to the board's.
 //
 // The CONTROL clears the board mirror and sets the rail's to hidden: the same sampler must then SEE the rail arrive late and the
 // pane's columns move, or the assertions above were passing on a sampler that could not observe a shift.
@@ -96,7 +95,7 @@ test("a reload paints the font, the project rail and the pane's columns in their
     assert.deepEqual(new Set(warm.map((s) => s.font)), new Set(["sans"]), `the font never left sans: ${JSON.stringify(warm)}`)
     assert.deepEqual(new Set(painted.map(columns)), new Set([settled]), `the pane's columns never moved: ${JSON.stringify(warm)}`)
     assert.equal(painted[0]!.rail, true, `the rail is on the pane's first frame: ${JSON.stringify(warm)}`)
-    // …and before it: the loader's frames stand beside it too.
+    // …and every frame React drew, the placeholder's included.
     assert.ok(warm.filter((s) => s.mounted).every((s) => s.rail), `the rail is on every frame React drew: ${JSON.stringify(warm)}`)
 
     // Old Mono settings and cache must not change the font. Clearing the board mirror, and a rail mirror
@@ -117,13 +116,12 @@ test("a reload paints the font, the project rail and the pane's columns in their
   }
 })
 
-// THE LOADER IS CENTRED ON THE PAGE, not on the workpane. The reserved sidebar column above puts the
-// workpane where the board will put it, and the loader used to sit inside the workpane: 269px right of
-// centre at 1440px on every reload of a project with a sidebar (2026-11-02, "spinner isn't centered while
-// loading a project page"). The board is withheld here — its HTTP read never answered and no socket
-// opened — so the loader stays up long enough to measure; the reserved column being present is the
-// condition that broke it, so the test asserts it first.
-test("while the board loads, the spinner is centred on the page beside the reserved sidebar column", {
+// WHILE THE BOARD LOADS, THE SIDEBAR'S PLACEHOLDER STANDS WHERE THE SIDEBAR WILL (BoardSkeleton.tsx). A reload of
+// a project whose sidebar drew last time is laid out as the pane lays it out, with the placeholder as tall
+// as the rail was, so the prompt box's frame is drawn on the pixels the real one lands on. The Frizz mark
+// stood centred on the page here until 2026-12-04. The board is withheld (its HTTP read never answered and
+// no socket opened), so the placeholder stays up long enough to measure against the box the first load drew.
+test("while the board loads, the sidebar's placeholder draws the prompt box where it lands", {
   skip: !baseUrl,
   timeout: 90_000,
 }, async () => {
@@ -134,7 +132,12 @@ test("while the board loads, the spinner is centred on the page beside the reser
       const page = await browser.newPage()
       await page.setViewport({ width, height, deviceScaleFactor: 1 })
       await page.goto(`${baseUrl}/project/frizz`, { waitUntil: "networkidle2" })
-      await page.waitForSelector("aside:not([data-sidebar-reserved]) [data-status-row]", { timeout: 20_000 })
+      await page.waitForSelector("[data-pane-sidebar] [data-status-row]", { timeout: 20_000 })
+      const boxRect = (selector: string) => page.evaluate((sel) => {
+        const r = document.querySelector(sel)!.getBoundingClientRect()
+        return { left: r.left, top: r.top, width: r.width, height: r.height }
+      }, selector)
+      const landed = await boxRect("[data-pane-sidebar] [class*='rounded-[14px]'][class*='border']")
       await page.setRequestInterception(true)
       page.on("request", (request) => { if (!/\/rpc\/board/.test(request.url())) void request.continue() })
       await page.evaluateOnNewDocument(() => {
@@ -142,19 +145,12 @@ test("while the board loads, the spinner is centred on the page beside the reser
         Object.assign(window, { WebSocket: Closed, EventSource: Closed })
       })
       await page.reload({ waitUntil: "domcontentloaded" })
-      await page.waitForSelector('[role="status"][aria-label="Loading project"] svg', { timeout: 20_000 })
-      const at = await page.evaluate(() => {
-        const spinner = document.querySelector('[aria-label="Loading project"] svg')!.getBoundingClientRect()
-        const rail = document.querySelector('nav[aria-label="Projects"]')?.getBoundingClientRect()
-        const left = rail && rail.width > 0 ? rail.right : 0
-        return {
-          reserved: document.querySelector("[data-sidebar-reserved]") !== null,
-          dx: spinner.left + spinner.width / 2 - (left + (innerWidth - left) / 2),
-          dy: spinner.top + spinner.height / 2 - innerHeight / 2,
-        }
-      })
-      assert.equal(at.reserved, true, `${width}px: the reload reserved the sidebar column`)
-      assert.ok(Math.abs(at.dx) <= 0.5 && Math.abs(at.dy) <= 0.5, `${width}px: the spinner is centred on the page: ${JSON.stringify(at)}`)
+      await page.waitForSelector('[role="status"][aria-label="Loading project"][data-sidebar-skeleton] [data-prompt-box-skeleton]', { timeout: 20_000 })
+      const loading = await boxRect("[data-prompt-box-skeleton]")
+      for (const key of ["left", "top", "width", "height"] as const) {
+        assert.ok(Math.abs(loading[key] - landed[key]) <= 0.5, `${width}px: the placeholder's prompt box stands where the real one landed: ${JSON.stringify({ landed, loading })}`)
+      }
+      assert.equal(await page.$('[role="status"][aria-label="Loading project"] svg'), null, `${width}px: no Frizz mark while the board loads`)
       await page.close()
     }
   } finally {

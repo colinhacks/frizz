@@ -34,7 +34,8 @@ import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
-import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL } from "./FrizzLoader.tsx"
+import { FrizzLoaderExit } from "./FrizzLoader.tsx"
+import { PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
@@ -1197,16 +1198,16 @@ export function MobileBoard() {
         )}
       </div>
 
-      {/* THE BOARD'S LOADER (FrizzLoader), fixed between the header and the bar like the aurora, so it overlays
-          the list rather than standing in it: it fades out over the rows arriving under it. Lifted by the same
-          48px as an empty list's line (EmptyBand), so the two sit at one height. Not on a thread's address,
-          which draws the thread's placeholders over the whole board instead (below). */}
+      {/* THE BOARD'S PLACEHOLDER (BoardSkeleton.tsx): the list's rows where they will land, fixed between the
+          header and the bar like the aurora, so it overlays the list rather than standing in it, and fades out
+          over the rows arriving under it. It drew the Frizz mark at 64px here until 2026-12-04. Not on a
+          thread's address, which draws the thread's placeholders over the whole board instead (below). */}
       <FrizzLoaderExit
         show={boardLoading && parkedThread === null}
-        className="pointer-events-none fixed inset-x-0 flex items-center justify-center pb-24"
+        className="pointer-events-none fixed inset-x-0 overflow-hidden"
         style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
-        <FrizzLoader label={PROJECT_LOADER_LABEL} size={PHONE_BOARD_LOADER_SIZE} />
+        <PhoneBoardSkeleton />
       </FrizzLoaderExit>
 
       <button
