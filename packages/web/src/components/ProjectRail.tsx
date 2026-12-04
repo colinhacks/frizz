@@ -988,7 +988,7 @@ export function ProjectRail() {
 
 /**
  * A rail square's own menu, opened by a right-click where the pointer is, as a native context menu opens:
- * the project's ways out, its Schedules… and its Project settings… (ProjectActions.tsx), the same items as
+ * the project's ways out and its Project settings… (ProjectActions.tsx), the same items as
  * the home grid's ⋯.
  * It replaces the browser's link menu on a link, so it opens with that menu's two rows, opening the
  * project in a new tab and copying its address, in the same group as Open on GitHub: all three are ways out.

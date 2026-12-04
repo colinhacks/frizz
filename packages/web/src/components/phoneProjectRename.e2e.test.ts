@@ -38,8 +38,9 @@ test("a phone renames a project in its sheet, its field focused inside the tap",
     await page.click('[data-mobile-tab="queue"]')
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
     await page.click("[data-mobile-board-title]")
-    await page.waitForSelector(`${SHEET} [data-mobile-project-settings]`, { visible: true })
-    await page.click(`${SHEET} [data-mobile-project-settings]`)
+    // A sheet whose menu would be Project settings alone opens on the settings (MobileProjectActionsSheet).
+    await page.waitForSelector(`${SHEET} [data-mobile-project-settings], ${SHEET} [data-mobile-project-settings-page]`, { visible: true })
+    if (await page.$(`${SHEET} [data-mobile-project-settings]`)) await page.click(`${SHEET} [data-mobile-project-settings]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
 
     // THE TAP: the field holds the focus, its text selected, the moment the click handler has returned.

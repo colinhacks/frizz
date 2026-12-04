@@ -86,13 +86,6 @@ test("the table names every procedure the router has, and nothing it does not", 
   assert.deepEqual(Object.keys(REMOTE_ACCESS).sort(), Object.keys(routerShape()).sort())
 })
 
-test("a schedule can be read by any remote session, and only full control may write or run one", () => {
-  // Each run of a schedule starts a worker as `dispatch` does, later and with nobody watching, so every
-  // write is as much a start as `dispatch` is.
-  assert.equal(remoteRule("schedulesList"), "allow")
-  for (const name of ["scheduleCreate", "scheduleUpdate", "scheduleDelete", "scheduleRunNow"]) assert.equal(remoteRule(name), "full", name)
-})
-
 test("a name the table does not hold is refused, including names every object has", () => {
   for (const name of ["__procedures", "constructor", "__proto__", "toString", "hasOwnProperty", "DISPATCH", ""]) {
     assert.equal(remoteRule(name), "deny", name)

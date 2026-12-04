@@ -438,54 +438,6 @@ export type AdoptionSpawnFenceResult<T> =
   | { acquired: false }
   | { acquired: true; value: T }
 
-/** One row of `thread_schedule` — a prompt that opens a FRESH thread each time its cron cadence comes due
- *  (thread-schedules.ts). Instants are epoch ms, as on a timer. */
-export interface ThreadScheduleRow {
-  id: string
-  title: string
-  prompt: string
-  /** Five-field cron, read in this machine's local time (@frizz/shared schedule-cron.ts). */
-  cron: string
-  /** The profile each run dispatches with; all null ⇒ the project's new-thread default at run time. */
-  backend: string | null
-  model: string | null
-  effort: string | null
-  enabled: 0 | 1
-  /** The thread that made it with `frizzctl schedule add`; null for the human. */
-  created_by: string | null
-  created_at: number
-  updated_at: number
-  /** The run the runner is waiting for. Null while paused. Moved forward by `claimScheduleRun`. */
-  next_run_at: number | null
-  last_run_at: number | null
-  last_thread_slug: string | null
-  last_error: string | null
-  /** 1 when the newest run was skipped because the last run's thread was still working. */
-  last_skipped: 0 | 1
-  /** JSON `{ <backend>: <permission mode> }`: what each worker that wrote the prompt or profile runs as, per
-   *  backend, the tightest kept (router.ts scheduleCaps). A run on a backend named here starts no looser,
-   *  as a `frizzctl spawn-thread` from that worker would (dispatch.ts spawnedThreadPermission). On the row,
-   *  so a cap outlives its thread. Null for a schedule only the human has written. */
-  permission_caps: string | null
-}
-
-/** How one run of a schedule ended (thread-schedules.ts). */
-export type ScheduleOutcome = { threadSlug: string } | { error: string } | { skipped: true }
-
-/** What a caller writes into a schedule: everything but its identity and its run history. */
-export interface ScheduleWrite {
-  title: string
-  prompt: string
-  cron: string
-  backend: string | null
-  model: string | null
-  effort: string | null
-  enabled: boolean
-  nextRunAtMs: number | null
-  /** ThreadScheduleRow `permission_caps`. */
-  permissionCaps: string | null
-}
-
 /** One row of `thread_timer` — a worker's one-off alarm. Instants are epoch ms in the table (they are
  *  only ever compared against `Date.now()`); the ISO string the worker and the delivered trailer see is
  *  derived at the boundary. */
@@ -951,26 +903,6 @@ export interface Storage {
   // Terminal for the scheduler: this timer's delivery has settled, so it must never be queued again.
   // Guarded on `armed` so a cancel that raced the delivery keeps its own verdict.
   markThreadTimerFired(id: string, settledAtMs: number): boolean
-  // ---- SCHEDULED THREADS (thread-schedules.ts) ----------------------------------------------------
-  /** Every schedule in this project, oldest first. */
-  listSchedules(): ThreadScheduleRow[]
-  getSchedule(id: string): ThreadScheduleRow | undefined
-  createSchedule(schedule: ScheduleWrite & { id: string; createdBy: string | null; createdAtMs: number }): void
-  /** Replace what a caller may write; the run history stays. False when no such schedule. */
-  updateSchedule(id: string, write: ScheduleWrite, updatedAtMs: number): boolean
-  /** False when there was none. The threads it opened are not touched. */
-  deleteSchedule(id: string): boolean
-  /** The enabled schedules whose `next_run_at` has come, earliest first: the runner's one read per tick. */
-  dueSchedules(nowMs: number): ThreadScheduleRow[]
-  /**
-   * THE CLAIM. Move an enabled schedule's `next_run_at` from `expectedNextRunAt` to `newNextRunAt` and
-   * stamp `last_run_at`, in one compare-and-set. True for exactly one caller per run: a second runner, or
-   * a tick racing a restart, finds the value moved and must not open a thread.
-   */
-  claimScheduleRun(id: string, expectedNextRunAt: number, newNextRunAt: number | null, nowMs: number): boolean
-  /** A run's outcome, which replaces the one before it: the thread it opened, why it opened none, or that
-   *  it was skipped. `ranAtMs` stamps `last_run_at` too, for a run that took no claim (`scheduleRunNow`). */
-  recordScheduleOutcome(id: string, outcome: ScheduleOutcome, ranAtMs?: number): void
   // ---- REGISTERED PR WATCHERS --------------------------------------------------------------------
   // The same shape as the timers above and for the same reason: a thread may hold many, each with its own
   // identity, so the record of intent is a TABLE. `id` is minted by the caller so the row and the
@@ -1518,35 +1450,6 @@ export const STORAGE_SCHEMA = `
       ON thread_timer(project_id, state, fire_at);
     CREATE INDEX IF NOT EXISTS thread_timer_slug
       ON thread_timer(project_id, thread_slug, state, fire_at);
-    -- SCHEDULED THREADS (2026-12-05, thread-schedules.ts): a prompt and a cron cadence; each run opens a
-    -- FRESH thread with that prompt, as a human dispatch would. Keyed by its own id, not by a thread:
-    -- it outlives every thread it opens, and removing it never touches one. next_run_at is the run
-    -- the runner waits for, NULL while paused, and it moves only through claimScheduleRun's
-    -- compare-and-set, which is what keeps two runners (or a tick racing a restart) from opening two
-    -- threads for one run.
-    CREATE TABLE IF NOT EXISTS thread_schedule (
-      project_id       TEXT NOT NULL,
-      id               TEXT NOT NULL,
-      title            TEXT NOT NULL,
-      prompt           TEXT NOT NULL,
-      cron             TEXT NOT NULL,
-      backend          TEXT,
-      model            TEXT,
-      effort           TEXT,
-      enabled          INTEGER NOT NULL DEFAULT 1,
-      created_by       TEXT,
-      created_at       INTEGER NOT NULL,
-      updated_at       INTEGER NOT NULL,
-      next_run_at      INTEGER,
-      last_run_at      INTEGER,
-      last_thread_slug TEXT,
-      last_error       TEXT,
-      last_skipped     INTEGER NOT NULL DEFAULT 0,
-      permission_caps  TEXT,
-      PRIMARY KEY (project_id, id)
-    );
-    CREATE INDEX IF NOT EXISTS thread_schedule_due
-      ON thread_schedule(project_id, enabled, next_run_at);
     -- A worker's registered PR WATCHERS (2026-08-14). Registered by tool call, never by a fence: the
     -- fence states what a thread is waiting on, and watching is a separate, orthogonal thing that
     -- happens whether or not anything is written down (maintainer: "We should have a tool for this. The
@@ -1779,7 +1682,6 @@ export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
   "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
-  "thread_schedule",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -1819,12 +1721,6 @@ export function ensureStorageSchema(db: Database): void {
     // `thread_done.archive_at_rest` (2026-12-02): `frizzctl done --archive`, a thread marking itself done
     // when its human asked it to. Set until the archive lands at the turn's end (router selfArchive).
     ["thread_done", "archive_at_rest INTEGER NOT NULL DEFAULT 0"],
-    // `thread_schedule.last_skipped` (2026-12-04, review of colinhacks/frizz#234): a run skipped because the
-    // last run's thread was still working. Its branch made the table without it.
-    ["thread_schedule", "last_skipped INTEGER NOT NULL DEFAULT 0"],
-    // `thread_schedule.permission_caps` (2026-12-04, Pullfrog on colinhacks/frizz#234): what the writing
-    // workers run as, so a schedule never starts a thread looser than a worker that wrote its prompt.
-    ["thread_schedule", "permission_caps TEXT"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2353,44 +2249,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
     UPDATE session SET recurring_compact_fired_at = ?
     WHERE project_id = @project_id AND slug = ? AND recurring_armed_at = ?
   `)
-  // ---- SCHEDULED THREADS ---------------------------------------------------------------------------
-  const schedulesStmt = scope.prepare<[], ThreadScheduleRow>("SELECT * FROM thread_schedule WHERE project_id = @project_id ORDER BY created_at, id")
-  const scheduleByIdStmt = scope.prepare<[string], ThreadScheduleRow>("SELECT * FROM thread_schedule WHERE project_id = @project_id AND id = ?")
-  const createScheduleStmt = scope.prepare(`
-    INSERT INTO thread_schedule (project_id, id, title, prompt, cron, backend, model, effort, enabled, created_by, created_at, updated_at, next_run_at, permission_caps)
-    VALUES (@project_id, @id, @title, @prompt, @cron, @backend, @model, @effort, @enabled, @createdBy, @createdAtMs, @createdAtMs, @nextRunAtMs, @permissionCaps)
-  `)
-  const updateScheduleStmt = scope.prepare(`
-    UPDATE thread_schedule SET title = @title, prompt = @prompt, cron = @cron, backend = @backend, model = @model,
-      effort = @effort, enabled = @enabled, next_run_at = @nextRunAtMs, updated_at = @updatedAtMs,
-      permission_caps = @permissionCaps
-    WHERE project_id = @project_id AND id = @id
-  `)
-  const deleteScheduleStmt = scope.prepare("DELETE FROM thread_schedule WHERE project_id = @project_id AND id = ?")
-  const dueSchedulesStmt = scope.prepare<[number], ThreadScheduleRow>(
-    "SELECT * FROM thread_schedule WHERE project_id = @project_id AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at, id",
-  )
-  const claimScheduleStmt = scope.prepare(`
-    UPDATE thread_schedule SET next_run_at = @newNextRunAt, last_run_at = @nowMs
-    WHERE project_id = @project_id AND id = @id AND enabled = 1 AND next_run_at = @expectedNextRunAt
-  `)
-  const scheduleThreadStmt = scope.prepare(`
-    UPDATE thread_schedule SET last_thread_slug = @threadSlug, last_error = NULL, last_skipped = 0, last_run_at = COALESCE(@ranAtMs, last_run_at)
-    WHERE project_id = @project_id AND id = @id
-  `)
-  const scheduleErrorStmt = scope.prepare(`
-    UPDATE thread_schedule SET last_error = @error, last_skipped = 0, last_run_at = COALESCE(@ranAtMs, last_run_at)
-    WHERE project_id = @project_id AND id = @id
-  `)
-  const scheduleSkippedStmt = scope.prepare(`
-    UPDATE thread_schedule SET last_skipped = 1, last_error = NULL, last_run_at = COALESCE(@ranAtMs, last_run_at)
-    WHERE project_id = @project_id AND id = @id
-  `)
-  const scheduleWrite = (write: ScheduleWrite) => ({
-    title: write.title, prompt: write.prompt, cron: write.cron, backend: write.backend, model: write.model,
-    effort: write.effort, enabled: write.enabled ? 1 : 0, nextRunAtMs: write.nextRunAtMs,
-    permissionCaps: write.permissionCaps,
-  })
   // ---- ONE-OFF TIMERS ----------------------------------------------------------------------------
   const armTimerStmt = scope.prepare(`
     INSERT INTO thread_timer (project_id, id, thread_slug, prompt, description, fire_at, state, created_at, settled_at)
@@ -3567,21 +3425,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
     listHumanInteractions: (slug) => listHumanInteractionsStmt.all(slug),
     dropThreadWatch: (slug, id, settledAtMs) => dropThreadWatchStmt.run(settledAtMs, id, slug).changes === 1,
     settleThreadWatch: (id, settledAtMs, state = "settled") => settleThreadWatchStmt.run(state, settledAtMs, id).changes === 1,
-    listSchedules: () => schedulesStmt.all(),
-    getSchedule: (id) => scheduleByIdStmt.get(id),
-    createSchedule: (schedule) => void createScheduleStmt.run({
-      ...scheduleWrite(schedule), id: schedule.id, createdBy: schedule.createdBy, createdAtMs: schedule.createdAtMs,
-    }),
-    updateSchedule: (id, write, updatedAtMs) => updateScheduleStmt.run({ ...scheduleWrite(write), id, updatedAtMs }).changes > 0,
-    deleteSchedule: (id) => deleteScheduleStmt.run(id).changes > 0,
-    dueSchedules: (nowMs) => dueSchedulesStmt.all(nowMs),
-    claimScheduleRun: (id, expectedNextRunAt, newNextRunAt, nowMs) =>
-      claimScheduleStmt.run({ id, expectedNextRunAt, newNextRunAt, nowMs }).changes > 0,
-    recordScheduleOutcome: (id, outcome, ranAtMs) => {
-      if ("threadSlug" in outcome) scheduleThreadStmt.run({ id, threadSlug: outcome.threadSlug, ranAtMs: ranAtMs ?? null })
-      else if ("error" in outcome) scheduleErrorStmt.run({ id, error: outcome.error, ranAtMs: ranAtMs ?? null })
-      else scheduleSkippedStmt.run({ id, ranAtMs: ranAtMs ?? null })
-    },
     armThreadTimer: (timer) => void armTimerStmt.run({ ...timer, description: timer.description?.trim() || null }),
     listThreadTimers: (slug, opts) =>
       (opts?.armedOnly ? armedTimersBySlugStmt : timersBySlugStmt).all(slug),

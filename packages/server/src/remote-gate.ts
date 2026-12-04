@@ -110,14 +110,6 @@ export const REMOTE_ACCESS = {
   // Picking a listed option on a question card.
   answerQuestions: (input: { slug: string; answers: QuestionAnswer[] }, checks) => remoteAnswerRefusal(input, checks),
 
-  // Scheduled threads: reading the list is reading the board. Every change is full control, because each
-  // run of a schedule starts a worker exactly as `dispatch` does, later and with nobody watching.
-  schedulesList: "allow",
-  scheduleCreate: "full",
-  scheduleUpdate: "full",
-  scheduleDelete: "full",
-  scheduleRunNow: "full",
-
   // Starting, steering and settling threads.
   dispatch: "full",
   adoptThread: "full",

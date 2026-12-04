@@ -38,11 +38,11 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     // The act sits under the page, in the sheet's footer.
     const GO = `${SHEET} [data-mobile-project-remove-go]`
     const text = (sel: string) => page.$eval(sel, (el) => el.textContent?.trim() ?? "")
-    // The sheet opens on its menu (Schedules, Project settings); the project's own acts are a page in, in
-    // Project settings (MobileProjectActionsSheet).
+    // The sheet opens on its menu when it has more than Project settings, and on the settings otherwise
+    // (MobileProjectActionsSheet): the project's own acts are on the settings page.
     const openSettings = async () => {
-      await page.waitForSelector(`${SHEET} [data-mobile-project-settings]`, { visible: true })
-      await page.click(`${SHEET} [data-mobile-project-settings]`)
+      await page.waitForSelector(`${SHEET} [data-mobile-project-settings], ${SHEET} [data-mobile-project-settings-page]`, { visible: true })
+      if (await page.$(`${SHEET} [data-mobile-project-settings]`)) await page.click(`${SHEET} [data-mobile-project-settings]`)
       await page.waitForSelector(`${SHEET} [data-mobile-project-settings-page]`, { visible: true })
     }
 

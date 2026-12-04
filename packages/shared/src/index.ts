@@ -6167,92 +6167,6 @@ export const DispatchInput = z.object({
 })
 export type DispatchInput = z.infer<typeof DispatchInput>
 
-// ---- SCHEDULED THREADS (2026-12-05) ----
-// A schedule is a per-project prompt with a cadence: each time it comes due, the server opens a FRESH
-// thread with it, as a human dispatch would. A Goal re-prompts the SAME thread; this is the other thing
-// ("every weekday at 9, triage new issues"). The cadence is a five-field cron expression in the machine's
-// local time (schedule-cron.ts). The web's Schedules dialog and `frizzctl schedule` are its two doors.
-
-export const ScheduleId = z.string().regex(/^sch_[0-9a-f]{12}$/)
-export const SCHEDULE_TITLE_MAX_CHARS = 120
-export const SCHEDULE_PROMPT_MAX_CHARS = 64 * 1024
-const ScheduleTitle = z.string().trim().min(1).max(SCHEDULE_TITLE_MAX_CHARS)
-const SchedulePrompt = z.string().trim().min(1).max(SCHEDULE_PROMPT_MAX_CHARS)
-const ScheduleCron = z.string().trim().min(1).max(200)
-
-export const ScheduleView = z.object({
-  id: ScheduleId,
-  /** The schedule's name, which is also the title of every thread it opens. */
-  title: z.string(),
-  prompt: z.string(),
-  cron: z.string(),
-  /** describeCron(cron): `Every weekday at 09:00`, or the expression itself for a custom one. */
-  description: z.string(),
-  // The profile each run dispatches with. Absent ⇒ the project's new-thread default AT RUN TIME (the
-  // prompt box's saved profile), so a schedule made before the operator switched models follows them.
-  backend: Backend.optional(),
-  model: z.string().optional(),
-  effort: Settings.shape.effort,
-  enabled: z.boolean(),
-  /** ISO; null while paused. */
-  nextRunAt: z.string().nullable(),
-  lastRunAt: z.string().nullable(),
-  /** The slug of the newest thread a run opened. Removing the schedule never touches it. */
-  lastThread: z.string().nullable(),
-  /** Why the newest run failed to open a thread (signed out, a runtime missing). Cleared by a run that opens one. */
-  lastError: z.string().nullable(),
-  /** The newest run was skipped, because the thread the run before it opened was still working
-   *  (thread-schedules.ts, ONE RUN AT A TIME). Cleared by the next run that opens a thread or fails. */
-  lastSkipped: z.boolean(),
-  /** The thread that made it with `frizzctl schedule add`; null when the human made it. */
-  createdBy: z.string().nullable(),
-  createdAt: z.string(),
-}).strict()
-export type ScheduleView = z.infer<typeof ScheduleView>
-
-export const SchedulesListResult = z.object({ schedules: z.array(ScheduleView) }).strict()
-export type SchedulesListResult = z.infer<typeof SchedulesListResult>
-
-export const ScheduleCreateInput = z.object({
-  title: ScheduleTitle,
-  prompt: SchedulePrompt,
-  cron: ScheduleCron,
-  backend: Backend.optional(),
-  model: z.string().trim().min(1).optional(),
-  effort: Settings.shape.effort,
-  enabled: z.boolean().optional(),
-  /** The calling thread's slug, set by `frizzctl schedule add` from its environment, never by a page. */
-  from: ThreadSlug.optional(),
-}).strict()
-export type ScheduleCreateInput = z.infer<typeof ScheduleCreateInput>
-
-// Each field left out is left alone. `null` on a profile field clears it, and a schedule with no backend
-// or model dispatches on the project's new-thread default again.
-export const ScheduleUpdateInput = z.object({
-  id: ScheduleId,
-  title: ScheduleTitle.optional(),
-  prompt: SchedulePrompt.optional(),
-  cron: ScheduleCron.optional(),
-  backend: Backend.nullable().optional(),
-  model: z.string().trim().min(1).nullable().optional(),
-  effort: Settings.shape.effort.unwrap().nullable().optional(),
-  enabled: z.boolean().optional(),
-  /** The calling thread's slug, set by `frizzctl schedule update|pause|resume` from its environment, never
-   *  by a page. A worker's write to the prompt or profile caps the schedule's runs at that worker. */
-  from: ThreadSlug.optional(),
-}).strict()
-export type ScheduleUpdateInput = z.infer<typeof ScheduleUpdateInput>
-
-export const ScheduleIdInput = z.object({ id: ScheduleId }).strict()
-export type ScheduleIdInput = z.infer<typeof ScheduleIdInput>
-
-export const ScheduleDeleteResult = z.object({ deleted: z.boolean() }).strict()
-export type ScheduleDeleteResult = z.infer<typeof ScheduleDeleteResult>
-
-/** `scheduleRunNow`: the thread the run opened. The schedule's next run is left where it was. */
-export const ScheduleRunNowResult = z.object({ slug: ThreadSlug }).strict()
-export type ScheduleRunNowResult = z.infer<typeof ScheduleRunNowResult>
-
 export const ADOPT_THREAD_MESSAGE_MAX_CHARS = 64 * 1024
 export const AdoptThreadInput = z.object({
   slug: ThreadSlug,
@@ -8325,7 +8239,6 @@ export * from "./shell-writes.ts"
 export * from "./sign-off.ts"
 export * from "./thread-slug.ts"
 export * from "./run-at.ts"
-export * from "./schedule-cron.ts"
 
 // ---- Rendered conversation (parsed mechanically from the session JSONL — no AI) ----
 

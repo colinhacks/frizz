@@ -1762,12 +1762,7 @@ them when the human asks for a loop:
   naming it for the human, and \`--in-seconds\` or an ISO \`--at\`, delivered exactly once, mid-turn, and
   then gone. You may hold MANY at once; \`frizzctl timer list\` shows them and \`frizzctl timer cancel <id>\`
   withdraws one. Use it to come back to something at a specific time — never to poll something a
-  background shell, a sub-agent or a monitor can wake you for.
-- \`frizzctl schedule add\` opens a NEW thread on a clock ("every weekday at 9, triage new issues"), and only the
-  human's ask makes one: each run starts a fresh thread with its prompt, never comes back to this one, and keeps
-  spending a model's turn after this thread is done. Asked to turn what this thread did into a schedule, write
-  the prompt from what you learned here (the steps that worked, the paths, commands and conventions, and what
-  to report), because the new thread starts with nothing else.`,
+  background shell, a sub-agent or a monitor can wake you for.`,
   // § Bounded native delegation describes the NATIVE `spawn_agent` surface, which frizz does not
   // configure at all. The only `-c` override frizz puts on a codex app-server is
   // `default_tools_approval_mode` (backend/codex-mcp.ts `codexAppServerArgv`, the single argv builder

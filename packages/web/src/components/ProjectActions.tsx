@@ -1,5 +1,5 @@
-// WHAT CAN BE DONE TO A PROJECT — open it on GitHub, see its schedules, and open its settings: its icon, its
-// name, removing it — in ONE place, for every surface that offers it.
+// WHAT CAN BE DONE TO A PROJECT — open it on GitHub, and open its settings: its icon, its name, removing it —
+// in ONE place, for every surface that offers it.
 //
 // These lived inside the home grid's tile menu (ProjectGrid.tsx) until 2026-11-30, which made the grid the
 // only place on any device to rename or remove a project or change its icon: a phone, whose Projects list
@@ -20,8 +20,7 @@
 // the ways out (Open on GitHub, and the rail's link rows) and one "Project settings…", which opens a panel
 // listing each setting with its value on its row, so the panel is read at a glance before anything in it
 // is opened. A setting is one entry in `ProjectActions.settings`: a new one is a row in the panel, never a
-// row in a menu. Schedules… stays in the menu: it is a list of things the project does, not a value it is
-// set to. The panel is a dialog on a desktop (ProjectSettingsDialog, below) and a page of the
+// row in a menu. The panel is a dialog on a desktop (ProjectSettingsDialog, below) and a page of the
 // phone's sheet, and Remove is at its foot.
 //
 // THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and removing takes away the
@@ -41,8 +40,6 @@ import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
-import { SCHEDULES_ICON, SchedulesDialog, useSchedules } from "./SchedulesDialog.tsx"
-import { schedulesStatus } from "../lib/schedules.ts"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { ProjectSquare, useProjectIconChange } from "./ProjectRail.tsx"
@@ -66,7 +63,7 @@ export type ProjectActionGroup = "open" | "project"
  * phone's did.
  */
 export interface ProjectAction {
-  key: "github" | "schedules" | "settings" | "tab" | "copy"
+  key: "github" | "settings" | "tab" | "copy"
   /** As a desktop menu reads it. The phone's sheet drops the trailing "…" (MobileProjectActionsSheet). */
   label: string
   icon: LucideIcon
@@ -75,21 +72,7 @@ export interface ProjectAction {
   href?: string
   /** What the row names beside its label: the repository, owner/repo. */
   detail?: string
-  /**
-   * What the action stands at, drawn at the row's end so it is read without opening it: `2 on`, `None`.
-   * Absent for an action with nothing to report, and while it loads or cannot be read.
-   */
-  status?: string
   run: () => void
-}
-
-/** An action's status at its menu row's end (ProjectAction.status), on the desktop's two menus alike. */
-export function ActionStatus({ item }: { item: ProjectAction }) {
-  return (
-    <span data-project-action-status={item.key} className="ml-4 shrink-0 tabular-nums text-muted-60">
-      {item.status}
-    </span>
-  )
 }
 
 
@@ -190,10 +173,6 @@ export function useProjectGithubRepo(project: ProjectCard): string | null {
 export function useProjectActions(project: ProjectCard, home: string | undefined): ProjectActions | null {
   const mayChange = useMayChangeProjects()
   const [panel, setPanel] = useState(false)
-  const [scheduling, setScheduling] = useState(false)
-  // How many schedules are on, read for the row (schedulesStatus). Not asked of a session that may not
-  // change projects, which is offered no row.
-  const schedules = useSchedules(project.slug, { enabled: mayChange })
   const icon = useProjectIconChange(project)
   const githubRepo = useProjectGithubRepo(project)
   const location = useLocation()
@@ -217,10 +196,6 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   if (!mayChange) return null
   const items: ProjectAction[] = [
     ...(githubRepo ? [githubAction(githubRepo)] : []),
-    // Prompts that open a new thread on a clock (SchedulesDialog.tsx). A project's, so here and not in
-    // Settings. Only for a session that may change projects: the server refuses every schedule write to a
-    // read-and-answer one, and a list it could not act on is not worth a row.
-    { key: "schedules", label: "Schedules…", icon: SCHEDULES_ICON, group: "project", status: schedulesStatus(schedules.data?.schedules), run: () => setScheduling(true) },
     { key: "settings", label: "Project settings…", icon: SlidersHorizontal, group: "project", run: () => setPanel(true) },
   ]
   const settings: ProjectSetting[] = [
@@ -247,9 +222,8 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
     host: (
       <>
         {icon.fileInput}
-        {/* Each in a <SheetPresence>, so it fades out as it faded in (ui/Dialog). */}
+        {/* In a <SheetPresence>, so it fades out as it faded in (ui/Dialog). */}
         <SheetPresence>{panel ? <ProjectSettingsDialog project={project} home={home} icon={icon} settings={settings} removable={!project.builtin} onRenamed={onRenamed} onRemoved={afterRemove} onClose={() => setPanel(false)} /> : null}</SheetPresence>
-        <SheetPresence>{scheduling ? <SchedulesDialog project={project} onClose={() => setScheduling(false)} /> : null}</SheetPresence>
       </>
     ),
   }
@@ -277,12 +251,7 @@ export function ProjectMenuItems({ items }: { items: readonly ProjectAction[] })
         <Fragment key={item.key}>
           {startsGroup(items, index) ? <MenuSeparator /> : null}
           <MenuItem icon={<item.icon size={13} />} onSelect={item.run}>
-            {item.status === undefined ? item.label : (
-              <>
-                <span className="min-w-0 flex-1">{item.label}</span>
-                <ActionStatus item={item} />
-              </>
-            )}
+            {item.label}
           </MenuItem>
         </Fragment>
       ))}

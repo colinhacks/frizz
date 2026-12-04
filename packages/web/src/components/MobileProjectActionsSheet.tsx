@@ -35,8 +35,8 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 // them until 2026-11-30: they were the desktop grid's tile menu, and the phone's Projects list has no menus,
 // so a project added from a phone could not be renamed or removed from one.
 //
-// TWO LEVELS, AS ON THE DESKTOP (2026-12-05): the first page is the menu, Open on GitHub, Schedules and
-// Project settings, and Project settings is a page listing each setting with its value on its row (the icon,
+// TWO LEVELS, AS ON THE DESKTOP (2026-12-05): the first page is the menu, Open on GitHub and Project
+// settings, and Project settings is a page listing each setting with its value on its row (the icon,
 // the name), with Remove project at its foot. The settings page is where the icon, rename and removal pages
 // go back to. A menu with nothing beside Project settings opens on the settings page itself: a first page of
 // one row would only be a tap to get past.
@@ -167,7 +167,7 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
   }, [dismiss, registerClose])
   // With nothing on the menu but Project settings it would be one row to tap past, so the sheet opens on the
   // settings. The way out to the repository is on it when the project has one (useProjectGithubRepo, which
-  // the actions read), and Schedules… whenever the session may change the project.
+  // the actions read).
   const hasMenu = actions.items.some((item) => item.key !== "settings")
   const [page, setPage] = useState<ProjectSheetPage>(hasMenu ? "actions" : "settings")
   const nameField = useRef<HTMLInputElement>(null)
@@ -250,8 +250,8 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
                   </span>
                 </a>
               ) : (
-                // Project settings steps into the sheet's settings page; any other act (Schedules…) is a surface
-                // of its own, opened as the sheet closes, with what it stands at at the row's end.
+                // Project settings steps into the sheet's settings page; any other act is a surface of its own,
+                // opened as the sheet closes.
                 <button
                   key={item.key}
                   type="button"
@@ -261,7 +261,6 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
                 >
                   <item.icon size={19} className="shrink-0 text-muted" aria-hidden />
                   <span className="min-w-0 flex-1 text-left">{sheetLabel(item.label)}</span>
-                  {item.status === undefined ? null : <span data-mobile-project-status={item.key} className="shrink-0 tabular-nums text-muted">{item.status}</span>}
                   {item.key === "settings" ? <ChevronRight size={18} className="-mr-1.5 shrink-0 text-muted" aria-hidden /> : null}
                 </button>
               ),

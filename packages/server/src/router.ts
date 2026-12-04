@@ -16,16 +16,6 @@ import {
   AdoptThreadInput,
   AdoptThreadResult,
   DispatchInput,
-  ScheduleCreateInput,
-  ScheduleDeleteResult,
-  ScheduleIdInput,
-  ScheduleRunNowResult,
-  SchedulesListResult,
-  ScheduleUpdateInput,
-  ScheduleView,
-  nextCronRun,
-  parseCron,
-  scheduleCronProblem,
   FollowUpInput,
   humanAnswersMessage,
   type QuestionDismissal,
@@ -297,8 +287,7 @@ import { threadProfileOptions, validateThreadProfile } from "./backend/thread-pr
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
-import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadScheduleRow, type ThreadWorktreeRow } from "./storage.ts"
-import { createScheduleRunner, scheduledThreadFooter, scheduleView } from "./thread-schedules.ts"
+import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -1022,10 +1011,6 @@ function mergeSubAgentSteers(messages: TranscriptMessage[], steers: SubAgentStee
   return merged
 }
 
-/** The most schedules one project holds. Each run of each one opens a thread, so this is a ceiling on a
- *  worker's `frizzctl schedule add` in a loop as much as on anyone's real need. */
-const SCHEDULES_MAX = 50
-
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1330,142 +1315,6 @@ export function createRouter(ctx: AppContext) {
     )
   }
   ctx.threadSpawner = spawnForThread
-
-  // ---- SCHEDULED THREADS (2026-12-05, thread-schedules.ts) ----------------------------------------
-
-  /** The prompt box's profile when nothing is picked: the saved dispatch preferences, or with none saved
-   *  the machine's computed default (defaultAgentProfile). What `dispatchPreferencesGet` answers, and so
-   *  what a human's dispatch with an untouched picker sends. */
-  async function newThreadPreferences(): Promise<DispatchPreferences> {
-    const prefs = ctx.getDispatchPreferences(readCodexModels(undefined, ctx.codexVersion))
-    if (ctx.hasSavedDispatchPreferences()) return prefs
-    const settings = ctx.getSettings()
-    const auth = await readAuthSnapshot({ claudeBin: ctx.claudeBin })
-    return withDefaultAgentProfile(prefs, defaultAgentProfile({
-      // A launch prefix may be what supplies a provider's credentials, so its "signed-out" says nothing.
-      claude: hasLaunchPrefix(settings, "claude") ? "unknown" : auth.claude,
-      codex: hasLaunchPrefix(settings, "codex") ? "unknown" : auth.codex,
-      opencodeInstalled: resolveAcpAgent("opencode", settings.acpAgents)?.bin !== undefined,
-      opencodeNative: (await opencodeNativeAvailable().catch(() => ({ available: false }))).available,
-    }))
-  }
-
-  /** What one run dispatches with. A schedule that names a backend or a model runs on it; one that names
-   *  neither runs on the project's new-thread profile AS IT IS AT RUN TIME, never on the dispatcher's own
-   *  fallback (Claude on the old Settings model), which is not what the operator's prompt box would send. */
-  async function scheduleRunProfile(row: ThreadScheduleRow): Promise<{ backend: Backend; model?: string; effort?: Settings["effort"] }> {
-    const effort = (row.effort ?? undefined) as Settings["effort"]
-    if (row.backend || row.model) {
-      const target = resolveSpawnTarget({ backend: (row.backend ?? undefined) as Backend | undefined, model: row.model ?? undefined, effort })
-      return { backend: target.dispatchBackend ?? target.backend, ...(target.model !== undefined ? { model: target.model } : {}), ...(effort ? { effort } : {}) }
-    }
-    const prefs = await newThreadPreferences()
-    const slot = prefs[prefs.backend] ?? {}
-    const chosen = effort ?? slot.effort
-    return { backend: prefs.backend, ...(slot.model ? { model: slot.model } : {}), ...(chosen ? { effort: chosen } : {}) }
-  }
-
-  /** A schedule's per-backend caps (ThreadScheduleRow `permission_caps`), unreadable entries dropped. */
-  function readScheduleCaps(raw: string | null): Partial<Record<string, PermissionMode>> {
-    if (!raw) return {}
-    let parsed: unknown
-    try { parsed = JSON.parse(raw) } catch { return {} }
-    if (!parsed || typeof parsed !== "object") return {}
-    const caps: Partial<Record<string, PermissionMode>> = {}
-    for (const [backend, mode] of Object.entries(parsed)) {
-      const ok = PermissionMode.safeParse(mode)
-      if (ok.success) caps[backend] = ok.data
-    }
-    return caps
-  }
-
-  /** The caps after a write. A worker that writes what a run does (its prompt or profile) caps runs on ITS
-   *  backend at what it runs as, keeping the tighter of that and any cap already there, as a `frizzctl
-   *  spawn-thread` of its own would be capped. A cap on another backend is never touched, so no worker's
-   *  write can loosen a run that some other worker's restriction holds. The human's write leaves them. */
-  function scheduleCaps(row: Pick<ThreadScheduleRow, "permission_caps"> | undefined, writer: ThreadPermission | undefined): { permissionCaps: string | null } {
-    const caps = readScheduleCaps(row?.permission_caps ?? null)
-    if (writer?.permissionMode) {
-      const kept = caps[writer.backend]
-      caps[writer.backend] = kept && permissionIsTighter(kept, writer.permissionMode) ? kept : writer.permissionMode
-    }
-    return { permissionCaps: Object.keys(caps).length ? JSON.stringify(caps) : null }
-  }
-
-  /** One run: a dispatch exactly as the prompt box's, audited as one, with the schedule named. A schedule a
-   *  worker wrote starts no looser than that worker (scheduleCaps, dispatch.ts spawnedThreadPermission),
-   *  a timed run and Run now alike; one only the human wrote takes the server's default, as every human
-   *  dispatch does (workerDispatchPermission). */
-  async function dispatchScheduled(row: ThreadScheduleRow): Promise<{ slug: string; sessionId: string }> {
-    const profile = await scheduleRunProfile(row)
-    const input = { title: row.title, prompt: row.prompt + scheduledThreadFooter(row), ...profile }
-    const cap = readScheduleCaps(row.permission_caps)[profile.backend]
-    const permissionMode = cap ? spawnedThreadPermission(profile.backend, { backend: profile.backend, permissionMode: cap }, ctx.getSettings()) : undefined
-    return audit(
-      "dispatch",
-      {
-        project: thisProject,
-        detail: {
-          prompt: textDigest(row.prompt), backend: profile.backend, model: profile.model ?? null, effort: profile.effort ?? null, schedule: row.id,
-          ...(row.created_by ? { scheduledBy: row.created_by } : {}),
-        },
-      },
-      () => ctx.dispatcher.dispatch(input, { backend: profile.backend, ...(permissionMode ? { permissionMode } : {}) }),
-      (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId, permissionMode: ctx.storage.getSession(result.slug)?.permission_mode ?? null } }),
-    )
-  }
-
-  // The runner for this project. A focused test harness hands in a storage stub that answers nothing,
-  // and gets no runner, as it gets no held-message sweep it has not built for (see bootRows below).
-  const bootSchedules: unknown = typeof ctx.storage?.listSchedules === "function" ? ctx.storage.listSchedules() : null
-  const scheduleRunner = Array.isArray(bootSchedules)
-    ? createScheduleRunner({
-      storage: ctx.storage,
-      dispatch: dispatchScheduled,
-      // ONE RUN AT A TIME (thread-schedules.ts): the last run's thread is still in the board's Active band.
-      stillWorking: async (slug) => {
-        const thread = (await ctx.board.snapshot()).threads.find((t) => t.id === slug)
-        return thread !== undefined && activeBandThread(thread)
-      },
-      log: { info: (m) => frizzLog.info("schedule", m), warn: (m) => frizzLog.warn("schedule", m) },
-    })
-    : undefined
-  // Its CLOCK is the wake scheduler's: each of that scheduler's ticks asks for a pass (context.ts
-  // `scheduledThreads`), so FRIZZ_WAKERS_OFF, which leaves the scheduler unstarted, holds it as it holds
-  // every other timed wake. A disposable stack, above all one on the real HOME, never starts threads on a
-  // project's schedules. A run asked for by hand (`scheduleRunNow`) still runs.
-  if (scheduleRunner) ctx.scheduledThreads = () => scheduleRunner.tick()
-  ctx.endWithContext?.(() => scheduleRunner?.stop())
-
-  /** The cadence a schedule may have, or the refusal saying why not, in the parser's own sentence. */
-  function scheduleCadence(cron: string): string {
-    const normalized = cron.trim().split(/\s+/).join(" ")
-    const problem = scheduleCronProblem(normalized, Date.now())
-    if (problem) throw new RpcRefusal(problem)
-    return normalized
-  }
-
-  function nextScheduledRun(cron: string, afterMs: number): number | null {
-    const parsed = parseCron(cron)
-    return parsed.ok ? nextCronRun(parsed.spec, afterMs) ?? null : null
-  }
-
-  /** A profile as stored: normalized and checked against what this machine offers, as a spawn's is
-   *  (resolveSpawnTarget, validateSpawnTarget), so a mistyped model is refused when the schedule is
-   *  written rather than at 09:00 next Monday. No backend and no model stores no profile. */
-  async function scheduleProfileWrite(input: { backend: string | null; model: string | null; effort: string | null }): Promise<{ backend: string | null; model: string | null; effort: string | null }> {
-    if (!input.backend && !input.model) return { backend: null, model: null, effort: input.effort }
-    const effort = input.effort ?? undefined
-    const target = resolveSpawnTarget({ backend: (input.backend ?? undefined) as Backend | undefined, model: input.model ?? undefined, effort })
-    await validateSpawnTarget(target.backend, target.model, effort)
-    return { backend: target.backend, model: target.model ?? null, effort: input.effort }
-  }
-
-  function scheduleNamed(id: string): ThreadScheduleRow {
-    const row = ctx.storage.getSchedule(id)
-    if (!row) throw new RpcRefusal(`There is no schedule ${id} in this project.`)
-    return row
-  }
 
   type OpenProject = ReturnType<NonNullable<AppContext["activeTenants"]>>[number]
   const projectSlugOf = (id: string) => findById(id)?.slug ?? id
@@ -3778,125 +3627,6 @@ export function createRouter(ctx: AppContext) {
           (result) => ({ thread: result.slug, detail: { sessionId: result.sessionId, permissionMode: ctx.storage.getSession(result.slug)?.permission_mode ?? null } }),
         )
       },
-    }),
-
-    // ---- SCHEDULED THREADS (2026-12-05) ---------------------------------------------------------
-    // The Schedules dialog and `frizzctl schedule`. Every write is audited, because a schedule starts
-    // workers later with nobody watching. The wake scheduler's next tick (10s) finds a new or moved run,
-    // so a write arms nothing itself. A cadence is refused in the parser's own sentence, and so is one
-    // under 15 minutes.
-    schedulesList: query({
-      output: SchedulesListResult,
-      handler: async () => ({ schedules: ctx.storage.listSchedules().map(scheduleView) }),
-    }),
-
-    scheduleCreate: mutation({
-      input: ScheduleCreateInput,
-      output: ScheduleView,
-      handler: ({ input }) => audit(
-        "scheduleCreate",
-        {
-          project: thisProject,
-          ...(input.from ? { thread: input.from } : {}),
-          detail: { title: input.title, cron: input.cron, prompt: textDigest(input.prompt) },
-        },
-        async () => {
-          const cron = scheduleCadence(input.cron)
-          const writer = input.from ? ctx.storage.getSession(input.from) : undefined
-          if (input.from && !writer) {
-            throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
-          }
-          if (ctx.storage.listSchedules().length >= SCHEDULES_MAX) {
-            throw new RpcRefusal(`This project already has the maximum of ${SCHEDULES_MAX} schedules. Delete one first.`)
-          }
-          const profile = await scheduleProfileWrite({ backend: input.backend ?? null, model: input.model ?? null, effort: input.effort ?? null })
-          const id = `sch_${randomUUID().replace(/-/g, "").slice(0, 12)}`
-          const nowMs = Date.now()
-          const enabled = input.enabled ?? true
-          ctx.storage.createSchedule({
-            id, title: input.title, prompt: input.prompt, cron, ...profile, enabled,
-            nextRunAtMs: enabled ? nextScheduledRun(cron, nowMs) : null,
-            ...scheduleCaps(undefined, writer ? threadPermissionOf(writer) : undefined),
-            createdBy: input.from ?? null, createdAtMs: nowMs,
-          })
-          return scheduleView(ctx.storage.getSchedule(id)!)
-        },
-        (view) => ({ detail: { schedule: view.id } }),
-      ),
-    }),
-
-    scheduleUpdate: mutation({
-      input: ScheduleUpdateInput,
-      output: ScheduleView,
-      handler: ({ input }) => audit(
-        "scheduleUpdate",
-        { project: thisProject, ...(input.from ? { thread: input.from } : {}), detail: { schedule: input.id, fields: Object.keys(input).filter((k) => k !== "id" && k !== "from") } },
-        async () => {
-          const row = scheduleNamed(input.id)
-          const writer = input.from ? ctx.storage.getSession(input.from) : undefined
-          if (input.from && !writer) {
-            throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
-          }
-          const cron = input.cron !== undefined ? scheduleCadence(input.cron) : row.cron
-          // A new backend without a model drops the old model, which belonged to the old backend.
-          const backendMoved = input.backend !== undefined && input.backend !== row.backend
-          const profileTouched = input.backend !== undefined || input.model !== undefined || input.effort !== undefined
-          const profile = profileTouched
-            ? await scheduleProfileWrite({
-              backend: input.backend !== undefined ? input.backend : row.backend,
-              model: input.model !== undefined ? input.model : backendMoved ? null : row.model,
-              effort: input.effort !== undefined ? input.effort : row.effort,
-            })
-            : { backend: row.backend, model: row.model, effort: row.effort }
-          const enabled = input.enabled ?? row.enabled === 1
-          // The next run stays where it is unless the cadence moved or the schedule is coming back from a
-          // pause: a resumed schedule starts from now, and never makes up the runs it was paused across.
-          const nowMs = Date.now()
-          const nextRunAtMs = !enabled
-            ? null
-            : cron !== row.cron || row.enabled !== 1 || row.next_run_at === null
-              ? nextScheduledRun(cron, nowMs)
-              : row.next_run_at
-          // A worker's write to what a run does caps it at that worker (scheduleCaps); a pause, a resume,
-          // a new title or cadence changes nothing a run is allowed to do. The caps merge into the row AS IT
-          // IS NOW, read after the profile check's await and written in the same synchronous step, so an edit
-          // that overlapped this one cannot have its cap overwritten by a map read before it landed.
-          const writesRun = input.prompt !== undefined || profileTouched
-          const caps = scheduleCaps(scheduleNamed(row.id), writer && writesRun ? threadPermissionOf(writer) : undefined)
-          ctx.storage.updateSchedule(row.id, {
-            title: input.title ?? row.title, prompt: input.prompt ?? row.prompt, cron, ...profile, enabled, nextRunAtMs, ...caps,
-          }, nowMs)
-          return scheduleView(ctx.storage.getSchedule(row.id)!)
-        },
-      ),
-    }),
-
-    // The threads a schedule opened are left alone: they are ordinary threads from the moment they start.
-    scheduleDelete: mutation({
-      input: ScheduleIdInput,
-      output: ScheduleDeleteResult,
-      handler: ({ input }) => audit("scheduleDelete", { project: thisProject, detail: { schedule: input.id } }, async () => {
-        const deleted = ctx.storage.deleteSchedule(input.id)
-        return { deleted }
-      }),
-    }),
-
-    // Open a thread from the schedule now, paused or not. Its next run stays where it was: running it
-    // early is a rehearsal, not a reason to skip the real one.
-    scheduleRunNow: mutation({
-      input: ScheduleIdInput,
-      output: ScheduleRunNowResult,
-      handler: ({ input }) => audit("scheduleRunNow", { project: thisProject, detail: { schedule: input.id } }, async () => {
-        scheduleNamed(input.id)
-        if (!scheduleRunner) throw new RpcRefusal("Schedules are not available in this project.")
-        // A dispatch that fails here (signed out, a runtime missing) is already recorded on the schedule as its
-        // `lastError`, so it answers as a refusal carrying the same words, not as a server fault.
-        const made = await scheduleRunner.runNow(input.id).catch((err: unknown) => {
-          if (err instanceof RpcRefusal) throw err
-          throw new RpcRefusal(err instanceof Error ? err.message : String(err))
-        })
-        return { slug: made.slug }
-      }, (result) => ({ thread: result.slug })),
     }),
 
     // Cold-adopt a pre-existing thread (no session row): spawn a fresh worker on its file.
@@ -6906,7 +6636,19 @@ export function createRouter(ctx: AppContext) {
 
     dispatchPreferencesGet: query({
       output: DispatchPreferences,
-      handler: () => newThreadPreferences(),
+      handler: async () => {
+        const prefs = ctx.getDispatchPreferences(readCodexModels(undefined, ctx.codexVersion))
+        if (ctx.hasSavedDispatchPreferences()) return prefs
+        const settings = ctx.getSettings()
+        const auth = await readAuthSnapshot({ claudeBin: ctx.claudeBin })
+        return withDefaultAgentProfile(prefs, defaultAgentProfile({
+          // A launch prefix may be what supplies a provider's credentials, so its "signed-out" says nothing.
+          claude: hasLaunchPrefix(settings, "claude") ? "unknown" : auth.claude,
+          codex: hasLaunchPrefix(settings, "codex") ? "unknown" : auth.codex,
+          opencodeInstalled: resolveAcpAgent("opencode", settings.acpAgents)?.bin !== undefined,
+          opencodeNative: (await opencodeNativeAvailable().catch(() => ({ available: false }))).available,
+        }))
+      },
     }),
 
     dispatchPreferenceSet: mutation({

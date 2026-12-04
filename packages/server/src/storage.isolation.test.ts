@@ -70,10 +70,6 @@ function seed(storage: Storage): void {
     sentAtMs: 1,
   })
   storage.reserveAdoptionClaim({ slug: "gamma-thread", attemptToken: UUID, sessionId: `adopt-${storage.projectId}`, reservedAtMs: 1, leaseExpiresAtMs: 2 })
-  storage.createSchedule({
-    id: `${storage.projectId}-sch`, title: "Triage", prompt: "Triage.", cron: "0 9 * * *", backend: null, model: null, effort: null,
-    enabled: true, nextRunAtMs: 5, permissionCaps: null, createdBy: null, createdAtMs: 1,
-  })
 }
 
 /** Every row of every storage table for one project, in a stable order. */
@@ -119,9 +115,6 @@ test("two projects in one database never see each other's rows", () => {
   assert.equal(a.dueThreadTimers(1e13).length, 1)
   assert.equal(a.expiredPrWatches(1e13).length, 1)
   assert.equal(a.expiredThreadWatches(1e13).length, 1)
-  assert.deepEqual(a.listSchedules().map((r) => r.id), ["project-a-sch"])
-  assert.equal(a.getSchedule("project-b-sch"), undefined)
-  assert.deepEqual(a.dueSchedules(10).map((r) => r.id), ["project-a-sch"])
   assert.equal(a.getAdoptionClaim("gamma-thread")!.session_id, "adopt-project-a")
   assert.equal(a.allAdoptionClaims().length, 1)
   assert.deepEqual([...a.retiredOps("alpha-thread", "sess-alpha-thread")], ["op-1"])
@@ -176,11 +169,6 @@ test("every mutating method touches only its own project", () => {
     ["setDeliveryLedger", () => a.setDeliveryLedger("alpha-thread", "{}")],
     ["clearExpiredSnoozes", () => a.clearExpiredSnoozes("2099-01-01T00:00:00.000Z")],
     ["cancelThreadTimer", () => a.cancelThreadTimer("alpha-thread", "project-a-timer", 5)],
-    ["claimScheduleRun", () => a.claimScheduleRun("project-b-sch", 5, 9, 6)],
-    ["claimScheduleRun (own)", () => a.claimScheduleRun("project-a-sch", 5, 9, 6)],
-    ["recordScheduleOutcome", () => a.recordScheduleOutcome("project-b-sch", { threadSlug: "alpha-thread" }, 7)],
-    ["updateSchedule", () => a.updateSchedule("project-b-sch", { title: "x", prompt: "x", cron: "0 9 * * *", backend: null, model: null, effort: null, enabled: false, nextRunAtMs: null, permissionCaps: null }, 8)],
-    ["deleteSchedule", () => a.deleteSchedule("project-b-sch")],
     ["markThreadTimerFired", () => a.markThreadTimerFired("project-b-timer", 5)],
     ["dropPrWatch", () => a.dropPrWatch("alpha-thread", "project-a-pr", 5)],
     ["settlePrWatch", () => a.settlePrWatch("project-b-pr", 5)],

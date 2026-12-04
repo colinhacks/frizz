@@ -54,7 +54,7 @@ test("every desktop door opens the project's settings panel, whose rows reach th
         current: (() => { const r = band.querySelector('[aria-current="page"]')!.getBoundingClientRect(), b = band.getBoundingClientRect(); return r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5 })(),
       }
     })
-    assert.deepEqual(fit.rows, [{ row: "github", inside: true }, { row: "schedules", inside: true }, { row: "settings", inside: true }])
+    assert.deepEqual(fit.rows, [{ row: "github", inside: true }, { row: "settings", inside: true }])
     assert.equal(fit.github, "Open acme/app on GitHub")
     assert.equal(fit.bandScrolls, true, "eight projects overflow the switcher's band, not the menu")
     assert.equal(fit.current, true, "the band opens with the project in view showing")
@@ -83,15 +83,14 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     await page.keyboard.press("Escape")
     await page.waitForSelector(PANEL, { hidden: true })
 
-    // THE RAIL: a right-click's menu has the same rows after the link menu's own (Schedules… with its status at
-    // its end), and removes from the panel.
+    // THE RAIL: a right-click's menu has the same rows after the link menu's own, and removes from the panel.
     await page.setViewport({ width: 1280, height: 820 })
     const square = await page.waitForSelector(`nav a[href$="/project/${doomed.slug}"]`, { visible: true })
     const box = (await square!.boundingBox())!
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" })
     await page.waitForSelector("[role=menu]", { visible: true })
     const railRows = await page.$$eval("[role=menu] [role=menuitem]", (items) => items.map((i) => i.textContent?.trim() ?? ""))
-    assert.deepEqual([railRows.slice(0, 2), railRows.length, railRows[2]?.startsWith("Schedules…"), railRows.at(-1)], [["Open in a new tab", "Copy link"], 4, true, "Project settings…"])
+    assert.deepEqual(railRows, ["Open in a new tab", "Copy link", "Project settings…"])
     await page.$$eval("[role=menu] [role=menuitem]", (items) => (items.at(-1) as HTMLElement).click())
     await onPage("settings")
     await page.click(`${PANEL} [data-project-setting="remove"]`)

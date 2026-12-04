@@ -10,7 +10,7 @@ import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
 import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { ActionStatus, githubAction, startsGroup, useCurrentProject, useProjectActions, type ProjectAction, type ProjectActions } from "./ProjectActions.tsx"
+import { githubAction, startsGroup, useCurrentProject, useProjectActions, type ProjectAction, type ProjectActions } from "./ProjectActions.tsx"
 
 // THE BREADCRUMB'S LAST CRUMB — `<home> / <this>` at the head of the status row above the prompt box: the
 // page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26: "instead make
@@ -24,8 +24,8 @@ import { ActionStatus, githubAction, startsGroup, useCurrentProject, useProjectA
 //
 // Its last group acts on that project (ProjectActions.tsx) since 2026-11-30, when those left the home grid's
 // tile menu: clicking the name of the place you are in and finding what can be done to it is where Slack and
-// Linear keep a workspace's own settings. Since 2026-12-05 that group is the way out to the repo, Schedules…
-// and one Project settings…, which opens the panel with the icon, the name and Remove: the group had grown a
+// Linear keep a workspace's own settings. Since 2026-12-05 that group is the way out to the repo and one
+// Project settings…, which opens the panel with the icon, the name and Remove: the group had grown a
 // row per setting, and with six projects the switcher pushed most of it under the menu's cap.
 //
 // THE SWITCHER SCROLLS IN A BAND OF ITS OWN, six and a half rows tall, so the rows under it are always in
@@ -216,7 +216,6 @@ function ActionRow({ item }: { item: ProjectAction }) {
     <RadixDropdown.Item onSelect={item.run} data-project-crumb-action={item.key} className={`${ROW} text-muted data-[highlighted]:text-fg`}>
       {glyph}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      {item.status === undefined ? null : <ActionStatus item={item} />}
     </RadixDropdown.Item>
   )
 }

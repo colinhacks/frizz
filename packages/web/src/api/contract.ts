@@ -34,13 +34,6 @@ import type {
   BoardDeltasResult,
   Settings,
   DispatchInput,
-  ScheduleCreateInput,
-  ScheduleDeleteResult,
-  ScheduleIdInput,
-  ScheduleRunNowResult,
-  SchedulesListResult,
-  ScheduleUpdateInput,
-  ScheduleView,
   AdoptThreadInput,
   AdoptThreadResult,
   FollowUpInput,
@@ -281,12 +274,6 @@ export interface Api {
   interactionResolve(input: ResolveInteractionInput): Promise<ResolveInteractionResult>
   interactionCancel(input: CancelInteractionInput): Promise<CancelInteractionResult>
   dispatch(input: DispatchInput): Promise<{ slug: string; sessionId: string }>
-  // Scheduled threads (2026-12-05): a prompt that opens a NEW thread each time its cron cadence comes due.
-  schedulesList(): Promise<SchedulesListResult>
-  scheduleCreate(input: ScheduleCreateInput): Promise<ScheduleView>
-  scheduleUpdate(input: ScheduleUpdateInput): Promise<ScheduleView>
-  scheduleDelete(input: ScheduleIdInput): Promise<ScheduleDeleteResult>
-  scheduleRunNow(input: ScheduleIdInput): Promise<ScheduleRunNowResult>
   adoptThread(input: AdoptThreadInput): Promise<AdoptThreadResult>
   // `opts` carries the send deadline. A follow-up is the one mutation that can be held open
   // indefinitely by a server-side wait, and it runs inside a per-slug FIFO — see
@@ -583,11 +570,6 @@ export const PROCEDURES = {
   interactionResolve: "mutation",
   interactionCancel: "mutation",
   dispatch: "mutation",
-  schedulesList: "query",
-  scheduleCreate: "mutation",
-  scheduleUpdate: "mutation",
-  scheduleDelete: "mutation",
-  scheduleRunNow: "mutation",
   adoptThread: "mutation",
   followUp: "mutation",
   unqueueFollowUp: "mutation",
