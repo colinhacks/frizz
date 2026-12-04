@@ -444,6 +444,9 @@ const RETRY_CONTRACT: { name: string; over: Partial<ThreadView>; kind: string; r
   // A limit pause frizz will NOT auto-resume (an unknown phrasing, an aged-out fault) is STILL a limit
   // kill: same yellow [!], same Retry — there the Retry is the only way back, not a shortcut.
   { name: "limit pause without auto-resume — still the limit mark, retry is the way back", over: { needsYou: true, runtime: "exited", limitPause: { backend: "claude", window: "unknown", at: "2026-07-23T00:00:00.000Z", autoResume: false } }, kind: "limit", retry: true },
+  // REFUSED FOR THE NETWORK: the limit's sibling — the yellow [!] and the same Retry.
+  { name: "blocked by Anthropic for the network — yellow [!], retry", over: { needsYou: true, runtime: "turn-idle", networkBlock: { backend: "claude", at: "2026-12-04T09:53:11.180Z", autoResume: true } }, kind: "network", retry: true },
+  { name: "network-blocked but user-snoozed — the human's park wins", over: { runtime: "turn-idle", snoozedUntil: "2999-01-01T00:00:00.000Z", networkBlock: { backend: "claude", at: "2026-12-04T09:53:11.180Z", autoResume: true } }, kind: "snoozed", retry: false },
   // A FOREIGN read-only session is nothing frizz can restart, so it takes neither yellow mark.
   { name: "foreign killed on a limit — read-only, no retry", over: { foreign: true, runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "rest", retry: false },
 ]
@@ -468,7 +471,7 @@ test("every surface shares the ONE offersRetry derivation — the retry verb is 
     const kind = sessionIndicatorKind(t)
     assert.equal(
       offersRetry(t),
-      kind === "stalled" || kind === "limit",
+      kind === "stalled" || kind === "limit" || kind === "network",
       `${name}: Retry is offered on exactly the yellow rows (stalled or limit-killed)`,
     )
   }

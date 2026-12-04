@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual"
-import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, type LucideIcon, type LucideProps } from "lucide-react"
+import { AlarmClock, AlertTriangle, ArrowDown, ArrowUp, Bot, Check, ChevronRight, ChevronsUpDown, FileText, Globe, HelpCircle, Hourglass, KeyRound, ListChecks, Loader2, Radar, TerminalSquare, WifiOff, type LucideIcon, type LucideProps } from "lucide-react"
 import { awaitingFenceTitle, awaitingStatus, awaitingSteps, githubReadingStale, RETRY_FOLLOW_UP, runAt, stepsReportOf } from "@frizz/shared"
 import type { AskQuestion, AwaitingHint, BgShellView, PendingAsk, ProviderError, RegisteredQuestionView, SubAgentView, ThreadView as ThreadViewData, TranscriptEdit, TranscriptMessage, TranscriptPart, TranscriptTodo, TranscriptToolCall } from "@frizz/shared"
 import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShellDrawer, showToast } from "../store.ts"
@@ -55,7 +55,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName } from "../lib/stopReason.ts"
+import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -937,6 +937,8 @@ export function RuntimeStatusLadder({
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
       return <LimitPauseCard slug={slug} sessionId={thread!.sessionId} pause={thread!.limitPause!} />
+    case "network-block":
+      return <NetworkBlockCard slug={slug} block={thread!.networkBlock!} />
     case "pending-ask":
       return <PendingAskCard ask={frozenPendingAsk(thread)!} />
     case "working":
@@ -5870,6 +5872,24 @@ export function ProviderFaultCard({
   )
 }
 
+// ANTHROPIC REFUSED THE NETWORK, OR THERE WAS NONE (`cause: "offline"`). Rendered ONLY from the server's TYPED networkBlock, the limit card's trust
+// rule. The provider's own line sits directly above it and already says what happened, why, and to check
+// the VPN or network, so this says only what that line cannot: that Frizz takes it from there (its probe
+// continues every blocked thread once the API answers). It never suggests turning a VPN ON, which would
+// be advice to get around Anthropic's supported regions. "Continue now" is for a route the probe cannot
+// see (a proxy only `claude` uses).
+export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNullable<ThreadViewData["networkBlock"]> }) {
+  const when = networkResumeWhen(block)
+  return (
+    <TranscriptCard data-network-block tone="caution" icon={block.cause === "offline" ? WifiOff : Globe} label={networkBlockLabel(block)}>
+      <span className={CARD_BODY}>
+        {when ? "Continuing automatically once Anthropic's API is reachable." : "Continue once Anthropic's API is reachable again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
 // The usage-limit pause card. Rendered ONLY from the server's TYPED limitPause — the same trust rule
 // as ProviderFaultCard, so an agent quoting a limit message into its own transcript can never
 // fabricate a "paused, resuming later" affordance.
@@ -5885,12 +5905,27 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
   const which = limitWindowName(pause.window)
   const when = limitResumeWhen(pause)
+  return (
+    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
+      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
+          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
+          card says only what THAT line cannot: what frizz is going to do about it. */}
+      <span className={CARD_BODY}>
+        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
+      </span>
+      <ContinueNowButton slug={slug} />
+    </TranscriptCard>
+  )
+}
+
+// "Continue now" on a fault Frizz would otherwise resume by itself (LimitPauseCard, NetworkBlockCard): a
+// manual override of the auto-resume — a turn-starting action exactly like a steer, so it takes the same
+// eager path: the row leaves the queue for the Active band and its bubble appears the instant it's
+// clicked, rather than after the injection round-trip. `continuing` disables only this button. One
+// component, so the cards cannot drift in what the button sends.
+function ContinueNowButton({ slug }: { slug: string }) {
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
-  // "Continue now" is a manual override of the auto-resume — a turn-starting action exactly like a
-  // steer, so it takes the same eager path: the row leaves the queue for the Active band and its bubble
-  // appears the instant it's clicked, rather than after the injection round-trip. `continuing` disables
-  // only this button.
   const continueNow = () => {
     setContinuing(true)
     // The message is a non-empty constant, so `started` is always true here; the reset-on-false is a
@@ -5903,24 +5938,16 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
     if (!started) setContinuing(false)
   }
   return (
-    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
-      {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
-          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
-          card says only what THAT line cannot: what frizz is going to do about it. */}
-      <span className={CARD_BODY}>
-        {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
-      </span>
-      <CardActions>
-        <button
-          onClick={continueNow}
-          disabled={continuing}
-          onMouseDown={(e) => e.preventDefault()}
-          className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
-        >
-          Continue now
-        </button>
-      </CardActions>
-    </TranscriptCard>
+    <CardActions>
+      <button
+        onClick={continueNow}
+        disabled={continuing}
+        onMouseDown={(e) => e.preventDefault()}
+        className={`disabled:opacity-45 ${CARD_PRIMARY_ACTION}`}
+      >
+        Continue now
+      </button>
+    </CardActions>
   )
 }
 

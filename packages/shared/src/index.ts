@@ -2656,6 +2656,39 @@ export function parseLimitResumeWake(text: string): { window: LimitWindow } | nu
   return { window: m[1] === "weekly usage limit" ? "weekly" : m[1] === "session usage limit" ? "session" : m[1] === "model usage limit" ? "model" : "unknown" }
 }
 
+/** The message a worker receives when the network Anthropic refused (NetworkBlock) is allowed again: the
+ *  server's probe reached the API, so the turn that was cut off can simply be taken again. A plain
+ *  continue for the reason `limitResumeSteer` is one. */
+export function networkResumeSteer(): string {
+  return "🌐 Anthropic's API is reachable from this network again. Continue exactly where you left off."
+}
+
+/** True when this is a network-resume wake. The chat draws it as one hairline. */
+export function isNetworkResumeWake(text: string): boolean {
+  return text.trim() === networkResumeSteer()
+}
+
+/** Did this delivered user turn carry a network-resume wake, alone or as one part of a bundled delivery
+ *  (mergedWakeMessage)? The fold counts a block that answers one as a refused continue, and a continue
+ *  bundled with a timer is still Frizz's continue. The token and the clock may still be on the text. */
+export function carriesNetworkResumeWake(text: string): boolean {
+  if (isNetworkResumeWake(stripWakeTimeHeader(stripWakeDeliveryToken(text).trimEnd()))) return true
+  return parseMergedWake(text)?.some((part) => isNetworkResumeWake(part.body)) ?? false
+}
+
+/** The message a worker receives when the MACHINE shut down or restarted in the middle of its turn
+ *  (scheduler evalCutOffs): its process died with the turn unfinished, and this is the server bringing it
+ *  back once it is running again. It is the Retry a human would have clicked, plus the two things the
+ *  worker cannot see for itself — that the process went away, and what went with it. */
+export function restartResumeSteer(): string {
+  return "⏻ This machine shut down while you were mid-turn, so your process ended along with its sub-agents and background shells. Continue exactly where you left off. A command that was running when it shut down may have stopped partway, or finished without you seeing its result: check what it left before relying on it, and before running anything with an outside effect again (a push, a merge, a publish, a migration), check whether it already happened."
+}
+
+/** True when this is a restart-resume wake. The chat draws it as one hairline. */
+export function isRestartResumeWake(text: string): boolean {
+  return text.trim() === restartResumeSteer()
+}
+
 // ---- THE PARK-INTEGRITY WAKES (scheduler SOURCE 12) ------------------------------------------------
 // THE RULE THIS FILE ALREADY STATES, applied to the three formatters that never made it here: a wake
 // frizz composes ITSELF is a hairline, because it is one line of news about something outside the turn,
@@ -4572,6 +4605,24 @@ export const LimitPause = z.object({
 })
 export type LimitPause = z.infer<typeof LimitPause>
 
+// The provider refused the NETWORK the request came from, before it reached the model: Claude's synthetic
+// 403 "Request blocked before it reached Anthropic's API … usually an unsupported region, or a VPN, proxy
+// or hosting network". Neither the credential nor the quota is at fault, so the recovery is the network
+// changing: the server probes the API while one stands and continues every blocked thread when it
+// answers (scheduler evalNetworkBlocks). Typed data only, like LimitPause.
+export const NetworkBlock = z.object({
+  backend: z.literal("claude"),
+  // What the newest record reported: Anthropic refusing the network ("blocked"), or no connection to it at
+  // all ("offline": DNS, a dropped Wi-Fi, a stream that stopped arriving). One recovery for both. Absent
+  // from a server older than the offline cause, where it was always a block.
+  cause: z.enum(["blocked", "offline"]).optional(),
+  at: z.string(), // ISO8601 of the blocked record
+  // Whether Frizz will continue the thread itself once the API answers. False for an outage over a day
+  // old, or one that kept refusing Frizz's continues (server backend/network-block.ts).
+  autoResume: z.boolean(),
+})
+export type NetworkBlock = z.infer<typeof NetworkBlock>
+
 // Provider-authored failure data, never inferred from assistant prose. Unknown codes are retained so
 // a new provider error cannot silently turn into an ordinary rest. Render the message as plain text.
 export const ProviderError = z.object({
@@ -4822,6 +4873,9 @@ export const ThreadView = z.object({
   // is to WAIT and continue — not to sign in. Same discipline as providerFault: only typed data
   // travels, never the provider's own error text. Optional so old snapshots/servers parse.
   limitPause: LimitPause.optional(),
+  // Anthropic refused the network this thread's last request came from (NetworkBlock). Optional so old
+  // snapshots/servers parse.
+  networkBlock: NetworkBlock.optional(),
   providerError: ProviderError.optional(),
 
   // ---- Session-first fields (ALL optional: absent ⇒ a legacy .frizz-file row / pre-restart server;
@@ -6661,6 +6715,8 @@ export const ThreadListing = z.object({
   watches: z.array(z.string()),
   /** Killed by a usage limit, waiting for the window to reset. */
   limited: z.literal(true).optional(),
+  /** Its last request was refused before reaching Anthropic (NetworkBlock), waiting for the network. */
+  networkBlocked: z.literal(true).optional(),
   /** Its process is gone with the turn unfinished. */
   crashed: z.literal(true).optional(),
   spawnedAt: z.string().optional(),

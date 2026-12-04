@@ -13,7 +13,7 @@ const report = {
   standingQuestions: 0,
   humanSteps: false,
   crashed: false,
-  limitPause: false,
+  faultStop: false,
   providerError: false,
 }
 
@@ -34,7 +34,7 @@ for (const [name, over] of Object.entries({
   "a registered question that stands": { standingQuestions: 1 },
   "a steps list": { humanSteps: true },
   "a crash": { runtime: "exited" as const, crashed: true },
-  "a usage-limit stop": { limitPause: true },
+  "a usage-limit stop": { faultStop: true },
   "a provider error it is not retrying": { providerError: true },
 })) {
   test(`${name} still takes a turn in the queue`, () => {
