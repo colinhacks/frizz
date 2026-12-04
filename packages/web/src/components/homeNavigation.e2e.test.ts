@@ -222,7 +222,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
   }
 })
 
-test("the rail stays out of the grid, and its house lands on a plain /", { skip: !baseUrl, timeout: 120_000 }, async () => {
+// In either rail style (Settings.projectRailStyle, 2026-12-04): the squares' house, or the labeled "Projects" row.
+test("the rail stays out of the grid, and its house lands on a plain /, in either style", { skip: !baseUrl, timeout: 240_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
@@ -231,35 +232,38 @@ test("the rail stays out of the grid, and its house lands on a plain /", { skip:
   const browser = await launchHeadless()
   const errors: string[] = []
   try {
-    await api.mutate("settingsSet", { ...settings, projectRail: true })
-    const page = await browser.newPage()
-    page.on("pageerror", (e) => errors.push(String(e)))
-    await page.setViewport({ width: 1440, height: 900 })
-    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-rail-home]")
-    assert.equal(await page.$eval("[data-rail-home]", (a) => a.getAttribute("aria-current")), null, "the house is not the Console")
-    // The Console's own square leads the band (ProjectRail.tsx RailAllProjects): launching + Home are two.
-    await page.waitForSelector("[data-rail-console]")
-    assert.deepEqual(
-      await page.$eval("[data-rail-console]", (a) => [a.getAttribute("href"), a.getAttribute("aria-current")]),
-      ["/console", "page"],
-      "All projects is the rail's current square on the Console",
-    )
-    assert.equal(await page.$("[data-rail-home] [aria-label$='in the queue']"), null, "the house wears no queue count")
-    await page.click("[data-rail-home]")
-    await onGrid(page)
-    assert.equal(await at(page), "/", "the rail's house lands on a plain /")
-    // The grid is the rail drawn larger, so the rail is hidden there, with no inset kept for it.
-    const grid = await page.evaluate(() => {
-      const rail = document.querySelector('nav[aria-label="Projects"]')
-      return {
-        railWidth: rail ? rail.getBoundingClientRect().width : 0,
-        inset: getComputedStyle(document.querySelector("[data-home-grid-page]")!.parentElement!).paddingLeft,
-      }
-    })
-    assert.equal(grid.railWidth, 0, "the rail is hidden on the grid")
-    assert.equal(grid.inset, "0px", "the grid keeps no inset for a hidden rail")
-    assert.deepEqual(errors, [])
+    for (const style of ["icons", "labeled"] as const) {
+      await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: style })
+      const page = await browser.newPage()
+      page.on("pageerror", (e) => errors.push(String(e)))
+      await page.setViewport({ width: 1440, height: 900 })
+      await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
+      await page.waitForSelector(`nav[data-rail-style="${style}"] [data-rail-home]`)
+      assert.equal(await page.$eval("[data-rail-home]", (a) => a.getAttribute("aria-current")), null, `${style}: the house is not the Console`)
+      // The Console's own square leads the band (ProjectRail.tsx RailAllProjects): launching + Home are two.
+      await page.waitForSelector("[data-rail-console]")
+      assert.deepEqual(
+        await page.$eval("[data-rail-console]", (a) => [a.getAttribute("href"), a.getAttribute("aria-current")]),
+        ["/console", "page"],
+        `${style}: All projects is the rail's current square on the Console`,
+      )
+      assert.equal(await page.$("[data-rail-home] [aria-label$='in the queue']"), null, `${style}: the house wears no queue count`)
+      await page.click("[data-rail-home]")
+      await onGrid(page)
+      assert.equal(await at(page), "/", `${style}: the rail's house lands on a plain /`)
+      // The grid is the rail drawn larger, so the rail is hidden there, with no inset kept for it.
+      const grid = await page.evaluate(() => {
+        const rail = document.querySelector('nav[aria-label="Projects"]')
+        return {
+          railWidth: rail ? rail.getBoundingClientRect().width : 0,
+          inset: getComputedStyle(document.querySelector("[data-home-grid-page]")!.parentElement!).paddingLeft,
+        }
+      })
+      assert.equal(grid.railWidth, 0, `${style}: the rail is hidden on the grid`)
+      assert.equal(grid.inset, "0px", `${style}: the grid keeps no inset for a hidden rail`)
+      assert.deepEqual(errors, [])
+      await page.close()
+    }
   } finally {
     await api.mutate("settingsSet", settings)
     await browser.close()
