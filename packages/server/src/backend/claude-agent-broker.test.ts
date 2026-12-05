@@ -572,7 +572,10 @@ test("a reload the session refuses still lets the input through", { timeout: 20_
     plugin.change("unloadable")
     await c.client.deliverInput({ id: randomUUID(), text: "must not be lost" }, { acknowledged: true, timeoutMs: 5_000 })
     await waitResults(c, 1)
-    const rows = captureRows(b.dir) as CaptureRow[]
+    // The second try starts when the daemon reads the turn's result (pluginSync.turnEnded), so it reaches
+    // the CLI only after the client has that result too. Read the log once it has landed, not before: on a
+    // slow runner a read right after the result counted one try (2026-12-04, on main and four branches).
+    const rows = await waitForRows(b.dir, (rows) => reloadsIn(rows as CaptureRow[]) >= 2) as CaptureRow[]
     assert.ok(rows.some((row) => row.kind === "user-input" && row.text === "must not be lost"), "the failure did not cost the operator's message")
     assert.equal(reloadsIn(rows), 2, "tried before the input, and once more when its turn ended")
 
