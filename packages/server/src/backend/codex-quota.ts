@@ -404,6 +404,19 @@ export function resetCodexQuotaMemo(): void {
   states.clear()
 }
 
+/**
+ * Forget the reading for this home, and any read running for it, so the next poll asks live. The
+ * account helper calls this when it hands Codex to another account (account-helper.ts): the credential
+ * check in readCodexQuota tells the accounts apart once auth.json says so, and this covers a switch
+ * the file does not show yet. The backoff stays with the credential.
+ */
+export function forgetCodexQuota(codexHome = defaultCodexHome()): void {
+  const state = states.get(codexHome)
+  if (!state) return
+  state.memo = undefined
+  state.inFlight = undefined
+}
+
 const SIGNED_OUT = "signed-out"
 
 // Who the live read would be asking about. "unknown" (an unreadable auth.json) is NOT signed out: the

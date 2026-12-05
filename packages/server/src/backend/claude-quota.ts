@@ -426,8 +426,34 @@ async function refreshFor(claudeBin: string, deps: ClaudeQuotaDeps, now: number,
 // counts starts of a process, whoever was signed in.
 function forAccount(shared: SharedQuota | undefined, signedIn: string | undefined): SharedQuota | undefined {
   if (!shared?.account || !signedIn || shared.account === signedIn) return shared
+  return agedOut(shared)
+}
+
+function agedOut(shared: SharedQuota, at = Number.NEGATIVE_INFINITY): SharedQuota {
   const { retryAt: _retryAt, failedAt: _failedAt, ...rest } = shared
-  return { ...rest, at: Number.NEGATIVE_INFINITY }
+  return { ...rest, at }
+}
+
+// The persisted spelling of an aged-out reading's age: JSON has no -Infinity, and readShared drops a
+// record whose `at` is not finite, which would drop Claude Code's backoff with it.
+const AGED_OUT_AT = Number.MIN_SAFE_INTEGER
+
+/**
+ * Age out the reading cached for this config dir, as forAccount does for another account's. The
+ * account helper calls this when it hands Claude to another account (account-helper.ts). The stamp
+ * cannot do it there: a helper may sign the new account in through the credential alone, which leaves
+ * `.claude.json`, and so the email the reading is stamped with, naming the old one, and the old
+ * account's reading would be served under it until its TTL ran out. The sessions' reports are left
+ * alone: each is filed under the account it was recorded for. Never throws.
+ */
+export async function forgetClaudeQuota(deps: Pick<ClaudeQuotaDeps, "cacheDir"> = {}): Promise<void> {
+  try {
+    const path = cachePaths(deps.cacheDir ?? join(frizzRoots().cache, "quota-cache"), claudeConfigDir()).data
+    const shared = await readShared(path)
+    if (shared) await writeShared(path, agedOut(shared, AGED_OUT_AT))
+  } catch {
+    /* nothing cached, or nowhere to cache it */
+  }
 }
 
 function cachePaths(cacheDir: string, configDir: string) {

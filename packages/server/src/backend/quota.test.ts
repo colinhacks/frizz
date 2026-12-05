@@ -4,8 +4,8 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
-import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute } from "./claude-quota.ts"
+import { forgetCodexQuota, parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
+import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute , forgetClaudeQuota } from "./claude-quota.ts"
 import { recordObservedClaudeQuota, resetObservedClaudeQuotaThrottle } from "./claude-quota-observed.ts"
 import { frizzRoots, resetFrizzRoots } from "../frizz-paths.ts"
 import { readQuota } from "../quota.ts"
@@ -420,6 +420,17 @@ test("codex quota: a reading taken for one account is never served for another",
   await signIn("acct-4")
   await Promise.all([first, readCodexQuota(home, bin, { now: () => 30 * SEC })])
   assert.equal(await starts(), 4)
+}))
+
+// The account helper's switch (account-helper.ts) can land before auth.json shows it.
+test("codex quota: a forgotten reading is asked for again inside its minute", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts, signIn) => {
+  await signIn("acct-1")
+  await readCodexQuota(home, bin, { now: () => 0 })
+  await readCodexQuota(home, bin, { now: () => 5 * SEC })
+  assert.equal(await starts(), 1)
+  forgetCodexQuota(home)
+  await readCodexQuota(home, bin, { now: () => 10 * SEC })
+  assert.equal(await starts(), 2)
 }))
 
 test("codex quota: a live read that cannot succeed backs off, doubling — until a recheck or a new credential asks again", { skip: process.platform === "win32" }, () => withCodexStandIn(false, async (home, bin, starts, signIn) => {
@@ -998,6 +1009,31 @@ test("claude quota: a session's report is laid over its own account's reading, n
   assert.equal(await percent(50 * SEC), 80, "A's report is not laid over B's reading")
   assert.equal(requests, 2)
   await claudeQuotaRefreshSettled()
+})))
+
+// The account helper calls this on a switch (account-helper.ts). A switch through the credential alone
+// leaves `.claude.json`'s email, and so the reading's stamp, where it was: the stamp cannot age it out.
+test("claude quota: a forgotten reading is asked for again at once, keeping Claude Code's backoff", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let requests = 0
+  const deps = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => "a@example.com",
+    readToken: signedIn,
+    fetchImpl: (async () => { requests++; return new Response(JSON.stringify(fiveHour(10 * requests)), { status: 200 }) }) as unknown as typeof fetch,
+  })
+  await forgetClaudeQuota({ cacheDir }) // nothing cached yet: nothing to do
+  assert.equal((await readClaudeQuota("claude-test", deps(0))).windows[0]?.usedPercent, 10)
+  assert.equal((await readClaudeQuota("claude-test", deps(30 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(requests, 1)
+  const record = join(cacheDir, `claude-${createHash("sha256").update(join(cacheDir, "config")).digest("hex").slice(0, 12)}.json`)
+  const cli = { runs: 2, retryAt: 99 * MIN }
+  await writeFile(record, JSON.stringify({ ...JSON.parse(await readFile(record, "utf8")), cli, retryAt: 50 * MIN }))
+  await forgetClaudeQuota({ cacheDir })
+  assert.deepEqual(JSON.parse(await readFile(record, "utf8")).cli, cli, "Claude Code's starts are counted whoever is signed in")
+  // Inside the TTL, and inside the old token's 429 deadline, which went with it.
+  assert.equal((await readClaudeQuota("claude-test", deps(40 * SEC))).windows[0]?.usedPercent, 20)
+  assert.equal(requests, 2)
 })))
 
 // ---- What Claude Code's own sessions report (claude-quota-observed.ts) ----
