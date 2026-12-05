@@ -7,7 +7,8 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
-import { currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
+import { claudeQuotaProfile, currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
+import { readClaudeAccountId } from "./claude-account.ts"
 import { log as frizzLog } from "../logging.ts"
 
 const execFileAsync = promisify(execFile)
@@ -279,6 +280,23 @@ export interface ClaudeQuotaDeps {
    *  injected, which stands for the whole credential lookup, so a test that scripts the token is never
    *  reached by the machine's own environment. */
   readRoute?: (configDir: string) => Promise<ConfiguredRoute | undefined>
+  /** The account signed in (readClaudeAccountId), which every cached reading is keyed by. Defaults to
+   *  the real one — unless `readToken` is injected, as for `readRoute`, and then to no account: the
+   *  directory-only cache a test that scripts the token has always read. */
+  readAccount?: (configDir: string) => string | undefined | Promise<string | undefined>
+}
+
+// Who the readings are for, read ONCE per call and handed to every cache path that call computes: a
+// read that named the record by one account and the overlay by another would mix two accounts' numbers.
+// See claudeQuotaProfile for why the caches are keyed by it. Never throws: no account is the
+// directory-only name.
+async function readAccountOnce(deps: ClaudeQuotaDeps, configDir: string): Promise<string | undefined> {
+  const read = deps.readAccount ?? (deps.readToken ? () => undefined : () => readClaudeAccountId())
+  try {
+    return (await read(configDir)) || undefined
+  } catch {
+    return undefined
+  }
 }
 
 // ---- The configured route: the address and credential Claude Code was TOLD to use ----
@@ -397,8 +415,10 @@ interface SharedQuota {
   configured?: RouteRuns
 }
 
-function cachePaths(cacheDir: string, configDir: string) {
-  const profile = createHash("sha256").update(configDir).digest("hex").slice(0, 12)
+// One record, lock and backoff per account (claudeQuotaProfile): a 429's deadline or a dead
+// credential's CLI backoff belongs to the token that earned it, and the next account's is its own.
+function cachePaths(cacheDir: string, configDir: string, account: string | undefined) {
+  const profile = claudeQuotaProfile(configDir, account)
   return {
     data: join(cacheDir, `claude-${profile}.json`),
     lock: join(cacheDir, `claude-${profile}.lock`),
@@ -779,7 +799,7 @@ export async function refreshClaudeQuotaInBackground(claudeBin = "claude", deps:
   } catch {
     return // No shared cache dir → nothing to warm; a lazy read still has its own no-cache fallback.
   }
-  const paths = cachePaths(cacheDir, configDir)
+  const paths = cachePaths(cacheDir, configDir, await readAccountOnce(deps, configDir))
   // The heartbeat ticks faster than the TTL so a refresh lands soon after the endpoint's `retryAt`
   // rather than up to a whole interval late; a reading still inside its TTL needs nothing.
   const current = await readShared(paths.data)
@@ -797,14 +817,15 @@ export async function refreshClaudeQuotaInBackground(claudeBin = "claude", deps:
 // leave the browser's fetch hung, which is exactly how the chip froze into an em dash. Only `force`
 // (the popover's explicit recheck) waits for a live refresh.
 async function readEndpointQuota(
-  claudeBin = "claude",
-  deps: ClaudeQuotaDeps = {},
-  options: { force?: boolean } = {},
+  claudeBin: string,
+  deps: ClaudeQuotaDeps,
+  options: { force?: boolean },
+  configDir: string,
+  account: string | undefined,
 ): Promise<ProviderQuota> {
   const now = (deps.now ?? Date.now)()
-  const configDir = claudeConfigDir()
   const cacheDir = deps.cacheDir ?? join(frizzRoots().cache, "quota-cache")
-  const paths = cachePaths(cacheDir, configDir)
+  const paths = cachePaths(cacheDir, configDir, account)
   try {
     await mkdir(cacheDir, { recursive: true, mode: 0o700 })
   } catch {
@@ -924,14 +945,15 @@ export async function readClaudeQuota(
   deps: ClaudeQuotaDeps = {},
   options: { force?: boolean } = {},
 ): Promise<ProviderQuota> {
-  const served = await readEndpointQuota(claudeBin, deps, options)
+  const configDir = claudeConfigDir()
+  const account = await readAccountOnce(deps, configDir)
+  const served = await readEndpointQuota(claudeBin, deps, options, configDir, account)
   try {
     const now = (deps.now ?? Date.now)()
-    const configDir = claudeConfigDir()
     const cacheDir = deps.cacheDir ?? join(frizzRoots().cache, "quota-cache")
-    const observed = await readObservedClaudeQuota(cacheDir, configDir, now)
+    const observed = await readObservedClaudeQuota(cacheDir, configDir, now, account)
     if (!observed) return served
-    const shared = served.status === "ok" ? await readShared(cachePaths(cacheDir, configDir).data) : undefined
+    const shared = served.status === "ok" ? await readShared(cachePaths(cacheDir, configDir, account).data) : undefined
     return withObservedClaudeQuota(served, shared?.quota.status === "ok" ? shared.at : undefined, observed, now)
   } catch {
     return served

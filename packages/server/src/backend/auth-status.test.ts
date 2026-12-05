@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { CodexExecutableNotFoundError } from "./codex-executable.ts"
 import { deferRuntime, ensureRuntime, resetDeferredRuntimes } from "../runtime-deferral.ts"
+import { readClaudeAccountId } from "./claude-account.ts"
 import { parseClaudeAuthStatusJson, readAuthSnapshot, readClaudeAccountEmail, readClaudeAuthState, readClaudeOtherCredential, readClaudeAuthStatusCli, readClaudePreflightAuth, readCodexAccountEmail, readCodexAccountId, readCodexAuthState, readCodexBinaryState, resetClaudeCliConfirm } from "./auth-status.ts"
 
 // Codex reads env keys BEFORE the file, so a file-based test must run with those keys cleared or an
@@ -416,6 +417,20 @@ test("claude account email: read from .claude.json's oauthAccount, memoized unti
     assert.equal(readClaudeAccountEmail(file), undefined)
     writeFileSync(file, "{ truncated")
     assert.equal(readClaudeAccountEmail(file), undefined)
+  })
+})
+
+test("claude account id: the account's uuid, else its email — the key the quota caches are filed under", () => {
+  withTmp((dir) => {
+    const file = join(dir, ".claude.json")
+    assert.equal(readClaudeAccountId(file), undefined)
+    writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "colin@example.com", accountUuid: "uuid-1" } }))
+    assert.equal(readClaudeAccountId(file), "uuid-1")
+    assert.equal(readClaudeAccountEmail(file), "colin@example.com", "one parse serves both")
+    writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "colin@example.com" }, projects: {} }))
+    assert.equal(readClaudeAccountId(file), "colin@example.com")
+    writeFileSync(file, JSON.stringify({ projects: { a: 1 } }))
+    assert.equal(readClaudeAccountId(file), undefined)
   })
 })
 

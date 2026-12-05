@@ -403,6 +403,25 @@ test("codex quota: a healthy reading is shared for a minute, and callers that ar
   assert.equal(await starts(), 3)
 }))
 
+// The account helper rotates auth.json under a running server. A reading taken for one account is that
+// account's, and a poll inside its minute after the switch asks about the new one.
+test("codex quota: a reading taken for one account is never served for another", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts, signIn) => {
+  await signIn("acct-1")
+  await readCodexQuota(home, bin, { now: () => 0 })
+  assert.equal(await starts(), 1)
+  await readCodexQuota(home, bin, { now: () => 10 * SEC })
+  assert.equal(await starts(), 1, "the same account shares its reading")
+  await signIn("acct-2")
+  await readCodexQuota(home, bin, { now: () => 20 * SEC })
+  assert.equal(await starts(), 2, "another account inside the minute reads fresh")
+  // A read already running for one account is not joined by a caller asking about another.
+  await signIn("acct-3")
+  const first = readCodexQuota(home, bin, { now: () => 30 * SEC })
+  await signIn("acct-4")
+  await Promise.all([first, readCodexQuota(home, bin, { now: () => 30 * SEC })])
+  assert.equal(await starts(), 4)
+}))
+
 test("codex quota: a live read that cannot succeed backs off, doubling — until a recheck or a new credential asks again", { skip: process.platform === "win32" }, () => withCodexStandIn(false, async (home, bin, starts, signIn) => {
   await signIn("acct-1")
   const poll = async (at: number) => { await readCodexQuota(home, bin, { now: () => at }) }
@@ -948,6 +967,51 @@ test("claude quota: a failed refresh retains the last good reading with an hones
   assert.equal(stale.windows[0]?.usedPercent, 20)
   assert.equal(stale.detail, "Could not refresh · last updated 4m ago")
 }))
+
+// The account helper signs another account in under the same config directory. The reading cached for
+// the first account is that account's, for the whole of its TTL and its day of stale-while-revalidate.
+test("claude quota: a reading cached for one account is never served for another, and each keeps its own", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let account: string | undefined = "uuid-a"
+  let requests = 0
+  const bodies: Record<string, unknown> = { "tok-a": fiveHour(10), "tok-b": fiveHour(80) }
+  const at = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => account,
+    readToken: async () => (account === "uuid-b" ? "tok-b" : "tok-a"),
+    fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      requests++
+      const token = String((init?.headers as Record<string, string>).Authorization).replace("Bearer ", "")
+      return new Response(JSON.stringify(bodies[token]), { status: 200 })
+    }) as unknown as typeof fetch,
+  })
+  const percent = async (now: number) => (await readClaudeQuota("claude-test", at(now))).windows[0]?.usedPercent
+
+  assert.equal(await percent(0), 10)
+  assert.equal(requests, 1)
+  account = "uuid-b"
+  assert.equal(await percent(30 * SEC), 80, "B's first read asks the endpoint, inside A's TTL")
+  assert.equal(requests, 2)
+  // Back to A inside its TTL: A's own record, no request.
+  account = "uuid-a"
+  assert.equal(await percent(60 * SEC), 10)
+  assert.equal(requests, 2)
+  // No account record (an environment token, a token broker): the directory-only cache, as before.
+  account = undefined
+  assert.equal(await percent(70 * SEC), 10)
+  assert.equal(requests, 3)
+  const profile = createHash("sha256").update(join(cacheDir, "config")).digest("hex").slice(0, 12)
+  assert.equal(JSON.parse(await readFile(join(cacheDir, `claude-${profile}.json`), "utf8")).quota.windows[0].usedPercent, 10)
+
+  // A session's report is laid over the reading of the account it was recorded under, and no other's.
+  await recordObservedClaudeQuota(REPORTED, { cacheDir, configDir: join(cacheDir, "config"), account: "uuid-a", now: 80 * SEC })
+  account = "uuid-b"
+  assert.equal(await percent(90 * SEC), 80)
+  account = "uuid-a"
+  assert.equal(await percent(90 * SEC), 65)
+  assert.equal(requests, 3)
+  await claudeQuotaRefreshSettled()
+})))
 
 // ---- What Claude Code's own sessions report (claude-quota-observed.ts) ----
 
