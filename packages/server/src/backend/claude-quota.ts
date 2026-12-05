@@ -467,6 +467,7 @@ export async function forgetClaudeQuota(deps: Pick<ClaudeQuotaDeps, "cacheDir"> 
     const path = cachePaths(deps.cacheDir ?? join(frizzRoots().cache, "quota-cache"), claudeConfigDir()).data
     // Before anything is awaited, so a refresh that has already started is fenced off however it lands.
     generations.set(path, generationOf(path) + 1)
+    await Promise.allSettled([...(writing.get(path) ?? [])])
     const shared = await readShared(path)
     if (shared) await writeShared(path, agedOut(shared, AGED_OUT_AT))
   } catch {
@@ -487,8 +488,19 @@ function generationOf(path: string): number {
 
 /** Writes the record, unless it was forgotten since `generation` was taken. */
 function writeSharedAs(path: string, generation: number, value: SharedQuota): Promise<void> {
-  return generationOf(path) === generation ? writeShared(path, value) : Promise.resolve()
+  const ours = () => generationOf(path) === generation
+  if (!ours()) return Promise.resolve()
+  // Asked again just before the rename, and the forget waits for every write already under way: a write
+  // that passed the first check and then lost the race to a forget is never published over it.
+  const write = writeShared(path, value, ours)
+  const pending = writing.get(path) ?? new Set<Promise<void>>()
+  writing.set(path, pending)
+  pending.add(write)
+  write.then(() => pending.delete(write), () => pending.delete(write))
+  return write
 }
+
+const writing = new Map<string, Set<Promise<void>>>()
 
 function cachePaths(cacheDir: string, configDir: string) {
   const profile = createHash("sha256").update(configDir).digest("hex").slice(0, 12)
@@ -513,11 +525,11 @@ async function readShared(path: string): Promise<SharedQuota | undefined> {
   }
 }
 
-async function writeShared(path: string, value: SharedQuota): Promise<void> {
+async function writeShared(path: string, value: SharedQuota, keep: () => boolean = () => true): Promise<void> {
   const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
   try {
     await writeFile(tmp, JSON.stringify(value), { mode: 0o600 })
-    await rename(tmp, path)
+    if (keep()) await rename(tmp, path)
   } finally {
     await rm(tmp, { force: true }).catch(() => {})
   }
@@ -806,6 +818,14 @@ function recentlyFailed(shared: SharedQuota | undefined, now: number): boolean {
 // endpoint's own deadline for a 429, and otherwise the failure's instant — with the record of Claude
 // Code's start and the configured route's backoff, each the one this failure made or the one already
 // standing, because only a success may clear either.
+// A failure is recorded only if the account it is stamped with (`signedIn`, sampled before the credential
+// was read) is still the one signed in after it: a switch in between makes it unknowable whose token the
+// refusal was, and recording nothing costs at most one more request, where a wrong owner holds the next
+// account back (Pullfrog on #241). Returns the generation to write under, or one no write matches.
+function failedUnder(deps: ClaudeQuotaDeps, signedIn: string | undefined, generation: number): number {
+  return accountReader(deps)() === signedIn ? generation : -1
+}
+
 // Both name the account they were earned under (`as`, forAccount).
 function failureStamp(err: unknown, standing: SharedQuota | undefined, now: number, as: string | undefined): Partial<SharedQuota> {
   if (err instanceof UsageRateLimited) return { retryAt: err.retryAt, failedAs: as }
@@ -845,7 +865,7 @@ function refreshSharedInBackground(paths: { data: string; lock: string }, claude
         // Keep the reading and its age; record only what the failure set, so the next tick does not ask
         // the endpoint (or look the credential up, or start Claude Code) again before it.
         const current = placeholderFor(forAccount(await readShared(paths.data), signedIn), now)
-        await writeSharedAs(paths.data, generation, { ...(current ?? { at: now, quota: UNAVAILABLE }), ...failureStamp(err, current, now, signedIn) })
+        await writeSharedAs(paths.data, failedUnder(deps, signedIn, generation), { ...(current ?? { at: now, quota: UNAVAILABLE }), ...failureStamp(err, current, now, signedIn) })
       }
     } finally {
       await release().catch(() => {})
@@ -962,23 +982,24 @@ async function readEndpointQuota(
     return generationOf(paths.data) === generation ? { quota: record.quota, record } : { quota: record.quota }
   } catch (err) {
     const fallback = placeholderFor(forAccount(await readShared(paths.data), signedIn), now)
+    const failedAs = failedUnder(deps, signedIn, generation)
     if (err instanceof UsageRateLimited) {
       const refused = { ...(fallback ?? { at: now, quota: UNAVAILABLE }), retryAt: err.retryAt, failedAs: signedIn }
-      await writeSharedAs(paths.data, generation, refused).catch(() => {})
+      await writeSharedAs(paths.data, failedAs, refused).catch(() => {})
       return { quota: serveRateLimited(refused, now), record: refused }
     }
     // Claude Code's backoff outlives every failure, this one's write included: only an endpoint
     // success clears it, or the next rejected read would start the CLI all over again.
     const failed = failureStamp(err, fallback, now, signedIn)
     if (fallback?.quota.status === "ok" && now - fallback.at < STALE_MAX_AGE_MS) {
-      await writeSharedAs(paths.data, generation, { ...fallback, ...failed }).catch(() => {})
+      await writeSharedAs(paths.data, failedAs, { ...fallback, ...failed }).catch(() => {})
       const quota = {
         ...fallback.quota,
         detail: `Could not refresh · last updated ${Math.max(1, Math.round((now - fallback.at) / 60_000))}m ago`,
       }
       return { quota, record: fallback }
     }
-    await writeSharedAs(paths.data, generation, { at: now, quota: UNAVAILABLE, ...failed }).catch(() => {})
+    await writeSharedAs(paths.data, failedAs, { at: now, quota: UNAVAILABLE, ...failed }).catch(() => {})
     return { quota: UNAVAILABLE }
   } finally {
     await release?.().catch(() => {})
