@@ -269,10 +269,10 @@ test("the rail stays out of the grid, and its house lands on a plain /", { skip:
 // WITH THE RAIL ON, A BARE `/` OPENS THE BOARD THIS BROWSER LAST SHOWED (routes.tsx GridRoute,
 // lib/phoneScope.ts), as a phone's does: the rail shows every project's queue beside the board, so the grid
 // is not the first place to look. Nothing remembered, it is All projects for two projects. The grid stays a
-// house away, and a reload of it stays it; the launcher's `?add=` is not forwarded; and with the rail off a
-// bare `/` is the grid again. The forward is decided on the rail the page paints with, so the grid is never
-// drawn on the way.
-test("with the rail on, a bare / opens the last board; the house, a reload of it, ?add= and the rail off keep the grid", { skip: !baseUrl, timeout: 120_000 }, async () => {
+// house away, and a reload of it stays it; the launcher's `?add=` is not forwarded; and with no rail on
+// screen, the setting off or the window too narrow for it, a bare `/` is the grid again. The forward waits for
+// the server's setting rather than this browser's mirror, and the grid is never drawn on the way.
+test("with the rail on, a bare / opens the last board; the house, a reload of it, ?add=, a narrow window and the rail off keep the grid", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
@@ -332,15 +332,25 @@ test("with the rail on, a bare / opens the last board; the house, a reload of it
     assert.equal(await offer.evaluate(() => location.pathname), "/", "the offer is not forwarded to a board")
     await offer.close()
 
-    // The rail off: a bare `/` is the grid, though a board is remembered. (A load first, so this browser's
-    // first-paint mirror hears the change; the settings drawer writes it at once.)
-    await api.mutate("settingsSet", { ...settings, projectRail: false })
+    // Too narrow for the rail (it stands from 800px, lib/breakpoints.ts): the setting is on, but no rail is on
+    // screen, so a bare `/` is the grid, though a board is remembered.
     await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
-    await page.waitForFunction(() => localStorage.getItem("frizz-project-rail") === "hidden", { timeout: 10_000 })
+    await page.waitForFunction((slug) => localStorage.getItem("frizz:phone-scope") === slug, { timeout: 10_000 }, launching.slug)
     await page.evaluate(() => localStorage.setItem("frizz:home-view", "projects"))
+    await page.setViewport({ width: 750, height: 900 })
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
     await onGrid(page)
-    assert.equal(await at(page), "/", "with the rail off a bare / is the grid")
+    assert.equal(await at(page), "/", "at 750px, with no rail on screen, a bare / is the grid")
+    await page.setViewport({ width: 1440, height: 900 })
+
+    // The rail turned off from another client: this browser's mirror still says shown, and the server's
+    // answer, not the mirror, decides. A bare `/` is the grid, though a board is remembered.
+    await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
+    await api.mutate("settingsSet", { ...settings, projectRail: false })
+    assert.equal(await page.evaluate(() => localStorage.getItem("frizz-project-rail")), "shown", "the mirror is stale")
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await onGrid(page)
+    assert.equal(await at(page), "/", "with the rail off a bare / is the grid, whatever the mirror said")
     assert.deepEqual(errors, [])
   } finally {
     await api.mutate("settingsSet", settings)

@@ -65,15 +65,26 @@ function writeMirror(shown: boolean) {
  * settings.ts), so the previous project's answer is the right placeholder, not merely a tolerable one.
  */
 export function useProjectRailVisible(): boolean {
-  return useProjectRailKnown() ?? true
+  const fromServer = useSettingsAnswer().data?.projectRail
+  return fromServer === undefined ? (readMirror() ?? true) : fromServer === true
 }
 
 /**
- * `useProjectRailVisible`, but undefined while NEITHER the server nor this browser's mirror has answered:
- * the first load in a fresh browser profile. Where a guess would decide something that cannot be taken
- * back, like where a bare `/` forwards (routes.tsx GridRoute), the caller waits for the answer instead.
+ * THE SERVER'S ANSWER, with no mirror in front of it: undefined until `settingsGet` answers. The mirror is
+ * right for a first PAINT, which the next answer corrects in place, and wrong for a decision that cannot be
+ * taken back: the rail turned off from another client leaves this browser's mirror saying "shown", and a
+ * bare `/` that trusted it forwarded to a board the operator had asked to leave behind (routes.tsx
+ * GridRoute, review of colinhacks/frizz#246). Only when the read fails does it fall back to the mirror,
+ * then the default, so a caller never waits for good.
  */
-export function useProjectRailKnown(): boolean | undefined {
+export function useProjectRailSetting(): boolean | undefined {
+  const settings = useSettingsAnswer()
+  const fromServer = settings.data?.projectRail
+  if (fromServer !== undefined) return fromServer === true
+  return settings.isError || settings.data !== undefined ? (readMirror() ?? true) : undefined
+}
+
+function useSettingsAnswer() {
   useLocation()
   const settings = useQuery({
     queryKey: ["settingsGet"],
@@ -86,9 +97,7 @@ export function useProjectRailKnown(): boolean | undefined {
   useEffect(() => {
     if (fromServer !== undefined) writeMirror(fromServer === true)
   }, [fromServer])
-  if (fromServer !== undefined) return fromServer === true
-  // A server that cannot answer leaves the default standing rather than a caller waiting for good.
-  return settings.isError ? (readMirror() ?? true) : readMirror()
+  return settings
 }
 
 /**

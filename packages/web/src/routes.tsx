@@ -15,11 +15,12 @@ import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
-import { useProjectRailKnown, useProjectRailOnPage, useProjectRailVisible } from "./lib/projectRail.ts"
+import { RAIL_WIDTH_QUERY, useProjectRailOnPage, useProjectRailSetting, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
 import { useIsMobile } from "./lib/mobile.ts"
+import { useMediaQuery } from "./lib/mediaQuery.ts"
 import { opensLastBoard, phoneHome, projectsPageFrom, projectsPageState, rememberedPhoneScope } from "./lib/phoneScope.ts"
 import { useProjectsList } from "./lib/projectsQueries.ts"
 
@@ -205,17 +206,24 @@ function RootRoute() {
  * was a no-op in every case, so removing it changes nothing that ever ran.)
  */
 function GridRoute() {
-  // Where a desktop's bare `/` goes depends on the rail, so it waits for an answer about it: the mirror
-  // this browser paints with, or, in a fresh profile with none, the server's (lib/projectRail.ts
-  // useProjectRailKnown). A phone's does not depend on it, and nor does an address with a query.
+  // Where a desktop's bare `/` goes depends on whether the rail is ON SCREEN there: the setting on, and the
+  // window wide enough to stand it (lib/projectRail.ts RAIL_WIDTH_QUERY, the condition the board shows it
+  // by). Below that width the rail is hidden, so the window keeps the grid, or the kept Console. The setting
+  // is the SERVER's answer, waited for: the mirror paints the rail on a first frame and is corrected in
+  // place, but a forward cannot be taken back, and a mirror left "shown" by a browser that has not loaded
+  // since the rail was turned off elsewhere forwarded to a board (useProjectRailSetting). A phone's `/`
+  // does not depend on the rail, and nor does an address with a query, so neither waits.
   const isMobile = useIsMobile()
-  const railOn = useProjectRailKnown()
-  const { search } = useLocation()
-  if (railOn === undefined && !isMobile && search === "") return null
-  return <GridArrival railOn={railOn ?? true} />
+  const wide = useMediaQuery(RAIL_WIDTH_QUERY)
+  const railSetting = useProjectRailSetting()
+  const { search, state } = useLocation()
+  // An entry marked as the Projects page (GridPage) is the grid whatever the rail says, so it never waits.
+  const asksRail = !isMobile && wide && search === "" && projectsPageFrom(state) === null
+  if (asksRail && railSetting === undefined) return null
+  return <GridArrival railShown={asksRail && railSetting === true} />
 }
 
-function GridArrival({ railOn }: { railOn: boolean }) {
+function GridArrival({ railShown }: { railShown: boolean }) {
   // `/` is the home the operator KEEPS: while that is the Console, the grid forwards to it. The houses link
   // to the grid's own address (lib/homeView.ts PROJECTS_HREF), which never forwards, so the grid is always
   // one click away. A phone forwards by its own rule instead (LastBoardHome): it opens on the board it last
@@ -226,10 +234,10 @@ function GridArrival({ railOn }: { railOn: boolean }) {
   // across projects only while the rail is off (colinhacks/frizz#107); with it on, the rail shows every
   // project's queue beside whichever board is open, so a bare `/` opens the board this browser last showed.
   // The grid stays a house away: PROJECTS_HREF is not a bare `/`, and GridPage marks the entry it leaves
-  // behind as the Projects page, so a reload stays there. Decided on the rail the page paints with — the
-  // first-paint mirror until the server answers (lib/projectRail.ts), the server's answer in a browser with
-  // no mirror yet (GridRoute) — so `/` never draws the grid and then jumps. With the rail off, a desktop
-  // keeps the grid, and the kept Console's forward, as before.
+  // behind as the Projects page, so a reload stays there. Decided once the server has said whether the rail
+  // is on, and only where the window is wide enough to show it (GridRoute), so `/` never draws the grid and
+  // then jumps, and never forwards to a board with no rail beside it. With the rail off or hidden, a
+  // desktop keeps the grid, and the kept Console's forward, as before.
   //
   // Only a BARE `/` forwards. Anything after it is for the grid to read — PROJECTS_HREF's marker, the
   // launcher's `?add=<dir>`, the server's `?unknown=<slug>` (ProjectGrid) — and the forward dropped it: run
@@ -242,8 +250,8 @@ function GridArrival({ railOn }: { railOn: boolean }) {
   const isMobile = useIsMobile()
   const { search, state } = useLocation()
   const [arrival] = useState(() => ({
-    forward: homeView === "console" && !isMobile && !railOn && search === "",
-    lastBoard: opensLastBoard({ phone: isMobile, railOn, search, state }),
+    forward: homeView === "console" && !isMobile && !railShown && search === "",
+    lastBoard: opensLastBoard({ phone: isMobile, railOn: railShown, search, state }),
     chose: choseProjects(search),
     projectsPage: isMobile && projectsPageFrom(state) !== null,
   }))

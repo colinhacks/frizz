@@ -62,7 +62,8 @@ export function phoneHome(projects: readonly ProjectCard[], remembered: PhoneSco
  * Does this arrival at `/` open the board this browser last showed (`phoneHome`), rather than the grid? On a
  * phone, and on a desktop with the project rail on, for a BARE `/` alone: anything in the query is for the
  * grid to read (PROJECTS_HREF's marker, the launcher's `?add=`), and an entry marked as the Projects page
- * (`projectsPageState`) was asked for. `railOn` is the rail the page paints with (lib/projectRail.ts).
+ * (`projectsPageState`) was asked for. `railOn` is the rail ON SCREEN: the server's setting, and a window
+ * wide enough to show it (routes.tsx GridRoute).
  */
 export function opensLastBoard(arrival: { phone: boolean; railOn: boolean; search: string; state: unknown }): boolean {
   return (arrival.phone || arrival.railOn) && arrival.search === "" && projectsPageFrom(arrival.state) === null
