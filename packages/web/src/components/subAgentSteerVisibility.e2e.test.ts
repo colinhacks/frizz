@@ -61,6 +61,14 @@ test("the sub-agent drawer shows native follow-up arrivals and exact Frizz-autho
         assert.ok(Math.abs(panel.right - panel.viewport) <= 1, `${font} ${viewport.label} sheet ends at ${panel.right}px in a ${panel.viewport}px viewport`)
         const overflow = await page.$eval("[data-transcript-column]", (column) => column.scrollWidth - column.clientWidth)
         assert.ok(overflow <= 1, `${font} drawer transcript overflows its ${viewport.label} column by ${overflow}px`)
+        // Below the phone breakpoint the steer box is the thread's phone bar, not the desktop box: a 16px
+        // field iOS does not zoom into, and the profile in the phone chip's sentence case.
+        const box = await page.$eval("[data-subagent-steer]", (steer) => ({
+          bar: steer.querySelector('[data-phone-composer="bar"]') !== null,
+          fieldPx: parseFloat(getComputedStyle(steer.querySelector("textarea")!).fontSize),
+        }))
+        assert.equal(box.bar, viewport.label === "narrow", `${font} ${viewport.label}: phone bar drawn`)
+        if (viewport.label === "narrow") assert.ok(box.fieldPx >= 16, `${font} narrow: steer field is ${box.fieldPx}px, which iOS zooms into`)
         if (screenshotBase) await page.screenshot({ path: `${screenshotBase}-${font}-${viewport.label}.png` })
       }
     }
