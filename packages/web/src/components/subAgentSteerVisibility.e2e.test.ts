@@ -72,6 +72,24 @@ test("the sub-agent drawer shows native follow-up arrivals and exact Frizz-autho
         if (screenshotBase) await page.screenshot({ path: `${screenshotBase}-${font}-${viewport.label}.png` })
       }
     }
+    // The phone bar's Send delivers what was typed, to the child this drawer opened (the loop ends narrow).
+    const typed = "Skip the storage path for now."
+    // The fixture answers RPCs inside the page's own `fetch`, so nothing reaches the network: record the call there.
+    await page.evaluate(() => {
+      const answer = window.fetch
+      window.fetch = (input, init) => {
+        if (String(input instanceof Request ? input.url : input).endsWith("/rpc/subAgentSteer")) {
+          (window as unknown as { __steer?: string }).__steer = String(init?.body ?? "")
+        }
+        return answer(input, init)
+      }
+    })
+    await page.click("[data-subagent-steer] textarea")
+    await page.keyboard.type(typed)
+    await page.click("[data-subagent-steer] [data-phone-send]")
+    const body = await page.waitForFunction(() => (window as unknown as { __steer?: string }).__steer, { timeout: 5000 })
+    const sent = JSON.parse(String(await body.jsonValue())) as { slug?: string; id?: string; message?: string }
+    assert.deepEqual({ slug: sent.slug, id: sent.id, message: sent.message }, { slug: "steer-fixture", id: "toolu_child_01", message: typed })
     assert.deepEqual(errors, [], `browser console/page errors: ${errors.join("\n")}`)
   } finally {
     await browser.close()
