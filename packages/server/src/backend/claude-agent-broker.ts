@@ -70,6 +70,9 @@ export interface ClaudeBrokerConfig {
   /** Resume the session from its on-disk transcript instead of starting a fresh one. Set when a
    *  follow-up cold-starts a daemon after the previous one died (the live-daemon reconnect never forks). */
   resume?: boolean
+  /** Start the session as a FORK of another (a forked thread's first start; never a resume): the
+   *  session at `from`, cut after the chain entry `at` when given. See ClaudeSessionSelection. */
+  fork?: { from: string; at?: string }
   /** The frizz WORKER ENVIRONMENT — the SDK equivalents of the argv path's --plugin-dir/--mcp-config
    *  injection. Without these a broker worker is bare: no frizz sub-agent profiles, no frizz MCP,
    *  no cc-worker hooks. `pluginDir` loads the local cc-worker plugin; `mcpServers`/`allowedTools` mount + pre-approve
@@ -241,7 +244,9 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   }
   const handle = factory.start({
     cwd: config.cwd,
-    session: config.resume ? { kind: "resume", sessionId: config.sessionId } : { kind: "new", sessionId: config.sessionId },
+    session: config.fork
+      ? { kind: "fork", sessionId: config.sessionId, from: config.fork.from, ...(config.fork.at ? { at: config.fork.at } : {}) }
+      : config.resume ? { kind: "resume", sessionId: config.sessionId } : { kind: "new", sessionId: config.sessionId },
     permissionMode: config.permissionMode ?? "default",
     env,
     launchPrefix: config.launchPrefix,

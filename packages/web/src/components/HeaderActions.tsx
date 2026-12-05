@@ -1,6 +1,6 @@
 import { useState, type ComponentType } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { ChevronsDownUp, ChevronsUpDown, FileText, Loader2, RotateCcw } from "lucide-react"
+import { ChevronsDownUp, ChevronsUpDown, FileText, GitFork, Loader2, RotateCcw } from "lucide-react"
 import type { ThreadView } from "@frizz/shared"
 import { Tooltip } from "./Tooltip.tsx"
 import { MarkAsButton } from "./MarkAsButton.tsx"
@@ -10,6 +10,8 @@ import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { RestartWorkerButton } from "./RestartWorkerButton.tsx"
 import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
+import { offersFork } from "../lib/forkDividers.ts"
+import { forkFromBox } from "../lib/forkBox.ts"
 
 // The retry message + follow-up now live in lib/retrySession so the sidebar's hover-revealed Retry
 // shares this exact recovery path. Re-exported for existing importers.
@@ -82,6 +84,11 @@ export function HeaderActions({
           of the reader hunting an ArrowLeft at the far end of the header (maintainer 2026-09-02). */}
       {expand && <ExpandThreadLink slug={thread.id} />}
       {collapse && <CollapseThreadLink slug={thread.id} />}
+      {/* FORK (2026-12-04, colinhacks/frizz#216), beside the lifecycle verbs that follow this strip, as the
+          maintainer placed it: a new thread from this conversation (`/fork`, lib/threadCommands). What is in
+          the prompt box goes as its first message, and an empty box starts `/fork ` for it (lib/forkBox). A
+          Claude session Frizz runs only (offersFork). */}
+      {offersFork(thread) && <IconBtn data-fork-thread label="Fork thread" icon={GitFork} size={14} onClick={() => forkFromBox(thread.id)} />}
       {isSession ? (
         // A STALLED session (process gone, work unfinished) or one KILLED by an auto-resume usage limit
         // leads with recovery — Retry is the only exit/wait-state verb here; clearing a finished row is

@@ -509,7 +509,7 @@ const NAME_FLOOR = "min-w-1/2 flex-1"
  *  overlay as a sibling rather than nesting inside it, which is invalid and would swallow its own click. */
 const STRETCH = "outline-none after:absolute after:inset-0 after:rounded-sm focus-visible:after:ring-1 focus-visible:after:ring-fg/60"
 
-function Chevron() {
+function Chevron({ expanded }: { expanded?: boolean }) {
   // A CHEVRON IS MOSTLY EMPTY BOX — lucide's paints ~4.3 of its 13 box px, ~4.9 of dead space on each
   // side — so both of its distances have to be set in INK, not in box. Measured on this row at dsf 6
   // (the probe reads an SVG child's getBoundingClientRect, which IS its ink box):
@@ -531,14 +531,18 @@ function Chevron() {
   // `pointer-events-none`: the cap-band translate lifts the glyph over the name's stretched overlay, so a
   // press on the chevron, the row's own "this opens" mark, landed on the glyph and opened nothing
   // (measured 2026-11-19 on a phone, where the right end of a row is where a thumb goes).
-  return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-colors group-hover:text-muted-70`} />
+  //
+  // An open/close row turns it down while open, as a group heading's chevron does (GroupHeading).
+  return <ChevronRight size={13} aria-hidden className={`${ON_CAP} pointer-events-none ml-[3px] -mr-[4px] text-muted-35 transition-[color,rotate] group-hover:text-muted-70 ${expanded ? "rotate-90" : ""}`} />
 }
 
-export function WaitRow({ mark, name, status, onOpen, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, dragPath }: {
+export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href, ghRef, title, testKind, testId, indent, dismiss, oneLine, dragPath }: {
   mark: ReactNode
   name: string
   status: ReactNode
   onOpen?: () => void
+  /** A row that opens IN PLACE (the rail's asides) rather than somewhere else: whether it is open now. */
+  expanded?: boolean
   /** The local file this row stands for, so the row drags out as that file (lib/localFileDrag.ts). */
   dragPath?: string
   /** The ops strip's stop/clear × (ChildOpRow), for the rows that REPLACE that strip: the /full rail's
@@ -560,7 +564,7 @@ export function WaitRow({ mark, name, status, onOpen, onPrewarm, href, ghRef, ti
    *  is right, because the whole row is the link. */
   ghRef?: string
   title?: string
-  testKind: "github" | "shell" | "agent" | "thread" | "timer" | "command" | "file" | "link"
+  testKind: "github" | "shell" | "agent" | "thread" | "timer" | "command" | "file" | "link" | "aside"
   testId: string
 }) {
   const tree = indent !== undefined
@@ -589,6 +593,7 @@ export function WaitRow({ mark, name, status, onOpen, onPrewarm, href, ghRef, ti
       <button
         type="button"
         onClick={onOpen}
+        aria-expanded={expanded}
         onMouseDown={(e) => e.stopPropagation()}
         {...(dragPath ? localFileDragProps(dragPath) : {})}
         title={title}
@@ -632,7 +637,7 @@ export function WaitRow({ mark, name, status, onOpen, onPrewarm, href, ghRef, ti
       <span data-wait-status className={STATUS}>{status}</span>
       {/* A row with nothing to open keeps the chevron's footprint (13px box, +3px, −4px = 12px), so its
           status still ends on the one right edge every other status ends on. */}
-      {interactive ? <Chevron /> : <span aria-hidden className="w-3 shrink-0" />}
+      {interactive ? <Chevron expanded={expanded} /> : <span aria-hidden className="w-3 shrink-0" />}
     </div>
   )
 }

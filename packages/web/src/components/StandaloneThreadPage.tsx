@@ -8,6 +8,7 @@ import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import { useThreadLookup } from "../lib/doneHistory.ts"
 import { setFaviconBadge } from "../lib/faviconBadge.ts"
 import { SPLIT_QUERY } from "../lib/breakpoints.ts"
+import { useMediaQuery } from "../lib/mediaQuery.ts"
 import { prefs } from "../lib/prefs.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { trackQueueDock } from "../lib/queueDockInset.ts"
@@ -225,6 +226,17 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
 // `centredRail` is that pane's rail centred in the window (FocusRail `centred`).
 export function SidePane({ slug, thread, rail = true, centredRail = false }: { slug: string; thread: ThreadView; rail?: boolean; centredRail?: boolean }) {
   const snap = useSnapshot(store)
+  // THE RAIL IN SIGHT lists the thread's asides (AsideRail), so its prompt box draws none over itself
+  // (ThreadComposerBox): drawn (the split width up), and not under a file.
+  const split = useMediaQuery(SPLIT_QUERY)
+  const asidesHere = rail && split && snap.filePanels.length === 0
+  useEffect(() => {
+    if (!asidesHere) return
+    store.asideRails[slug] = (store.asideRails[slug] ?? 0) + 1
+    return () => {
+      store.asideRails[slug] = Math.max(0, (store.asideRails[slug] ?? 1) - 1)
+    }
+  }, [slug, asidesHere])
   return (
     <div
       data-side-pane

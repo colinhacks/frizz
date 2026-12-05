@@ -105,6 +105,8 @@ export const ChangelogDrawer = lazySurface("ChangelogDrawer", () => null)
 // The same list inside the phone Settings sheet, as a page of it.
 export const ChangelogView = lazySurface("ChangelogView", () => <SurfaceSpinner />)
 export const ThreadActionsSheet = lazySurface("ThreadActionsSheet", () => null)
+// Ask aside's answer over the prompt box (ThreadComposerBox): nothing is drawn until the panel lands.
+export const AsideAnswer = lazySurface("AsideAnswer", () => null)
 
 const LazyLightboxHost = lazySurface("LightboxHost", () => null)
 /** The image viewer's host (PageHosts): nothing at all until a picture is opened, then the viewer, from

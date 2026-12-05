@@ -1,6 +1,7 @@
 import type { ChatMessage } from "../hooks.ts"
 import { inQueuedTail } from "./restReply.ts"
 import { agentCompletionCall } from "./subAgentCompletion.ts"
+import { forkDividerOf } from "./forkDividers.ts"
 
 // WHEN THE "Agent rested" HAIRLINE SAYS NOTHING THE READER CANNOT ALREADY SEE.
 //
@@ -45,7 +46,8 @@ export function isRedundantRestDivider(
   for (let i = index + 1; i < messages.length; i++) {
     const next = messages[i]
     if (inQueuedTail(next) || rendersNothing(next)) continue
-    return Boolean(next.boundary) || next.wake === true || agentCompletionCall(next) !== undefined
+    // A fork's "Forked into" line (lib/forkDividers) closes the turn it was cut after on its own.
+    return Boolean(next.boundary) || next.wake === true || agentCompletionCall(next) !== undefined || forkDividerOf(next) !== undefined
   }
   return true // nothing below it: the runtime-status slot is the tail's own answer
 }
