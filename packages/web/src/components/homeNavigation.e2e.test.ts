@@ -325,6 +325,22 @@ test("with the rail on, a bare / opens the last board; the house, a reload of it
     await onGrid(page)
     assert.equal(await at(page), "/", "a reload of the grid the house opened stays the grid")
 
+    // Projects → All projects → Back: the grid again, though visiting the Console made it the kept home. The
+    // house's entry is marked as the Projects page, and neither forward applies to it.
+    await page.setViewport({ width: 1280, height: 900 })
+    await page.click("[data-home-console]")
+    await page.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
+    await page.waitForFunction(() => localStorage.getItem("frizz:home-view") === "console", { timeout: 5_000 })
+    await page.goBack({ waitUntil: "networkidle2" })
+    await onGrid(page)
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(await at(page), "/", "Back from All projects returns to the grid")
+    await page.goForward({ waitUntil: "networkidle2" })
+    await page.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
+    await page.goBack({ waitUntil: "networkidle2" })
+    await onGrid(page)
+    await page.setViewport({ width: 1440, height: 900 })
+
     // The launcher's offer to add a folder is the grid's to show, rail on or not.
     const offer = await open()
     await offer.goto(`${baseUrl}/?add=${encodeURIComponent(addDir ?? "/tmp/frizz-home-forward-offer")}`, { waitUntil: "networkidle2" })

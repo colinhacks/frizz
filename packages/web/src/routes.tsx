@@ -249,8 +249,12 @@ function GridArrival({ railShown }: { railShown: boolean }) {
   const homeView = useHomeView()
   const isMobile = useIsMobile()
   const { search, state } = useLocation()
+  // An entry marked as the Projects page (GridPage) was asked for: Back or a reload that reaches it draws
+  // the grid, whatever the kept home is. Visiting the Console from the grid keeps the Console, and Back
+  // from there forwarded straight to it, replacing the very entry Back meant to return to.
+  const asked = projectsPageFrom(state) !== null
   const [arrival] = useState(() => ({
-    forward: homeView === "console" && !isMobile && !railShown && search === "",
+    forward: homeView === "console" && !isMobile && !railShown && search === "" && !asked,
     lastBoard: opensLastBoard({ phone: isMobile, railOn: railShown, search, state }),
     chose: choseProjects(search),
     projectsPage: isMobile && projectsPageFrom(state) !== null,
