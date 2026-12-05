@@ -121,7 +121,8 @@ test("an empty gauge after a switch still lists the helper's accounts, compared 
         accounts: [
           { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] },
           { id: "b", label: "b@example.com", state: "ok", windows: [] },
-          { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 38 }] },
+          // A spent account's weekly must not become the window the list compares on: c reports only 5h.
+          { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 38 }] },
         ],
       },
     },

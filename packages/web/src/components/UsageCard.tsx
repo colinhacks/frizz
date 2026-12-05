@@ -275,9 +275,10 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       <div className="mt-2">{body}</div>
       {/* Not gated on the gauge: after a switch to an account with no reading yet the gauge is empty, and the
           list is still where the in-use mark and the other accounts' states are read, compared on the window
-          the gauge would pick from the accounts' own readings. */}
+          the gauge would pick from the readings of the accounts whose rows show a percentage (a spent
+          account's window would leave every other row a dash). */}
       {signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
-        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined) ?? gaugeWindow(quota.helperAccounts.accounts.flatMap((a) => a.windows), undefined)} scale={scale} />
+        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined) ?? gaugeWindow(quota.helperAccounts.accounts.filter((a) => a.state === "ok").flatMap((a) => a.windows), undefined)} scale={scale} />
       ) : null}
     </div>
   )
