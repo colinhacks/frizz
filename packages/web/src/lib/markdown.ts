@@ -14,7 +14,7 @@ import { CALLOUT_CLASS, CALLOUT_TITLE_CLASS, calloutExtension, promoteCallouts }
 import { restoreDisclosure } from "./disclosure.ts"
 import { mintQuoteCopy, quoteSourceFor, renderBlockquote, withQuoteSources, type QuoteSources } from "./quoteCopy.ts"
 import { FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT } from "../components/ImageFrame.tsx"
-import { framedImageBox } from "./imageSizes.ts"
+import { framedImageProps } from "./imageSizes.ts"
 
 // marked's GFM strikethrough opener is `~~?` — ONE tilde is enough. That misreads the tilde agents
 // actually type: `~` is the approximation sign ("takes ~2.7s", "around ~line 897") and the home
@@ -584,9 +584,7 @@ function walk(node: ParentNode, ctx: WalkContext) {
       // The project the URL was built for, so the viewer asks for the file at the same one (lib/local-file-links.ts).
       if (ctx.project) el.setAttribute("data-local-project", ctx.project)
     }
-    // Decoded off the main thread. Lazy only once frameImage has reserved its box: one whose box is its own
-    // size, arriving as the reader scrolls up from a thread's bottom, grows its row under them (see
-    // LightboxGallery's `lazy`).
+    // Decoded off the main thread. Whether it waits until it is scrolled to is frameImage's call.
     if (localPath !== undefined && tag === "img") el.setAttribute("decoding", "async")
     if (htmlPath !== undefined) el.setAttribute("data-local-path", htmlPath)
     // The frame around a picture is ours too, and its classes are set outright; `el` stays the image.
@@ -650,12 +648,11 @@ function frameImage(img: Element) {
   frame.append(mat)
   mat.append(img)
   img.setAttribute("class", FRAMED_IMAGE)
-  // The box the picture settles into, held before it loads (lib/imageSizes), as BlockImage holds it.
-  const box = framedImageBox(img.getAttribute("data-local-path"))
-  if (!box) return
-  img.setAttribute("style", `width: ${box.width}; aspect-ratio: ${box.aspectRatio}`)
-  // Its box no longer waits on it, so it can wait until it is scrolled to.
-  img.setAttribute("loading", "lazy")
+  // The box the picture settles into, held before it loads, and lazy only while it is (lib/imageSizes
+  // framedImageProps), as BlockImage takes them.
+  const { style, loading } = framedImageProps(img.getAttribute("data-local-path"))
+  if (style) img.setAttribute("style", `width: ${style.width}; aspect-ratio: ${style.aspectRatio}`)
+  img.setAttribute("loading", loading)
 }
 
 // Splice an element's children in where the element stood. They are sanitized BEFORE the splice: the
