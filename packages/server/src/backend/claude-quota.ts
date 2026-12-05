@@ -401,6 +401,9 @@ interface SharedQuota {
   configured?: RouteRuns
   /** The email of the account the reading was taken for (refreshFor). */
   account?: string
+  /** The email of the account signed in when `retryAt` or `failedAt` was set. A refusal with nothing
+   *  cached has no reading to stamp, so it names its account itself (forAccount). */
+  failedAs?: string
 }
 
 function accountReader(deps: ClaudeQuotaDeps): () => string | undefined {
@@ -424,14 +427,24 @@ async function refreshFor(claudeBin: string, deps: ClaudeQuotaDeps, now: number,
 // signed in now is aged out — refreshed like a missing one, never served stale — and the refusal deadlines
 // it carries, which belonged to the old account's token, go with it. Claude Code's backoff stays: it
 // counts starts of a process, whoever was signed in.
+//
+// The same goes for a refusal another account earned when there was no reading to stamp (a cold cache):
+// its deadline is dropped, and the placeholder it left is aged out with it, so the account signed in now
+// asks at once. A reading of no named account keeps its place; only the refusal goes.
 function forAccount(shared: SharedQuota | undefined, signedIn: string | undefined): SharedQuota | undefined {
-  if (!shared?.account || !signedIn || shared.account === signedIn) return shared
-  return agedOut(shared)
+  if (!shared || !signedIn) return shared
+  if (shared.account && shared.account !== signedIn) return agedOut(shared)
+  if (shared.failedAs && shared.failedAs !== signedIn) return shared.quota.status === "ok" ? withoutFailure(shared) : agedOut(shared)
+  return shared
+}
+
+function withoutFailure(shared: SharedQuota): SharedQuota {
+  const { retryAt: _retryAt, failedAt: _failedAt, failedAs: _failedAs, ...rest } = shared
+  return rest
 }
 
 function agedOut(shared: SharedQuota, at = Number.NEGATIVE_INFINITY): SharedQuota {
-  const { retryAt: _retryAt, failedAt: _failedAt, ...rest } = shared
-  return { ...rest, at }
+  return { ...withoutFailure(shared), at }
 }
 
 // The persisted spelling of an aged-out reading's age: JSON has no -Infinity, and readShared drops a
@@ -772,11 +785,20 @@ function recentlyFailed(shared: SharedQuota | undefined, now: number): boolean {
 // endpoint's own deadline for a 429, and otherwise the failure's instant — with the record of Claude
 // Code's start and the configured route's backoff, each the one this failure made or the one already
 // standing, because only a success may clear either.
-function failureStamp(err: unknown, standing: SharedQuota | undefined, now: number): Partial<SharedQuota> {
-  if (err instanceof UsageRateLimited) return { retryAt: err.retryAt }
+// Both name the account they were earned under (`as`, forAccount).
+function failureStamp(err: unknown, standing: SharedQuota | undefined, now: number, as: string | undefined): Partial<SharedQuota> {
+  if (err instanceof UsageRateLimited) return { retryAt: err.retryAt, failedAs: as }
   const cli = err instanceof ClaudeCodeRefreshFailed ? err.cli : standing?.cli
   const configured = err instanceof ConfiguredRouteFailed ? err.configured : standing?.configured
-  return { failedAt: now, ...(cli ? { cli } : {}), ...(configured ? { configured } : {}) }
+  return { failedAt: now, failedAs: as, ...(cli ? { cli } : {}), ...(configured ? { configured } : {}) }
+}
+
+// An aged-out record (another account's, or one forgetClaudeQuota aged) carries only its backoff
+// forward: no reading, no age and no owner to write back beside this account's failure.
+function placeholderFor(shared: SharedQuota | undefined, now: number): SharedQuota | undefined {
+  if (!shared || shared.at > AGED_OUT_AT) return shared
+  const { account: _account, ...rest } = shared
+  return { ...rest, at: now, quota: UNAVAILABLE }
 }
 
 // In-process guard so overlapping polls from one server start at most one background refresh.
@@ -800,9 +822,8 @@ function refreshSharedInBackground(paths: { data: string; lock: string }, claude
       } catch (err) {
         // Keep the reading and its age; record only what the failure set, so the next tick does not ask
         // the endpoint (or look the credential up, or start Claude Code) again before it.
-        const raw = await readShared(paths.data)
-        const current = forAccount(raw, signedIn) === raw ? raw : undefined
-        await writeShared(paths.data, { ...(current ?? { at: now, quota: UNAVAILABLE }), ...failureStamp(err, current, now) })
+        const current = placeholderFor(forAccount(await readShared(paths.data), signedIn), now)
+        await writeShared(paths.data, { ...(current ?? { at: now, quota: UNAVAILABLE }), ...failureStamp(err, current, now, signedIn) })
       }
     } finally {
       await release().catch(() => {})
@@ -907,17 +928,15 @@ async function readEndpointQuota(
     await writeShared(paths.data, { at: now, ...refreshed }).catch(() => {})
     return refreshed.quota
   } catch (err) {
-    const stored = forAccount(await readShared(paths.data), signedIn)
-    // Another account's reading carries only its backoff forward: no reading, and no age to write back.
-    const fallback = stored && !Number.isFinite(stored.at) ? { ...stored, at: now, quota: UNAVAILABLE } : stored
+    const fallback = placeholderFor(forAccount(await readShared(paths.data), signedIn), now)
     if (err instanceof UsageRateLimited) {
-      const refused = { ...(fallback ?? { at: now, quota: UNAVAILABLE }), retryAt: err.retryAt }
+      const refused = { ...(fallback ?? { at: now, quota: UNAVAILABLE }), retryAt: err.retryAt, failedAs: signedIn }
       await writeShared(paths.data, refused).catch(() => {})
       return serveRateLimited(refused, now)
     }
     // Claude Code's backoff outlives every failure, this one's write included: only an endpoint
     // success clears it, or the next rejected read would start the CLI all over again.
-    const failed = failureStamp(err, fallback, now)
+    const failed = failureStamp(err, fallback, now, signedIn)
     if (fallback?.quota.status === "ok" && now - fallback.at < STALE_MAX_AGE_MS) {
       await writeShared(paths.data, { ...fallback, ...failed }).catch(() => {})
       return {

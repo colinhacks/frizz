@@ -1329,6 +1329,54 @@ test("claude quota: a reading names its account, and after a switch the old acco
   assert.equal(unnamed.account, undefined)
 }))
 
+// A refusal belongs to the token it was earned by. With nothing cached there is no reading to stamp, so the
+// refusal names the account itself; a switch then rechecks at once, and the same account waits it out.
+test("claude quota: a refusal with nothing cached binds the account it was earned under, and no other", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  let status = 429
+  let fetches = 0
+  const fetchImpl = (async () => { fetches++; return new Response(status === 200 ? JSON.stringify(fiveHour(5)) : "", { status }) }) as unknown as typeof fetch
+  const deps = (at: number) => ({ cacheDir, readToken: signedIn, readAccount: () => account, fetchImpl, now: () => at })
+
+  await readClaudeQuota("claude-test", deps(0), { force: true })
+  assert.equal(fetches, 1)
+  await readClaudeQuota("claude-test", deps(10 * SEC), { force: true })
+  assert.equal(fetches, 1, "the same account waits its refusal out")
+
+  account = "b@example.com"
+  await readClaudeQuota("claude-test", deps(20 * SEC), { force: true })
+  assert.equal(fetches, 2, "another account's recheck asks at once")
+  await readClaudeQuota("claude-test", deps(30 * SEC), { force: true })
+  assert.equal(fetches, 2, "and then waits out its own refusal")
+
+  // The heartbeat's refresh, cold, is held to the same.
+  account = "c@example.com"
+  status = 200
+  const q = await readClaudeQuota("claude-test", deps(40 * SEC))
+  assert.equal(fetches, 3, "a poll under a third account asks too")
+  assert.equal(q.windows[0]?.usedPercent, 5)
+}))
+
+test("claude quota: a background refresh's refusal binds the account it was earned under, and no other", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  let status = 429
+  let fetches = 0
+  const fetchImpl = (async () => { fetches++; return new Response(status === 200 ? JSON.stringify(fiveHour(5)) : "", { status }) }) as unknown as typeof fetch
+  const deps = (at: number) => ({ cacheDir, readToken: signedIn, readAccount: () => account, fetchImpl, now: () => at })
+
+  await refreshClaudeQuotaInBackground("claude-test", deps(0))
+  await claudeQuotaRefreshSettled()
+  assert.equal(fetches, 1)
+  await refreshClaudeQuotaInBackground("claude-test", deps(10 * SEC))
+  await claudeQuotaRefreshSettled()
+  assert.equal(fetches, 1, "the same account waits its refusal out")
+  account = "b@example.com"
+  status = 200
+  await refreshClaudeQuotaInBackground("claude-test", deps(20 * SEC))
+  await claudeQuotaRefreshSettled()
+  assert.equal(fetches, 2, "another account's heartbeat asks at once")
+}))
+
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
   const signInAs = (accountId: string, email: string) => writeFile(join(home, "auth.json"), JSON.stringify({
     tokens: { access_token: "tok", account_id: accountId, id_token: `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.y` },
