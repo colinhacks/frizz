@@ -106,7 +106,7 @@ test("desktop UsageCard puts the harness name before its mark, shows compact pla
   assert.doesNotMatch(claudeBlock, /data-quota-window-row="5h"[^>]*><span class="[^"]*text-fg[^"]*">5h<\/span>/, "inactive provider rows do not highlight in full fg")
 })
 
-test("an empty gauge after a switch still lists the helper's accounts, with states and no percentages", () => {
+test("an empty gauge after a switch still lists the helper's accounts, compared on their own readings", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
   client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "b@example.com" } })
@@ -121,6 +121,7 @@ test("an empty gauge after a switch still lists the helper's accounts, with stat
         accounts: [
           { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] },
           { id: "b", label: "b@example.com", state: "ok", windows: [] },
+          { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 38 }] },
         ],
       },
     },
@@ -131,6 +132,6 @@ test("an empty gauge after a switch still lists the helper's accounts, with stat
   assert.match(html, /data-helper-accounts="accounts-helper"/, "the list is drawn")
   assert.match(row("a"), />Spent</, "another account's state")
   assert.match(row("b"), /aria-current="true"/, "the account in use is marked")
-  assert.match(row("b"), /title="No reading yet"[^>]*>—</, "and shows no percentage")
-  assert.doesNotMatch(html, />100%</, "no percentage without a window to compare on")
+  assert.match(row("b"), />—</, "and shows no percentage, having no reading")
+  assert.match(row("c"), />62%</, "an account with a reading of the window shows it")
 })

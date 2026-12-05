@@ -274,9 +274,10 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
       {/* Not gated on the gauge: after a switch to an account with no reading yet the gauge is empty, and the
-          list is still where the in-use mark and the other accounts' states are read. */}
+          list is still where the in-use mark and the other accounts' states are read, compared on the window
+          the gauge would pick from the accounts' own readings. */}
       {signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
-        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined)} scale={scale} />
+        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined) ?? gaugeWindow(quota.helperAccounts.accounts.flatMap((a) => a.windows), undefined)} scale={scale} />
       ) : null}
     </div>
   )
