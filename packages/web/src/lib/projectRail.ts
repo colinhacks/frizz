@@ -23,11 +23,13 @@ import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
  */
 const MIRROR_KEY = "frizz-project-rail"
 
-function readMirror(): boolean {
+/** The mirror's answer, or undefined when this browser has none (a fresh profile, or storage refused). */
+function readMirror(): boolean | undefined {
   try {
-    return localStorage.getItem(MIRROR_KEY) !== "hidden"
+    const kept = localStorage.getItem(MIRROR_KEY)
+    return kept === null ? undefined : kept !== "hidden"
   } catch {
-    return true
+    return undefined
   }
 }
 
@@ -63,6 +65,15 @@ function writeMirror(shown: boolean) {
  * settings.ts), so the previous project's answer is the right placeholder, not merely a tolerable one.
  */
 export function useProjectRailVisible(): boolean {
+  return useProjectRailKnown() ?? true
+}
+
+/**
+ * `useProjectRailVisible`, but undefined while NEITHER the server nor this browser's mirror has answered:
+ * the first load in a fresh browser profile. Where a guess would decide something that cannot be taken
+ * back, like where a bare `/` forwards (routes.tsx GridRoute), the caller waits for the answer instead.
+ */
+export function useProjectRailKnown(): boolean | undefined {
   useLocation()
   const settings = useQuery({
     queryKey: ["settingsGet"],
@@ -75,7 +86,9 @@ export function useProjectRailVisible(): boolean {
   useEffect(() => {
     if (fromServer !== undefined) writeMirror(fromServer === true)
   }, [fromServer])
-  return fromServer === undefined ? readMirror() : fromServer === true
+  if (fromServer !== undefined) return fromServer === true
+  // A server that cannot answer leaves the default standing rather than a caller waiting for good.
+  return settings.isError ? (readMirror() ?? true) : readMirror()
 }
 
 /**
