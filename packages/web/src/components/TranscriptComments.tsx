@@ -68,8 +68,9 @@ import { useThreadSnapshot } from "../hooks.ts"
 // margin or under the lines, hover, ⌘I, the Comment button over a selection of code, the count, the
 // arrows, the send) is the passage's own path, with a Range over the rows standing in for the passage's.
 
-/** A comment being written, before it is added: a passage, or an edit's rows. */
-export type Draft = Omit<TranscriptComment, "id" | "text">
+/** A comment being written, before it is added: a passage, or an edit's rows. `text` opens its card with
+ *  words already in it: a question asked aside that the server refused, put back to try again. */
+export type Draft = Omit<TranscriptComment, "id" | "text"> & { text?: string }
 
 export interface TranscriptComments {
   /** The thread the comments are on. */
@@ -80,8 +81,9 @@ export interface TranscriptComments {
   draft: Draft | null
   /** Open the card that writes a comment on a passage or on an edit's rows, in place of any other. */
   startDraft(from: Draft): void
-  /** Close the card being written, keeping nothing. */
-  cancelDraft(): void
+  /** Close the card being written, keeping nothing; given the draft a card was opened for, only that one, so
+   *  a sheet that finishes closing after another card has opened leaves the new one be. */
+  cancelDraft(which?: Draft): void
   /** Whether the open card's words have changed: a stray click keeps such a card, and a shift-click on a
    *  line number extends only an untouched one. */
   dirty: { current: boolean }
@@ -178,7 +180,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setFocus(NO_FOCUS)
       window.getSelection()?.removeAllRanges()
     },
-    cancelDraft: () => setDraft(null),
+    cancelDraft: (which) => setDraft((was) => (which && was !== which ? was : null)),
     dirty,
     add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
     update: (id, text) => write((list) => list.map((c) => (c.id === id ? { ...c, text } : c))),
@@ -733,8 +735,10 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     ? (text: string) => askAside(
         controller.slug,
         buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]),
-        // Refused (no finished turn yet, the thread's limit): the question stays, as a comment on its passage.
-        () => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }),
+        // Refused (no finished turn yet, the thread's limit): the card opens again on its passage with the
+        // question in it, to ask again or keep. Never kept as a comment by itself, which the next send would
+        // put in front of the thread.
+        () => controller.startDraft({ ...draft, text }),
       )
     : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
@@ -747,12 +751,13 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         <SheetPresence>
           {draft && (
             <CommentSheet
-              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.text === undefined ? "" : ":again"}`}
               quote={draft.quote}
               lines={draft.diff?.lines}
               subject={draft.diff ? linesSubject(root, draft) : undefined}
               saved=""
-              onClose={() => controller.cancelDraft()}
+              initial={draft.text}
+              onClose={() => controller.cancelDraft(draft)}
               onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
               onAskAside={askAsideOn}
             />
@@ -808,8 +813,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         {draft && (
           <PopoverContent {...card} data-comment-editor="">
             <CommentCard
-              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.text === undefined ? "" : ":again"}`}
               saved=""
+              initial={draft.text}
               subject={draft.diff ? linesSubject(root, draft) : undefined}
               onDirty={onDirty}
               onSave={(text) => {
@@ -917,12 +923,13 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
+function CommentSheet({ quote, lines, subject, saved, initial, onSave, onDelete, onAskAside, onClose }: {
   /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
   lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
   subject?: Subject
   saved: string
+  initial?: string
   onSave: (text: string) => void
   onDelete?: () => void
   /** Ask the new comment aside instead (CommentCard). */
@@ -958,6 +965,7 @@ function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAsi
           touch
           subject={subject}
           saved={saved}
+          initial={initial}
           onDirty={(next) => { dirty.current = next }}
           onSave={(text) => dismiss(() => onSave(text))}
           onCancel={() => dismiss()}
@@ -996,11 +1004,13 @@ function linesSubject(root: HTMLElement, draft: Draft): Subject {
  * 2026-11-18: "You should just be able to click into the box and start editing"), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
-function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
+function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
   /** Drawn in a touch screen's sheet (CommentSheet): 16px words in a box, and the sheet's 46px buttons. */
   touch?: boolean
   /** The words as they stand, "" for a new comment. */
   saved: string
+  /** Words the box opens with when they are not saved ones: a refused aside's question (Draft.text). */
+  initial?: string
   /** What a new comment is on, where it is not a passage: an edit's rows. */
   subject?: Subject
   onSave: (text: string) => void
@@ -1013,7 +1023,7 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
   onEngage?: () => void
 }): ReactElement {
   const isNew = !onDelete
-  const [value, setValue] = useState(saved)
+  const [value, setValue] = useState(initial ?? saved)
   const text = value.trim()
   const changed = text !== saved.trim()
   useEffect(() => {
