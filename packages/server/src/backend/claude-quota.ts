@@ -418,7 +418,10 @@ async function refreshFor(claudeBin: string, deps: ClaudeQuotaDeps, now: number,
   const before = readAccount()
   const refreshed = await refreshQuota(claudeBin, deps, now, standing)
   const after = readAccount()
-  return { ...refreshed, ...(before && before === after ? { account: before } : {}) }
+  if (before === after) return { ...refreshed, ...(before ? { account: before } : {}) }
+  // A sign-in that changed during the read makes the reading nobody's: cached aged out, so no account is
+  // ever served it, with the backoff it carries kept. Unstamped, every account would be (Pullfrog on #241).
+  return { ...refreshed, at: AGED_OUT_AT }
 }
 
 // A READING OF ANOTHER ACCOUNT IS NOBODY'S TO SERVE. After a switch (an account helper's handover, or a
@@ -897,11 +900,19 @@ export async function refreshClaudeQuotaInBackground(claudeBin = "claude", deps:
 // CLI + cross-process lock (~27s worst case) — responses that slow straddle dev-server restarts and
 // leave the browser's fetch hung, which is exactly how the chip froze into an em dash. Only `force`
 // (the popover's explicit recheck) waits for a live refresh.
+// What readEndpointQuota served, and the record it came from: the reading's age and account are read off
+// that same record, never off a second read of the cache, which another process may have replaced since
+// (Pullfrog on #241: the second read put b's email and time on a's windows).
+interface Served {
+  quota: ProviderQuota
+  record?: SharedQuota
+}
+
 async function readEndpointQuota(
   claudeBin = "claude",
   deps: ClaudeQuotaDeps = {},
   options: { force?: boolean } = {},
-): Promise<ProviderQuota> {
+): Promise<Served> {
   const now = (deps.now ?? Date.now)()
   const configDir = claudeConfigDir()
   const cacheDir = deps.cacheDir ?? join(frizzRoots().cache, "quota-cache")
@@ -910,62 +921,65 @@ async function readEndpointQuota(
     await mkdir(cacheDir, { recursive: true, mode: 0o700 })
   } catch {
     try {
-      return (await refreshQuota(claudeBin, deps, now, { cli: CLI_NEVER })).quota
+      return { quota: (await refreshQuota(claudeBin, deps, now, { cli: CLI_NEVER })).quota }
     } catch {
-      return { status: "unavailable", windows: [], detail: "Claude usage unavailable" }
+      return { quota: { status: "unavailable", windows: [], detail: "Claude usage unavailable" } }
     }
   }
   const generation = generationOf(paths.data)
   const signedIn = accountReader(deps)()
   const initial = forAccount(await readShared(paths.data), signedIn)
   if (!options.force && initial && now - initial.at < (initial.quota.status === "ok" ? OK_TTL_MS : FAIL_TTL_MS)) {
-    return initial.quota
+    return { quota: initial.quota, record: initial }
   }
   if (!options.force && initial?.quota.status === "ok" && now - initial.at < STALE_MAX_AGE_MS) {
     refreshSharedInBackground(paths, claudeBin, deps, now)
     const ageMs = now - initial.at
-    if (ageMs >= 10 * 60_000 && rateLimited(initial, now)) return serveRateLimited(initial, now)
+    if (ageMs >= 10 * 60_000 && rateLimited(initial, now)) return { quota: serveRateLimited(initial, now), record: initial }
     // Freshly-expired data is normal churn; only label the reading once it is meaningfully old.
-    if (ageMs < 10 * 60_000) return initial.quota
-    return { ...initial.quota, detail: `Refreshing · last updated ${Math.round(ageMs / 60_000)}m ago` }
+    if (ageMs < 10 * 60_000) return { quota: initial.quota, record: initial }
+    return { quota: { ...initial.quota, detail: `Refreshing · last updated ${Math.round(ageMs / 60_000)}m ago` }, record: initial }
   }
 
   // A forced recheck inside the refusal window cannot succeed; asking anyway only buys another 429.
-  if (rateLimited(initial, now)) return serveRateLimited(initial, now)
+  if (rateLimited(initial, now)) return { quota: serveRateLimited(initial, now), record: initial }
   // Somebody else's refresh failed moments ago and there is no reading left to serve. Only a forced
   // recheck asks again inside the window.
-  if (!options.force && recentlyFailed(initial, now)) return UNAVAILABLE
+  if (!options.force && recentlyFailed(initial, now)) return { quota: UNAVAILABLE }
 
   let release: (() => Promise<void>) | undefined
   try {
     release = await acquireLock(paths.lock)
     const afterLock = forAccount(await readShared(paths.data), signedIn)
-    if (rateLimited(afterLock, now)) return serveRateLimited(afterLock, now)
+    if (rateLimited(afterLock, now)) return { quota: serveRateLimited(afterLock, now), record: afterLock }
     // Another Frizz process may have completed the requested refresh while this process waited.
-    if (afterLock && afterLock.at !== initial?.at && now - afterLock.at < OK_TTL_MS) return afterLock.quota
+    if (afterLock && afterLock.at !== initial?.at && now - afterLock.at < OK_TTL_MS) return { quota: afterLock.quota, record: afterLock }
 
     const refreshed = await refreshFor(claudeBin, deps, now, afterLock)
-    await writeSharedAs(paths.data, generation, { at: now, ...refreshed }).catch(() => {})
-    return refreshed.quota
+    const record: SharedQuota = { at: now, ...refreshed }
+    await writeSharedAs(paths.data, generation, record).catch(() => {})
+    // Forgotten while it ran: the caller gets its answer, but as nobody's.
+    return generationOf(paths.data) === generation ? { quota: record.quota, record } : { quota: record.quota }
   } catch (err) {
     const fallback = placeholderFor(forAccount(await readShared(paths.data), signedIn), now)
     if (err instanceof UsageRateLimited) {
       const refused = { ...(fallback ?? { at: now, quota: UNAVAILABLE }), retryAt: err.retryAt, failedAs: signedIn }
       await writeSharedAs(paths.data, generation, refused).catch(() => {})
-      return serveRateLimited(refused, now)
+      return { quota: serveRateLimited(refused, now), record: refused }
     }
     // Claude Code's backoff outlives every failure, this one's write included: only an endpoint
     // success clears it, or the next rejected read would start the CLI all over again.
     const failed = failureStamp(err, fallback, now, signedIn)
     if (fallback?.quota.status === "ok" && now - fallback.at < STALE_MAX_AGE_MS) {
       await writeSharedAs(paths.data, generation, { ...fallback, ...failed }).catch(() => {})
-      return {
+      const quota = {
         ...fallback.quota,
         detail: `Could not refresh · last updated ${Math.max(1, Math.round((now - fallback.at) / 60_000))}m ago`,
       }
+      return { quota, record: fallback }
     }
     await writeSharedAs(paths.data, generation, { at: now, quota: UNAVAILABLE, ...failed }).catch(() => {})
-    return UNAVAILABLE
+    return { quota: UNAVAILABLE }
   } finally {
     await release?.().catch(() => {})
   }
@@ -1027,18 +1041,16 @@ export async function readClaudeQuota(
   deps: ClaudeQuotaDeps = {},
   options: { force?: boolean } = {},
 ): Promise<ProviderQuota> {
-  const served = await readEndpointQuota(claudeBin, deps, options)
+  const { quota: served, record } = await readEndpointQuota(claudeBin, deps, options)
   try {
     const now = (deps.now ?? Date.now)()
     const configDir = claudeConfigDir()
     const cacheDir = deps.cacheDir ?? join(frizzRoots().cache, "quota-cache")
-    // Read once: the overlay below must be the same account's as the reading it is laid over.
-    const signedIn = accountReader(deps)()
-    const shared = served.status === "ok" ? forAccount(await readShared(cachePaths(cacheDir, configDir).data), signedIn) : undefined
-    const servedAt = shared?.quota.status === "ok" && Number.isFinite(shared.at) ? shared.at : undefined
+    const servedAt = served.status === "ok" && record?.quota.status === "ok" && Number.isFinite(record.at) && record.at > AGED_OUT_AT ? record.at : undefined
     // The reading says whose it is and when it was taken, so quota.ts can file it under its account.
-    const stamped: ProviderQuota = servedAt === undefined ? served : { ...served, ...(shared?.account ? { account: shared.account } : {}), readAt: servedAt }
-    const observed = await readObservedClaudeQuota(cacheDir, configDir, now, signedIn)
+    const stamped: ProviderQuota = servedAt === undefined ? served : { ...served, ...(record?.account ? { account: record.account } : {}), readAt: servedAt }
+    // The overlay is the same account's as the reading it is laid over.
+    const observed = await readObservedClaudeQuota(cacheDir, configDir, now, record?.account ?? accountReader(deps)())
     if (!observed) return stamped
     const laid = withObservedClaudeQuota(stamped, servedAt, observed, now)
     if (laid === stamped || laid.status !== "ok") return laid

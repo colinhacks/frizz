@@ -1055,6 +1055,27 @@ test("claude quota: a session's report is laid over its own account's reading, n
 
 // The account helper calls this on a switch (account-helper.ts). A switch through the credential alone
 // leaves `.claude.json`'s email, and so the reading's stamp, where it was: the stamp cannot age it out.
+test("claude quota: a reading whose account changed during the request is nobody's to serve", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let account = "a@example.com"
+  let requests = 0
+  const deps = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => account,
+    readToken: signedIn,
+    fetchImpl: (async () => {
+      requests++
+      if (requests === 1) account = "b@example.com"
+      return new Response(JSON.stringify(fiveHour(requests === 1 ? 90 : 10)), { status: 200 })
+    }) as unknown as typeof fetch,
+  })
+  const first = await readClaudeQuota("claude-test", deps(0), { force: true })
+  assert.equal(first.readAt, undefined, "and is filed under no account, at no time")
+  assert.equal((await readClaudeQuota("claude-test", deps(10 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(requests, 2)
+  await claudeQuotaRefreshSettled()
+})))
+
 test("claude quota: a forgotten reading is asked for again at once, keeping Claude Code's backoff", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
   let requests = 0
   const deps = (now: number) => ({
