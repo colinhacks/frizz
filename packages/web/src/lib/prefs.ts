@@ -23,6 +23,12 @@ export interface Prefs {
   // behind the gear rather than splitting the tab (colinhacks/frizz#176 split it three ways). The desktop
   // cue has no such filter, so it neither reads nor writes this.
   phoneQueueShow: PhoneQueueShow
+  // Whether the PHONE board's ‹ to the Projects page wears every other open project's asks (Settings › Queue
+  // › Other projects' asks). Off by default: a project's board shows that project alone, and the other
+  // projects' asks wait on the Projects page's rows (maintainer 2026-12-03, removing the badge: "That's part
+  // of focus"). On, for a phone that would rather see from any board that another project needs it. The
+  // desktop has no ‹, so it neither reads nor writes this.
+  phoneOtherAsks: boolean
   // The fullscreen rail's collapsible file groups — each folds independently so opening Scratch files
   // never expands a 500-file Changes tree above it (maintainer 2026-12-01). Open by default, and
   // remembered here rather than in the store because a long list folded once stays folded across
@@ -84,6 +90,7 @@ export function parseStoredPrefs(raw: string | null): Prefs {
     snoozePreset: DEFAULT_SNOOZE_PRESET,
     queueOrder: "fifo",
     phoneQueueShow: "all",
+    phoneOtherAsks: false,
     railFilesCollapsed: false,
     railChangesCollapsed: false,
     railScratchCollapsed: false,
@@ -102,6 +109,7 @@ export function parseStoredPrefs(raw: string | null): Prefs {
       snoozePreset: isSnoozePreset(stored.snoozePreset) ? stored.snoozePreset : fallback.snoozePreset,
       queueOrder: coerceQueueOrder(stored.queueOrder, fallback.queueOrder),
       phoneQueueShow: isPhoneQueueShow(stored.phoneQueueShow) ? stored.phoneQueueShow : fallback.phoneQueueShow,
+      phoneOtherAsks: typeof stored.phoneOtherAsks === "boolean" ? stored.phoneOtherAsks : fallback.phoneOtherAsks,
       railFilesCollapsed: typeof stored.railFilesCollapsed === "boolean" ? stored.railFilesCollapsed : fallback.railFilesCollapsed,
       railChangesCollapsed: typeof stored.railChangesCollapsed === "boolean" ? stored.railChangesCollapsed : fallback.railChangesCollapsed,
       railScratchCollapsed: typeof stored.railScratchCollapsed === "boolean" ? stored.railScratchCollapsed : fallback.railScratchCollapsed,

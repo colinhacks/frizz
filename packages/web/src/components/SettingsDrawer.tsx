@@ -377,7 +377,7 @@ export function SettingsBody({
   onAllowNotifications: () => void
   offerUpdate: boolean
 }) {
-  const { queueOrder, phoneQueueShow, snoozePreset, wrapCode, threadWidth, dictation } = useSnapshot(prefs)
+  const { queueOrder, phoneQueueShow, phoneOtherAsks, snoozePreset, wrapCode, threadWidth, dictation } = useSnapshot(prefs)
   const theme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot)
   return (
     <>
@@ -474,6 +474,18 @@ export function SettingsBody({
             label="Show"
             description={SETTINGS_DESCRIPTION.queueShow}
             control={<SegmentedControl size="md" label="Queue shows" value={phoneQueueShow} options={QUEUE_SHOW_OPTIONS} onChange={(v) => (prefs.phoneQueueShow = v)} />}
+          />
+        ) : null}
+        {/* PHONE ONLY: the badge on the phone board's ‹ to the Projects page (MobileBoard). The desktop has
+            no ‹ to badge. */}
+        {phone ? (
+          <SettingsRow
+            phone
+            setting="other-asks"
+            onPress={() => (prefs.phoneOtherAsks = !phoneOtherAsks)}
+            label="Other projects' asks"
+            description={SETTINGS_DESCRIPTION.otherAsks}
+            control={<SettingsSwitch phone label="Other projects' asks" checked={phoneOtherAsks} onChange={(on) => (prefs.phoneOtherAsks = on)} />}
           />
         ) : null}
         {/* PHONE ONLY: the length the board's swipe and the ⋯ sheet snooze for. The desktop asks for a

@@ -14,6 +14,8 @@ import test from "node:test"
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
 //   · Settings › Queue › Show › Needs you leaves only the asks in the Queue, and the Queue badge still counts
 //     the whole Queue.
+//   · Settings › Queue › Other projects' asks, off by default, puts the other projects' asks back on the ‹ as
+//     an accent badge, counted as their rows on the Projects page count them; off again, the ‹ is bare.
 //   · The + opens the new-thread page.
 //
 // An isolated adhoc-stack with two projects. The board needs Queue rows of both kinds (asks and plain rests),
@@ -169,6 +171,30 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     assert.deepEqual(narrowed.map((r) => r.id), queue.filter((r) => isAsk(r.id)).map((r) => r.id), "only the asks, in the Queue's order")
     assert.equal(await badge("queue"), queue.length + pinnedAsks, "the badge still counts the whole Queue")
     assert.ok((await rows()).some((r) => r.list === "pinned" && !isAsk(r.id)), "Show narrows the Queue, not the shelf")
+
+    // SETTINGS › QUEUE › OTHER PROJECTS' ASKS: on, the ‹ wears every other project's asks, the sum of the
+    // badges on their rows; off again, it is its chevron alone.
+    const otherAsks = (on: boolean) => page.waitForFunction((v) => JSON.parse(localStorage.getItem("frizz.prefs.v1") ?? "{}").phoneOtherAsks === v, { timeout: 5_000 }, on)
+    const toggleOtherAsks = async (on: boolean) => {
+      await page.tap("[data-mobile-settings]")
+      await page.waitForSelector('[data-setting="other-asks"] [role="switch"]', { visible: true })
+      assert.equal(await page.$eval('[data-setting="other-asks"] [role="switch"]', (s) => s.getAttribute("aria-checked")), String(!on))
+      await page.$eval('[data-setting="other-asks"] [role="switch"]', (s) => (s as HTMLElement).click())
+      await otherAsks(on)
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => document.querySelector('[data-setting="other-asks"]') === null, { timeout: 5_000 })
+    }
+    const chevronBadge = '[data-mobile-projects] [data-mobile-tab-badge="ask"]'
+    await toggleOtherAsks(true)
+    await page.waitForSelector(chevronBadge)
+    assert.equal(await badgeDigits(chevronBadge), elsewhere, "the ‹'s badge is the other projects' asks")
+    await toggleOtherAsks(false)
+    await page.waitForFunction(() => document.querySelector("[data-mobile-projects] [data-mobile-tab-badge]") === null, { timeout: 5_000 })
+    assert.deepEqual(
+      await page.$eval("[data-mobile-projects]", (a) => ({ text: a.textContent?.trim() ?? "", children: [...a.children].map((c) => c.tagName.toLowerCase()) })),
+      chevronMarks,
+      "off again, the ‹ is its chevron alone",
+    )
 
     // THE + opens the new-thread page.
     await page.tap("[data-mobile-new-thread]")
