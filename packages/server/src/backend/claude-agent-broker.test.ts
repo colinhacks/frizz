@@ -101,7 +101,7 @@ test("a session's rate-limit reports are filed under the account its Claude Code
   const root = mkdtempSync(join(tmpdir(), "cbroker-quota-"))
   const configDir = join(root, "claude-config")
   mkdirSync(configDir)
-  writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-session", emailAddress: "a@example.com" } }))
+  writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@example.com" } }))
   // The daemon writes under Frizz's own cache root; point it at the fixture (HOME too, because a legacy
   // `~/.frizz` wins over XDG).
   const saved = { HOME: process.env.HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME }
@@ -112,7 +112,7 @@ test("a session's rate-limit reports are filed under the account its Claude Code
   const c = clientWith(b.socketPath)
   try {
     const cacheDir = join(root, "cache", "frizz", "quota-cache")
-    const filed = observedQuotaPath(cacheDir, configDir, "uuid-session")
+    const filed = observedQuotaPath(cacheDir, configDir, "a@example.com")
     const deadline = Date.now() + 5_000
     while (!existsSync(filed) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
     assert.ok(existsSync(filed), "the report is filed under the session's account")

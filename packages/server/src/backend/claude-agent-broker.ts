@@ -45,7 +45,7 @@ import { selfProcessStart } from "./daemon-identity.ts"
 import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
 import { recordObservedClaudeQuota } from "./claude-quota-observed.ts"
-import { claudeAccountFile, readClaudeAccountId } from "./claude-account.ts"
+import { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
 import { CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RELOAD_PLUGINS, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeMcpReload } from "./claude-agent-sdk-protocol.ts"
 import type {
   ClaudeDiagnostic,
@@ -226,7 +226,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   // for a machine with an account record, so those reports go unseen until the session's next start.
   const quotaAccount = (() => {
     try {
-      return readClaudeAccountId(claudeAccountFile(env, env.HOME || homedir()))
+      return readClaudeAccountEmail(claudeAccountFile(env, env.HOME || homedir()))
     } catch {
       return undefined
     }

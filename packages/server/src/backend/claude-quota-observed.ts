@@ -116,12 +116,12 @@ export function windowsFromRateLimitInfo(info: unknown): QuotaWindow[] {
 }
 
 /**
- * The name both Claude quota caches give one account's readings: the config directory, and the account
- * signed in there (readClaudeAccountId). Keyed by the directory alone until 2026-12-05, the gauge went
- * on serving the previous account's numbers under the new one's name after an account switch — the
- * endpoint's reading for up to a day of stale-while-revalidate, and a session's reports for as long as
- * that session ran. A machine with no account record (an environment token, a token broker) keeps the
- * directory-only name it always had, so nothing it cached is lost. The directory-only files a switch
+ * The name one account's session reports are filed under: the config directory, and the account signed
+ * in there (readClaudeAccountEmail). Keyed by the directory alone until 2026-12-05, a session still
+ * running under the previous account went on overlaying that account's numbers on the new one's reading
+ * after an account switch, for as long as the session ran. (The endpoint's own reading is stamped with
+ * its account instead: claude-quota.ts, forAccount.) A machine with no account record (an environment
+ * token, a token broker) keeps the directory-only name it always had. The directory-only files a switch
  * leaves behind are not migrated or removed: nothing reads them, and they are a few hundred bytes.
  */
 export function claudeQuotaProfile(configDir: string, account?: string): string {

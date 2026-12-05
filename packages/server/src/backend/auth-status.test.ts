@@ -1,11 +1,10 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { CodexExecutableNotFoundError } from "./codex-executable.ts"
 import { deferRuntime, ensureRuntime, resetDeferredRuntimes } from "../runtime-deferral.ts"
-import { readClaudeAccountId } from "./claude-account.ts"
 import { parseClaudeAuthStatusJson, readAuthSnapshot, readClaudeAccountEmail, readClaudeAuthState, readClaudeOtherCredential, readClaudeAuthStatusCli, readClaudePreflightAuth, readCodexAccountEmail, readCodexAccountId, readCodexAuthState, readCodexBinaryState, resetClaudeCliConfirm } from "./auth-status.ts"
 
 // Codex reads env keys BEFORE the file, so a file-based test must run with those keys cleared or an
@@ -420,17 +419,20 @@ test("claude account email: read from .claude.json's oauthAccount, memoized unti
   })
 })
 
-test("claude account id: the account's uuid, else its email — the key the quota caches are filed under", () => {
+// An account helper may swap `.claude.json` by rename. A same-size file with the same mtime is still
+// another inode, and the memo must not serve the old account for it.
+test("claude account email: a file swapped in by rename is read again, even at the same size and mtime", () => {
   withTmp((dir) => {
     const file = join(dir, ".claude.json")
-    assert.equal(readClaudeAccountId(file), undefined)
-    writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "colin@example.com", accountUuid: "uuid-1" } }))
-    assert.equal(readClaudeAccountId(file), "uuid-1")
-    assert.equal(readClaudeAccountEmail(file), "colin@example.com", "one parse serves both")
-    writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "colin@example.com" }, projects: {} }))
-    assert.equal(readClaudeAccountId(file), "colin@example.com")
-    writeFileSync(file, JSON.stringify({ projects: { a: 1 } }))
-    assert.equal(readClaudeAccountId(file), undefined)
+    const next = join(dir, ".claude.json.next")
+    writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "aaaa@example.com" } }))
+    writeFileSync(next, JSON.stringify({ oauthAccount: { emailAddress: "bbbb@example.com" } }))
+    const when = new Date(Date.now() - 60_000)
+    utimesSync(file, when, when)
+    utimesSync(next, when, when)
+    assert.equal(readClaudeAccountEmail(file), "aaaa@example.com")
+    renameSync(next, file)
+    assert.equal(readClaudeAccountEmail(file), "bbbb@example.com")
   })
 })
 

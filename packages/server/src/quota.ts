@@ -1,8 +1,12 @@
-import type { QuotaSnapshot, ProviderQuota } from "@frizz/shared"
+import { statSync } from "node:fs"
+import { join } from "node:path"
+import type { AccountList, HelperAccount, QuotaSnapshot, ProviderQuota, QuotaWindow } from "@frizz/shared"
+import { claudeAccountFile, readClaudeAccountEmail, readCodexAccountEmail } from "./backend/auth-status.ts"
+import { defaultCodexHome } from "./backend/codex.ts"
 import { readCodexQuota } from "./backend/codex-quota.ts"
 import { readClaudeQuota } from "./backend/claude-quota.ts"
 import { log as frizzLog } from "./logging.ts"
-import type { AccountHelper } from "./account-helper.ts"
+import type { AccountHelper, HelperProvider } from "./account-helper.ts"
 
 // The polled provider-quota snapshot the sidebar status bar renders. Codex comes from the app-server's
 // live `account/rateLimits/read` (the rollout JSONL frizz tails is only its offline fallback, since a
@@ -75,16 +79,114 @@ async function fixture(name: string): Promise<QuotaSnapshot | undefined> {
 // for a minute and refreshed behind the answer after that, so only a cold first read can wait this long.
 const ACCOUNTS_WAIT_MS = 5_000
 
+// ONE READING PER ACCOUNT. With an account helper, the usage card shows the same quantity twice: the
+// gauge, from Frizz's own read of the provider, and a row per account, from the helper's read, each
+// taken on its own schedule. Read side by side they drifted a point apart (15% left over 14%), and right
+// after a switch the gauge still held the old account's reading. A reading names its account (the
+// readers stamp `account`, the helper gives `email`), so each one is filed under the account it was taken
+// for, the newer of two readings of one window wins, and the gauge and that account's row draw the same
+// number. A reading that names no account is left where it is: putting it on whichever row the helper
+// calls in use painted a spent account's numbers on a fresh one after a switch (colinhacks/frizz#184).
+
+/** The account a provider's CLI is signed in as, and when its account record last changed (ms). */
+export interface SignedIn {
+  email: string
+  changedAt: number
+}
+
+function signedIn(provider: HelperProvider): SignedIn | undefined {
+  try {
+    const file = provider === "claude" ? claudeAccountFile() : join(defaultCodexHome(), "auth.json")
+    const email = provider === "claude" ? readClaudeAccountEmail(file) : readCodexAccountEmail()
+    return email ? { email, changedAt: statSync(file).mtimeMs } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Each provider's quota with the account helper's accounts beside it, when one is configured. Only the RPC
  *  asks for this: the scheduler reads quota every tick and has no use for them. */
-export async function withHelperAccounts(snapshot: QuotaSnapshot, helper: AccountHelper | undefined): Promise<QuotaSnapshot> {
+export async function withHelperAccounts(
+  snapshot: QuotaSnapshot,
+  helper: AccountHelper | undefined,
+  readSignedIn: (provider: HelperProvider) => SignedIn | undefined = signedIn,
+  now: number = Date.now(),
+): Promise<QuotaSnapshot> {
   if (!helper) return snapshot
   const wait = <T>(work: Promise<T>) => Promise.race([work, new Promise<undefined>((resolve) => { setTimeout(resolve, ACCOUNTS_WAIT_MS) })])
   const [claude, codex] = await Promise.all([wait(helper.accounts("claude")), wait(helper.accounts("codex"))])
   return {
-    claude: claude ? { ...snapshot.claude, helperAccounts: claude } : snapshot.claude,
-    codex: codex ? { ...snapshot.codex, helperAccounts: codex } : snapshot.codex,
+    claude: claude ? oneReadingPerAccount(snapshot.claude, claude, readSignedIn("claude"), now) : snapshot.claude,
+    codex: codex ? oneReadingPerAccount(snapshot.codex, codex, readSignedIn("codex"), now) : snapshot.codex,
   }
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+$/
+// Two readings of one window name reset instants a second or so apart (the endpoint and a session's
+// headers round differently); a different window is hours away.
+const SAME_RESET_S = 5 * 60
+
+function emailOf(account: HelperAccount): string | undefined {
+  const email = account.email ?? (EMAIL.test(account.label.trim()) ? account.label : undefined)
+  return email?.trim().toLowerCase()
+}
+
+export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, signed: SignedIn | undefined, now: number): ProviderQuota {
+  const find = (email: string | undefined) => (email ? list.accounts.find((a) => emailOf(a) === email.trim().toLowerCase()) : undefined)
+
+  // IN USE. The helper names the account it last saw signed in; the CLI's own account record names the one
+  // it is signed in as now. Each lags a switch the other made, so the one that changed last wins.
+  let active = list.active
+  const bySignIn = find(signed?.email)
+  if (bySignIn && bySignIn.id !== active && (active === undefined || list.readAt === undefined || signed!.changedAt > list.readAt)) {
+    active = bySignIn.id
+  }
+
+  const owner = quota.status === "ok" && quota.account ? find(quota.account) : undefined
+  if (!owner) return { ...quota, helperAccounts: { ...list, active } }
+
+  const merged = newestOf(owner.windows, list.readAt, quota.windows, quota.readAt, now)
+  const accounts = list.accounts.map((a) => (a.id === owner.id ? { ...a, windows: merged } : a))
+  const helperAccounts = { ...list, active, accounts }
+  if (owner.id === active) return { ...quota, windows: quota.windows.map((w) => taking(w, merged.find((m) => m.key === w.key))), helperAccounts }
+
+  // The gauge's reading is another account's: it was taken before a switch the cache has not caught up
+  // with. It has its own row now, and the gauge shows the account in use, from that account's own row.
+  const inUse = accounts.find((a) => a.id === active)
+  const windows = inUse ? quota.windows.flatMap((w) => {
+    const own = inUse.windows.find((m) => m.key === w.key)
+    return own ? [taking(w, own)] : []
+  }) : []
+  if (windows.length === 0) return { ...quota, helperAccounts }
+  const { account: _account, readAt: _readAt, ...rest } = quota
+  return { ...rest, windows, helperAccounts }
+}
+
+/** `dest` carrying `source`'s number and reset, under its own key and label. */
+function taking(dest: QuotaWindow, source: QuotaWindow | undefined): QuotaWindow {
+  if (!source || source === dest) return dest
+  const resetsAt = source.resetsAt ?? dest.resetsAt
+  return { ...dest, usedPercent: source.usedPercent, ...(resetsAt === undefined ? {} : { resetsAt }) }
+}
+
+/** One account's windows from two readings: each window's newer reading, and every window either has. */
+function newestOf(rows: QuotaWindow[], rowsAt: number | undefined, gauge: QuotaWindow[], gaugeAt: number | undefined, now: number): QuotaWindow[] {
+  const nowS = now / 1000
+  const over = (w: QuotaWindow) => w.resetsAt !== undefined && w.resetsAt <= nowS
+  const pick = (row: QuotaWindow, read: QuotaWindow): QuotaWindow => {
+    // A reading of a window that has since reset describes nothing; a later reset is a later window.
+    if (over(row) !== over(read)) return over(row) ? read : row
+    if (row.resetsAt !== undefined && read.resetsAt !== undefined && Math.abs(row.resetsAt - read.resetsAt) > SAME_RESET_S) {
+      return row.resetsAt > read.resetsAt ? row : read
+    }
+    return (gaugeAt ?? 0) >= (rowsAt ?? 0) ? read : row
+  }
+  const byKey = new Map(gauge.map((w) => [w.key, w]))
+  const out = rows.map((row) => {
+    const read = byKey.get(row.key)
+    return read ? taking(row, pick(row, read)) : row
+  })
+  return [...out, ...gauge.filter((w) => !rows.some((row) => row.key === w.key))]
 }
 
 export async function readQuota(opts: { claudeBin?: string; codexBin?: string; force?: boolean | "claude" | "codex" } = {}): Promise<QuotaSnapshot> {

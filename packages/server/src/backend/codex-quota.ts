@@ -5,7 +5,7 @@ import { createHash } from "node:crypto"
 import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { defaultCodexHome } from "./codex.ts"
 import { resolveCodexExecutable } from "./codex-executable.ts"
-import { readCodexAccountId, readCodexAuthState } from "./auth-status.ts"
+import { readCodexAccountEmail, readCodexAccountId, readCodexAuthState } from "./auth-status.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
 // The SAME handshake identity the dispatch path uses, so the app-server sees one consistent client.
 import { CLIENT_INFO, CLIENT_CAPABILITIES } from "./codex-app-server.ts"
@@ -336,7 +336,13 @@ export function queryCodexRateLimits(
             // display, but is not recovery evidence for the account the next turn would load.
             const reported = msg.result && typeof msg.result === "object" ? (msg.result as Record<string, unknown>).accountId : undefined
             if (readCodexAccountId(codexHome) !== accountId || (accountId && typeof reported === "string" && reported !== accountId)) delete quota.codexRecovery
-            else if (accountId) quota.codexRecovery!.accountKey = createHash("sha256").update(accountId).digest("hex")
+            else if (accountId) {
+              quota.codexRecovery!.accountKey = createHash("sha256").update(accountId).digest("hex")
+              // The same account across the whole read, so the reading says whose it is (quota.ts).
+              const email = readCodexAccountEmail(codexHome)
+              if (email) quota.account = email
+              quota.readAt = observedAt
+            }
           }
           finish(quota)
         }
@@ -402,17 +408,17 @@ const SIGNED_OUT = "signed-out"
 
 // Who the live read would be asking about. "unknown" (an unreadable auth.json) is NOT signed out: the
 // read goes ahead and its own failure is what gets remembered.
-function codexCredential(codexHome: string): string {
-  const auth = readCodexAuthState(codexHome)
-  return auth === "signed-out" ? SIGNED_OUT : `${auth}:${readCodexAccountId(codexHome) ?? ""}`
-}
-
-function currentCodexCredential(codexHome: string): string {
+function safeCredential(codexHome: string): string {
   try {
     return codexCredential(codexHome)
   } catch {
     return "unknown:"
   }
+}
+
+function codexCredential(codexHome: string): string {
+  const auth = readCodexAuthState(codexHome)
+  return auth === "signed-out" ? SIGNED_OUT : `${auth}:${readCodexAccountId(codexHome) ?? ""}`
 }
 
 // The Codex provider quota (RPC-facing): the live app-server reading when it can be had, else the
@@ -425,7 +431,8 @@ export async function readCodexQuota(
   const now = (options.now ?? Date.now)()
   let state = states.get(codexHome)
   if (!state) states.set(codexHome, (state = { failures: 0, retryAt: 0 }))
-  const credential = currentCodexCredential(codexHome)
+  // A memo or a running read taken under another sign-in is the old account's, so a switch is read at once.
+  const credential = safeCredential(codexHome)
   if (!options.force && state.memo?.credential === credential && now - state.memo.at < TTL_MS) return state.memo.quota
   if (state.inFlight?.credential === credential) return state.inFlight.read
   const held = state

@@ -11,7 +11,7 @@ import { resolveCodexExecutable } from "./codex-executable.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
 import { asEmail, readClaudeAccountEmail } from "./claude-account.ts"
 
-export { readClaudeAccountEmail } from "./claude-account.ts"
+export { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
 
 const execFileAsync = promisify(execFile)
 
