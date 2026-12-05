@@ -68,10 +68,8 @@ import { useThreadSnapshot } from "../hooks.ts"
 // margin or under the lines, hover, ⌘I, the Comment button over a selection of code, the count, the
 // arrows, the send) is the passage's own path, with a Range over the rows standing in for the passage's.
 
-/** A comment being written, before it is added: a passage, or an edit's rows. `text` opens its card with
- *  words already in it: a question asked aside that the server refused, put back to try again, and `again`
- *  numbers each such card, so two on one passage are two editors and never one reused. */
-export type Draft = Omit<TranscriptComment, "id" | "text"> & { text?: string; again?: number }
+/** A comment being written, before it is added: a passage, or an edit's rows. */
+export type Draft = Omit<TranscriptComment, "id" | "text">
 
 export interface TranscriptComments {
   /** The thread the comments are on. */
@@ -82,9 +80,6 @@ export interface TranscriptComments {
   draft: Draft | null
   /** Open the card that writes a comment on a passage or on an edit's rows, in place of any other. */
   startDraft(from: Draft): void
-  /** Open a card again with words in it (a refused aside's question): now, or once the card open in its
-   *  place closes, so it never takes the place of one being written. */
-  restoreDraft(from: Draft): void
   /** Close the card being written, keeping nothing; given the draft a card was opened for, only that one, so
    *  a sheet that finishes closing after another card has opened leaves the new one be. */
   cancelDraft(which?: Draft): void
@@ -165,17 +160,6 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   const [selectionReady, setSelectionReady] = useState(false)
   const [bars, setBars] = useState(0)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const draftRef = useRef(draft)
-  draftRef.current = draft
-  // Refused questions waiting for the card open in their place to close, oldest first (restoreDraft).
-  const parked = useRef<Draft[]>([])
-  const restored = useRef(0)
-  // The card on screen, known to the next call at once rather than at the next render: two refusals that
-  // land together must see each other, so the second waits behind the first.
-  const show = useCallback((next: Draft | null) => {
-    draftRef.current = next
-    setDraft(next)
-  }, [])
   const [dirty] = useState(() => ({ current: false }))
   // Every write reads the store first: another tab, or another surface of this thread, may have written
   // since this render.
@@ -191,19 +175,11 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     comments,
     draft,
     startDraft: (from) => {
-      show(from)
+      setDraft(from)
       setFocus(NO_FOCUS)
       window.getSelection()?.removeAllRanges()
     },
-    restoreDraft: (from) => {
-      const again = { ...from, again: ++restored.current }
-      if (draftRef.current) parked.current.push(again)
-      else show(again)
-    },
-    cancelDraft: (which) => {
-      if (which && draftRef.current !== which) return
-      show(parked.current.shift() ?? null)
-    },
+    cancelDraft: (which) => setDraft((was) => (which && was !== which ? was : null)),
     dirty,
     add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
     update: (id, text) => write((list) => list.map((c) => (c.id === id ? { ...c, text } : c))),
@@ -253,7 +229,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setBars((n) => n + 1)
       return () => setBars((n) => n - 1)
     },
-  }), [slug, comments, draft, dirty, focus, reveal, write, show, key, selectionReady, bars])
+  }), [slug, comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
@@ -753,16 +729,13 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   const open = focus.id && !draft ? controller.comments.find((c) => c.id === focus.id) : undefined
   // ASK ASIDE ON A PASSAGE (2026-12-04, colinhacks/frizz#216): a new comment's words, with the passage
   // they are on, asked as a side question the thread never sees (lib/aside.ts) instead of left for the
-  // next send. A Claude thread's only (offersFork).
+  // next send. A Claude thread's only (offersFork). The card stays open until the server has taken the
+  // question, and closes then (the sheet and the card below), as the answer opens. Refused (no finished
+  // turn yet, the thread's limit), it is still open with the words in it, to ask again, add as a comment or
+  // cancel: nothing is put back, so nothing can land on a card opened in the meantime. Never kept as a
+  // comment by itself, which the next send would put in front of the thread.
   const askAsideOn = asideable && draft
-    ? (text: string) => askAside(
-        controller.slug,
-        buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]),
-        // Refused (no finished turn yet, the thread's limit): the card opens again on its passage with the
-        // question in it, to ask again or keep, or after the card written since closes. Never kept as a
-        // comment by itself, which the next send would put in front of the thread.
-        () => controller.restoreDraft({ ...draft, text }),
-      )
+    ? (text: string) => askAside(controller.slug, buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]), { whenTaken: true })
     : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
   // behind the keyboard the moment its box took focus, its 13px box made iOS zoom the page, and its
@@ -774,12 +747,11 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         <SheetPresence>
           {draft && (
             <CommentSheet
-              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.again === undefined ? "" : `:${draft.again}`}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
               quote={draft.quote}
               lines={draft.diff?.lines}
               subject={draft.diff ? linesSubject(root, draft) : undefined}
               saved=""
-              initial={draft.text}
               onClose={() => controller.cancelDraft(draft)}
               onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
               onAskAside={askAsideOn}
@@ -836,9 +808,8 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         {draft && (
           <PopoverContent {...card} data-comment-editor="">
             <CommentCard
-              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.again === undefined ? "" : `:${draft.again}`}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
               saved=""
-              initial={draft.text}
               subject={draft.diff ? linesSubject(root, draft) : undefined}
               onDirty={onDirty}
               onSave={(text) => {
@@ -846,10 +817,10 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
                 controller.cancelDraft()
               }}
               onCancel={() => controller.cancelDraft()}
-              onAskAside={askAsideOn && ((text) => {
-                askAsideOn(text)
-                controller.cancelDraft()
-              })}
+              onAskAside={askAsideOn && ((text) => askAsideOn(text).then((taken) => {
+                if (taken) controller.cancelDraft(draft)
+                return taken
+              }))}
             />
           </PopoverContent>
         )}
@@ -946,17 +917,16 @@ function SelectionCommentButton({ open, anchor, onClose, onStart }: {
  * through that entry (lib/backDismiss). A tap on the scrim closes it only while its words are as they
  * were: Cancel throws changes away, never a stray tap, as the desktop card does.
  */
-function CommentSheet({ quote, lines, subject, saved, initial, onSave, onDelete, onAskAside, onClose }: {
+function CommentSheet({ quote, lines, subject, saved, onSave, onDelete, onAskAside, onClose }: {
   /** The passage, or for a comment on an edit's lines its location, with the rows under it. */
   quote: string
   lines?: readonly Pick<DiffCommentLine, "sign" | "text">[]
   subject?: Subject
   saved: string
-  initial?: string
   onSave: (text: string) => void
   onDelete?: () => void
   /** Ask the new comment aside instead (CommentCard). */
-  onAskAside?: (text: string) => void
+  onAskAside?: (text: string) => Promise<boolean>
   /** The sheet has closed. Unmount it. */
   onClose: () => void
 }): ReactElement {
@@ -988,12 +958,14 @@ function CommentSheet({ quote, lines, subject, saved, initial, onSave, onDelete,
           touch
           subject={subject}
           saved={saved}
-          initial={initial}
           onDirty={(next) => { dirty.current = next }}
           onSave={(text) => dismiss(() => onSave(text))}
           onCancel={() => dismiss()}
           onDelete={onDelete && (() => dismiss(onDelete))}
-          onAskAside={onAskAside && ((text) => dismiss(() => onAskAside(text)))}
+          onAskAside={onAskAside && ((text) => onAskAside(text).then((taken) => {
+            if (taken) dismiss()
+            return taken
+          }))}
         />
       </div>
     </MobileBottomSheet>
@@ -1027,28 +999,36 @@ function linesSubject(root: HTMLElement, draft: Draft): Subject {
  * 2026-11-18: "You should just be able to click into the box and start editing"), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
-function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
+function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {
   /** Drawn in a touch screen's sheet (CommentSheet): 16px words in a box, and the sheet's 46px buttons. */
   touch?: boolean
   /** The words as they stand, "" for a new comment. */
   saved: string
-  /** Words the box opens with when they are not saved ones: a refused aside's question (Draft.text). */
-  initial?: string
   /** What a new comment is on, where it is not a passage: an edit's rows. */
   subject?: Subject
   onSave: (text: string) => void
   onCancel: () => void
   /** Absent for a new comment, which has nothing to delete. */
   onDelete?: () => void
-  /** A new comment's other way out: asked aside, with its passage, instead of kept for the next send. */
-  onAskAside?: (text: string) => void
+  /** A new comment's other way out: asked aside, with its passage, instead of kept for the next send.
+   *  Settles true once the server has taken the question (the card's owner closes it then), false if it
+   *  refused, and the card stays as it is. */
+  onAskAside?: (text: string) => Promise<boolean>
   onDirty: (dirty: boolean) => void
   onEngage?: () => void
 }): ReactElement {
   const isNew = !onDelete
-  const [value, setValue] = useState(initial ?? saved)
+  const [value, setValue] = useState(saved)
   const text = value.trim()
   const changed = text !== saved.trim()
+  // An Ask aside on its way to the server: the card holds its words until it is taken, and asks once.
+  const [asking, setAsking] = useState(false)
+  const askAside = onAskAside && (() => {
+    setAsking(true)
+    void onAskAside(text).then((taken) => {
+      if (!taken) setAsking(false)
+    })
+  })
   useEffect(() => {
     onDirty(changed)
     return () => onDirty(false)
@@ -1069,7 +1049,7 @@ function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAs
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the card opens
   }, [])
   const save = () => {
-    if (text && changed) onSave(text)
+    if (text && changed && !asking) onSave(text)
   }
   const textarea = (className: string) => (
     <textarea
@@ -1103,8 +1083,8 @@ function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAs
           {textarea("block min-h-[66px] w-full resize-none rounded-[12px] border border-border-strong bg-bg px-3 py-2.5 text-[16px] leading-[22px] text-fg outline-none [overflow-wrap:anywhere] placeholder:text-muted focus:border-muted")}
         </div>
         <SheetKeyboardFooter dataAttr="data-comment-sheet-footer">
-          {isNew && onAskAside && (
-            <button type="button" data-comment-aside disabled={!text} onClick={() => onAskAside(text)} className={`${SHEET_BUTTON} -ml-2.5 px-2.5 font-medium text-fg/80 active:bg-hover focus-visible:bg-hover disabled:opacity-35`}>
+          {isNew && askAside && (
+            <button type="button" data-comment-aside disabled={!text || asking} onClick={askAside} className={`${SHEET_BUTTON} -ml-2.5 px-2.5 font-medium text-fg/80 active:bg-hover focus-visible:bg-hover disabled:opacity-35`}>
               Ask aside
             </button>
           )}
@@ -1116,7 +1096,7 @@ function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAs
           <button type="button" onClick={onCancel} className={`${SHEET_BUTTON} ${SHEET_BUTTON_QUIET} ml-auto font-medium`}>
             Cancel
           </button>
-          <button type="button" data-comment-save disabled={!text || !changed} onClick={save} className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} px-5 disabled:opacity-35`}>
+          <button type="button" data-comment-save disabled={!text || !changed || asking} onClick={save} className={`${SHEET_BUTTON} ${SHEET_BUTTON_SOLID} px-5 disabled:opacity-35`}>
             {isNew ? "Add comment" : "Save"}
           </button>
         </SheetKeyboardFooter>
@@ -1134,8 +1114,8 @@ function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAs
       <div className="-mx-3 -mb-2.5 mt-2.5 flex items-center justify-end gap-1 rounded-b-[7px] border-t border-border bg-fg/[0.03] px-3 py-[7px]">
         {isNew || changed ? (
           <>
-            {isNew && onAskAside && (
-              <button type="button" data-comment-aside disabled={!text} onClick={() => onAskAside(text)} className={`mr-auto -ml-2 ${GHOST_BUTTON} disabled:opacity-40`}>
+            {isNew && askAside && (
+              <button type="button" data-comment-aside disabled={!text || asking} onClick={askAside} className={`mr-auto -ml-2 ${GHOST_BUTTON} disabled:opacity-40`}>
                 Ask aside
               </button>
             )}
@@ -1144,7 +1124,7 @@ function CommentCard({ saved, initial, subject, onSave, onCancel, onDelete, onAs
             </button>
             <button
               type="button"
-              disabled={!text || !changed}
+              disabled={!text || !changed || asking}
               onClick={save}
               className="rounded-md bg-fg px-2.5 py-1 text-[12px] font-medium text-bg outline-none transition-opacity hover:opacity-90 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-30"
             >

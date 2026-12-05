@@ -388,7 +388,7 @@ function LocalThreadComposerBox({
     clearMessage()
     // On a phone the keyboard goes down, so the answer has the screen above the bar to itself.
     if (phoneBar && document.activeElement instanceof HTMLElement) document.activeElement.blur()
-    askAside(slug, composed.text, composed.putBack)
+    void askAside(slug, composed.text, { putBack: composed.putBack })
   }
   // THE HEADER'S FORK (HeaderActions, and the phone's actions sheet) acts on this box: words in it are the
   // fork's first message and go now; an empty box starts `/fork ` for them, with the caret after it, focused

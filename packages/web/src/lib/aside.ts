@@ -11,19 +11,24 @@ import { parseSentComments } from "./transcriptComments.ts"
 // Which ask the aside on screen is, so a late reply to an earlier one never replaces it.
 let asked = 0
 
-/** Ask `question` aside about thread `slug`. `putBack` restores what the question was taken from, if the
- *  server refuses it. */
-export function askAside(slug: string, question: string, putBack?: () => void): void {
+/** Ask `question` aside about thread `slug`. Its answer shows from the moment it is asked, and `putBack`
+ *  restores what the question was taken from if the server refuses it; or, `whenTaken`, only once the
+ *  server has taken it, for a comment card that holds the question until then (TranscriptComments), so the
+ *  answer never opens over the card. Settles true once the server has taken the question, false if it
+ *  refused. */
+export function askAside(slug: string, question: string, { putBack, whenTaken = false }: { putBack?: () => void; whenTaken?: boolean } = {}): Promise<boolean> {
   const mine = ++asked
-  store.aside = { slug, question }
-  rpc.askAside({ slug, question }).then(
+  if (!whenTaken) store.aside = { slug, question }
+  return rpc.askAside({ slug, question }).then(
     (res) => {
-      if (mine === asked && store.aside?.slug === slug) store.aside = { slug, question, id: res.id }
+      if (mine === asked && (whenTaken || store.aside?.slug === slug)) store.aside = { slug, question, id: res.id }
+      return true
     },
     (error: Error) => {
-      if (mine === asked && store.aside?.slug === slug) store.aside = null
+      if (!whenTaken && mine === asked && store.aside?.slug === slug) store.aside = null
       putBack?.()
       showToast(`Ask aside failed: ${error.message.slice(0, 120)}`)
+      return false
     },
   )
 }
