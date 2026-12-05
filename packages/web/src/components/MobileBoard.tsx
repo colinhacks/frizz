@@ -25,7 +25,7 @@ import { showToast } from "../store.ts"
 import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLineReading, phoneLists, phoneQueueEmptyLine, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
-import { CONSOLE_SCOPE, projectsPageState, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { CONSOLE_SCOPE, projectsPageState, type PhoneScope } from "../lib/phoneScope.ts"
 import { bandScope, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
@@ -833,14 +833,11 @@ export function MobileBoard() {
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
-  // What this board shows, for the Projects page's check and for where the phone opens next time. The
-  // URL's slug, so it is known before the board arrives; the board's own on the unprefixed launching
-  // project, whose URL names none.
+  // What this board shows, for the Projects page's check. The URL's slug, so it is known before the board
+  // arrives; the board's own on the unprefixed launching project, whose URL names none. App records the
+  // same scope as where a bare `/` opens next time (lib/phoneScope.ts).
   const { slug: urlSlug } = useParams()
   const scope: PhoneScope | null = onConsole ? CONSOLE_SCOPE : (urlSlug ?? board?.projectSlug ?? null)
-  useEffect(() => {
-    if (scope) rememberPhoneScope(scope)
-  }, [scope])
   // The usage card in Settings opens on readings already in the cache (lib/usage.ts): nothing else on a
   // phone asks for them, and the first Codex read can start a server.
   const queryClient = useQueryClient()

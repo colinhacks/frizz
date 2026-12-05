@@ -23,11 +23,13 @@ import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
  */
 const MIRROR_KEY = "frizz-project-rail"
 
-function readMirror(): boolean {
+/** The mirror's answer, or undefined when this browser has none (a fresh profile, or storage refused). */
+function readMirror(): boolean | undefined {
   try {
-    return localStorage.getItem(MIRROR_KEY) !== "hidden"
+    const kept = localStorage.getItem(MIRROR_KEY)
+    return kept === null ? undefined : kept !== "hidden"
   } catch {
-    return true
+    return undefined
   }
 }
 
@@ -63,6 +65,26 @@ function writeMirror(shown: boolean) {
  * settings.ts), so the previous project's answer is the right placeholder, not merely a tolerable one.
  */
 export function useProjectRailVisible(): boolean {
+  const fromServer = useSettingsAnswer().data?.projectRail
+  return fromServer === undefined ? (readMirror() ?? true) : fromServer === true
+}
+
+/**
+ * THE SERVER'S ANSWER, with no mirror in front of it: undefined until `settingsGet` answers. The mirror is
+ * right for a first PAINT, which the next answer corrects in place, and wrong for a decision that cannot be
+ * taken back: the rail turned off from another client leaves this browser's mirror saying "shown", and a
+ * bare `/` that trusted it forwarded to a board the operator had asked to leave behind (routes.tsx
+ * GridRoute, review of colinhacks/frizz#246). Only when the read fails does it fall back to the mirror,
+ * then the default, so a caller never waits for good.
+ */
+export function useProjectRailSetting(): boolean | undefined {
+  const settings = useSettingsAnswer()
+  const fromServer = settings.data?.projectRail
+  if (fromServer !== undefined) return fromServer === true
+  return settings.isError || settings.data !== undefined ? (readMirror() ?? true) : undefined
+}
+
+function useSettingsAnswer() {
   useLocation()
   const settings = useQuery({
     queryKey: ["settingsGet"],
@@ -75,7 +97,7 @@ export function useProjectRailVisible(): boolean {
   useEffect(() => {
     if (fromServer !== undefined) writeMirror(fromServer === true)
   }, [fromServer])
-  return fromServer === undefined ? readMirror() : fromServer === true
+  return settings
 }
 
 /**

@@ -265,3 +265,111 @@ test("the rail stays out of the grid, and its house lands on a plain /", { skip:
     await browser.close()
   }
 })
+
+// WITH THE RAIL ON, A BARE `/` OPENS THE BOARD THIS BROWSER LAST SHOWED (routes.tsx GridRoute,
+// lib/phoneScope.ts), as a phone's does: the rail shows every project's queue beside the board, so the grid
+// is not the first place to look. Nothing remembered, it is All projects for two projects. The grid stays a
+// house away, and a reload of it stays it; the launcher's `?add=` is not forwarded; and with no rail on
+// screen, the setting off or the window too narrow for it, a bare `/` is the grid again. The forward waits for
+// the server's setting rather than this browser's mirror, and the grid is never drawn on the way.
+test("with the rail on, a bare / opens the last board; the house, a reload of it, ?add=, a narrow window and the rail off keep the grid", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${baseUrl}/`)
+  await api.waitForHealth()
+  const settings = (await api.query("settingsGet")) as Record<string, unknown>
+  const projects = (await api.query("projectsList")) as Project[]
+  const launching = projects.find((p) => p.slug !== "home")
+  assert.ok(launching, "the stack registers its project")
+  assert.ok(projects.filter((p) => !(p as { stale?: boolean }).stale).length >= 2, "two open projects, so All projects is offered")
+  const browser = await launchHeadless()
+  const errors: string[] = []
+  const open = async () => {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1440, height: 900 })
+    page.on("pageerror", (e) => errors.push(String(e)))
+    // Whether the grid was ever in the document, from the first byte: a forward that draws it and then
+    // jumps is the flash this rule must not have.
+    await page.evaluateOnNewDocument(() => {
+      const w = window as unknown as { __gridSeen: boolean }
+      w.__gridSeen = false
+      new MutationObserver(() => {
+        if (document.querySelector("[data-home-grid-page]")) w.__gridSeen = true
+      }).observe(document, { childList: true, subtree: true })
+    })
+    return page
+  }
+  const gridSeen = (page: Page) => page.evaluate(() => (window as unknown as { __gridSeen: boolean }).__gridSeen)
+  try {
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    const page = await open()
+
+    // Nothing remembered in this browser: All projects, without the grid on the way.
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await page.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
+    assert.equal(await gridSeen(page), false, "the grid is not drawn on the way to All projects")
+
+    // A board shown is the board a bare `/` opens next time.
+    await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-rail-home]")
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await page.waitForFunction((slug) => location.pathname === `/project/${slug}`, { timeout: 15_000 }, launching.slug)
+    assert.equal(await gridSeen(page), false, "the grid is not drawn on the way to the last board")
+
+    // The rail's house still draws the grid, at a plain `/`, and a reload of it stays the grid.
+    await page.waitForSelector("[data-rail-home]", { visible: true })
+    await page.click("[data-rail-home]")
+    await onGrid(page)
+    await page.waitForFunction(() => location.search === "", { timeout: 5_000 })
+    await page.reload({ waitUntil: "networkidle2" })
+    await onGrid(page)
+    assert.equal(await at(page), "/", "a reload of the grid the house opened stays the grid")
+
+    // Projects → All projects → Back: the grid again, though visiting the Console made it the kept home. The
+    // house's entry is marked as the Projects page, and neither forward applies to it.
+    await page.setViewport({ width: 1280, height: 900 })
+    await page.click("[data-home-console]")
+    await page.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
+    await page.waitForFunction(() => localStorage.getItem("frizz:home-view") === "console", { timeout: 5_000 })
+    await page.goBack({ waitUntil: "networkidle2" })
+    await onGrid(page)
+    await new Promise((r) => setTimeout(r, 500))
+    assert.equal(await at(page), "/", "Back from All projects returns to the grid")
+    await page.goForward({ waitUntil: "networkidle2" })
+    await page.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
+    await page.goBack({ waitUntil: "networkidle2" })
+    await onGrid(page)
+    await page.setViewport({ width: 1440, height: 900 })
+
+    // The launcher's offer to add a folder is the grid's to show, rail on or not.
+    const offer = await open()
+    await offer.goto(`${baseUrl}/?add=${encodeURIComponent(addDir ?? "/tmp/frizz-home-forward-offer")}`, { waitUntil: "networkidle2" })
+    await offer.waitForSelector("[data-home-grid-page]", { timeout: 15_000 })
+    assert.equal(await offer.evaluate(() => location.pathname), "/", "the offer is not forwarded to a board")
+    await offer.close()
+
+    // Too narrow for the rail (it stands from 800px, lib/breakpoints.ts): the setting is on, but no rail is on
+    // screen, so a bare `/` is the grid, though a board is remembered.
+    await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
+    await page.waitForFunction((slug) => localStorage.getItem("frizz:phone-scope") === slug, { timeout: 10_000 }, launching.slug)
+    await page.evaluate(() => localStorage.setItem("frizz:home-view", "projects"))
+    await page.setViewport({ width: 750, height: 900 })
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await onGrid(page)
+    assert.equal(await at(page), "/", "at 750px, with no rail on screen, a bare / is the grid")
+    await page.setViewport({ width: 1440, height: 900 })
+
+    // The rail turned off from another client: this browser's mirror still says shown, and the server's
+    // answer, not the mirror, decides. A bare `/` is the grid, though a board is remembered.
+    await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
+    await api.mutate("settingsSet", { ...settings, projectRail: false })
+    assert.equal(await page.evaluate(() => localStorage.getItem("frizz-project-rail")), "shown", "the mirror is stale")
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await onGrid(page)
+    assert.equal(await at(page), "/", "with the rail off a bare / is the grid, whatever the mirror said")
+    assert.deepEqual(errors, [])
+  } finally {
+    await api.mutate("settingsSet", settings)
+    await browser.close()
+  }
+})
