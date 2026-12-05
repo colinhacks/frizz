@@ -209,6 +209,24 @@ test("right after a switch, the old account's reading lands on the old account a
   assert.equal(card.snapshot.claude.account, undefined)
 })
 
+// The gauge after a switch is the account in use, from its own row alone: no window, number or reset of
+// the old account's reading fills in what the new account's row does not carry.
+test("right after a switch, the gauge is the new account's own windows, and nothing of the old one's", async () => {
+  // b reports no reset for its weekly: the gauge says none, rather than a's.
+  const sameKey = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(sameKey.gaugeRead(), 10)
+  assert.equal(sameKey.snapshot.claude.windows.find((w) => w.key === "weekly")?.resetsAt, undefined)
+  // b reports only a window a's reading does not have: the gauge shows it, not a's weekly.
+  const onlyFive = { ...TWO_ACCOUNTS, active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, { ...TWO_ACCOUNTS.accounts[1]!, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] }] }
+  const otherKey = await cardFor({ ...gaugeOf("a@example.com", 100, NOW_MS - 60_000), windows: [{ key: "weekly", label: "Weekly", usedPercent: 100, resetsAt: RESET }] }, onlyFive)
+  assert.deepEqual(otherKey.snapshot.claude.windows.map((w) => [w.key, w.usedPercent]), [["5h", 40]])
+  // b's row reads nothing at all: the gauge has no reading, never a's.
+  const empty = { ...TWO_ACCOUNTS, active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, { ...TWO_ACCOUNTS.accounts[1]!, windows: [] }] }
+  const none = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), empty)
+  assert.deepEqual(none.snapshot.claude.windows, [])
+  assert.equal(none.snapshot.claude.status, "unavailable")
+})
+
 test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
   const untagged = await cardFor(gaugeOf(undefined, 100, NOW_MS), TWO_ACCOUNTS)
   assert.equal(untagged.row("a"), 86)
