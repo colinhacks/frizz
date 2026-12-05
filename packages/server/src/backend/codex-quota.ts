@@ -396,6 +396,8 @@ interface CodexQuotaState {
   /** Consecutive live reads that produced nothing, and the instant (ms) before which none is retried. */
   failures: number
   retryAt: number
+  /** Bumped by forgetCodexQuota. A read started under an earlier one writes neither memo nor backoff. */
+  generation: number
 }
 const states = new Map<string, CodexQuotaState>()
 
@@ -409,12 +411,17 @@ export function resetCodexQuotaMemo(): void {
  * account helper calls this when it hands Codex to another account (account-helper.ts): the credential
  * check in readCodexQuota tells the accounts apart once auth.json says so, and this covers a switch
  * the file does not show yet. The backoff stays with the credential.
+ *
+ * A read already running asked about the old account, and a token-only auth.json gives the two the same
+ * credential key, so nothing else would stop its late answer from replacing the new account's (Pullfrog
+ * on #241). The generation fences it: its caller gets the answer, the state does not.
  */
 export function forgetCodexQuota(codexHome = defaultCodexHome()): void {
   const state = states.get(codexHome)
   if (!state) return
   state.memo = undefined
   state.inFlight = undefined
+  state.generation++
 }
 
 const SIGNED_OUT = "signed-out"
@@ -443,7 +450,7 @@ export async function readCodexQuota(
 ): Promise<ProviderQuota> {
   const now = (options.now ?? Date.now)()
   let state = states.get(codexHome)
-  if (!state) states.set(codexHome, (state = { failures: 0, retryAt: 0 }))
+  if (!state) states.set(codexHome, (state = { failures: 0, retryAt: 0, generation: 0 }))
   // A memo or a running read taken under another sign-in is the old account's, so a switch is read at once.
   const credential = safeCredential(codexHome)
   if (!options.force && state.memo?.credential === credential && now - state.memo.at < TTL_MS) return state.memo.quota
@@ -461,6 +468,9 @@ export async function readCodexQuota(
 }
 
 async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, codexBin: string, now: number, force: boolean, credential: string): Promise<ProviderQuota> {
+  const generation = state.generation
+  // Still this read's to record: no switch to another credential, and no forget, since it started.
+  const ours = () => state.credential === credential && state.generation === generation
   if (credential !== state.credential) {
     state.credential = credential
     state.failures = 0
@@ -478,7 +488,7 @@ async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, code
     }
     // An account switch while this read ran started a read of its own, with its own backoff; this
     // read's outcome is no evidence about that account.
-    if (state.credential === credential) {
+    if (ours()) {
       if (quota) {
         state.failures = 0
         state.retryAt = 0
@@ -498,6 +508,6 @@ async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, code
         : fallback
   }
   // Likewise its reading: the caller that asked under the old credential gets it, the memo does not.
-  if (state.credential === credential) state.memo = { at: now, quota, credential }
+  if (ours()) state.memo = { at: now, quota, credential }
   return quota
 }

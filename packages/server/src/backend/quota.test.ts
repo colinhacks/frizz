@@ -433,6 +433,48 @@ test("codex quota: a forgotten reading is asked for again inside its minute", { 
   assert.equal(await starts(), 2)
 }))
 
+// A token-only auth.json names no account, so a switch the helper makes leaves the credential key where it
+// was. The read that was already running asked about the old account: its answer goes to its caller, and
+// writes nothing over what the read after the switch learned.
+test("codex quota: a read that was running when the reading was forgotten writes nothing over the next one", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "frizz-codex-fence-"))
+  const saved = Object.fromEntries(CODEX_KEYS.map((name) => [name, process.env[name]]))
+  for (const name of CODEX_KEYS) delete process.env[name]
+  try {
+    const bin = join(dir, "codex-stand-in")
+    // The first start answers 90% once `release` exists; every later one answers 10% at once.
+    await writeFile(bin, `#!/bin/sh
+n=$(cat '${dir}/count' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${dir}/count'
+while IFS= read -r line; do
+  case "$line" in
+    *'"id":1'*) printf '%s\\n' '{"id":1,"result":{}}' ;;
+    *'"id":2'*)
+      if [ "$n" = 1 ]; then while [ ! -f '${dir}/release' ]; do sleep 0.05; done; p=90; else p=10; fi
+      printf '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":%s,"windowDurationMins":300}}}}\\n' "$p" ;;
+  esac
+done
+`)
+    await chmod(bin, 0o755)
+    await writeFile(join(dir, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-a" } }))
+    resetCodexQuotaMemo()
+    const old = readCodexQuota(dir, bin, { now: () => 0 })
+    while (!(await readFile(join(dir, "count"), "utf8").catch(() => ""))) await new Promise((r) => setTimeout(r, 20))
+    await writeFile(join(dir, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-b" } }))
+    forgetCodexQuota(dir)
+    assert.equal((await readCodexQuota(dir, bin, { now: () => 1 })).windows[0]?.usedPercent, 10)
+    await writeFile(join(dir, "release"), "")
+    assert.equal((await old).windows[0]?.usedPercent, 90, "the old read's caller still gets its answer")
+    assert.equal((await readCodexQuota(dir, bin, { now: () => 10 * SEC })).windows[0]?.usedPercent, 10)
+  } finally {
+    resetCodexQuotaMemo()
+    for (const name of CODEX_KEYS) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("codex quota: a live read that cannot succeed backs off, doubling — until a recheck or a new credential asks again", { skip: process.platform === "win32" }, () => withCodexStandIn(false, async (home, bin, starts, signIn) => {
   await signIn("acct-1")
   const poll = async (at: number) => { await readCodexQuota(home, bin, { now: () => at }) }
