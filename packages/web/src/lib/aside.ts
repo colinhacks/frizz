@@ -8,7 +8,9 @@ import { parseSentComments } from "./transcriptComments.ts"
 // (TranscriptComments). The answer is drawn where the thread's asides live: the rail beside it when one is
 // drawn (FocusRail), otherwise over its prompt box (AsideAnswer).
 
-// Which ask the aside on screen is, so a late reply to an earlier one never replaces it.
+// Which ask the aside on screen is, so a late reply to an earlier one never replaces it. An ask held
+// `whenTaken` is not on screen until the server takes it, so it counts only then: one the server refuses
+// never stops the answer already showing from being named.
 let asked = 0
 
 /** Ask `question` aside about thread `slug`. Its answer shows from the moment it is asked, and `putBack`
@@ -17,11 +19,16 @@ let asked = 0
  *  answer never opens over the card. Settles true once the server has taken the question, false if it
  *  refused. */
 export function askAside(slug: string, question: string, { putBack, whenTaken = false }: { putBack?: () => void; whenTaken?: boolean } = {}): Promise<boolean> {
-  const mine = ++asked
+  const mine = whenTaken ? 0 : ++asked
   if (!whenTaken) store.aside = { slug, question }
   return rpc.askAside({ slug, question }).then(
     (res) => {
-      if (mine === asked && (whenTaken || store.aside?.slug === slug)) store.aside = { slug, question, id: res.id }
+      if (whenTaken) {
+        asked++
+        store.aside = { slug, question, id: res.id }
+      } else if (mine === asked && store.aside?.slug === slug) {
+        store.aside = { slug, question, id: res.id }
+      }
       return true
     },
     (error: Error) => {

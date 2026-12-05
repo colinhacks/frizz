@@ -1059,6 +1059,9 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
       aria-label={isNew ? subject?.label ?? "Comment on this passage" : "Comment"}
       placeholder={isNew ? subject?.placeholder ?? "Comment on this passage…" : undefined}
       data-1p-ignore
+      // While an Ask aside is on its way the words are the question as sent: an edit then would be lost
+      // when the server takes it and the card closes.
+      readOnly={asking}
       onFocus={onEngage}
       onChange={(event) => setValue(event.target.value)}
       onKeyDown={(event) => {
