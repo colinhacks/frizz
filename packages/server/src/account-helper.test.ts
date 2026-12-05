@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { createAccountHelper, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import type { ProviderQuota } from "@frizz/shared"
+import { ACCOUNT_HELPER_CONFIG_KEY, accountHelper, createAccountHelper, onAccountSwitch, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { frizzRoots, resetFrizzRoots } from "./frizz-paths.ts"
+import { writeMachineConfig } from "./machine-config.ts"
+import { withHelperAccounts } from "./quota.ts"
 
 // A REAL helper process: a node script that answers from a JSON file the test writes, and appends every
 // request it was sent to a log. The runner is the seam the operator's own tool plugs into, so it is
@@ -142,6 +147,101 @@ test("the account list carries the helper's name and is held for a minute, then 
   }
 })
 
+// ONE READING PER ACCOUNT (quota.ts): the gauge's reading names the account it was taken for, so it is
+// filed under that account's row, the newer of two readings of a window wins, and the gauge draws it too.
+const NOW_S = 1_800_000_000
+const NOW_MS = NOW_S * 1000
+const RESET = NOW_S + 3 * 86400
+const TWO_ACCOUNTS = {
+  active: "a",
+  accounts: [
+    { id: "a", label: "Work", email: "a@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 86 }, { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 3 }] },
+    { id: "b", label: "b@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 10 }] },
+  ],
+}
+const gaugeOf = (account: string | undefined, weekly: number, readAt: number): ProviderQuota => ({
+  status: "ok",
+  windows: [{ key: "5h", label: "5h", usedPercent: 19, resetsAt: NOW_S + 3600 }, { key: "weekly", label: "Weekly", usedPercent: weekly, resetsAt: RESET }],
+  ...(account ? { account } : {}),
+  readAt,
+})
+const NO_CODEX: ProviderQuota = { status: "unavailable", windows: [] }
+
+async function cardFor(gauge: ProviderQuota, answer: unknown, signedIn?: { email: string; changedAt: number }) {
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": answer })
+  try {
+    // The helper's list is received at NOW_MS.
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => NOW_MS, log: () => {} })
+    const snapshot = await withHelperAccounts({ claude: gauge, codex: NO_CODEX }, helper, () => signedIn, NOW_MS)
+    const list = snapshot.claude.helperAccounts!
+    const row = (id: string, key = "weekly") => list.accounts.find((a) => a.id === id)?.windows.find((w) => w.key === key)?.usedPercent
+    const gaugeRead = (key = "weekly") => snapshot.claude.windows.find((w) => w.key === key)?.usedPercent
+    return { list, row, gaugeRead, snapshot }
+  } finally {
+    f.done()
+  }
+}
+
+test("one account's two readings agree on the newer one, on its row and on the gauge alike", async () => {
+  // The helper read 86% after the gauge's cached 85%: both draw 86.
+  const older = await cardFor(gaugeOf("a@example.com", 85, NOW_MS - 90_000), TWO_ACCOUNTS)
+  assert.equal(older.gaugeRead(), 86)
+  assert.equal(older.row("a"), 86)
+  assert.equal(older.snapshot.claude.windows.find((w) => w.key === "weekly")?.resetsAt, RESET, "the gauge keeps its reset time")
+  // The gauge read 87% after the helper: both draw 87, with the gauge's reset time on the row too.
+  const newer = await cardFor(gaugeOf("A@Example.com", 87, NOW_MS + 30_000), TWO_ACCOUNTS)
+  assert.equal(newer.gaugeRead(), 87)
+  assert.equal(newer.row("a"), 87)
+  assert.equal(newer.list.accounts[0]!.windows.find((w) => w.key === "weekly")?.resetsAt, RESET)
+  assert.equal(newer.row("a", "5h"), 19, "a window only the gauge read joins the row")
+  assert.equal(newer.row("a", "weekly-fable"), 3, "a window only the helper read stays")
+  assert.equal(newer.row("b"), 10, "another account's row is its own")
+})
+
+test("right after a switch, the old account's reading lands on the old account and the gauge shows the new one", async () => {
+  // Frizz's handover moved the helper to b and dropped its held list; the gauge still holds a's reading.
+  const card = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(card.list.active, "b")
+  assert.equal(card.row("b"), 10, "the new account keeps its own number")
+  assert.equal(card.row("a"), 86, "the old account's row keeps the helper's reading, the newer of its two")
+  assert.equal(card.gaugeRead(), 10, "the gauge draws the account in use")
+  assert.equal(card.gaugeRead("5h"), undefined, "never a window of the old account under the new one")
+  assert.equal(card.snapshot.claude.account, undefined)
+})
+
+// The gauge after a switch is the account in use, from its own row alone: no window, number or reset of
+// the old account's reading fills in what the new account's row does not carry.
+test("right after a switch, the gauge is the new account's own windows, and nothing of the old one's", async () => {
+  // b reports no reset for its weekly: the gauge says none, rather than a's.
+  const sameKey = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(sameKey.gaugeRead(), 10)
+  assert.equal(sameKey.snapshot.claude.windows.find((w) => w.key === "weekly")?.resetsAt, undefined)
+  // b reports only a window a's reading does not have: the gauge shows it, not a's weekly.
+  const onlyFive = { ...TWO_ACCOUNTS, active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, { ...TWO_ACCOUNTS.accounts[1]!, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] }] }
+  const otherKey = await cardFor({ ...gaugeOf("a@example.com", 100, NOW_MS - 60_000), windows: [{ key: "weekly", label: "Weekly", usedPercent: 100, resetsAt: RESET }] }, onlyFive)
+  assert.deepEqual(otherKey.snapshot.claude.windows.map((w) => [w.key, w.usedPercent]), [["5h", 40]])
+  // b's row reads nothing at all: the gauge has no reading, never a's.
+  const empty = { ...TWO_ACCOUNTS, active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, { ...TWO_ACCOUNTS.accounts[1]!, windows: [] }] }
+  const none = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), empty)
+  assert.deepEqual(none.snapshot.claude.windows, [])
+  assert.equal(none.snapshot.claude.status, "unavailable")
+})
+
+test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
+  const untagged = await cardFor(gaugeOf(undefined, 100, NOW_MS), TWO_ACCOUNTS)
+  assert.equal(untagged.row("a"), 86)
+  assert.equal(untagged.gaugeRead(), 100)
+
+  // The CLI was signed in as b after the helper's list was read (a switch the helper made on its own).
+  const moved = await cardFor(gaugeOf("b@example.com", 11, NOW_MS + 5_000), TWO_ACCOUNTS, { email: "b@example.com", changedAt: NOW_MS + 1_000 })
+  assert.equal(moved.list.active, "b")
+  assert.equal(moved.gaugeRead(), 11)
+  assert.equal(moved.row("b"), 11)
+  // A sign-in record older than the list does not overrule the helper, which may have switched since.
+  const stale = await cardFor(gaugeOf(undefined, 11, NOW_MS), TWO_ACCOUNTS, { email: "b@example.com", changedAt: NOW_MS - 1_000 })
+  assert.equal(stale.list.active, "a")
+})
+
 test("no config, a helper that does not serve the provider, or a wrong-shaped answer shows no account list", async () => {
   const f = fixture({ describe: { ...DESCRIBE, providers: ["claude"] }, "accounts:claude": { accounts: "nope" } })
   try {
@@ -231,6 +331,45 @@ test("a helper that fails at a handover is a refusal, not a switch", async () =>
     assert.equal(helper.switchedSince("claude", FAULT), undefined)
     assert.equal(helper.requestHandover("claude", FAULT), false)
   } finally {
+    f.done()
+  }
+})
+
+// The server's own helper ages out the gauge's cached reading when it switches, before the scheduler
+// it kicks reads the quota: the new account may be signed in through the credential alone, which
+// leaves `.claude.json`'s email, and so the reading's stamp, where it was (claude-quota.ts).
+test("the server's helper ages out the provider's cached quota reading when it switches", async () => {
+  const f = fixture({ describe: DESCRIBE, "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } })
+  const root = mkdtempSync(join(tmpdir(), "frizz-account-helper-home-"))
+  const names = ["HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR"] as const
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+  try {
+    // The cache root, the machine config and the config dir are all the fixture's.
+    process.env.HOME = root
+    process.env.XDG_CACHE_HOME = join(root, "cache")
+    process.env.XDG_DATA_HOME = join(root, "data")
+    process.env.CLAUDE_CONFIG_DIR = join(root, "claude")
+    resetFrizzRoots()
+    const cacheDir = join(frizzRoots().cache, "quota-cache")
+    mkdirSync(cacheDir, { recursive: true })
+    const record = join(cacheDir, `claude-${createHash("sha256").update(process.env.CLAUDE_CONFIG_DIR).digest("hex").slice(0, 12)}.json`)
+    const at = Date.now()
+    writeFileSync(record, JSON.stringify({ at, account: "a@example.com", quota: { status: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] } }))
+    writeMachineConfig(root, ACCOUNT_HELPER_CONFIG_KEY, f.config)
+    const heard: string[] = []
+    const stop = onAccountSwitch(root, (provider) => heard.push(`${provider}:${(JSON.parse(readFileSync(record, "utf8")) as { at: number }).at < at - 86_400_000}`))
+    const helper = accountHelper(root)
+    assert.equal(helper.requestHandover("claude", FAULT), true)
+    await helper.idle()
+    stop()
+    assert.deepEqual(heard, ["claude:true"], "the reading is aged out before anyone hears of the switch")
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+    resetFrizzRoots()
+    rmSync(root, { recursive: true, force: true })
     f.done()
   }
 })

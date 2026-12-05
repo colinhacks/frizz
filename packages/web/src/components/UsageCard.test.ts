@@ -105,3 +105,34 @@ test("desktop UsageCard puts the harness name before its mark, shows compact pla
   assert.doesNotMatch(claudeBlock, /data-usage-active=""/)
   assert.doesNotMatch(claudeBlock, /data-quota-window-row="5h"[^>]*><span class="[^"]*text-fg[^"]*">5h<\/span>/, "inactive provider rows do not highlight in full fg")
 })
+
+test("an empty gauge after a switch still lists the helper's accounts, compared on their own readings", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
+  client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "b@example.com" } })
+  // The helper switched to b, which has no reading yet: the gauge is empty, the list is not.
+  client.setQueryData(["quota"], {
+    claude: {
+      status: "unavailable",
+      windows: [],
+      helperAccounts: {
+        helper: "accounts-helper",
+        active: "b",
+        accounts: [
+          { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] },
+          { id: "b", label: "b@example.com", state: "ok", windows: [] },
+          // A spent account's weekly must not become the window the list compares on: c reports only 5h.
+          { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 38 }] },
+        ],
+      },
+    },
+    codex: { status: "unavailable", windows: [] },
+  })
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
+  assert.match(html, /data-helper-accounts="accounts-helper"/, "the list is drawn")
+  assert.match(row("a"), />Spent</, "another account's state")
+  assert.match(row("b"), /aria-current="true"/, "the account in use is marked")
+  assert.match(row("b"), />—</, "and shows no percentage, having no reading")
+  assert.match(row("c"), />62%</, "an account with a reading of the window shows it")
+})

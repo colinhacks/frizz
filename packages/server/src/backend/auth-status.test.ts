@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, renameSync, utimesSync, writeFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { CodexExecutableNotFoundError } from "./codex-executable.ts"
@@ -416,6 +416,23 @@ test("claude account email: read from .claude.json's oauthAccount, memoized unti
     assert.equal(readClaudeAccountEmail(file), undefined)
     writeFileSync(file, "{ truncated")
     assert.equal(readClaudeAccountEmail(file), undefined)
+  })
+})
+
+// An account helper may swap `.claude.json` by rename. A same-size file with the same mtime is still
+// another inode, and the memo must not serve the old account for it.
+test("claude account email: a file swapped in by rename is read again, even at the same size and mtime", () => {
+  withTmp((dir) => {
+    const file = join(dir, ".claude.json")
+    const next = join(dir, ".claude.json.next")
+    writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "aaaa@example.com" } }))
+    writeFileSync(next, JSON.stringify({ oauthAccount: { emailAddress: "bbbb@example.com" } }))
+    const when = new Date(Date.now() - 60_000)
+    utimesSync(file, when, when)
+    utimesSync(next, when, when)
+    assert.equal(readClaudeAccountEmail(file), "aaaa@example.com")
+    renameSync(next, file)
+    assert.equal(readClaudeAccountEmail(file), "bbbb@example.com")
   })
 })
 
