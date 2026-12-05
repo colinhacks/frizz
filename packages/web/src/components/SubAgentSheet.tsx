@@ -337,7 +337,13 @@ function SubAgentSteerFooter({
     // Nothing to steer and nothing to explain — the strip is the whole footer, so it carries the
     // panel's chrome. It still renders NOTHING when no work hangs off this child, so a settled drawer
     // keeps its bare bottom edge rather than gaining an empty bordered band.
-    if (!unavailableNote) return <>{ops?.("w-full shrink-0 border-t border-border bg-panel px-4 pb-2 pt-3")}</>
+    // On a phone it is the drawer's bottom edge, so it takes the phone band's chrome and pads for the home
+    // indicator, as the note and the bar below do.
+    if (!unavailableNote) {
+      return <>{ops?.(phone
+        ? "w-full shrink-0 border-t border-border/60 bg-bg px-4 pb-[max(8px,env(safe-area-inset-bottom))] pt-3"
+        : "w-full shrink-0 border-t border-border bg-panel px-4 pb-2 pt-3")}</>
+    }
     // On a phone the note takes the phone's type and the readout the phone's chip, and the band pads for
     // the home indicator itself: nothing under it does.
     if (phone) {
