@@ -18,6 +18,18 @@ import "./styles.css"
 
 const SLUG = "steer-fixture"
 const STATE = new URLSearchParams(location.search).get("state") ?? "rich"
+// `&shells=1`: the child has two background commands still running, which the drawer lifts out of the
+// transcript into rows beside its steer box (transcriptBackgroundShells).
+const SHELLS = new URLSearchParams(location.search).has("shells")
+const shellTool = (desc: string, shellId: string) => ({ name: "Bash", desc, detail: desc, status: "pending", backgroundState: "background", shellId })
+const shellMessage = {
+  sourceId: "c9",
+  role: "assistant",
+  at: new Date(Date.now() - 480_000).toISOString(),
+  text: "",
+  tools: [shellTool("Boot a stack from current main for before shots", "bg-1"), shellTool("Boot a stack from the branch for after shots", "bg-2")],
+  parts: [],
+}
 
 const nativeFetch = window.fetch.bind(window)
 const rpcResult = (result: unknown) =>
@@ -96,7 +108,7 @@ window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input.toString(), window.location.origin)
   if (url.pathname === "/_frizz/rpc/subAgentTranscript") {
     const settledByStop = stoppedHere ? { state: "done", steerable: false, steerNote: null, stoppable: false, stopNote: null } : {}
-    return rpcResult({ messages: childMessages, ...(RESPONSES[STATE] ?? RESPONSES.rich), ...settledByStop, ...headerFacts(STATE) })
+    return rpcResult({ messages: SHELLS ? [...childMessages, shellMessage] : childMessages, ...(RESPONSES[STATE] ?? RESPONSES.rich), ...settledByStop, ...headerFacts(STATE) })
   }
   if (url.pathname === "/_frizz/rpc/subAgentSteer") return rpcResult({ delivered: true })
   if (url.pathname === "/_frizz/rpc/subAgentStop") {
