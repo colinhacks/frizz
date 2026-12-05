@@ -12,7 +12,7 @@ import { parseSentComments } from "./transcriptComments.ts"
 // the order it was asked; `shown` is the number of the one on screen. A reply names the answer on screen only
 // if it is that one, and a held ask the server takes replaces it only if it was asked after it: so a late
 // reply never replaces a newer answer, and a held ask the server refuses never stops the one on screen from
-// being named.
+// being named. A refused ask leaves nothing on screen (`shown` 0), so a held one taken after it shows.
 let sent = 0
 let shown = 0
 
@@ -36,7 +36,11 @@ export function askAside(slug: string, question: string, { putBack, whenTaken = 
       return true
     },
     (error: Error) => {
-      if (!whenTaken && mine === shown && store.aside?.slug === slug) store.aside = null
+      // Refused, it is no longer on screen, and a held ask the server takes may show in its place.
+      if (!whenTaken && mine === shown) {
+        shown = 0
+        if (store.aside?.slug === slug) store.aside = null
+      }
       putBack?.()
       showToast(`Ask aside failed: ${error.message.slice(0, 120)}`)
       return false

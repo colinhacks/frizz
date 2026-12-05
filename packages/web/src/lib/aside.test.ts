@@ -77,3 +77,23 @@ test("a held question asked before a /btw never replaces its answer when it is t
     store.toast = null
   }
 })
+
+test("a held question taken after a newer /btw was refused shows its answer", async () => {
+  const server = heldServer()
+  try {
+    store.aside = null
+    const passage = askAside("t", "> the cut\n\nwhy here?", { whenTaken: true })
+    const btw = askAside("t", "why 100ms?")
+    await settle()
+    server.replies[1]({ refuse: "3 asides are already running on this thread" })
+    assert.equal(await btw, false)
+    assert.equal(store.aside, null)
+    server.replies[0]({ id: "p1" })
+    assert.equal(await passage, true)
+    assert.deepEqual(store.aside, { slug: "t", question: "> the cut\n\nwhy here?", id: "p1" })
+  } finally {
+    server.restore()
+    store.aside = null
+    store.toast = null
+  }
+})
