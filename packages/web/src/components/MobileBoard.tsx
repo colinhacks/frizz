@@ -1097,16 +1097,22 @@ export function MobileBoard() {
             state={projectsPageState(scope)}
             data-mobile-projects
             aria-label={projectsAsks > 0 ? `Projects, ${asksLabel(projectsAsks)}` : "Projects"}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
+            // With the badge, the ‹ is at least 44px and as wide as its badge needs: the chevron keeps the 9px
+            // a centered one has, and the badge sits IN FLOW after it (PhoneTabBadge `overlap`), so a two-digit
+            // count widens the link and moves the title over, its width easing as the count rolls, rather than
+            // running into the project's mark and under the title's taps (colinhacks/frizz#245). 0.9px after
+            // the badge keeps the 2.9px the one-digit pill has always left before the mark, at every width, and
+            // keeps a one-digit ‹ at 44px exactly (23 + 20.08 + 0.9, sans, 2026-12-05).
+            className={`relative flex shrink-0 items-center rounded-full text-fg/85 active:bg-hover-strong ${phoneOtherAsks ? "h-[44px] min-w-[44px] pl-[9px] pr-[0.9px]" : "size-[44px] justify-center"} ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
           >
             {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
                 row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
             {phoneOtherAsks ? (
-              <span className="relative flex h-[26px] w-[26px] translate-y-[1.2px] items-center justify-center">
-                <ChevronLeft size={26} strokeWidth={2} />
+              <span className="flex h-[26px] translate-y-[1.2px] items-start">
+                <ChevronLeft size={26} strokeWidth={2} className="shrink-0" />
                 {/* 14px in, not the bar's 17: the chevron's ink ends 17.3px into its 26px box, so at 17 the badge
                     missed it and sat 2px off the avatar; at 14 it cuts the tip as the bar's badges cut theirs. */}
-                <PhoneTabBadge count={projectsAsks} ask left={14} />
+                <PhoneTabBadge count={projectsAsks} ask overlap={26 - 14} />
               </span>
             ) : (
               <ChevronLeft size={26} strokeWidth={2} className="translate-y-[1.2px]" />

@@ -21,7 +21,14 @@ const EASE_IN = "cubic-bezier(0.4, 0, 1, 1)"
 // Past 1, so the badge overshoots a little and settles: the arrival reads as a pop, not a fade.
 const EASE_POP = "cubic-bezier(0.34, 1.56, 0.64, 1)"
 
-export function PhoneTabBadge({ count, ask = false, left = 17 }: { count: number; ask?: boolean; left?: number }) {
+/**
+ * `left` places the pill by its LEFT edge over the icon, out of flow: a bar tab's, whose wider count has the
+ * tab's own width to grow into. `overlap` puts it IN FLOW after the icon instead, pulled back over the
+ * icon's corner by that many px, so its box widens its parent as it grows: the header's ‹, where a
+ * two-digit pill drawn out of flow ran 4px into the project's mark beside it and the title button took
+ * the taps on that edge (colinhacks/frizz#245). Its parent lines it up by the top (`items-start`).
+ */
+export function PhoneTabBadge({ count, ask = false, left = 17, overlap }: { count: number; ask?: boolean; left?: number; overlap?: number }) {
   // The badge stays mounted through its exit, showing the last count it had.
   const [shown, setShown] = useState(count > 0 ? count : 0)
   const [present, setPresent] = useState(count > 0)
@@ -107,9 +114,10 @@ export function PhoneTabBadge({ count, ask = false, left = 17 }: { count: number
       data-mobile-tab-badge-count={shown}
       aria-hidden
       // Placed by its LEFT edge, 17px into the icon's 23, where the one-digit pill always sat: a wider
-      // count grows outward, away from the icon, rather than over it. A narrower glyph passes its own `left`.
-      style={{ left }}
-      className={`absolute -top-[5px] flex h-[17px] min-w-[17px] items-center justify-center overflow-hidden rounded-full border-2 border-bg px-[4.5px] text-[10.5px] font-[650] leading-none tabular-nums ${
+      // count grows outward, away from the icon, rather than over it. A narrower glyph passes its own `left`,
+      // and the ‹ its `overlap`, the same edge reached in flow. 5px above the icon's box either way.
+      style={overlap === undefined ? { left } : { marginLeft: -overlap, marginTop: -5 }}
+      className={`${overlap === undefined ? "absolute -top-[5px]" : "relative shrink-0"} flex h-[17px] min-w-[17px] items-center justify-center overflow-hidden rounded-full border-2 border-bg px-[4.5px] text-[10.5px] font-[650] leading-none tabular-nums ${
         ask ? "bg-accent-fill text-on-accent" : "bg-border-strong text-fg"
       }`}
     >
