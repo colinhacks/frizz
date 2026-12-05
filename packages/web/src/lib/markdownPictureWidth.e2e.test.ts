@@ -71,12 +71,19 @@ test("a Markdown picture asks for its frame's width, a wider copy when the frame
     assert.deepEqual(reserved, { loading: "lazy", ratio: "1200 / 800" })
     assert.equal(await page.$eval(picture, (img) => img.getAttribute("loading")), null, "a picture of no known size stays eager")
     assert.deepEqual(sized, [], "the reserved picture below the fold was fetched before it was scrolled to")
+    const box = () => page.$eval(below, (img) => {
+      const { width, height } = img.getBoundingClientRect()
+      return { width: Math.round(width), height: Math.round(height) }
+    })
+    const held = await box()
+    assert.ok(held.height > 0, `the reserved picture held no height before its file: ${held.width}×${held.height}`)
     await page.$eval(below, (img) => img.scrollIntoView())
     await page.waitForFunction((sel) => {
       const img = document.querySelector<HTMLImageElement>(sel)
       return !!img && img.complete && img.naturalWidth > 0
     }, {}, below)
     assert.equal(sized.length, 1, "scrolling to it fetched it once")
+    assert.deepEqual(await box(), held, "the picture's arrival changed the box it held")
     assert.deepEqual(pageErrors, [])
   } finally {
     await browser.close()
