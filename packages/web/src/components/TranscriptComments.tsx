@@ -170,6 +170,12 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   // Refused questions waiting for the card open in their place to close, oldest first (restoreDraft).
   const parked = useRef<Draft[]>([])
   const restored = useRef(0)
+  // The card on screen, known to the next call at once rather than at the next render: two refusals that
+  // land together must see each other, so the second waits behind the first.
+  const show = useCallback((next: Draft | null) => {
+    draftRef.current = next
+    setDraft(next)
+  }, [])
   const [dirty] = useState(() => ({ current: false }))
   // Every write reads the store first: another tab, or another surface of this thread, may have written
   // since this render.
@@ -185,18 +191,18 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     comments,
     draft,
     startDraft: (from) => {
-      setDraft(from)
+      show(from)
       setFocus(NO_FOCUS)
       window.getSelection()?.removeAllRanges()
     },
     restoreDraft: (from) => {
       const again = { ...from, again: ++restored.current }
       if (draftRef.current) parked.current.push(again)
-      else setDraft(again)
+      else show(again)
     },
     cancelDraft: (which) => {
       if (which && draftRef.current !== which) return
-      setDraft(parked.current.shift() ?? null)
+      show(parked.current.shift() ?? null)
     },
     dirty,
     add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
@@ -247,7 +253,7 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setBars((n) => n + 1)
       return () => setBars((n) => n - 1)
     },
-  }), [slug, comments, draft, dirty, focus, reveal, write, key, selectionReady, bars])
+  }), [slug, comments, draft, dirty, focus, reveal, write, show, key, selectionReady, bars])
 }
 
 // ── painting: the CSS Custom Highlight API ──────────────────────────────────────────────────────────────
