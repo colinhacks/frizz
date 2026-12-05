@@ -69,8 +69,9 @@ import { useThreadSnapshot } from "../hooks.ts"
 // arrows, the send) is the passage's own path, with a Range over the rows standing in for the passage's.
 
 /** A comment being written, before it is added: a passage, or an edit's rows. `text` opens its card with
- *  words already in it: a question asked aside that the server refused, put back to try again. */
-export type Draft = Omit<TranscriptComment, "id" | "text"> & { text?: string }
+ *  words already in it: a question asked aside that the server refused, put back to try again, and `again`
+ *  numbers each such card, so two on one passage are two editors and never one reused. */
+export type Draft = Omit<TranscriptComment, "id" | "text"> & { text?: string; again?: number }
 
 export interface TranscriptComments {
   /** The thread the comments are on. */
@@ -166,8 +167,9 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   const [draft, setDraft] = useState<Draft | null>(null)
   const draftRef = useRef(draft)
   draftRef.current = draft
-  // A refused question waiting for the card open in its place to close (restoreDraft).
-  const parked = useRef<Draft | null>(null)
+  // Refused questions waiting for the card open in their place to close, oldest first (restoreDraft).
+  const parked = useRef<Draft[]>([])
+  const restored = useRef(0)
   const [dirty] = useState(() => ({ current: false }))
   // Every write reads the store first: another tab, or another surface of this thread, may have written
   // since this render.
@@ -188,14 +190,13 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       window.getSelection()?.removeAllRanges()
     },
     restoreDraft: (from) => {
-      if (draftRef.current) parked.current = from
-      else setDraft(from)
+      const again = { ...from, again: ++restored.current }
+      if (draftRef.current) parked.current.push(again)
+      else setDraft(again)
     },
     cancelDraft: (which) => {
       if (which && draftRef.current !== which) return
-      const next = parked.current
-      parked.current = null
-      setDraft(next)
+      setDraft(parked.current.shift() ?? null)
     },
     dirty,
     add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
@@ -767,7 +768,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         <SheetPresence>
           {draft && (
             <CommentSheet
-              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.text === undefined ? "" : ":again"}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.again === undefined ? "" : `:${draft.again}`}`}
               quote={draft.quote}
               lines={draft.diff?.lines}
               subject={draft.diff ? linesSubject(root, draft) : undefined}
@@ -829,7 +830,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         {draft && (
           <PopoverContent {...card} data-comment-editor="">
             <CommentCard
-              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.text === undefined ? "" : ":again"}`}
+              key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}${draft.again === undefined ? "" : `:${draft.again}`}`}
               saved=""
               initial={draft.text}
               subject={draft.diff ? linesSubject(root, draft) : undefined}
