@@ -1024,7 +1024,11 @@ export async function readClaudeQuota(
     if (laid === stamped || laid.status !== "ok") return laid
     // A reading the sessions' reports made up alone carries neither stamp.
     if (served.status !== "ok" || servedAt === undefined) return laid
-    return { ...laid, readAt: Math.max(servedAt, ...observed.windows.filter((w) => w.at > servedAt).map((w) => w.at)) }
+    // Each window a report freshened is dated by that report, and only that window: the reading's own
+    // `readAt` stays the endpoint's, so a helper's reading of a window no report named, taken since,
+    // still wins it (quota.ts; Pullfrog on #241, a 5h report reverting a newer weekly).
+    const reportedAt = new Map(observed.windows.filter((w) => w.at > servedAt).map((w) => [w.key, w.at]))
+    return { ...laid, windows: laid.windows.map((w) => (reportedAt.has(w.key) ? { ...w, readAt: reportedAt.get(w.key) } : w)) }
   } catch {
     return served
   }

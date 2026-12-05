@@ -8,7 +8,7 @@ import { forgetCodexQuota, parseCodexQuotaFromRollout, parseCodexQuotaFromRateLi
 import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute , forgetClaudeQuota } from "./claude-quota.ts"
 import { recordObservedClaudeQuota, resetObservedClaudeQuotaThrottle } from "./claude-quota-observed.ts"
 import { frizzRoots, resetFrizzRoots } from "../frizz-paths.ts"
-import { readQuota } from "../quota.ts"
+import { oneReadingPerAccount, readQuota } from "../quota.ts"
 import { deferRuntime, ensureRuntime, resetDeferredRuntimes } from "../runtime-deferral.ts"
 
 // ---- Codex rollout parsing ----
@@ -1154,7 +1154,7 @@ test("claude quota: while the endpoint cannot be reached, the chip follows the s
 
     await recordObservedClaudeQuota({ rateLimitType: "five_hour", utilization: 0.35, resetsAt: 1791757200 }, { cacheDir, configDir, now: 21 * MIN })
     const followed = await outage(22 * MIN)
-    assert.deepEqual(followed.windows, [{ key: "5h", label: "5h", usedPercent: 35, resetsAt: 1791757200 }])
+    assert.deepEqual(followed.windows, [{ key: "5h", label: "5h", usedPercent: 35, resetsAt: 1791757200, readAt: 21 * MIN }])
     assert.equal(followed.planType, "max", "what only the endpoint knows is kept")
     assert.equal(followed.detail, "Updated from this machine's Claude sessions · 1m ago")
     await claudeQuotaRefreshSettled()
@@ -1376,6 +1376,26 @@ test("claude quota: a background refresh's refusal binds the account it was earn
   await claudeQuotaRefreshSettled()
   assert.equal(fetches, 2, "another account's heartbeat asks at once")
 }))
+
+// A session's report freshens the windows it names, and only those: the weekly the endpoint read earlier
+// keeps the endpoint's time, so a helper reading of it taken since still wins (Pullfrog on #241).
+test("claude quota: a session's report dates only the windows it names", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  const T0 = Date.parse("2026-07-20T00:00:00Z")
+  const deps = (now: number) => ({ cacheDir, now: () => now, readToken: signedIn, readAccount: () => "a@example.com", fetchImpl: usageResponse(200, endpointBody) })
+  await readClaudeQuota("claude-test", deps(T0)) // 5h 30%, weekly 47%
+  const list = { helper: "h", active: "a", readAt: T0 + 30 * SEC, accounts: [
+    { id: "a", label: "a@example.com", state: "ok" as const, windows: [{ key: "5h", label: "5h", usedPercent: 20 }, { key: "weekly", label: "Weekly", usedPercent: 80 }] },
+  ] }
+  await recordObservedClaudeQuota({ rateLimitType: "five_hour", utilization: 0.35, resetsAt: T0 / 1000 + 3600 }, { cacheDir, configDir: join(cacheDir, "config"), account: "a@example.com", now: T0 + 60 * SEC })
+  const q = await readClaudeQuota("claude-test", deps(T0 + 90 * SEC))
+  assert.equal(q.windows.find((w) => w.key === "5h")?.usedPercent, 35, "the report's own window takes its number")
+  const card = oneReadingPerAccount(q, list, undefined, T0 + 90 * SEC)
+  assert.equal(card.windows.find((w) => w.key === "weekly")?.usedPercent, 80, "the gauge keeps the helper's newer weekly")
+  assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "weekly")?.usedPercent, 80, "and so does the row")
+  // And the report, newer than the helper's 5h, wins that window on both.
+  assert.equal(card.windows.find((w) => w.key === "5h")?.usedPercent, 35)
+  assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "5h")?.usedPercent, 35)
+})))
 
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
   const signInAs = (accountId: string, email: string) => writeFile(join(home, "auth.json"), JSON.stringify({

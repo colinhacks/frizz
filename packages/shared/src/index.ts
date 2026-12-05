@@ -5852,6 +5852,10 @@ export const QuotaWindow = z.object({
   // The window's span ("5h", "weekly"), when `key` is not that span itself. The gauge finds a
   // provider's 5h window by it.
   span: z.string().optional(),
+  // When this window alone was read (unix milliseconds), when it was read later than the rest of its
+  // reading: a session's report names only some windows (server/backend/claude-quota.ts), and the
+  // others keep the reading's `readAt`.
+  readAt: z.number().optional(),
 })
 export type QuotaWindow = z.infer<typeof QuotaWindow>
 

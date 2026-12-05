@@ -178,7 +178,7 @@ function newestOf(rows: QuotaWindow[], rowsAt: number | undefined, gauge: QuotaW
     if (row.resetsAt !== undefined && read.resetsAt !== undefined && Math.abs(row.resetsAt - read.resetsAt) > SAME_RESET_S) {
       return row.resetsAt > read.resetsAt ? row : read
     }
-    return (gaugeAt ?? 0) >= (rowsAt ?? 0) ? read : row
+    return (read.readAt ?? gaugeAt ?? 0) >= (rowsAt ?? 0) ? read : row
   }
   const byKey = new Map(gauge.map((w) => [w.key, w]))
   const out = rows.map((row) => {
