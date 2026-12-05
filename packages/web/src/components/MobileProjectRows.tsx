@@ -410,10 +410,24 @@ function RowAsks({ asks }: { asks: number }) {
 }
 
 
-/** The asks of every open project: All projects' number, the sum of the badges on the rows under it. */
-function openAsks(projects: readonly ProjectCard[], counts: Record<string, ProjectRailCounts> | undefined): number {
+/**
+ * The asks a phone has to go to the Projects page to reach: every open project's but the board's own, whose
+ * are in its Queue already. None on All projects, whose Queue holds every project's. The badge on the
+ * board's ‹ when the phone asks for it (prefs.phoneOtherAsks), counted with the rows' `asks`, so it is the
+ * sum of the badges on every other project's row.
+ */
+export function asksElsewhere(projects: readonly ProjectCard[] | undefined, counts: Record<string, ProjectRailCounts> | undefined, scope: PhoneScope | null): number {
+  if (!projects || !counts || scope === null || scope === CONSOLE_SCOPE) return 0
+  return openAsks(projects, counts, scope)
+}
+
+/**
+ * The asks of every open project, but `except`'s: the one sum behind All projects' number and the Projects
+ * badge, so the badge cannot come to count anything the rows do not.
+ */
+function openAsks(projects: readonly ProjectCard[], counts: Record<string, ProjectRailCounts> | undefined, except?: string): number {
   let asks = 0
-  for (const p of projects) if (!p.stale) asks += counts?.[p.id]?.asks ?? 0
+  for (const p of projects) if (!p.stale && p.slug !== except) asks += counts?.[p.id]?.asks ?? 0
   return asks
 }
 
@@ -450,7 +464,7 @@ export function AllProjectsFolder({ projects, counts, size }: {
 /**
  * The scope the board in view shows, at the row's right edge IN PLACE OF its badge (maintainer 2026-12-01: the
  * check and the badge side by side read as two marks fighting for one slot). That board's asks are in its own
- * Queue tab.
+ * Queue tab, which is why the badge on the board's ‹ leaves them out too (asksElsewhere).
  */
 function CurrentCheck() {
   return (

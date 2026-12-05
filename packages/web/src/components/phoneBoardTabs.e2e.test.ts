@@ -14,14 +14,18 @@ import test from "node:test"
 //   · The Pinned shelf folds, wears its asks while folded, and stays folded across a reload.
 //   · Settings › Queue › Show › Needs you leaves only the asks in the Queue, and the Queue badge still counts
 //     the whole Queue.
+//   · Settings › Queue › Other projects' asks, off by default, puts the other projects' asks back on the ‹ as
+//     an accent badge, counted as their rows on the Projects page count them. Two digits widen the ‹ rather
+//     than run into the project's mark, so a tap on the badge's far edge opens Projects (colinhacks/frizz#245).
+//     Off again, the ‹ is bare.
 //   · The + opens the new-thread page.
 //
 // An isolated adhoc-stack with two projects. The board needs Queue rows of both kinds (asks and plain rests),
-// running, snoozed and done threads, a pinned ask, and the other project an ask of its own. Never point at a
-// live board:
+// running, snoozed and done threads, a pinned ask, and the other project ten asks or more of its own, so the ‹'s
+// badge has two digits. Never point at a live board:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs a> --also-project=<abs b> > stack.log 2>&1
 //   nub scripts/seed-phone-board.mjs --home=<home> --project=<launcher.id>=<launcher.dir>=4,3,5,4,3,12 \
-//     --project=<tenants[0].id>=<tenants[0].dir>=2,1,0,1,0,3 --pin=ask-1,resting-2,running-1
+//     --project=<tenants[0].id>=<tenants[0].dir>=12,1,0,1,0,3 --pin=ask-1,resting-2,running-1
 //   FRIZZ_PHONE_BOARD_TABS_E2E_URL=http://127.0.0.1:<port>/project/<a's slug> nub run test <this file>
 // An ask is told from a plain rest by its seeded id (`ask-<n>`), which is the seeder's contract with this file.
 const url = process.env.FRIZZ_PHONE_BOARD_TABS_E2E_URL?.replace(/\/$/, "")
@@ -169,6 +173,44 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     assert.deepEqual(narrowed.map((r) => r.id), queue.filter((r) => isAsk(r.id)).map((r) => r.id), "only the asks, in the Queue's order")
     assert.equal(await badge("queue"), queue.length + pinnedAsks, "the badge still counts the whole Queue")
     assert.ok((await rows()).some((r) => r.list === "pinned" && !isAsk(r.id)), "Show narrows the Queue, not the shelf")
+
+    // SETTINGS › QUEUE › OTHER PROJECTS' ASKS: on, the ‹ wears every other project's asks, the sum of the
+    // badges on their rows; off again, it is its chevron alone.
+    const otherAsks = (on: boolean) => page.waitForFunction((v) => JSON.parse(localStorage.getItem("frizz.prefs.v1") ?? "{}").phoneOtherAsks === v, { timeout: 5_000 }, on)
+    const toggleOtherAsks = async (on: boolean) => {
+      await page.tap("[data-mobile-settings]")
+      await page.waitForSelector('[data-setting="other-asks"] [role="switch"]', { visible: true })
+      assert.equal(await page.$eval('[data-setting="other-asks"] [role="switch"]', (s) => s.getAttribute("aria-checked")), String(!on))
+      await page.$eval('[data-setting="other-asks"] [role="switch"]', (s) => (s as HTMLElement).click())
+      await otherAsks(on)
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => document.querySelector('[data-setting="other-asks"]') === null, { timeout: 5_000 })
+    }
+    const chevronBadge = '[data-mobile-projects] [data-mobile-tab-badge="ask"]'
+    await toggleOtherAsks(true)
+    await page.waitForSelector(chevronBadge)
+    assert.equal(await badgeDigits(chevronBadge), elsewhere, "the ‹'s badge is the other projects' asks")
+    // TWO DIGITS stay inside the ‹ and clear of the title's mark, and the badge's far edge is the ‹'s to tap.
+    assert.ok(elsewhere >= 10, `a two-digit badge; seed ten asks in the other project, not ${elsewhere}`)
+    const edge = await page.evaluate((b) => {
+      const badge = document.querySelector(b)!.getBoundingClientRect()
+      const link = document.querySelector("[data-mobile-projects]")!.getBoundingClientRect()
+      const title = document.querySelector("[data-mobile-projects]")!.nextElementSibling!.getBoundingClientRect()
+      return { x: badge.right - 1, y: (badge.top + badge.bottom) / 2, inLink: badge.right <= link.right, clear: badge.right <= title.left }
+    }, chevronBadge)
+    assert.ok(edge.inLink && edge.clear, `the badge stays in the ‹ and off the title: ${JSON.stringify(edge)}`)
+    await page.touchscreen.tap(edge.x, edge.y)
+    await page.waitForSelector("[data-mobile-projects-page]", { timeout: 5_000 })
+      .catch(() => assert.fail("a tap on the badge's far edge did not open Projects"))
+    await page.goBack({ waitUntil: "networkidle2" })
+    await page.waitForSelector(chevronBadge)
+    await toggleOtherAsks(false)
+    await page.waitForFunction(() => document.querySelector("[data-mobile-projects] [data-mobile-tab-badge]") === null, { timeout: 5_000 })
+    assert.deepEqual(
+      await page.$eval("[data-mobile-projects]", (a) => ({ text: a.textContent?.trim() ?? "", children: [...a.children].map((c) => c.tagName.toLowerCase()) })),
+      chevronMarks,
+      "off again, the ‹ is its chevron alone",
+    )
 
     // THE + opens the new-thread page.
     await page.tap("[data-mobile-new-thread]")

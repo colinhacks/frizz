@@ -36,7 +36,7 @@ import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL, THREAD_LOADER_LABEL, THREAD_LOADER_SIZE } from "./FrizzLoader.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
-import { AllProjectsFolder } from "./MobileProjectRows.tsx"
+import { AllProjectsFolder, asksElsewhere } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
 import { useProjectCounts, useProjectsList, useRefreshCountsOn } from "../lib/projectsQueries.ts"
 import { useLongPress } from "../lib/longPress.ts"
@@ -109,9 +109,11 @@ import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 //     list's page of its own until then, lands on the Done tab.
 //   · NEW IS A FLOATING + at the bottom right, over the bar, rather than a tab-shaped slot in it.
 //   · PROJECTS IS THE HEADER'S ‹, back to the Projects page (ProjectGrid MobileProjectList), as the ← was
-//     before #91. It wears no badge: a project's board shows that project alone, and the other projects'
-//     asks wait on the Projects page's rows (maintainer 2026-12-03: "That's part of focus"). It wore their
-//     sum in the accent, as the Projects tab had, until then.
+//     before #91. By default it wears no badge: a project's board shows that project alone, and the other
+//     projects' asks wait on the Projects page's rows (maintainer 2026-12-03: "That's part of focus"). It
+//     wore their sum in the accent, as the Projects tab had, until then, and wears it again for a phone that
+//     turns on Settings › Queue › Other projects' asks (prefs.phoneOtherAsks): every other open project's
+//     (MobileProjectRows asksElsewhere), none on All projects.
 //   · PINNED IS A SHELF AT THE HEAD OF THE QUEUE, under a "Pinned" head that folds it, then a "Queue" head
 //     over the rest (ShelfHead). The fold is the rail's own, kept per board (lib/sidebarBands.ts); folded,
 //     the head wears its asks in the accent. Pinned was the top of the Queue until 2026-11-19, unlabeled
@@ -883,7 +885,7 @@ export function MobileBoard() {
   // Untracked, like the desktop rail's (hooks.ts useBoardThreads): the bands below walk every thread.
   const boardThreads = useBoardThreads()
   const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads))))
-  const { queueOrder, phoneQueueShow } = useSnapshot(prefs)
+  const { queueOrder, phoneQueueShow, phoneOtherAsks } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
 
   // Every list, cut from the rail's bands and put in its own order (lib/phoneLists.ts). Re-cut once a
@@ -902,6 +904,9 @@ export function MobileBoard() {
   // (ProjectRail), so this costs a phone what it costs a desktop.
   const registry = useProjectsList()
   const projectCounts = useProjectCounts()
+  // The ‹'s badge, when Settings asks for one: the asks this board's Queue cannot show, read off the same
+  // registry and counts.
+  const projectsAsks = phoneOtherAsks ? asksElsewhere(registry.data, projectCounts.data, scope) : 0
   // …asked for again when this board's own change (lib/projectsQueries.ts useRefreshCountsOn), counted off the
   // board as the server counts it, with no optimistic overlay (`boardThreads`, above). Not on the Console, whose
   // board is every project's.
@@ -1084,17 +1089,34 @@ export function MobileBoard() {
         <div className="flex items-center gap-0.5 px-0.5" style={{ height: HEADER_ROW_PX }}>
           {/* ‹ TO THE PROJECTS PAGE (lib/phoneScope.ts projectsPageState): a new entry, so Back from the page
               comes back here, and its state names this board, which the page checks and which keeps the bare
-              `/` from forwarding straight back. No badge: what other projects ask waits on that page. */}
+              `/` from forwarding straight back. No badge by default: what other projects ask waits on that page.
+              With Settings › Queue › Other projects' asks on, it wears their sum, cut out of the header's fill
+              as a tab's badge is out of the bar's. */}
           <Link
             to="/"
             state={projectsPageState(scope)}
             data-mobile-projects
-            aria-label="Projects"
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
+            aria-label={projectsAsks > 0 ? `Projects, ${asksLabel(projectsAsks)}` : "Projects"}
+            // With the badge, the ‹ is at least 44px and as wide as its badge needs: the chevron keeps the 9px
+            // a centered one has, and the badge sits IN FLOW after it (PhoneTabBadge `overlap`), so a two-digit
+            // count widens the link and moves the title over, its width easing as the count rolls, rather than
+            // running into the project's mark and under the title's taps (colinhacks/frizz#245). 0.9px after
+            // the badge keeps the 2.9px the one-digit pill has always left before the mark, at every width, and
+            // keeps a one-digit ‹ at 44px exactly (23 + 20.08 + 0.9, sans, 2026-12-05).
+            className={`relative flex shrink-0 items-center rounded-full text-fg/85 active:bg-hover-strong ${phoneOtherAsks ? "h-[44px] min-w-[44px] pl-[9px] pr-[0.9px]" : "size-[44px] justify-center"} ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
           >
             {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
                 row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
-            <ChevronLeft size={26} strokeWidth={2} className="translate-y-[1.2px]" />
+            {phoneOtherAsks ? (
+              <span className="flex h-[26px] translate-y-[1.2px] items-start">
+                <ChevronLeft size={26} strokeWidth={2} className="shrink-0" />
+                {/* 14px in, not the bar's 17: the chevron's ink ends 17.3px into its 26px box, so at 17 the badge
+                    missed it and sat 2px off the avatar; at 14 it cuts the tip as the bar's badges cut theirs. */}
+                <PhoneTabBadge count={projectsAsks} ask overlap={26 - 14} />
+              </span>
+            ) : (
+              <ChevronLeft size={26} strokeWidth={2} className="translate-y-[1.2px]" />
+            )}
           </Link>
           <div className="min-w-0 flex-1">
             {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),

@@ -13,6 +13,7 @@ import { TooltipProvider } from "./Tooltip.tsx"
 // says so, which puts the choice in front of the review instead of leaving the two to drift apart.
 const PHONE_ONLY = [
   "connection", // the desktop's status row under the prompt box shows the connection
+  "other-asks", // badges the phone board's ‹ to the Projects page; the desktop has no ‹
   "queue-show", // filters the phone board's Queue tab; the desktop cue steps through every waiting thread
   "snooze-length", // the desktop asks for a length on every snooze
   "version", // and so does the desktop's, with the version and its update

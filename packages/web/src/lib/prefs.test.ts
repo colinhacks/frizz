@@ -23,6 +23,15 @@ test("queue order defaults to FIFO and only accepts fifo/lifo", () => {
   assert.equal(parseStoredPrefs(JSON.stringify({ queueOrder: "sideways" })).queueOrder, "fifo")
 })
 
+test("the phone's other-projects asks badge is off by default and only a stored boolean turns it on", () => {
+  assert.equal(parseStoredPrefs(null).phoneOtherAsks, false)
+  assert.equal(parseStoredPrefs("not-json").phoneOtherAsks, false)
+  // A blob stored before the setting existed carries no key, and reads as the default.
+  assert.equal(parseStoredPrefs(JSON.stringify({ phoneQueueShow: "asks" })).phoneOtherAsks, false)
+  assert.equal(parseStoredPrefs(JSON.stringify({ phoneOtherAsks: true })).phoneOtherAsks, true)
+  assert.equal(parseStoredPrefs(JSON.stringify({ phoneOtherAsks: "on" })).phoneOtherAsks, false)
+})
+
 test("dictation is on by default and only a stored boolean turns it off", () => {
   assert.equal(parseStoredPrefs(null).dictation, true)
   assert.equal(parseStoredPrefs("not-json").dictation, true)
