@@ -81,6 +81,9 @@ export interface TranscriptComments {
   draft: Draft | null
   /** Open the card that writes a comment on a passage or on an edit's rows, in place of any other. */
   startDraft(from: Draft): void
+  /** Open a card again with words in it (a refused aside's question): now, or once the card open in its
+   *  place closes, so it never takes the place of one being written. */
+  restoreDraft(from: Draft): void
   /** Close the card being written, keeping nothing; given the draft a card was opened for, only that one, so
    *  a sheet that finishes closing after another card has opened leaves the new one be. */
   cancelDraft(which?: Draft): void
@@ -161,6 +164,10 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
   const [selectionReady, setSelectionReady] = useState(false)
   const [bars, setBars] = useState(0)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  // A refused question waiting for the card open in its place to close (restoreDraft).
+  const parked = useRef<Draft | null>(null)
   const [dirty] = useState(() => ({ current: false }))
   // Every write reads the store first: another tab, or another surface of this thread, may have written
   // since this render.
@@ -180,7 +187,16 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
       setFocus(NO_FOCUS)
       window.getSelection()?.removeAllRanges()
     },
-    cancelDraft: (which) => setDraft((was) => (which && was !== which ? was : null)),
+    restoreDraft: (from) => {
+      if (draftRef.current) parked.current = from
+      else setDraft(from)
+    },
+    cancelDraft: (which) => {
+      if (which && draftRef.current !== which) return
+      const next = parked.current
+      parked.current = null
+      setDraft(next)
+    },
     dirty,
     add: (comment) => write((list) => [...list, { ...comment, id: newId() }]),
     update: (id, text) => write((list) => list.map((c) => (c.id === id ? { ...c, text } : c))),
@@ -736,9 +752,9 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         controller.slug,
         buildMessageWithComments("", [{ quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) }]),
         // Refused (no finished turn yet, the thread's limit): the card opens again on its passage with the
-        // question in it, to ask again or keep. Never kept as a comment by itself, which the next send would
-        // put in front of the thread.
-        () => controller.startDraft({ ...draft, text }),
+        // question in it, to ask again or keep, or after the card written since closes. Never kept as a
+        // comment by itself, which the next send would put in front of the thread.
+        () => controller.restoreDraft({ ...draft, text }),
       )
     : undefined
   // A TOUCH SCREEN WRITES IN A SHEET, not a card hung off the passage: a card under the passage went
