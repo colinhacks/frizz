@@ -1078,6 +1078,49 @@ test("claude quota: a forgotten reading is asked for again at once, keeping Clau
   assert.equal(requests, 2)
 })))
 
+// A credential-only handover leaves the stamp's email where it was, so a refresh that started under the old
+// account's token, before the forget, would file that account's reading as current again. Its caller gets
+// the answer; the record does not (Pullfrog on #241).
+test("claude quota: a refresh running when the reading was forgotten writes nothing over it", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let percent = 90
+  let hold: Promise<void> | undefined
+  let fetches = 0
+  const fetchImpl = (async () => {
+    fetches++
+    const answer = percent
+    if (hold) await hold
+    return new Response(JSON.stringify(fiveHour(answer)), { status: 200 })
+  }) as unknown as typeof fetch
+  const deps = (now: number) => ({ cacheDir, now: () => now, readToken: signedIn, readAccount: () => "a@example.com", fetchImpl })
+  const until = async (n: number) => { while (fetches < n) await new Promise((r) => setTimeout(r, 5)) }
+  let release = () => {}
+  const held = () => { hold = new Promise<void>((resolve) => { release = () => { hold = undefined; resolve() } }) }
+
+  await readClaudeQuota("claude-test", deps(0))
+  // The heartbeat's background refresh, past the TTL, is asking for a when the helper switches to b.
+  held()
+  await readClaudeQuota("claude-test", deps(3 * MIN))
+  await until(2)
+  await forgetClaudeQuota({ cacheDir })
+  percent = 10
+  release()
+  await claudeQuotaRefreshSettled()
+  assert.equal((await readClaudeQuota("claude-test", deps(3 * MIN + 10 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(fetches, 3, "the next poll asks")
+
+  // The same for a forced recheck that holds the lock.
+  percent = 90
+  held()
+  const pending = readClaudeQuota("claude-test", deps(4 * MIN), { force: true })
+  await until(4)
+  await forgetClaudeQuota({ cacheDir })
+  percent = 10
+  release()
+  assert.equal((await pending).windows[0]?.usedPercent, 90, "its caller still gets its answer")
+  assert.equal((await readClaudeQuota("claude-test", deps(4 * MIN + 10 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(fetches, 5)
+})))
+
 // ---- What Claude Code's own sessions report (claude-quota-observed.ts) ----
 
 // The frame Claude Code 2.1.296 sent on 2026-10-11; see claude-quota-observed.test.ts.
