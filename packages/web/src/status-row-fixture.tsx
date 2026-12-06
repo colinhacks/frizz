@@ -27,6 +27,7 @@ import "./styles.css"
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
 //   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, a spent one,
 //                       one that needs a sign-in, and an address long enough to truncate
+//   ?view=settings    — the phone Settings Usage group (the same card, at the phone scale) in place of the row
 //   ?identity=loading|unavailable|gitlab|local|console
 //                                  — gitlab: an owner/repo label with NO githubRepo (a non-GitHub
 //                                    origin), whose crumb menu offers no GitHub link.
@@ -198,6 +199,8 @@ const { StatusRow } = await import("./components/StatusRow.tsx")
 const { useConsoleDispatchTarget } = await import("./components/ConsoleProjectChip.tsx")
 const { DispatchForm } = await import("./components/NewThreadModal.tsx")
 const { TooltipProvider } = await import("./components/Tooltip.tsx")
+const { UsageCard } = await import("./components/UsageCard.tsx")
+const { SettingsGroup } = await import("./components/SettingsParts.tsx")
 const { store } = await import("./store.ts")
 const identityMode = params.get("identity")
 
@@ -217,6 +220,8 @@ const width = Number(params.get("width") ?? 489)
 // left to the live hook, the answer would come from this browser's localStorage mirror of the setting
 // (lib/projectRail.ts), which a fixture has no business reading.
 const railShown = params.get("rail") === "on"
+// ?view=settings draws the phone Settings Usage group instead of the row, at ?width=390 for a phone.
+const view = params.get("view")
 
 /** The Console's row and box, with the chip ConsoleSidebar.tsx gives the box. */
 function ConsoleRowAndBox() {
@@ -242,7 +247,7 @@ createRoot(document.getElementById("root")!).render(
         {/* The sidebar column's real width at a 1440px viewport by default, so the row's split reads at the
             measure it actually ships at; `?width=272` is the column's floor. */}
         <div style={{ width }}>
-          {identityMode === "console" ? <ConsoleRowAndBox /> : (
+          {view === "settings" ? <SettingsGroup label="Usage" phone><UsageCard phone /></SettingsGroup> : identityMode === "console" ? <ConsoleRowAndBox /> : (
             <>
               <StatusRow railShown={railShown} />
               <DispatchForm pendingCard={false} />
