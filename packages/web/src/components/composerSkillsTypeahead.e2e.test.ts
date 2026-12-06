@@ -362,3 +362,52 @@ test("the query also matches descriptions, after names, and the highlighted row 
   assert.equal(second[1]!.hint, null, "a skill with no hint shows none")
   assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
 })
+
+// A DESCRIPTION MATCH NEVER CLAIMS ENTER BY ITSELF (review on colinhacks/frizz#251). The query may be a
+// path or a word that only appears in some description: `Check /glyph` and Enter is the box's own Enter.
+// An arrow key picks the row, and then Enter completes it.
+test("a description-only match is offered but not highlighted, so Enter stays the box's until an arrow picks it", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  await open()
+  await page!.type(BOX, "Check /glyph")
+  await page!.waitForSelector(MENU)
+  assert.deepEqual(await menuRows(), ["/visual-review"])
+  assert.equal(await page!.$$eval(`${MENU} [data-expanded]`, (rows) => rows.length), 0, "nothing is highlighted")
+  await page!.keyboard.press("Enter")
+  // The box's own Enter, whatever it does there (this fixture's sends), with the draft as typed.
+  assert.deepEqual((await hooks()).submitted, ["Check /glyph"], "Enter reached the box with the token untouched")
+
+  await page!.type(BOX, "Check /glyph")
+  await page!.waitForSelector(MENU)
+  await page!.keyboard.press("ArrowDown")
+  await page!.waitForSelector(`${MENU} [data-expanded]`)
+  await page!.keyboard.press("Enter")
+  await waitForCaretAtEnd()
+  assert.equal(await boxValue(), "Check /visual-review ", "a picked description match completes")
+  assert.equal((await hooks()).submitted.length, 1, "and is not sent")
+  assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})
+
+// THE POINTER NEVER MOVES THE LIST UNDER ITSELF (review on colinhacks/frizz#251). The highlighted row is
+// taller than the rest; when the pointer moved the highlight, the row above collapsed and a different
+// skill slid under a still pointer, which the click then inserted.
+test("a click inserts the row the pointer rests on, after the pointer has moved onto it", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  await open()
+  await page!.type(BOX, "/")
+  await page!.waitForSelector(MENU)
+  const target = await page!.$eval(`${MENU} [data-suggest-index="2"]`, (row) => {
+    const r = row.getBoundingClientRect()
+    return { x: r.left + 40, y: r.top + r.height / 2, name: row.querySelector("[data-skill-name]")!.textContent }
+  })
+  await page!.mouse.move(target.x, target.y, { steps: 4 })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await page!.mouse.click(target.x, target.y)
+  await waitForCaretAtEnd()
+  assert.equal(await boxValue(), `${target.name} `)
+  assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})

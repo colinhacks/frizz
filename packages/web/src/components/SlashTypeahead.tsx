@@ -88,8 +88,10 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
   // keystrokes starved; the root then ended every sync commit with that lane still pending, React's
   // nested-update counter climbed one per keystroke, and a 50-keystroke burst (a multi-line draft on
   // /full, 2026-08-28) threw "Maximum update depth exceeded" twice per run.
+  //
+  // -1 is NO highlight: where only descriptions matched, nothing is picked until an arrow key picks it
+  // (`defaultSel` below), so an Enter on `/server` in a sentence is the box's own Enter, not a skill.
   const [selFor, setSelFor] = useState<{ position: string; index: number }>({ position: "", index: 0 })
-  const sel = selFor.position === position ? selFor.index : 0
   const setSel = (next: number | ((current: number) => number)) =>
     setSelFor({ position, index: typeof next === "function" ? next(sel) : next })
   // The exact token an Escape closed the menu over, so it stays closed until the draft or the caret
@@ -116,18 +118,23 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
   }, [asking, skillItems, suggest])
 
   const query = token?.query.toLowerCase() ?? ""
-  const suggestions = useMemo(() => {
-    if (!token || !skillItems || dismissedFor === position) return []
+  const { suggestions, named } = useMemo(() => {
+    if (!token || !skillItems || dismissedFor === position) return { suggestions: [], named: 0 }
     // Prefix matches first (what completion usually wants), then substring matches — those are what
     // surface a namespaced skill (`frizz:gh`) from its bare name — then skills whose DESCRIPTION holds
     // the query, last, so finding a skill by what it does (`/sdk`, `/screenshot`) needs no name.
     const starts = skillItems.filter((s) => s.name.toLowerCase().startsWith(query))
     const contains = skillItems.filter((s) => !s.name.toLowerCase().startsWith(query) && s.name.toLowerCase().includes(query))
     const described = query ? skillItems.filter((s) => !s.name.toLowerCase().includes(query) && s.description.toLowerCase().includes(query)) : []
-    return [...starts, ...contains, ...described]
+    return { suggestions: [...starts, ...contains, ...described], named: starts.length + contains.length }
     // `token` is read through `position` and `query`, which change whenever it does.
   }, [position, query, skillItems, dismissedFor])
   const open = suggestions.length > 0 && active
+  // A name match is highlighted from the start, as before; a description match only once chosen, since
+  // the query may be a path or prose that merely appears in some description (review on
+  // colinhacks/frizz#251: `Check /server` + Enter became `Check /frizz-stack `).
+  const defaultSel = named > 0 ? 0 : -1
+  const sel = selFor.position === position ? selFor.index : defaultSel
   // The DISTINCT source labels in the list on screen, which every row then reserves room for (see the
   // sizer in the menu below). Empty when no visible suggestion reports a source — a harness that says
   // nothing must not cost the descriptions a column of width.
@@ -159,14 +166,17 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
       e.preventDefault()
       setSel((current) => {
         const delta = e.key === "ArrowDown" ? 1 : -1
+        if (current < 0) return delta > 0 ? 0 : suggestions.length - 1
         return (current + delta + suggestions.length) % suggestions.length
       })
       return true
     }
-    if ((e.key === "Enter" || e.key === "Tab") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    // Only a highlighted row takes Enter and Tab; with none, they are the box's own keys.
+    const picked = suggestions[sel]
+    if (picked && (e.key === "Enter" || e.key === "Tab") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       e.preventDefault()
       e.stopPropagation()
-      accept(suggestions[sel] ?? suggestions[0]!)
+      accept(picked)
       return true
     }
     if (e.key === "Escape") {
@@ -213,9 +223,10 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
               data-suggest-index={i}
               data-expanded={expanded || undefined}
               onClick={() => accept(s)}
-              // Move, not enter: the highlighted row grows, so the rows under a still pointer shift, and
-              // the browser's enter events would highlight whichever row slid beneath it.
-              onMouseMove={() => { if (i !== sel) setSel(i) }}
+              // The pointer only TINTS a row; the highlight, and the full read with it, follow the arrow
+              // keys and the query. A highlight that followed the pointer reflowed the list under it: the
+              // row above collapsed, a different skill slid under the still pointer, and the click
+              // inserted that one (review on colinhacks/frizz#251).
               // px-3.5 matches the composer's own text inset, so the completed `/name` lands exactly
               // under the row that offered it.
               //
@@ -224,7 +235,7 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
               // column on the first line, and the description spans the row below.
               className={`w-full items-baseline gap-x-2 px-3.5 py-1.5 text-left ${expanded
                 ? `grid gap-y-0.5 bg-panel-2 ${sourceLabels.length > 0 ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1"}`
-                : "flex"}`}
+                : "flex hover:bg-panel-2/60"}`}
             >
               {expanded ? (
                 <span className="min-w-0 break-words text-[12px]">
