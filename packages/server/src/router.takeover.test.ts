@@ -5,6 +5,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import fs from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
+import { readdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BoardSnapshot, Settings } from "@frizz/shared"
@@ -707,5 +710,59 @@ test("property: whatever collides, every label on the caller is unique and the h
     } finally {
       h.close()
     }
+  }
+})
+
+test("a handoff that fails to write after the transfer: the same caller runs it again and gets it whole, with the same names", async () => {
+  const h = harness()
+  const realWrite = fs.writeFileSync
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.askThreadQuestion({ id: "qst_y_store", slug: "y", spec: qspec("Old store?", "store"), askedAtMs: now - 50_000, handle: "store" })
+    h.storage.withdrawThreadQuestion("y", "qst_y_store", now - 49_000)
+    // The disk fills exactly when the handoff is written.
+    let failed = 0
+    fs.writeFileSync = ((file: unknown, ...rest: unknown[]) => {
+      if (typeof file === "number" && failed === 0) {
+        failed++
+        throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" })
+      }
+      return (realWrite as (...a: unknown[]) => void)(file, ...rest)
+    }) as typeof fs.writeFileSync
+    syncBuiltinESMExports()
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /Run the same `frizzctl takeover x` again/)
+    fs.writeFileSync = realWrite
+    syncBuiltinESMExports()
+    assert.equal(failed, 1)
+    // The transfer committed, and no partial handoff was left.
+    assert.equal(h.storage.getSession("x")?.state, "archived")
+    assert.equal(h.storage.getPrWatch("prw_live")?.thread_slug, "y")
+    const scratch = join(realpathSync(h.dir), ".frizz", "threads", "sid-y")
+    assert.deepEqual(readdirSync(scratch), [])
+    const committed = h.storage.continuedMoves("y")!
+    assert.deepEqual(committed.renamedQuestions, [{ from: "store", to: "store-2", state: "open" }])
+
+    // Another thread asking is still refused.
+    h.storage.upsertSession(row("z"))
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "z", source: "x" } }), /already taken over by/)
+
+    // The same caller again: nothing moves twice, and the handoff and reply come back whole.
+    const timersBefore = h.storage.listThreadTimers("y", { armedOnly: true }).length
+    const questionsBefore = h.storage.listThreadQuestions("y").length
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    assert.equal(h.storage.listThreadTimers("y", { armedOnly: true }).length, timersBefore)
+    assert.equal(h.storage.listThreadQuestions("y").length, questionsBefore, "no question asked twice")
+    const handoff = readFileSync(result.handoffPath, "utf8")
+    assert.match(handoff, /# Handoff from «Fix the resolver cache»/)
+    assert.match(handoff, /Fix the resolver cache so it keys on the normalized id\./)
+    assert.ok(handoff.includes(questionRenameText({ from: "store", to: "store-2", state: "open" })), "the committed rename map")
+    assert.match(handoff, /Full transcript: /, "written to the end")
+    assert.ok(result.orientation.includes("tmr_live") && result.orientation.includes("`store-2`"))
+    assert.deepEqual(h.storage.continuedMoves("y"), committed)
+  } finally {
+    fs.writeFileSync = realWrite
+    syncBuiltinESMExports()
+    h.close()
   }
 })

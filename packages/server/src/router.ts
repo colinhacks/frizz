@@ -2224,6 +2224,45 @@ export function createRouter(ctx: AppContext) {
   // `done`: the archive stops it with the worker, as confirming the button's dialog does.
   // The threads, source and caller, of every takeoverThread call still running (see there).
   const takeoversInFlight = new Set<string>()
+  function handoffWriteFailed(source: SessionRow, err: unknown): string {
+    return `You have taken over «${threadTitleOf(source)}»: its work is yours now. But Frizz could not write the handoff (${err instanceof Error ? err.message : String(err)}). Run the same \`frizzctl takeover ${source.slug}\` again: it moves nothing a second time, and writes the handoff and this reply again`
+  }
+  // The handoff's text and the reply, from the transfer as it committed. Shared by the takeover and by
+  // the same caller asking again (takeoverThread), so the two read the same.
+  function finishTakeover(
+    source: SessionRow,
+    caller: SessionRow,
+    tele: SessionTelemetry | undefined,
+    whole: ReturnType<typeof readWholeThreadTranscript>,
+    handoff: ScratchFileHandle,
+    moves: TakeoverMoves,
+  ): TakeoverThreadResult {
+    const stopped = limitStopLine(tele?.limitFault)
+    const sourceView = { slug: source.slug, title: threadTitleOf(source), backend: source.backend ?? "claude", model: source.model ?? tele?.model ?? null }
+    try {
+      handoff.write(buildHandoffDigest({
+        source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
+        // Its own "Continued in" divider is the takeover itself, not history to hand over.
+        messages: whole.messages.filter((m) => !m.continuation),
+        ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
+        renamedQuestions: moves.renamedQuestions,
+      }).text)
+    } catch (err) {
+      throw new RpcRefusal(handoffWriteFailed(source, err))
+    }
+    return {
+      slug: source.slug,
+      title: sourceView.title,
+      handoffPath: handoff.path,
+      orientation: takeoverOrientation({
+        source: { ...sourceView, scratchDir: scratchDirRelPath(source.session_id, ctx.project.dir) },
+        callerBackend: caller.backend ?? "claude",
+        handoffPath: handoff.path,
+        moves,
+        ...(stopped ? { stopped } : {}),
+      }),
+    }
+  }
   const selfArchiveSlugs = new Set<string>()
   const selfArchiving = new Set<string>()
   let selfArchiveSweep: ReturnType<typeof setInterval> | null = null
@@ -3808,6 +3847,31 @@ export function createRouter(ctx: AppContext) {
         const busy = [source.slug, caller.slug].find((slug) => takeoversInFlight.has(slug))
         if (busy) throw new RpcRefusal(`«${threadTitleOf(busy === source.slug ? source : caller)}» is already part of a takeover in progress, so nothing was moved. Run this again once it has finished`)
         const already = ctx.storage.threadContinuations(source.slug).into[0]
+        // THE SAME CALLER ASKING AGAIN. The transfer committed but its handoff was not written (a full disk,
+        // say): nothing moves a second time, and the handoff and reply are rebuilt from what the transfer
+        // stored (continuedMoves), its rename map included, so they name everything as the first call did.
+        const committed = already?.slug === caller.slug ? ctx.storage.continuedMoves(caller.slug) : undefined
+        if (already && committed) {
+          takeoversInFlight.add(source.slug)
+          takeoversInFlight.add(caller.slug)
+          try {
+            await transcriptFoldCaughtUp(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+            const whole = readWholeThreadTranscript(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+            if (!whole.found || !whole.messages.some((m) => m.kind !== "event")) {
+              throw new RpcRefusal(`You already took over «${threadTitleOf(source)}», but Frizz cannot read its transcript${whole.path ? ` (\`${whole.path}\`)` : ""} to write the handoff again. Its work is already yours: \`frizzctl activity\` lists it`)
+            }
+            let handoff: ScratchFileHandle
+            try {
+              handoff = openScratchFile(ctx.project.dir, caller.session_id, "handoff.md")
+            } catch (err) {
+              throw new RpcRefusal(handoffWriteFailed(source, err))
+            }
+            return finishTakeover(source, caller, ctx.tailer.get(source.slug), whole, handoff, committed)
+          } finally {
+            takeoversInFlight.delete(source.slug)
+            takeoversInFlight.delete(caller.slug)
+          }
+        }
         if (already) throw new RpcRefusal(`«${threadTitleOf(source)}» was already taken over by «${already.title}» (\`${already.slug}\`), so nothing was moved`)
         const continues = ctx.storage.threadContinuations(caller.slug).from
         if (continues) throw new RpcRefusal(`This thread already continues «${continues.title}» (\`${continues.slug}\`), and one thread takes over one other`)
@@ -3834,8 +3898,6 @@ export function createRouter(ctx: AppContext) {
           if (!whole.found || !whole.messages.some((m) => m.kind !== "event")) {
             throw new RpcRefusal(`Frizz cannot read «${threadTitleOf(source)}»'s transcript${whole.path ? ` (\`${whole.path}\`)` : ""}, so there is no history to hand over and nothing was taken over. Its thread is untouched`)
           }
-          const stopped = limitStopLine(tele?.limitFault)
-          const sourceView = { slug: source.slug, title: threadTitleOf(source), backend: source.backend ?? "claude", model: source.model ?? tele?.model ?? null }
           // THE HANDOFF'S NAME IS TAKEN NOW, its folder checked, before anything changes: a scratch directory
           // Frizz cannot write to refuses the takeover with both threads untouched. Its TEXT is written once
           // the transfer has committed, because part of it is the transfer's own answer: the ids it gave the
@@ -3847,7 +3909,6 @@ export function createRouter(ctx: AppContext) {
           } catch (err) {
             throw new RpcRefusal(`Frizz could not write the handoff into this thread's scratch directory (${err instanceof Error ? err.message : String(err)}), so nothing was taken over`)
           }
-          const handoffPath = handoff.path
           let moves: TakeoverMoves
           try {
             // Stop whatever runtime the source still has. Mark as done does it for an open source; an archived
@@ -3855,34 +3916,17 @@ export function createRouter(ctx: AppContext) {
             const done = archived
               ? await completeRegisteredThread(ctx.storage, source, true, cachedLivenessTerminator, tele, ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge)
               : await completeThreadAsDone(source, true)
-            if (done.needsConfirmation) throw new RpcRefusal(`«${sourceView.title}» could not be marked done, so nothing was moved`)
+            if (done.needsConfirmation) throw new RpcRefusal(`«${threadTitleOf(source)}» could not be marked done, so nothing was moved`)
             moves = ctx.storage.takeOverThread({ from: source.slug, to: caller.slug, atMs: Date.now() })
           } catch (err) {
             handoff.discard()
             throw err
           }
-          handoff.write(buildHandoffDigest({
-            source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
-            messages: whole.messages,
-            ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
-            renamedQuestions: moves.renamedQuestions,
-          }).text)
           // A persistent monitor's process is this server's and keeps running; the scheduler reads its new
           // owner off the row on its next pass. Everything else is read off its row at the moment it fires.
           ctx.transcriptChange?.emit([source.slug, caller.slug])
           ctx.board.refresh()
-          return {
-            slug: source.slug,
-            title: sourceView.title,
-            handoffPath,
-            orientation: takeoverOrientation({
-              source: { ...sourceView, scratchDir: scratchDirRelPath(source.session_id, ctx.project.dir) },
-              callerBackend: caller.backend ?? "claude",
-              handoffPath,
-              moves,
-              ...(stopped ? { stopped } : {}),
-            }),
-          }
+          return finishTakeover(source, caller, tele, whole, handoff, moves)
         } finally {
           takeoversInFlight.delete(source.slug)
           takeoversInFlight.delete(caller.slug)

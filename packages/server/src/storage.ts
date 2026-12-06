@@ -248,6 +248,10 @@ export interface SessionRow {
   // column of its own rather than anything fork-shaped: nothing about it changes how the transcript folds.
   continued_from_slug?: string | null
   continued_at?: string | null
+  // What that takeover moved (TakeoverMoves, as JSON), the rename map among it, so the same caller asking
+  // again (a handoff the server could not finish writing) gets the same handoff and reply without moving
+  // anything twice (continuedMoves).
+  continued_moves?: string | null
 }
 
 /** Whether `row`'s worker was taught the MCP tools rather than the command line, and so still needs
@@ -1253,6 +1257,8 @@ export interface Storage {
   /** THE TAKEOVER'S MOVE, in one transaction (router takeoverThread): everything `from` registered that
    *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
   takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
+  /** What the takeover `slug` made moved, as it committed (SessionRow.continued_moves). */
+  continuedMoves(slug: string): TakeoverMoves | undefined
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -1402,6 +1408,7 @@ export const STORAGE_SCHEMA = `
       -- SessionRow.continued_from_slug / continued_at (a takeover). Both in the ALTER list below.
       continued_from_slug TEXT,
       continued_at TEXT,
+      continued_moves TEXT,
       -- THE RECURRING PROMPT (scheduler.ts SOURCES 4, 5 and 7): one text, three independent triggers —
       -- every time the thread rests, every N ms on a clock, and/or every time its context is compacted.
       -- All flags 0 = off; there is no separate enable column, because another flag could only ever
@@ -1767,7 +1774,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "continued_from_slug TEXT", "continued_at TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -2961,7 +2968,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     WHERE session.project_id = @project_id AND session.slug = @to
   `)
   const clearPinStmt = scope.prepare("UPDATE session SET pinned_at = NULL WHERE project_id = @project_id AND slug = ?")
-  const linkContinuedStmt = scope.prepare("UPDATE session SET continued_from_slug = ?, continued_at = ? WHERE project_id = @project_id AND slug = ?")
+  const linkContinuedStmt = scope.prepare("UPDATE session SET continued_from_slug = ?, continued_at = ?, continued_moves = ? WHERE project_id = @project_id AND slug = ?")
   const takeOverThreadTxn = db.transaction((move: { from: string; to: string; atMs: number }): TakeoverMoves => {
     const { from, to, atMs } = move
     const at = new Date(atMs).toISOString()
@@ -3056,8 +3063,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
       movePinStmt.run({ from, to })
       clearPinStmt.run(from)
     }
-    linkContinuedStmt.run(from, at, to)
-    return { timers, prWatches, commandWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
+    const moves: TakeoverMoves = { timers, prWatches, commandWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
+    linkContinuedStmt.run(from, at, JSON.stringify(moves), to)
+    return moves
   })
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
   // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the
@@ -3231,6 +3239,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     held_releases: row.held_releases ?? null,
     continued_from_slug: row.continued_from_slug ?? null,
     continued_at: row.continued_at ?? null,
+    continued_moves: row.continued_moves ?? null,
   })
 
   const getAdoptionRuntimeSnapshot = db.transaction((slug: string) => ({
@@ -3814,6 +3823,11 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return { ...(from ? { from } : {}), into }
     },
     takeOverThread: (move) => takeOverThreadTxn(move),
+    continuedMoves: (slug) => {
+      const raw = selOne.get(slug)?.continued_moves
+      if (!raw) return undefined
+      try { return JSON.parse(raw) as TakeoverMoves } catch { return undefined }
+    },
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),

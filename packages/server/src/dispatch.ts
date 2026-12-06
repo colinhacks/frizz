@@ -313,22 +313,33 @@ export function openScratchFile(projectDir: string, sessionId: string, name: str
       throw new Error("unsafe scratch directory")
     }
     let done = false
+    // Only the file this created: the same inode, still at its path.
+    const removeOwn = () => {
+      try {
+        const now = lstatSync(path)
+        if (now.ino === opened.ino && now.dev === opened.dev) rmSync(path, { force: true })
+      } catch { /* already gone */ }
+    }
     return {
       path,
+      // A write that fails removes what it wrote: a partial file is never left behind looking finished.
       write(text) {
         if (done) return
         done = true
-        try { writeFileSync(fd, text) } finally { closeSync(fd) }
+        try {
+          writeFileSync(fd, text)
+        } catch (error) {
+          closeSync(fd)
+          removeOwn()
+          throw error
+        }
+        closeSync(fd)
       },
       discard() {
         if (done) return
         done = true
         closeSync(fd)
-        // Only the file this created: the same inode, still at its path.
-        try {
-          const now = lstatSync(path)
-          if (now.ino === opened.ino && now.dev === opened.dev) rmSync(path, { force: true })
-        } catch { /* already gone */ }
+        removeOwn()
       },
     }
   }
