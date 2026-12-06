@@ -171,6 +171,16 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
       })
       return true
     }
+    // Page Up and Page Down read the highlighted row's description past its cap, the one part of the
+    // menu the arrow keys cannot reach. Only while it overflows; otherwise they are the box's.
+    if ((e.key === "PageDown" || e.key === "PageUp") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const description = listRef.current?.querySelector<HTMLElement>("[data-expanded] [data-full-description]")
+      if (description && description.scrollHeight > description.clientHeight) {
+        e.preventDefault()
+        description.scrollBy({ top: (e.key === "PageDown" ? 1 : -1) * description.clientHeight * 0.8 })
+        return true
+      }
+    }
     // Only a highlighted row takes Enter and Tab; with none, they are the box's own keys.
     const picked = suggestions[sel]
     if (picked && (e.key === "Enter" || e.key === "Tab") && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {

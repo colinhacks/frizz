@@ -36,6 +36,8 @@ import { panelWidthOn } from "../../lib/overlaySurface.ts"
 // on a phone (every touchmove cancelled, measured 2026-12-06). Holding a lock of its own while it is up,
 // it becomes the deciding one, which lets the panel scroll and still stops the page behind it. With no
 // lock held (a desktop pane) the panel scrolls natively and takes none, so it never stops the page.
+// The surface it opens from is a SHARD of that lock, so what scrolled in the surface still does — a long
+// draft in the phone's prompt, with the `/` menu up over it (review on colinhacks/frizz#251).
 
 export type AnchorRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 export type LayerSize = { width: number; height: number }
@@ -98,12 +100,20 @@ export function AnchoredLayer({
       {reading &&
         createPortal(
           <div ref={layer} className={`pointer-events-auto fixed ${zClass}`} style={place(reading.anchor, reading.size, reading.viewport)}>
-            <RemoveScroll enabled={underLock} removeScrollBar={false} allowPinchZoom>{children}</RemoveScroll>
+            <RemoveScroll enabled={underLock} shards={surfaceOf(marker.current)} removeScrollBar={false} allowPinchZoom>
+              {children}
+            </RemoveScroll>
           </div>,
           document.body,
         )}
     </>
   )
+}
+
+// The modal surface a panel opens from: the dialog around its anchor, else the anchor itself.
+function surfaceOf(marker: HTMLElement | null): HTMLElement[] {
+  const surface = marker?.closest<HTMLElement>("[role='dialog']") ?? marker?.parentElement
+  return surface ? [surface] : []
 }
 
 // A row is a name and a one-line description, which truncates, so the menu reads at any of these. The
