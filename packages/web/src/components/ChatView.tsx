@@ -66,6 +66,7 @@ import { isTouchPrimary, useTouchPrimary } from "../lib/touch.ts"
 import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { usePresence } from "../lib/presence.ts"
+import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
@@ -5042,6 +5043,8 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
+  // A takeover's link to the other thread (`frizzctl takeover`): a divider whose title opens that thread.
+  if (m.kind === "event" && m.continuation) return <ContinuationLine continuation={m.continuation} sourceId={m.sourceId} at={m.at} />
   if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
