@@ -47,15 +47,25 @@ export interface HandoffSource {
   stopped?: string
 }
 
+/** One id a takeover gave a moved question or a still-owed answer (storage QuestionRename). */
+export interface QuestionRenameLine { from: string; to: string; state: "open" | "answered" | "dismissed" }
+
+/** How the handoff and the reply word one rename. */
+export function questionRenameText(r: QuestionRenameLine): string {
+  return r.state === "open"
+    ? `its open question \`${r.from}\` is \`${r.to}\` on your thread`
+    : `the human's ${r.state === "answered" ? "answer" : "dismissal"} of \`${r.from}\` reaches you as \`${r.to}\``
+}
+
 export interface HandoffDigestInput {
   source: HandoffSource
   /** The WHOLE projection, oldest first — not the latest window. */
   messages: readonly TranscriptMessage[]
   compactionSummary?: string
   maxChars?: number
-  /** The source's open questions asked again on the new thread under another id (storage
-   *  takeoverQuestionRenames), so the handoff says which id its fences now mean. */
-  renamedQuestions?: readonly { from: string; to: string }[]
+  /** What the takeover moved under another id than the source used (storage takeOverThread's committed
+   *  map), so the handoff says which id each of its fences now means. */
+  renamedQuestions?: readonly QuestionRenameLine[]
 }
 
 export interface HandoffDigest {
@@ -200,7 +210,7 @@ export function buildHandoffDigest(input: HandoffDigestInput): HandoffDigest {
       "only for the last turn. Files are not copied here: read the checkout, `git status` and `git diff` for the current state.",
     ...(source.stopped ? ["", source.stopped] : []),
     ...(input.renamedQuestions?.length
-      ? ["", `Questions it asked under an id your thread already used are asked again under a new one, and their answers come back under it: ${input.renamedQuestions.map((r) => `\`${r.from}\` is now \`${r.to}\``).join(", ")}.`]
+      ? ["", `Your thread already used some of its question ids, so they go by new ones here: ${input.renamedQuestions.map(questionRenameText).join("; ")}.`]
       : []),
   ].join("\n")
   const summaryBlock = summary

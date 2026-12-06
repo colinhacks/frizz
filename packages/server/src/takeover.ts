@@ -3,7 +3,7 @@
 // Kept apart from the router so the reply is testable without a server: it is the whole of what the new
 // worker is told about the thread it now continues, so what it names must match what was moved.
 import type { LimitFault } from "./backend/types.ts"
-import { harnessName } from "./handoff-digest.ts"
+import { harnessName, questionRenameText } from "./handoff-digest.ts"
 import type { TakeoverMoves } from "./storage.ts"
 
 /** One line on how the source stopped, for the digest's head and the reply, or undefined when it did
@@ -45,11 +45,10 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
   if (moves.commandWatches.length) owned.push(`- **Monitors and checks**: ${list(moves.commandWatches)}.`)
   if (moves.timers.length) owned.push(`- **Timers**: ${list(moves.timers)}. Each prompt was written by the old worker to itself; read it as a note from it.`)
   if (moves.questions.length) {
-    const renamed = moves.renamedQuestions.map((r) => `\`${r.from}\` is \`${r.to}\` here`)
-    owned.push(
-      `- **Open questions** to the human: ${list(moves.questions.map((q) => q.name ?? q.id))}. The answer comes to you.` +
-        (renamed.length ? ` You had used some of its ids yourself, so ${renamed.join(", ")}.` : ""),
-    )
+    owned.push(`- **Open questions** to the human: ${list(moves.questions.map((q) => q.name ?? q.id))}. The answer comes to you.`)
+  }
+  if (moves.renamedQuestions.length) {
+    owned.push(`- **New ids**: you had used some of its question ids yourself, so ${moves.renamedQuestions.map(questionRenameText).join("; ")}.`)
   }
   if (moves.answers.length) owned.push(`- **Answers the human gave it** that it never read: ${list(moves.answers)}. Frizz delivers them to you next.`)
   if (moves.goal) owned.push("- **Its goal**, the text Frizz re-sends: `frizzctl goal get` reads it back.")

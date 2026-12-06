@@ -270,6 +270,22 @@ export function writeScratchDir(projectDir: string, sessionId: string): string {
 // file is never overwritten. Returns the path written, which the caller reports, since it may not be the
 // name asked for.
 export function createScratchFile(projectDir: string, sessionId: string, name: string, text: string): string {
+  const file = openScratchFile(projectDir, sessionId, name)
+  file.write(text)
+  return file.path
+}
+
+/** A scratch file CREATED now (createScratchFile's checks and name rules) and written later: its name is
+ *  taken and its folder checked before the caller commits to anything, and its text can depend on what
+ *  happens in between. `write` writes it whole and closes it; `discard` closes it and removes it. Exactly
+ *  one of the two must run. */
+export interface ScratchFileHandle {
+  path: string
+  write(text: string): void
+  discard(): void
+}
+
+export function openScratchFile(projectDir: string, sessionId: string, name: string): ScratchFileHandle {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9]+$/.test(name)) throw new Error("invalid scratch file name")
   writeScratchDir(projectDir, sessionId)
   const projectRoot = realpathSync(projectDir)
@@ -288,17 +304,33 @@ export function createScratchFile(projectDir: string, sessionId: string, name: s
       if (code === "EEXIST") continue
       throw error
     }
-    try {
-      // The folder was checked before the open; a swap between the two would have created the file
-      // somewhere else. The same inode must be at the checked path, under the same real folder.
-      const opened = fstatSync(fd)
-      const there = lstatSync(path)
-      if (realpathSync(dir) !== dir || there.ino !== opened.ino || there.dev !== opened.dev) throw new Error("unsafe scratch directory")
-      writeFileSync(fd, text)
-    } finally {
+    // The folder was checked before the open; a swap between the two would have created the file
+    // somewhere else. The same inode must be at the checked path, under the same real folder.
+    const opened = fstatSync(fd)
+    const there = lstatSync(path)
+    if (realpathSync(dir) !== dir || there.ino !== opened.ino || there.dev !== opened.dev) {
       closeSync(fd)
+      throw new Error("unsafe scratch directory")
     }
-    return path
+    let done = false
+    return {
+      path,
+      write(text) {
+        if (done) return
+        done = true
+        try { writeFileSync(fd, text) } finally { closeSync(fd) }
+      },
+      discard() {
+        if (done) return
+        done = true
+        closeSync(fd)
+        // Only the file this created: the same inode, still at its path.
+        try {
+          const now = lstatSync(path)
+          if (now.ino === opened.ino && now.dev === opened.dev) rmSync(path, { force: true })
+        } catch { /* already gone */ }
+      },
+    }
   }
   throw new Error(`no free name for ${name} in the scratch directory`)
 }

@@ -272,7 +272,7 @@ import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSear
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, createScratchFile, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -292,7 +292,7 @@ import { threadProfileOptions, validateThreadProfile } from "./backend/thread-pr
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
-import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
+import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -3836,25 +3836,37 @@ export function createRouter(ctx: AppContext) {
           }
           const stopped = limitStopLine(tele?.limitFault)
           const sourceView = { slug: source.slug, title: threadTitleOf(source), backend: source.backend ?? "claude", model: source.model ?? tele?.model ?? null }
-          const digest = buildHandoffDigest({
-            source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
-            messages: whole.messages,
-            ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
-            renamedQuestions: ctx.storage.takeoverQuestionRenames(source.slug, caller.slug),
-          })
-          let handoffPath: string
+          // THE HANDOFF'S NAME IS TAKEN NOW, its folder checked, before anything changes: a scratch directory
+          // Frizz cannot write to refuses the takeover with both threads untouched. Its TEXT is written once
+          // the transfer has committed, because part of it is the transfer's own answer: the ids it gave the
+          // questions and answers it moved (storage takeOverThread), which an answer landing during the stop
+          // below can change. One map, read from the committed transfer, for the handoff, the reply and the wakes.
+          let handoff: ScratchFileHandle
           try {
-            handoffPath = createScratchFile(ctx.project.dir, caller.session_id, "handoff.md", digest.text)
+            handoff = openScratchFile(ctx.project.dir, caller.session_id, "handoff.md")
           } catch (err) {
             throw new RpcRefusal(`Frizz could not write the handoff into this thread's scratch directory (${err instanceof Error ? err.message : String(err)}), so nothing was taken over`)
           }
-          // Stop whatever runtime the source still has. Mark as done does it for an open source; an archived
-          // one is only stopped, since it is already done and its transcript already says so.
-          const done = archived
-            ? await completeRegisteredThread(ctx.storage, source, true, cachedLivenessTerminator, tele, ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge)
-            : await completeThreadAsDone(source, true)
-          if (done.needsConfirmation) throw new RpcRefusal(`«${sourceView.title}» could not be marked done, so nothing was moved`)
-          const moves = ctx.storage.takeOverThread({ from: source.slug, to: caller.slug, atMs: Date.now() })
+          const handoffPath = handoff.path
+          let moves: TakeoverMoves
+          try {
+            // Stop whatever runtime the source still has. Mark as done does it for an open source; an archived
+            // one is only stopped, since it is already done and its transcript already says so.
+            const done = archived
+              ? await completeRegisteredThread(ctx.storage, source, true, cachedLivenessTerminator, tele, ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge)
+              : await completeThreadAsDone(source, true)
+            if (done.needsConfirmation) throw new RpcRefusal(`«${sourceView.title}» could not be marked done, so nothing was moved`)
+            moves = ctx.storage.takeOverThread({ from: source.slug, to: caller.slug, atMs: Date.now() })
+          } catch (err) {
+            handoff.discard()
+            throw err
+          }
+          handoff.write(buildHandoffDigest({
+            source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
+            messages: whole.messages,
+            ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
+            renamedQuestions: moves.renamedQuestions,
+          }).text)
           // A persistent monitor's process is this server's and keeps running; the scheduler reads its new
           // owner off the row on its next pass. Everything else is read off its row at the moment it fires.
           ctx.transcriptChange?.emit([source.slug, caller.slug])

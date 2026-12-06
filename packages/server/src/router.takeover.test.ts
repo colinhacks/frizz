@@ -18,6 +18,8 @@ import type { SessionTelemetry, Tailer } from "./tailer.ts"
 import { readWholeThreadTranscript } from "./transcript.ts"
 import { wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { handleIndex } from "./question-fences.ts"
+import { questionRenameText, type QuestionRenameLine } from "./handoff-digest.ts"
+import type { ThreadQuestionRow } from "./storage.ts"
 
 // The Claude log dir is read off HOME (transcript.ts logDirOf), so each run gets its own.
 const home = mkdtempSync(join(tmpdir(), "frizz-takeover-home-"))
@@ -446,11 +448,12 @@ test("carried questions share no id with the caller's: the wake still names them
     const carried = yRows().filter((q) => !own.has(q.id) && q.state !== "open")
     const reasked = yRows().find((q) => !own.has(q.id) && q.state === "open")!
 
-    // THE WAKE names each answer, and the dismissal, by the id the source asked it under.
+    // THE WAKE names each answer, and the dismissal, by the id the source asked it under, or, where the
+    // caller already answers to that id, by the next free one: never a label one of its own questions has.
     assert.equal(carried.length, 3)
     const named = carried.filter((q) => q.state === "answered").map((q) => wakeQuestionAnswer(q)).map((a) => `${a?.handle}: ${a?.question} ${a?.chosen.join()}`)
-    assert.deepEqual(named, ["staging: Ship this build? Yes", "production: Ship this build? No"])
-    assert.deepEqual(carried.filter((q) => q.state === "dismissed").map((q) => wakeQuestionName(q)), ["ship"])
+    assert.deepEqual(named, ["staging-2: Ship this build? Yes", "production-2: Ship this build? No"])
+    assert.deepEqual(carried.filter((q) => q.state === "dismissed").map((q) => wakeQuestionName(q)), ["ship-2"])
 
     // FENCE REPLAY. Once the caller's own `ship` is answered, its name still means that question, never
     // the carried dismissal stamped later (which would read as the human dismissing it).
@@ -525,8 +528,9 @@ test("an open question asked again under an id the caller used takes the next fr
     assert.deepEqual(reasked.map((q) => [q.handle, JSON.parse(q.spec).handle]), [["staging-3", "staging-3"], ["production-2", "production-2"]])
     // The reply and the handoff name them so.
     assert.match(result.orientation, /`staging-3`, `production-2`/)
-    assert.match(result.orientation, /`staging` is `staging-3` here, `production` is `production-2` here/)
-    assert.match(readFileSync(result.handoffPath, "utf8"), /`staging` is now `staging-3`, `production` is now `production-2`/)
+    const said = "its open question `staging` is `staging-3` on your thread; its open question `production` is `production-2` on your thread"
+    assert.ok(result.orientation.includes(said), result.orientation)
+    assert.ok(readFileSync(result.handoffPath, "utf8").includes(said))
     // And so does the answer wake: two opposite answers to one question text, told apart by id.
     for (const [q, chosen] of [[reasked[0], "Yes"], [reasked[1], "No"]] as const) {
       h.storage.answerThreadQuestion(q.id, JSON.stringify({ questionId: "q1", question: "Ship this build?", chosen: [chosen] }), now)
@@ -556,5 +560,152 @@ test("a settlement carried twice, by chained takeovers, keeps the ids it was fir
     assert.equal(wakeQuestionAnswer(pending[0])?.handle, "ship")
   } finally {
     h.close()
+  }
+})
+
+// ---- one name, one question, on the caller: every label a takeover leaves there is unique ----------
+
+/** Every id a caller row is named by in a wake or a lookup, root first, then its tree in walk order. */
+function labelsOf(q: Pick<ThreadQuestionRow, "handle" | "spec" | "carried_handle" | "carried_spec">): string[] {
+  const out: string[] = []
+  const root = q.carried_handle ?? q.handle
+  if (root) out.push(root)
+  const walk = (n: { handle?: string; options?: { followUps?: unknown[] }[] }, top: boolean) => {
+    if (n.handle && !(top && n.handle === root)) out.push(n.handle)
+    for (const o of n.options ?? []) for (const f of o.followUps ?? []) walk(f as never, false)
+  }
+  walk(JSON.parse(q.carried_spec ?? q.spec), true)
+  return out
+}
+
+function assertUniqueLabels(rows: readonly ThreadQuestionRow[], context: string) {
+  const all = rows.flatMap((q) => labelsOf(q))
+  const dupes = all.filter((l, i) => all.indexOf(l) !== i)
+  assert.deepEqual(dupes, [], `labels shared on the caller (${context}): ${all.join(", ")}`)
+}
+
+const qspec = (question: string, handle: string, followUp?: string) => JSON.stringify({
+  question, kind: "question", handle,
+  options: [{ label: "Yes", ...(followUp ? { followUps: [{ question: `${question} (why)`, kind: "question", handle: followUp, options: [{ label: "Because" }] }] } : {}) }, { label: "No" }],
+})
+const qanswer = (question: string, chosen: string) => JSON.stringify({ questionId: "q1", question, chosen: [chosen] })
+
+test("a rename never lands on a label an answer still owed already carries", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.markSettlementDelivered("qst_done")
+    h.storage.withdrawThreadQuestion("x", "qst_open", now - 60_000)
+    h.storage.askThreadQuestion({ id: "qst_y_ship", slug: "y", spec: qspec("Old ship?", "ship"), askedAtMs: now - 50_000, handle: "ship" })
+    h.storage.withdrawThreadQuestion("y", "qst_y_ship", now - 49_000)
+    // The source: an answer still owed under `ship-2`, and an open `ship`.
+    h.storage.askThreadQuestion({ id: "qst_x_ship2", slug: "x", spec: qspec("Ship two?", "ship-2"), askedAtMs: now - 40_000, handle: "ship-2" })
+    h.storage.answerThreadQuestion("qst_x_ship2", qanswer("Ship two?", "Yes"), now - 39_000)
+    h.storage.askThreadQuestion({ id: "qst_x_ship", slug: "x", spec: qspec("Ship one?", "ship"), askedAtMs: now - 30_000, handle: "ship" })
+    await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    const rows = h.storage.listThreadQuestions("y")
+    assertUniqueLabels(rows, "owed ship-2 + open ship")
+    assert.deepEqual(rows.map((q) => labelsOf(q)[0]).sort(), ["ship", "ship-2", "ship-2-2"], "the open question takes ship-2 first, so the owed answer moves off it")
+  } finally {
+    h.close()
+  }
+})
+
+test("an answer that lands while the source is being stopped is named in the handoff as the transfer named it", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.markSettlementDelivered("qst_done")
+    h.storage.withdrawThreadQuestion("x", "qst_open", now - 60_000)
+    h.storage.askThreadQuestion({ id: "qst_y_ship", slug: "y", spec: qspec("Old ship?", "ship"), askedAtMs: now - 50_000, handle: "ship" })
+    h.storage.askThreadQuestion({ id: "qst_x_ship", slug: "x", spec: qspec("Ship it?", "ship"), askedAtMs: now - 30_000, handle: "ship" })
+    // The human answers the source's question during the stop, before the transfer.
+    const complete = h.storage.completeIfCurrent
+    h.storage.completeIfCurrent = (...args) => {
+      h.storage.answerThreadQuestion("qst_x_ship", qanswer("Ship it?", "Yes"), Date.now())
+      return complete(...args)
+    }
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    const carried = h.storage.listThreadQuestions("y").find((q) => q.carried_spec)!
+    assert.equal(wakeQuestionName(carried), "ship-2")
+    const handoff = readFileSync(result.handoffPath, "utf8")
+    assert.ok(handoff.includes("the human's answer of `ship` reaches you as `ship-2`"), handoff.slice(0, 1200))
+    assert.ok(!handoff.includes("open question `ship`"), "no rename the transfer did not make")
+    assertUniqueLabels(h.storage.listThreadQuestions("y"), "answer during the stop")
+  } finally {
+    h.close()
+  }
+})
+
+test("property: whatever collides, every label on the caller is unique and the handoff names exactly the committed renames", async () => {
+  let seed = 0x2f6e2b1
+  const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+  const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]
+  const POOL = ["ship", "ship-2", "ship-3", "stage", "stage-2"]
+  for (let round = 0; round < 40; round++) {
+    const h = harness()
+    try {
+      seedStuckThread(h)
+      const now = Date.now()
+      h.storage.markSettlementDelivered("qst_done")
+      h.storage.withdrawThreadQuestion("x", "qst_open", now - 90_000)
+      let n = 0
+      // The caller's history: distinct labels, any state.
+      const callerNames = new Set<string>()
+      for (let i = 0, count = Math.floor(rand() * 4); i < count; i++) {
+        const name = pick(POOL)
+        const follow = rand() < 0.3 ? pick(POOL) : undefined
+        if (callerNames.has(name) || (follow && (follow === name || callerNames.has(follow)))) continue
+        callerNames.add(name)
+        if (follow) callerNames.add(follow)
+        const id = `qst_y${n++}`
+        const text = `Y${round}.${i}`
+        h.storage.askThreadQuestion({ id, slug: "y", spec: qspec(text, name, follow), askedAtMs: now - 80_000 + i, handle: name })
+        const state = pick(["open", "answered", "withdrawn"])
+        if (state === "answered") { h.storage.answerThreadQuestion(id, qanswer(text, "No"), now - 70_000); h.storage.markSettlementDelivered(id) }
+        if (state === "withdrawn") h.storage.withdrawThreadQuestion("y", id, now - 70_000)
+      }
+      // The source: open (distinct among the open), answers and dismissals still owed, settled history.
+      const openNames = new Set<string>()
+      const sourceItems: { text: string; names: string[]; state: QuestionRenameLine["state"] | "history" }[] = []
+      for (let i = 0, count = 1 + Math.floor(rand() * 5); i < count; i++) {
+        const name = pick(POOL)
+        const follow = rand() < 0.3 ? pick(POOL.filter((p) => p !== name)) : undefined
+        const state = pick(["open", "answered", "dismissed", "history"] as const)
+        if (state === "open" && (openNames.has(name) || (follow && openNames.has(follow)))) continue
+        const id = `qst_x${n++}`
+        const text = `X${round}.${i}`
+        h.storage.askThreadQuestion({ id, slug: "x", spec: qspec(text, name, follow), askedAtMs: now - 60_000 + i, handle: name })
+        if (state === "open") { openNames.add(name); if (follow) openNames.add(follow) }
+        if (state === "answered" || state === "history") h.storage.answerThreadQuestion(id, qanswer(text, "Yes"), now - 50_000)
+        if (state === "history") h.storage.markSettlementDelivered(id)
+        if (state === "dismissed") h.storage.dismissThreadQuestion(id, now - 50_000)
+        sourceItems.push({ text, names: [name, ...(follow ? [follow] : [])], state })
+      }
+      const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+      const rows = h.storage.listThreadQuestions("y")
+      assertUniqueLabels(rows, `round ${round}`)
+      // The renames the committed rows show, item by item, against what the source called them.
+      const expected: QuestionRenameLine[] = []
+      for (const item of sourceItems) {
+        if (item.state === "history") continue
+        const row = rows.find((q) => JSON.parse(q.carried_spec ?? q.spec).question === item.text && (item.state === "open" ? q.state === "open" && !q.carried_spec : !!q.carried_spec))
+        assert.ok(row, `round ${round}: ${item.text} arrived`)
+        const now = labelsOf(row)
+        item.names.forEach((from, k) => { if (now[k] !== from) expected.push({ from, to: now[k], state: item.state as QuestionRenameLine["state"] }) })
+      }
+      const handoff = readFileSync(result.handoffPath, "utf8")
+      const line = handoff.split("\n").find((l) => l.startsWith("Your thread already used some of its question ids"))
+      if (!expected.length) assert.equal(line, undefined, `round ${round}: no renames, no rename line`)
+      else {
+        assert.ok(line, `round ${round}: the handoff names the renames`)
+        const said = line.replace(/^[^:]*: /, "").replace(/\.$/, "").split("; ")
+        assert.deepEqual([...said].sort(), expected.map(questionRenameText).sort(), `round ${round}`)
+      }
+    } finally {
+      h.close()
+    }
   }
 })

@@ -699,7 +699,12 @@ export interface ThreadContinuations {
 /** What a takeover moved, by kind: each moved row's id, so the worker is told what it now owns. A question
  *  is asked again on the caller under a new id (the source's row is withdrawn): `questions` lists the new ids. */
 /** A takeover's re-asked question renamed off an id the caller already used (`staging` → `staging-2`). */
-export interface QuestionRename { from: string; to: string }
+export interface QuestionRename {
+  from: string
+  to: string
+  /** What took the new id: a question asked again (`open`), or an answer or dismissal still owed. */
+  state: "open" | "answered" | "dismissed"
+}
 
 export interface TakeoverMoves {
   timers: string[]
@@ -707,7 +712,8 @@ export interface TakeoverMoves {
   commandWatches: string[]
   /** Open questions asked again on the caller: each new row's id, and the id the worker names it by. */
   questions: { id: string; name: string | null }[]
-  /** Ids the caller already used, so the questions asked again under them took the next free one. */
+  /** Ids the caller already answered to, so what was placed under them took the next free one: the one
+   *  map the handoff, the reply and the wakes all name it by (allocateQuestionIds). */
   renamedQuestions: QuestionRename[]
   /** Answers (and dismissals) the human gave the source that had not reached its worker yet, copied onto
    *  the caller to be delivered there once: the new rows' ids. */
@@ -1247,8 +1253,6 @@ export interface Storage {
   /** THE TAKEOVER'S MOVE, in one transaction (router takeoverThread): everything `from` registered that
    *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
   takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
-  /** The ids takeOverThread would rename the source's open questions to, read before it runs. */
-  takeoverQuestionRenames(from: string, to: string): QuestionRename[]
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -2858,34 +2862,39 @@ export function createStorage(source: string | Database, projectId: string): Sto
     }
     try { return JSON.stringify(strip(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
   }
-  // Every id a row answers to by name (its handle and each id in its tree), lowercased, as the fence
-  // index reads them (question-fences rowNames).
-  const callerQuestionRowsStmt = scope.prepare<[string], { handle: string | null; spec: string }>("SELECT handle, spec FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
-  const questionIds = (row: { handle: string | null; spec: string }): string[] => {
-    const out = row.handle ? [row.handle] : []
+  // THE IDS A QUESTION IS NAMED BY ON THE CALLER: in its answer or dismissal wake, and, for a row of the
+  // caller's own, in every lookup by name. The root's (a carried row's old id, else its handle) and each id
+  // in its tree (the carried spec where there is one), lowercased, as the fence index reads them
+  // (question-fences rowNames).
+  type NamedRow = { handle: string | null; spec: string; carried_handle?: string | null; carried_spec?: string | null }
+  const callerQuestionRowsStmt = scope.prepare<[string], NamedRow>("SELECT handle, spec, carried_handle, carried_spec FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
+  const questionIds = (row: NamedRow): string[] => {
+    const root = row.carried_handle ?? row.handle
+    const out = root ? [root] : []
     const walk = (q: unknown) => {
       if (!q || typeof q !== "object") return
       const node = q as { handle?: unknown; options?: unknown }
       if (typeof node.handle === "string") out.push(node.handle)
       if (Array.isArray(node.options)) for (const o of node.options) if (o && Array.isArray(o.followUps)) for (const f of o.followUps) walk(f)
     }
-    try { walk(JSON.parse(row.spec)) } catch { /* unreadable: no ids */ }
-    return out.map((id) => id.toLowerCase())
+    try { walk(JSON.parse(row.carried_spec ?? row.spec)) } catch { /* unreadable: no ids */ }
+    return [...new Set(out.map((id) => id.toLowerCase()))]
   }
-  // THE IDS AN OPEN QUESTION IS ASKED AGAIN UNDER. Its own, unless the caller already used one: then the
-  // first free `<id>-2`, `-3`, … (valid in the worker id grammar, at most 64 characters), never one the
-  // caller used or another of the source's open questions keeps. Planned before the handoff is written
-  // (router takeoverThread), so the handoff, the reply and the answer wake all name it the same way.
-  const planQuestionRenames = (from: string, to: string): Map<string, string> => {
-    const callerIds = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
-    const sourceIds = [...new Set(openQuestionRowsStmt.all(from).flatMap(questionIds))]
-    const taken = new Set([...callerIds, ...sourceIds])
+  // ONE NAME, ONE QUESTION, ON THE CALLER. Everything a takeover brings (each open question asked again,
+  // each answer or dismissal still owed) keeps its ids where it can, and takes the first free
+  // `<id>-2`, `-3`, … (valid in the worker id grammar, at most 64 characters) where the name is already
+  // RESERVED: by any question the caller ever had, in any state, carried ones included, or by anything
+  // this same takeover has already placed. One item at a time, its own kept names reserved before its
+  // renamed ones are picked, so a rename never lands on a name of the same tree. Run inside the transfer
+  // transaction, once: the handoff, the reply and every wake read the map it returns.
+  const allocateQuestionIds = (names: readonly string[], reserved: Set<string>): Map<string, string> => {
     const renames = new Map<string, string>()
-    for (const name of sourceIds) {
-      if (!callerIds.has(name)) continue
+    const clashing = names.filter((name) => reserved.has(name))
+    for (const name of names) if (!reserved.has(name)) reserved.add(name)
+    for (const name of clashing) {
       let next = name
-      for (let n = 2; taken.has(next); n++) next = `${name.slice(0, 64 - `-${n}`.length)}-${n}`
-      taken.add(next)
+      for (let n = 2; reserved.has(next); n++) next = `${name.slice(0, 64 - `-${n}`.length)}-${n}`
+      reserved.add(next)
       renames.set(name, next)
     }
     return renames
@@ -2968,24 +2977,33 @@ export function createStorage(source: string | Database, projectId: string): Sto
     const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
     moveCommandWatchesStmt.run(to, from)
     const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
-    // An open question asked again on the caller keeps the old worker's ids, so the new worker can name it
-    // as the handoff does, except an id the caller already used, which takes the next free one
-    // (planQuestionRenames): the caller's own question keeps its name, and one name never means two.
-    const renames = planQuestionRenames(from, to)
+    // Every name the caller already answers to, then each item placed (allocateQuestionIds): the open
+    // questions first, since the new worker will name those, then the settlements still owed.
+    const reserved = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
+    const renamedQuestions: QuestionRename[] = []
+    const placed = (row: NamedRow, state: QuestionRename["state"]) => {
+      const renames = allocateQuestionIds(questionIds(row), reserved)
+      for (const [from, to] of renames) renamedQuestions.push({ from, to, state })
+      return renames
+    }
+    const renamed = (name: string | null | undefined, renames: ReadonlyMap<string, string>) => name ? renames.get(name.toLowerCase()) ?? name : null
     const questions = openQuestionRowsStmt.all(from).map((q) => {
       withdrawMovedQuestionStmt.run(atMs, q.id)
       const id = newQuestionId()
-      const handle = q.handle ? renames.get(q.handle.toLowerCase()) ?? q.handle : null
+      const renames = placed(q, "open")
+      const handle = renamed(q.handle, renames)
       askThreadQuestionStmt.run({ id, slug: to, spec: renames.size ? renameQuestionIds(q.spec, renames) : q.spec, handle, askedAtMs: atMs })
       return { id, name: handle }
     })
-    const renamedQuestions = [...renames].map(([from, to]) => ({ from, to }))
     const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
       const id = `${CARRIED_QUESTION_ID_PREFIX}${randomUUID().replace(/-/g, "").slice(0, 12)}`
+      // A settlement already carried here from an earlier takeover keeps the ids it was carried with.
+      const renames = placed(q, q.state === "dismissed" ? "dismissed" : "answered")
+      const spec = q.carried_spec ?? q.spec
       insertCarriedSettlementStmt.run({
         id, slug: to, spec: withoutQuestionIds(q.spec), state: q.state, answer: q.answer,
-        // A settlement already carried here from an earlier takeover keeps the ids it was carried with.
-        carriedHandle: q.carried_handle ?? q.handle, carriedSpec: q.carried_spec ?? q.spec, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
+        carriedHandle: renamed(q.carried_handle ?? q.handle, renames), carriedSpec: renames.size ? renameQuestionIds(spec, renames) : spec,
+        askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
       })
       markCarriedSettlementStmt.run(q.id)
       return id
@@ -3796,7 +3814,6 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return { ...(from ? { from } : {}), into }
     },
     takeOverThread: (move) => takeOverThreadTxn(move),
-    takeoverQuestionRenames: (from, to) => [...planQuestionRenames(from, to)].map(([from, to]) => ({ from, to })),
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),
