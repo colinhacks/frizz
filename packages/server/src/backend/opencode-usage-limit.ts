@@ -5,8 +5,8 @@ import type { LimitFault } from "./types.ts"
 //
 // OpenCode reports no quota Frizz can poll (opencode-usage.ts), so the error is the whole signal. Its
 // subscription, OpenCode Go, meters a 5-hour and a weekly window, and a turn that runs into either fails
-// with a `provider.quota` error whose text names the window and a RELATIVE reset. Verbatim from this
-// machine's own OpenCode database:
+// with an error that says which window and when it comes back. OpenCode 2.0.x sends `provider.quota` with
+// the window and a RELATIVE reset in its text, verbatim from one machine's OpenCode 2.0.30 database:
 //
 //   OpenCode Go usage limit reached (5-hour, resets in 1h 6m). To keep going now, turn on Extra Usage at …
 //   OpenCode Go usage limit reached (weekly, resets in 1d 5h). To keep going now, turn on Extra Usage at …
@@ -32,7 +32,7 @@ const PART_RE = /(\d+)\s*(d|h|m|s)\b/gi
 
 function windowOf(label: string): LimitWindow {
   if (/\bweek/i.test(label)) return "weekly"
-  if (/\b5[- ]?hour\b/i.test(label)) return "session"
+  if (/\b5[- ]?hours?\b/i.test(label)) return "session"
   return "unknown"
 }
 
@@ -48,14 +48,28 @@ export function opencodeResetInMs(text: string): number | undefined {
   return smallest === undefined ? undefined : total + smallest
 }
 
+// OpenCode 2.2.5 names the limit instead (to-session-error.ts `goLimit`): `provider.go-limit`, a message with
+// the window and no countdown ("OpenCode Go weekly usage limit reached. Switch to a free model, …"), and the
+// wait as a structured `retryAfterMs` when the console sent one. Without that delay nothing says when it
+// comes back, so the error stays a card.
+const GO_LIMIT_RE = /\bOpenCode Go\s+(.*?)\s*usage limit reached\b/i
+// A delay past a month is not a Go window (the longest is monthly), so it is not trusted as one.
+const MAX_RETRY_AFTER_MS = 32 * 24 * 60 * 60_000
+
 export function opencodeLimitFault(error: ProviderError, at: string | undefined): LimitFault | undefined {
   if (error.retrying || !at) return undefined
   const atMs = Date.parse(at)
   if (!Number.isFinite(atMs)) return undefined
+  const resetAt = (inMs: number) => new Date(atMs + inMs).toISOString()
+  if (error.code === "provider.go-limit") {
+    const wait = error.retryAfterMs
+    if (wait === undefined || !Number.isFinite(wait) || wait <= 0 || wait > MAX_RETRY_AFTER_MS) return undefined
+    return { window: windowOf(GO_LIMIT_RE.exec(error.message)?.[1] ?? ""), at, resetAt: resetAt(wait) }
+  }
   if (error.code !== "provider.quota") return undefined
   const m = LIMIT_RE.exec(error.message)
   if (!m) return undefined
   const inMs = opencodeResetInMs(m[2]!)
   if (inMs === undefined) return undefined
-  return { window: windowOf(m[1]!), at, resetAt: new Date(atMs + inMs).toISOString() }
+  return { window: windowOf(m[1]!), at, resetAt: resetAt(inMs) }
 }

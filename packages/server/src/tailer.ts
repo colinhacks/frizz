@@ -3477,7 +3477,10 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       if (ev.finalText !== undefined || ev.successful) {
         state.apiFault = undefined
         state.providerError = undefined
-        state.limitFault = undefined
+        // A turn a usage limit FAILED keeps its fault even when it closes on text written before the wall
+        // (OpenCode's closeTurn(false) carries that text as finalText): the fault is what the scheduler
+        // continues. Text written AFTER the fault clears it, as an assistant-text event.
+        if (ev.successful !== false) state.limitFault = undefined
       }
       if (ev.finalText !== undefined) {
         applyFinalText(state, ev.finalText)

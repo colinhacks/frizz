@@ -27,6 +27,28 @@ test("no clock, another code, a retry or no instant is not a limit pause", () =>
   assert.equal(opencodeLimitFault({ code: "provider.quota", message: go("weekly, resets in soon") }, AT), undefined)
 })
 
+// OpenCode 2.2.5's shape (to-session-error.ts `goLimit`): the window in the message, the wait structured.
+const goLimit = (name: string, retryAfterMs?: number) => ({
+  code: "provider.go-limit",
+  message: `OpenCode Go ${name ? `${name} ` : ""}usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.`,
+  ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+})
+
+test("a 2.2.5 Go limit resets after its structured retry delay", () => {
+  assert.deepEqual(opencodeLimitFault(goLimit("weekly", 2 * H), AT), { window: "weekly", at: AT, resetAt: at(2 * H) })
+  assert.deepEqual(opencodeLimitFault(goLimit("5 hour", 40 * M), AT), { window: "session", at: AT, resetAt: at(40 * M) })
+  assert.deepEqual(opencodeLimitFault(goLimit("monthly", 3 * 24 * H), AT), { window: "unknown", at: AT, resetAt: at(3 * 24 * H) })
+  assert.deepEqual(opencodeLimitFault(goLimit("", H), AT), { window: "unknown", at: AT, resetAt: at(H) })
+})
+
+test("a 2.2.5 Go limit with no usable delay stays an error card", () => {
+  assert.equal(opencodeLimitFault(goLimit("weekly"), AT), undefined)
+  assert.equal(opencodeLimitFault(goLimit("weekly", 0), AT), undefined)
+  assert.equal(opencodeLimitFault(goLimit("weekly", -5), AT), undefined)
+  assert.equal(opencodeLimitFault(goLimit("weekly", Number.NaN), AT), undefined)
+  assert.equal(opencodeLimitFault(goLimit("weekly", 40 * 24 * H), AT), undefined)
+})
+
 test("the duration reads every unit it shows", () => {
   assert.equal(opencodeResetInMs("45s"), 46_000)
   assert.equal(opencodeResetInMs("2d 3h"), 2 * 24 * H + 4 * H)

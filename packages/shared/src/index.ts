@@ -4632,6 +4632,9 @@ export const ProviderError = z.object({
   details: z.string().optional(),
   retrying: z.boolean().optional(),
   at: z.string().optional(),
+  // How long the provider said to wait before trying again, when it said (OpenCode 2.2.5 puts one on a Go
+  // usage limit). Optional so old transcripts and servers parse.
+  retryAfterMs: z.number().optional(),
 })
 export type ProviderError = z.infer<typeof ProviderError>
 
