@@ -218,9 +218,24 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
         lines: link.getClientRects().length,
         startsOnFirstLine: Math.abs(link.getClientRects()[0].top - firstLine.getClientRects()[0].top) < 2,
         headingCode: getComputedStyle(root.querySelector("h4 code")!).textTransform,
+        // A path breaks after a `/`, so `(zod/runtime/emit/const.ts:106,` starts on the line it follows
+        // instead of moving down whole and leaving `nodeToDsl` alone on its line.
+        pathFillsLine: (() => {
+          const second = root.querySelectorAll("li")[1]
+          const before = second.querySelector(":scope > code")!.getBoundingClientRect().top
+          return Math.abs(second.querySelector(".local-file-action")!.getClientRects()[0].top - before) < 2
+        })(),
+        pathText: root.querySelectorAll("li")[1].querySelector(".local-file-action")!.textContent,
       }
     })
-    assert.deepEqual(wrap, { displays: ["inline", "inline", "inline", "inline"], lines: 2, startsOnFirstLine: true, headingCode: "none" })
+    assert.deepEqual(wrap, {
+      displays: ["inline", "inline", "inline", "inline"],
+      lines: 2,
+      startsOnFirstLine: true,
+      headingCode: "none",
+      pathFillsLine: true,
+      pathText: "zod/runtime/emit/const.ts:106, 146–156",
+    })
 
     // It is a span with the button role, so the keyboard reaches it and Enter opens it as a click does.
     await page.focus('[data-case="wrap"] .local-file-action[data-local-path="/fixture/code-red.md"]')
