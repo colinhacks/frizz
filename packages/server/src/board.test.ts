@@ -2377,6 +2377,17 @@ test("resolveLimitPause: the auto-resume promise matches the waker's actual reac
   assert.equal(pause("unknown")?.autoResume, false)
 })
 
+// The scheduler never resumes an archived thread (scheduler.ts, the limit resume skips it), whether the
+// human marked it done or a takeover continued it in another thread. Its card keeps the record and drops
+// the "Continuing automatically" promise, as a stopped thread's network-block card does.
+test("resolveLimitPause: an archived thread's limit card promises no auto-resume", () => {
+  const fault = tele({ limitFault: { window: "weekly", at: new Date(NOW - 60_000).toISOString(), resetClock: { hour: 9, minute: 0, timeZone: "Europe/London" } } })
+  assert.equal(resolveLimitPause(row(), fault, NOW)?.autoResume, true)
+  const archived = resolveLimitPause(row(), fault, NOW, true)
+  assert.equal(archived?.window, "weekly", "the card still says what stopped it")
+  assert.equal(archived?.autoResume, false)
+})
+
 test("deriveAwaitingBackground: a limit fault silences the declared-wait card — the limit card is the story", () => {
   // Without the explicit stop, the 2026-08-31 queue flip would have made this TRUE (the flag ends on
   // deriveNeedsYou) and hasLiveOps would spin a dead thread client-side.

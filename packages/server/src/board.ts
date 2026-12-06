@@ -1946,10 +1946,15 @@ export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock">
 //
 // Auto-resume is ALWAYS armed — there is no setting to turn it off. `autoResume` is therefore purely a
 // staleness verdict: a fault whose window is long past no longer promises a wake it will never deliver.
+//
+// `archived`: the thread is Done — by the human, or by a takeover that continued it in another thread
+// (router takeoverThread). The scheduler never resumes an archived thread, so its card keeps the record of
+// the limit and promises nothing, the way a stopped thread's network-block card does (resolveNetworkBlock).
 export function resolveLimitPause(
   row: Pick<SessionRow, "backend">,
   tele: Pick<SessionTelemetry, "limitFault"> | undefined,
   nowMs: number,
+  archived = false,
 ): ThreadView["limitPause"] {
   const fault = tele?.limitFault
   if (!fault) return undefined
@@ -1974,7 +1979,7 @@ export function resolveLimitPause(
     // so limitRecovered stays indeterminate forever and "Continuing automatically" would be false
     // advertising (it WAS, until 2026-08-31: a fleet killed by an unrecognized limit phrasing sat
     // behind that promise for 40+ minutes). session/weekly/model each have at least one trigger.
-    autoResume: !stale && fault.window !== "unknown",
+    autoResume: !archived && !stale && fault.window !== "unknown",
   }
 }
 
@@ -2381,7 +2386,7 @@ function sessionThreadView(
   )
   const state = effectiveSessionState(row, registeredLegacyTerminal)
   const archived = state === "archived"
-  const limitPause = resolveLimitPause(row, tele, nowMs)
+  const limitPause = resolveLimitPause(row, tele, nowMs, archived)
   const answerInFlight = answerAwaitingDelivery(questionRows, answersReceivedAt(rawTele), nowMs)
   // Only the questions STANDING at this rest queue the thread (`standingIds`, above).
   const standingCount = standingIds.size
