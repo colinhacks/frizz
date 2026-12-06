@@ -408,3 +408,52 @@ test("a saved link under a label the caller already uses keeps both targets", as
     h.close()
   }
 })
+
+test("a carried answer never shadows the caller's open question of the same id", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    const ship = (question: string) => JSON.stringify({ question, kind: "question", handle: "ship", options: [{ label: "Yes" }] })
+    h.storage.askThreadQuestion({ id: "qst_x_ship", slug: "x", spec: ship("Ship the old build?"), askedAtMs: now - 30_000, handle: "ship" })
+    h.storage.answerThreadQuestion("qst_x_ship", JSON.stringify({ q1: "Yes" }), now - 20_000)
+    h.storage.askThreadQuestion({ id: "qst_y_ship", slug: "y", spec: ship("Ship the new build?"), askedAtMs: now - 10_000, handle: "ship" })
+    h.storage.markSettlementDelivered("qst_done")
+    await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    const carried = h.storage.undeliveredSettlements().find((q) => q.thread_slug === "y")!
+    assert.equal(carried.answer, JSON.stringify({ q1: "Yes" }), "the answer is still delivered")
+    assert.equal(carried.handle, null, "the copy answers to no name of the caller's")
+    assert.equal(JSON.parse(carried.spec).question, "Ship the old build?")
+    const unasked = await h.router.unask.handler({ input: { slug: "y", id: "ship" } })
+    assert.equal(unasked.withdrawn, true, "`unask ship` takes back the caller's own question")
+    assert.equal(h.storage.getThreadQuestion("qst_y_ship")?.state, "withdrawn")
+    assert.equal(h.storage.getThreadQuestion(carried.id)?.state, "answered")
+  } finally {
+    h.close()
+  }
+})
+
+test("successive takeovers never leave a parent cycle: the caller's own link is the one cut", async () => {
+  const h = harness()
+  try {
+    const now = Date.now()
+    for (const slug of ["a", "b", "c"]) h.storage.upsertSession(row(slug))
+    // B is A's child, and C is B's (as an earlier takeover by B would have left it). C takes over A.
+    h.storage.setParentSlug("b", "a")
+    h.storage.setParentSlug("c", "b")
+    h.storage.setState("a", "archived")
+    h.storage.takeOverThread({ from: "a", to: "c", atMs: now })
+    assert.equal(h.storage.getSession("b")?.parent_slug, "c", "A's child reports to the thread doing A's work")
+    assert.equal(h.storage.getSession("c")?.parent_slug, null, "and C reports to the human, not back to B")
+    // Every chain ends.
+    for (const slug of ["a", "b", "c"]) {
+      const seen = new Set<string>()
+      for (let at: string | null | undefined = slug; at; at = h.storage.getSession(at)?.parent_slug) {
+        assert.ok(!seen.has(at), `a cycle through ${at}`)
+        seen.add(at)
+      }
+    }
+  } finally {
+    h.close()
+  }
+})

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import Database from "./sqlite.ts"
-import { ThreadSlug, slugify, threadIdentityName } from "@frizz/shared"
+import { ThreadSlug, questionHandles, slugify, threadIdentityName, type AskedQuestion } from "@frizz/shared"
 import { createInteractionStore, type InteractionStore } from "./interaction-store.ts"
 import { scopeDatabase, type ProjectScope } from "./project-scope.ts"
 import { ensureChangeTracking, pruneSessionChanges, registryRevision, sessionChangesSince, sessionLogHead, trackingIntact, type TrackedRegistryTable } from "./change-tracking.ts"
@@ -2815,6 +2815,24 @@ export function createStorage(source: string | Database, projectId: string): Sto
     VALUES (@project_id, @id, @slug, @spec, @state, @answer, 0, @handle, @askedAtMs, @settledAtMs)
   `)
   const markCarriedSettlementStmt = scope.prepare("UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND id = ? AND delivered = 0")
+  // A carried copy is asked "now", so where it shares a name with a question of the caller's (its own, or
+  // one just asked again on it above) the copy would be the newest row by that name, and every live lookup
+  // by name (`frizzctl unask`, a reference fence, handleIndex) would find the settled copy instead of the
+  // open question. Such a copy is stored WITHOUT its names: no row handle, and none in its tree. It is
+  // still delivered (the wake names an answer by its question's text), and the reply lists it by its id.
+  const callerQuestionNamesStmt = scope.prepare<[string], { handle: string | null; spec: string }>("SELECT handle, spec FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
+  const questionNames = (row: { handle: string | null; spec: string }): string[] => {
+    let spec: AskedQuestion | undefined
+    try { spec = JSON.parse(row.spec) as AskedQuestion } catch { spec = undefined }
+    return [...(row.handle ? [row.handle] : []), ...(spec ? questionHandles(spec) : [])].map((h) => h.toLowerCase())
+  }
+  const withoutHandles = (spec: string): string => {
+    const strip = (q: AskedQuestion): AskedQuestion => {
+      const { handle: _handle, ...rest } = q
+      return { ...rest, ...(q.options ? { options: q.options.map((o) => ({ ...o, ...(o.followUps ? { followUps: o.followUps.map(strip) } : {}) })) } : {}) } as AskedQuestion
+    }
+    try { return JSON.stringify(strip(JSON.parse(spec) as AskedQuestion)) } catch { return spec }
+  }
   const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
   // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
   // the caller's own row.
@@ -2829,9 +2847,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const dropLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND id = ?")
   const childSlugsStmt = scope.prepare<[string], { slug: string }>("SELECT slug FROM session WHERE project_id = @project_id AND parent_slug = ?")
   // The caller is left out of its own move: were it the source's child, the move would make it its own
-  // parent. Its own parent is cleared only in that case (below); any other parent it reports to stays.
+  // parent. Its own parent is cleared only when the move would close a loop (below); any other stays.
   const moveChildrenStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND parent_slug = ? AND slug != ?")
-  const clearParentIfStmt = scope.prepare("UPDATE session SET parent_slug = NULL WHERE project_id = @project_id AND slug = ? AND parent_slug = ?")
   // The goal is COPIED as a fresh arming (armed now, nothing fired yet) onto a caller with none, then
   // cleared on the source. A caller that already has a goal of its own keeps it.
   const copyGoalStmt = scope.prepare(`
@@ -2890,9 +2907,14 @@ export function createStorage(source: string | Database, projectId: string): Sto
       askThreadQuestionStmt.run({ id, slug: to, spec: q.spec, handle: q.handle, askedAtMs: atMs })
       return id
     })
+    const callerNames = new Set(callerQuestionNamesStmt.all(to).flatMap(questionNames))
     const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
       const id = newQuestionId()
-      insertCarriedSettlementStmt.run({ id, slug: to, spec: q.spec, state: q.state, answer: q.answer, handle: q.handle, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs })
+      const shadows = questionNames(q).some((name) => callerNames.has(name))
+      insertCarriedSettlementStmt.run({
+        id, slug: to, spec: shadows ? withoutHandles(q.spec) : q.spec, state: q.state, answer: q.answer,
+        handle: shadows ? null : q.handle, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
+      })
       markCarriedSettlementStmt.run(q.id)
       return id
     })
@@ -2914,8 +2936,21 @@ export function createStorage(source: string | Database, projectId: string): Sto
       if (label !== link.label) relabeledLinks.push({ id: link.id, label })
     }
     const children = childSlugsStmt.all(from).map((r) => r.slug).filter((slug) => slug !== to)
+    // NO PARENT CYCLE. The source's children now report to the caller, so if the caller's own chain of
+    // parents runs through the source or one of those children, the move closes a loop and a handoff
+    // would go round it for ever: the caller as the source's child (its parent becomes itself), or as a
+    // grandchild after an earlier takeover gave it a parent among them. The caller's OWN parent link is
+    // the one cut, so it reports to the human from now on. The alternative, leaving that child under the
+    // archived source, would send its report to a thread nothing reads.
+    const moving = new Set([from, ...children])
+    const seen = new Set([to])
+    let closesLoop = false
+    for (let up = selOne.get(to)?.parent_slug; up && !seen.has(up); up = selOne.get(up)?.parent_slug) {
+      if (moving.has(up)) { closesLoop = true; break }
+      seen.add(up)
+    }
     moveChildrenStmt.run(to, from, to)
-    clearParentIfStmt.run(to, from)
+    if (closesLoop) parentSlugStmt.run(null, to)
     const source = selOne.get(from)
     const target = selOne.get(to)
     const sourceGoal = !!source?.recurring_prompt

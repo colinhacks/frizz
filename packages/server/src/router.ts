@@ -2564,11 +2564,14 @@ export function createRouter(ctx: AppContext) {
    *  question settles (question-fences.ts), so the older rows under it are settled history. */
   function findOwnQuestion(slug: string, id: string): ThreadQuestionRow | undefined {
     const want = id.trim().toLowerCase()
-    return ctx.storage.listThreadQuestions(slug).findLast((q) => {
+    const named = ctx.storage.listThreadQuestions(slug).filter((q) => {
       if (q.id.toLowerCase() === want || q.handle?.toLowerCase() === want) return true
       const spec = parseQuestionSpec(q.spec)
       return spec ? questionHandles(spec).some((h) => h.toLowerCase() === want) : false
     })
+    // The OPEN row first, then the newest: a live lookup means the question still standing, whatever row
+    // asked later shares its name (a takeover's carried answer, storage takeOverThread).
+    return named.findLast((q) => q.state === "open") ?? named.at(-1)
   }
 
   // This thread's OPEN questions, in the shape the worker's read-back, the board and the card all use.
