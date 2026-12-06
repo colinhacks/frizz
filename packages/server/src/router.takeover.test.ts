@@ -157,7 +157,8 @@ test("takeover writes the digest, archives the source and moves its live registr
     assert.deepEqual(h.storage.threadContinuations("x").into.map((l) => l.slug), ["y"])
 
     // The reply names what moved, by the ids the worker will see in `frizzctl activity`.
-    for (const id of ["tmr_live", "prw_live", "cmw_live", asked.id, "kid", "lnk_1"]) assert.ok(result.orientation.includes(id), `the reply names ${id}`)
+    // The re-asked question by the id the worker knows it by.
+    for (const id of ["tmr_live", "prw_live", "cmw_live", "`store`", "kid", "lnk_1"]) assert.ok(result.orientation.includes(id), `the reply names ${id}`)
     assert.match(result.orientation, /ran on Claude Code\. It stopped on its weekly usage limit/)
     assert.match(result.orientation, /`\.frizz\/threads\/sid-x\/`/)
     assert.match(result.orientation, /may differ/)
@@ -468,8 +469,10 @@ test("carried questions share no id with the caller's: the wake still names them
     // Carried rows answer to no name a worker can write: no handle, no ids in the tree, and the settled
     // copies an id no worker id can be.
     const names = (q: { handle?: string | null; spec: string }) => [q.handle, JSON.parse(q.spec).handle].filter(Boolean)
-    for (const q of [...carried, reasked]) assert.deepEqual(names(q), [], `${q.id} answers to no name`)
+    for (const q of carried) assert.deepEqual(names(q), [], `${q.id} answers to no name`)
     for (const q of carried) assert.ok(q.id.startsWith("_carried_"), q.id)
+    // The source's open `store`, asked again on a caller that used `store`, goes by the next free id.
+    assert.deepEqual(names(reasked), ["store-2", "store-2"])
   } finally {
     h.close()
   }
@@ -495,6 +498,62 @@ test("successive takeovers never leave a parent cycle: the caller's own link is 
         seen.add(at)
       }
     }
+  } finally {
+    h.close()
+  }
+})
+
+test("an open question asked again under an id the caller used takes the next free one, everywhere it is named", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.markSettlementDelivered("qst_done")
+    h.storage.withdrawThreadQuestion("x", "qst_open", now - 50_000)
+    const spec = (question: string, handle: string) => JSON.stringify({ question, kind: "question", handle, options: [{ label: "Yes" }, { label: "No" }] })
+    // The caller already used both ids, and settled both; it also has a `staging-2` of its own.
+    for (const [id, handle] of [["qst_y_stg", "staging"], ["qst_y_prd", "production"], ["qst_y_stg2", "staging-2"]]) {
+      h.storage.askThreadQuestion({ id, slug: "y", spec: spec(`Old ${handle}?`, handle), askedAtMs: now - 40_000, handle })
+      h.storage.withdrawThreadQuestion("y", id, now - 39_000)
+    }
+    // The source asks one question under both ids, still open.
+    h.storage.askThreadQuestion({ id: "qst_x_stg", slug: "x", spec: spec("Ship this build?", "staging"), askedAtMs: now - 30_000, handle: "staging" })
+    h.storage.askThreadQuestion({ id: "qst_x_prd", slug: "x", spec: spec("Ship this build?", "production"), askedAtMs: now - 29_000, handle: "production" })
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+
+    const reasked = h.storage.listThreadQuestions("y", { openOnly: true })
+    assert.deepEqual(reasked.map((q) => [q.handle, JSON.parse(q.spec).handle]), [["staging-3", "staging-3"], ["production-2", "production-2"]])
+    // The reply and the handoff name them so.
+    assert.match(result.orientation, /`staging-3`, `production-2`/)
+    assert.match(result.orientation, /`staging` is `staging-3` here, `production` is `production-2` here/)
+    assert.match(readFileSync(result.handoffPath, "utf8"), /`staging` is now `staging-3`, `production` is now `production-2`/)
+    // And so does the answer wake: two opposite answers to one question text, told apart by id.
+    for (const [q, chosen] of [[reasked[0], "Yes"], [reasked[1], "No"]] as const) {
+      h.storage.answerThreadQuestion(q.id, JSON.stringify({ questionId: "q1", question: "Ship this build?", chosen: [chosen] }), now)
+    }
+    const wake = h.storage.listThreadQuestions("y").filter((q) => q.state === "answered").map((q) => wakeQuestionAnswer(q)).map((a) => `${a?.handle}: ${a?.chosen.join()}`)
+    assert.deepEqual(wake, ["staging-3: Yes", "production-2: No"])
+  } finally {
+    h.close()
+  }
+})
+
+test("a settlement carried twice, by chained takeovers, keeps the ids it was first carried with", async () => {
+  const h = harness()
+  try {
+    const now = Date.now()
+    for (const slug of ["a", "b", "c"]) h.storage.upsertSession(row(slug))
+    const spec = JSON.stringify({ question: "Ship it?", kind: "question", handle: "ship", options: [{ label: "Yes" }] })
+    h.storage.askThreadQuestion({ id: "qst_a_ship", slug: "a", spec, askedAtMs: now - 10_000, handle: "ship" })
+    h.storage.answerThreadQuestion("qst_a_ship", JSON.stringify({ questionId: "q1", question: "Ship it?", chosen: ["Yes"] }), now - 9_000)
+    h.storage.setState("a", "archived")
+    h.storage.takeOverThread({ from: "a", to: "b", atMs: now - 5_000 })
+    h.storage.setState("b", "archived")
+    h.storage.takeOverThread({ from: "b", to: "c", atMs: now })
+    const pending = h.storage.undeliveredSettlements()
+    assert.deepEqual(pending.map((q) => q.thread_slug), ["c"], "owed once, to the last thread")
+    assert.equal(pending[0].carried_handle, "ship")
+    assert.equal(wakeQuestionAnswer(pending[0])?.handle, "ship")
   } finally {
     h.close()
   }

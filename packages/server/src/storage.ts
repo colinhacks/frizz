@@ -698,11 +698,17 @@ export interface ThreadContinuations {
 
 /** What a takeover moved, by kind: each moved row's id, so the worker is told what it now owns. A question
  *  is asked again on the caller under a new id (the source's row is withdrawn): `questions` lists the new ids. */
+/** A takeover's re-asked question renamed off an id the caller already used (`staging` → `staging-2`). */
+export interface QuestionRename { from: string; to: string }
+
 export interface TakeoverMoves {
   timers: string[]
   prWatches: string[]
   commandWatches: string[]
-  questions: string[]
+  /** Open questions asked again on the caller: each new row's id, and the id the worker names it by. */
+  questions: { id: string; name: string | null }[]
+  /** Ids the caller already used, so the questions asked again under them took the next free one. */
+  renamedQuestions: QuestionRename[]
   /** Answers (and dismissals) the human gave the source that had not reached its worker yet, copied onto
    *  the caller to be delivered there once: the new rows' ids. */
   answers: string[]
@@ -1241,6 +1247,8 @@ export interface Storage {
   /** THE TAKEOVER'S MOVE, in one transaction (router takeoverThread): everything `from` registered that
    *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
   takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
+  /** The ids takeOverThread would rename the source's open questions to, read before it runs. */
+  takeoverQuestionRenames(from: string, to: string): QuestionRename[]
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -2825,8 +2833,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // caller, settled as it was and undelivered, and the scheduler delivers the copy there like any other.
   // The source keeps its row, answer and all, for its own history, marked delivered so a reopened source
   // never delivers it a second time: it was delivered, to the thread now doing the work.
-  const undeliveredSettlementRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null; state: string; answer: string | null; settled_at: number | null }>(
-    "SELECT id, spec, handle, state, answer, settled_at FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
+  const undeliveredSettlementRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null; carried_handle: string | null; carried_spec: string | null; state: string; answer: string | null; settled_at: number | null }>(
+    "SELECT id, spec, handle, carried_handle, carried_spec, state, answer, settled_at FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
   )
   const insertCarriedSettlementStmt = scope.prepare(`
     INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, carried_handle, carried_spec, asked_at, settled_at)
@@ -2863,6 +2871,34 @@ export function createStorage(source: string | Database, projectId: string): Sto
     }
     try { walk(JSON.parse(row.spec)) } catch { /* unreadable: no ids */ }
     return out.map((id) => id.toLowerCase())
+  }
+  // THE IDS AN OPEN QUESTION IS ASKED AGAIN UNDER. Its own, unless the caller already used one: then the
+  // first free `<id>-2`, `-3`, … (valid in the worker id grammar, at most 64 characters), never one the
+  // caller used or another of the source's open questions keeps. Planned before the handoff is written
+  // (router takeoverThread), so the handoff, the reply and the answer wake all name it the same way.
+  const planQuestionRenames = (from: string, to: string): Map<string, string> => {
+    const callerIds = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
+    const sourceIds = [...new Set(openQuestionRowsStmt.all(from).flatMap(questionIds))]
+    const taken = new Set([...callerIds, ...sourceIds])
+    const renames = new Map<string, string>()
+    for (const name of sourceIds) {
+      if (!callerIds.has(name)) continue
+      let next = name
+      for (let n = 2; taken.has(next); n++) next = `${name.slice(0, 64 - `-${n}`.length)}-${n}`
+      taken.add(next)
+      renames.set(name, next)
+    }
+    return renames
+  }
+  const renameQuestionIds = (spec: string, renames: ReadonlyMap<string, string>): string => {
+    const walk = (q: Record<string, unknown>): Record<string, unknown> => {
+      const handle = typeof q.handle === "string" ? renames.get(q.handle.toLowerCase()) ?? q.handle : q.handle
+      const options = Array.isArray(q.options)
+        ? q.options.map((o: Record<string, unknown>) => Array.isArray(o.followUps) ? { ...o, followUps: o.followUps.map(walk) } : o)
+        : q.options
+      return { ...q, ...(handle !== undefined ? { handle } : {}), ...(options !== undefined ? { options } : {}) }
+    }
+    try { return JSON.stringify(walk(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
   }
   const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
   // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
@@ -2933,22 +2969,23 @@ export function createStorage(source: string | Database, projectId: string): Sto
     moveCommandWatchesStmt.run(to, from)
     const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
     // An open question asked again on the caller keeps the old worker's ids, so the new worker can name it
-    // as the handoff does, UNLESS the caller already used one of them: then it is asked without its ids
-    // and goes by its minted `qst_…` alone (the reply lists it so), and the caller's own question keeps
-    // its name. One name never means two of the caller's questions.
-    const callerIds = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
+    // as the handoff does, except an id the caller already used, which takes the next free one
+    // (planQuestionRenames): the caller's own question keeps its name, and one name never means two.
+    const renames = planQuestionRenames(from, to)
     const questions = openQuestionRowsStmt.all(from).map((q) => {
       withdrawMovedQuestionStmt.run(atMs, q.id)
       const id = newQuestionId()
-      const collides = questionIds(q).some((name) => callerIds.has(name))
-      askThreadQuestionStmt.run({ id, slug: to, spec: collides ? withoutQuestionIds(q.spec) : q.spec, handle: collides ? null : q.handle, askedAtMs: atMs })
-      return id
+      const handle = q.handle ? renames.get(q.handle.toLowerCase()) ?? q.handle : null
+      askThreadQuestionStmt.run({ id, slug: to, spec: renames.size ? renameQuestionIds(q.spec, renames) : q.spec, handle, askedAtMs: atMs })
+      return { id, name: handle }
     })
+    const renamedQuestions = [...renames].map(([from, to]) => ({ from, to }))
     const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
       const id = `${CARRIED_QUESTION_ID_PREFIX}${randomUUID().replace(/-/g, "").slice(0, 12)}`
       insertCarriedSettlementStmt.run({
         id, slug: to, spec: withoutQuestionIds(q.spec), state: q.state, answer: q.answer,
-        carriedHandle: q.handle, carriedSpec: q.spec, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
+        // A settlement already carried here from an earlier takeover keeps the ids it was carried with.
+        carriedHandle: q.carried_handle ?? q.handle, carriedSpec: q.carried_spec ?? q.spec, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
       })
       markCarriedSettlementStmt.run(q.id)
       return id
@@ -3002,7 +3039,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       clearPinStmt.run(from)
     }
     linkContinuedStmt.run(from, at, to)
-    return { timers, prWatches, commandWatches, questions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
+    return { timers, prWatches, commandWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
   })
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
   // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the
@@ -3759,6 +3796,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       return { ...(from ? { from } : {}), into }
     },
     takeOverThread: (move) => takeOverThreadTxn(move),
+    takeoverQuestionRenames: (from, to) => [...planQuestionRenames(from, to)].map(([from, to]) => ({ from, to })),
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),

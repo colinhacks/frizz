@@ -44,7 +44,13 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
   if (moves.prWatches.length) owned.push(`- **PR, issue and run watches**: ${list(moves.prWatches)}. Their wakes come to you now.`)
   if (moves.commandWatches.length) owned.push(`- **Monitors and checks**: ${list(moves.commandWatches)}.`)
   if (moves.timers.length) owned.push(`- **Timers**: ${list(moves.timers)}. Each prompt was written by the old worker to itself; read it as a note from it.`)
-  if (moves.questions.length) owned.push(`- **Open questions** to the human: ${list(moves.questions)}. The answer comes to you.`)
+  if (moves.questions.length) {
+    const renamed = moves.renamedQuestions.map((r) => `\`${r.from}\` is \`${r.to}\` here`)
+    owned.push(
+      `- **Open questions** to the human: ${list(moves.questions.map((q) => q.name ?? q.id))}. The answer comes to you.` +
+        (renamed.length ? ` You had used some of its ids yourself, so ${renamed.join(", ")}.` : ""),
+    )
+  }
   if (moves.answers.length) owned.push(`- **Answers the human gave it** that it never read: ${list(moves.answers)}. Frizz delivers them to you next.`)
   if (moves.goal) owned.push("- **Its goal**, the text Frizz re-sends: `frizzctl goal get` reads it back.")
   if (moves.children.length) owned.push(`- **Child threads**, which now report to you: ${list(moves.children)}.`)

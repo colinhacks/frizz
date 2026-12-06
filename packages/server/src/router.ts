@@ -3840,6 +3840,7 @@ export function createRouter(ctx: AppContext) {
             source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
             messages: whole.messages,
             ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
+            renamedQuestions: ctx.storage.takeoverQuestionRenames(source.slug, caller.slug),
           })
           let handoffPath: string
           try {

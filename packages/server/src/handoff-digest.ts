@@ -53,6 +53,9 @@ export interface HandoffDigestInput {
   messages: readonly TranscriptMessage[]
   compactionSummary?: string
   maxChars?: number
+  /** The source's open questions asked again on the new thread under another id (storage
+   *  takeoverQuestionRenames), so the handoff says which id its fences now mean. */
+  renamedQuestions?: readonly { from: string; to: string }[]
 }
 
 export interface HandoffDigest {
@@ -196,6 +199,9 @@ export function buildHandoffDigest(input: HandoffDigestInput): HandoffDigest {
       "without a model: every human and agent message as it was written, each tool call as one line, and tool output " +
       "only for the last turn. Files are not copied here: read the checkout, `git status` and `git diff` for the current state.",
     ...(source.stopped ? ["", source.stopped] : []),
+    ...(input.renamedQuestions?.length
+      ? ["", `Questions it asked under an id your thread already used are asked again under a new one, and their answers come back under it: ${input.renamedQuestions.map((r) => `\`${r.from}\` is now \`${r.to}\``).join(", ")}.`]
+      : []),
   ].join("\n")
   const summaryBlock = summary
     ? [
