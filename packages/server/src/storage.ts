@@ -242,6 +242,12 @@ export interface SessionRow {
   // release lands as is stamped at the rest, after any steps or question that rest handed over; this is
   // what lets the fold's reader put the human's words back at the instant they were written.
   held_releases?: string | null
+  // A TAKEOVER (`frizzctl takeover`, router takeoverThread): the thread this one continued, on another
+  // harness, and the instant it did. Both NULL on every thread that took nothing over. Read the other way
+  // round too — the rows naming a slug here are the threads that continued it (threadContinuations). A
+  // column of its own rather than anything fork-shaped: nothing about it changes how the transcript folds.
+  continued_from_slug?: string | null
+  continued_at?: string | null
 }
 
 /** Whether `row`'s worker was taught the MCP tools rather than the command line, and so still needs
@@ -665,6 +671,33 @@ export interface ThreadHumanInteractionRow {
   thread_slug: string
   kind: ThreadHumanInteractionKind
   at: string // ISO8601 UTC
+}
+
+/** One end of a takeover link: the other thread, by slug and title, and when the takeover happened. */
+export interface ThreadContinuationLink {
+  slug: string
+  title: string
+  at: string // ISO8601 UTC
+}
+export interface ThreadContinuations {
+  from?: ThreadContinuationLink
+  into: ThreadContinuationLink[]
+}
+
+/** What a takeover moved, by kind: each moved row's id, so the worker is told what it now owns. */
+export interface TakeoverMoves {
+  timers: string[]
+  prWatches: string[]
+  commandWatches: string[]
+  questions: string[]
+  worktrees: { id: string; path: string }[]
+  links: string[]
+  children: string[]
+  /** The goal moved onto the caller; false when the source had none, or the caller already had its own. */
+  goal: boolean
+  /** The goal stayed on the source because the caller already had one of its own. */
+  goalKept: boolean
+  pinned: boolean
 }
 
 // ---- THE PER-THREAD REGISTRIES, READ WHOLE -------------------------------------------------------
@@ -1184,6 +1217,12 @@ export interface Storage {
   setWorkerSurface(slug: string, surface: "cli"): void
   /** Link a child thread to the thread that spawned it — see SessionRow.parent_slug. */
   setParentSlug(slug: string, parentSlug: string): void
+  /** A takeover's links, both ways — see SessionRow.continued_from_slug. `from` is the thread this one
+   *  continued; `into` the threads that continued this one (one in practice; takeoverThread refuses a second). */
+  threadContinuations(slug: string): ThreadContinuations
+  /** THE TAKEOVER'S MOVE, in one transaction (router takeoverThread): everything `from` registered that
+   *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
+  takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -1330,6 +1369,9 @@ export const STORAGE_SCHEMA = `
       held_releases TEXT,
       -- SessionRow.leave_pinned_at. Also in the ALTER list below.
       leave_pinned_at TEXT,
+      -- SessionRow.continued_from_slug / continued_at (a takeover). Both in the ALTER list below.
+      continued_from_slug TEXT,
+      continued_at TEXT,
       -- THE RECURRING PROMPT (scheduler.ts SOURCES 4, 5 and 7): one text, three independent triggers —
       -- every time the thread rests, every N ms on a clock, and/or every time its context is compacted.
       -- All flags 0 = off; there is no separate enable column, because another flag could only ever
@@ -1691,7 +1733,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "continued_from_slug TEXT", "continued_at TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -2725,6 +2767,114 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
   const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ? WHERE project_id = @project_id AND slug = ?")
+  // ---- A TAKEOVER (router takeoverThread) ----
+  const continuedFromStmt = scope.prepare<[string], { slug: string; title: string | null; continued_from_slug: string; continued_at: string | null }>(
+    "SELECT slug, title, continued_from_slug, continued_at FROM session WHERE project_id = @project_id AND slug = ? AND continued_from_slug IS NOT NULL",
+  )
+  const continuedIntoStmt = scope.prepare<[string], { slug: string; title: string | null; continued_at: string | null }>(
+    "SELECT slug, title, continued_at FROM session WHERE project_id = @project_id AND continued_from_slug = ? ORDER BY continued_at, slug",
+  )
+  const sessionTitleStmt = scope.prepare<[string], { title: string | null }>("SELECT title FROM session WHERE project_id = @project_id AND slug = ?")
+  // Only what is still LIVE moves: an armed timer or watcher, an open question. A fired, dropped or
+  // answered row is the source's history, and stays with the transcript it belongs to.
+  const armedTimerIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_timer WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const moveTimersStmt = scope.prepare("UPDATE thread_timer SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const armedPrWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM pr_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const movePrWatchesStmt = scope.prepare("UPDATE pr_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const armedCommandWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM command_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const moveCommandWatchesStmt = scope.prepare("UPDATE command_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const openQuestionIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open'")
+  // RE-STAMPED to the takeover: a card sits at the rest after the instant it was asked (web questionAnchor),
+  // and the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next
+  // rest, and it stands as the thread's ask until the human next types (question-fences standingQuestions).
+  const moveQuestionsStmt = scope.prepare("UPDATE thread_question SET thread_slug = ?, asked_at = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'open'")
+  const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
+  // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
+  // the caller's own row.
+  const moveWorktreesStmt = scope.prepare("UPDATE OR IGNORE thread_worktree SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ?")
+  const dropWorktreesStmt = scope.prepare("DELETE FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ?")
+  const linkIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
+  const moveLinksStmt = scope.prepare("UPDATE OR IGNORE thread_link SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ?")
+  const dropLinksStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
+  const childSlugsStmt = scope.prepare<[string], { slug: string }>("SELECT slug FROM session WHERE project_id = @project_id AND parent_slug = ?")
+  const moveChildrenStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND parent_slug = ?")
+  // The goal is COPIED as a fresh arming (armed now, nothing fired yet) onto a caller with none, then
+  // cleared on the source. A caller that already has a goal of its own keeps it.
+  const copyGoalStmt = scope.prepare(`
+    UPDATE session SET
+      recurring_prompt = src.recurring_prompt,
+      recurring_on_rest = src.recurring_on_rest,
+      recurring_on_schedule = src.recurring_on_schedule,
+      recurring_on_compact = src.recurring_on_compact,
+      recurring_interval_ms = src.recurring_interval_ms,
+      recurring_armed_at = @at,
+      recurring_rest_fired_at = NULL,
+      recurring_schedule_fired_at = NULL,
+      recurring_compact_fired_at = NULL
+    FROM (SELECT recurring_prompt, recurring_on_rest, recurring_on_schedule, recurring_on_compact, recurring_interval_ms
+          FROM session WHERE project_id = @project_id AND slug = @from) AS src
+    WHERE session.project_id = @project_id AND session.slug = @to
+  `)
+  const clearGoalStmt = scope.prepare(`
+    UPDATE session SET recurring_prompt = NULL, recurring_on_rest = 0, recurring_on_schedule = 0, recurring_on_compact = 0,
+      recurring_interval_ms = NULL, recurring_armed_at = NULL, recurring_rest_fired_at = NULL,
+      recurring_schedule_fired_at = NULL, recurring_compact_fired_at = NULL
+    WHERE project_id = @project_id AND slug = ?
+  `)
+  // The title travels with its provenance, so a worker title stays the worker's to change and a human's
+  // stays locked: the new thread is the same work under the same name.
+  const copyTitleStmt = scope.prepare(`
+    UPDATE session SET title = src.title, title_auto = src.title_auto, title_locked = src.title_locked, title_agent = src.title_agent
+    FROM (SELECT title, title_auto, title_locked, title_agent FROM session WHERE project_id = @project_id AND slug = @from AND title IS NOT NULL) AS src
+    WHERE session.project_id = @project_id AND session.slug = @to
+  `)
+  const movePinStmt = scope.prepare(`
+    UPDATE session SET pinned_at = src.pinned_at
+    FROM (SELECT pinned_at FROM session WHERE project_id = @project_id AND slug = @from AND pinned_at IS NOT NULL) AS src
+    WHERE session.project_id = @project_id AND session.slug = @to
+  `)
+  const clearPinStmt = scope.prepare("UPDATE session SET pinned_at = NULL WHERE project_id = @project_id AND slug = ?")
+  const linkContinuedStmt = scope.prepare("UPDATE session SET continued_from_slug = ?, continued_at = ? WHERE project_id = @project_id AND slug = ?")
+  const takeOverThreadTxn = db.transaction((move: { from: string; to: string; atMs: number }): TakeoverMoves => {
+    const { from, to, atMs } = move
+    const at = new Date(atMs).toISOString()
+    const ids = (rows: { id: string }[]) => rows.map((r) => r.id)
+    const timers = ids(armedTimerIdsStmt.all(from))
+    moveTimersStmt.run(to, from)
+    const prWatches = ids(armedPrWatchIdsStmt.all(from))
+    movePrWatchesStmt.run(to, from)
+    const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
+    moveCommandWatchesStmt.run(to, from)
+    const questions = ids(openQuestionIdsStmt.all(from))
+    moveQuestionsStmt.run(to, atMs, from)
+    const worktrees = worktreeRowsStmt.all(from)
+    moveWorktreesStmt.run(to, from)
+    dropWorktreesStmt.run(from)
+    const links = ids(linkIdsStmt.all(from))
+    moveLinksStmt.run(to, from)
+    dropLinksStmt.run(from)
+    const children = childSlugsStmt.all(from).map((r) => r.slug).filter((slug) => slug !== to)
+    moveChildrenStmt.run(to, from)
+    // The caller never stays its own parent's child: the source spawning it as a child is now moot.
+    parentSlugStmt.run(null, to)
+    const source = selOne.get(from)
+    const target = selOne.get(to)
+    const sourceGoal = !!source?.recurring_prompt
+    const goalKept = sourceGoal && !!target?.recurring_prompt
+    const goal = sourceGoal && !goalKept
+    if (goal) {
+      copyGoalStmt.run({ from, to, at })
+      clearGoalStmt.run(from)
+    }
+    copyTitleStmt.run({ from, to })
+    const pinned = !!source?.pinned_at
+    if (pinned) {
+      movePinStmt.run({ from, to })
+      clearPinStmt.run(from)
+    }
+    linkContinuedStmt.run(from, at, to)
+    return { timers, prWatches, commandWatches, questions, worktrees, links, children, goal, goalKept, pinned }
+  })
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
   // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the
   // board reads it to keep the composer selector on the pick (resolveSessionProfile), and the observed
@@ -2895,6 +3045,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     parent_slug: row.parent_slug ?? null,
     child_reported_at: row.child_reported_at ?? null,
     held_releases: row.held_releases ?? null,
+    continued_from_slug: row.continued_from_slug ?? null,
+    continued_at: row.continued_at ?? null,
   })
 
   const getAdoptionRuntimeSnapshot = db.transaction((slug: string) => ({
@@ -3468,6 +3620,16 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setAcpAgent: (slug, agentId) => void acpAgentStmt.run(agentId, slug),
     setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
     setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
+    threadContinuations: (slug) => {
+      const titled = (s: string, title: string | null | undefined) => title?.trim() || s
+      const own = continuedFromStmt.get(slug)
+      const from = own
+        ? { slug: own.continued_from_slug, title: titled(own.continued_from_slug, sessionTitleStmt.get(own.continued_from_slug)?.title), at: own.continued_at ?? new Date(0).toISOString() }
+        : undefined
+      const into = continuedIntoStmt.all(slug).map((r) => ({ slug: r.slug, title: titled(r.slug, r.title), at: r.continued_at ?? new Date(0).toISOString() }))
+      return { ...(from ? { from } : {}), into }
+    },
+    takeOverThread: (move) => takeOverThreadTxn(move),
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),

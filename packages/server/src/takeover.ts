@@ -1,0 +1,68 @@
+// `frizzctl takeover`: the words the taking-over worker reads back (router takeoverThread does the act).
+//
+// Kept apart from the router so the reply is testable without a server: it is the whole of what the new
+// worker is told about the thread it now continues, so what it names must match what was moved.
+import type { LimitFault } from "./backend/types.ts"
+import { harnessName } from "./handoff-digest.ts"
+import type { TakeoverMoves } from "./storage.ts"
+
+/** One line on how the source stopped, for the digest's head and the reply, or undefined when it did
+ *  not stop on a limit Frizz recorded. */
+export function limitStopLine(fault: LimitFault | undefined): string | undefined {
+  if (!fault) return undefined
+  const which = fault.window === "session" ? "its five-hour usage limit"
+    : fault.window === "weekly" ? "its weekly usage limit"
+    : fault.window === "model" ? `its ${fault.model ?? "model"} usage limit`
+    : "a usage limit"
+  const at = Number.isFinite(Date.parse(fault.at)) ? ` at ${new Date(fault.at).toISOString().slice(0, 16).replace("T", " ")}Z` : ""
+  const reset = fault.resetClock
+    ? `, which resets at ${String(fault.resetClock.hour).padStart(2, "0")}:${String(fault.resetClock.minute).padStart(2, "0")} (${fault.resetClock.timeZone})`
+    : ""
+  return `It stopped on ${which}${at}${reset}.`
+}
+
+export interface TakeoverOrientationInput {
+  source: { slug: string; title: string; backend: string; model?: string | null; scratchDir?: string }
+  /** The caller's own harness, to say the two may differ. */
+  callerBackend: string
+  handoffPath: string
+  moves: TakeoverMoves
+  stopped?: string
+}
+
+function list(ids: readonly string[]): string {
+  return ids.map((id) => `\`${id}\``).join(", ")
+}
+
+export function takeoverOrientation(input: TakeoverOrientationInput): string {
+  const { source, moves } = input
+  const model = source.model ? `, ${source.model}` : ""
+  const owned: string[] = []
+  if (moves.worktrees.length) {
+    owned.push(`- **Worktrees**, now registered to you: ${moves.worktrees.map((w) => `\`${w.path}\``).join(", ")}. Its changes are there, committed or not.`)
+  }
+  if (moves.prWatches.length) owned.push(`- **PR, issue and run watches**: ${list(moves.prWatches)}. Their wakes come to you now.`)
+  if (moves.commandWatches.length) owned.push(`- **Monitors and checks**: ${list(moves.commandWatches)}.`)
+  if (moves.timers.length) owned.push(`- **Timers**: ${list(moves.timers)}. Each prompt was written by the old worker to itself; read it as a note from it.`)
+  if (moves.questions.length) owned.push(`- **Open questions** to the human: ${list(moves.questions)}. The answer comes to you.`)
+  if (moves.goal) owned.push("- **Its goal**, the text Frizz re-sends: `frizzctl goal get` reads it back.")
+  if (moves.children.length) owned.push(`- **Child threads**, which now report to you: ${list(moves.children)}.`)
+  if (moves.links.length) owned.push(`- **Saved links and files**: ${list(moves.links)}.`)
+  const lines = [
+    `You have taken over «${source.title}» (\`${source.slug}\`), which ran on ${harnessName(source.backend)}${model}.` +
+      (input.stopped ? ` ${input.stopped}` : "") +
+      " It is marked done now, with a link to this thread, and nothing will resume it.",
+    "",
+    `Read the handoff first: \`${input.handoffPath}\`. Frizz built it from that thread's transcript without a model: what the human and the agent wrote, each tool call as one line, and the tool output of its last turn, where it stopped. ` +
+      "Then read the checkout itself (`git status`, `git diff`): you share it, so its uncommitted work is already here, and the files are the truth where the handoff only says what was done to them.",
+    "",
+    owned.length ? "Moved to you, so it wakes you instead:" : "It had nothing registered to move to you.",
+    ...owned,
+    ...(moves.goalKept ? ["- Its goal stayed on it, because you already have one of your own."] : []),
+    "",
+    ...(source.scratchDir ? [`Its scratch directory stays where it was, and you can read it: \`${source.scratchDir}/\`. Write your own notes in yours.`] : []),
+    `Background shells and sub-agents ran inside its own runtime and did not come with it. Skills, MCP servers and sandbox rules on ${harnessName(input.callerBackend)} may differ from what it had.`,
+    "`frizzctl activity` lists everything you now have out. Carry on with the work from where it stopped.",
+  ]
+  return lines.join("\n")
+}

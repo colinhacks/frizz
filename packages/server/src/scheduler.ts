@@ -5207,6 +5207,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   function evalMonitor(service: CommandWatchService, w: CommandWatchRow, nowMs: number): void {
     const live = monitors.get(w.id)
+    // A TAKEOVER moved the row to another thread (router takeoverThread). The script keeps running, and
+    // its events go to whoever owns the row now, not to the thread that started it, which is archived.
+    if (live && live.slug !== w.thread_slug) live.slug = w.thread_slug
     const row = deps.storage.getSession(w.thread_slug)
     // An ARCHIVED thread's monitor stays armed, as its checks do, but its script does not run: nothing can
     // be woken. Reopened, the next pass starts it again.
@@ -5266,6 +5269,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     const w = deps.storage.getCommandWatch(live.id)
+    if (w && w.thread_slug !== live.slug) live.slug = w.thread_slug // moved by a takeover, see evalMonitor
     const row = deps.storage.getSession(live.slug)
     if (!w || !threadIsLive(row)) return
     enqueueCommandWatchWake(
@@ -5290,6 +5294,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // script exits, only when the server does.
     const w = deps.storage.getCommandWatch(live.id)
     if (!w || w.state !== "armed") return
+    if (w.thread_slug !== live.slug) live.slug = w.thread_slug // moved by a takeover, see evalMonitor
     if (live.registration) {
       live.registration.exited = { at: new Date(run.finishedAtMs).toISOString(), outcome: run.outcome, exitCode: run.exitCode, output: run.output }
       deps.storage.settleCommandWatch(live.id, "passed", atMs)

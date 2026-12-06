@@ -4808,6 +4808,49 @@ function fixedSnapshot(source: TranscriptSourceBinding): FixedTranscriptSnapshot
   }
 }
 
+/** A thread that continued another, or was continued by one (`frizzctl takeover`, router takeoverThread):
+ *  drawn as a divider with a link to the other thread, at the instant of the takeover. It rides the same
+ *  splice as Snooze and Mark as done, so the "Continued in" line on the original takes the place of the
+ *  "Marked as done" the takeover's archive draws at the same slot, rather than stacking under it. */
+export interface ContinuationMark {
+  id: string
+  kind: "continued-from" | "continued-in"
+  at: string // ISO8601 UTC
+  slug: string
+  title: string
+}
+export type TranscriptLifecycleMark = ThreadHumanInteractionRow | ContinuationMark
+
+function isContinuationMark(mark: TranscriptLifecycleMark): mark is ContinuationMark {
+  return mark.kind === "continued-from" || mark.kind === "continued-in"
+}
+
+function continuationMessage(mark: ContinuationMark): TranscriptMessage {
+  const direction = mark.kind === "continued-from" ? "from" : "in"
+  return {
+    sourceId: `continuation:${direction}:${mark.slug}`,
+    role: "assistant",
+    kind: "event",
+    boundary: "human",
+    continuation: { direction, slug: mark.slug, title: mark.title },
+    text: `Continued ${direction} «${mark.title}»`,
+    tools: [],
+    parts: [],
+    at: mark.at,
+  }
+}
+
+/** Everything spliced into a thread's projection as a lifecycle divider: its human interactions and its
+ *  takeover links, in time order. */
+export function threadLifecycleMarks(storage: Pick<Storage, "listHumanInteractions"> & Partial<Pick<Storage, "threadContinuations">>, slug: string): TranscriptLifecycleMark[] {
+  const marks: TranscriptLifecycleMark[] = [...storage.listHumanInteractions(slug)]
+  const links = typeof storage.threadContinuations === "function" ? storage.threadContinuations(slug) : undefined
+  if (!links) return marks
+  if (links.from) marks.push({ id: `from:${links.from.slug}`, kind: "continued-from", at: links.from.at, slug: links.from.slug, title: links.from.title })
+  for (const into of links.into) marks.push({ id: `in:${into.slug}`, kind: "continued-in", at: into.at, slug: into.slug, title: into.title })
+  return marks.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
+
 /** Splice durable human lifecycle interactions (Snooze / Mark as done) chronologically into a projected
  *  transcript as `boundary: "human"` dividers. Runs BEFORE `projectSignOffs` over the whole projection so
  *  sign-off restatement checks, pagination cursors and the web's stretch-folding all agree on the exact
@@ -4815,7 +4858,7 @@ function fixedSnapshot(source: TranscriptSourceBinding): FixedTranscriptSnapshot
  *  onto the latest one so rapid re-snoozes or snooze → done never stack duplicate hairlines. */
 export function spliceHumanInteractions(
   messages: readonly TranscriptMessage[],
-  interactions: readonly ThreadHumanInteractionRow[],
+  interactions: readonly TranscriptLifecycleMark[],
 ): TranscriptMessage[] {
   if (interactions.length === 0 || messages.length === 0) return [...messages]
   let firstMs: number | undefined
@@ -4830,7 +4873,7 @@ export function spliceHumanInteractions(
   })
   if (firstMs === undefined) return [...messages]
 
-  const atSlot = new Map<number, ThreadHumanInteractionRow>()
+  const atSlot = new Map<number, TranscriptLifecycleMark>()
   for (const ev of interactions) {
     const evMs = Date.parse(ev.at)
     if (!Number.isFinite(evMs) || evMs < firstMs) continue
@@ -4846,7 +4889,9 @@ export function spliceHumanInteractions(
   for (let i = 0; i < messages.length; i++) {
     out.push(messages[i])
     const ev = atSlot.get(i)
-    if (ev) {
+    if (ev && isContinuationMark(ev)) {
+      out.push(continuationMessage(ev))
+    } else if (ev) {
       out.push({
         sourceId: `human-interaction:${ev.id}`,
         role: "assistant",
@@ -4869,7 +4914,7 @@ export function spliceHumanInteractions(
 // busy board, where these queue behind each other and behind the tailer tick). It now shares the SAME
 // retained fold as readTranscript (see retainedFoldEntry): an unchanged file costs no parse work, a live
 // one costs only the appended delta, and the two readers no longer fold the same bytes twice.
-function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, humanInteractions: readonly ThreadHumanInteractionRow[] = []): TranscriptMessage[] {
+function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, humanInteractions: readonly TranscriptLifecycleMark[] = []): TranscriptMessage[] {
   const prefix = `${snapshot.backend}:${snapshot.nativeId}`
   // The codex projector parses a rollout whole — no incremental fold to retain, and rollouts are small.
   // It emits no queued bubbles today (codex's gray bubbles come only from the delivery ledger, which
@@ -5302,6 +5347,33 @@ export async function readLatestThreadFiles(
   return threadFilesOf(project, storage, slug, projected)
 }
 
+/**
+ * The WHOLE projection of a thread's transcript, oldest first, with the file it was read from: what the
+ * takeover's handoff digest is built over (handoff-digest.ts). Not readThreadTranscript, which answers the
+ * latest WINDOW (MAX_MESSAGES, LATEST_WINDOW_MAX_BYTES), so on a long thread it would hand over only its
+ * last few hundred messages and drop the task they were all about. Every harness, through the same
+ * projector the paged reader uses. Call transcriptFoldCaughtUp first on a big Claude file.
+ */
+export function readWholeThreadTranscript(
+  project: Project,
+  storage: Storage,
+  slug: string,
+  backendFor?: (kind?: string) => AgentBackend,
+): { messages: readonly TranscriptMessage[]; path?: string; backend?: TranscriptSourceBinding["backend"] } {
+  return withHeldTranscriptFiles(() => {
+    let source = sourceForThread(project, storage, slug, backendFor)
+    let snapshot = source ? fixedSnapshot(source) : undefined
+    if (!snapshot) {
+      const discovered = discoveredClaudeSource(project, storage, slug)
+      const discoveredSnapshot = discovered ? fixedSnapshot(discovered) : undefined
+      if (!discovered || !discoveredSnapshot) return { messages: [], ...(source ? { path: source.path, backend: source.backend } : {}) }
+      source = discovered
+      snapshot = discoveredSnapshot
+    }
+    return { messages: projectSnapshot(snapshot, false, threadLifecycleMarks(storage, slug)), path: source!.path, backend: snapshot.backend }
+  })
+}
+
 async function threadFilesOf(project: Project, storage: Storage, slug: string, projected: readonly TranscriptMessage[]): Promise<ThreadFiles> {
   // The checkouts this thread registered as its own each get a "Changes" group read off git
   // (worktree-changes.ts), and its scratch directory a group listing the folder (scratch-files.ts). A file
@@ -5350,7 +5422,7 @@ function readLatestThreadPage(
     snapshot = truncatedSnapshot(snapshot, coldAt)
   }
   const cold = coldAt !== undefined
-  const humanInteractions = storage.listHumanInteractions(slug)
+  const humanInteractions = threadLifecycleMarks(storage, slug)
   let projected = projectSnapshot(snapshot, cold, humanInteractions)
   // Match the legacy reader's gated, bounded drift recovery for old Claude sessions whose real file
   // was minted under a different native id. The cursor binds that discovered id; the follow-up read
@@ -5421,7 +5493,7 @@ export function readEarlierThreadTranscriptPage(
   if (digestPrefix(snapshot, payload.snapshotBytes) !== payload.prefixDigest) {
     throw new Error("transcript cursor is stale because prior transcript bytes changed")
   }
-  const projected = projectSnapshot(snapshot, false, storage.listHumanInteractions(slug))
+  const projected = projectSnapshot(snapshot, false, threadLifecycleMarks(storage, slug))
   const anchor = projected.findIndex((message) => message.sourceId === payload.anchorSourceId)
   if (anchor < 0) throw new Error("transcript cursor boundary is no longer present")
   const page = pageProjectedTranscript(projected, anchor)

@@ -25,6 +25,8 @@ import {
   type QuestionAnswer,
   SteerThreadInput,
   SteerThreadResult,
+  TakeoverThreadInput,
+  TakeoverThreadResult,
   SpawnThreadInput,
   SpawnThreadResult,
   SpawnChildInput,
@@ -250,6 +252,7 @@ import {
   readLatestThreadTranscriptPageWithFiles,
   readLatestThreadFiles,
   readClaudeTranscriptOpening,
+  readWholeThreadTranscript,
   transcriptFoldCaughtUp,
   readTranscriptFile,
   readCodexTranscriptFile,
@@ -263,11 +266,14 @@ import { openableFileRoots } from "./project.ts"
 import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } from "./worktree-changes.ts"
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
+import { buildHandoffDigest, readClaudeCompactionSummary } from "./handoff-digest.ts"
+import { limitStopLine, takeoverOrientation } from "./takeover.ts"
+import { scratchRoot } from "./scratch-files.ts"
 import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSearchRefusal, listItems, hydrateIssue, hydratePr, renderGithubPrompt, effectiveTemplate, DEFAULT_GITHUB_PROMPT } from "./github.ts"
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -3738,6 +3744,105 @@ export function createRouter(ctx: AppContext) {
           throw err
         })
         return { ...receipt, project: target.project }
+      }),
+    }),
+
+    // ONE THREAD TAKING OVER ANOTHER — `frizzctl takeover` (plans: "Continue in another agent"). A thread
+    // runs on one harness for life, so when that harness's account is out the work moves to a NEW thread
+    // on another harness, which the human starts from the prompt box and tells to take the old one over.
+    // That worker calls this, and Frizz moves the old thread's state to it:
+    //
+    //   1. the HANDOFF DIGEST (handoff-digest.ts), built from Frizz's own projection of the source's
+    //      transcript with no model, written to the caller's scratch directory as handoff.md;
+    //   2. the source goes to DONE through the same act as the Done button (completeThreadAsDone), which
+    //      also ends its limit pause: an archived thread is never auto-resumed (scheduler, limit resume);
+    //   3. its LIVE REGISTRATIONS move onto the caller in one transaction (storage takeOverThread): armed
+    //      timers and PR/issue/run watches, monitors and checks, open questions, registered worktrees,
+    //      saved links, child threads, its goal, title and pin — everything that would otherwise wake a
+    //      thread that can no longer run;
+    //   4. a LINK both ways (`continued_from_slug`), drawn as a divider in each transcript.
+    //
+    // REFUSED while the source is mid-turn or may have background work alive (mayHaveLiveBackgroundWork,
+    // the gate the model step-down uses): a shell or a sub-agent lives inside the source's own runtime and
+    // cannot cross harnesses, and the archive would stop it. Refused too for a source another thread
+    // already continued, for a caller that already continues one, and for the caller itself.
+    // Within ONE project: the two threads share a checkout, which is what makes a text handoff enough.
+    takeoverThread: mutation({
+      input: TakeoverThreadInput,
+      output: TakeoverThreadResult,
+      handler: ({ input }) => audit("takeoverThread", {
+        project: thisProject,
+        thread: input.source,
+        detail: { into: input.from },
+      }, async (): Promise<TakeoverThreadResult> => {
+        const caller = ctx.storage.getSession(input.from)
+        if (!caller) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+        const source = threadNamed(ctx.storage, input.source)
+        if (!source) {
+          const { matches } = findBoardThreads(input.source, await searchableBoards(), { limit: 5 })
+          const here = matches.filter((m) => m.project.slug === projectSlugOf(ctx.project.id))
+          if (here.length) {
+            const named = here.map((m) => `\`${m.slug}\` «${m.title}» (${m.band})`)
+            throw new RpcRefusal(`no thread here has the slug \`${input.source}\`, so nothing was taken over. Threads whose name matches it: ${named.join("; ")}. Pass the slug of the one the human means`)
+          }
+          if (matches.length) {
+            throw new RpcRefusal(`\`${input.source}\` is not a thread of this project, and a takeover only moves a thread within its own project: the two share a checkout. Start the new thread on that thread's project`)
+          }
+          throw new RpcRefusal(`no thread has the slug \`${input.source}\`, so nothing was taken over. \`frizzctl threads --find <words>\` finds a thread by its name`)
+        }
+        if (source.slug === caller.slug) throw new RpcRefusal("That is your own thread. `frizzctl takeover` moves ANOTHER thread's work onto yours")
+        const already = ctx.storage.threadContinuations(source.slug).into[0]
+        if (already) throw new RpcRefusal(`«${threadTitleOf(source)}» was already taken over by «${already.title}» (\`${already.slug}\`), so nothing was moved`)
+        const continues = ctx.storage.threadContinuations(caller.slug).from
+        if (continues) throw new RpcRefusal(`This thread already continues «${continues.title}» (\`${continues.slug}\`), and one thread takes over one other`)
+        const archived = source.state === "archived" || source.archived === 1
+        const tele = ctx.tailer.get(source.slug)
+        // An archived source has no runtime left to be working in: the archive stopped it.
+        if (!archived) {
+          if (tele?.turn === "in-flight") {
+            throw new RpcRefusal(`«${threadTitleOf(source)}» is mid-turn, so nothing was taken over. A thread is taken over only once it has stopped, so the two never do the same work at once`)
+          }
+          if (mayHaveLiveBackgroundWork(tele)) {
+            throw new RpcRefusal(tele
+              ? `«${threadTitleOf(source)}» still has a background shell or sub-agent running, so nothing was taken over: those live inside its own runtime and cannot move to yours. Ask the human to let it finish or stop it, then run this again`
+              : `Frizz cannot read «${threadTitleOf(source)}»'s state yet, so it cannot rule out background work still running in it, and nothing was taken over. Run this again in a moment`)
+          }
+        }
+        await transcriptFoldCaughtUp(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+        const whole = readWholeThreadTranscript(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+        const stopped = limitStopLine(tele?.limitFault)
+        const sourceView = { slug: source.slug, title: threadTitleOf(source), backend: source.backend ?? "claude", model: source.model ?? tele?.model ?? null }
+        const digest = buildHandoffDigest({
+          source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
+          messages: whole.messages,
+          ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
+        })
+        const scratch = scratchRoot(ctx.project.dir, caller.session_id)
+        if (!scratch) throw new RpcRefusal(`the calling thread ${caller.slug} has no scratch directory to write the handoff to`)
+        mkdirSync(scratch, { recursive: true })
+        const handoffPath = join(scratch, "handoff.md")
+        writeFileSync(handoffPath, digest.text)
+        if (!archived) {
+          const done = await completeThreadAsDone(source, true)
+          if (done.needsConfirmation) throw new RpcRefusal(`«${sourceView.title}» could not be marked done, so nothing was moved`)
+        }
+        const moves = ctx.storage.takeOverThread({ from: source.slug, to: caller.slug, atMs: Date.now() })
+        // A persistent monitor's process is this server's and keeps running; the scheduler reads its new
+        // owner off the row on its next pass. Everything else is read off its row at the moment it fires.
+        ctx.transcriptChange?.emit([source.slug, caller.slug])
+        ctx.board.refresh()
+        return {
+          slug: source.slug,
+          title: sourceView.title,
+          handoffPath,
+          orientation: takeoverOrientation({
+            source: { ...sourceView, scratchDir: scratchDirRelPath(source.session_id, ctx.project.dir) },
+            callerBackend: caller.backend ?? "claude",
+            handoffPath,
+            moves,
+            ...(stopped ? { stopped } : {}),
+          }),
+        }
       }),
     }),
 
