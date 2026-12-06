@@ -556,9 +556,21 @@ export function safeQuestionAnswer(raw: string | null): QuestionAnswer | undefin
  *  nameQuestionAnswer). The board's in-flight card and the scheduler's delivery both compose from this,
  *  which is what keeps the two byte-identical — and an answer stored before the wake learned the id
  *  (2026-10-13) is named all the same, because nothing about it was missing from the row. */
-export function wakeQuestionAnswer(q: Pick<ThreadQuestionRow, "answer" | "spec" | "handle">): NamedQuestionAnswer | undefined {
+export function wakeQuestionAnswer(q: Pick<ThreadQuestionRow, "answer" | "spec" | "handle" | "carried_handle" | "carried_spec">): NamedQuestionAnswer | undefined {
   const parsed = safeQuestionAnswer(q.answer)
-  return parsed && nameQuestionAnswer(parsed, safeQuestionSpec(q.spec), q.handle)
+  return parsed && nameQuestionAnswer(parsed, wakeQuestionSpec(q), wakeQuestionName(q))
+}
+
+/** The id an answer or dismissal is NAMED by in the message the worker reads: the row's own, or, on a
+ *  takeover's carried settlement, the id the old thread asked it under (ThreadQuestionRow.carried_handle).
+ *  For the message only: nothing looks a question up by it. */
+export function wakeQuestionName(q: Pick<ThreadQuestionRow, "handle" | "carried_handle">): string | null | undefined {
+  return q.carried_handle ?? q.handle
+}
+
+/** The spec a message names follow-ups from: the carried one, with its ids, where there is one. */
+export function wakeQuestionSpec(q: Pick<ThreadQuestionRow, "spec" | "carried_spec">): AskedQuestion | undefined {
+  return safeQuestionSpec(q.carried_spec ?? q.spec)
 }
 
 /** THE ANSWER THE HUMAN HAS ALREADY SENT, WHICH THE WORKER HAS NOT SEEN YET — as the exact message the
@@ -593,7 +605,8 @@ export function answersInFlight(rows: readonly ThreadQuestionRow[], receivedAt: 
     if (Number.isFinite(userAt) && userAt >= q.settled_at) continue
     if (q.state === "dismissed") {
       const spec = safeQuestionSpec(q.spec)
-      if (spec) dismissed.push({ question: spec.question, ...(q.handle ? { handle: q.handle } : {}) })
+      const name = wakeQuestionName(q)
+      if (spec) dismissed.push({ question: spec.question, ...(name ? { handle: name } : {}) })
       continue
     }
     if (q.state !== "answered") continue

@@ -645,9 +645,21 @@ export interface ThreadQuestionRow {
    *  good; null on a question `ask` registered, which only ever had the minted `qst_…` above. Added by
    *  ALTER on older files (2026-10-13); optional so a hand-built fixture row need not spell it. */
   handle?: string | null
+  /** A TAKEOVER'S CARRIED SETTLEMENT (storage takeOverThread): the id the OLD thread's worker asked it
+   *  under, and its spec with every id in its tree. Read only by the answer wake (board wakeQuestionName,
+   *  wakeQuestionSpec), so the new worker is told what the human said under the names it will find in the
+   *  handoff. The row itself answers to no worker-visible name: its own `handle` is null, its `spec` has
+   *  no ids, and its id carries CARRIED_QUESTION_ID_PREFIX. Null on every other row. */
+  carried_handle?: string | null
+  carried_spec?: string | null
   asked_at: number
   settled_at: number | null
 }
+
+/** The id prefix of a takeover's carried settlement. It begins with `_`, which no worker id can (the
+ *  question fence's id grammar, shared question-fence.ts), so no fence, reference or `unask` a worker
+ *  writes can ever name one. */
+export const CARRIED_QUESTION_ID_PREFIX = "_carried_"
 
 /** One operator-authored steer that Frizz delivered into a sub-agent from its drawer.
  *
@@ -1662,6 +1674,10 @@ export const STORAGE_SCHEMA = `
       -- ask RPC registered. Unique per thread by the registrar's check, not a constraint, so a file that
       -- predates the column needs nothing but the ALTER below.
       handle      TEXT,
+      -- A takeover's carried settlement: the old thread's id and spec, for the answer wake only
+      -- (ThreadQuestionRow.carried_handle). Both in the ALTER list below.
+      carried_handle TEXT,
+      carried_spec   TEXT,
       asked_at    INTEGER NOT NULL,
       settled_at  INTEGER
     );
@@ -1769,6 +1785,8 @@ export function ensureStorageSchema(db: Database): void {
     // `thread_done.archive_at_rest` (2026-12-02): `frizzctl done --archive`, a thread marking itself done
     // when its human asked it to. Set until the archive lands at the turn's end (router selfArchive).
     ["thread_done", "archive_at_rest INTEGER NOT NULL DEFAULT 0"],
+    // `thread_question.carried_*` (2026-12-06): a takeover's carried settlement. See ThreadQuestionRow.
+    ["thread_question", "carried_handle TEXT"], ["thread_question", "carried_spec TEXT"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2811,14 +2829,41 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT id, spec, handle, state, answer, settled_at FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
   )
   const insertCarriedSettlementStmt = scope.prepare(`
-    INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, asked_at, settled_at)
-    VALUES (@project_id, @id, @slug, @spec, @state, @answer, 0, @handle, @askedAtMs, @settledAtMs)
+    INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, carried_handle, carried_spec, asked_at, settled_at)
+    VALUES (@project_id, @id, @slug, @spec, @state, @answer, 0, NULL, @carriedHandle, @carriedSpec, @askedAtMs, @settledAtMs)
   `)
   const markCarriedSettlementStmt = scope.prepare("UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND id = ? AND delivered = 0")
-  // A carried copy keeps its spec and the worker's ids, so its answer wake names each question as the
-  // source asked it. It is asked "now", so it can be the newest row by a name the caller also uses; the
-  // live lookups by name (question-fences handleIndex, router findOwnQuestion) prefer an OPEN row over a
-  // settled one for exactly that reason, so it never stands in for a question still waiting.
+  // THE CARRIED COPY SHARES NO NAME WITH THE CALLER'S QUESTIONS. The old thread's ids are its worker's,
+  // and the new worker writes its own, so one id can mean two questions; a copy answering to it would be
+  // found by the new thread's fences, references and `unask` in place of its own question. So the copy's
+  // id is CARRIED_QUESTION_ID_PREFIX (no worker id can begin with it), its handle is null and its spec has
+  // no ids in it. The old ids ride in carried_handle / carried_spec, which only the answer wake reads.
+  const withoutQuestionIds = (spec: string): string => {
+    const strip = (q: Record<string, unknown>): Record<string, unknown> => {
+      const { handle: _handle, options, ...rest } = q
+      return {
+        ...rest,
+        ...(Array.isArray(options) ? {
+          options: options.map((o: Record<string, unknown>) => Array.isArray(o.followUps) ? { ...o, followUps: o.followUps.map(strip) } : o),
+        } : {}),
+      }
+    }
+    try { return JSON.stringify(strip(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
+  }
+  // Every id a row answers to by name (its handle and each id in its tree), lowercased, as the fence
+  // index reads them (question-fences rowNames).
+  const callerQuestionRowsStmt = scope.prepare<[string], { handle: string | null; spec: string }>("SELECT handle, spec FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
+  const questionIds = (row: { handle: string | null; spec: string }): string[] => {
+    const out = row.handle ? [row.handle] : []
+    const walk = (q: unknown) => {
+      if (!q || typeof q !== "object") return
+      const node = q as { handle?: unknown; options?: unknown }
+      if (typeof node.handle === "string") out.push(node.handle)
+      if (Array.isArray(node.options)) for (const o of node.options) if (o && Array.isArray(o.followUps)) for (const f of o.followUps) walk(f)
+    }
+    try { walk(JSON.parse(row.spec)) } catch { /* unreadable: no ids */ }
+    return out.map((id) => id.toLowerCase())
+  }
   const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
   // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
   // the caller's own row.
@@ -2887,15 +2932,24 @@ export function createStorage(source: string | Database, projectId: string): Sto
     const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
     moveCommandWatchesStmt.run(to, from)
     const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    // An open question asked again on the caller keeps the old worker's ids, so the new worker can name it
+    // as the handoff does, UNLESS the caller already used one of them: then it is asked without its ids
+    // and goes by its minted `qst_…` alone (the reply lists it so), and the caller's own question keeps
+    // its name. One name never means two of the caller's questions.
+    const callerIds = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
     const questions = openQuestionRowsStmt.all(from).map((q) => {
       withdrawMovedQuestionStmt.run(atMs, q.id)
       const id = newQuestionId()
-      askThreadQuestionStmt.run({ id, slug: to, spec: q.spec, handle: q.handle, askedAtMs: atMs })
+      const collides = questionIds(q).some((name) => callerIds.has(name))
+      askThreadQuestionStmt.run({ id, slug: to, spec: collides ? withoutQuestionIds(q.spec) : q.spec, handle: collides ? null : q.handle, askedAtMs: atMs })
       return id
     })
     const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
-      const id = newQuestionId()
-      insertCarriedSettlementStmt.run({ id, slug: to, spec: q.spec, state: q.state, answer: q.answer, handle: q.handle, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs })
+      const id = `${CARRIED_QUESTION_ID_PREFIX}${randomUUID().replace(/-/g, "").slice(0, 12)}`
+      insertCarriedSettlementStmt.run({
+        id, slug: to, spec: withoutQuestionIds(q.spec), state: q.state, answer: q.answer,
+        carriedHandle: q.handle, carriedSpec: q.spec, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
+      })
       markCarriedSettlementStmt.run(q.id)
       return id
     })

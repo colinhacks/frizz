@@ -18,7 +18,7 @@ import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
-import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer } from "./board.ts"
+import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { completionsDueForRelay, relayMessage } from "./completion-relay.ts"
 import {
@@ -5466,7 +5466,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (q.state === "dismissed") {
           dismissedIds.push(q.id)
           const spec = safeQuestionSpec(q.spec)
-          if (spec) dismissed.push({ question: spec.question, ...(q.handle ? { handle: q.handle } : {}) })
+          const name = wakeQuestionName(q)
+          if (spec) dismissed.push({ question: spec.question, ...(name ? { handle: name } : {}) })
           continue
         }
         // Named by the worker's own id where it has one — the same stamp the board's in-flight card

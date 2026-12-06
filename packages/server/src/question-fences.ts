@@ -137,19 +137,15 @@ function rowNames(row: ThreadQuestionRow, cache: Map<string, string[]>): string[
 
 /** Every name the thread's rows answer to, each pointing at the ROOT row carrying it — as of `upTo`: only
  *  rows asked at or before that instant, and where several carry one name (an id asked again once its
- *  question settled), the OPEN one, else the one asked LAST. Ordinarily those are the same row, since an id
- *  is asked again only once it settled. A takeover breaks that: the answer it carries over from the old
- *  thread (storage takeOverThread) is stamped at the takeover, after a question the new thread may still
- *  have open under the same id, and a name must keep meaning the question still waiting. */
+ *  question settled), the one asked LAST. A takeover's copies never share a name with the new thread's
+ *  questions (storage takeOverThread), so this holds for them too. */
 export function handleIndex(rows: readonly ThreadQuestionRow[], upTo = Number.POSITIVE_INFINITY, cache = new Map<string, string[]>()): Map<string, ThreadQuestionRow> {
   const index = new Map<string, ThreadQuestionRow>()
   for (const row of rows) {
     if (row.asked_at > upTo) continue
-    const open = row.state === "open"
     for (const name of rowNames(row, cache)) {
       const known = index.get(name)
-      const knownOpen = known?.state === "open"
-      if (!known || (open && !knownOpen) || (open === knownOpen && known.asked_at <= row.asked_at)) index.set(name, row)
+      if (!known || known.asked_at <= row.asked_at) index.set(name, row)
     }
   }
   return index

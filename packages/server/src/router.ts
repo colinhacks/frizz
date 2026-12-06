@@ -236,7 +236,7 @@ import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./ru
 import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
-import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle } from "./board.ts"
+import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -1970,7 +1970,8 @@ export function createRouter(ctx: AppContext) {
     for (const q of ctx.storage.undeliveredSettlements()) {
       if (q.thread_slug !== slug || q.state !== "dismissed" || q.delivery_id) continue
       const spec = parseQuestionSpec(q.spec)
-      if (spec) out.push({ id: q.id, dismissal: { question: spec.question, ...(q.handle ? { handle: q.handle } : {}) } })
+      const name = wakeQuestionName(q)
+      if (spec) out.push({ id: q.id, dismissal: { question: spec.question, ...(name ? { handle: name } : {}) } })
     }
     return out
   }
@@ -2564,14 +2565,11 @@ export function createRouter(ctx: AppContext) {
    *  question settles (question-fences.ts), so the older rows under it are settled history. */
   function findOwnQuestion(slug: string, id: string): ThreadQuestionRow | undefined {
     const want = id.trim().toLowerCase()
-    const named = ctx.storage.listThreadQuestions(slug).filter((q) => {
+    return ctx.storage.listThreadQuestions(slug).findLast((q) => {
       if (q.id.toLowerCase() === want || q.handle?.toLowerCase() === want) return true
       const spec = parseQuestionSpec(q.spec)
       return spec ? questionHandles(spec).some((h) => h.toLowerCase() === want) : false
     })
-    // The OPEN row first, then the newest: a live lookup means the question still standing, whatever row
-    // asked later shares its name (a takeover's carried answer, storage takeOverThread).
-    return named.findLast((q) => q.state === "open") ?? named.at(-1)
   }
 
   // This thread's OPEN questions, in the shape the worker's read-back, the board and the card all use.
