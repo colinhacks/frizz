@@ -374,7 +374,8 @@ test("a description-only match is offered but not highlighted, so Enter stays th
   await page!.type(BOX, "Check /glyph")
   await page!.waitForSelector(MENU)
   assert.deepEqual(await menuRows(), ["/visual-review"])
-  assert.equal(await page!.$$eval(`${MENU} [data-expanded]`, (rows) => rows.length), 0, "nothing is highlighted")
+  assert.equal(await page!.$$eval(`${MENU} [data-selected]`, (rows) => rows.length), 0, "nothing is selected")
+  assert.equal(await page!.$$eval(`${MENU} [data-expanded] [data-full-description]`, (rows) => rows.length), 1, "but the match reads in full")
   await page!.keyboard.press("Enter")
   // The box's own Enter, whatever it does there (this fixture's sends), with the draft as typed.
   assert.deepEqual((await hooks()).submitted, ["Check /glyph"], "Enter reached the box with the token untouched")
@@ -382,7 +383,7 @@ test("a description-only match is offered but not highlighted, so Enter stays th
   await page!.type(BOX, "Check /glyph")
   await page!.waitForSelector(MENU)
   await page!.keyboard.press("ArrowDown")
-  await page!.waitForSelector(`${MENU} [data-expanded]`)
+  await page!.waitForSelector(`${MENU} [data-selected]`)
   await page!.keyboard.press("Enter")
   await waitForCaretAtEnd()
   assert.equal(await boxValue(), "Check /visual-review ", "a picked description match completes")

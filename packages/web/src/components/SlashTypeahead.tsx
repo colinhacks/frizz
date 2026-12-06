@@ -225,13 +225,19 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
           // still scans. On a phone this is the only way to read a description at all — its one line
           // holds about 30 characters, and a touch picks a row rather than highlighting it, so the top
           // match is what shows, and typing narrows to the skill you want to read.
-          const expanded = i === sel
+          //
+          // The PREVIEW is not the SELECTION. A description-only match is shown in full from the start
+          // (a phone has no other way to read it before a tap picks it) but is not selected, so Enter
+          // stays the box's until an arrow key selects a row (review on colinhacks/frizz#251).
+          const expanded = i === (sel >= 0 ? sel : 0)
+          const selected = i === sel
           return (
             <button
               key={s.name}
               type="button"
               data-suggest-index={i}
               data-expanded={expanded || undefined}
+              data-selected={selected || undefined}
               onClick={() => accept(s)}
               // The pointer only TINTS a row; the highlight, and the full read with it, follow the arrow
               // keys and the query. A highlight that followed the pointer reflowed the list under it: the
@@ -244,7 +250,7 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
               // under itself (Claude's own `/code-review` hint runs ~90 characters), the source keeps its
               // column on the first line, and the description spans the row below.
               className={`w-full items-baseline gap-x-2 px-3.5 py-1.5 text-left ${expanded
-                ? `grid gap-y-0.5 bg-panel-2 ${sourceLabels.length > 0 ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1"}`
+                ? `grid gap-y-0.5 ${selected ? "bg-panel-2" : "hover:bg-panel-2/60"} ${sourceLabels.length > 0 ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1"}`
                 : "flex hover:bg-panel-2/60"}`}
             >
               {expanded ? (

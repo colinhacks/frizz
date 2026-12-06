@@ -130,3 +130,38 @@ test("Page Down and Page Up read the highlighted description past its cap, from 
     await browser.close()
   }
 })
+
+// A match found by its description reads in full on a phone too, where a tap picks a row at once: the
+// preview does not wait for a selection a finger cannot make (review on colinhacks/frizz#251).
+test("a description-only match shows its preview on a phone before a tap picks it", {
+  skip: !baseUrl,
+  timeout: 90_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  try {
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    await page.goto(`${baseUrl}/dispatch-composer-profile-fixture.html?phone&skills`, { waitUntil: "networkidle0" })
+    const prompt = "[data-phone-new-thread] textarea"
+    await page.waitForSelector(prompt)
+    await page.focus(prompt)
+    // "effort" is in `/code-review`'s description and in no name.
+    await page.keyboard.type("/effort")
+    await page.waitForSelector("[data-slash-menu]")
+    const row = await page.$eval("[data-slash-menu] button", (el) => ({
+      name: el.querySelector("[data-skill-name]")?.textContent,
+      selected: el.hasAttribute("data-selected"),
+      hint: el.querySelector("[data-argument-hint]")?.textContent ?? null,
+      full: el.querySelector("[data-full-description]")?.textContent ?? null,
+    }))
+    assert.equal(row.name, "/code-review")
+    assert.equal(row.selected, false, "found by its description, so not selected")
+    assert.match(row.hint ?? "", /^\[low\|medium/, "its argument hint shows")
+    assert.match(row.full ?? "", /effort level given first$/, "and its whole description")
+    await page.tap("[data-slash-menu] button")
+    await page.waitForFunction((sel) => (document.querySelector(sel) as HTMLTextAreaElement).value === "/code-review ", {}, prompt)
+  } finally {
+    await browser.close()
+  }
+})
