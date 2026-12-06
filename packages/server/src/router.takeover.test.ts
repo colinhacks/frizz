@@ -16,6 +16,8 @@ import type { AppContext } from "./context.ts"
 import type { Project } from "./project.ts"
 import type { SessionTelemetry, Tailer } from "./tailer.ts"
 import { readWholeThreadTranscript } from "./transcript.ts"
+import { wakeQuestionAnswer } from "./board.ts"
+import { handleIndex } from "./question-fences.ts"
 
 // The Claude log dir is read off HOME (transcript.ts logDirOf), so each run gets its own.
 const home = mkdtempSync(join(tmpdir(), "frizz-takeover-home-"))
@@ -409,25 +411,42 @@ test("a saved link under a label the caller already uses keeps both targets", as
   }
 })
 
-test("a carried answer never shadows the caller's open question of the same id", async () => {
+test("a carried answer keeps its ids in the wake, and never shadows the caller's open question of the same id", async () => {
   const h = harness()
   try {
     seedStuckThread(h)
     const now = Date.now()
-    const ship = (question: string) => JSON.stringify({ question, kind: "question", handle: "ship", options: [{ label: "Yes" }] })
-    h.storage.askThreadQuestion({ id: "qst_x_ship", slug: "x", spec: ship("Ship the old build?"), askedAtMs: now - 30_000, handle: "ship" })
-    h.storage.answerThreadQuestion("qst_x_ship", JSON.stringify({ q1: "Yes" }), now - 20_000)
-    h.storage.askThreadQuestion({ id: "qst_y_ship", slug: "y", spec: ship("Ship the new build?"), askedAtMs: now - 10_000, handle: "ship" })
     h.storage.markSettlementDelivered("qst_done")
+    const spec = (question: string, handle: string) => JSON.stringify({ question, kind: "question", handle, options: [{ label: "Yes" }, { label: "No" }] })
+    const answer = (questionId: string, question: string, chosen: string) => JSON.stringify({ questionId, question, chosen: [chosen] })
+    // The source asked the same question twice, under two ids, and the human answered both while it was stopped.
+    h.storage.askThreadQuestion({ id: "qst_x_stg", slug: "x", spec: spec("Ship this build?", "staging"), askedAtMs: now - 40_000, handle: "staging" })
+    h.storage.answerThreadQuestion("qst_x_stg", answer("q1", "Ship this build?", "Yes"), now - 35_000)
+    h.storage.askThreadQuestion({ id: "qst_x_prd", slug: "x", spec: spec("Ship this build?", "production"), askedAtMs: now - 30_000, handle: "production" })
+    h.storage.answerThreadQuestion("qst_x_prd", answer("q1", "Ship this build?", "No"), now - 25_000)
+    h.storage.askThreadQuestion({ id: "qst_x_ship", slug: "x", spec: spec("Ship the old build?", "ship"), askedAtMs: now - 20_000, handle: "ship" })
+    h.storage.answerThreadQuestion("qst_x_ship", answer("q1", "Ship the old build?", "Yes"), now - 15_000)
+    // The caller used the same ids: two already settled, one still open.
+    h.storage.askThreadQuestion({ id: "qst_y_stg", slug: "y", spec: spec("Old staging?", "staging"), askedAtMs: now - 14_000, handle: "staging" })
+    h.storage.answerThreadQuestion("qst_y_stg", answer("q1", "Old staging?", "Yes"), now - 13_000)
+    h.storage.markSettlementDelivered("qst_y_stg")
+    h.storage.askThreadQuestion({ id: "qst_y_prd", slug: "y", spec: spec("Old production?", "production"), askedAtMs: now - 12_000, handle: "production" })
+    h.storage.withdrawThreadQuestion("y", "qst_y_prd", now - 11_000)
+    h.storage.askThreadQuestion({ id: "qst_y_ship", slug: "y", spec: spec("Ship the new build?", "ship"), askedAtMs: now - 10_000, handle: "ship" })
     await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
-    const carried = h.storage.undeliveredSettlements().find((q) => q.thread_slug === "y")!
-    assert.equal(carried.answer, JSON.stringify({ q1: "Yes" }), "the answer is still delivered")
-    assert.equal(carried.handle, null, "the copy answers to no name of the caller's")
-    assert.equal(JSON.parse(carried.spec).question, "Ship the old build?")
+
+    // The wake names each answer by the id the source asked it under.
+    const carried = h.storage.undeliveredSettlements().filter((q) => q.thread_slug === "y")
+    const named = carried.map((q) => wakeQuestionAnswer(q)).map((a) => `${a?.handle}: ${a?.question} ${a?.chosen.join()}`)
+    assert.deepEqual(named, ["staging: Ship this build? Yes", "production: Ship this build? No", "ship: Ship the old build? Yes"])
+
+    // And a name still means the question that is waiting: the index, and `unask`.
+    const index = handleIndex(h.storage.listThreadQuestions("y"))
+    assert.equal(index.get("ship")?.id, "qst_y_ship")
     const unasked = await h.router.unask.handler({ input: { slug: "y", id: "ship" } })
     assert.equal(unasked.withdrawn, true, "`unask ship` takes back the caller's own question")
     assert.equal(h.storage.getThreadQuestion("qst_y_ship")?.state, "withdrawn")
-    assert.equal(h.storage.getThreadQuestion(carried.id)?.state, "answered")
+    assert.ok(carried.every((q) => h.storage.getThreadQuestion(q.id)?.state === "answered"))
   } finally {
     h.close()
   }
