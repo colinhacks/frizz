@@ -302,11 +302,14 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
   const cells: Partial<Record<AccountSpan, QuotaWindow>> = {}
   for (const w of windows) {
     const span = w.span ?? w.key
+    // The key says a weekly cap is one model's (`weekly-fable`) whatever its span says, so the scope is read first:
+    // a spent Fable cap must not read 0% under Weekly on an Opus box or in Settings.
+    const scoped = w.key.startsWith("weekly-")
     const column: AccountSpan | undefined = span === "5h"
       ? "5h"
-      : span === "weekly" || (family !== undefined && (w.key === `weekly-${family}` || w.key.startsWith(`weekly-${family}-`)))
-        ? "weekly"
-        : undefined
+      : scoped
+        ? family !== undefined && (w.key === `weekly-${family}` || w.key.startsWith(`weekly-${family}-`)) ? "weekly" : undefined
+        : span === "weekly" ? "weekly" : undefined
     if (!column) continue
     const held = cells[column]
     if (!held || w.usedPercent > held.usedPercent) cells[column] = w

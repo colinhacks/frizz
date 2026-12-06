@@ -115,6 +115,14 @@ test("accountCells reads the 5h and weekly windows, folding in a per-model weekl
   assert.deepEqual(Object.fromEntries(Object.entries(accountCells(windows, undefined)).map(([k, w]) => [k, w.key])), { "5h": "5h", weekly: "weekly" })
   assert.equal(accountCells(windows, "fable").weekly?.key, "weekly-fable", "the tighter Fable cap binds a Fable box")
   assert.equal(accountCells(windows, "opus").weekly?.key, "weekly", "and nothing else")
+  // A scoped cap that also names its span is still one model's: a spent Fable cap leaves Weekly at the general cap.
+  const spanned: QuotaWindow[] = [
+    { key: "weekly", label: "Weekly", usedPercent: 20 },
+    { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 100, span: "weekly" },
+  ]
+  assert.equal(accountCells(spanned, undefined).weekly?.key, "weekly", "Settings reads the general cap")
+  assert.equal(accountCells(spanned, "opus").weekly?.key, "weekly", "so does an Opus box")
+  assert.equal(accountCells(spanned, "fable").weekly?.key, "weekly-fable", "and a Fable box the Fable cap")
 })
 
 test("the account list shows every account's 5h and weekly side by side, the window that binds each in full fg", () => {
