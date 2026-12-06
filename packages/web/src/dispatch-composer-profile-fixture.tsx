@@ -77,7 +77,7 @@ window.fetch = async (input, init) => {
     window.dispatchComposerProfileFixture = { preferences, writes, settingsWrites }
     return json(preferences)
   }
-  if (url.pathname.endsWith("/rpc/threadSkills")) return json({ skills: params().has("skills") ? FIXTURE_SKILLS : [] })
+  if (url.pathname === "/_frizz/rpc/threadSkills") return json({ skills: params().has("skills") ? FIXTURE_SKILLS : [] })
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
   if (url.pathname === "/_frizz/rpc/projectsList") return json(fixtureProject ? [fixtureProject] : [])
