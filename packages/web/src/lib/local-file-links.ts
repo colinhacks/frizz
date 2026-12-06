@@ -29,6 +29,16 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
     else openLocalPath(path)
   }
   document.addEventListener("click", handler)
+  // A markdown file link is a span with the button role (lib/markdown.ts says why), so it gets a
+  // button's keys here: Enter and Space activate it as a click would.
+  const keys = (event: KeyboardEvent) => {
+    if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || event.repeat) return
+    const source = event.target instanceof HTMLElement && event.target.matches('[role="button"][data-local-path]') ? event.target : null
+    if (!source) return
+    event.preventDefault()
+    source.click()
+  }
+  document.addEventListener("keydown", keys)
   const failed = imageFailureHandler()
   // `error` does NOT bubble, so the delegated listener has to run in the CAPTURE phase.
   document.addEventListener("error", failed, true)
@@ -36,6 +46,7 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
   const removeDragOut = installLocalFileDragOut()
   return () => {
     document.removeEventListener("click", handler)
+    document.removeEventListener("keydown", keys)
     document.removeEventListener("error", failed, true)
     removeDragOut()
   }

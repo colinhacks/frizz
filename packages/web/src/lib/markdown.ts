@@ -520,9 +520,16 @@ function walk(node: ParentNode, ctx: WalkContext) {
           // handler opens in Frizz's own reader drawer instead. The markup is identical either way (one
           // `data-local-path` button); only the title says which of the two the click will do, because
           // the routing decision belongs to the click handler and not to every producer of a path.
+          //
+          // A SPAN with the button role, not a `<button>`: the HTML rendering rules lay a `<button>` out
+          // as an inline-block whatever its `display`, with its text centered, so a path longer than the
+          // line could not wrap with the sentence. It dropped whole onto lines of its own, centered, and
+          // stranded the punctuation around it (2026-12-06, at phone width). The delegated listener in
+          // lib/local-file-links.ts gives it the keyboard a button would have.
           const readable = target.filePath && isLocalMarkdownFile(target.filePath)
-          const button = document.createElement("button")
-          button.type = "button"
+          const button = document.createElement("span")
+          button.setAttribute("role", "button")
+          button.tabIndex = 0
           button.className = "local-file-action"
           button.title = readable ? `Read ${target.display}` : target.display
           if (target.filePath) {
