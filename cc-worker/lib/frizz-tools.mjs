@@ -1218,7 +1218,42 @@ const MODELS = {
 // WATCH_ISSUE rides at the END (2026-09-14), and SECRET, STEER, WATCH_COMMAND, MONITOR and THREADS after it: the tool list is
 // read by position in frizz-mcp.test.ts, and a worker's runtime reads it by name, so the order costs nothing and appending
 // breaks nothing.
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN]
+// TAKEOVER (2026-12-06, plans: "Continue in another agent"): this thread continuing ANOTHER thread of the
+// project, one that stopped on its harness's usage limit, on this thread's own harness. The human starts
+// this thread and tells it to take the other over; this moves the other's work here. The server builds a
+// handoff digest of its transcript (no model), moves its live registrations to this thread, marks it done
+// so its limit never resumes it, and links the two.
+const TAKEOVER = {
+  name: "takeover",
+  description:
+    "TAKE OVER ANOTHER THREAD of this project, which stopped (usually on its harness's usage limit), and " +
+    "carry on its work here. ONLY WHEN THE HUMAN ASKS YOU TO take that thread over or continue it: it moves " +
+    "another thread's work and marks that thread done, which is the human's call, never yours.\n\n" +
+    "WHAT IT DOES: Frizz writes `handoff.md` into your scratch directory, a digest of that thread's " +
+    "transcript built without a model (what the human and the agent wrote, each tool call as one line, the " +
+    "tool output of its last turn). It moves that thread's live registrations to you, so they wake you: " +
+    "its worktrees, PR, issue and run watches, monitors, timers, open questions, goal, child threads and " +
+    "saved links. Then it marks that thread done, so it never resumes at its limit's reset, and links the " +
+    "two threads both ways. The reply says what you now own: read the handoff, then the checkout " +
+    "(`git status`, `git diff`), which you share with it.\n\n" +
+    "REFUSED while that thread is mid-turn or still has a background shell or sub-agent running (those " +
+    "live in its own runtime and cannot move), for a thread already taken over, and for your own. Find " +
+    "the thread the human names with `frizzctl threads --find <words>`.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      source: {
+        type: "string",
+        description:
+          "The thread to take over: its slug, or any link naming it (`[title](/thread/<slug>)`, or a full " +
+          "board URL). Not its title: a name is refused, moving nothing, with the threads it matches.",
+      },
+    },
+    required: ["source"],
+  },
+}
+
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1242,6 +1277,7 @@ const HANDLERS = {
   [WORKTREE.name]: worktree,
   [MCP.name]: mcp,
   [STEER.name]: steer,
+  [TAKEOVER.name]: takeover,
   [WATCH_COMMAND.name]: watchCommand,
   [MONITOR.name]: monitor,
   [THREADS.name]: threads,
@@ -1295,6 +1331,23 @@ async function steer(args) {
     "`status: watching` and a `for:`. The reply ends the park. " +
     `Link for your handoff: [${result.title}](${href})`
   )
+}
+
+/** The `takeover` handler: continue another thread of this project here.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function takeover(args) {
+  const raw = typeof args.source === "string" ? args.source.trim() : ""
+  if (!raw) throw new Error("`source` is required — the slug of the thread to take over, or a link naming it")
+  const linkedThread = THREAD_LINK.exec(raw)
+  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
+  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
+  // A link's project is not passed on: a takeover stays within this project, and the server answers a
+  // slug this project lacks by saying so.
+  const source = keyed ? keyed[2] : linkedSlug
+  // THE CALLER IS THE ENV'S, never the model's: the work moves onto the thread that runs this.
+  const result = (await callRpc("takeoverThread", { from: threadSlug(), source }))?.result
+  if (!result?.slug || typeof result.orientation !== "string") throw new Error(`takeoverThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
+  return result.orientation
 }
 
 /** The `threads` handler: one board's threads, from this project's `listThreads`, which finds the other
@@ -3366,6 +3419,12 @@ const CLI = {
     positional: ["project"],
     words: "find",
     examples: ["frizzctl threads", "frizzctl threads nub", "frizzctl threads --all --json", "frizzctl threads --find releaser"],
+  },
+  takeover: {
+    group: "Other threads",
+    summary: "Take over a stopped thread the human asked you to continue, with its registrations",
+    positional: ["source"],
+    examples: ["frizzctl takeover fix-the-resolver-cache", "frizzctl takeover /project/frizz/thread/fix-the-resolver-cache"],
   },
   steer: {
     group: "Other threads",

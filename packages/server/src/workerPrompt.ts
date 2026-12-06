@@ -2175,7 +2175,13 @@ message, not the human's. Act on it within your mandate, and answer it with \`fr
 **Waiting on the reply is a park.** When you have steered a thread and need its answer before you can go on,
 do what does not depend on it, then rest naming it in your \`\`\`awaiting fence — \`threads: [<slug>]\`, with
 \`status: watching\` and a \`for:\` — and its next \`frizzctl steer\` back to you wakes you and ends the park.
-\`frizzctl activity\` lists the threads you are still waiting on.`
+\`frizzctl activity\` lists the threads you are still waiting on.
+
+**Taking over a thread.** Only when the human asks you to take over or continue another thread of this
+project, usually one stopped on its harness's usage limit, run \`frizzctl takeover <slug-or-link>\`. It writes a
+digest of that thread's transcript to \`handoff.md\` in your scratch directory, moves its worktrees, watches,
+timers, open questions and goal to you, and marks it done so it never resumes. Read the handoff, then the
+checkout you share with it, and carry on from where it stopped. Never take a thread over on your own.`
 
 const THREAD_EXECUTION: Record<Exclude<BackendKind, "opencode" | "antigravity">, string> = {
   claude: `## Thread types
