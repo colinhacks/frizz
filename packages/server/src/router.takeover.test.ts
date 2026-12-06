@@ -766,3 +766,25 @@ test("a handoff that fails to write after the transfer: the same caller runs it 
     h.close()
   }
 })
+
+test("a retry never replays the receipt against a different thread that reused the source's slug", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const first = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    assert.deepEqual(h.storage.continuedMoves("y")?.source, { slug: "x", sessionId: "sid-x" })
+    // The source is forgotten, and a new thread takes its slug.
+    h.storage.forgetSession("x")
+    h.storage.upsertSession(row("x", { session_id: "sid-x-new", title: "Something else" }))
+    h.transcript("sid-x-new", [rec({ type: "user", timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: "Unrelated work." } })])
+    h.tele.set("x", { ...resting })
+    const scratch = join(realpathSync(h.dir), ".frizz", "threads", "sid-y")
+    const files = readdirSync(scratch)
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /already/)
+    assert.deepEqual(readdirSync(scratch), files, "no handoff written for the new thread")
+    assert.equal(h.storage.getSession("x")?.state, "open", "the new thread is untouched")
+    assert.ok(first.handoffPath)
+  } finally {
+    h.close()
+  }
+})

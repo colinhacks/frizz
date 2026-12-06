@@ -3850,7 +3850,10 @@ export function createRouter(ctx: AppContext) {
         // THE SAME CALLER ASKING AGAIN. The transfer committed but its handoff was not written (a full disk,
         // say): nothing moves a second time, and the handoff and reply are rebuilt from what the transfer
         // stored (continuedMoves), its rename map included, so they name everything as the first call did.
-        const committed = already?.slug === caller.slug ? ctx.storage.continuedMoves(caller.slug) : undefined
+        // Only for the SAME source thread: a receipt names the session it took over, and a thread that
+        // reused the slug after that one was forgotten is not it (the normal checks below answer for it).
+        const receipt = already?.slug === caller.slug ? ctx.storage.continuedMoves(caller.slug) : undefined
+        const committed = receipt?.source?.sessionId === source.session_id ? receipt : undefined
         if (already && committed) {
           takeoversInFlight.add(source.slug)
           takeoversInFlight.add(caller.slug)

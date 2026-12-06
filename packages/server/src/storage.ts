@@ -710,6 +710,13 @@ export interface QuestionRename {
   state: "open" | "answered" | "dismissed"
 }
 
+/** What a committed takeover stored (SessionRow.continued_moves): what it moved, and WHICH thread it took
+ *  over. A slug names a thread only while that thread exists; one forgotten frees its slug for another, so
+ *  the receipt is replayed only for the same session id. */
+export interface CommittedTakeover extends TakeoverMoves {
+  source?: { slug: string; sessionId: string }
+}
+
 export interface TakeoverMoves {
   timers: string[]
   prWatches: string[]
@@ -1258,7 +1265,7 @@ export interface Storage {
    *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
   takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
   /** What the takeover `slug` made moved, as it committed (SessionRow.continued_moves). */
-  continuedMoves(slug: string): TakeoverMoves | undefined
+  continuedMoves(slug: string): CommittedTakeover | undefined
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -3064,7 +3071,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
       clearPinStmt.run(from)
     }
     const moves: TakeoverMoves = { timers, prWatches, commandWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
-    linkContinuedStmt.run(from, at, JSON.stringify(moves), to)
+    const committed: CommittedTakeover = { ...moves, ...(source ? { source: { slug: from, sessionId: source.session_id } } : {}) }
+    linkContinuedStmt.run(from, at, JSON.stringify(committed), to)
     return moves
   })
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
@@ -3826,7 +3834,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     continuedMoves: (slug) => {
       const raw = selOne.get(slug)?.continued_moves
       if (!raw) return undefined
-      try { return JSON.parse(raw) as TakeoverMoves } catch { return undefined }
+      try { return JSON.parse(raw) as CommittedTakeover } catch { return undefined }
     },
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
