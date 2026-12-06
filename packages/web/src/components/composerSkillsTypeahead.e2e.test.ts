@@ -46,7 +46,7 @@ const hooks = (): Promise<Hooks> => page!.evaluate(() => {
   return { fetches: h.fetches, submitted: h.submitted }
 })
 const menuRows = (): Promise<string[]> => page!.evaluate((sel) =>
-  [...document.querySelectorAll(`${sel} button`)].map((row) => row.querySelector("span")!.textContent!), MENU)
+  [...document.querySelectorAll(`${sel} button`)].map((row) => row.querySelector("[data-skill-name]")!.textContent!), MENU)
 const menuVisible = (): Promise<boolean> => page!.evaluate((sel) => Boolean(document.querySelector(sel)), MENU)
 const boxValue = (): Promise<string> => page!.$eval(BOX, (el) => (el as HTMLTextAreaElement).value)
 // Accepting a suggestion restores the caret in a requestAnimationFrame — the same idiom the
@@ -317,5 +317,48 @@ test("the menu takes a share of the prompt box, from its left edge", {
   }, MENU, BOX)
   assert.ok(share <= 0.72, `the menu takes ${share} of the ${boxWidth}px box`)
   assert.ok(Math.abs(offset) < 0.5, `it starts on the box's left edge, off by ${offset}`)
+  assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})
+
+// FINDING A SKILL BY WHAT IT DOES, and reading all of it (a phone shows ~30 characters of a one-line
+// description). Name matches still lead; skills whose description holds the query follow them. The
+// highlighted row alone shows the argument hint and the whole description; the others stay one line.
+test("the query also matches descriptions, after names, and the highlighted row reads in full", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  await open()
+  await page!.type(BOX, "/glyph")
+  await page!.waitForSelector(MENU)
+  assert.deepEqual(await menuRows(), ["/visual-review"], "found by its description")
+  for (let i = 0; i < "glyph".length; i++) await page!.keyboard.press("Backspace")
+  // `todo` by its name, then `frizz:gh` because its description says "signed into GitHub".
+  await page!.type(BOX, "to")
+  await page!.waitForFunction((sel) => document.querySelectorAll(`${sel} button`).length === 2, {}, MENU)
+  assert.deepEqual(await menuRows(), ["/todo", "/frizz:gh"], "a description match follows every name match")
+  await page!.keyboard.press("Backspace")
+  await page!.keyboard.press("Backspace")
+  await page!.type(BOX, "fr")
+  await page!.waitForFunction((sel) => document.querySelectorAll(`${sel} button`).length === 2, {}, MENU)
+  assert.deepEqual(await menuRows(), ["/frizz-stack", "/frizz:gh"])
+
+  const rows = (): Promise<Array<{ expanded: boolean; hint: string | null; full: string | null; height: number }>> => page!.evaluate((sel) =>
+    [...document.querySelectorAll(`${sel} button`)].map((row) => ({
+      expanded: row.hasAttribute("data-expanded"),
+      hint: row.querySelector("[data-argument-hint]")?.textContent ?? null,
+      full: row.querySelector("[data-full-description]")?.textContent ?? null,
+      height: row.getBoundingClientRect().height,
+    })), MENU)
+  const first = await rows()
+  assert.equal(first[0]!.expanded, true)
+  assert.equal(first[0]!.hint, "[--projects <n>] [--creds]")
+  assert.match(first[0]!.full ?? "", /works in a running Frizz\.$/, "the whole description, not a truncation")
+  assert.ok(first[0]!.height > first[1]!.height * 2, "the long description wraps onto lines of its own")
+  assert.deepEqual([first[1]!.expanded, first[1]!.full], [false, null])
+
+  await page!.keyboard.press("ArrowDown")
+  const second = await rows()
+  assert.deepEqual(second.map((r) => r.expanded), [false, true], "the highlight carries the expansion")
+  assert.equal(second[1]!.hint, null, "a skill with no hint shows none")
   assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
 })

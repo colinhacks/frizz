@@ -119,10 +119,12 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
   const suggestions = useMemo(() => {
     if (!token || !skillItems || dismissedFor === position) return []
     // Prefix matches first (what completion usually wants), then substring matches — those are what
-    // surface a namespaced skill (`frizz:gh`) from its bare name.
+    // surface a namespaced skill (`frizz:gh`) from its bare name — then skills whose DESCRIPTION holds
+    // the query, last, so finding a skill by what it does (`/sdk`, `/screenshot`) needs no name.
     const starts = skillItems.filter((s) => s.name.toLowerCase().startsWith(query))
     const contains = skillItems.filter((s) => !s.name.toLowerCase().startsWith(query) && s.name.toLowerCase().includes(query))
-    return [...starts, ...contains]
+    const described = query ? skillItems.filter((s) => !s.name.toLowerCase().includes(query) && s.description.toLowerCase().includes(query)) : []
+    return [...starts, ...contains, ...described]
     // `token` is read through `position` and `query`, which change whenever it does.
   }, [position, query, skillItems, dismissedFor])
   const open = suggestions.length > 0 && active
@@ -176,7 +178,7 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
     return false
   }
 
-  // Rows are text-only — a name and its one-line description — which keeps this out of icon-ink
+  // Rows are text-only — a name and its description, one line until highlighted — which keeps this out of icon-ink
   // territory entirely. Mousedown is prevented on the list for the same reason as a send button:
   // choosing a suggestion must never blur the textarea.
   //
@@ -197,39 +199,72 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
         onMouseDown={(e) => e.preventDefault()}
         className="max-h-56 overflow-y-auto rounded-lg border border-border bg-bg py-1 shadow-lg"
       >
-        {suggestions.map((s, i) => (
-          <button
-            key={s.name}
-            type="button"
-            data-suggest-index={i}
-            onClick={() => accept(s)}
-            onMouseEnter={() => setSel(i)}
-            // px-3.5 matches the composer's own text inset, so the completed `/name` lands exactly
-            // under the row that offered it.
-            className={`flex w-full items-baseline gap-2 px-3.5 py-1.5 text-left ${i === sel ? "bg-panel-2" : ""}`}
-          >
-            <span className="shrink-0 text-[12px] font-medium text-fg">/{s.name}</span>
-            {s.description && <span className="min-w-0 truncate text-[11px] text-muted">{s.description}</span>}
-            {/* The source column. One WIDTH for every row, including the rows with no source to show —
-                otherwise an unlabelled row's description truncates 50px further right than its
-                neighbours' and the list reads ragged. The width is reserved by stacking every label in
-                the list invisibly under the real one, so the BROWSER measures it: a hand-fitted px
-                constant would be right in one of this app's two fonts and wrong in the other
-                (AGENTS.md). Measured ink gap from the truncated description ahead of it: 13.16px against
-                8.87px between a name and its own description — the tag reads as a separate column,
-                which is what it is. */}
-            {sourceLabels.length > 0 && (
-              <span className="ml-auto grid shrink-0 text-[10px]">
-                {sourceLabels.map((label) => (
-                  <span key={label} aria-hidden className="petite-caps invisible col-start-1 row-start-1">{label}</span>
-                ))}
-                <span className="petite-caps col-start-1 row-start-1 text-right text-muted-70">
-                  {s.source ? SKILL_SOURCE_LABEL[s.source] : ""}
+        {suggestions.map((s, i) => {
+          // The HIGHLIGHTED row reads in full: what the skill takes after its name, and its whole
+          // description wrapped onto a line of its own. The rest stay one truncated line so the list
+          // still scans. On a phone this is the only way to read a description at all — its one line
+          // holds about 30 characters, and a touch picks a row rather than highlighting it, so the top
+          // match is what shows, and typing narrows to the skill you want to read.
+          const expanded = i === sel
+          return (
+            <button
+              key={s.name}
+              type="button"
+              data-suggest-index={i}
+              data-expanded={expanded || undefined}
+              onClick={() => accept(s)}
+              // Move, not enter: the highlighted row grows, so the rows under a still pointer shift, and
+              // the browser's enter events would highlight whichever row slid beneath it.
+              onMouseMove={() => { if (i !== sel) setSel(i) }}
+              // px-3.5 matches the composer's own text inset, so the completed `/name` lands exactly
+              // under the row that offered it.
+              //
+              // The highlighted row is a GRID: the name and its hint flow as one line of text that wraps
+              // under itself (Claude's own `/code-review` hint runs ~90 characters), the source keeps its
+              // column on the first line, and the description spans the row below.
+              className={`w-full items-baseline gap-x-2 px-3.5 py-1.5 text-left ${expanded
+                ? `grid gap-y-0.5 bg-panel-2 ${sourceLabels.length > 0 ? "grid-cols-[minmax(0,1fr)_auto]" : "grid-cols-1"}`
+                : "flex"}`}
+            >
+              {expanded ? (
+                <span className="min-w-0 break-words text-[12px]">
+                  <span data-skill-name className="font-medium text-fg">/{s.name}</span>
+                  {/* Each argument holds together: the browser would otherwise break `[--comment]` after
+                      its hyphens. Only the spaces between arguments wrap. */}
+                  {s.argumentHint && <>{" "}<span data-argument-hint className="ml-1 text-muted">
+                    {s.argumentHint.split(/(\s+)/).map((part, k) => k % 2 ? part : <span key={k} className="whitespace-nowrap">{part}</span>)}
+                  </span></>}
                 </span>
-              </span>
-            )}
-          </button>
-        ))}
+              ) : (
+                <>
+                  <span data-skill-name className="shrink-0 text-[12px] font-medium text-fg">/{s.name}</span>
+                  {s.description && <span className="min-w-0 truncate text-[11px] text-muted">{s.description}</span>}
+                </>
+              )}
+              {expanded && s.description && (
+                <span data-full-description className="col-span-full row-start-2 text-[11px] leading-snug break-words text-muted">{s.description}</span>
+              )}
+              {/* The source column. One WIDTH for every row, including the rows with no source to show —
+                  otherwise an unlabelled row's description truncates 50px further right than its
+                  neighbours' and the list reads ragged. The width is reserved by stacking every label in
+                  the list invisibly under the real one, so the BROWSER measures it: a hand-fitted px
+                  constant would be right in one of this app's two fonts and wrong in the other
+                  (AGENTS.md). Measured ink gap from the truncated description ahead of it: 13.16px against
+                  8.87px between a name and its own description — the tag reads as a separate column,
+                  which is what it is. */}
+              {sourceLabels.length > 0 && (
+                <span className="ml-auto grid shrink-0 text-[10px]">
+                  {sourceLabels.map((label) => (
+                    <span key={label} aria-hidden className="petite-caps invisible col-start-1 row-start-1">{label}</span>
+                  ))}
+                  <span className="petite-caps col-start-1 row-start-1 text-right text-muted-70">
+                    {s.source ? SKILL_SOURCE_LABEL[s.source] : ""}
+                  </span>
+                </span>
+              )}
+            </button>
+          )
+        })}
       </div>
     </AnchoredLayer>
   ) : null

@@ -221,11 +221,13 @@ export interface ClaudeMcpAuthStart {
 // One invocable skill, as the harness reports it. `name` is what `/name` invokes; `description` is the
 // skill's own frontmatter line, for the composer typeahead to render. `source` is where claude
 // resolved it from, normalized to the shared vocabulary — undefined when claude did not say, which the
-// typeahead renders as an unlabelled row.
+// typeahead renders as an unlabelled row. `argumentHint` is the command's own `argumentHint`, present
+// only when it is non-empty.
 export interface ClaudeSkillInfo {
   name: string
   description: string
   source?: ThreadSkillSource
+  argumentHint?: string
 }
 
 // What a reload actually changed, bounded for the wire. Counts rather than full lists because the
