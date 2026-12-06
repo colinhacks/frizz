@@ -691,8 +691,13 @@ export interface TakeoverMoves {
   prWatches: string[]
   commandWatches: string[]
   questions: string[]
+  /** Answers (and dismissals) the human gave the source that had not reached its worker yet, copied onto
+   *  the caller to be delivered there once: the new rows' ids. */
+  answers: string[]
   worktrees: { id: string; path: string }[]
   links: string[]
+  /** Saved links whose label the caller already used for a different target, kept under a new label. */
+  relabeledLinks: { id: string; label: string }[]
   children: string[]
   /** The goal moved onto the caller; false when the source had none, or the caller already had its own. */
   goal: boolean
@@ -2796,16 +2801,37 @@ export function createStorage(source: string | Database, projectId: string): Sto
     "SELECT id, spec, handle FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open' ORDER BY asked_at, id",
   )
   const withdrawMovedQuestionStmt = scope.prepare("UPDATE thread_question SET state = 'withdrawn', settled_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
+  // A SETTLEMENT NOT YET DELIVERED: the human answered (or dismissed) while the source was stopped on its
+  // limit, so the answer is stored and waits for a worker to hand it to. The scheduler never hands it to an
+  // archived thread (evalQuestionAnswers), so on the source it would wait forever. It is COPIED onto the
+  // caller, settled as it was and undelivered, and the scheduler delivers the copy there like any other.
+  // The source keeps its row, answer and all, for its own history, marked delivered so a reopened source
+  // never delivers it a second time: it was delivered, to the thread now doing the work.
+  const undeliveredSettlementRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null; state: string; answer: string | null; settled_at: number | null }>(
+    "SELECT id, spec, handle, state, answer, settled_at FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
+  )
+  const insertCarriedSettlementStmt = scope.prepare(`
+    INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, asked_at, settled_at)
+    VALUES (@project_id, @id, @slug, @spec, @state, @answer, 0, @handle, @askedAtMs, @settledAtMs)
+  `)
+  const markCarriedSettlementStmt = scope.prepare("UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND id = ? AND delivered = 0")
   const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
   // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
   // the caller's own row.
   const moveWorktreesStmt = scope.prepare("UPDATE OR IGNORE thread_worktree SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ?")
   const dropWorktreesStmt = scope.prepare("DELETE FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ?")
-  const linkIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
-  const moveLinksStmt = scope.prepare("UPDATE OR IGNORE thread_link SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ?")
-  const dropLinksStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
+  // A saved link moves under its own label, unless the caller already saved one by that label. The same
+  // target twice is one link, and the source's copy goes. A DIFFERENT target keeps both: the source's
+  // moves under the first free `<label> (2)`, `(3)`, … so neither URL is lost.
+  const linkRowsStmt = scope.prepare<[string], { id: string; label: string; target: string }>("SELECT id, label, target FROM thread_link WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id")
+  const linkByLabelStmt = scope.prepare<[string, string], { target: string }>("SELECT target FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND label = ?")
+  const moveLinkStmt = scope.prepare("UPDATE thread_link SET thread_slug = ?, label = ? WHERE project_id = @project_id AND id = ?")
+  const dropLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND id = ?")
   const childSlugsStmt = scope.prepare<[string], { slug: string }>("SELECT slug FROM session WHERE project_id = @project_id AND parent_slug = ?")
-  const moveChildrenStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND parent_slug = ?")
+  // The caller is left out of its own move: were it the source's child, the move would make it its own
+  // parent. Its own parent is cleared only in that case (below); any other parent it reports to stays.
+  const moveChildrenStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND parent_slug = ? AND slug != ?")
+  const clearParentIfStmt = scope.prepare("UPDATE session SET parent_slug = NULL WHERE project_id = @project_id AND slug = ? AND parent_slug = ?")
   // The goal is COPIED as a fresh arming (armed now, nothing fired yet) onto a caller with none, then
   // cleared on the source. A caller that already has a goal of its own keeps it.
   const copyGoalStmt = scope.prepare(`
@@ -2846,6 +2872,10 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const takeOverThreadTxn = db.transaction((move: { from: string; to: string; atMs: number }): TakeoverMoves => {
     const { from, to, atMs } = move
     const at = new Date(atMs).toISOString()
+    // Asked again INSIDE the transaction, so two takeovers racing past the router's own checks cannot both
+    // commit: the second finds the first's link and moves nothing.
+    if (continuedIntoStmt.all(from).length > 0) throw new Error(`${from} was already taken over`)
+    if (continuedFromStmt.get(to)) throw new Error(`${to} already continues another thread`)
     const ids = (rows: { id: string }[]) => rows.map((r) => r.id)
     const timers = ids(armedTimerIdsStmt.all(from))
     moveTimersStmt.run(to, from)
@@ -2853,22 +2883,39 @@ export function createStorage(source: string | Database, projectId: string): Sto
     movePrWatchesStmt.run(to, from)
     const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
     moveCommandWatchesStmt.run(to, from)
+    const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
     const questions = openQuestionRowsStmt.all(from).map((q) => {
       withdrawMovedQuestionStmt.run(atMs, q.id)
-      const id = `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+      const id = newQuestionId()
       askThreadQuestionStmt.run({ id, slug: to, spec: q.spec, handle: q.handle, askedAtMs: atMs })
+      return id
+    })
+    const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
+      const id = newQuestionId()
+      insertCarriedSettlementStmt.run({ id, slug: to, spec: q.spec, state: q.state, answer: q.answer, handle: q.handle, askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs })
+      markCarriedSettlementStmt.run(q.id)
       return id
     })
     const worktrees = worktreeRowsStmt.all(from)
     moveWorktreesStmt.run(to, from)
     dropWorktreesStmt.run(from)
-    const links = ids(linkIdsStmt.all(from))
-    moveLinksStmt.run(to, from)
-    dropLinksStmt.run(from)
+    const links: string[] = []
+    const relabeledLinks: { id: string; label: string }[] = []
+    for (const link of linkRowsStmt.all(from)) {
+      const taken = linkByLabelStmt.get(to, link.label)
+      if (taken?.target === link.target) {
+        dropLinkStmt.run(link.id)
+        continue
+      }
+      let label = link.label
+      for (let n = 2; taken && linkByLabelStmt.get(to, label); n++) label = `${link.label} (${n})`
+      moveLinkStmt.run(to, label, link.id)
+      links.push(link.id)
+      if (label !== link.label) relabeledLinks.push({ id: link.id, label })
+    }
     const children = childSlugsStmt.all(from).map((r) => r.slug).filter((slug) => slug !== to)
-    moveChildrenStmt.run(to, from)
-    // The caller never stays its own parent's child: the source spawning it as a child is now moot.
-    parentSlugStmt.run(null, to)
+    moveChildrenStmt.run(to, from, to)
+    clearParentIfStmt.run(to, from)
     const source = selOne.get(from)
     const target = selOne.get(to)
     const sourceGoal = !!source?.recurring_prompt
@@ -2885,7 +2932,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       clearPinStmt.run(from)
     }
     linkContinuedStmt.run(from, at, to)
-    return { timers, prWatches, commandWatches, questions, worktrees, links, children, goal, goalKept, pinned }
+    return { timers, prWatches, commandWatches, questions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
   })
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
   // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the

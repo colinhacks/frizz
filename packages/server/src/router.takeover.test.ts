@@ -4,7 +4,7 @@
 // behind, the link both ways, and each refusal leaving everything exactly as it was.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { BoardSnapshot, Settings } from "@frizz/shared"
@@ -110,7 +110,7 @@ test("takeover writes the digest, archives the source and moves its live registr
     const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
 
     // The digest, where the reply says it is: the caller's scratch directory.
-    assert.equal(result.handoffPath, join(h.dir, ".frizz", "threads", "sid-y", "handoff.md"))
+    assert.equal(result.handoffPath, join(realpathSync(h.dir), ".frizz", "threads", "sid-y", "handoff.md"))
     const digest = readFileSync(result.handoffPath, "utf8")
     assert.match(digest, /# Handoff from «Fix the resolver cache»/)
     assert.match(digest, /Fix the resolver cache so it keys on the normalized id\./)
@@ -232,12 +232,178 @@ test("a takeover is refused, changing nothing, while the source is working, unkn
     await assert.rejects(h.router.takeoverThread.handler({ input: { from: "ghost", source: "x" } }), /not registered/)
     unchanged()
 
-    // An already archived source has no runtime left, so no tail is needed to take it over.
-    h.tele.delete("x")
+    // An archived source is asked the same: the state-only archive leaves its runtime as it was.
     h.storage.setState("x", "archived")
+    h.tele.set("x", { ...resting, turn: "in-flight" })
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /is mid-turn, so nothing was taken over/)
+    h.tele.set("x", { ...resting, bgShells: [{ state: "running" } as never] })
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /background shell or sub-agent running/)
+    assert.equal(h.storage.getPrWatch("prw_live")?.thread_slug, "x")
+    // With no tail at all there is nothing to say it runs, so an archived source is taken over.
+    h.tele.delete("x")
     const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
     assert.equal(result.slug, "x")
     assert.equal(h.storage.getPrWatch("prw_live")?.thread_slug, "y")
+  } finally {
+    h.close()
+  }
+})
+
+const unmoved = (h: ReturnType<typeof harness>) => {
+  assert.equal(h.storage.getSession("x")?.state, "open", "the source is not marked done")
+  assert.equal(h.storage.getPrWatch("prw_live")?.thread_slug, "x", "nothing moved")
+  assert.equal(h.storage.getSession("y")?.continued_from_slug, null, "no link")
+}
+
+test("the handoff never overwrites a file in the caller's scratch directory, and never follows a symlink", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const scratch = join(h.dir, ".frizz", "threads", "sid-y")
+    mkdirSync(scratch, { recursive: true })
+    writeFileSync(join(scratch, "handoff.md"), "my own notes")
+    const outside = join(h.dir, "outside.txt")
+    writeFileSync(outside, "not the worker's")
+    symlinkSync(outside, join(scratch, "handoff-2.md"))
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    assert.equal(readFileSync(join(scratch, "handoff.md"), "utf8"), "my own notes", "the worker's file is untouched")
+    assert.equal(readFileSync(outside, "utf8"), "not the worker's", "the symlink was not followed")
+    assert.equal(result.handoffPath, join(realpathSync(h.dir), ".frizz", "threads", "sid-y", "handoff-3.md"), "the first free name")
+    assert.match(readFileSync(result.handoffPath, "utf8"), /# Handoff from «Fix the resolver cache»/)
+    assert.ok(result.orientation.includes(result.handoffPath), "the reply names the file actually written")
+  } finally {
+    h.close()
+  }
+})
+
+test("a scratch directory that is a symlink is refused before anything moves", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const elsewhere = mkdtempSync(join(tmpdir(), "frizz-takeover-elsewhere-"))
+    mkdirSync(join(h.dir, ".frizz", "threads"), { recursive: true })
+    symlinkSync(elsewhere, join(h.dir, ".frizz", "threads", "sid-y"))
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /could not write the handoff/)
+    assert.equal(existsSync(join(elsewhere, "handoff.md")), false)
+    unmoved(h)
+    rmSync(elsewhere, { recursive: true, force: true })
+  } finally {
+    h.close()
+  }
+})
+
+test("a link naming another project is refused, and this project's thread of the same slug is untouched", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x", project: "other-project" } }), /names a thread of project `other-project`/)
+    unmoved(h)
+    // This project's own name is a local link.
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x", project: h.project.id } })
+    assert.equal(result.slug, "x")
+  } finally {
+    h.close()
+  }
+})
+
+test("an answer the source never received is delivered to the caller, once, and stays in the source's history", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.askThreadQuestion({ id: "qst_pending", slug: "x", spec: JSON.stringify({ question: "Ship it?", kind: "question", options: [{ label: "Yes" }] }), askedAtMs: now - 30_000, handle: "ship" })
+    h.storage.answerThreadQuestion("qst_pending", JSON.stringify({ q1: "Yes" }), now - 20_000)
+    assert.deepEqual(h.storage.undeliveredSettlements().map((q) => q.id).sort(), ["qst_done", "qst_pending"])
+    h.storage.markSettlementDelivered("qst_done")
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    const pending = h.storage.undeliveredSettlements()
+    assert.equal(pending.length, 1, "exactly one delivery is owed")
+    assert.equal(pending[0].thread_slug, "y")
+    assert.equal(pending[0].state, "answered")
+    assert.equal(pending[0].answer, JSON.stringify({ q1: "Yes" }))
+    assert.equal(pending[0].handle, "ship")
+    const source = h.storage.getThreadQuestion("qst_pending")!
+    assert.equal(source.thread_slug, "x")
+    assert.equal(source.state, "answered", "the source keeps its history")
+    assert.equal(source.answer, JSON.stringify({ q1: "Yes" }))
+    assert.ok(result.orientation.includes(pending[0].id), "the reply says an answer is coming")
+    // A delivered answer is history, and stays where it was.
+    assert.equal(h.storage.listThreadQuestions("y").filter((q) => q.handle === "old").length, 0)
+  } finally {
+    h.close()
+  }
+})
+
+test("the caller keeps its own parent, and only stops being the source's child", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    h.storage.upsertSession(row("boss"))
+    h.storage.setParentSlug("y", "boss")
+    await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    assert.equal(h.storage.getSession("y")?.parent_slug, "boss", "its parent still hears from it")
+    assert.equal(h.storage.getSession("kid")?.parent_slug, "y")
+  } finally {
+    h.close()
+  }
+  const h2 = harness()
+  try {
+    seedStuckThread(h2)
+    h2.storage.setParentSlug("y", "x")
+    await h2.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    assert.equal(h2.storage.getSession("y")?.parent_slug, null, "never its own parent")
+    assert.equal(h2.storage.getSession("kid")?.parent_slug, "y")
+  } finally {
+    h2.close()
+  }
+})
+
+test("a source whose transcript cannot be read is refused before the handoff is written or anything moves", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    unlinkSync(join(home, ".claude", "projects", h.project.cwdSlug, "sid-x.jsonl"))
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /cannot read «Fix the resolver cache»'s transcript/)
+    unmoved(h)
+    assert.equal(existsSync(join(h.dir, ".frizz", "threads", "sid-y", "handoff.md")), false)
+  } finally {
+    h.close()
+  }
+})
+
+test("two takeovers of one source at once: one moves it, the other is refused", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    h.storage.upsertSession(row("z"))
+    const [a, b] = await Promise.allSettled([
+      h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }),
+      h.router.takeoverThread.handler({ input: { from: "z", source: "x" } }),
+    ])
+    assert.equal(a.status, "fulfilled")
+    assert.equal(b.status, "rejected")
+    assert.match(String((b as PromiseRejectedResult).reason), /takeover in progress/)
+    assert.deepEqual(h.storage.threadContinuations("x").into.map((l) => l.slug), ["y"])
+    assert.equal(h.storage.getSession("z")?.continued_from_slug, null)
+  } finally {
+    h.close()
+  }
+})
+
+test("a saved link under a label the caller already uses keeps both targets", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.upsertThreadLink({ id: "lnk_mine", slug: "y", kind: "link", label: "Dev server", target: "http://localhost:3000", createdAtMs: now })
+    h.storage.upsertThreadLink({ id: "lnk_same", slug: "x", kind: "link", label: "Docs", target: "https://example.com/docs", createdAtMs: now })
+    h.storage.upsertThreadLink({ id: "lnk_y_docs", slug: "y", kind: "link", label: "Docs", target: "https://example.com/docs", createdAtMs: now })
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    const links = Object.fromEntries(h.storage.listThreadLinks("y").map((l) => [l.label, l.target]))
+    assert.deepEqual(links, { "Dev server": "http://localhost:3000", "Dev server (2)": "http://localhost:5173", Docs: "https://example.com/docs" })
+    assert.deepEqual(h.storage.listThreadLinks("x"), [])
+    assert.match(result.orientation, /`lnk_1` as «Dev server \(2\)»/)
+    assert.ok(!result.orientation.includes("lnk_same"), "the duplicate of a link it had is not reported as moved")
   } finally {
     h.close()
   }

@@ -45,9 +45,13 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
   if (moves.commandWatches.length) owned.push(`- **Monitors and checks**: ${list(moves.commandWatches)}.`)
   if (moves.timers.length) owned.push(`- **Timers**: ${list(moves.timers)}. Each prompt was written by the old worker to itself; read it as a note from it.`)
   if (moves.questions.length) owned.push(`- **Open questions** to the human: ${list(moves.questions)}. The answer comes to you.`)
+  if (moves.answers.length) owned.push(`- **Answers the human gave it** that it never read: ${list(moves.answers)}. Frizz delivers them to you next.`)
   if (moves.goal) owned.push("- **Its goal**, the text Frizz re-sends: `frizzctl goal get` reads it back.")
   if (moves.children.length) owned.push(`- **Child threads**, which now report to you: ${list(moves.children)}.`)
-  if (moves.links.length) owned.push(`- **Saved links and files**: ${list(moves.links)}.`)
+  if (moves.links.length) {
+    const relabeled = moves.relabeledLinks.map((l) => `\`${l.id}\` as «${l.label}»`)
+    owned.push(`- **Saved links and files**: ${list(moves.links)}.` + (relabeled.length ? ` You had saved others under the same name, so ${relabeled.join(", ")}.` : ""))
+  }
   const lines = [
     `You have taken over «${source.title}» (\`${source.slug}\`), which ran on ${harnessName(source.backend)}${model}.` +
       (input.stopped ? ` ${input.stopped}` : "") +

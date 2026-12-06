@@ -5359,18 +5359,25 @@ export function readWholeThreadTranscript(
   storage: Storage,
   slug: string,
   backendFor?: (kind?: string) => AgentBackend,
-): { messages: readonly TranscriptMessage[]; path?: string; backend?: TranscriptSourceBinding["backend"] } {
+): { messages: readonly TranscriptMessage[]; path?: string; backend?: TranscriptSourceBinding["backend"]; found: boolean } {
   return withHeldTranscriptFiles(() => {
+    const marks = threadLifecycleMarks(storage, slug)
     let source = sourceForThread(project, storage, slug, backendFor)
     let snapshot = source ? fixedSnapshot(source) : undefined
-    if (!snapshot) {
+    let messages = snapshot ? projectSnapshot(snapshot, false, marks) : []
+    // The paged reader's drift recovery (readLatestThreadPage): a file that is missing, or that projects
+    // to nothing, may be an old Claude session whose real file was minted under another native id.
+    if (!snapshot || !messages.length) {
       const discovered = discoveredClaudeSource(project, storage, slug)
       const discoveredSnapshot = discovered ? fixedSnapshot(discovered) : undefined
-      if (!discovered || !discoveredSnapshot) return { messages: [], ...(source ? { path: source.path, backend: source.backend } : {}) }
-      source = discovered
-      snapshot = discoveredSnapshot
+      if (discovered && discoveredSnapshot) {
+        source = discovered
+        snapshot = discoveredSnapshot
+        messages = projectSnapshot(snapshot, false, marks)
+      }
     }
-    return { messages: projectSnapshot(snapshot, false, threadLifecycleMarks(storage, slug)), path: source!.path, backend: snapshot.backend }
+    if (!snapshot) return { messages: [], found: false, ...(source ? { path: source.path, backend: source.backend } : {}) }
+    return { messages, path: source!.path, backend: snapshot.backend, found: true }
   })
 }
 
