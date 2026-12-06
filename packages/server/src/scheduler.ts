@@ -5132,7 +5132,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (!deps.storage.recordCommandWatchRun(w.id, { atMs, outcome: result.outcome, exitCode: result.exitCode, output: result.output })) return
     if (result.outcome !== "exit" || result.exitCode !== 0) return
     const current = deps.storage.getCommandWatch(w.id)
-    const row = deps.storage.getSession(w.thread_slug)
+    // The OWNER AT COMPLETION, read off the row: a takeover (storage takeOverThread) that moved this
+    // check while it ran moved who the pass belongs to. `w` is the row as it was when the run started.
+    const owner = current?.thread_slug ?? w.thread_slug
+    const row = deps.storage.getSession(owner)
     // PASSED. Wake THEN settle, for the expiry's reason: a crash between leaves the row armed, the next
     // server runs the check again, and the second pass's wake dedupes against the first by its id.
     if (threadIsLive(row)) {
@@ -5151,7 +5154,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
     }
     deps.storage.settleCommandWatch(w.id, "passed", atMs)
-    log(`waker: settled ${w.thread_slug} — monitor ${w.id} passed`)
+    log(`waker: settled ${owner} — monitor ${w.id} passed`)
     kick()
   }
 
