@@ -1268,8 +1268,20 @@ test("takeover sends the env's thread as the caller and prints the server's orie
     const ran = await run(["takeover", "http://localhost:9393/project/frizz/thread/fix-the-resolver?x=1"], { env: worker(fake) })
     assert.equal(ran.code, 0, ran.stderr)
     const call = fake.seen.find((s) => s.url.includes("/rpc/takeoverThread"))
-    assert.deepEqual(call?.body, { from: "the-caller", source: "fix-the-resolver" })
+    // The link's project rides along, so the server can refuse another project's namesake.
+    assert.deepEqual(call?.body, { from: "the-caller", source: "fix-the-resolver", project: "frizz" })
     assert.equal(ran.stdout.trim(), "You have taken over «Fix the resolver» (`fix-the-resolver`).")
+    fake.seen.length = 0
+    for (const [arg, body] of [
+      ["/thread/other~fix-the-resolver", { from: "the-caller", source: "fix-the-resolver", project: "other" }],
+      ["fix-the-resolver", { from: "the-caller", source: "fix-the-resolver" }],
+      ["/thread/fix-the-resolver", { from: "the-caller", source: "fix-the-resolver" }],
+    ] as const) {
+      fake.seen.length = 0
+      const again = await run(["takeover", arg], { env: worker(fake) })
+      assert.equal(again.code, 0, again.stderr)
+      assert.deepEqual(fake.seen.find((s) => s.url.includes("/rpc/takeoverThread"))?.body, body, arg)
+    }
   } finally {
     fake.close()
   }

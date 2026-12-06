@@ -6339,6 +6339,9 @@ export const TakeoverThreadInput = z.object({
   from: ThreadSlug,
   // NOT ThreadSlug, for the reason SteerThreadInput.to is not: a name is answered with the threads it matches.
   source: z.string().trim().min(1).max(200),
+  // The project a link named (`/project/<slug>/thread/…`, or a keyed `<project>:<slug>`), passed so the
+  // server can refuse one that is not its own rather than take over its own thread of the same slug.
+  project: z.string().trim().min(1).max(200).optional(),
 }).strict()
 export type TakeoverThreadInput = z.infer<typeof TakeoverThreadInput>
 export const TakeoverThreadResult = z.object({

@@ -1341,11 +1341,14 @@ async function takeover(args) {
   const linkedThread = THREAD_LINK.exec(raw)
   const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
   const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
-  // A link's project is not passed on: a takeover stays within this project, and the server answers a
-  // slug this project lacks by saying so.
   const source = keyed ? keyed[2] : linkedSlug
+  // A link's project IS passed on, read as `steer` reads it: a takeover stays within this project, and
+  // two projects can each have a thread of the same slug. Without it, a link to another project's thread
+  // would take over this project's namesake. The server refuses a project that is not its own.
+  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
+  const project = linked ? decodeURIComponent(linked) : ""
   // THE CALLER IS THE ENV'S, never the model's: the work moves onto the thread that runs this.
-  const result = (await callRpc("takeoverThread", { from: threadSlug(), source }))?.result
+  const result = (await callRpc("takeoverThread", { from: threadSlug(), source, ...(project ? { project } : {}) }))?.result
   if (!result?.slug || typeof result.orientation !== "string") throw new Error(`takeoverThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
   return result.orientation
 }
