@@ -298,9 +298,13 @@ export const RELAY_KEEPALIVE_PONG = serializeFrame({ t: "pong", id: "keepalive" 
 /**
  * The handshake a board presents when it dials in.
  *
- * Signed with the SAME Ed25519 identity that claimed the name, so the relay can prove the connection
- * belongs to whoever owns it without holding any secret of its own. `issuedAt` bounds a replay the
- * way a claim does.
+ * Signed with the SAME identity that claimed the name, so the relay can prove the connection belongs to
+ * whoever owns it without holding any secret of its own. `issuedAt` bounds a replay the way a claim does.
+ *
+ * HYBRID since 2026-12-04 (claim.ts says why): `sig` is Ed25519 alone over relayHandshakeInput, which a
+ * relay from before reads, and `hybridSig` (Ed25519) and `pqSig` (ML-DSA-65) both sign
+ * relayHybridHandshakeInput. The ML-DSA public key is not sent: the relay reads the one the registrar
+ * bound to the name, and a name with one bound takes no handshake without both.
  */
 export interface RelayHandshake {
   v: number
@@ -308,7 +312,16 @@ export interface RelayHandshake {
   pubkey: string
   issuedAt: number
   sig: string
+  hybridSig?: string
+  pqSig?: string
 }
+
+/**
+ * The close code the relay gives a board that proved only Ed25519 for a name that now needs the ML-DSA
+ * half too: its name was bound by a hybrid claim, or ED25519_ONLY_CUTOFF_MS has passed. A board that can
+ * sign hybrid simply reconnects; one from before cannot, and its next claim says to update.
+ */
+export const RELAY_CLOSE_POST_QUANTUM_REQUIRED = 4426
 
 /**
  * The exact bytes a handshake signs. Fixed order, and no field can contain the separator.
@@ -320,6 +333,11 @@ export function relayHandshakeInput(name: string, pubkey: string, issuedAt: numb
   return new TextEncoder().encode(
     ["frizz-relay", `v${RELAY_PROTOCOL_VERSION}`, name, pubkey, String(issuedAt)].join(":")
   )
+}
+
+/** The bytes BOTH keys sign on a hybrid handshake: the board's two keys and the moment, under a prefix of its own. */
+export function relayHybridHandshakeInput(name: string, pubkey: string, pqFingerprint: string, issuedAt: number): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(["frizz-relay-hybrid", "v1", name, pubkey, pqFingerprint, String(issuedAt)].join(":"))
 }
 
 /**

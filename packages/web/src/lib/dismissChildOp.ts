@@ -4,12 +4,11 @@ import { showToast } from "../store.ts"
 
 // THE × ON A CHILD-OPERATION ROW — one action, for all three surfaces that list children.
 //
-// It means one of two honest things, decided by the row's own state (see `childOpDismisser`, which is
-// where the control is withheld entirely when neither is true):
-//   RUNNING  → STOP. The server ends the child through the provider's real control, then retires the row.
-//   STALE/RESTED → CLEAR. Nothing is running to stop; this retires a finished op from tracking, which
-//                  is the escape hatch the × was originally built for (a completion that never landed
-//                  keeps a thread hostage through the Done-warning count).
+// It CLEARS a stale or rested op: it retires it from tracking, which is the escape hatch the × was built
+// for (a completion that never landed keeps a thread hostage through the Done-warning count). A running
+// row carries none (see `childOpDismisser`). It also stopped a running child until 2026-12-04, when the
+// maintainer took every stop out of the board: the reader tells the worker. See AGENTS.md § Prompt first.
+// The server still ends a stale op it finds alive before retiring it, which is what the toast reports.
 //
 // No optimism: the server refreshes the board after it has applied that policy. If a real stop throws,
 // it deliberately does not retire the row; the error toast is the only client-side bookkeeping.
@@ -49,27 +48,17 @@ export function dismissChildOp(slug: string, id: string, kind: "AGENT" | "SHELL"
 //     dispatch lives in an ANCESTOR's transcript — this thread never tracked it, so the call would be
 //     a silent no-op. (`stopTask` alone could reach a descendant, but the row would then not clear,
 //     which is the same lie in the other direction. The drawer's stop check covers those.)
-//  2. RUNNING, BUT NOT STOPPABLE. The row is live work frizz has no channel to end: any op on a
-//     codex thread, or one whose provider task handle frizz never captured. `stoppable` is the
-//     SERVER's answer and is never re-derived here — the policy depends on the thread's TRANSPORT,
-//     which the browser has no honest way to know.
-//
-//     A background SHELL used to fall out of this clause BY CONSTRUCTION, because a BgShellView
-//     carried no `stoppable` field at all — the server refused every shell stop categorically, on the
-//     belief that frizz held no handle on the process. That was measured wrong on 2026-08-01: a
-//     background Bash is a task in the same registry `Query.stopTask` addresses, and killing it is as
-//     real as killing a sub-agent (server/backend/_live_shell_stop.mts). The field now exists on both
-//     views and this clause reads them identically, which is the point — the ×'s availability is a
-//     property of the ROW, never of what kind of thing the row is.
-//  3. Everything else keeps the ×, including every stale/rested row: there the click CLEARS a finished
-//     op, which is exactly what it claims and works on every runtime.
+//  2. RUNNING. Nothing on the board stops running work (2026-12-04, above), whatever the server could
+//     reach. Whether a row carries the × is a property of the ROW, never of what kind of thing it is.
+//  3. Everything else keeps the ×, every stale and rested row: the click CLEARS a finished op, which is
+//     exactly what it claims and works on every runtime.
 export function childOpDismisser(
   slug: string,
-  op: { id?: string; depth?: number; state?: string; stoppable?: boolean },
+  op: { id?: string; depth?: number; state?: string },
   kind: "AGENT" | "SHELL" = "AGENT",
 ): (() => void) | undefined {
   if (!op.id || !isDirectSubAgent(op)) return undefined
-  if (op.state === "running" && !op.stoppable) return undefined
+  if (op.state === "running") return undefined
   const id = op.id
   return () => dismissChildOp(slug, id, kind)
 }

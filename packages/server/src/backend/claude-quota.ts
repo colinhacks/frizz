@@ -9,6 +9,7 @@ import type { ProviderQuota, QuotaWindow } from "@frizz/shared"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
 import { log as frizzLog } from "../logging.ts"
+import { readClaudeAccountEmail } from "./auth-status.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -279,6 +280,9 @@ export interface ClaudeQuotaDeps {
    *  injected, which stands for the whole credential lookup, so a test that scripts the token is never
    *  reached by the machine's own environment. */
   readRoute?: (configDir: string) => Promise<ConfiguredRoute | undefined>
+  /** The email of the account Claude Code is signed in as (auth-status.ts). Defaults to the real one —
+   *  unless `readToken` is injected, as with `readRoute`. */
+  readAccount?: () => string | undefined
 }
 
 // ---- The configured route: the address and credential Claude Code was TOLD to use ----
@@ -395,6 +399,35 @@ interface SharedQuota {
   failedAt?: number
   /** Set by every failure of the configured route (ROUTE_BACKOFF_BASE_MS). A success clears it. */
   configured?: RouteRuns
+  /** The email of the account the reading was taken for (refreshFor). */
+  account?: string
+}
+
+function accountReader(deps: ClaudeQuotaDeps): () => string | undefined {
+  return deps.readAccount ?? (deps.readToken ? () => undefined : () => readClaudeAccountEmail())
+}
+
+// WHOSE READING IT IS. The credential carries no identity, so a reading is stamped with the account
+// Claude Code's account record names before and after the request, and only when the two agree: a sign-in
+// that changed during the read leaves it unstamped rather than filed under either account.
+async function refreshFor(claudeBin: string, deps: ClaudeQuotaDeps, now: number, standing: SharedQuota | undefined) {
+  const readAccount = accountReader(deps)
+  const before = readAccount()
+  const refreshed = await refreshQuota(claudeBin, deps, now, standing)
+  const after = readAccount()
+  return { ...refreshed, ...(before && before === after ? { account: before } : {}) }
+}
+
+// A READING OF ANOTHER ACCOUNT IS NOBODY'S TO SERVE. After a switch (an account helper's handover, or a
+// fresh `/login`) the cache still holds the old account's reading for its whole TTL, and the gauge drew
+// the spent account's numbers as the new one's. So a reading stamped with an account other than the one
+// signed in now is aged out — refreshed like a missing one, never served stale — and the refusal deadlines
+// it carries, which belonged to the old account's token, go with it. Claude Code's backoff stays: it
+// counts starts of a process, whoever was signed in.
+function forAccount(shared: SharedQuota | undefined, signedIn: string | undefined): SharedQuota | undefined {
+  if (!shared?.account || !signedIn || shared.account === signedIn) return shared
+  const { retryAt: _retryAt, failedAt: _failedAt, ...rest } = shared
+  return { ...rest, at: Number.NEGATIVE_INFINITY }
 }
 
 function cachePaths(cacheDir: string, configDir: string) {
@@ -726,21 +759,23 @@ const backgroundRefreshes = new Map<string, Promise<void>>()
 function refreshSharedInBackground(paths: { data: string; lock: string }, claudeBin: string, deps: ClaudeQuotaDeps, now: number): void {
   if (backgroundRefreshes.has(paths.data)) return
   const task = (async () => {
-    const before = await readShared(paths.data)
+    const signedIn = accountReader(deps)()
+    const before = forAccount(await readShared(paths.data), signedIn)
     if (rateLimited(before, now) || recentlyFailed(before, now)) return
     const release = await tryAcquireLock(paths.lock)
     if (!release) return
     try {
       // Read again under the lock: another Frizz process may have failed this same refresh a moment ago.
-      const held = await readShared(paths.data)
+      const held = forAccount(await readShared(paths.data), signedIn)
       if (recentlyFailed(held, now)) return
       try {
-        const refreshed = await refreshQuota(claudeBin, deps, now, held)
+        const refreshed = await refreshFor(claudeBin, deps, now, held)
         await writeShared(paths.data, { at: now, ...refreshed })
       } catch (err) {
         // Keep the reading and its age; record only what the failure set, so the next tick does not ask
         // the endpoint (or look the credential up, or start Claude Code) again before it.
-        const current = await readShared(paths.data)
+        const raw = await readShared(paths.data)
+        const current = forAccount(raw, signedIn) === raw ? raw : undefined
         await writeShared(paths.data, { ...(current ?? { at: now, quota: UNAVAILABLE }), ...failureStamp(err, current, now) })
       }
     } finally {
@@ -782,7 +817,7 @@ export async function refreshClaudeQuotaInBackground(claudeBin = "claude", deps:
   const paths = cachePaths(cacheDir, configDir)
   // The heartbeat ticks faster than the TTL so a refresh lands soon after the endpoint's `retryAt`
   // rather than up to a whole interval late; a reading still inside its TTL needs nothing.
-  const current = await readShared(paths.data)
+  const current = forAccount(await readShared(paths.data), accountReader(deps)())
   if (current?.quota.status === "ok" && now - current.at < OK_TTL_MS) return
   refreshSharedInBackground(paths, claudeBin, deps, now)
 }
@@ -814,7 +849,8 @@ async function readEndpointQuota(
       return { status: "unavailable", windows: [], detail: "Claude usage unavailable" }
     }
   }
-  const initial = await readShared(paths.data)
+  const signedIn = accountReader(deps)()
+  const initial = forAccount(await readShared(paths.data), signedIn)
   if (!options.force && initial && now - initial.at < (initial.quota.status === "ok" ? OK_TTL_MS : FAIL_TTL_MS)) {
     return initial.quota
   }
@@ -836,16 +872,18 @@ async function readEndpointQuota(
   let release: (() => Promise<void>) | undefined
   try {
     release = await acquireLock(paths.lock)
-    const afterLock = await readShared(paths.data)
+    const afterLock = forAccount(await readShared(paths.data), signedIn)
     if (rateLimited(afterLock, now)) return serveRateLimited(afterLock, now)
     // Another Frizz process may have completed the requested refresh while this process waited.
     if (afterLock && afterLock.at !== initial?.at && now - afterLock.at < OK_TTL_MS) return afterLock.quota
 
-    const refreshed = await refreshQuota(claudeBin, deps, now, afterLock)
+    const refreshed = await refreshFor(claudeBin, deps, now, afterLock)
     await writeShared(paths.data, { at: now, ...refreshed }).catch(() => {})
     return refreshed.quota
   } catch (err) {
-    const fallback = await readShared(paths.data)
+    const stored = forAccount(await readShared(paths.data), signedIn)
+    // Another account's reading carries only its backoff forward: no reading, and no age to write back.
+    const fallback = stored && !Number.isFinite(stored.at) ? { ...stored, at: now, quota: UNAVAILABLE } : stored
     if (err instanceof UsageRateLimited) {
       const refused = { ...(fallback ?? { at: now, quota: UNAVAILABLE }), retryAt: err.retryAt }
       await writeShared(paths.data, refused).catch(() => {})
@@ -929,10 +967,17 @@ export async function readClaudeQuota(
     const now = (deps.now ?? Date.now)()
     const configDir = claudeConfigDir()
     const cacheDir = deps.cacheDir ?? join(frizzRoots().cache, "quota-cache")
+    const shared = served.status === "ok" ? forAccount(await readShared(cachePaths(cacheDir, configDir).data), accountReader(deps)()) : undefined
+    const servedAt = shared?.quota.status === "ok" && Number.isFinite(shared.at) ? shared.at : undefined
+    // The reading says whose it is and when it was taken, so quota.ts can file it under its account.
+    const stamped: ProviderQuota = servedAt === undefined ? served : { ...served, ...(shared?.account ? { account: shared.account } : {}), readAt: servedAt }
     const observed = await readObservedClaudeQuota(cacheDir, configDir, now)
-    if (!observed) return served
-    const shared = served.status === "ok" ? await readShared(cachePaths(cacheDir, configDir).data) : undefined
-    return withObservedClaudeQuota(served, shared?.quota.status === "ok" ? shared.at : undefined, observed, now)
+    if (!observed) return stamped
+    const laid = withObservedClaudeQuota(stamped, servedAt, observed, now)
+    if (laid === stamped || laid.status !== "ok") return laid
+    // The sessions' reports name no account, so a reading they made up alone carries neither stamp.
+    if (served.status !== "ok" || servedAt === undefined) return laid
+    return { ...laid, readAt: Math.max(servedAt, ...observed.windows.filter((w) => w.at > servedAt).map((w) => w.at)) }
   } catch {
     return served
   }

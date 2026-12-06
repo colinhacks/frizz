@@ -222,21 +222,16 @@ test("a stale SHELL goes flat on every density, and its words say the process ex
 })
 
 test("the dismiss × exists only when onDismiss is supplied, and sits directly after the title", () => {
-  const withX = render({ density: "sheet", onOpen: () => {}, onDismiss: () => {}, startedAt: TWELVE_MIN_AGO })
+  // Only a settled row is ever given one (lib/dismissChildOp.ts): it clears a finished op from tracking.
+  const withX = render({ density: "sheet", state: "stale", onOpen: () => {}, onDismiss: () => {}, startedAt: TWELVE_MIN_AGO })
   assert.match(withX, /data-op-row/)
-  assert.match(withX, /aria-label="Stop sub-agent: Audit the drawer ops strip"/)
-  assert.match(withX, /title="Stop — end this operation and everything it spawned, then clear the row"/)
-  // A SETTLED row's × says CLEAR, not stop — there is nothing running to stop, and it retires a
-  // finished op from tracking. The word tracks the row's STATE, not its kind: a running row is only
-  // ever given a × when the server said it is stoppable, so "stop" there always means it.
-  const settled = render({ density: "sheet", state: "stale", onDismiss: () => {} })
-  assert.match(settled, /aria-label="Clear sub-agent: Audit the drawer ops strip"/)
-  assert.match(settled, /title="Clear — stop tracking this finished operation"/)
+  assert.match(withX, /aria-label="Clear sub-agent: Audit the drawer ops strip"/)
+  assert.match(withX, /title="Clear — stop tracking this finished operation"/)
   const shell = render({ density: "sheet", kind: "SHELL", state: "stale", onDismiss: () => {} })
   assert.match(shell, /aria-label="Clear background shell: Audit the drawer ops strip"/)
   // ORDER is the point of the 2026-07-27 move: title → × → reading. At the far right, past the
   // reading, the × read as too subtle to find.
-  const order = ["Audit the drawer ops strip", "Stop sub-agent", "Working for 12m"].map((needle) => withX.indexOf(needle))
+  const order = ["Audit the drawer ops strip", "Clear sub-agent", "Working for 12m"].map((needle) => withX.indexOf(needle))
   assert.ok(order.every((i) => i >= 0) && order[0] < order[1] && order[1] < order[2], `title → × → reading, got ${order}`)
   // …and it is visible at rest, not revealed by a hover the reader has to guess at.
   assert.doesNotMatch(withX, /opacity-0/)
@@ -254,14 +249,14 @@ test("the dismiss × exists only when onDismiss is supplied, and sits directly a
 
 test("every density renders the identical dismiss ×, in the same place on the line", () => {
   for (const density of DENSITIES) {
-    const html = render({ density, onOpen: () => {}, onDismiss: () => {}, startedAt: TWELVE_MIN_AGO })
+    const html = render({ density, state: "stale", onOpen: () => {}, onDismiss: () => {}, startedAt: TWELVE_MIN_AGO })
     assert.match(html, /data-op-row/, `${density} must mark itself as a row carrying the ×`)
-    assert.match(html, /aria-label="Stop sub-agent: Audit the drawer ops strip"/, `${density} must render the × with the shared label`)
-    assert.match(html, /title="Stop — end this operation and everything it spawned, then clear the row"/, `${density} × carries the shared tooltip`)
+    assert.match(html, /aria-label="Clear sub-agent: Audit the drawer ops strip"/, `${density} must render the × with the shared label`)
+    assert.match(html, /title="Clear — stop tracking this finished operation"/, `${density} × carries the shared tooltip`)
     assert.doesNotMatch(html, /opacity-0/, `${density} × is visible at rest, never hover-revealed`)
     // title → × → reading on every surface, the rail included: its duration used to ride INSIDE the
     // label button, which would have put the × on the far side of the reading.
-    const order = ["Audit the drawer ops strip", "Stop sub-agent", "Working for 12m"].map((needle) => html.indexOf(needle))
+    const order = ["Audit the drawer ops strip", "Clear sub-agent", "Working for 12m"].map((needle) => html.indexOf(needle))
     assert.ok(order.every((i) => i >= 0) && order[0] < order[1] && order[1] < order[2], `${density}: title → × → reading, got ${order}`)
   }
 })

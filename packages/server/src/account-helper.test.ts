@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import type { ProviderQuota } from "@frizz/shared"
 import { createAccountHelper, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { withHelperAccounts } from "./quota.ts"
 
 // A REAL helper process: a node script that answers from a JSON file the test writes, and appends every
 // request it was sent to a log. The runner is the seam the operator's own tool plugs into, so it is
@@ -140,6 +142,83 @@ test("the account list carries the helper's name and is held for a minute, then 
   } finally {
     f.done()
   }
+})
+
+// ONE READING PER ACCOUNT (quota.ts): the gauge's reading names the account it was taken for, so it is
+// filed under that account's row, the newer of two readings of a window wins, and the gauge draws it too.
+const NOW_S = 1_800_000_000
+const NOW_MS = NOW_S * 1000
+const RESET = NOW_S + 3 * 86400
+const TWO_ACCOUNTS = {
+  active: "a",
+  accounts: [
+    { id: "a", label: "Work", email: "a@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 86 }, { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 3 }] },
+    { id: "b", label: "b@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 10 }] },
+  ],
+}
+const gaugeOf = (account: string | undefined, weekly: number, readAt: number): ProviderQuota => ({
+  status: "ok",
+  windows: [{ key: "5h", label: "5h", usedPercent: 19, resetsAt: NOW_S + 3600 }, { key: "weekly", label: "Weekly", usedPercent: weekly, resetsAt: RESET }],
+  ...(account ? { account } : {}),
+  readAt,
+})
+const NO_CODEX: ProviderQuota = { status: "unavailable", windows: [] }
+
+async function cardFor(gauge: ProviderQuota, answer: unknown, signedIn?: { email: string; changedAt: number }) {
+  const f = fixture({ describe: DESCRIBE, "accounts:claude": answer })
+  try {
+    // The helper's list is received at NOW_MS.
+    const helper = createAccountHelper({ readConfig: () => f.config, now: () => NOW_MS, log: () => {} })
+    const snapshot = await withHelperAccounts({ claude: gauge, codex: NO_CODEX }, helper, () => signedIn, NOW_MS)
+    const list = snapshot.claude.helperAccounts!
+    const row = (id: string, key = "weekly") => list.accounts.find((a) => a.id === id)?.windows.find((w) => w.key === key)?.usedPercent
+    const gaugeRead = (key = "weekly") => snapshot.claude.windows.find((w) => w.key === key)?.usedPercent
+    return { list, row, gaugeRead, snapshot }
+  } finally {
+    f.done()
+  }
+}
+
+test("one account's two readings agree on the newer one, on its row and on the gauge alike", async () => {
+  // The helper read 86% after the gauge's cached 85%: both draw 86.
+  const older = await cardFor(gaugeOf("a@example.com", 85, NOW_MS - 90_000), TWO_ACCOUNTS)
+  assert.equal(older.gaugeRead(), 86)
+  assert.equal(older.row("a"), 86)
+  assert.equal(older.snapshot.claude.windows.find((w) => w.key === "weekly")?.resetsAt, RESET, "the gauge keeps its reset time")
+  // The gauge read 87% after the helper: both draw 87, with the gauge's reset time on the row too.
+  const newer = await cardFor(gaugeOf("A@Example.com", 87, NOW_MS + 30_000), TWO_ACCOUNTS)
+  assert.equal(newer.gaugeRead(), 87)
+  assert.equal(newer.row("a"), 87)
+  assert.equal(newer.list.accounts[0]!.windows.find((w) => w.key === "weekly")?.resetsAt, RESET)
+  assert.equal(newer.row("a", "5h"), 19, "a window only the gauge read joins the row")
+  assert.equal(newer.row("a", "weekly-fable"), 3, "a window only the helper read stays")
+  assert.equal(newer.row("b"), 10, "another account's row is its own")
+})
+
+test("right after a switch, the old account's reading lands on the old account and the gauge shows the new one", async () => {
+  // Frizz's handover moved the helper to b and dropped its held list; the gauge still holds a's reading.
+  const card = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(card.list.active, "b")
+  assert.equal(card.row("b"), 10, "the new account keeps its own number")
+  assert.equal(card.row("a"), 86, "the old account's row keeps the helper's reading, the newer of its two")
+  assert.equal(card.gaugeRead(), 10, "the gauge draws the account in use")
+  assert.equal(card.gaugeRead("5h"), undefined, "never a window of the old account under the new one")
+  assert.equal(card.snapshot.claude.account, undefined)
+})
+
+test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
+  const untagged = await cardFor(gaugeOf(undefined, 100, NOW_MS), TWO_ACCOUNTS)
+  assert.equal(untagged.row("a"), 86)
+  assert.equal(untagged.gaugeRead(), 100)
+
+  // The CLI was signed in as b after the helper's list was read (a switch the helper made on its own).
+  const moved = await cardFor(gaugeOf("b@example.com", 11, NOW_MS + 5_000), TWO_ACCOUNTS, { email: "b@example.com", changedAt: NOW_MS + 1_000 })
+  assert.equal(moved.list.active, "b")
+  assert.equal(moved.gaugeRead(), 11)
+  assert.equal(moved.row("b"), 11)
+  // A sign-in record older than the list does not overrule the helper, which may have switched since.
+  const stale = await cardFor(gaugeOf(undefined, 11, NOW_MS), TWO_ACCOUNTS, { email: "b@example.com", changedAt: NOW_MS - 1_000 })
+  assert.equal(stale.list.active, "a")
 })
 
 test("no config, a helper that does not serve the provider, or a wrong-shaped answer shows no account list", async () => {

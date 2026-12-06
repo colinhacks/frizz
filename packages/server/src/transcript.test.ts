@@ -1545,6 +1545,7 @@ test("Claude Code's request records (2.1.300+) draw nothing", () => {
   // (`api-request-blob`). A blob's `message` is `{ role: "user", content: [{ type: "text" }] }` — a human
   // turn's shape — so a reader keyed on that role rather than the record's `type` would draw the model's
   // whole context as messages nobody sent. Shapes as 2.1.301 writes them; the text is placeholder.
+  // 2.1.337 adds `api-request-route`, which names the provider and credential a request went out on.
   const turn = [
     userRec("2026-07-01T00:00:00.000Z"),
     bashRec("2026-07-01T00:00:02.000Z", "m1"),
@@ -1556,8 +1557,9 @@ test("Claude Code's request records (2.1.300+) draw nothing", () => {
     JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h-user", message: { role: "user", content: [{ type: "text", text: "CONTEXT NOBODY TYPED" }] } }),
     JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h-sys", message: { role: "system", content: [{ type: "text", text: "SYSTEM BLOB" }], output_config: { effort: "high" } } }),
     JSON.stringify({ type: "api-request", sessionId: "s", id: "r1", timestamp: "2026-07-01T00:00:01.000Z", version: "2.1.301", querySource: "sdk", shapeHash: "h-shape", params: { model: "claude-haiku-5-5" }, keep: 0, tail: ["h-user"], requestDigest: "d1" }),
+    JSON.stringify({ type: "api-request-route", provider: "anthropic", credential: "login", sessionId: "s" }),
   ]
-  const withRequests = parseTranscript([turn[0], ...requests, turn[1], turn[2], requests[1], requests[3], turn[3]].join("\n"))
+  const withRequests = parseTranscript([turn[0], ...requests, turn[1], turn[2], requests[1], requests[3], requests[4], turn[3]].join("\n"))
   // `sourceId` is a record's byte offset, so the extra lines move it; everything drawn must not move.
   const drawn = (messages: TranscriptMessage[]) => messages.map(({ sourceId: _offset, ...m }) => m)
   assert.deepEqual(drawn(withRequests), drawn(parseTranscript(turn.join("\n"))), "the request records change nothing the transcript draws")

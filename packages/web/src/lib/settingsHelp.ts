@@ -18,7 +18,7 @@ export const SETTINGS_DESCRIPTION = {
   githubSignedOut: "Signed out, so the PR and issue watchers are off",
   palette: "Recolors surfaces and text, in light and dark",
   threadWidth: "How wide a thread grows when the window has room",
-  projectRail: "A column of every project down the left edge",
+  projectRail: "Every project down the left edge",
   wrapCode: "Long lines wrap instead of scrolling sideways",
   queueOrder: "Which waiting thread comes up first",
   queueShow: "Every waiting thread, or only what needs you",

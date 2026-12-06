@@ -6,12 +6,43 @@
  * it and, if the name is free or already belongs to that key, provisions the tunnel and DNS record.
  *
  * DEPENDENCY-FREE ON PURPOSE. Both halves run this code, and they run in different places: the CLI on
- * Node, the Worker on workerd. Web Crypto's Ed25519 is the one primitive both have, so nothing here
- * imports from `node:` or from the rest of `@frizz/shared` — a Worker can import this single file
- * without dragging in zod, yaml and 3,600 lines of unrelated types.
+ * Node, the Worker on workerd. Everything here is Web Crypto, so nothing imports from `node:` or from the
+ * rest of `@frizz/shared` — a Worker can import this single file without dragging in zod, yaml and 3,600
+ * lines of unrelated types.
+ *
+ * THE KEY IS A HYBRID (2026-12-04): Ed25519 and ML-DSA-65, and a request counts only if both sign it. The
+ * NSA's advisory of 2026-12-02 told organizations to flag EdDSA and every curve below P-384, after AI labs
+ * disclosed cryptographic findings, and the plausible reading (words.filippo.io/nsa-advisory) is that
+ * Ed25519 may be forgeable from its public key, which the registrar and relay hold for every name. Whoever
+ * can forge it can connect as a board and collect its visitors' session cookies. ML-DSA-65 (FIPS 204) is
+ * believed sound; Ed25519 stays beside it, so a flaw in the newer scheme alone breaks nothing either.
+ *
+ * - Verifying is Web Crypto's ML-DSA-65: workerd with the `webcrypto_modern_algorithms` flag (both Workers'
+ *   wrangler.toml), and Node 24.7 or later. Signing happens on the board, which may be Node 22, so the
+ *   board holds a PostQuantumSigner built on @noble/post-quantum (packages/server/src/claim-identity.ts).
+ * - A request carries the Ed25519-only fields as before (`sig`), so a Worker not yet deployed still takes
+ *   it, plus `pq`, `pqSig` and `hybridSig`: both keys signing claimHybridSigningInput.
+ * - MIGRATION: a name claimed before this has an Ed25519 key only. The first hybrid claim its key signs
+ *   binds the ML-DSA key to it, and from then on that name takes nothing without it (claim-handler.ts,
+ *   the relay's handshakeAccepted). From ED25519_ONLY_CUTOFF_MS nothing takes Ed25519 alone, anywhere.
  */
 
 export const CLAIM_PROTOCOL_VERSION = 2
+
+/**
+ * When Ed25519 alone stops proving anything: the registrar refuses a claim without the ML-DSA half, and the
+ * relay a handshake, whether or not the name was ever bound. Until then an unbound name keeps working for a
+ * board that has not updated, and binds on its first hybrid claim. Two weeks from the change: long enough
+ * for a board to update, short against a forgery that may already be possible. One constant for both
+ * Workers, so they cannot disagree about it.
+ */
+export const ED25519_ONLY_CUTOFF_MS = Date.parse("2026-12-18T00:00:00Z")
+
+/** FIPS 204 sizes for ML-DSA-65. */
+export const ML_DSA_65_PUBLIC_KEY_BYTES = 1952
+export const ML_DSA_65_SIGNATURE_BYTES = 3309
+/** The 32-byte seed ML-DSA derives a whole keypair from, and all the board stores of it. */
+export const ML_DSA_65_SEED_BYTES = 32
 
 /**
  * The client id of Frizz's GitHub App, "Frizz Agent Console" (github.com/apps/frizz-agent-console).
@@ -188,13 +219,38 @@ export interface ClaimPayload {
    * else's name to their own account.
    */
   github?: string
+  /**
+   * base64url of the raw ML-DSA-65 public key beside `pubkey`. Present on a hybrid claim, and only once
+   * both of its signatures checked out (verifyClaim).
+   */
+  pq?: string
 }
 
 export interface ClaimRequest extends ClaimPayload {
   v: number
-  /** base64url of the 64-byte signature over `claimSigningInput`. */
+  /** base64url of the 64-byte Ed25519 signature over `claimSigningInput`: what a registrar from before the hybrid reads. */
   sig: string
+  /** base64url of the Ed25519 signature over `claimHybridSigningInput`. */
+  hybridSig?: string
+  /** base64url of the ML-DSA-65 signature over `claimHybridSigningInput`. */
+  pqSig?: string
 }
+
+/**
+ * The ML-DSA-65 half of an identity, as the signer holds it.
+ *
+ * An interface, not a CryptoKey, because the board signs on Node 22, which has no ML-DSA in Web Crypto:
+ * it builds this on @noble/post-quantum (claim-identity.ts), and generateClaimIdentity builds it on Web
+ * Crypto where the runtime has it. Either way the Workers verify with Web Crypto.
+ */
+export interface PostQuantumSigner {
+  /** base64url of the raw 1952-byte public key. */
+  readonly publicKey: string
+  sign(message: Bytes): Promise<Uint8Array>
+}
+
+/** An Ed25519 keypair, and its ML-DSA-65 half once it has one. Without `pq` it signs as a board from before. */
+export type ClaimIdentity = CryptoKeyPair & { readonly pq?: PostQuantumSigner }
 
 export type ClaimRejection =
   | "bad-version"
@@ -207,6 +263,8 @@ export type ClaimRejection =
   | "expired"
   | "from-the-future"
   | "bad-github"
+  /** Past ED25519_ONLY_CUTOFF_MS, a claim signed with Ed25519 alone: the board is older than the hybrid. */
+  | "post-quantum-required"
 
 export type ClaimVerdict = { ok: true; payload: ClaimPayload } | { ok: false; reason: ClaimRejection }
 
@@ -219,14 +277,14 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/
  */
 type Bytes = Uint8Array<ArrayBuffer>
 
-function toBase64Url(bytes: ArrayBuffer | Uint8Array): string {
+export function toBase64Url(bytes: ArrayBuffer | Uint8Array): string {
   const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   let binary = ""
   for (const byte of view) binary += String.fromCharCode(byte)
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
-function fromBase64Url(value: string): Bytes | null {
+export function fromBase64Url(value: string): Bytes | null {
   if (!BASE64URL.test(value)) return null
   const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=")
   try {
@@ -306,8 +364,77 @@ export function claimSigningInput(payload: ClaimPayload): Bytes {
   return new TextEncoder().encode(canonical)
 }
 
-export async function generateClaimIdentity(): Promise<CryptoKeyPair> {
-  return (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair
+/**
+ * The exact bytes BOTH keys sign on a hybrid claim: the Ed25519-only input, prefixed so neither signature
+ * can be passed off as the other kind, and followed by the ML-DSA key's fingerprint, so the Ed25519
+ * signature also says which ML-DSA key it vouches for.
+ */
+export function claimHybridSigningInput(payload: ClaimPayload, pqFingerprint: string): Bytes {
+  const legacy = new TextDecoder().decode(claimSigningInput(payload))
+  return new TextEncoder().encode(["frizz-claim-hybrid", "v1", legacy, pqFingerprint].join(":"))
+}
+
+/** base64url of SHA-256 over the raw ML-DSA-65 public key: how the key is named where all 1952 bytes would not fit. */
+export async function postQuantumFingerprint(pq: string): Promise<string> {
+  const bytes = fromBase64Url(pq)
+  if (!bytes) throw new Error("not a base64url post-quantum key")
+  return toBase64Url(await crypto.subtle.digest("SHA-256", bytes))
+}
+
+/**
+ * An ML-DSA-65 public key for verifying, or null if it is not one. One spelling per key, as with Ed25519
+ * (importClaimPublicKey). Web Crypto's ML-DSA: workerd needs `webcrypto_modern_algorithms`, Node 24.7+.
+ */
+export async function importPostQuantumPublicKey(pq: string): Promise<CryptoKey | null> {
+  const bytes = fromBase64Url(pq)
+  if (!bytes || bytes.byteLength !== ML_DSA_65_PUBLIC_KEY_BYTES || toBase64Url(bytes) !== pq) return null
+  try {
+    return await crypto.subtle.importKey("raw-public" as "raw", bytes, { name: "ML-DSA-65" }, false, ["verify"])
+  } catch {
+    return null
+  }
+}
+
+/** Does `signature` (base64url) verify under `key` for `message`? False for anything malformed. */
+export async function verifyPostQuantum(key: CryptoKey, signature: string, message: Bytes): Promise<boolean> {
+  const bytes = fromBase64Url(signature)
+  if (!bytes || bytes.byteLength !== ML_DSA_65_SIGNATURE_BYTES) return false
+  try {
+    return await crypto.subtle.verify({ name: "ML-DSA-65" }, key, bytes, message)
+  } catch {
+    return false
+  }
+}
+
+/** Does `signature` (base64url) verify under the Ed25519 `key` for `message`? False for anything malformed. */
+export async function verifyEd25519(key: CryptoKey, signature: string, message: Bytes): Promise<boolean> {
+  const bytes = fromBase64Url(signature)
+  if (!bytes || bytes.byteLength !== 64) return false
+  try {
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, bytes, message)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A fresh identity. Hybrid by default, with its ML-DSA half on Web Crypto, so it needs a runtime that has
+ * ML-DSA (Node 24.7+): tests and scripts use it. The board makes its own keys in claim-identity.ts, which
+ * works on Node 22 too, and asks this only for the Ed25519 half (`postQuantum: false`).
+ */
+export async function generateClaimIdentity(options: { postQuantum?: boolean } = {}): Promise<ClaimIdentity> {
+  const ed = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair
+  if (options.postQuantum === false) return ed
+  const pq = (await crypto.subtle.generateKey({ name: "ML-DSA-65" }, false, ["sign", "verify"])) as CryptoKeyPair
+  const publicKey = toBase64Url(await crypto.subtle.exportKey("raw-public" as "raw", pq.publicKey))
+  return {
+    privateKey: ed.privateKey,
+    publicKey: ed.publicKey,
+    pq: {
+      publicKey,
+      sign: async (message) => new Uint8Array(await crypto.subtle.sign({ name: "ML-DSA-65" }, pq.privateKey, message)),
+    },
+  }
 }
 
 /** base64url of the raw 32-byte public key — the string that IS the owner's identity. */
@@ -343,9 +470,13 @@ export async function importClaimPrivateKey(pkcs8: Bytes): Promise<CryptoKey | n
   }
 }
 
+/**
+ * Sign a claim. With a `pq` half the claim is hybrid: it still carries the Ed25519-only `sig` a registrar
+ * from before reads (it ignores the rest), plus `pq`, `hybridSig` and `pqSig`, which a current one requires.
+ */
 export async function signClaim(
-  payload: Omit<ClaimPayload, "pubkey">,
-  identity: CryptoKeyPair
+  payload: Omit<ClaimPayload, "pubkey" | "pq">,
+  identity: ClaimIdentity
 ): Promise<ClaimRequest> {
   const pubkey = await exportClaimPublicKey(identity.publicKey)
   const full: ClaimPayload = { ...payload, name: normalizeClaimName(payload.name), pubkey }
@@ -353,7 +484,15 @@ export async function signClaim(
     throw new Error("that does not look like a GitHub access token")
   }
   const signature = await crypto.subtle.sign({ name: "Ed25519" }, identity.privateKey, claimSigningInput(full))
-  return { v: CLAIM_PROTOCOL_VERSION, ...full, sig: toBase64Url(signature) }
+  const request: ClaimRequest = { v: CLAIM_PROTOCOL_VERSION, ...full, sig: toBase64Url(signature) }
+  if (!identity.pq) return request
+  const pq = identity.pq.publicKey
+  const hybrid = claimHybridSigningInput(full, await postQuantumFingerprint(pq))
+  const [hybridSig, pqSig] = await Promise.all([
+    crypto.subtle.sign({ name: "Ed25519" }, identity.privateKey, hybrid),
+    identity.pq.sign(hybrid),
+  ])
+  return { ...request, pq, hybridSig: toBase64Url(hybridSig), pqSig: toBase64Url(pqSig) }
 }
 
 /**
@@ -364,8 +503,11 @@ export async function signClaim(
  * is debugging it looking at their key instead of at the malformed field they actually sent.
  *
  * A valid signature proves POSSESSION OF THE KEY, and nothing about who owns the name. The caller
- * still has to compare `payload.pubkey` against the key already on record for that name; this function
- * cannot do it, because it holds no registry.
+ * still has to compare `payload.pubkey` (and `payload.pq`) against the keys already on record for that
+ * name; this function cannot do it, because it holds no registry.
+ *
+ * A hybrid claim comes back with `payload.pq` set only when both of its signatures verify; one that
+ * carries any of the hybrid fields and fails them is refused outright, never read as Ed25519-only.
  */
 export async function verifyClaim(request: unknown, now: number): Promise<ClaimVerdict> {
   if (typeof request !== "object" || request === null) return { ok: false, reason: "bad-version" }
@@ -412,6 +554,15 @@ export async function verifyClaim(request: unknown, now: number): Promise<ClaimV
   if (candidate.github !== undefined && typeof candidate.github !== "string") {
     return { ok: false, reason: "bad-github" }
   }
+
+  // HYBRID OR NOT is decided by whether ANY hybrid field is present, so a claim cannot drop the one it
+  // failed and be taken as Ed25519-only instead.
+  const hybrid = candidate.pq !== undefined || candidate.pqSig !== undefined || candidate.hybridSig !== undefined
+  if (!hybrid && now >= ED25519_ONLY_CUTOFF_MS) return { ok: false, reason: "post-quantum-required" }
+  if (hybrid && (typeof candidate.pq !== "string" || typeof candidate.pqSig !== "string" || typeof candidate.hybridSig !== "string")) {
+    return { ok: false, reason: "bad-signature" }
+  }
+
   const payload: ClaimPayload = {
     name,
     port: candidate.port,
@@ -425,7 +576,18 @@ export async function verifyClaim(request: unknown, now: number): Promise<ClaimV
     signature,
     claimSigningInput(payload)
   )
-  return verified ? { ok: true, payload } : { ok: false, reason: "bad-signature" }
+  if (!verified) return { ok: false, reason: "bad-signature" }
+  if (!hybrid) return { ok: true, payload }
+
+  const pq = candidate.pq as string
+  const pqKey = await importPostQuantumPublicKey(pq)
+  if (!pqKey) return { ok: false, reason: "bad-pubkey" }
+  const input = claimHybridSigningInput(payload, await postQuantumFingerprint(pq))
+  const [edOk, pqOk] = await Promise.all([
+    verifyEd25519(key, candidate.hybridSig as string, input),
+    verifyPostQuantum(pqKey, candidate.pqSig as string, input),
+  ])
+  return edOk && pqOk ? { ok: true, payload: { ...payload, pq } } : { ok: false, reason: "bad-signature" }
 }
 
 /** The tunnel name a claim maps to. Prefixed so a user's name can never collide with one of ours. */
