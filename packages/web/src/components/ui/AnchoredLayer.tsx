@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { RemoveScroll } from "react-remove-scroll"
 import { Z_POPOVER } from "../../lib/layers.ts"
 import { panelWidthOn } from "../../lib/overlaySurface.ts"
 
@@ -28,6 +29,13 @@ import { panelWidthOn } from "../../lib/overlaySurface.ts"
 // click-through, so an inherited `none` sent a tap on a row to the transcript underneath. Radix still
 // counts a press here as inside the drawer, since it follows the React tree, not the DOM; its focus
 // trap follows the DOM, so a panel that must hold focus (an input) is a Radix popover instead.
+//
+// IT TAKES THE SCROLL LOCK while one is held. A phone's full-screen surfaces (the new-thread page, a
+// drawer) are modal, and their react-remove-scroll lock cancels every touchmove and wheel outside the
+// lock's own element: a portaled panel is outside it, so the `/` menu's list could not be scrolled at all
+// on a phone (every touchmove cancelled, measured 2026-12-06). Holding a lock of its own while it is up,
+// it becomes the deciding one, which lets the panel scroll and still stops the page behind it. With no
+// lock held (a desktop pane) the panel scrolls natively and takes none, so it never stops the page.
 
 export type AnchorRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 export type LayerSize = { width: number; height: number }
@@ -58,6 +66,8 @@ export function AnchoredLayer({
   const marker = useRef<HTMLSpanElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const [reading, setReading] = useState<Reading | null>(null)
+  // react-remove-scroll marks <body> while any lock is held, the surface's included.
+  const [underLock] = useState(() => typeof document !== "undefined" && document.body.hasAttribute("data-scroll-locked"))
   const measure = useCallback(() => {
     const anchor = marker.current?.parentElement?.getBoundingClientRect()
     if (!anchor) return
@@ -88,7 +98,7 @@ export function AnchoredLayer({
       {reading &&
         createPortal(
           <div ref={layer} className={`pointer-events-auto fixed ${zClass}`} style={place(reading.anchor, reading.size, reading.viewport)}>
-            {children}
+            <RemoveScroll enabled={underLock} removeScrollBar={false} allowPinchZoom>{children}</RemoveScroll>
           </div>,
           document.body,
         )}

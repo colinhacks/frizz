@@ -241,8 +241,17 @@ export function useSlashTypeahead({ text, setText, textareaRef, suggest, active,
                   {s.description && <span className="min-w-0 truncate text-[11px] text-muted">{s.description}</span>}
                 </>
               )}
+              {/* At most five and a half lines, scrolling inside the row: a description written for the model
+                  runs to the 1024-character cap, which at a phone's width is taller than the whole menu and
+                  hid every other row. The half line says there is more. */}
               {expanded && s.description && (
-                <span data-full-description className="col-span-full row-start-2 text-[11px] leading-snug break-words text-muted">{s.description}</span>
+                <span
+                  data-full-description
+                  data-scroll-view="one"
+                  className="col-span-full row-start-2 max-h-[5.5lh] overflow-y-auto text-[11px] leading-snug break-words text-muted"
+                >
+                  {s.description}
+                </span>
               )}
               {/* The source column. One WIDTH for every row, including the rows with no source to show —
                   otherwise an unlabelled row's description truncates 50px further right than its
