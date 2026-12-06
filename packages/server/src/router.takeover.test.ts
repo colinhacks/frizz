@@ -88,8 +88,8 @@ function seedStuckThread(h: ReturnType<typeof harness>) {
   h.storage.markThreadTimerFired("tmr_spent", now)
   h.storage.armPrWatch({ id: "prw_live", slug: "x", owner: "acme", repo: "app", number: 391, createdAtMs: now, expiresAtMs: now + 86_400_000 })
   h.storage.armCommandWatch({ id: "cmw_live", slug: "x", command: "npm view x version", everyMs: 300_000, createdAtMs: now, expiresAtMs: now + 86_400_000 })
-  h.storage.askThreadQuestion({ id: "qst_open", slug: "x", spec: JSON.stringify({ id: "q", kind: "text", question: "Which store?" }), askedAtMs: now - 60_000, handle: "store" })
-  h.storage.askThreadQuestion({ id: "qst_done", slug: "x", spec: JSON.stringify({ id: "q2", kind: "text", question: "Old?" }), askedAtMs: now - 120_000, handle: "old" })
+  h.storage.askThreadQuestion({ id: "qst_open", slug: "x", spec: JSON.stringify({ question: "Which store?", kind: "question", options: [{ label: "SQLite" }, { label: "JSON" }] }), askedAtMs: now - 60_000, handle: "store" })
+  h.storage.askThreadQuestion({ id: "qst_done", slug: "x", spec: JSON.stringify({ question: "Old?", kind: "question", options: [{ label: "Yes" }] }), askedAtMs: now - 120_000, handle: "old" })
   h.storage.answerThreadQuestion("qst_done", JSON.stringify({ q2: "yes" }), now - 90_000)
   h.storage.upsertThreadWorktree({ id: "wtr_1", slug: "x", path: join(h.dir, "wt-resolver"), base: "main", createdAtMs: now })
   h.storage.upsertThreadLink({ id: "lnk_1", slug: "x", kind: "link", label: "Dev server", target: "http://localhost:5173", createdAtMs: now })
@@ -125,9 +125,14 @@ test("takeover writes the digest, archives the source and moves its live registr
     assert.equal(h.storage.getThreadTimer("tmr_spent")?.thread_slug, "x")
     assert.equal(h.storage.getPrWatch("prw_live")?.thread_slug, "y")
     assert.equal(h.storage.getCommandWatch("cmw_live")?.thread_slug, "y")
-    const moved = h.storage.getThreadQuestion("qst_open")!
-    assert.equal(moved.thread_slug, "y")
-    assert.ok(moved.asked_at > Date.now() - 10_000, "re-stamped to the takeover, so it draws at the new worker's rest")
+    // The open question is the caller's to ask now: withdrawn on the source, asked again on the caller
+    // with its spec and handle, stamped at the takeover so it draws at the new worker's rest.
+    assert.equal(h.storage.getThreadQuestion("qst_open")?.state, "withdrawn")
+    const [asked] = h.storage.listThreadQuestions("y", { openOnly: true })
+    assert.ok(asked && asked.id !== "qst_open")
+    assert.equal(asked.handle, "store")
+    assert.equal(JSON.parse(asked.spec).question, "Which store?")
+    assert.ok(asked.asked_at > Date.now() - 10_000, "re-stamped to the takeover")
     assert.equal(h.storage.getThreadQuestion("qst_done")?.thread_slug, "x")
     assert.deepEqual(h.storage.listThreadWorktrees("y").map((w) => w.id), ["wtr_1"])
     assert.deepEqual(h.storage.listThreadWorktrees("x"), [])
@@ -150,11 +155,21 @@ test("takeover writes the digest, archives the source and moves its live registr
     assert.deepEqual(h.storage.threadContinuations("x").into.map((l) => l.slug), ["y"])
 
     // The reply names what moved, by the ids the worker will see in `frizzctl activity`.
-    for (const id of ["tmr_live", "prw_live", "cmw_live", "qst_open", "kid", "lnk_1"]) assert.ok(result.orientation.includes(id), `the reply names ${id}`)
+    for (const id of ["tmr_live", "prw_live", "cmw_live", asked.id, "kid", "lnk_1"]) assert.ok(result.orientation.includes(id), `the reply names ${id}`)
     assert.match(result.orientation, /ran on Claude Code\. It stopped on its weekly usage limit/)
     assert.match(result.orientation, /`\.frizz\/threads\/sid-x\/`/)
     assert.match(result.orientation, /may differ/)
     assert.deepEqual(h.changed.at(-1), ["x", "y"])
+
+    // ON THE SOURCE the question reads as closed, the state a withdrawn one shows, and takes no answer: an
+    // answer from a tab still showing it open settles nothing and does not reopen the source.
+    const settled = await h.router.threadSettledQuestions.handler({ input: { slug: "x" } })
+    assert.deepEqual(settled.closed?.map((c) => c.id), ["qst_open"])
+    const late = await h.router.answerQuestions.handler({ input: { slug: "x", answers: [{ questionId: "qst_open", question: "Which store?", chosen: ["SQLite"] }] } })
+    assert.deepEqual(late.answered, [])
+    assert.equal(h.storage.getThreadQuestion("qst_open")?.state, "withdrawn")
+    assert.equal(h.storage.getSession("x")?.state, "archived", "the late answer did not reopen the source")
+    assert.equal(h.storage.listThreadQuestions("y", { openOnly: true }).length, 1, "nor touch the caller's copy")
 
     // One takeover per thread: a second is refused, and moves nothing back.
     h.storage.upsertSession(row("z"))

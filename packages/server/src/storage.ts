@@ -684,7 +684,8 @@ export interface ThreadContinuations {
   into: ThreadContinuationLink[]
 }
 
-/** What a takeover moved, by kind: each moved row's id, so the worker is told what it now owns. */
+/** What a takeover moved, by kind: each moved row's id, so the worker is told what it now owns. A question
+ *  is asked again on the caller under a new id (the source's row is withdrawn): `questions` lists the new ids. */
 export interface TakeoverMoves {
   timers: string[]
   prWatches: string[]
@@ -2783,11 +2784,18 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const movePrWatchesStmt = scope.prepare("UPDATE pr_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
   const armedCommandWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM command_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
   const moveCommandWatchesStmt = scope.prepare("UPDATE command_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
-  const openQuestionIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open'")
+  // An open question is WITHDRAWN on the source and asked again on the caller, rather than re-keyed. The
+  // source's own transcript still carries the fence that asked it, and a withdrawn row is what draws that
+  // fence as closed (threadSettledQuestions `closed`), takes no answer (answerThreadQuestion is guarded on
+  // `open`), and keeps a refold of the source from registering it again (question-fences handleIndex). The
+  // copy keeps the spec and the worker's handle, so the new worker can restate it under the same id.
   // RE-STAMPED to the takeover: a card sits at the rest after the instant it was asked (web questionAnchor),
   // and the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next
   // rest, and it stands as the thread's ask until the human next types (question-fences standingQuestions).
-  const moveQuestionsStmt = scope.prepare("UPDATE thread_question SET thread_slug = ?, asked_at = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'open'")
+  const openQuestionRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null }>(
+    "SELECT id, spec, handle FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open' ORDER BY asked_at, id",
+  )
+  const withdrawMovedQuestionStmt = scope.prepare("UPDATE thread_question SET state = 'withdrawn', settled_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
   const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
   // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
   // the caller's own row.
@@ -2845,8 +2853,12 @@ export function createStorage(source: string | Database, projectId: string): Sto
     movePrWatchesStmt.run(to, from)
     const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
     moveCommandWatchesStmt.run(to, from)
-    const questions = ids(openQuestionIdsStmt.all(from))
-    moveQuestionsStmt.run(to, atMs, from)
+    const questions = openQuestionRowsStmt.all(from).map((q) => {
+      withdrawMovedQuestionStmt.run(atMs, q.id)
+      const id = `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+      askThreadQuestionStmt.run({ id, slug: to, spec: q.spec, handle: q.handle, askedAtMs: atMs })
+      return id
+    })
     const worktrees = worktreeRowsStmt.all(from)
     moveWorktreesStmt.run(to, from)
     dropWorktreesStmt.run(from)
