@@ -2388,6 +2388,37 @@ test("resolveLimitPause: an archived thread's limit card promises no auto-resume
   assert.equal(archived?.autoResume, false)
 })
 
+// A thread another one took over (`frizzctl takeover`) draws no limit card: its "Continue now" would start
+// it again beside the thread now doing its work, and the "Continued in" divider says where the work went.
+test("resolveLimitPause: a thread continued in another thread draws no limit card", () => {
+  const fault = tele({ limitFault: { window: "weekly", at: new Date(NOW - 60_000).toISOString() } })
+  assert.equal(resolveLimitPause(row(), fault, NOW, true, true), undefined)
+  assert.ok(resolveLimitPause(row(), fault, NOW, true, false), "a plain archive keeps its card")
+})
+
+test("the board drops a taken-over thread's limit card and keeps a plain archive's, without a promise", () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-board-takeover-"))
+  const project: Project = { dir, id: "project-takeover", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const storage = createStorage(join(dir, "ui.db"), project.id)
+  try {
+    for (const slug of ["source", "caller", "plain"]) storage.upsertSession(row({ slug, session_id: `sid-${slug}`, thread_name: `frizz-${slug}` }))
+    storage.setState("source", "archived")
+    storage.setState("plain", "archived")
+    storage.takeOverThread({ from: "source", to: "caller", atMs: Date.now() })
+    const limited = tele({ turn: "idle", limitFault: { window: "weekly", at: new Date(Date.now() - 60_000).toISOString() } })
+    const tailer = { get: () => limited, foreignIds: () => [], subAgent: () => undefined, forget: () => {}, start: () => {}, stop: () => {}, tick: () => {} } satisfies Tailer
+    const board = createBoard(project, storage, new Bus(), tailer, "takeover-boot")
+    const view = (slug: string) => board.refresh().threads.find((t) => t.id === slug)
+    assert.ok(view("source"), "the source is on the board")
+    assert.equal(view("source")?.limitPause, undefined, "no card on the thread another one continued")
+    assert.equal(view("plain")?.limitPause?.autoResume, false, "a plain archive keeps its card, without the promise")
+    assert.equal(view("caller")?.limitPause?.autoResume, true, "an open thread keeps its promise")
+  } finally {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("deriveAwaitingBackground: a limit fault silences the declared-wait card — the limit card is the story", () => {
   // Without the explicit stop, the 2026-08-31 queue flip would have made this TRUE (the flag ends on
   // deriveNeedsYou) and hasLiveOps would spin a dead thread client-side.

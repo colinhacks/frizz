@@ -1947,17 +1947,20 @@ export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock">
 // Auto-resume is ALWAYS armed — there is no setting to turn it off. `autoResume` is therefore purely a
 // staleness verdict: a fault whose window is long past no longer promises a wake it will never deliver.
 //
-// `archived`: the thread is Done — by the human, or by a takeover that continued it in another thread
-// (router takeoverThread). The scheduler never resumes an archived thread, so its card keeps the record of
-// the limit and promises nothing, the way a stopped thread's network-block card does (resolveNetworkBlock).
+// `archived`: the thread is Done. The scheduler never resumes an archived thread, so its card keeps the
+// record of the limit and promises nothing, the way a stopped thread's network-block card does
+// (resolveNetworkBlock). A thread a takeover continued elsewhere draws no card (`continuedElsewhere`).
 export function resolveLimitPause(
   row: Pick<SessionRow, "backend">,
   tele: Pick<SessionTelemetry, "limitFault"> | undefined,
   nowMs: number,
   archived = false,
+  // Another thread took this one over (router takeoverThread). No card: the transcript's "Continued in"
+  // divider says where the work went, and the card's "Continue now" would run the two side by side.
+  continuedElsewhere = false,
 ): ThreadView["limitPause"] {
   const fault = tele?.limitFault
-  if (!fault) return undefined
+  if (!fault || continuedElsewhere) return undefined
   // Codex has no trustworthy reset clock. Keep its provider-authored error card (not the timed
   // Claude pause card); recovery is conditional on a fresh live capacity reading in the scheduler.
   if (fault.codex) return undefined
@@ -2386,7 +2389,11 @@ function sessionThreadView(
   )
   const state = effectiveSessionState(row, registeredLegacyTerminal)
   const archived = state === "archived"
-  const limitPause = resolveLimitPause(row, tele, nowMs, archived)
+  // A thread another one CONTINUED (`frizzctl takeover`) draws no limit card at all: its "Continue now"
+  // would start it again beside the thread doing its work. Asked only of an archived row with a limit
+  // fault standing, so the board's rebuild pays the lookup for almost no row.
+  const continuedElsewhere = archived && tele?.limitFault !== undefined && storage.threadContinuations(row.slug).into.length > 0
+  const limitPause = resolveLimitPause(row, tele, nowMs, archived, continuedElsewhere)
   const answerInFlight = answerAwaitingDelivery(questionRows, answersReceivedAt(rawTele), nowMs)
   // Only the questions STANDING at this rest queue the thread (`standingIds`, above).
   const standingCount = standingIds.size
