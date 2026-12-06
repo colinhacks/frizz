@@ -12,7 +12,7 @@ import type { LimitFault } from "./backend/types.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
-import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
@@ -2163,7 +2163,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   interface LimitCandidate {
     slug: string
     sessionId: string
-    backend: "claude" | "codex"
+    backend: "claude" | "codex" | "opencode"
     fault: LimitFault
   }
   function limitCandidates(nowMs: number): LimitCandidate[] {
@@ -2180,13 +2180,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // The boot guard, and the same age policy the board renders — so a card never promises a wake
       // the waker has already written off. A Codex fault names no window, but Codex meters a weekly
       // one (on a Pro account it is the only one reported, 2026-10-21), so its bound is the weekly
-      // span: the unknown window's 5h would write off every weekly cap more than 41h from its reset.
-      // The live capacity reading, not this clock, decides when it wakes.
-      if (limitPauseIsStale(fault.codex ? "weekly" : fault.window, Date.parse(fault.at), nowMs)) continue
+      // span (limitFaultIsStale). The live capacity reading, not this clock, decides when it wakes.
+      if (limitFaultIsStale(fault, nowMs)) continue
       out.push({
         slug: row.slug,
         sessionId: row.session_id,
-        backend: row.backend === "codex" ? "codex" : "claude",
+        backend: row.backend === "codex" ? "codex" : row.backend === "opencode" ? "opencode" : "claude",
         fault,
       })
     }
@@ -2223,6 +2222,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     nowMs: number,
   ): boolean | undefined {
     const faultAtMs = Date.parse(c.fault.at)
+
+    // OpenCode reports no quota to read (opencode-usage.ts), so the reset its error stated is the one
+    // trigger. A fault with no stated reset never reaches here: opencodeLimitFault mints none.
+    if (c.backend === "opencode") {
+      const resetAt = faultResetInstant(c.fault)
+      return resetAt === undefined ? undefined : nowMs >= resetAt + LIMIT_RESUME_GRACE_MS
+    }
     const provider = quota?.[c.backend]
 
     if (c.backend === "codex") {
@@ -2484,8 +2490,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       //
       // Only a thread Frizz may restart can move: the switch reaches a fresh process and nothing else, the
       // same fail-closed reading modelFallbackFor makes. Such a thread neither asks nor is answered.
-      const movable = deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug))
-      const answering = movable ? deps.accountHandover?.switchedSince(c.backend, c.fault) : undefined
+      // OpenCode has no account helper protocol (account-helper.ts speaks for Claude and Codex), so its
+      // threads wait for their own reset.
+      const helper = c.backend !== "opencode" && deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug)) ? c.backend : undefined
+      const answering = helper ? deps.accountHandover?.switchedSince(helper, c.fault) : undefined
       const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined
       // A model-scoped cap the thread can simply step down from needs no recovery at all — the account
       // is not out of capacity, this model is. Everything else waits for its window.
@@ -2496,12 +2504,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // the thread is held and the next tick reads it. With no helper configured nothing is asked, and
         // both paths are exactly what they were without one.
         if (fallback) {
-          if (movable && deps.accountHandover?.requestHandover(c.backend, c.fault)) continue
+          if (helper && deps.accountHandover?.requestHandover(helper, c.fault)) continue
         } else if (limitRecovered(c, quota, now()) !== true) {
           // (limitRecovered compares against the current clock: the awaited live request may have
           // STARTED after this tick's original clock sample, and valid post-tick evidence must not read
           // as future data.)
-          if (movable) deps.accountHandover?.requestHandover(c.backend, c.fault)
+          if (helper) deps.accountHandover?.requestHandover(helper, c.fault)
           continue
         }
       }
@@ -2523,6 +2531,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           : fallback
           ? `${fallback.capped} limit — restarting on ${fallback.label} (interrupted ${c.fault.at})`
           : c.backend === "codex" ? `Codex capacity recovered (interrupted ${c.fault.at})`
+          : c.backend === "opencode" ? `OpenCode ${c.fault.window === "unknown" ? "usage" : c.fault.window} limit reset (interrupted ${c.fault.at})`
           : `${c.fault.window} usage limit reset (interrupted ${c.fault.at})`,
       }, nowMs).delivery
       log(`waker: queued ${c.slug} — ${item.reason}`)

@@ -34,7 +34,7 @@ import { effectivePermissionMode, fallbackTitle, resolveLegacyThreadFile } from 
 import { ProducerStoppedError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
-import { limitPauseIsStale, textResetInstant } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, textResetInstant } from "./backend/usage-limit.ts"
 import { networkBlockAutoResumes, workerRouteUnverifiable } from "./backend/network-block.ts"
 import { getSettings } from "./settings.ts"
 
@@ -1957,15 +1957,18 @@ export function resolveLimitPause(
   // Claude pause card); recovery is conditional on a fresh live capacity reading in the scheduler.
   if (fault.codex) return undefined
   const at = Date.parse(fault.at)
-  const stale = limitPauseIsStale(fault.window, at, nowMs)
+  const stale = limitFaultIsStale(fault, nowMs)
   // Resolve the clock relative to the FAULT, never to `now`. "resets 5:50pm" means the first 5:50pm
   // after the provider said it; anchoring on `now` would silently roll the answer to TOMORROW's 5:50pm
   // the moment the real one passed, so the promised time would run away from the reader forever.
-  const resumesAtMs = fault.resetClock && Number.isFinite(at)
+  // A provider that states the reset as a duration (OpenCode Go) has already been resolved to resetAt.
+  const resumesAtMs = fault.resetAt !== undefined
+    ? faultResetInstant(fault)
+    : fault.resetClock && Number.isFinite(at)
     ? textResetInstant({ window: fault.window, resetClock: fault.resetClock }, at)
     : undefined
   return {
-    backend: row.backend === "codex" ? "codex" : "claude",
+    backend: row.backend === "codex" ? "codex" : row.backend === "opencode" ? "opencode" : "claude",
     window: fault.window,
     at: fault.at,
     ...(resumesAtMs !== undefined ? { resumesAt: Math.round(resumesAtMs / 1000) } : {}),
@@ -1973,8 +1976,9 @@ export function resolveLimitPause(
     // text clock (textResetInstant is session-only) and no usage-endpoint key (quotaWindowKeyFor) —
     // so limitRecovered stays indeterminate forever and "Continuing automatically" would be false
     // advertising (it WAS, until 2026-08-31: a fleet killed by an unrecognized limit phrasing sat
-    // behind that promise for 40+ minutes). session/weekly/model each have at least one trigger.
-    autoResume: !stale && fault.window !== "unknown",
+    // behind that promise for 40+ minutes). session/weekly/model each have at least one trigger, and so
+    // does any fault whose reset instant is known.
+    autoResume: !stale && (fault.window !== "unknown" || resumesAtMs !== undefined),
   }
 }
 

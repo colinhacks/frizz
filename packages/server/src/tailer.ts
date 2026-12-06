@@ -26,6 +26,7 @@ import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts
 import { resolveRuntimeTurn, type ClaudeRuntimeTask } from "./backend/claude-runtime-ingest.ts"
 import { classifyLimitRecord } from "./backend/usage-limit.ts"
 import { codexLimitFault } from "./backend/codex-usage-limit.ts"
+import { opencodeLimitFault } from "./backend/opencode-usage-limit.ts"
 import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnostics.ts"
 import { claudeBrokerRecordPath, readBrokerRecord } from "./backend/claude-broker-host.ts"
 import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
@@ -3450,7 +3451,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.turn = "idle"
       state.apiFault = true
       state.providerError = ev.error
-      state.limitFault = codexLimitFault(ev.error, ev.at)
+      state.limitFault = codexLimitFault(ev.error, ev.at) ?? opencodeLimitFault(ev.error, ev.at)
       state.lastAssistant = ev.error.message
       state.lastAssistantLine = firstTextLine(ev.error.message)
       state.lastFence = undefined

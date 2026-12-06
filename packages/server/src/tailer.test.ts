@@ -263,6 +263,19 @@ test("applyEvent: a codex final answer and a provider error set lastAssistantLin
   assert.equal(s.lastAssistantLine, "Context window exceeded")
 })
 
+// The records the OpenCode bridge writes for a turn OpenCode Go refused (writeError, then closeTurn(false)).
+test("applyEvent: an OpenCode Go limit stands through its failed turn's close and clears on the next message", () => {
+  const s = newTailState("t", "sid", "/x")
+  const at = "2026-12-06T10:00:00.000Z"
+  applyEvent(s, { kind: "turn-start", at } as NormalizedEvent)
+  applyEvent(s, { kind: "provider-error", at, error: { code: "provider.quota", message: "OpenCode Go usage limit reached (weekly, resets in 16h 46m). To keep going now, turn on Extra Usage at https://opencode.ai/console/org_X/go." } } as NormalizedEvent)
+  applyEvent(s, { kind: "turn-end", at, successful: false } as NormalizedEvent)
+  assert.deepEqual(s.limitFault, { window: "weekly", at, resetAt: "2026-12-07T02:47:00.000Z" })
+  assert.equal(s.turn, "idle")
+  applyEvent(s, { kind: "user-message", at: "2026-12-07T02:48:00.000Z", text: "continue" } as NormalizedEvent)
+  assert.equal(s.limitFault, undefined)
+})
+
 // The phone board's running row names the call the agent is waiting on (web toolActivityLabel).
 test("applyRecord: liveTools holds each call until its result, and a prompt or end of turn clears it", () => {
   const s = newTailState("t", "sid", "/x")
