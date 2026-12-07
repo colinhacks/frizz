@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto"
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, parse, resolve } from "node:path"
+import { dirname, join, parse, resolve, sep } from "node:path"
 import { frizzPaths } from "./frizz-paths.ts"
-import { acquireNamedLaunchLockSync, readGitProjectId, validateProjectId } from "./project-identity.ts"
+import { acquireNamedLaunchLockSync, gitTopLevel, readGitProjectId, validateProjectId } from "./project-identity.ts"
 
 // WHAT A PROJECT IS, WITHOUT ASKING GIT.
 //
@@ -211,18 +211,19 @@ export function isHomeDirectory(dir: string, home = homedir()): boolean {
   // directory arrives already resolved (`/private/var/...`) while `homedir()` does not (`/var/...`),
   // so a symlinked home slips straight past the guard and gets adopted — which is the bug this
   // predicate exists to stop. A home that cannot be realpath'd falls back to the literal compare.
-  const canonical = (value: string): string => {
-    try {
-      // `.native` canonicalizes casing on macOS (APFS), where JS `realpathSync` preserves caller casing.
-      return (realpathSync.native ?? realpathSync)(resolve(value))
-    } catch {
-      return resolve(value)
-    }
-  }
   try {
     return canonical(dir) === canonical(home)
   } catch {
     return false
+  }
+}
+
+function canonical(value: string): string {
+  try {
+    // `.native` canonicalizes casing on macOS (APFS), where JS `realpathSync` preserves caller casing.
+    return (realpathSync.native ?? realpathSync)(resolve(value))
+  } catch {
+    return resolve(value)
   }
 }
 
@@ -248,6 +249,15 @@ export function existingProjectId(dir: string, home?: string): string | undefine
   }
 }
 
+/**
+ * existingProjectId for a folder being ADDED by name. `git config --local frizz.id` answers from every folder
+ * in a checkout with the checkout's id, so only the checkout's own top level may claim it: a folder inside
+ * one that did would take the checkout's id, and its board with it.
+ */
+export function ownProjectId(dir: string, home?: string): string | undefined {
+  return readProjectIdFile(dir, home) ?? (gitTopLevel(dir) === canonical(dir) ? existingProjectId(dir, home) : undefined)
+}
+
 /** Whether this directory has already been adopted, under either identity store. */
 export function isExistingProjectRoot(dir: string, home?: string): boolean {
   return existingProjectId(dir, home) !== undefined
@@ -263,7 +273,16 @@ export function isExistingProjectRoot(dir: string, home?: string): boolean {
  * $HOME frequently carries a marker and is still never a project.
  */
 export function hasProjectMarker(dir: string): boolean {
-  return hasAny(dir, REPO_MARKERS) || hasAny(dir, PROJECT_MARKERS)
+  return projectMarkerIn(dir) !== undefined
+}
+
+/**
+ * The marker that makes this directory a project in its own right, or undefined: a VCS marker before a
+ * manifest, so a checkout that also holds a `package.json` is named for its checkout. What the add's ask
+ * tells someone was found, when the folder they chose sits inside another project (containingProject).
+ */
+export function projectMarkerIn(dir: string): string | undefined {
+  return [...REPO_MARKERS, ...PROJECT_MARKERS].find((name) => existsSync(join(dir, name)))
 }
 
 export function discoverProjectRoot(cwd = process.cwd(), home = homedir()): string {
@@ -291,21 +310,38 @@ export function discoverProjectRoot(cwd = process.cwd(), home = homedir()): stri
 }
 
 /**
- * The root an EXPLICIT choice adopts — the native picker and the add dialog's folder browser, never a cwd.
+ * The project an EXPLICITLY chosen folder sits inside, and the marker that makes it one — the native
+ * picker and the add dialog's folder browser, never a cwd. Undefined when the folder is its own root.
  *
  * The walk-up above exists so a folder inside a checkout resolves to the checkout instead of
- * fragmenting it, and that reasoning is about directories that are projects IN THEIR OWN RIGHT — a
- * VCS root, a manifest root. An ancestor whose only claim is `.frizz/.id` — an adopted plain
- * directory, e.g. ~/Documents opened as a project once — is no checkout, and letting it capture a
- * pick turned "add ~/Documents/projects/kirby", a brand-new empty folder, into "reopen documents":
- * the picker navigated to another project's board, and no flow could create the new project at all
- * (2026-09-02). Someone who has pointed at a folder means THAT folder.
+ * fragmenting it. For a launch that is right, but someone who has pointed at a folder means THAT folder,
+ * and silently registering an ancestor instead opened a different project with no word of why: a stray
+ * empty `package.json` in `~/code` turned "add ~/code/new-app", a brand-new
+ * empty folder, into "open code". So the add asks instead, naming what it found, and this is the question.
+ *
+ * An ancestor whose only claim is `.frizz/.id` — an adopted plain directory, e.g. ~/Documents opened as
+ * a project once — is no checkout, and does not capture a pick at all: letting it turned "add
+ * ~/Documents/projects/kirby" into "reopen documents", and no flow could create the new project
+ * (2026-09-02). Only a marker the ancestor holds in its own right makes it worth asking about.
+ *
+ * A Git work tree is the one container that is only ever WHOLE: a launch anywhere in it opens its top level
+ * (project.ts resolveProjectDir), and `git config --local frizz.id` answers from every folder in it with the
+ * checkout's own id. A folder registered on its own inside one would open the checkout's board when launched
+ * from, and could take over a checkout whose id predates `.frizz/.id`. So Git is asked first, and its top
+ * level is the container, `whole`: the folder cannot be added by itself. A top level at or above home
+ * (dotfiles kept in Git) is never a project (isHomeDirectory) and captures nothing. Both sides are compared
+ * canonical, so a symlink to a folder inside a checkout is asked about as the folder is.
  *
  * A launch cwd still resolves through discoverProjectRoot unchanged — sub-directory equivalence for
  * adopted plain directories is deliberate there, where the directory is incidental to the command.
  */
-export function chosenProjectRoot(chosen: string, home = homedir()): string {
-  const dir = resolve(chosen)
-  const discovered = discoverProjectRoot(dir, home)
-  return discovered === dir || hasProjectMarker(discovered) ? discovered : dir
+export function containingProject(chosen: string, home = homedir()): { root: string; marker: string; whole: boolean } | undefined {
+  const dir = canonical(chosen)
+  const stop = canonical(home)
+  const top = gitTopLevel(dir)
+  if (top && top !== dir && stop !== top && !stop.startsWith(top.endsWith(sep) ? top : top + sep)) return { root: top, marker: ".git", whole: true }
+  const root = discoverProjectRoot(dir, stop)
+  if (root === dir) return undefined
+  const marker = projectMarkerIn(root)
+  return marker ? { root, marker, whole: false } : undefined
 }

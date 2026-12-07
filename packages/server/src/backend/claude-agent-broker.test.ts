@@ -15,6 +15,8 @@ import { frizzIpcPath } from "./ipc-path.ts"
 import { connectClaudeBroker, type ClaudeBrokerClient } from "./claude-broker-client.ts"
 import { CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeDiagnostic, type ClaudePermissionRequest, type ClaudeQueryEvent } from "./claude-agent-sdk-protocol.ts"
 import { BROKER_DISALLOWED_TOOLS } from "./types.ts"
+import { observedQuotaPath } from "./claude-quota-observed.ts"
+import { resetFrizzRoots } from "../frizz-paths.ts"
 
 const fakeCli = fileURLToPath(new URL("./claude-agent-sdk.fixtures/fake-claude-cli.mjs", import.meta.url))
 
@@ -90,6 +92,41 @@ test("a worker's CLI is started without Claude Code's own schedulers, and with A
     for (const tool of ["ScheduleWakeup", "CronCreate"]) assert.ok(taken.includes(tool), `${tool} is still offered`)
     assert.ok(!taken.includes("AskUserQuestion"), "a question still has a card to go to")
   } finally { await b.close() }
+})
+
+// The daemon files a session's rate-limit reports under the account its Claude Code started as, read
+// from the WORKER's environment (its CLAUDE_CONFIG_DIR), so the server's gauge reads them for that
+// account and no other (claude-quota-observed.ts, claudeQuotaProfile).
+test("a session's rate-limit reports are filed under the account its Claude Code started as", { timeout: 15_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "cbroker-quota-"))
+  const configDir = join(root, "claude-config")
+  mkdirSync(configDir)
+  writeFileSync(join(configDir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@example.com" } }))
+  // The daemon writes under Frizz's own cache root; point it at the fixture (HOME too, because a legacy
+  // `~/.frizz` wins over XDG).
+  const saved = { HOME: process.env.HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME }
+  process.env.HOME = root
+  process.env.XDG_CACHE_HOME = join(root, "cache")
+  resetFrizzRoots()
+  const b = startBroker("preinit-rate-limit", { env: { PATH: process.env.PATH ?? "", HOME: root, CLAUDE_CONFIG_DIR: configDir } })
+  const c = clientWith(b.socketPath)
+  try {
+    const cacheDir = join(root, "cache", "frizz", "quota-cache")
+    const filed = observedQuotaPath(cacheDir, configDir, "a@example.com")
+    const deadline = Date.now() + 5_000
+    while (!existsSync(filed) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+    assert.ok(existsSync(filed), "the report is filed under the session's account")
+    assert.ok(!existsSync(observedQuotaPath(cacheDir, configDir)), "and not under the directory alone")
+  } finally {
+    c.client.close()
+    await b.close()
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    resetFrizzRoots()
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 // The diagnostics log recorded a DROPPED input but never a RECEIVED one, and the drop line fires only
@@ -572,7 +609,10 @@ test("a reload the session refuses still lets the input through", { timeout: 20_
     plugin.change("unloadable")
     await c.client.deliverInput({ id: randomUUID(), text: "must not be lost" }, { acknowledged: true, timeoutMs: 5_000 })
     await waitResults(c, 1)
-    const rows = captureRows(b.dir) as CaptureRow[]
+    // The second try starts when the daemon reads the turn's result (pluginSync.turnEnded), so it reaches
+    // the CLI only after the client has that result too. Read the log once it has landed, not before: on a
+    // slow runner a read right after the result counted one try (2026-12-04, on main and four branches).
+    const rows = await waitForRows(b.dir, (rows) => reloadsIn(rows as CaptureRow[]) >= 2) as CaptureRow[]
     assert.ok(rows.some((row) => row.kind === "user-input" && row.text === "must not be lost"), "the failure did not cost the operator's message")
     assert.equal(reloadsIn(rows), 2, "tried before the input, and once more when its turn ended")
 

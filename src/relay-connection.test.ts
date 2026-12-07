@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { generateClaimIdentity, parseFrame, RELAY_KEEPALIVE_PING, serializeFrame } from "@frizz/shared";
+import { generateClaimIdentity, importClaimPublicKey, importPostQuantumPublicKey, parseFrame, postQuantumFingerprint, RELAY_KEEPALIVE_PING, relayHandshakeInput, relayHybridHandshakeInput, serializeFrame, verifyEd25519, verifyPostQuantum } from "@frizz/shared";
 import { connectRelay, defaultBackoff, RELAY_MAX_OPEN_REQUESTS, RELAY_MAX_OPEN_SOCKETS, signRelayHandshake, type RelaySocket } from "./relay-connection.ts";
 
 /** A socket a test drives by hand: it records what was sent and fires events on demand. */
@@ -178,6 +178,24 @@ test("the handshake is signed over name, key and time together", async () => {
   const c = await signRelayHandshake("eve", identity, 1000);
   assert.notEqual(a.sig, b.sig, "the timestamp is not covered");
   assert.notEqual(a.sig, c.sig, "the name is not covered");
+});
+
+test("the handshake carries both halves of a hybrid identity, each verifying, in a URL a relay takes", async () => {
+  const identity = await generateClaimIdentity();
+  const handshake = await signRelayHandshake("ada", identity, 1000);
+  const input = relayHybridHandshakeInput("ada", handshake.pubkey, await postQuantumFingerprint(identity.pq!.publicKey), 1000);
+  const ed = await importClaimPublicKey(handshake.pubkey);
+  const pq = await importPostQuantumPublicKey(identity.pq!.publicKey);
+  assert.equal(await verifyEd25519(ed!, handshake.hybridSig!, input), true);
+  assert.equal(await verifyPostQuantum(pq!, handshake.pqSig!, input), true);
+  assert.equal(await verifyEd25519(ed!, handshake.sig, relayHandshakeInput("ada", handshake.pubkey, 1000)), true, "a relay from before reads this one");
+  // It rides in the connect URL (`?h=`), base64 of its JSON; Cloudflare refuses a URL past 16 KB.
+  const url = btoa(JSON.stringify(handshake));
+  assert.ok(url.length < 8_000, `the connect URL carries ${url.length} characters`);
+  // An identity with no ML-DSA half signs as a board from before.
+  const legacy = await signRelayHandshake("ada", await generateClaimIdentity({ postQuantum: false }), 1000);
+  assert.equal(legacy.pqSig, undefined);
+  assert.equal(legacy.hybridSig, undefined);
 });
 
 test("a socket that opens and is dropped at once still backs off", async () => {

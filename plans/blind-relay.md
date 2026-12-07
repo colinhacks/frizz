@@ -95,8 +95,10 @@ Prior art, read for this plan:
 
 ### 5.2 Keys
 
-- **Board transport key** `Sb`: a new X25519 keypair in the state root beside `identity.key`, 0600, with the same "never silently replaced" rule as [`identity.ts`](../src/identity.ts). One per machine, because the server is a singleton serving every project. The claim identity (Ed25519) keeps its job of proving name ownership to the relay. The two are separate because the claim key's public half is in KV, which A3 can rewrite, and the browser must never learn `Sb` from there.
-- **Device key** `Sd`: an X25519 keypair the loader generates with WebCrypto, `extractable: false`, stored in the loader origin's IndexedDB. X25519 is on by default in WebCrypto in Chrome 133, Firefox 130 and WebKit (Safari Technology Preview 211, January 2025), per [Igalia's tracking post](https://blogs.igalia.com/jfernandez/?p=1913), and `deriveBits` works with a non-extractable private key, so the Noise DH runs without the key ever being readable by script. Script on the origin can still USE the key while a tab is open; § 7 says what that means.
+**Every key here is a post-quantum hybrid (revised 2026-12-04).** The NSA's advisory of 2026-12-02 told organizations to flag X25519 and Ed25519 alongside every curve below P-384, after AI labs disclosed cryptographic findings, and the plausible reading ([Valsorda](https://words.filippo.io/nsa-advisory/)) is that they may be broken or much weaker, possibly classically. This design was all X25519, and a channel whose whole point is that the relay cannot read it must not rest on a curve that may fall. So each X25519 key below is paired with an ML-KEM-768 key, and every secret the channel derives needs both halves broken to recover. X-Wing ([draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)) is that pairing as one KEM, and what TLS calls X25519MLKEM768 is the same two in a key exchange. The claim identity moved the same way on 2026-12-04: Ed25519 with ML-DSA-65, both required ([`claim.ts`](../packages/shared/src/claim.ts)).
+
+- **Board transport key** `Sb`: a new X-Wing keypair (X25519 + ML-KEM-768) in the state root beside `identity.key`, 0600, with the same "never silently replaced" rule as [`claim-identity.ts`](../packages/server/src/claim-identity.ts). Stored as its 32-byte seed, from which both halves derive. One per machine, because the server is a singleton serving every project. The claim identity (Ed25519 + ML-DSA-65) keeps its job of proving name ownership to the relay. The two are separate because the claim keys' public halves are in KV, which A3 can rewrite, and the browser must never learn `Sb` from there.
+- **Device key** `Sd`: an X-Wing keypair the loader generates and keeps in the loader origin's IndexedDB, `extractable: false` wherever the browser can. The X25519 half can be that everywhere: it is on by default in WebCrypto in Chrome 133, Firefox 130 and WebKit (Safari Technology Preview 211, January 2025), per [Igalia's tracking post](https://blogs.igalia.com/jfernandez/?p=1913), and `deriveBits` works with a non-extractable private key. **The ML-KEM half is the gap.** WebCrypto's ML-KEM comes from the WICG [Modern Algorithms](https://wicg.github.io/webcrypto-modern-algos/) draft. As of 2026-12-04 Node 24.7+ and workerd (`webcrypto_modern_algorithms`) have it. Chrome has `ML-KEM-768` and X-Wing as `MLKEM768-X25519` behind an origin trial in Chrome 151 to 154 ([blink-dev](https://groups.google.com/a/chromium.org/g/blink-dev/c/TF8y175J3YU), [Chrome's guide](https://developer.chrome.com/docs/modern-web-guidance/guides/security/client-side-encryption)). Firefox's support is unconfirmed, and nothing was found for Safari. Until every browser the loader serves has it, the loader carries a JavaScript ML-KEM (`@noble/post-quantum`, which the board already ships), and that half of `Sd` is bytes in IndexedDB that script on the origin can read. The X25519 half stays non-extractable, so a copied ML-KEM half alone opens nothing, and against an attacker with a quantum computer and a copy of the profile the device is as exposed as any key in a browser profile (§ 7). Feature-detect and move each device to WebCrypto's key at its next rotation (§ 6.5). Script on the origin can still USE the key while a tab is open; § 7 says what that means.
 - **Optional step-up credential**: a WebAuthn passkey created at pairing, RP ID `<name>.<loader-domain>`. Its public key is stored in the board's device record.
 
 ### 5.3 The access link
@@ -104,10 +106,10 @@ Prior art, read for this plan:
 The launcher's access pane ([`access-pane.ts`](../src/access-pane.ts)) prints, and draws as a QR:
 
 ```
-https://<name>.<loader-domain>/#v=2&k=<Sb public key, base64url>&c=<single-use code>
+https://<name>.<loader-domain>/#v=2&k=<SHA-256 of Sb's public key, base64url>&c=<single-use code>
 ```
 
-Everything after `#` stays on the phone. The relay never sees the code or the key; the loader host sees only the hostname. Minting stays loopback-only, single-use and five minutes long, exactly as [`access-codes.ts`](../packages/server/src/access-codes.ts) does today. The URL is longer than today's (a 43-character key on top of the 22-character code), so the QR grows by a version or two; the pane's quiet-zone handling needs a check at 80x24.
+Everything after `#` stays on the phone. The relay never sees the code or the key; the loader host sees only the hostname. Minting stays loopback-only, single-use and five minutes long, exactly as [`access-codes.ts`](../packages/server/src/access-codes.ts) does today. The fragment pins a HASH of `Sb`, not the key: an X-Wing public key is 1,216 bytes (1,622 characters of base64url), far past what a QR at 80x24 holds. The board sends its full public key in its first handshake message and the loader checks it against the pin before using it, which is as binding as carrying the key. The URL grows by the 43-character hash on top of the 22-character code, so the QR grows by a version or two; the pane's quiet-zone handling needs a check at 80x24.
 
 ### 5.4 Session = device key, not cookie
 
@@ -144,6 +146,8 @@ The board-side agent ([`relay-connection.ts`](../src/relay-connection.ts)) runs 
 
 Names are illustrative, and the pattern choices need a cryptographic review before anything is built.
 
+**Post-quantum (2026-12-04).** The patterns below are drawn with Diffie-Hellman tokens, as first written. Built, each DH becomes a hybrid: the X25519 DH and an ML-KEM-768 encapsulation to the matching key, both fed into the handshake hash, which is the KEM form of Noise in [Post-Quantum Noise](https://eprint.iacr.org/2022/539) (Angel et al., CCS 2022, `pqIK`) with X-Wing as the KEM. What that changes: a KEM cannot authenticate its sender the way `ss`/`se` does, so the device's static key is authenticated by the board encapsulating to `Sd` and the device proving it decapsulated, one more message than IK's two; and message 1 grows by an X-Wing ciphertext and public key (about 2.3 KB). The `e` key is an ephemeral X-Wing key, so the transport keys stay forward-secret against a later break of either half. Nothing may fall back to X25519 alone: a loader or board that cannot do the hybrid refuses, as § 6.3 refuses a plaintext downgrade.
+
 ### 6.1 Pairing (first use of an access link)
 
 ```
@@ -156,7 +160,7 @@ psk      = HKDF-SHA256(ikm = code, salt = "frizz-pair", info = name)
   <- e, ee, se           payload: { v: 2, deviceId, server: "<frizz-server version>" }
 ```
 
-- AES-GCM and SHA-256 rather than WireGuard's ChaCha20-Poly1305 and BLAKE2s, so every primitive is WebCrypto and the loader carries no JavaScript crypto library.
+- AES-GCM and SHA-256 rather than WireGuard's ChaCha20-Poly1305 and BLAKE2s, so every primitive is WebCrypto. ML-KEM is the exception until browsers ship it (§ 5.2): the loader carries a JavaScript ML-KEM until then, which is one library rather than none.
 - `psk1` puts the code into the first message, so the board knows the device holds a live code before it answers. The board tries each outstanding code — there are a handful at most — and consumes the one that decrypts, using the same consume-before-observe rule as `AccessStore.redeem`. A message that decrypts under none of them gets no answer.
 - The board records `Sd` as a new device only after the handshake completes, and the readout announces it ("New device: Safari on iPhone"), so a pairing the operator did not expect is visible at once.
 - Optionally, the first transport message registers the passkey for step-up.

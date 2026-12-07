@@ -105,14 +105,19 @@ export function stretchFoldRanges(messages: readonly FoldMsg[], opts: { running:
 }
 
 /** What a hairline stands for: the rounds that began inside it (each Frizz wake, or a background task's
- *  return, re-invoked the worker) and the tool calls, the lead's included. */
-export function foldCounts(messages: readonly FoldMsg[], range: FoldRange): { rounds: number; calls: number } {
+ *  return, re-invoked the worker), the messages other threads sent in, and the tool calls, the lead's
+ *  included. The messages are counted because another thread's steer is an instruction the worker acted
+ *  on, not its own narration: a hairline reading "1 tool call" opened onto three of them (maintainer
+ *  2026-12-04). */
+export function foldCounts(messages: readonly FoldMsg[], range: FoldRange): { rounds: number; messages: number; calls: number } {
   let rounds = 0
+  let peers = 0
   let calls = range.lead !== undefined ? messages[range.lead].tools?.length ?? 0 : 0
   for (let i = range.from; i <= range.to; i++) {
     const m = messages[i]
     if ((m.role === "user" && m.wake) || m.boundary === "wake") rounds++
+    if (m.role === "user" && m.sessionPeer && !m.queued) peers++
     calls += m.tools?.length ?? 0
   }
-  return { rounds, calls }
+  return { rounds, messages: peers, calls }
 }

@@ -915,6 +915,26 @@ a[href] {
   .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
 }
 
+/* PLACEHOLDERS (ThreadSkeleton.tsx): the parts of a thread still on their way, drawn where they will land.
+   A part's bones wait 250ms and fade in over 400ms, as the loader did, so a warm open draws none of them;
+   ThreadSkeleton sets the delay inline so a part that takes over from another carries on from its fade.
+   A bone is the muted ink thinned in place, as the phone's ghost rows are (`.pinned-demo-ghost` below, for
+   the same reason: light mode's `muted-15` is an opaque gray), and breathes on opacity alone, every bone in
+   one phase (ThreadSkeleton.tsx PULSE_MS). Without motion the bones stand still and appear without the fade. */
+.skeleton-reveal {
+  opacity: 0;
+  animation: frizz-loader-in 0.4s ease-out 0.25s forwards;
+}
+.skeleton-bone {
+  background: color-mix(in oklab, var(--color-muted) 18%, transparent);
+  animation: skeleton-breathe 1.6s ease-in-out infinite;
+}
+@keyframes skeleton-breathe { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-reveal { animation-duration: 0.01s; }
+  .skeleton-bone { animation: none; }
+}
+
 /* THE PHONE'S EMPTY CARDS' SHARED PARTS. The empty Pinned tab's card (PinnedEmpty.tsx) set these until the
    Pinned tab became a shelf at the head of the Queue (2026-12-02, colinhacks/frizz#175); the empty Running
    tab's card (WorkingEmpty.tsx) still draws with them, under their first names.

@@ -25,6 +25,14 @@ export const THREAD_WIDTH_PX: Record<ThreadWidth, number> = {
   widest: 960,
 }
 
+/** The full-screen page's thread column, drawn by the page (StandaloneThreadPage) and by its chunk's
+ *  placeholder (lazySurfaces.tsx), so the column the placeholder stands in is the one that takes over. The
+ *  phone's page owns the top safe area, as its drawer does (styles.css `.frizz-sheet-panel`), and the whole
+ *  width, as its drawer does: held sideways a phone is wider than the column, which stood as a bordered
+ *  720px strip between two gutters under a header meant for the screen's edge. (`!` on the border: `sm:` is
+ *  declared after `phone:` in the sheet, and both match there.) */
+export const FULL_THREAD_COLUMN_CLASS = "flex h-full w-[var(--full-thread-narrow)] min-w-0 shrink-0 flex-col overflow-clip border-border bg-panel phone:w-full phone:border-x-0! phone:pt-[env(safe-area-inset-top)] sm:border-x split:w-[var(--full-thread)]"
+
 /**
  * THE WHOLE GEOMETRY OF /full, as three lengths that depend on the PAGE WIDTH AND NOTHING ELSE — not
  * on whether a file is open, which is the point (see the layout comment below). Percentages resolve

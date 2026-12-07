@@ -139,6 +139,8 @@ export function MobileProjectRows({ projects, home, counts, current, onPickCurre
         {add ? pane("browser", <InlineFolderBrowser onClose={add.stop} stickyTop={UNDER_ADD_ROW} />) : null}
       </div>
     </div>
+    {/* A pick (a mouse on the Frizz machine) can answer with the ask, which has no other place to draw. */}
+    {add?.dialog}
     {sheet.element}
     </>
   )

@@ -80,3 +80,17 @@ export function framedImageBox(path: string | null | undefined): { width: string
     aspectRatio: `${width} / ${height}`,
   }
 }
+
+/**
+ * What every FRAMED_IMAGE `<img>` takes from its known size, in one place so the box and the wait cannot
+ * part: the box (framedImageBox), and `loading`. Lazy only while that box is reserved. A picture whose box
+ * is its own size, arriving as the reader scrolls up from a thread's bottom, grows its row under them, so
+ * one of unknown size loads at once (see Lightbox's `lazy`, which decides the same from its tiles' shapes).
+ */
+export function framedImageProps(path: string | null | undefined): {
+  style?: { width: string; aspectRatio: string }
+  loading: "lazy" | "eager"
+} {
+  const style = framedImageBox(path)
+  return style ? { style, loading: "lazy" } : { loading: "eager" }
+}
