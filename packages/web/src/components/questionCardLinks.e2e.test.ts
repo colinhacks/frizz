@@ -72,7 +72,7 @@ test("references inside a question card are live, and clicking one does not pick
     // The #482 reference in A links to the project's repo — which arrived AFTER the first render.
     await page.waitForSelector(`${A} a[href='https://github.com/colinhacks/frizz/issues/482']`)
     // The Markdown link to a .md file in B is the reader button, and the bare URL is an anchor.
-    await page.waitForSelector(`${B} button.local-file-action[data-local-path='/fixture/draft.md']`)
+    await page.waitForSelector(`${B} .local-file-action[data-local-path='/fixture/draft.md']`)
     const bare = await page.$eval(`${B} a[href='https://example.com/guide']`, (a) => ({ target: a.getAttribute("target"), rel: a.getAttribute("rel") }))
     assert.deepEqual(bare, { target: "_blank", rel: "noopener noreferrer" })
 
@@ -96,7 +96,7 @@ test("references inside a question card are live, and clicking one does not pick
     assert.deepEqual(await chips(page), [])
 
     // The .md link in B opens the reader (a second drawer), and does not select B.
-    await mouseClick(page, `${B} button.local-file-action`)
+    await mouseClick(page, `${B} .local-file-action`)
     await page.waitForFunction(() => (window as Window & { __drawers?: () => unknown[] }).__drawers!().some((d) => (d as { path?: string }).path === "/fixture/draft.md"))
     assert.deepEqual(await chips(page), [])
 

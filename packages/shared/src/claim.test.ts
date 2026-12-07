@@ -11,14 +11,18 @@ import {
   isAnonymousClaimName,
   isKeysOwnAnonymousName,
   pickAnonymousClaimName,
+  claimHybridSigningInput,
   claimSigningInput,
+  ED25519_ONLY_CUTOFF_MS,
   exportClaimPrivateKey,
   exportClaimPublicKey,
   generateClaimIdentity,
   importClaimPrivateKey,
   importClaimPublicKey,
   normalizeClaimName,
+  postQuantumFingerprint,
   signClaim,
+  toBase64Url,
   tunnelNameForClaim,
   verifyClaim,
 } from "./claim.ts"
@@ -180,6 +184,7 @@ test("a keypair survives being written to disk and read back", async () => {
   const request = await signClaim({ name: "colin", port: 9393, issuedAt: NOW }, {
     privateKey: restored,
     publicKey: identity.publicKey,
+    ...(identity.pq ? { pq: identity.pq } : {}),
   })
   assert.equal(request.pubkey, pubkey, "the same key must present the same identity")
   assert.equal((await verifyClaim(request, NOW)).ok, true)
@@ -304,4 +309,74 @@ test("names mail and browser clients look up by themselves are reserved", async 
     const verdict = await verifyClaim({ ...request, name: reserved }, NOW)
     assert.equal(verdict.ok === false && verdict.reason, "reserved", reserved)
   }
+})
+
+// ── Post-quantum: the ML-DSA-65 half (claim.ts header) ─────────────────────────────────────────────
+
+/** Inside the migration window, where Ed25519 alone still counts for a name not yet bound. */
+const BEFORE_CUTOFF = ED25519_ONLY_CUTOFF_MS - 60 * 60_000
+
+/** One base64url character changed, in the middle of a signature, where it can only be a forgery. */
+const flip = (sig: string) => `${sig.slice(0, 40)}${sig[40] === "A" ? "B" : "A"}${sig.slice(41)}`
+
+test("a hybrid claim verifies, and names the ML-DSA key it proved", async () => {
+  const { identity, request } = await claim()
+  assert.equal(request.pq, identity.pq!.publicKey)
+  const verdict = await verifyClaim(request, NOW)
+  assert.ok(verdict.ok, JSON.stringify(verdict))
+  assert.equal(verdict.payload.pq, identity.pq!.publicKey)
+})
+
+test("both signatures of a hybrid claim cover the same bytes, and each is checked", async () => {
+  const { request } = await claim()
+  const pubkey = await importClaimPublicKey(request.pubkey)
+  const input = claimHybridSigningInput({ name: request.name, port: request.port, pubkey: request.pubkey, issuedAt: request.issuedAt }, await postQuantumFingerprint(request.pq!))
+  const sig = Uint8Array.from(atob(request.hybridSig!.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))
+  assert.equal(await crypto.subtle.verify({ name: "Ed25519" }, pubkey!, sig, input), true)
+  for (const field of ["sig", "hybridSig", "pqSig"] as const) {
+    assert.deepEqual(await verifyClaim({ ...request, [field]: flip(request[field]!) }, NOW), { ok: false, reason: "bad-signature" }, field)
+  }
+})
+
+test("a hybrid claim's fields cannot be swapped or dropped to make it Ed25519-only", async () => {
+  const { request } = await claim({ issuedAt: BEFORE_CUTOFF })
+  // Another ML-DSA key in place of the signed one: what someone who forged Ed25519 would try.
+  const other = (await generateClaimIdentity()).pq!.publicKey
+  assert.deepEqual(await verifyClaim({ ...request, pq: other }, BEFORE_CUTOFF), { ok: false, reason: "bad-signature" })
+  // Any hybrid field present makes it hybrid: dropping one is a refusal, never a quiet fallback.
+  for (const field of ["pq", "hybridSig", "pqSig"] as const) {
+    const { [field]: _dropped, ...rest } = request
+    assert.equal((await verifyClaim(rest, BEFORE_CUTOFF)).ok, false, `${field} dropped`)
+  }
+  // A key that is not one: wrong length, or a second spelling of the right bytes.
+  assert.deepEqual(await verifyClaim({ ...request, pq: request.pq!.slice(0, -4) }, BEFORE_CUTOFF), { ok: false, reason: "bad-pubkey" })
+  // The same claim with every hybrid field removed is a well-formed Ed25519-only claim, and the window takes it.
+  const { pq: _a, hybridSig: _b, pqSig: _c, ...legacy } = request
+  assert.equal((await verifyClaim(legacy, BEFORE_CUTOFF)).ok, true)
+})
+
+test("an Ed25519-only claim is taken until the cutoff and refused, by name, from it", async () => {
+  const legacy = await generateClaimIdentity({ postQuantum: false })
+  const before = await signClaim({ name: "colin", port: 9393, issuedAt: BEFORE_CUTOFF }, legacy)
+  assert.equal(before.pq, undefined)
+  const verdict = await verifyClaim(before, BEFORE_CUTOFF)
+  assert.ok(verdict.ok)
+  assert.equal(verdict.payload.pq, undefined)
+  const at = await signClaim({ name: "colin", port: 9393, issuedAt: ED25519_ONLY_CUTOFF_MS }, legacy)
+  assert.deepEqual(await verifyClaim(at, ED25519_ONLY_CUTOFF_MS), { ok: false, reason: "post-quantum-required" })
+})
+
+test("a hybrid claim stays under the 8 KB body a registrar from before accepts", async () => {
+  // A board updated before its registrar still has to be heard: that registrar refuses a body over 8,192
+  // bytes before reading it. A GitHub token rides only a first custom claim, and is at most ~100 characters.
+  const identity = await generateClaimIdentity()
+  const request = await signClaim({ name: "a".repeat(63), port: 65535, issuedAt: NOW, github: "ghu_" + "x".repeat(96) }, identity)
+  const size = new TextEncoder().encode(JSON.stringify(request)).byteLength
+  assert.ok(size < 8_192, `a hybrid claim is ${size} bytes`)
+})
+
+test("an ML-DSA key's fingerprint is SHA-256 of its raw bytes", async () => {
+  const pq = (await generateClaimIdentity()).pq!.publicKey
+  const raw = Uint8Array.from(atob(pq.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))
+  assert.equal(await postQuantumFingerprint(pq), toBase64Url(await crypto.subtle.digest("SHA-256", raw)))
 })

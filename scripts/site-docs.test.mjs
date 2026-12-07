@@ -51,8 +51,9 @@ const IN_BOTH = [
   "Sign out this device in Settings ends that browser's session and nothing else.",
   "a stolen phone cannot sign out the laptop.",
   // Where the key that owns the name is.
-  "Copy the key file to another machine to move the subdomain.",
-  "The file is identity.key, in ~/Library/Application Support/Frizz on macOS and ~/.local/state/frizz on Linux.",
+  "Copy both key files to another machine to move the subdomain.",
+  "The files are identity.key and identity-pq.key, in ~/Library/Application Support/Frizz on macOS and ~/.local/state/frizz on Linux.",
+  "Every claim and connection is signed twice, with Ed25519 and with the post-quantum ML-DSA-65.",
 ];
 
 test("what a signed-in device and the relay can do reads the same in the guide and on the site", () => {

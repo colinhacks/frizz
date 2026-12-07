@@ -59,10 +59,60 @@ export const BOOT_RUNTIME_NAMES = { claude: "Claude Code", codex: "Codex" } as c
 
 /** The server's own steps, by their keys, in each state the checklist draws them. */
 export const BOOT_STEP_LABELS = {
-  stop: { live: "Stopping the server", done: "Stopped the server" },
-  start: { live: "Starting the server", done: "Started the server" },
-  threads: { todo: "Load threads", live: "Loading threads", done: "Loaded threads" },
+  stop: { todo: "Stop the server", live: "Stopping the server", done: "Stopped the server" },
+  start: { todo: "Start the server", live: "Starting the server", done: "Started the server" },
+  // Everything from the runtimes to the board answering: the database, reading every thread, the
+  // listener. It was "Loading threads", which named one part of it and not one a reader knows of
+  // (maintainer 2026-12-04: "loading threads is a weird thing to say. What's getting loaded?").
+  threads: { todo: "Open Frizz", live: "Opening Frizz", done: "Opened Frizz" },
 } as const
+
+/** A runtime the boot leaves for its first thread (signed out of it), so nothing waits on it. */
+export const BOOT_RUNTIME_DEFERRED_NOTE = "on first use"
+
+// EVERY STEP FROM THE FIRST FRAME (2026-12-04). The checklist listed a step once the launcher reported
+// it: the runtimes arrived as rows partway through, "Starting the server" left once they did, and the
+// card grew and shrank under the reader. The maintainer: "it should show all of the to-do items up
+// front". A restart's steps are known before it begins (the boot checks both runtimes every time), so
+// every view lists all of them, in order, and only their states and readings change. The launcher
+// builds its views through this (server/src/boot-view.ts), and the board passes every view through it
+// too (web/src/lib/restartCardView.ts), which also gives a launcher from before this the same rows.
+
+const RUNTIME_KEYS = Object.keys(BOOT_RUNTIME_NAMES) as (keyof typeof BOOT_RUNTIME_NAMES)[]
+
+/** The steps a restart, an update or a first boot takes, in order, by key. */
+export function bootStepKeys(kind: Exclude<BootViewKind, "prepare">): string[] {
+  return [...(kind === "start" ? [] : ["stop"]), "start", ...RUNTIME_KEYS, "threads"]
+}
+
+/**
+ * `view` with every step of its kind listed, in order. A step the launcher left out is done when a
+ * later one has begun and still to do otherwise, and when nothing is running the next step to do is:
+ * the boot is between two readings. A prepare view is its own list and passes through.
+ */
+export function withEveryStep(view: BootView): BootView {
+  if (view.kind === "prepare") return view
+  const keys = bootStepKeys(view.kind)
+  const own = new Map(view.steps.map((step) => [step.key, step]))
+  const reached = keys.reduce((last, key, i) => (own.get(key) && own.get(key)!.state !== "todo" ? i : last), -1)
+  const listed = keys.map((key, i): BootViewStep => {
+    const step = own.get(key)
+    if (step) return step
+    const behind = i < reached
+    if (key in BOOT_RUNTIME_NAMES) return { key, label: BOOT_RUNTIME_NAMES[key as keyof typeof BOOT_RUNTIME_NAMES], state: behind ? "done" : "todo" }
+    const labels = BOOT_STEP_LABELS[key as keyof typeof BOOT_STEP_LABELS]
+    return { key, label: behind ? labels.done : labels.todo, state: behind ? "done" : "todo" }
+  })
+  if (!listed.some((step) => step.state === "live" || step.state === "stalled")) {
+    const next = listed.findIndex((step) => step.state === "todo")
+    if (next >= 0) {
+      const step = listed[next]!
+      const labels = BOOT_STEP_LABELS[step.key as keyof typeof BOOT_STEP_LABELS]
+      listed[next] = { ...step, state: "live", ...(labels ? { label: labels.live } : {}) }
+    }
+  }
+  return { ...view, steps: [...view.steps.filter((step) => !keys.includes(step.key)), ...listed] }
+}
 
 /** A view's title. `build` is frizz-dev's source build, whose `version` is the commit it builds. */
 export function bootViewTitle(kind: BootViewKind, version?: string, build = false): string {

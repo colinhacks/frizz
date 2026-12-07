@@ -140,48 +140,59 @@ test("a project tile dragged across rows stays there, across a reload, without o
   }
 })
 
-test("a rail drop lands in one frame: the squares it passed do not slide back in from a slot away", { skip: !baseUrl, timeout: 120_000 }, async () => {
+// In either rail style (Settings.projectRailStyle, 2026-12-04): 40px squares 48px apart, or labeled 32px rows
+// 34px apart (lib/railControls.ts SIDEBAR_STEP_PX), which the drag steps by. Held over the third slot, the first
+// project lands third.
+test("a rail drop lands in one frame, in the slot it was held over: the squares it passed do not slide back in from a slot away", { skip: !baseUrl, timeout: 240_000 }, async () => {
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${baseUrl}/`)
   await api.waitForHealth()
   const original = (await api.query("projectsList")) as Project[]
   const settings = (await api.query("settingsGet")) as Record<string, unknown>
-  await api.mutate("settingsSet", { ...settings, projectRail: true })
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless({ protocolTimeout: 30_000 })
   try {
-    const page = await browser.newPage()
-    await page.setViewport({ width: 1280, height: 800 })
-    await page.goto(`${baseUrl}/project/${original[0]!.slug}`, { waitUntil: "networkidle2" })
-    const rail = 'nav[aria-label="Projects"] .frizz-rail-scroll a[data-rail-reorderable]'
-    await page.waitForSelector(rail, { timeout: 20_000 })
-    await sleep(500)
-    const squares = await page.$$eval(rail, (links) => links.map((a) => { const box = a.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, top: Math.round(box.top) } }))
-    const slotTops = squares.map((s) => s.top)
-    await page.mouse.move(squares[0]!.x, squares[0]!.y)
-    await page.mouse.down()
-    for (let i = 1; i <= 12; i++) {
-      await page.mouse.move(squares[0]!.x, squares[0]!.y + ((squares[2]!.y - squares[0]!.y) * i) / 12)
-      await sleep(20)
-    }
-    await sleep(300)
-    // Every square's painted top, on every frame from just before the release until well after it.
-    await page.evaluate((selector) => {
-      const frames: number[][] = []
-      ;(window as unknown as { __railFrames: number[][] }).__railFrames = frames
-      const t0 = performance.now()
-      const sample = () => {
-        frames.push([...document.querySelectorAll(selector)].map((a) => Math.round(a.getBoundingClientRect().top)))
-        if (performance.now() - t0 < 500) requestAnimationFrame(sample)
+    for (const style of ["icons", "labeled"] as const) {
+      await api.mutate("projectsReorder", { ids: original.map((p) => p.id) })
+      await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: style })
+      const page = await browser.newPage()
+      await page.setViewport({ width: 1280, height: 800 })
+      await page.goto(`${baseUrl}/project/${original[0]!.slug}`, { waitUntil: "networkidle2" })
+      const rail = `nav[aria-label="Projects"][data-rail-style="${style}"] .frizz-rail-scroll a[data-rail-reorderable]`
+      await page.waitForSelector(rail, { timeout: 20_000 })
+      await sleep(500)
+      const squares = await page.$$eval(rail, (links) => links.map((a) => { const box = a.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, top: Math.round(box.top), href: a.getAttribute("href") } }))
+      assert.ok(squares.length >= 3, `${style}: three projects to drag between`)
+      const slotTops = squares.map((s) => s.top)
+      await page.mouse.move(squares[0]!.x, squares[0]!.y)
+      await page.mouse.down()
+      for (let i = 1; i <= 12; i++) {
+        await page.mouse.move(squares[0]!.x, squares[0]!.y + ((squares[2]!.y - squares[0]!.y) * i) / 12)
+        await sleep(20)
       }
-      requestAnimationFrame(sample)
-    }, rail)
-    await sleep(50)
-    await page.mouse.up()
-    await sleep(600)
-    const frames = await page.evaluate(() => (window as unknown as { __railFrames: number[][] }).__railFrames)
-    const strays = frames.flat().filter((top) => !slotTops.includes(top))
-    assert.deepEqual(strays, [], "no square is ever painted between slots across the drop")
+      await sleep(300)
+      // Every square's painted top, on every frame from just before the release until well after it.
+      await page.evaluate((selector) => {
+        const frames: number[][] = []
+        ;(window as unknown as { __railFrames: number[][] }).__railFrames = frames
+        const t0 = performance.now()
+        const sample = () => {
+          frames.push([...document.querySelectorAll(selector)].map((a) => Math.round(a.getBoundingClientRect().top)))
+          if (performance.now() - t0 < 500) requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      }, rail)
+      await sleep(50)
+      await page.mouse.up()
+      await sleep(600)
+      const frames = await page.evaluate(() => (window as unknown as { __railFrames: number[][] }).__railFrames)
+      const strays = frames.flat().filter((top) => !slotTops.includes(top))
+      assert.deepEqual(strays, [], `${style}: no square is ever painted between slots across the drop`)
+      const after = await page.$$eval(rail, (links) => links.map((a) => a.getAttribute("href")))
+      const [held, ...rest] = squares.map((s) => s.href)
+      assert.deepEqual(after.slice(0, 3), [rest[0], rest[1], held], `${style}: the held project lands in the third slot`)
+      await page.close()
+    }
   } finally {
     await browser.close()
     await api.mutate("projectsReorder", { ids: original.map((p) => p.id) })

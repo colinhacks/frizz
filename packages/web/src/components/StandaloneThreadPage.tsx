@@ -8,6 +8,7 @@ import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import { useThreadLookup } from "../lib/doneHistory.ts"
 import { setFaviconBadge } from "../lib/faviconBadge.ts"
 import { SPLIT_QUERY } from "../lib/breakpoints.ts"
+import { useMediaQuery } from "../lib/mediaQuery.ts"
 import { prefs } from "../lib/prefs.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { trackQueueDock } from "../lib/queueDockInset.ts"
@@ -22,12 +23,12 @@ import { PageFrame } from "./PageFrame.tsx"
 import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { exitFullscreen } from "./CollapseThreadLink.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 
 // THE WHOLE GEOMETRY OF /full lives in lib/fullLayout.ts (layoutVars), beside the rail's width: the board's
 // pane lays its thread out with the same lengths, and imports them from there so this page — a lazy chunk
 // since 2026-11-10 (components/lazySurfaces.tsx) — does not ride into the board's entry with them.
-import { layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
+import { FULL_THREAD_COLUMN_CLASS, layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 
 export function StandaloneThreadPage({ slug }: { slug: string }) {
   const snap = useSnapshot(store)
@@ -173,16 +174,10 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
               // panel / queue card the door was clicked in wears the same name (tagged at click time,
               // ExpandThreadLink), and the browser morphs that surface into this column. Inert
               // outside a transition — no navigation but the door's opts in.
-              // The phone's page owns the top safe area, as its drawer does (styles.css `.frizz-sheet-panel`),
-              // and the whole width, as its drawer does: held sideways a phone is wider than the column, which
-              // stood as a bordered 720px strip between two gutters under a header meant for the screen's edge.
-              // (`!` on the border: `sm:` is declared after `phone:` in the sheet, and both match there.)
-              className="flex h-full w-[var(--full-thread-narrow)] min-w-0 shrink-0 flex-col overflow-clip border-border bg-panel phone:w-full phone:border-x-0! phone:pt-[env(safe-area-inset-top)] sm:border-x split:w-[var(--full-thread)] [view-transition-name:thread-chat]"
+              className={`${FULL_THREAD_COLUMN_CLASS} [view-transition-name:thread-chat]`}
             >
               {route.kind === "loading" ? (
-                <div className="flex flex-1 items-center justify-center">
-                  <ThreadLoader />
-                </div>
+                <ThreadSkeleton onClose={phone ? () => exitFullscreen(slug) : undefined} />
               ) : route.kind === "missing" ? (
                 <MissingThread slug={slug} />
               ) : (
@@ -225,6 +220,17 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
 // `centredRail` is that pane's rail centred in the window (FocusRail `centred`).
 export function SidePane({ slug, thread, rail = true, centredRail = false }: { slug: string; thread: ThreadView; rail?: boolean; centredRail?: boolean }) {
   const snap = useSnapshot(store)
+  // THE RAIL IN SIGHT lists the thread's asides (AsideRail), so its prompt box draws none over itself
+  // (ThreadComposerBox): drawn (the split width up), and not under a file.
+  const split = useMediaQuery(SPLIT_QUERY)
+  const asidesHere = rail && split && snap.filePanels.length === 0
+  useEffect(() => {
+    if (!asidesHere) return
+    store.asideRails[slug] = (store.asideRails[slug] ?? 0) + 1
+    return () => {
+      store.asideRails[slug] = Math.max(0, (store.asideRails[slug] ?? 1) - 1)
+    }
+  }, [slug, asidesHere])
   return (
     <div
       data-side-pane

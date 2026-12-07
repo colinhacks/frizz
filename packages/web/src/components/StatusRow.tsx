@@ -113,7 +113,7 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
       {/* THE ICONS, right-justified, with settings in the corner. Each is shrink-0, so the crumb gives way
           before any of them does. */}
       <div className="ml-auto flex shrink-0 items-center gap-3">
-        {/* Always drawn: greyed when there is no update to install, or before a supervisor has answered. */}
+        {/* Always drawn: grayed when there is no update to install, or before a supervisor has answered. */}
         {/* A runtime the board opened without ("Open Frizz now"), still downloading: nothing otherwise. */}
         <RuntimeDownloadChips />
         {/* At the rail's foot while the rail shows (ProjectRail.tsx RailFoot): never in both places. */}

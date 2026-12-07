@@ -29,6 +29,16 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
     else openLocalPath(path)
   }
   document.addEventListener("click", handler)
+  // A markdown file link is a span with the button role (lib/markdown.ts says why), so it gets a
+  // button's keys here: Enter and Space activate it as a click would.
+  const keys = (event: KeyboardEvent) => {
+    if ((event.key !== "Enter" && event.key !== " ") || event.defaultPrevented || event.repeat) return
+    const source = event.target instanceof HTMLElement && event.target.matches('[role="button"][data-local-path]') ? event.target : null
+    if (!source) return
+    event.preventDefault()
+    source.click()
+  }
+  document.addEventListener("keydown", keys)
   const failed = imageFailureHandler()
   // `error` does NOT bubble, so the delegated listener has to run in the CAPTURE phase.
   document.addEventListener("error", failed, true)
@@ -36,6 +46,7 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
   const removeDragOut = installLocalFileDragOut()
   return () => {
     document.removeEventListener("click", handler)
+    document.removeEventListener("keydown", keys)
     document.removeEventListener("error", failed, true)
     removeDragOut()
   }
@@ -160,15 +171,31 @@ export function openLocalPath(path: string, image = false): void {
 // no client — a fixture — reads once without caching, and the reader reads again on mount.
 let readCache: QueryClient | null = null
 
+// How long a click waits for the read before it opens the reader anyway: under the placeholder's 250ms
+// delay (components/Skeleton.tsx), so a fast read still decides where the file goes before anything is
+// drawn, and a slow one opens the reader on its placeholder at once.
+const SOURCE_OPEN_WAIT_MS = 200
+
 async function openAsSource(path: string): Promise<void> {
-  let binary = false
-  try {
-    const read = localFileQuery(path)
-    binary = (readCache ? await readCache.fetchQuery(read) : await read.queryFn()).binary
-  } catch {
-    // Gone, or outside the gate: the reader says so in the gate's own words, as it always has.
+  const read = localFileQuery(path)
+  // Gone, or outside the gate: the reader says so in the gate's own words, as it always has.
+  const binary = (readCache ? readCache.fetchQuery(read) : read.queryFn()).then((file) => file.binary, () => false)
+  // A SLOW READ OPENS THE READER FIRST (2026-12-07). The click waited for the whole read to learn whether the
+  // file is text, so on a slow connection it looked dead until the file arrived, and the reader's placeholder
+  // never showed. Past the wait it opens now; a file that turns out not to be text lands there as the
+  // reader's notice, and still goes where a binary file goes.
+  const early = await Promise.race([binary, new Promise<null>((resolve) => setTimeout(() => resolve(null), SOURCE_OPEN_WAIT_MS))])
+  if (early === null) {
+    pushMarkdownDrawer(path)
+    if (await binary) sendBinary(path)
+    return
   }
-  if (!binary) return pushMarkdownDrawer(path)
+  if (!early) return pushMarkdownDrawer(path)
+  sendBinary(path)
+}
+
+/** A file Frizz cannot show: the phone downloads it, the desktop hands it to its default app. */
+function sendBinary(path: string): void {
   if (isMobileViewport()) download(path)
   else void open(path, false)
 }
