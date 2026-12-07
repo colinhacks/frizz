@@ -44,7 +44,8 @@ test("a project tile dragged across rows stays there, across a reload, without o
     await page.setViewport({ width: 720, height: 900, deviceScaleFactor: 2 })
     const errors: string[] = []
     page.on("pageerror", (e) => errors.push(String(e)))
-    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    // The grid's own address: with the rail on, a bare `/` opens the last board (routes.tsx GridRoute).
+    await page.goto(`${baseUrl}/?home=projects`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-home-tile-reorderable]", { timeout: 20_000 })
     const order = () => page.$$eval("[data-home-tile]", (tiles) => tiles.map((t) => t.getAttribute("data-home-tile") ?? ""))
     const movableOrder = () => page.$$eval("[data-home-tile-reorderable]", (tiles) => tiles.map((t) => t.getAttribute("data-home-tile") ?? ""))
