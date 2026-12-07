@@ -134,7 +134,7 @@ export const PHONE_BOARD_SKELETON_ROWS: readonly (readonly [title: string, line:
 /**
  * The phone board's list before the board: MobileBoard's rows (ThreadRow there), each its status glyph,
  * its 15.5px title with the rest time at the right and its 13.5px second line, under the same hairlines.
- * As many rows as the list drew the last time this board was up (lib/sidebarPresence.ts readPhoneRows), so
+ * As many rows as the list drew the last time this board showed it (lib/sidebarPresence.ts readPhoneRows), so
  * an empty Queue draws none; a full screen of them, fading out toward the bar so a tall screen never ends on
  * a cut row, for a board this browser has not drawn or a list that ran past them.
  */
