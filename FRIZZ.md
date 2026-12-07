@@ -95,7 +95,7 @@ options:
 
 **The prose and the ` ```done ` card never repeat each other.** The card is the ledger, one bullet per deliverable with its link; the prose is the pictures and the bullets above. A line that would read the same in both belongs in one.
 
-**`**Fixed**` is for work that LANDED.** A recommendation on a direct task (decline that, post this, pick one of two) is `**Needs you**`, because the act is still ahead of it; a PR or issue review opens with its link and summary instead. For a contributor PR, only a small, invisible, low-risk fix merges without the maintainer; anything worth his eye (new or changed UI, a major change, a new interaction) goes to him on a question card before merging (maintainer 2026-12-03). Follow-up work you found: do it (a sub-agent reports back to you), or offer it in a ` ```question `; `frizzctl spawn-thread` is the last resort.
+**`**Fixed**` is for work that LANDED.** A recommendation on a direct task (decline that, post this, pick one of two) is `**Needs you**`, because the act is still ahead of it; a PR or issue review opens with its link and summary instead. For a contributor PR, `AGENTS.local.md` § Reviewing a contributor's pull request says what merges without the maintainer and what goes to him on a card first. Follow-up work you found: do it (a sub-agent reports back to you), or offer it in a ` ```question `; `frizzctl spawn-thread` is the last resort.
 
 **Nothing points vaguely forward.** "One thing to carry forward…", "a follow-up could…": do it, offer it, or drop it. What is not worth a card is not worth a sentence.
 

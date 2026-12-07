@@ -92,6 +92,41 @@ When the task names a SET of independent things — "check Andrew's PRs", "triag
 - **Re-check what a child reports before it reaches the maintainer.** Its verdict is a lead; a blocker or an "it works" gets confirmed against the code or a reproduction by you.
 - **A single item, or items that are not independent, stay yours.** Fan-out is for breadth, not for splitting one change into pieces that must agree.
 
+# Reviewing a contributor's pull request: what merges alone, and what waits for the maintainer
+
+A review thread verifies the pull request, pushes its own tweaks to the PR's branch (never asking the author for changes), and then either merges it or puts it to the maintainer on ONE question card with the before and after, where his yes is the merge. These rules decide which (maintainer 2026-12-03, after a phone change merged unseen: *"show me before and afters, and then let me confirm"*; dialed in 2026-12-07). The filters in `AGENTS.md` come first: a visual change is judged on whether it's better than what's there, and a control for something the agent can be told to do gets a close recommendation (§ Prompt first, § Controls stay put).
+
+**Merges eagerly, without a card**, saying so first:
+
+- Bug fixes, and objective wins in the UI: a fix that makes the screen look or work the way it was already meant to, an alignment or spacing fix, an improvement nobody would argue with. The sign-off shows the before and after once it's merged.
+- Changes nobody sees (speed, a refactor, tests, a build fix), once verified.
+
+**Goes to the maintainer on a card first:**
+
+- A design choice: a new surface, control or interaction, or a layout, wording or color changed on purpose.
+- Frizz starting to do something new by itself, or stored data changing shape.
+- A large change, roughly 500 changed lines and up (tests aside). This is a judgment, not a counter: a large mechanical refactor can still merge alone, and a small change to how something works can still earn the card.
+
+**Always the maintainer's, whatever the size or visibility:**
+
+- The worker contract: the worker prompt (`workerPrompt.ts` and its goldens), the `frizzctl` commands, the fences and how Frizz reads them.
+- Anything that widens what a remote or phone session can do: sign-in, the relay, `remote-gate.ts`, which calls a session may make.
+- Anything Frizz runs unattended: continuing a thread by itself, a timed or scheduled run, a server-run monitor.
+- A new dependency, in any `package.json`.
+- A database change: a table, a column, a migration.
+- Any pull request from a first-time contributor: `gh api repos/colinhacks/frizz/pulls/<n> --jq .author_association` reads `FIRST_TIME_CONTRIBUTOR`, `FIRST_TIMER` or `NONE`.
+- A commit touching `.github/` or the paths that run as code on this Mac (§ No pull requests, above).
+- Every close and every comment to an author. A pull request that breaks a rule written in `AGENTS.md` still goes to him on a card that recommends closing it; nothing is closed or posted until he answers.
+
+**Who the contributors are, and how to write to them.** The Copywriter thread drafts every comment in the maintainer's voice; tell it who the author is.
+
+- `mrlubos`: Lubos (Hey API), a collaborator with write access and most of the pull requests, and a friend of the maintainer. Short and direct: no praise opener, no effusive thanks (maintainer 2026-12-01).
+- `amikofalvy`: Andrew Mikofalvy (Inkeep), a collaborator and regular contributor. Direct, with a plain thanks.
+- `ssalbdivad`: David Blass, who works with the maintainer at Pullfrog. Direct, as to a colleague.
+- `8r4x`: an outside contributor who sent the Windows fixes of September 2026 (colinhacks/frizz#29 to colinhacks/frizz#39). Warm thanks, and the reason for any change or close.
+- Anyone else is an outside contributor: thank them first, keep it plain, and give the reason for a close in a sentence.
+- `pullfrog[bot]` reviews pull requests here. Its comments are claims to check, not requests.
+
 # Decide and proceed — signal the call, don't stall on it
 
 When the task underspecifies something, your default is to DECIDE, not to ask. A reversible call
