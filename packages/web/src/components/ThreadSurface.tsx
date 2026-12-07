@@ -1,12 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentPropsWithRef, type ReactElement } from "react"
-import { questionFencesLive } from "@frizz/shared"
+import { isDirectSubAgent, questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
-import { useForksOf, type ChatMessage } from "../hooks.ts"
+import { useChildThreads, useForksOf, type ChatMessage } from "../hooks.ts"
 import { withForkDividers } from "../lib/forkDividers.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
-import { heldHandoffIndex } from "../lib/fenceBlocks.ts"
+import { heldHandoffIndex, liveRestIndex } from "../lib/fenceBlocks.ts"
 import { useFileDropZone, useFileIntakeHandle, type FileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { useRegisteredDoneBody } from "../lib/registeredDoneBody.ts"
@@ -25,6 +25,7 @@ import { stepsDoneReplies, type StepsReply } from "../lib/stepsAnswer.ts"
 import { replaceEqualDeep } from "@tanstack/react-query"
 import { QueueDismissContext, QueuedRunContext, RestSnoozeInBarContext, ThreadSlugContext, type RestSnoozeInBar, type SurfaceExit } from "../lib/threadContexts.ts"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
+import { withDispatchesListedLive } from "../lib/toolActivity.ts"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
 import { QuestionNavProvider, useQuestionNavController, type QuestionNav } from "./OpenQuestionsCount.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
@@ -122,12 +123,31 @@ export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMe
   const forked = useMemo(() => withForkDividers(loaded, thread, forks), [loaded, thread, forks])
   const held = useTranscriptHeldForBoard(thread, forked)
   const transcriptShells = useMemo(() => transcriptBackgroundShells(held), [held])
-  const shown = useMemo(() => withoutLiveTranscriptBackgroundTools(held), [held])
+  // A child the awaiting card is listing as running is drawn there alone: its dispatch folds into the run
+  // (lib/toolActivity withDispatchesListedLive). Keyed by the ids, so a board delta that changes nothing
+  // about them keeps the list's identity.
+  const listedKey = useCardListedDispatches(thread, held).join(" ")
+  const shown = useMemo(() => withDispatchesListedLive(withoutLiveTranscriptBackgroundTools(held), new Set(listedKey ? listedKey.split(" ") : [])), [held, listedKey])
   const openQuestions = useArrivedQuestions(boardQuestions, held)
   const refused = useRefusedFences(shown, thread, openQuestions, settledQuestions)
   const owned = useQuestionOwners(refused, thread, openQuestions, settledQuestions)
   const messages = useKeptSignOffs(owned, thread)
   return { messages, openQuestions, settledQuestions, transcriptShells }
+}
+
+/** The dispatch ids of the running children a drawn awaiting card rows: every running direct child
+ *  (AwaitingBackgroundCard liveAgents) while the resting card takes the slot at rest (lib/restatedFences restOf), or while a
+ *  running turn keeps the last rest's card in place (lib/fenceBlocks liveRestIndex). None otherwise: then no
+ *  card lists them, and the dispatch rows in the transcript are where a phone sees them. */
+function useCardListedDispatches(thread: ThreadView | undefined, messages: readonly ChatMessage[]): string[] {
+  const children = useChildThreads(thread?.id ?? "")
+  return useMemo(() => {
+    if (!thread) return []
+    const running = thread.runtime === "running" || thread.runtime === "spawning"
+    const cardDrawn = running ? liveRestIndex(messages, thread, children) >= 0 : restOf(thread, false).cardWins
+    if (!cardDrawn) return []
+    return (thread.subAgents ?? []).flatMap((agent) => (isDirectSubAgent(agent) && agent.state === "running" && agent.id ? [agent.id] : [])).sort()
+  }, [thread, messages, children])
 }
 
 /** Step 5: every sign-off since the human last spoke, marked `keptSignOff` on a thread AT REST, so each
@@ -174,11 +194,16 @@ export interface ThreadTranscript {
   /** NO AWAITING CARD WHILE THE THREAD RUNS. An awaiting card states a REST, and a spinning thread is not
    *  at rest on anything, so the cut sits past the last message and every fence in the window is stale.
    *  At rest it is the last thing the agent said, which the resting card at the tail keys on too
-   *  (maintainer 2026-09-24: "When the agent is running, an awaiting card should never be shown at all"). */
+   *  (maintainer 2026-09-24: "When the agent is running, an awaiting card should never be shown at all").
+   *  One exception since 2026-12-07: the last rest's card, in place, while the work it named still runs
+   *  (`liveRestIdx`), because on a phone that card is the only place the work is shown. */
   awaitingCut: number
   /** The one message before the cut whose fence is NOT stale: the `needs_input` handoff the board is holding
    *  the thread in the queue for (ThreadView.heldHandoff, lib/fenceBlocks heldHandoffIndex), or -1. */
   heldIdx: number
+  /** …and, while the thread runs, the last rest's message whose fence names work still running, or -1
+   *  (lib/fenceBlocks liveRestIndex): spared from the cut as the held handoff is, so its card stays. */
+  liveRestIdx: number
   /** The resting card at the tail states the last message's wait, so that message's fence draws nothing. */
   restingShown: boolean
   /** The earlier messages, since the human last came in, whose ```awaiting card the resting card restates
@@ -276,6 +301,13 @@ export function useThreadTranscript(): ThreadTranscript {
   return transcript
 }
 
+/** Is the surface's thread running? Its own reading, which a send flips in the render that draws the reply
+ *  (lib/steering steeredSinceRest), while the board's snapshot still reads the rest for a moment. False
+ *  outside a surface (a sub-agent's transcript, a fixture). */
+export function useSurfaceRunning(): boolean {
+  return useContext(ThreadTranscriptContext)?.running ?? false
+}
+
 /** The thread the op counts over a prompt box should draw (ThreadTranscript.opsThread): inside a thread's
  *  surface, the surface's — in the pane, in the drawer and on the full page alike — and outside one
  *  (a fixture, a mockup), the thread as given. */
@@ -322,6 +354,11 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
 
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
   const lastAgentIdx = useMemo(() => lastAssistantIndex(messages), [messages])
+  // While the thread runs, every fence settles, except the last rest's while the work it named still runs
+  // (lib/fenceBlocks liveRestIndex): spared as the held handoff is, its card stays where it was, the same
+  // card with no Snooze, and a fence the running turn writes stays settled until that turn rests.
+  const children = useChildThreads(thread?.id ?? "")
+  const liveRestIdx = useMemo(() => (running ? liveRestIndex(messages, thread, children) : -1), [running, messages, thread, children])
   const awaitingCut = running ? messages.length : lastAgentIdx
   // A handoff the board is holding the thread in the queue for stays drawn above the quiet park that
   // could not take it back (lib/fenceBlocks heldHandoffIndex); every other fence before the cut settles.
@@ -361,10 +398,11 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       lastAgentIdx,
       awaitingCut,
       heldIdx,
+      liveRestIdx,
       restingShown,
       restated,
       restingHandoff,
-      hidesAwaiting: (index) => [awaitingCut >= 0 && index < awaitingCut && index !== heldIdx, (index === lastAgentIdx && restingShown) || restated.has(index)] as const,
+      hidesAwaiting: (index) => [awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx, (index === lastAgentIdx && restingShown) || restated.has(index)] as const,
       doneIdx,
       stepsDone,
       openQuestions,
@@ -378,7 +416,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       answeringForMessage,
       opsThread,
     }),
-    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
+    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, liveRestIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
   )
 
   // The surface is the zone and its prompt box the intake (lib/fileDrop). Files given while no box is

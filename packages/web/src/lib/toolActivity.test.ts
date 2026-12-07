@@ -15,6 +15,7 @@ import {
   settledToolActivityLabel,
   thinkingToolActivityLabel,
   toolActivityLabel,
+  withDispatchesListedLive,
 } from "./toolActivity.ts"
 
 function tool(name: string, over: Partial<TranscriptToolCall> = {}): TranscriptToolCall {
@@ -848,4 +849,26 @@ test("an agent's own shell tool reads as running its command once the command is
   assert.equal(toolActivityLabel({ name: "shell" }), "Running a command")
   assert.equal(toolActivityLabel({ name: "shell", detail: "sleep 40", command: "sleep 40" }), "Running sleep 40")
   assert.equal(toolActivityLabel({ name: "Reading it: shell", detail: "cat hello.txt", command: "cat hello.txt" }), "Running cat hello.txt")
+})
+
+test("a dispatch whose child the awaiting card lists as running folds into the run, and keeps its card otherwise", () => {
+  const dispatch = (id: string) => tool("Agent", { agentId: id, prompt: "Sweep the call sites", detail: "Sweeping", status: "completed" })
+  const messages = [
+    toolMessage("batch-a", [tool("Read", { detail: "src/a.ts", status: "completed" }), dispatch("toolu_a"), dispatch("toolu_b")]),
+    toolMessage("batch-b", [tool("Grep", { detail: "x", status: "completed" })], "2026-07-30T12:00:02.000Z"),
+  ]
+  // Nothing listed: both dispatches keep their cards, splitting the run.
+  assert.equal(coalesceToolActivityMessages(withDispatchesListedLive(messages, new Set())).length, 2)
+  // Both listed on the card: one run, the dispatches inside it, still AgentBlocks.
+  const listed = withDispatchesListedLive(messages, new Set(["toolu_a", "toolu_b"]))
+  const compact = coalesceToolActivityMessages(listed)
+  assert.equal(compact.length, 1, "one run, the dispatches folded into it")
+  assert.deepEqual(compact[0].message.tools.map((call) => call.name), ["Read", "Agent", "Agent", "Grep"])
+  assert.equal(compact[0].message.tools[1].prompt, "Sweep the call sites", "the dispatch itself is untouched")
+  assert.equal(isToolActivityException(listed[0].tools[1]), false)
+  // One child finished: the card dropped its row, so its dispatch is a card again.
+  const one = withDispatchesListedLive(messages, new Set(["toolu_b"]))
+  assert.equal(isToolActivityException(one[0].tools[1]), true)
+  assert.equal(isToolActivityException(one[0].tools[2]), false)
+  assert.equal(one[1], messages[1], "a message with no listed dispatch keeps its identity")
 })

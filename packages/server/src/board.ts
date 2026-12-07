@@ -1010,7 +1010,7 @@ export function fenceWatchViews(
    *  get a row whether or not the fence mentions them: a registration is live work the thread has out,
    *  and the strip's job is to list what will actually wake it. The fence's `prs:` entry is a separate
    *  thing — it states a WAIT, and it is checked against this set elsewhere (heldByRunningChecks). */
-  registered: readonly { target: string; kind?: "pull" | "issue" | "run"; createdAt: string; bookKey?: string; workflow?: string }[] = [],
+  registered: readonly { target: string; kind?: "pull" | "issue" | "run"; createdAt: string; bookKey?: string; workflow?: string; commit?: string }[] = [],
   /** This thread's ARMED TIMERS — the `thread_timer` rows a `timers:` fence entry is checked against.
    *  Rows for the same reason the PR registrations above get them, fence or no fence: an armed timer
    *  WILL fire and wake the thread, so it is live work the strip must list. */
@@ -1093,6 +1093,7 @@ export function fenceWatchViews(
         subject: "run" as const,
         ...(reading ? { run: reading } : {}),
         ...(w.workflow ? { workflow: w.workflow } : {}),
+        ...(w.commit ? { commit: w.commit } : {}),
       })
       continue
     }
@@ -2276,6 +2277,9 @@ function sessionThreadView(
       createdAt: new Date(w.created_at).toISOString(),
       ...(w.number > 0 ? { bookKey: runBookKey(w.owner, w.repo, w.number) } : {}),
       ...(w.run_workflow ? { workflow: w.run_workflow } : {}),
+      // The commit a commit-form watch was registered on, in full, so a `runs: owner/repo@<sha>` fence keeps
+      // matching once the target names the run, and only for this registration (ThreadWatchView.commit).
+      ...(w.run_sha ? { commit: `${w.owner}/${w.repo}@${w.run_sha}` } : {}),
     }
     : {
       target: `${w.owner}/${w.repo}#${w.number}`,

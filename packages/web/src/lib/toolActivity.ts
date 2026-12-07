@@ -95,7 +95,8 @@ export function normalizedToolName(name: string): string {
 export function isToolActivityException(tool: Pick<
   TranscriptToolCall,
   "name" | "prompt" | "agentId" | "sendTo" | "sendBody" | "backgroundState" | "sentImages" | "ask" | "status"
->): boolean {
+> & ListedLive): boolean {
+  if (tool.listedLive) return false
   return tool.prompt !== undefined
     || tool.agentId !== undefined
     || tool.sendTo !== undefined
@@ -811,3 +812,29 @@ export function thinkingToolActivityLabel(ranCalls: number): string {
 }
 
 export type ToolActivityTool = TranscriptMessage["tools"][number]
+
+/** A dispatch whose child the awaiting card is listing as running (withDispatchesListedLive). */
+export interface ListedLive {
+  listedLive?: true
+}
+
+/**
+ * A RUNNING CHILD IS DRAWN ONCE (2026-12-07). A dispatch keeps a card of its own outside the fold, and that
+ * card reads the child's live state off the board, so while the awaiting card listed the same child the
+ * thread drew it twice, one running row under the tool run and one on the card (user, of a phone thread with
+ * four sub-agents in both: "we only ever want to see a task once. It's either finished or not, shouldn't be
+ * both"). So while the card lists the child, its dispatch folds into the run like any other call, the way a
+ * running background shell leaves the conversation for the live list (lib/transcriptShells); it is still
+ * there, an AgentBlock, when the run is opened. Once the child finishes, the card drops its row and the
+ * dispatch keeps its card again, as the record of what was dispatched. `listed` is the dispatch ids
+ * (`SubAgentView.id`, the tool_use id an AgentBlock matches its child by) of the children a drawn card rows.
+ */
+export function withDispatchesListedLive(messages: readonly ChatMessage[], listed: ReadonlySet<string>): ChatMessage[] {
+  if (listed.size === 0) return messages as ChatMessage[]
+  const mark = (tool: TranscriptToolCall): TranscriptToolCall & ListedLive => (tool.agentId && listed.has(tool.agentId) ? { ...tool, listedLive: true } : tool)
+  return messages.map((message) => {
+    if (!message.tools.some((tool) => tool.agentId && listed.has(tool.agentId))) return message
+    const parts = message.parts?.map((part) => (part.kind === "tools" ? { ...part, tools: part.tools.map(mark) } : part))
+    return { ...message, tools: message.tools.map(mark), parts }
+  })
+}

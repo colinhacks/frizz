@@ -3063,6 +3063,10 @@ export const ThreadWatchView = z.object({
    *  not found its run yet; `workflow` is then the workflow it waits for. */
   run: GithubRunStatus.optional(),
   workflow: z.string().optional(),
+  /** A COMMIT-FORM run watch's registered commit, in full, before and after it finds its run — the alias a
+   *  `runs: owner/repo@<sha>` fence still answers to once `target` names the run (server awaiting.ts
+   *  runWatchKeys). Absent on a watch registered by run id, which answers to that run alone. */
+  commit: z.string().optional(),
   /** `timer` rows only: the armed timer's own registration, which is everything the row renders — the
    *  worker's prompt is the row's NAME (a `tmr_…` id names nothing to a human) and the fire instant is
    *  its status. Unlike `github` there is no polled half to be absent: a timer that exists is fully

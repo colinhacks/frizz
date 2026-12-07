@@ -1499,7 +1499,8 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // transcript tail already gate the card on, so nothing changes for them. What it excludes is the two
   // shape that still reaches this card through ChatView's fence block — a thread the human has already
   // bg-snoozed — which would offer a park the mutation refuses (router.snoozeAwaitingBackground guards
-  // on the rest instant). A thread running past its rest draws no awaiting card at all since 2026-09-24.
+  // on the rest instant). A thread running past its rest draws no awaiting card since 2026-09-24, except
+  // the last rest's while the work it named still runs (lib/fenceBlocks liveRestIndex), which is no park.
   //
   // NOT ON A STEPS CARD. The thread is waiting on the reader, so the card ends on the steps' own box;
   // an event-snooze ("until new activity") would hide a card whose only new activity is the reader's own

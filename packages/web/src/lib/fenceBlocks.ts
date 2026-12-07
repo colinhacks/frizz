@@ -8,8 +8,9 @@
 // actions live in a stable footer), `awaiting` = a compact parked human/timer handoff. Distinct
 // from ```question blocks (their own machinery in questionBlocks.ts) — those never match here.
 
-import { fenceWaitsOnHuman, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type TranscriptMessage } from "@frizz/shared"
+import { fenceWaitsOnHuman, isDirectSubAgent, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type ThreadView, type ThreadWatchView, type TranscriptMessage } from "@frizz/shared"
 import { awaitingProseBlock } from "./awaitingPresentation.ts"
+import { childThreadState } from "./childThreads.ts"
 
 export type FenceKind = "done" | "awaiting"
 
@@ -101,4 +102,112 @@ export function heldHandoffIndex(messages: readonly Pick<TranscriptMessage, "rol
     if (splitFenceBlocks(m.text).some((seg) => seg.kind === "fence" && seg.fenceKind === "awaiting" && fenceWaitsOnHuman(seg.hints))) return i
   }
   return -1
+}
+
+// THE REST A RUNNING TURN HAS NOT ENDED (2026-12-07): the agent message that ended the last finished turn,
+// while its ```awaiting fence names work that is still live, or -1. A turn starts on a reply, and on every
+// wake: each sub-agent that returns re-invokes the parent while its siblings run on. Every fence settled the
+// moment one did (ThreadSurface's cut sat past every message while running), so the card listing the work
+// the worker stopped for went with it, and on a phone, which draws no ops over the prompt box, the work was
+// then shown nowhere until the worker rested again.
+//
+// THE REST IS THE TRANSCRIPT'S OWN: the last `boundary: "rest"` marker (server transcript.ts restMessage),
+// and the agent's last word before it. So a later rest on prose alone settles an older card, and a fence the
+// running turn writes takes over only once that turn rests.
+//
+// ONLY THE WORK IT NAMED, BY ITS HANDLE: a shell or a sub-agent by its runtime id, tool_use id or label (the
+// three the server's own check accepts, awaiting.ts liveActivityOf), a PR, issue or run by its ref however
+// it was spelled, a timer or command watch by its id, and a child thread by its slug while it is still
+// working. Another shell finishing or starting says nothing about this wait. A fence naming nothing to run
+// (`steps:`, questions, a bare status) or refused by Frizz settles as before.
+export function liveRestIndex(
+  messages: readonly Pick<TranscriptMessage, "role" | "kind" | "text" | "fenceRefused" | "boundary">[],
+  thread: LiveWorkThread | undefined,
+  children: readonly ThreadView[] = [],
+): number {
+  if (!thread) return -1
+  let rest = -1
+  for (let i = messages.length - 1; i >= 0 && rest < 0; i--) if (messages[i].kind === "event" && messages[i].boundary === "rest") rest = i
+  // AN ACP TRANSCRIPT MARKS NO REST (server backend/acp-transcript.ts closes the turn and writes nothing, and
+  // OpenCode and Antigravity project through it), and nothing else in it tells a reply after a rest from a
+  // steer into a running turn, so no rest is found and every fence settles as it did before 2026-12-07.
+  for (let i = rest - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.kind === "event") continue
+    if (m.role !== "assistant" || m.fenceRefused || !m.text.includes("```awaiting")) return -1
+    const fences = splitFenceBlocks(m.text).flatMap((seg) => (seg.kind === "fence" && seg.fenceKind === "awaiting" ? [seg] : []))
+    return fences.some((fence) => fence.hints.some((hint) => hintNamesLiveWork(hint, thread, children))) ? i : -1
+  }
+  return -1
+}
+
+type LiveWorkThread = Pick<ThreadView, "state" | "subAgents" | "bgShells" | "watches">
+
+function hintNamesLiveWork(hint: AwaitingHint, thread: LiveWorkThread, children: readonly ThreadView[]): boolean {
+  const value = hint.value.trim()
+  if (!value) return false
+  const handles = (row: { id?: string; taskId?: string; label: string }) => row.id === value || row.taskId === value || row.label === value
+  const armed = thread.state === "archived" ? [] : (thread.watches ?? []).filter((watch) => watch.state === "armed")
+  switch (hint.kind) {
+    case "agent":
+      return (thread.subAgents ?? []).some((agent) => isDirectSubAgent(agent) && agent.state === "running" && handles(agent))
+    case "shell":
+      return (thread.bgShells ?? []).some((shell) => shell.state === "running" && handles(shell))
+    case "pr":
+    case "issue": {
+      const key = githubRefKey(value)
+      const subject = hint.kind === "issue" ? "issue" : "pull"
+      return !!key && armed.some((watch) => watch.kind === "github" && (watch.subject ?? "pull") === subject && githubRefKey(watch.target) === key)
+    }
+    case "run": {
+      const key = runRefKey(value)
+      return !!key && armed.some((watch) => watch.kind === "github" && watch.subject === "run" && runWatchKeys(watch).some((watchKey) => runMatches(watchKey, key)))
+    }
+    case "timer":
+    case "command":
+      return armed.some((watch) => (watch.kind === "timer" || watch.kind === "command") && watch.target === value)
+    case "thread": {
+      const slug = value.replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop()
+      return children.some((child) => child.id === slug && childThreadState(child) === "running")
+    }
+    default:
+      return false
+  }
+}
+
+// `owner/repo#N`, lowercased, from that or a pull/issue URL — how the server keys a registered watch
+// (awaiting.ts liveKey), since the fence holds whatever spelling the worker wrote.
+function githubRefKey(value: string): string | undefined {
+  const m = /^(?:https?:\/\/github\.com\/)?([^/\s#]+)\/([^/\s#]+)(?:#|\/(?:pull|issues)\/)(\d+)/i.exec(value.trim())
+  return m ? `${m[1]}/${m[2]}#${m[3]}`.toLowerCase() : undefined
+}
+
+// `owner/repo/actions/runs/N` from that or a run or job URL, or `owner/repo@<sha>` for a commit-form watch,
+// lowercased (awaiting.ts runFenceKey).
+function runRefKey(value: string): string | undefined {
+  const v = value.trim().replace(/^https?:\/\/github\.com\//i, "")
+  const run = /^([^/\s]+\/[^/\s]+\/actions\/runs\/\d+)/.exec(v)
+  if (run) return run[1].toLowerCase()
+  const commit = /^([^/\s@]+\/[^/\s@]+@[0-9a-f]{7,40})$/i.exec(v)
+  return commit ? commit[1].toLowerCase() : undefined
+}
+
+// What a run watch answers to: its target, and for a watch registered by commit, that commit in full
+// (ThreadWatchView.commit), which outlives the board's target turning from `owner/repo@<7 chars>` to the
+// run's own once the watcher finds it — the two keys the server's live set holds (awaiting.ts
+// runWatchLiveKeys). A watch registered by run id answers to that run alone, whatever commit it ran on.
+// A watch that has its full commit answers to that alone on the commit side: the board's seven-character
+// display target would also match another commit sharing those characters.
+function runWatchKeys(watch: Pick<ThreadWatchView, "target" | "commit">): string[] {
+  const target = runRefKey(watch.target)
+  const commit = watch.commit ? runRefKey(watch.commit) : undefined
+  if (!commit) return target ? [target] : []
+  return target && !target.includes("@") ? [target, commit] : [commit]
+}
+
+// A commit is named however it was abbreviated, on either side: the fence may hold the full sha against the
+// board's seven characters before binding, or an abbreviation against the run's full head after it
+// (awaiting.ts itemIsLive matches by prefix).
+function runMatches(watch: string, entry: string): boolean {
+  return watch === entry || (entry.includes("@") && watch.includes("@") && (watch.startsWith(entry) || entry.startsWith(watch)))
 }
