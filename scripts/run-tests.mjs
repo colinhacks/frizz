@@ -30,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { reconcile } from "./test-guard/reconcile.mjs";
+import { trackRunProcesses } from "./test-guard/run-processes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -117,30 +118,47 @@ const runner = spawn(
   },
 );
 
+// Everything the run starts, detached helpers included, so it can be stopped before its files go.
+const processes = trackRunProcesses(process.pid);
+
 // A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
 // leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
-// the exit handler below removes the folders as it does for a finished run, then exits as the
-// signal would have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped.
+// the exit handler below cleans up as it does for a finished run, then exits as the signal would
+// have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped.
 let stoppedBy = null;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
     stoppedBy ??= signal;
+    processes.record();
     runner.kill(signal);
   });
 }
 
-runner.on("error", (err) => {
+// One way out for a finished run, a stopped one and one whose runner never started: stop what the
+// run started that is still running, then remove both folders. Their files are in use until then.
+let cleaning = null;
+const cleanUp = () =>
+  (cleaning ??= (async () => {
+    try {
+      return await processes.endAll();
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      fs.rmSync(runTmp, { recursive: true, force: true });
+    }
+  })());
+
+runner.on("error", async (err) => {
   console.error(`test runner failed to start: ${err.message}`);
+  await cleanUp();
   process.exit(1);
 });
 
-runner.on("exit", (code, signal) => {
+runner.on("exit", async (code, signal) => {
   let problems;
   try {
     problems = checkRun(code === 0);
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-    fs.rmSync(runTmp, { recursive: true, force: true });
+    await cleanUp();
   }
   if (stoppedBy) process.exit(128 + os.constants.signals[stoppedBy]);
 

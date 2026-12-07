@@ -3,7 +3,7 @@
 // own, and one real end-to-end run proving a file's own tally and the parent's reporter agree.
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -197,19 +197,37 @@ test("a file that starts more tests after its hooks have run is left to finish t
 
 // Tests make throwaway folders in the temp folder and most never remove them; the code they boot
 // leaves sockets and logs there too. The runner gives each run a temp folder of its own and removes
-// it at the end, so none of that outlives the run, finished or stopped part way.
+// it at the end, so none of that outlives the run, finished or stopped part way. Stopped, the file
+// below also has a detached helper running, in a process group of its own, as monitor.test.ts and
+// tailer.test.ts start: that is stopped before its files are removed.
 const TEMP_LITTERING = [
   'import test from "node:test";',
+  'import { spawn } from "node:child_process";',
   'import fs from "node:fs";',
   'import os from "node:os";',
   'import path from "node:path";',
   'test("leaves a folder and a file in the temp folder", async () => {',
   '  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-litter-"));',
   '  fs.writeFileSync(path.join(os.tmpdir(), "frizz-litter.sock"), "");',
-  '  fs.writeFileSync(process.env.FIXTURE_SAW, dir);',
-  '  if (process.env.FIXTURE_HANG) await new Promise((resolve) => setTimeout(resolve, 60_000));',
+  "  if (process.env.FIXTURE_HANG) {",
+  '    const helper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });',
+  "    helper.unref();",
+  "    fs.writeFileSync(process.env.FIXTURE_HELPER, String(helper.pid));",
+  "  }",
+  "  fs.writeFileSync(process.env.FIXTURE_SAW, dir);",
+  "  if (process.env.FIXTURE_HANG) await new Promise((resolve) => setTimeout(resolve, 60_000));",
   "});",
 ];
+
+/** Running, as `ps` sees it: a pid that is gone or a zombie has stopped. */
+const running = (pid) => {
+  try {
+    const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return stat !== "" && !stat.startsWith("Z");
+  } catch {
+    return false;
+  }
+};
 
 test("whatever a run's files leave in the temp folder is gone when the run ends", () => {
   const saw = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-saw-")), "dir");
@@ -225,31 +243,62 @@ test("whatever a run's files leave in the temp folder is gone when the run ends"
   }
 });
 
-test("a run stopped part way still removes its temp folder, and exits as stopped", async () => {
-  const saw = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-saw-")), "dir");
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-stop-"));
+// Ctrl-C signals the whole foreground group, so the test file is gone by the time the runner hears
+// it; a command timeout may signal the runner alone, with the file still running. Both are covered.
+// Not on Windows, where a signal ends a process outright and no handler runs.
+for (const target of ["the runner alone", "its whole process group"]) {
+  test(`a run stopped part way, by a signal to ${target}, stops its helpers and removes its temp folder`, { skip: process.platform === "win32" }, async () => {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-stop-"));
+    const saw = path.join(scratch, "dir");
+    const helperFile = path.join(scratch, "helper");
+    let helper = 0;
+    try {
+      const fixture = path.join(scratch, "fixture.test.mjs");
+      fs.writeFileSync(fixture, TEMP_LITTERING.join("\n"));
+      const env = { ...process.env, FIXTURE_SAW: saw, FIXTURE_HELPER: helperFile, FIXTURE_HANG: "1" };
+      delete env.NODE_TEST_CONTEXT;
+      delete env.FRIZZ_TEST_LEDGER;
+      delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
+      // Detached, so the run has a process group of its own to signal, as a terminal's would be.
+      const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), fixture], { cwd: root, env, stdio: "ignore", detached: true });
+      const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+      const deadline = Date.now() + 60_000;
+      while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.ok(fs.existsSync(saw), "the fixture started and made its folder");
+      const runTmp = path.dirname(fs.readFileSync(saw, "utf8"));
+      helper = Number(fs.readFileSync(helperFile, "utf8"));
+      assert.equal(fs.existsSync(runTmp), true);
+      assert.ok(running(helper), "the helper is running");
+      // Long enough for the runner to have read its process tree at least once since the helper started.
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+
+      process.kill(target === "the runner alone" ? child.pid : -child.pid, "SIGINT");
+      const { code } = await exited;
+      assert.equal(code, 130, "the run exits as Ctrl-C would have ended it");
+      assert.equal(running(helper), false, "the helper was stopped before the run ended");
+      assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
+    } finally {
+      if (helper && running(helper)) process.kill(helper, "SIGKILL");
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+}
+
+test("a runner that never starts still removes the run's folders", () => {
+  // No nub on PATH: the spawn fails, and the folders made before it must go all the same.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-nostart-"));
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-nobin-"));
   try {
-    const fixture = path.join(scratch, "fixture.test.mjs");
-    fs.writeFileSync(fixture, TEMP_LITTERING.join("\n"));
-    const env = { ...process.env, FIXTURE_SAW: saw, FIXTURE_HANG: "1" };
+    const env = { ...process.env, PATH: bin, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
     delete env.NODE_TEST_CONTEXT;
     delete env.FRIZZ_TEST_LEDGER;
-    delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
-    const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), fixture], { cwd: root, env, stdio: "ignore" });
-    const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
-    const deadline = Date.now() + 60_000;
-    while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.ok(fs.existsSync(saw), "the fixture started and made its folder");
-    const runTmp = path.dirname(fs.readFileSync(saw, "utf8"));
-    assert.equal(fs.existsSync(runTmp), true);
-
-    child.kill("SIGINT");
-    const { code } = await exited;
-    assert.equal(code, 130, "the run exits as Ctrl-C would have ended it");
-    assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
+    const result = spawnSync(process.execPath, [path.join(here, "run-tests.mjs"), path.join(here, "test-guard.test.mjs")], { cwd: root, encoding: "utf8", env, timeout: 60_000 });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /test runner failed to start: spawn nub ENOENT/);
+    assert.deepEqual(fs.readdirSync(tmp), [], "the run's scratch folder was removed");
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
-    fs.rmSync(path.dirname(saw), { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(bin, { recursive: true, force: true });
   }
 });
 
