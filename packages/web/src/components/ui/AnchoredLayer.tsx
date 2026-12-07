@@ -35,7 +35,7 @@ import { panelWidthOn } from "../../lib/overlaySurface.ts"
 // lock's own element: a portaled panel is outside it, so the `/` menu's list could not be scrolled at all
 // on a phone (every touchmove cancelled, measured 2026-12-06). Holding a lock of its own while it is up,
 // it becomes the deciding one, which lets the panel scroll and still stops the page behind it. With no
-// lock held (a desktop pane) the panel scrolls natively and takes none, so it never stops the page.
+// lock held (a desktop pane), or an anchor outside every dialog, the panel takes none.
 // The surface it opens from is a SHARD of that lock, so what scrolled in the surface still does — a long
 // draft in the phone's prompt, with the `/` menu up over it (review on colinhacks/frizz#251).
 
@@ -100,7 +100,7 @@ export function AnchoredLayer({
       {reading &&
         createPortal(
           <div ref={layer} className={`pointer-events-auto fixed ${zClass}`} style={place(reading.anchor, reading.size, reading.viewport)}>
-            <RemoveScroll enabled={underLock} shards={surfaceOf(marker.current)} removeScrollBar={false} allowPinchZoom>
+            <RemoveScroll enabled={underLock && Boolean(dialogOf(marker.current))} shards={dialogShards(marker.current)} removeScrollBar={false} allowPinchZoom>
               {children}
             </RemoveScroll>
           </div>,
@@ -110,10 +110,16 @@ export function AnchoredLayer({
   )
 }
 
-// The modal surface a panel opens from: the dialog around its anchor, else the anchor itself.
-function surfaceOf(marker: HTMLElement | null): HTMLElement[] {
-  const surface = marker?.closest<HTMLElement>("[role='dialog']") ?? marker?.parentElement
-  return surface ? [surface] : []
+// The modal surface a panel opens from: the dialog around its anchor. A panel whose anchor sits OUTSIDE
+// every dialog (the update card at the rail's foot, beside an open drawer) takes no lock: the lock held is
+// some dialog's, which its anchor was never part of, and a lock of the panel's own that shards only the
+// anchor would stop that dialog scrolling for as long as the card stays up.
+function dialogOf(marker: HTMLElement | null): HTMLElement | null {
+  return marker?.closest<HTMLElement>("[role='dialog']") ?? null
+}
+function dialogShards(marker: HTMLElement | null): HTMLElement[] {
+  const dialog = dialogOf(marker)
+  return dialog ? [dialog] : []
 }
 
 // A row is a name and a one-line description, which truncates, so the menu reads at any of these. The
