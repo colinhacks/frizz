@@ -32,7 +32,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -372,7 +372,7 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
                 ? <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted" role="status">Thread “{slug}” was not found in this project.</div>
                 : <MissingThread slug={slug} />
             ) : (
-              <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
+              <ThreadSkeleton />
             )}
           </div>
           <PaneEdgeToggle side="left" hidden={folded} onToggle={() => setPaneFolded(!folded)} />

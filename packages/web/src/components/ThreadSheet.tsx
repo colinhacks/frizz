@@ -15,7 +15,7 @@ import { DrawerInitialScrollCoordinator } from "../lib/drawerInitialScroll.ts"
 import { opensAtRest } from "../lib/openLanding.ts"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { ThreadView } from "./lazySurfaces.tsx"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 import { drawerZ } from "../lib/layers.ts"
 
 // One THREAD layer of the side-drawer stack: a right sheet (same slide/backdrop family as settings)
@@ -284,7 +284,7 @@ export function ThreadSheet({ id, slug, depth, widthDepth, initiallyOpen }: { id
           ) : bodyReady && route.kind === "missing" ? (
             <MissingThread slug={slug} onClose={close} />
           ) : (
-            <div className="flex-1 flex items-center justify-center"><ThreadLoader /></div>
+            <ThreadSkeleton onClose={close} />
           )}
         </RadixDialog.Content>
       </RadixDialog.Portal>
