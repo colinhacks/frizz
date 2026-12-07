@@ -31,7 +31,9 @@ const DEFAULT_DEADLINE_MS = 30_000;
 const PS_TIMEOUT_MS = 5_000;
 // One column per -o: BSD ps reads everything after `=` as the header, commas included.
 const PS_ARGS = ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart="];
-const PS_ENV = { ...process.env, LC_ALL: "C" };
+// Start times in UTC: in local time a daylight-saving rollback would date a helper started after it
+// earlier than the run, and the start-time floor below would leave it running.
+const PS_ENV = { ...process.env, LC_ALL: "C", TZ: "UTC" };
 
 /** `ps` output as pid -> { ppid, stat, start }. */
 export function parsePs(out) {
@@ -198,9 +200,10 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
   // whole seconds, so the run's own second counts as the run's. A time that does not parse counts as
   // too old: the failure is a helper left running, never a process stopped that was not ours.
   let rootStartMs = NaN;
+  const utc = (start) => (start ? Date.parse(`${start} UTC`) : NaN);
   const startedWithRun = (procs, start) => {
-    if (Number.isNaN(rootStartMs)) rootStartMs = Date.parse(procs.get(rootPid)?.start ?? "");
-    const at = Date.parse(start);
+    if (Number.isNaN(rootStartMs)) rootStartMs = utc(procs.get(rootPid)?.start);
+    const at = utc(start);
     return !Number.isNaN(rootStartMs) && !Number.isNaN(at) && at >= rootStartMs;
   };
 
