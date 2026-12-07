@@ -100,16 +100,23 @@ const saveSequence = new SaveSequence()
 
 /**
  * Learn the launching project's slug the first time a Console write needs it: its bare board names it
- * (BoardSnapshot.projectSlug), and nothing else on the Console does. Once per page.
+ * (BoardSnapshot.projectSlug), and nothing else on the Console does. Once per page once it answers; a failed
+ * lookup is asked again by the next caller. Resolves whether the slug is known.
  */
-let learningLauncher = false
-function learnLauncher() {
-  if (learningLauncher) return
-  learningLauncher = true
-  void launchingRpc.board().then(
-    (board) => { if (board.projectSlug) saveSequence.setLauncher(board.projectSlug) },
-    () => { learningLauncher = false },
+let launcherLookup: Promise<boolean> | null = null
+function learnLauncher(): Promise<boolean> {
+  launcherLookup ??= launchingRpc.board().then(
+    (board) => {
+      if (!board.projectSlug) return false
+      saveSequence.setLauncher(board.projectSlug)
+      return true
+    },
+    () => {
+      launcherLookup = null
+      return false
+    },
   )
+  return launcherLookup
 }
 
 export function mayReplaySave(error: unknown, { superseded, retries }: { superseded: boolean; retries: number }): boolean {
@@ -204,16 +211,23 @@ export function useSettingsAutosave() {
       .catch((error: unknown) => {
         inflight.current -= 1
         setState("error")
-        const tries = retries.current.get(key) ?? 0
-        if (!mayReplaySave(error, { superseded: superseded(), retries: tries })) return
-        retries.current.set(key, tries + 1)
         // Its own timer, not the debounce's: a save for another project may be debouncing meanwhile, and
         // putting this one in `pending` would drop it. It outlives the surface (a drawer closed before the
         // refusal arrived still saves the edit), and checks again before it sends: a newer save from any
         // surface, a reopened drawer's included, wins.
-        window.setTimeout(() => {
-          if (!superseded()) sendRef.current(next)
-        }, RETRY_DELAY_MS)
+        const replay = () => {
+          const tries = retries.current.get(key) ?? 0
+          if (!mayReplaySave(error, { superseded: superseded(), retries: tries })) return
+          retries.current.set(key, tries + 1)
+          window.setTimeout(async () => {
+            // A Console write cannot tell whether the launching project's own page saved after it until it
+            // knows which project that is, so it waits for that, and tries again later while the lookup
+            // fails too: replayed blind, it overwrote the newer save (Pullfrog on colinhacks/frizz#254).
+            if (next.where === null && !(await learnLauncher())) return replay()
+            if (!superseded()) sendRef.current(next)
+          }, RETRY_DELAY_MS)
+        }
+        replay()
       })
   }, [])
   sendRef.current = send
@@ -231,7 +245,7 @@ export function useSettingsAutosave() {
     (settings: Settings, debounce = false) => {
       if (pending.current && pending.current.project !== project) flush()
       pending.current = { project, settings, where: writeTarget(project) }
-      if (pending.current.where === null) learnLauncher()
+      if (pending.current.where === null) void learnLauncher()
       retries.current.delete(projectKey(writeTarget(project) ?? undefined))
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
