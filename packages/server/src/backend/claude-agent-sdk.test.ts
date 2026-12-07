@@ -245,7 +245,7 @@ test("listSkills intersects the initialize command list with the init frame's sk
       // "review" arrives as "Review changes (project)" and loses the suffix, because the column is
       // about to say the same thing. "explore" keeps "(dynamic workflow)": it is a parenthetical, not
       // a source, and nothing frizz renders would contradict it.
-      { name: "review", description: "Review changes", source: "project" },
+      { name: "review", description: "Review changes", source: "project", argumentHint: "<path>" },
       { name: "explore", description: "Explore the repository (dynamic workflow)", source: undefined },
     ])
     // The source map is memoized: a second listing must not re-ask for the context usage, which is a
@@ -267,7 +267,7 @@ test("listSkills still answers when the harness cannot report where its skills c
     assert.deepEqual(skills, [
       // With no source to render, "(project)" is the only thing telling the operator where this came
       // from — so it stays. The suffix is only redundant next to a column that repeats it.
-      { name: "review", description: "Review changes (project)", source: undefined },
+      { name: "review", description: "Review changes (project)", source: undefined, argumentHint: "<path>" },
       { name: "explore", description: "Explore the repository (dynamic workflow)", source: undefined },
     ])
   } finally {
@@ -281,7 +281,7 @@ test("reloadSkills lists a session's slash-invocable skills without a turn, and 
     // No ready(): the new-thread box's probe session never runs a turn, so this must not wait on one.
     const skills = await withTimeout(harness.handle.reloadSkills(), "skill reload")
     assert.deepEqual(skills, [
-      { name: "review", description: "Review changes", source: "project" },
+      { name: "review", description: "Review changes", source: "project", argumentHint: "<path>" },
       { name: "explore", description: "Explore the repository (dynamic workflow)", source: undefined },
       // Not in the initialize command list: it is a slash command only through the reload's push.
       { name: "fresh", description: "Added later", source: undefined },

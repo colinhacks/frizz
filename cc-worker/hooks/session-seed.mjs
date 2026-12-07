@@ -86,7 +86,7 @@ const grounding =
 //      its token in `GH_TOKEN` for one run at a time, so plain gh is signed OUT by design. Inject the
 //      Keyward block: every gh command goes through `keyward --reason "…" -- gh …`.
 // Neither → inject nothing. Tier 2 is found by walking PATH for the file, NEVER by running `keyward`:
-// a release raises a Touch ID sheet, and a SessionStart hook must not put one on the maintainer's screen.
+// a release can raise a Touch ID sheet, and a SessionStart hook must not put one on the maintainer's screen.
 // The whole gate is wrapped so it can NEVER throw into SessionStart, and it fails CLOSED — no gh
 // binary, a stall past the timeout, an unreadable PATH entry, or any other error → that tier is absent
 // (guidance missing, not stale/wrong). It re-evaluates on every start/resume/clear/compact, so a later
@@ -104,7 +104,7 @@ const ghBlock =
 const ghFrizzReadOnlyBlock =
   '⟦gh available, read-only⟧ Plain `gh` is signed in here with Frizz\'s own READ-ONLY GitHub credential: no Touch ID, and it works while the screen is locked. Use it EAGERLY and well — it is the fastest path to issue/PR/CI/release context, and you should reach for it before guessing:\n' +
   '• READ freely: `gh issue view N -R OWNER/REPO --comments`, `gh pr view N`, `gh pr diff N`, `gh pr checks N`, `gh run list`/`gh run view`, `gh api repos/OWNER/REPO/…`. Prefer `--json <fields>` over scraping human text. Repo source is not readable through it; read the checkout.\n' +
-  '• A WRITE fails with a permission error (`Resource not accessible by integration`, HTTP 403), and so does a read that needs more than it holds, such as a private repo on an account where Frizz\'s GitHub App is not installed (it reads as not found). That is this credential, not a fault: rerun that one command as `keyward --reason "<what this command is for>" -- gh …`, `gh` the first word after `--`. One Touch ID covers this repository for 10 minutes. A watcher (`frizzctl watch-pr add` and the rest) cannot go through Keyward: when its refusal says the App is not installed, hand the human that install step rather than polling from a shell.\n' +
+  '• A WRITE fails with a permission error (`Resource not accessible by integration`, HTTP 403), and so does a read that needs more than it holds, such as a private repo on an account where Frizz\'s GitHub App is not installed (it reads as not found). That is this credential, not a fault: rerun that one command as `keyward --reason "<what this command is for>" -- gh …`, `gh` the first word after `--`. It asks for Touch ID unless the human\'s grant period, forever grant or YOLO mode already covers the token. A watcher (`frizzctl watch-pr add` and the rest) cannot go through Keyward: when its refusal says the App is not installed, hand the human that install step rather than polling from a shell.\n' +
   '• On any stderr line starting `keyward: not released:` (screen locked, declined), STOP and report it to the human; NEVER retry. A locked screen does not clear by retrying, and a decline was their answer.\n' +
   ghReadOnly +
   'To wait on CI or reviews, register `frizzctl watch-pr add` / `frizzctl watch-issue add` / `frizzctl watch-run add` rather than polling. Load the `frizz:gh` skill for the full playbook.';
@@ -120,7 +120,7 @@ const ghFrizzReadOnlyNoWritesBlock =
 
 const ghKeywardBlock =
   '⟦gh available through Keyward⟧ Plain `gh` is signed OUT here; Keyward, the human\'s vault, signs it in for one run at a time. Run EVERY gh command as `keyward --reason "<what this command is for>" -- gh …` (`gh` must be the first word after `--`). It is still the fastest path to issue/PR/CI/release context — reach for it before guessing:\n' +
-  '• One Touch ID covers this repository\'s gh runs for 10 minutes (less if the screen locks), so BATCH your gh reads together rather than spreading them out. Prefer `--json <fields>`.\n' +
+  '• A run asks for Touch ID unless the human\'s grant period, forever grant or YOLO mode already covers the token, and a grant period ends early if the screen locks, so BATCH your gh reads together rather than spreading them out. Prefer `--json <fields>`.\n' +
   '• On any stderr line starting `keyward: not released:` (screen locked, declined), STOP and report it to the human; NEVER retry. A locked screen does not clear by retrying, and a decline was their answer.\n' +
   '• WAITS: register `frizzctl watch-pr add` / `frizzctl watch-issue add` / `frizzctl watch-run add` for CI and reviews — Frizz\'s server watches on its own credential, even while the screen is locked. Never poll gh; the bundled ci-watch/review-watch monitors cannot sign in under Keyward.\n' +
   ghReadOnly +

@@ -251,7 +251,7 @@ class SessionStream {
     if (this.lastError === e.message) return
     this.lastError = e.message
     const message = e.authNeeded ? `${AUTH_HINT}\n\n${e.message}` : e.message
-    this.writer.append({ kind: "provider-error", at, oc, error: { message: clip(message, 2_000), ...(e.code ? { code: e.code } : {}) } })
+    this.writer.append({ kind: "provider-error", at, oc, error: { message: clip(message, 2_000), ...(e.code ? { code: e.code } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) } })
     this.hooks.onError?.(message)
   }
 

@@ -62,7 +62,7 @@
 //          open-sub  press a sub-agent's title in the thread's transcript (its Agent row)
 //          close     press Escape — the top drawer closes
 //          rail      press the thread's row in the board's left rail (it opens the thread in the pane)
-//          rail-full press that row's "Open fullscreen" door (it navigates to the full page)
+//          rail-full press that row, then the pane's left edge (hiding the sidebar is full screen)
 //          page-up   wheel the transcript to its top, so older messages page in; the report then
 //                    follows the row the reader was looking at (ANCHOR lines) — it must not move
 //          restart   restart the server under the page: the page's supervisor poll is answered
@@ -383,12 +383,10 @@ try {
     const row = (await page.$(`[data-sidebar-item="${slug}"]`))
     if (!row) throw new Error("no rail row for this thread")
     await row.hover()
+    await (await row.$("button")).click()
     if (action === "rail-full") {
-      const door = await row.$('a[aria-label="Open fullscreen"]')
-      if (!door) throw new Error("no fullscreen door on the rail row")
-      await door.click()
-    } else {
-      await (await row.$("button")).click()
+      const edge = await page.waitForSelector('[data-pane-edge-toggle="left"]', { timeout: 10_000 })
+      await edge.evaluate((el) => el.click())
     }
   } else if (action === "page-up") {
     // The reader scrolls up with the wheel until the scroller is at its top, and then stops.

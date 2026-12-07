@@ -4632,6 +4632,9 @@ export const ProviderError = z.object({
   details: z.string().optional(),
   retrying: z.boolean().optional(),
   at: z.string().optional(),
+  // How long the provider said to wait before trying again, when it said (OpenCode 2.2.5 puts one on a Go
+  // usage limit). Optional so old transcripts and servers parse.
+  retryAfterMs: z.number().optional(),
 })
 export type ProviderError = z.infer<typeof ProviderError>
 
@@ -7034,12 +7037,16 @@ export type ThreadProfileOptionsResult = z.infer<typeof ThreadProfileOptionsResu
 // renders "project" the same whether Claude called it `projectSettings` or Codex called it `repo`. It
 // is OPTIONAL, and deliberately so: the promise is "show it if we know it", and a harness that reports
 // a scope frizz has no mapping for must degrade to an unlabelled row rather than to a wrong label.
+//
+// `argumentHint` is what the skill takes after its name (`<PR#>`, `[low|medium|high] <target>`), from
+// the skill's own `argument-hint` frontmatter. Only Claude reports one; absent means none was given.
 export const ThreadSkillSource = z.enum(["project", "user", "builtin", "plugin"])
 export type ThreadSkillSource = z.infer<typeof ThreadSkillSource>
 export const ThreadSkill = z.object({
   name: z.string().min(1).max(512),
   description: z.string().max(1024),
   source: ThreadSkillSource.optional(),
+  argumentHint: z.string().min(1).max(512).optional(),
 }).strict()
 export type ThreadSkill = z.infer<typeof ThreadSkill>
 

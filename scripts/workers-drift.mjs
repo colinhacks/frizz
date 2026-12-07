@@ -436,10 +436,14 @@ export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUN
   }
   const zaraz = await readExpanded(`${zone}/settings/zaraz/config`, "Zaraz")
   if (zaraz && typeof zaraz === "object") {
-    const tools = Object.values(zaraz.tools ?? {}).filter((t) => t && t.enabled !== false)
-    const triggers = Object.keys(zaraz.triggers ?? {}).filter((k) => k !== "Pageview")
+    const tools = Object.entries(zaraz.tools ?? {}).filter(([, t]) => t && t.enabled !== false)
+    // Pageview and AllTracks are Zaraz's own system triggers, present on a zone with no tools (read
+    // 2026-12-07, the first time the drift token could see Zaraz). A trigger fires tools and injects nothing.
+    const triggers = Object.entries(zaraz.triggers ?? {}).filter(([k]) => k !== "Pageview" && k !== "AllTracks")
     if (tools.length > 0 || triggers.length > 0) {
-      problems.push(`Zaraz: unexpected active third-party tool(s) or trigger(s) on ${baseline.zone} (can inject JS into every board)`)
+      // Named, so the alarm says what to look at: a tool's or trigger's id and name, never its settings.
+      const named = (list) => list.map(([id, t]) => `${id}${t?.name ? ` "${t.name}"` : ""}${t?.type ? ` (${t.type})` : ""}`).join(", ") || "none"
+      problems.push(`Zaraz: unexpected active third-party tool(s) or trigger(s) on ${baseline.zone} (can inject JS into every board): tools ${named(tools)}; triggers ${named(triggers)}`)
     }
   }
   const ssl = await readExpanded(`${zone}/settings/ssl`, "SSL mode")

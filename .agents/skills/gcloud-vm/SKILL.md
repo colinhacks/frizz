@@ -36,8 +36,9 @@ key sealed and writes it out for one run at a time:
 keyward --reason "frizz: list the VMs" -- gcloud compute instances list --project pullfrog
 ```
 
-- **One Touch ID covers ten minutes of this repository's gcloud runs**, and locking the screen ends that.
-  Tell the maintainer before you raise the sheet. On a locked screen it fails at once with
+- **A run asks for Touch ID unless a grant period, a forever grant or YOLO mode covers `GCLOUD_KEY`**
+  (`keyward ls` says which), and locking the screen ends a grant period. Tell the maintainer before a run
+  that will raise the sheet. On a locked screen such a run fails at once with
   `keyward: not released: screen locked`: wait for the unlock (the `keyward` skill has how), then run it
   again. If `keyward ls` shows no key, ask for one; never sign gcloud in.
 - **The command's first word must be `gcloud`.** A runner or `sh -c` is refused, so each gcloud call gets

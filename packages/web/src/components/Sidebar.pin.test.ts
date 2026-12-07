@@ -8,7 +8,7 @@ import { ThreadRow } from "./Sidebar.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
 // The rail row's PIN verb. Order and fill ARE the contract (maintainer 2026-09-03): a row that can be
-// pinned offers an OUTLINE pin LEFT of the fullscreen door; a PINNED row offers the solid slashed unpin
+// pinned offers an OUTLINE pin, left of Retry where it has one; a PINNED row offers the solid slashed unpin
 // RIGHTMOST in the hover strip — after Retry too. At rest a pinned row shows no pin at all: the Pinned
 // band's label says it, and the right edge carries the row's rest time (2026-10-24). And the strip draws
 // no box of its own: its backing is the rail's base colour under the row's hover wash, never the old
@@ -54,16 +54,15 @@ function pinIcon(html: string): string {
   return html.slice(at, html.indexOf("</svg>", at))
 }
 
-test("a row that can be pinned offers an OUTLINE pin, left of the fullscreen door", () => {
+test("a row that can be pinned offers an OUTLINE pin", () => {
   const html = row({})
   const icon = pinIcon(html)
   assert.match(icon, /aria-label="Pin thread"/)
   assert.match(icon, /fill="none"/, "the pin is drawn as an outline: a filled pin means pinned")
   assert.doesNotMatch(icon, /fill="currentColor"/)
-  assert.ok(html.indexOf("data-sidebar-pin=") < html.indexOf("data-expand-thread="), "the pin precedes the door")
 })
 
-test("a pinned row wears no pin at rest and offers the solid unpin RIGHTMOST, after the door", () => {
+test("a pinned row wears no pin at rest and offers the solid unpin RIGHTMOST", () => {
   const html = row(PINNED)
   // The only pin on the row is the hover strip's button; the right-edge column belongs to the rest time.
   assert.equal(html.split("lucide-pin").length - 1, 1, "one pin glyph, and it is the unpin in the strip")
@@ -71,7 +70,6 @@ test("a pinned row wears no pin at rest and offers the solid unpin RIGHTMOST, af
   assert.match(icon, /aria-label="Unpin thread"/)
   assert.match(icon, /fill="currentColor"/, "the unpin is solid: a filled pin means pinned")
   const pinAt = html.indexOf("data-sidebar-pin=")
-  assert.ok(pinAt > html.indexOf("data-expand-thread="), "the unpin follows the door")
   // Nothing renders after the unpin inside the strip: its button is the strip's last child.
   const rest = html.slice(html.indexOf("</button>", pinAt) + "</button>".length)
   assert.ok(rest.startsWith("</div>"), `the unpin is the strip's last action, got: ${rest.slice(0, 40)}`)
@@ -79,17 +77,16 @@ test("a pinned row wears no pin at rest and offers the solid unpin RIGHTMOST, af
 
 test("on a pinned row that also offers Retry, the unpin still sits past Retry, at the far right", () => {
   const html = row({ ...PINNED, ...STALLED })
-  const doorAt = html.indexOf("data-expand-thread=")
   const retryAt = html.indexOf("data-sidebar-retry=")
   const pinAt = html.indexOf("data-sidebar-pin=")
-  assert.ok(doorAt !== -1 && retryAt !== -1 && pinAt !== -1, "door, Retry and unpin all render")
-  assert.ok(doorAt < retryAt && retryAt < pinAt, "door → Retry → unpin, left to right")
+  assert.ok(retryAt !== -1 && pinAt !== -1, "Retry and unpin both render")
+  assert.ok(retryAt < pinAt, "Retry → unpin, left to right")
 })
 
-test("on an unpinned row that offers Retry, the pin keeps its place left of the door", () => {
+test("on an unpinned row that offers Retry, the pin sits left of it", () => {
   const html = row(STALLED)
-  assert.ok(html.indexOf("data-sidebar-pin=") < html.indexOf("data-expand-thread="), "pin → door")
-  assert.ok(html.indexOf("data-expand-thread=") < html.indexOf("data-sidebar-retry="), "door → Retry")
+  const pinAt = html.indexOf("data-sidebar-pin=")
+  assert.ok(pinAt !== -1 && pinAt < html.indexOf("data-sidebar-retry="), "pin → Retry")
 })
 
 test("the strip draws no box: its backing is the rail's base colour, and the row's wash paints above it", () => {
@@ -108,7 +105,6 @@ test("the strip draws no box: its backing is the rail's base colour, and the row
 })
 
 test("a foreign (read-only) row offers no pin verb in either position", () => {
-  const html = row({ foreign: true })
-  assert.doesNotMatch(html, /data-sidebar-pin=/)
-  assert.match(html, /data-expand-thread=/, "the door is still there")
+  assert.doesNotMatch(row({ foreign: true }), /data-sidebar-pin=/)
+  assert.doesNotMatch(row({ foreign: true, ...STALLED }), /data-sidebar-pin=/)
 })

@@ -1612,6 +1612,48 @@ function codexQuota(h: Harness, creditsAvailable = false): QuotaSnapshot {
   }
 }
 
+// OpenCode reads no quota, so the reset its error stated is the only trigger: nothing before it, one
+// continue after it, and an account helper is never asked (it speaks for Claude and Codex alone).
+test("OpenCode limits: the thread continues once at the stated reset, and never before it", async () => {
+  const h = limitHarness()
+  const at = iso(h.clock.ms)
+  const resetMs = h.clock.ms + 16 * 3600_000 + 47 * 60_000
+  h.storage.upsertSession(row("oc", { backend: "opencode", model: "opencode:opencode-go/gemini-4-argon#high" }))
+  h.storage.setBackend("oc", "opencode")
+  h.tele.set("oc", { ...limitTele({ window: "weekly", at, resetAt: iso(resetMs) }), apiFault: true })
+  const asked: string[] = []
+  const handover = {
+    switchedSince: () => undefined,
+    requestHandover: (provider: string) => { asked.push(provider); return false },
+  }
+  const s = h.make({ readQuota: async () => { throw new Error("OpenCode has no quota reading") }, accountHandover: handover as never })
+  await s.tick()
+  h.clock.ms = resetMs + 30_000
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "inside the grace past the stated reset")
+  h.clock.ms = resetMs + 61_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.equal(h.resumes[0].slug, "oc")
+  assert.match(h.resumes[0].message, /weekly usage limit that interrupted you has reset/)
+  assert.deepEqual(asked, [])
+  h.storage.close()
+})
+
+test("OpenCode limits: a pause long past its stated reset is written off, like every other provider's", async () => {
+  const h = limitHarness()
+  const resetMs = h.clock.ms + 3600_000
+  h.storage.upsertSession(row("oc", { backend: "opencode" }))
+  h.storage.setBackend("oc", "opencode")
+  h.tele.set("oc", limitTele({ window: "session", at: iso(h.clock.ms), resetAt: iso(resetMs) }))
+  h.clock.ms = resetMs + 37 * 3600_000
+  const s = h.make()
+  await s.tick()
+  assert.equal(h.resumes.length, 0)
+  h.storage.close()
+})
+
 test("Codex limits: credits stay blocked despite headroom, then recover once without changing the profile", async () => {
   const h = limitHarness()
   const at = iso(h.clock.ms)

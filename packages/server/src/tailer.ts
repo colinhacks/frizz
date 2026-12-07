@@ -26,6 +26,7 @@ import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts
 import { resolveRuntimeTurn, type ClaudeRuntimeTask } from "./backend/claude-runtime-ingest.ts"
 import { classifyLimitRecord } from "./backend/usage-limit.ts"
 import { codexLimitFault } from "./backend/codex-usage-limit.ts"
+import { opencodeLimitFault } from "./backend/opencode-usage-limit.ts"
 import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnostics.ts"
 import { claudeBrokerRecordPath, readBrokerRecord } from "./backend/claude-broker-host.ts"
 import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
@@ -3509,7 +3510,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.turn = "idle"
       state.apiFault = true
       state.providerError = ev.error
-      state.limitFault = codexLimitFault(ev.error, ev.at)
+      state.limitFault = codexLimitFault(ev.error, ev.at) ?? opencodeLimitFault(ev.error, ev.at)
       state.lastAssistant = ev.error.message
       state.lastAssistantLine = firstTextLine(ev.error.message)
       state.lastFence = undefined
@@ -3532,7 +3533,12 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       state.turn = "idle"
       if (typeof ev.at === "string") state.lastAssistantAt = ev.at
-      if (ev.finalText !== undefined || ev.successful) {
+      // A FAILED close keeps the turn's fault, even when it carries text written before the failure
+      // (OpenCode's closeTurn(false) and the ACP bridge's error path both close on that text). Clearing it
+      // here made a failed turn read as a plain rest: the sign-off reminder nudged it (2026-12-07, an
+      // OpenCode Go limit nudged seconds after it hit), and a limit pause lost the fault the scheduler
+      // continues. Text written AFTER the fault clears it, as an assistant-text event.
+      if (ev.successful !== false && (ev.finalText !== undefined || ev.successful)) {
         state.apiFault = undefined
         state.providerError = undefined
         state.limitFault = undefined

@@ -13,12 +13,11 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
-import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
+import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ChildThreadRows } from "./ChildThreadRows.tsx"
-import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { visibleChildOps } from "../lib/childOps.ts"
 import { railChildThread } from "../lib/childThreads.ts"
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
@@ -89,7 +88,7 @@ import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, Pointer
 // colour the ring lands at ~0.8 alpha where it overlaps the 0.7 fill, so the pin read as a darker
 // outline around a lighter middle (maintainer 2026-09-11: "slightly dimmer in the middle. It looks
 // insane"). Group opacity composites the finished glyph once, so fill and stroke read as one solid
-// body. Identical for the stroke-only door and Retry; `disabled:opacity-50` still wins, as a variant
+// body. Identical for the stroke-only pin and Retry; `disabled:opacity-50` still wins, as a variant
 // utility over a bare one.
 const ROW_ACTION_CLASS = "flex h-[19px] w-[19px] items-center justify-center rounded text-muted opacity-70 outline-none transition-[color,opacity] hover:bg-panel-2 hover:text-fg hover:opacity-100"
 
@@ -483,7 +482,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
   }, [])
 
   const startDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>, index: number) => {
-    // Left button only, and never a modified click: ⌘-click on the row's door opens a new tab.
+    // Left button only, and never a modified click, which is left to the browser.
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     if (shown.length < 2) return
     const row = event.currentTarget
@@ -581,7 +580,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
                 event.stopPropagation()
               }
             }}
-            // The row's door is a link, and a native link drag would take the pointer away mid-drag.
+            // A native drag (of selected text, say) would take the pointer away mid-drag.
             onDragStart={(event) => event.preventDefault()}
             // Held, the row is lifted off the band on the rail's own base colour — the backing its hover
             // strip already paints — so it reads as the hovered row it is, raised over the rows it crosses.
@@ -918,7 +917,7 @@ export const ThreadRow = memo(function ThreadRow({
   leading?: ReactNode
 }) {
   // Through the context, not useQueryClient, which throws where no provider is mounted: the rail's render
-  // tests and fixture pages draw a row alone (ExpandThreadLink reads it the same way).
+  // tests and fixture pages draw a row alone.
   const queryClient = useContext(QueryClientContext)
   const rename = useThreadRename<HTMLTextAreaElement>(t)
   const title = rename.shown
@@ -945,6 +944,9 @@ export const ThreadRow = memo(function ThreadRow({
   const canRestart = !legacy && offersRetry(t)
   // A pinned row places the unpin verb rightmost in the hover strip, where its rest time sits at rest.
   const pinned = !legacy && isPinned(t)
+  // Whether the row has any hover action at all: the pin on a row frizz owns, Retry on one that offers
+  // it. A foreign row that has not stalled has neither, so it draws no strip and its rest time stays put.
+  const hoverActions = !legacy && (!foreign || canRestart)
   // The queue dot, while the rest it marks is unread and its thread is not the one open (see the dot below).
   const showsQueueDot = queueDot && !active && unreadRest(t)
   // A ROW IS ITS TITLE, AND NOTHING ELSE (maintainer 2026-08-19: "there should never ever be any fucking
@@ -1070,11 +1072,11 @@ export const ThreadRow = memo(function ThreadRow({
               </TitleWithTrailers>
               )}
             </span>
-            {/* The Retry verb is an OVERLAY pinned to this same right edge, so on the rows that offer
-                it the two would collide — a 19px opaque button landing halfway across "20 seconds",
-                which reads as a rendering fault rather than an affordance. The label gives way to it
-                on hover instead: the button is why you pointed at the row. */}
-            {restedAge && <RestedAge t={t} yieldsToRetry />}
+            {/* The hover actions are an OVERLAY pinned to this same right edge, so on a row that has
+                any the two would collide — a 19px opaque button landing halfway across "20s", which
+                reads as a rendering fault rather than an affordance. The label gives way to them on
+                hover instead: the buttons are why you pointed at the row. */}
+            {restedAge && <RestedAge t={t} yieldsToActions={hoverActions} />}
           </span>
         </span>
       </RowBox>
@@ -1090,10 +1092,11 @@ export const ThreadRow = memo(function ThreadRow({
           layout, so pointing at a row never reflows its wrapped title). `group-focus-within` keeps it
           reachable from the keyboard: focus the row button and the next Tab lands here. */}
       {/* THE ROW'S HOVER ACTIONS, pinned to the right edge over the title's first line — exactly where
-          the cue's rest time sits, which yields to them on hover (maintainer 2026-08-28: the expand icon
-          "should replace where the current time rest duration currently is"). Every row gets the
-          fullscreen door; a stalled/held row gets Retry after it, because recovery is the verb the row
-          is pointing at.
+          the cue's rest time sits, which yields to them on hover (maintainer 2026-08-28). A row frizz
+          owns gets the pin; a stalled/held row gets Retry, because recovery is the verb the row is
+          pointing at. There is no fullscreen door here any more (maintainer 2026-12-04: "having the full
+          screen button in the sidebar is kind of weird"): clicking the row opens the thread in the pane,
+          and hiding the sidebar (the pane's edge, or ⌘\) is full screen.
 
           NO BOX around the strip (maintainer 2026-09-03: "drop the background color around the icon
           buttons"). It still needs an OPAQUE backing — it overlays the title's first line, and a long
@@ -1105,24 +1108,20 @@ export const ThreadRow = memo(function ThreadRow({
           darker box on the lit row.
 
           Not while the row's title is being edited: the strip would cover the editor's first line. */}
-      {!legacy && !editing && (
+      {hoverActions && !editing && (
         <div className="absolute right-1.5 top-1 hidden items-center gap-0.5 bg-bg group-hover:flex group-focus-within:flex before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-3 before:bg-linear-to-r before:from-transparent before:to-bg">
-          {/* The pin sits LEFT of the fullscreen door on a row that can be pinned (the approved mockup's
-              order). On a PINNED row the same button is the unpin and goes RIGHTMOST — after Retry too —
-              over the spot the rest time yields on hover (maintainer 2026-09-03: "unpin button should be
-              far right for pinned threads on hover"). It is the only pin a pinned row shows: the band's
-              label says pinned, so the row spends its right edge on the rest time (colinhacks/frizz#66).
-              Not on a foreign row: the server refuses to pin what it does not own, so no button rather
-              than a throwing one. */}
-          {/* MEASURED 2026-09-03 (scripts/ink-gaps.mjs on sidebar-pin-fixture, dsf 4): on the strip's
-              uniform 2px gap the OUTLINE pin's ink sat 12px from the door where door→Retry read 10px and
-              Retry→unpin 10.5px, because the pin is a narrow glyph (8×11 of ink in a 19px box, dead
-              6/5) and the door's ink is inset too (dead 5/4). The pin's box is trimmed 2px on its door
-              side so the strip reads ONE gap — pin→door 10px after the trim. The unpin needs no trim: it
-              is the strip's last mark and its 11px ink already sits 10.5px from Retry. RE-MEASURE rather
-              than re-guess if a glyph, its size or the gap changes. */}
-          {!foreign && !pinned && <RowPinButton t={t} className="-mr-0.5" />}
-          <ExpandThreadLink slug={t.id} size={12} className={ROW_ACTION_CLASS} />
+          {/* The pin sits LEFT of Retry on a row that can be pinned. On a PINNED row the same button is
+              the unpin and goes RIGHTMOST — after Retry too — over the spot the rest time yields on hover
+              (maintainer 2026-09-03: "unpin button should be far right for pinned threads on hover"). It
+              is the only pin a pinned row shows: the band's label says pinned, so the row spends its
+              right edge on the rest time (colinhacks/frizz#66). Not on a foreign row: the server refuses
+              to pin what it does not own, so no button rather than a throwing one. */}
+          {/* MEASURED 2026-12-07 (scripts/ink-gaps.mjs on sidebar-pin-fixture, sans, dsf 4): on the
+              strip's uniform 2px gap the outline pin's ink sits 11px from Retry's and Retry's 10.5px from
+              the unpin's, so no mark needs a trim. (The pin was trimmed 2px while the fullscreen door sat
+              beside it, whose ink is inset further.) RE-MEASURE rather than re-guess if a glyph, its
+              size or the gap changes. */}
+          {!foreign && !pinned && <RowPinButton t={t} />}
           {canRestart && <RowRetryButton slug={t.id} />}
           {!foreign && pinned && <RowPinButton t={t} />}
         </div>
@@ -1148,7 +1147,7 @@ export const ThreadRow = memo(function ThreadRow({
 // "ago", and it is right-justified rather than trailing the title so the whole cue reads as one column
 // of times — a title's length must not decide where its timestamp sits. `useNowMs` is the app's single
 // 30s wall clock, so a screenful of these ticks on one timer.
-function RestedAge({ t, yieldsToRetry }: { t: ThreadView; yieldsToRetry?: boolean }) {
+function RestedAge({ t, yieldsToActions }: { t: ThreadView; yieldsToActions?: boolean }) {
   const now = useNowMs()
   const at = lastActiveLabelAt(t)
   const span = ageSpan(at, now)
@@ -1173,7 +1172,7 @@ function RestedAge({ t, yieldsToRetry }: { t: ThreadView; yieldsToRetry?: boolea
       // layout. At 15px the box is 7-22, inside the title's line; the ink does not move, the baseline
       // being what places it.
       className={`shrink-0 tabular-nums text-[10.5px] leading-[15px] text-muted-55 ${
-        yieldsToRetry ? "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0" : ""
+        yieldsToActions ? "transition-opacity group-hover:opacity-0 group-focus-within:opacity-0" : ""
       }`}
     >
       {span}
@@ -1213,8 +1212,8 @@ function RowRetryButton({ slug }: { slug: string }) {
   )
 }
 
-// The pin/unpin verb — one of the row's hover actions (ThreadRow places it: left of the fullscreen door
-// to pin, rightmost to unpin), on every row the server can pin: sessions frizz owns, in any state,
+// The pin/unpin verb — one of the row's hover actions (ThreadRow places it: left of Retry to pin,
+// rightmost to unpin), on every row the server can pin: sessions frizz owns, in any state,
 // because the pin deliberately outranks Done and Snoozed alike. THE FILL IS THE STATE: an outline pin
 // offers to pin, and the solid body with the slash offers to unpin, so a filled pin anywhere on the
 // rail means "pinned" and nothing else (maintainer 2026-09-02: "use the solid pin icon to make sure
@@ -1637,7 +1636,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,
-      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${limitWindowName(p?.window)} — ${resume}`,
+      tip: `${limitPauseLabel(p)} — ${resume}`,
     }
   }
   if (kind === "network") {

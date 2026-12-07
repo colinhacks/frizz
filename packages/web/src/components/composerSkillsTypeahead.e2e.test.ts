@@ -46,7 +46,7 @@ const hooks = (): Promise<Hooks> => page!.evaluate(() => {
   return { fetches: h.fetches, submitted: h.submitted }
 })
 const menuRows = (): Promise<string[]> => page!.evaluate((sel) =>
-  [...document.querySelectorAll(`${sel} button`)].map((row) => row.querySelector("span")!.textContent!), MENU)
+  [...document.querySelectorAll(`${sel} button`)].map((row) => row.querySelector("[data-skill-name]")!.textContent!), MENU)
 const menuVisible = (): Promise<boolean> => page!.evaluate((sel) => Boolean(document.querySelector(sel)), MENU)
 const boxValue = (): Promise<string> => page!.$eval(BOX, (el) => (el as HTMLTextAreaElement).value)
 // Accepting a suggestion restores the caret in a requestAnimationFrame — the same idiom the
@@ -317,5 +317,98 @@ test("the menu takes a share of the prompt box, from its left edge", {
   }, MENU, BOX)
   assert.ok(share <= 0.72, `the menu takes ${share} of the ${boxWidth}px box`)
   assert.ok(Math.abs(offset) < 0.5, `it starts on the box's left edge, off by ${offset}`)
+  assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})
+
+// FINDING A SKILL BY WHAT IT DOES, and reading all of it (a phone shows ~30 characters of a one-line
+// description). Name matches still lead; skills whose description holds the query follow them. The
+// highlighted row alone shows the argument hint and the whole description; the others stay one line.
+test("the query also matches descriptions, after names, and the highlighted row reads in full", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  await open()
+  await page!.type(BOX, "/glyph")
+  await page!.waitForSelector(MENU)
+  assert.deepEqual(await menuRows(), ["/visual-review"], "found by its description")
+  for (let i = 0; i < "glyph".length; i++) await page!.keyboard.press("Backspace")
+  // `todo` by its name, then `frizz:gh` because its description says "signed into GitHub".
+  await page!.type(BOX, "to")
+  await page!.waitForFunction((sel) => document.querySelectorAll(`${sel} button`).length === 2, {}, MENU)
+  assert.deepEqual(await menuRows(), ["/todo", "/frizz:gh"], "a description match follows every name match")
+  await page!.keyboard.press("Backspace")
+  await page!.keyboard.press("Backspace")
+  await page!.type(BOX, "fr")
+  await page!.waitForFunction((sel) => document.querySelectorAll(`${sel} button`).length === 2, {}, MENU)
+  assert.deepEqual(await menuRows(), ["/frizz-stack", "/frizz:gh"])
+
+  const rows = (): Promise<Array<{ expanded: boolean; hint: string | null; full: string | null; height: number }>> => page!.evaluate((sel) =>
+    [...document.querySelectorAll(`${sel} button`)].map((row) => ({
+      expanded: row.hasAttribute("data-expanded"),
+      hint: row.querySelector("[data-argument-hint]")?.textContent ?? null,
+      full: row.querySelector("[data-full-description]")?.textContent ?? null,
+      height: row.getBoundingClientRect().height,
+    })), MENU)
+  const first = await rows()
+  assert.equal(first[0]!.expanded, true)
+  assert.equal(first[0]!.hint, "[--projects <n>] [--creds]")
+  assert.match(first[0]!.full ?? "", /works in a running Frizz\.$/, "the whole description, not a truncation")
+  assert.ok(first[0]!.height > first[1]!.height * 2, "the long description wraps onto lines of its own")
+  assert.deepEqual([first[1]!.expanded, first[1]!.full], [false, null])
+
+  await page!.keyboard.press("ArrowDown")
+  const second = await rows()
+  assert.deepEqual(second.map((r) => r.expanded), [false, true], "the highlight carries the expansion")
+  assert.equal(second[1]!.hint, null, "a skill with no hint shows none")
+  assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})
+
+// A DESCRIPTION MATCH NEVER CLAIMS ENTER BY ITSELF (review on colinhacks/frizz#251). The query may be a
+// path or a word that only appears in some description: `Check /glyph` and Enter is the box's own Enter.
+// An arrow key picks the row, and then Enter completes it.
+test("a description-only match is offered but not highlighted, so Enter stays the box's until an arrow picks it", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  await open()
+  await page!.type(BOX, "Check /glyph")
+  await page!.waitForSelector(MENU)
+  assert.deepEqual(await menuRows(), ["/visual-review"])
+  assert.equal(await page!.$$eval(`${MENU} [data-selected]`, (rows) => rows.length), 0, "nothing is selected")
+  assert.equal(await page!.$$eval(`${MENU} [data-expanded] [data-full-description]`, (rows) => rows.length), 1, "but the match reads in full")
+  await page!.keyboard.press("Enter")
+  // The box's own Enter, whatever it does there (this fixture's sends), with the draft as typed.
+  assert.deepEqual((await hooks()).submitted, ["Check /glyph"], "Enter reached the box with the token untouched")
+
+  await page!.type(BOX, "Check /glyph")
+  await page!.waitForSelector(MENU)
+  await page!.keyboard.press("ArrowDown")
+  await page!.waitForSelector(`${MENU} [data-selected]`)
+  await page!.keyboard.press("Enter")
+  await waitForCaretAtEnd()
+  assert.equal(await boxValue(), "Check /visual-review ", "a picked description match completes")
+  assert.equal((await hooks()).submitted.length, 1, "and is not sent")
+  assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+})
+
+// THE POINTER NEVER MOVES THE LIST UNDER ITSELF (review on colinhacks/frizz#251). The highlighted row is
+// taller than the rest; when the pointer moved the highlight, the row above collapsed and a different
+// skill slid under a still pointer, which the click then inserted.
+test("a click inserts the row the pointer rests on, after the pointer has moved onto it", {
+  skip: !baseUrl,
+  timeout: 150_000,
+}, async () => {
+  await open()
+  await page!.type(BOX, "/")
+  await page!.waitForSelector(MENU)
+  const target = await page!.$eval(`${MENU} [data-suggest-index="2"]`, (row) => {
+    const r = row.getBoundingClientRect()
+    return { x: r.left + 40, y: r.top + r.height / 2, name: row.querySelector("[data-skill-name]")!.textContent }
+  })
+  await page!.mouse.move(target.x, target.y, { steps: 4 })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await page!.mouse.click(target.x, target.y)
+  await waitForCaretAtEnd()
+  assert.equal(await boxValue(), `${target.name} `)
   assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
 })

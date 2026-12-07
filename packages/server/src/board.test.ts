@@ -2377,6 +2377,16 @@ test("resolveLimitPause: the auto-resume promise matches the waker's actual reac
   assert.equal(pause("unknown")?.autoResume, false)
 })
 
+test("resolveLimitPause: an OpenCode limit promises the reset its error stated, until long past it", () => {
+  const at = new Date(NOW - 60_000).toISOString()
+  const resetAt = new Date(NOW + 3600_000).toISOString()
+  const pause = (window: "weekly" | "unknown", nowMs = NOW) => resolveLimitPause({ backend: "opencode" }, tele({ limitFault: { window, at, resetAt } }), nowMs)
+  assert.deepEqual(pause("weekly"), { backend: "opencode", window: "weekly", at, resumesAt: Math.round((NOW + 3600_000) / 1000), autoResume: true })
+  // A window it could not name still has a trigger: the stated instant.
+  assert.equal(pause("unknown")?.autoResume, true)
+  assert.equal(pause("weekly", NOW + 3600_000 + 37 * 3600_000)?.autoResume, false)
+})
+
 test("deriveAwaitingBackground: a limit fault silences the declared-wait card — the limit card is the story", () => {
   // Without the explicit stop, the 2026-08-31 queue flip would have made this TRUE (the flag ends on
   // deriveNeedsYou) and hasLiveOps would spin a dead thread client-side.
