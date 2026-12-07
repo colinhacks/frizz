@@ -869,62 +869,19 @@ a[href] {
   cursor: pointer;
 }
 
-/* THE PAGE LOADER (FrizzLoader.tsx): the fff mark writes itself, holds, and lifts off the way it came.
-   With `pathLength=1` and a dash pattern of `1 1`, an offset of 1 shows none of the stroke, 0 all of it,
-   and -1 none again with the pen gone off the far end; the pattern repeats every 2, so -1 and 1 are the
-   same frame and the loop has no seam. The write takes 55% of the cycle and the lift the last 32%, so it
-   writes deliberately and clears briskly. It waits 250ms before it fades in, so a fast load never
-   shows it (it waited 150ms until 2026-12-01, which let the first frames of the fade through on a
-   reload that landed a beat later). The fade takes 400ms, so a board landing just after the
-   delay catches the mark barely visible, and `.frizz-loader-exit` fades it out from there. */
-.frizz-loader {
-  opacity: 0;
-  animation: frizz-loader-in 0.4s ease-out 0.25s forwards;
-}
-/* FrizzLoaderExit: the loader fades out over 160ms once what it waited for lands, rather than vanishing
-   under the content arriving in its place. Kept in step with LOADER_EXIT_MS. */
-.frizz-loader-exit { transition: opacity 0.16s ease-out; }
-.frizz-loader-exit[data-frizz-loader-exit="leaving"] { opacity: 0; }
-/* …and its own fade-in stops where it got to, so a board that lands mid-fade never shows the mark brighter
-   on its way out than when it landed. */
-.frizz-loader-exit[data-frizz-loader-exit="leaving"] .frizz-loader { animation-play-state: paused; }
-.frizz-loader path {
-  fill: none;
-  stroke: var(--frizz-brand);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.frizz-loader-track { opacity: 0.13; }
-.frizz-loader-pen {
-  stroke-dasharray: 1 1;
-  stroke-dashoffset: 1;
-  animation: frizz-loader-write 2.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
-  /* In the mark's own units: 28 of its 435 is ~6px at 96px wide. */
-  filter: drop-shadow(0 0 28px var(--frizz-brand-glow));
-}
-@keyframes frizz-loader-in { to { opacity: 1; } }
-@keyframes frizz-loader-write {
-  0% { stroke-dashoffset: 1; }
-  55%, 68% { stroke-dashoffset: 0; }
-  100% { stroke-dashoffset: -1; }
-}
-/* Without motion: the whole mark, breathing on opacity alone. */
-@keyframes frizz-loader-breathe { 50% { opacity: 0.45; } }
-@media (prefers-reduced-motion: reduce) {
-  .frizz-loader { animation: none; opacity: 1; }
-  .frizz-loader-pen { stroke-dasharray: none; animation: frizz-loader-breathe 2.8s ease-in-out infinite; }
-}
-
-/* PLACEHOLDERS (ThreadSkeleton.tsx): the parts of a thread still on their way, drawn where they will land.
-   A part's bones wait 250ms and fade in over 400ms, as the loader did, so a warm open draws none of them;
-   ThreadSkeleton sets the delay inline so a part that takes over from another carries on from its fade.
+/* PLACEHOLDERS (Skeleton.tsx): the parts of a board, a thread or a sheet still on their way, drawn where they
+   will land (BoardSkeleton.tsx, ThreadSkeleton.tsx, SheetSkeleton.tsx). A part's bones wait 250ms and fade in
+   over 400ms, so a warm open draws none of them (the wait was 150ms until 2026-12-01, which let the first
+   frames of the fade through on a reload that landed a beat later); Skeleton.tsx sets the delay inline so a
+   part that takes over from another carries on from its fade.
    A bone is the muted ink thinned in place, as the phone's ghost rows are (`.pinned-demo-ghost` below, for
    the same reason: light mode's `muted-15` is an opaque gray), and breathes on opacity alone, every bone in
-   one phase (ThreadSkeleton.tsx PULSE_MS). Without motion the bones stand still and appear without the fade. */
+   one phase (Skeleton.tsx PULSE_MS). Without motion the bones stand still and appear without the fade. */
 .skeleton-reveal {
   opacity: 0;
-  animation: frizz-loader-in 0.4s ease-out 0.25s forwards;
+  animation: skeleton-in 0.4s ease-out 0.25s forwards;
 }
+@keyframes skeleton-in { to { opacity: 1; } }
 .skeleton-bone {
   background: color-mix(in oklab, var(--color-muted) 18%, transparent);
   animation: skeleton-breathe 1.6s ease-in-out infinite;
@@ -934,6 +891,12 @@ a[href] {
   .skeleton-reveal { animation-duration: 0.01s; }
   .skeleton-bone { animation: none; }
 }
+/* SkeletonExit: a placeholder fades out over 160ms once what it waited for lands, rather than vanishing under
+   the content arriving in its place. Kept in step with SKELETON_EXIT_MS. Its own fade-in stops where it got
+   to, so a placeholder caught mid-fade is never brighter on its way out than when its content landed. */
+.skeleton-exit { transition: opacity 0.16s ease-out; }
+.skeleton-exit[data-skeleton-exit="leaving"] { opacity: 0; }
+.skeleton-exit[data-skeleton-exit="leaving"] .skeleton-reveal { animation-play-state: paused; }
 
 /* THE PHONE'S EMPTY CARDS' SHARED PARTS. The empty Pinned tab's card (PinnedEmpty.tsx) set these until the
    Pinned tab became a shelf at the head of the Queue (2026-12-02, colinhacks/frizz#175); the empty Running
@@ -1331,6 +1294,11 @@ a[href] {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* Code in that heading is a literal: a path or an identifier uppercased is a different name. */
+.md-body h4 code {
+  text-transform: none;
+  letter-spacing: normal;
+}
 /* Real block rhythm: paragraphs and lists breathe. Margin-collapse makes the gap between two adjacent
    blocks max(top,bottom) = --md-step, so an intra-prose paragraph break is EXACTLY the same 14px as
    the between-block VSpace and the inter-message gap — one rhythm, no 16-vs-14 wobble. (An em value
@@ -1561,14 +1529,11 @@ a[href] {
   text-decoration: line-through;
   text-decoration-thickness: from-font;
 }
-/* A WATCHED PR, SHELL OR SUB-AGENT ON A RESTING CARD, UNDER A FINGER (ChildOpRow's `data-wait-row`). Each
-   row is a link over its whole width, and at the pointer's 20px pitch five pull requests were five targets
-   in 104px (2026-11-19). 32px each on a touch screen. */
-@media (pointer: coarse) {
-  [data-wait-row] {
-    padding-block: 6px;
-  }
-}
+/* NO FINGER PADDING ON AN AWAITING CARD'S ROWS (`data-wait-row`). From 2026-11-19 a touch screen gave each
+   row 6px above and below, a 32px pitch where the desktop draws 20, and a card listing sub-agents read
+   loose on a phone (maintainer 2026-12-07: "There's way too much margin between each row … desktop is more
+   compact than on mobile"). The rows sit edge to edge, so no hit area can grow without taking a neighbor's;
+   they keep the desktop's pitch on every screen. */
 
 /* ── The human's to-do list (AwaitingSteps.tsx, 2026-11-09) ───────────────────────────────────────
    THE BOX SITS ON THE FIRST LINE'S CAP BAND, computed by the browser rather than fitted. An empty block's

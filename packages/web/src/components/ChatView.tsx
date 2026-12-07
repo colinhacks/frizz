@@ -57,7 +57,7 @@ import { PhoneApprovalBar, PhoneApprovalSheet } from "./PhoneApprovals.tsx"
 import { PhoneApprovalsContext, phoneApprovalForBar, phoneApprovalRecords, type PhoneApprovals } from "../lib/phoneApprovals.ts"
 import { RegisteredAnswerSheet } from "./RegisteredAnswerSheet.tsx"
 import { sendEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
-import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen } from "../lib/stopReason.ts"
+import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen } from "../lib/stopReason.ts"
 import { dayAndTime, messageStamp, restGapAt } from "../lib/messageTime.ts"
 import { useUnqueueFollowUp, useUnqueueSupported } from "../lib/unqueueFollowUp.ts"
 import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
@@ -66,6 +66,7 @@ import { isTouchPrimary, useTouchPrimary } from "../lib/touch.ts"
 import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { usePresence } from "../lib/presence.ts"
+import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
@@ -5018,6 +5019,8 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
   const fork = forkDividerOf(m)
   if (fork) return <ForkDivider target={fork} sourceId={m.sourceId} />
+  // A takeover's link to the other thread (`frizzctl takeover`): a divider whose title opens that thread.
+  if (m.kind === "event" && m.continuation) return <ContinuationLine continuation={m.continuation} sourceId={m.sourceId} at={m.at} />
   if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
@@ -5911,14 +5914,10 @@ export function NetworkBlockCard({ slug, block }: { slug: string; block: NonNull
 // when the window comes back, and that frizz will pick the thread up itself — and keeps a manual
 // continue as the secondary, for the operator who has capacity elsewhere and doesn't want to wait.
 export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessionId: string | undefined; pause: NonNullable<ThreadViewData["limitPause"]> }) {
-  // Only Claude and Codex report a limit window Frizz can read; an ACP agent's limits stay inside its
-  // own CLI, so a pause attributed to one is labelled generically rather than crashing on the lookup.
-  const label = pause.backend === "acp" ? "The agent" : pause.backend === "opencode" ? "OpenCode" : pause.backend === "antigravity" ? "Antigravity" : PROVIDER_LABEL[pause.backend]
-  // The window and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
-  const which = limitWindowName(pause.window)
+  // The label and the resume clock are lib/stopReason's, shared with the rail's tooltip and the phone row.
   const when = limitResumeWhen(pause)
   return (
-    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={`Paused by the ${label} ${which}`}>
+    <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={limitPauseLabel(pause)}>
       {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
           card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}

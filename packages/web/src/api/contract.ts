@@ -28,6 +28,10 @@ import type {
   BoardState,
   BoardDeltasInput,
   BoardDoneInput,
+  SessionSearchInput,
+  SessionSearchResult,
+  OpenSessionInput,
+  OpenSessionResult,
   BoardDonePage,
   BoardThreadsInput,
   BoardThreadsResult,
@@ -72,6 +76,8 @@ import type {
   SetOwnThreadTitleInput,
   SteerThreadInput,
   SteerThreadResult,
+  TakeoverThreadInput,
+  TakeoverThreadResult,
   SpawnThreadInput,
   SpawnThreadResult,
   SpawnChildInput,
@@ -241,6 +247,10 @@ export interface Api {
   boardDone(input: BoardDoneInput): Promise<BoardDonePage>
   // Threads by slug, whatever the board read held: a route or a link to a Done thread it left out.
   boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
+  // The outside sessions the board does not show, by title: the palette's older sessions.
+  searchSessions(input: SessionSearchInput): Promise<SessionSearchResult>
+  // Put one of them on the board; `slug` is the thread it is drawn as.
+  openSession(input: OpenSessionInput): Promise<OpenSessionResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
   threadTranscript(input: { slug: string }): Promise<TranscriptPage>
   // The latest page's file groups alone: the Focus Rail's refresh when the socket keeps the messages current.
@@ -345,6 +355,7 @@ export interface Api {
   // ONE WORKER MESSAGING ANOTHER THREAD, called by `frizzctl steer`. Declared here for the drift gate
   // alone — the browser's own message into a thread is `followUp`.
   steerThread(input: SteerThreadInput): Promise<SteerThreadResult>
+  takeoverThread(input: TakeoverThreadInput): Promise<TakeoverThreadResult>
   // ONE WORKER STARTING A THREAD ON ANOTHER PROJECT'S BOARD, called by `frizzctl spawn-thread --project`.
   // Declared here for the drift gate alone — the browser starts a thread with `dispatch`.
   spawnThread(input: SpawnThreadInput): Promise<SpawnThreadResult>
@@ -566,6 +577,8 @@ export const PROCEDURES = {
   boardDeltas: "query",
   boardDone: "query",
   boardThreads: "query",
+  searchSessions: "query",
+  openSession: "mutation",
   threadBody: "query",
   threadTranscript: "query",
   threadFiles: "query",
@@ -615,6 +628,7 @@ export const PROCEDURES = {
   setOwnThreadRecurringPrompt: "mutation",
   setOwnThreadTitle: "mutation",
   steerThread: "mutation",
+  takeoverThread: "mutation",
   spawnThread: "mutation",
   spawnChild: "mutation",
   forkThread: "mutation",

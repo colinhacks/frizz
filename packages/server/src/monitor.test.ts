@@ -223,6 +223,27 @@ test("registration hands back what the script printed in its window; later lines
   } finally { await h.s.stop() }
 })
 
+// A TAKEOVER (router takeoverThread) moves a running monitor's row to another thread. The script keeps
+// running in this server, and its next event wakes the thread that owns the row now, not the archived one
+// that started it, whose wakes would go nowhere.
+test("a running monitor moved by a takeover wakes its new thread, not the archived one that started it", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("old"))
+  h.storage.upsertSession(row("new"))
+  const id = h.arm("old", "echo baseline; sleep 0.8; echo 'ERROR after the move'; sleep 30")
+  try {
+    assert.equal((await h.s.startMonitor!(id, 300)).running, true)
+    h.storage.setState("old", "archived")
+    h.storage.takeOverThread({ from: "old", to: "new", atMs: h.clock.ms })
+    assert.equal(h.storage.getCommandWatch(id)!.thread_slug, "new")
+    await until(() => h.storage.getCommandWatch(id)!.events >= 2, "the event after the move")
+    await h.s.tick()
+    assert.deepEqual(h.resumes.map((r) => r.slug), ["new"])
+    assert.deepEqual(h.wakes().map((w) => w?.output), ["ERROR after the move"])
+    assert.ok(alive(h.storage.getCommandWatch(id)!.pid!), "the script was never restarted or stopped")
+  } finally { await h.s.stop() }
+})
+
 test("a script that ENDS on its own wakes once with its code and tail, and settles", async () => {
   const h = harness()
   h.storage.upsertSession(row("t"))

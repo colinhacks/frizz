@@ -28,7 +28,7 @@ import { installThreadLinkInterceptor } from "./lib/thread-links.ts"
 import { primeRoute, threadParam } from "./lib/router.ts"
 import { loadThreadSurfaces } from "./components/lazySurfaces.tsx"
 import { warmTranscript } from "./hooks.ts"
-import { adoptBootMark } from "./components/FrizzLoader.tsx"
+import { adoptBootMark } from "./components/Skeleton.tsx"
 import { store } from "./store.ts"
 import { stepOffStaleLayerEntries } from "./lib/backDismiss.ts"
 import { innerPath, isConsolePath, projectSlug } from "./lib/base-path.ts"
@@ -136,7 +136,7 @@ if (!settingsFixture && (projectSlug() !== undefined || isConsolePath())) {
 
 // No StrictMode: it double-mounts effects, which would open each live socket twice in dev.
 if (!settingsFixture) {
-  // The mark index.html drew on a phone, which the first FrizzLoader takes over in place.
+  // The placeholder index.html drew on a phone, which the first one React draws takes over in place.
   adoptBootMark()
   createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={queryClient}>

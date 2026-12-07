@@ -34,14 +34,14 @@ A machine with no `keyward` on PATH can be in this mode too, when `gh` had no si
 
 - **A write fails with GitHub's own error**: `Resource not accessible by integration`, HTTP 403. That is this credential doing its job. Once the human has asked for the write, rerun that one command through Keyward. The one write that does not fail is a commit comment, which GitHub allows with read access to code, so never treat a successful command as proof it was read-only.
 - **A read can fail the same way, so try Keyward before you conclude anything.** Source through the API (`gh api repos/…/contents/…`) is not covered; read the checkout where you can. A private repo on an account where Frizz's App is not installed reads as `Could not resolve to a Repository` or HTTP 404, exactly as if it did not exist. `gh api user/installations` lists the accounts it is installed on. A watcher cannot go through Keyward, so `frizzctl watch-pr add` (and `watch-issue`, `watch-run`) refused on a missing install says so and names the install link: hand the human that one step and register again once they report it done, rather than polling from a shell.
-- **Don't route reads through Keyward by default.** Each burst costs the human a touch that a plain read does not.
+- **Don't route reads through Keyward by default.** Each burst can cost the human a Touch ID that a plain read never does.
 - **Scripts need nothing.** The bundled monitors and any script you run read with plain `gh`. One that writes calls `keyward --reason "…" -- gh …` itself, as this repo's do through `scripts/lib/gh-command.mjs`.
 
 ### Working under Keyward
 
 Everything here applies to any command you run through Keyward, in read-only mode too.
 
-- **One Touch ID covers this repository's gh runs for 10 minutes**, ending early when the screen locks or the Mac sleeps. Batch your gh reads into one burst (the issue, its comments, the linked PR, its checks) rather than spreading them across the task, so each burst costs the human one touch.
+- **A run asks for Touch ID unless a grant period, a forever grant or YOLO mode covers the token.** The human picks a grant period per token, and it ends early when the screen locks or the Mac sleeps; a forever grant or YOLO mode asks nothing at all. Batch your gh reads into one burst (the issue, its comments, the linked PR, its checks) rather than spreading them across the task, so each burst costs the human at most one touch.
 - **Nothing is released while the screen is locked.** That includes the first run of a burst.
 - **Don't check sign-in with `gh auth status`.** It describes plain `gh`, not what Keyward would release. The injected block already tells you which mode you are in; to find out whether a release works, run the command you need.
 - **Never run `gh auth token`, with or without Keyward.** Keyward does not read the arguments, so nothing refuses it, and it prints the human's token into your transcript for good.

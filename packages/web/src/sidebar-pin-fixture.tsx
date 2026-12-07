@@ -6,8 +6,8 @@ import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
 import "./styles.css"
 
-// The rail row's PIN controls, on the REAL ThreadRow: the hover strip's verb — an OUTLINE pin left of
-// the fullscreen door on a row that can be pinned, the solid slashed unpin RIGHTMOST on a row that
+// The rail row's PIN controls, on the REAL ThreadRow: the hover strip's verb — an OUTLINE pin (left of
+// Retry, where there is one) on a row that can be pinned, the solid slashed unpin RIGHTMOST on a row that
 // already is (after Retry too), and no box behind the strip (maintainer 2026-09-03). At rest a pinned
 // row carries its rest time like any cue row, and no pin at all (2026-10-24); the spinning one carries
 // neither, exactly as the Pinned band renders them. The long titles are deliberate: the strip overlays
@@ -43,7 +43,7 @@ const base = {
 const PINNED_AT = "2026-09-02T10:00:00.000Z"
 
 // An ordinary CUE row that can be pinned: the rest time in the right-edge column, and on hover the
-// outline pin left of the door.
+// outline pin.
 const unpinnedLong = {
   ...base,
   id: "unpinned-long",
@@ -51,7 +51,7 @@ const unpinnedLong = {
   runtime: "turn-idle",
 } as unknown as ThreadView
 
-// PINNED, long title: its rest time in the column at rest; on hover the door, then the unpin rightmost.
+// PINNED, long title: its rest time in the column at rest; on hover the unpin in its place.
 const pinnedLong = {
   ...base,
   id: "pinned-long",
@@ -69,7 +69,7 @@ const pinnedShort = {
   pinnedAt: PINNED_AT,
 } as unknown as ThreadView
 
-// PINNED and STALLED: door, Retry, unpin — the unpin stays rightmost even past Retry.
+// PINNED and STALLED: Retry, then the unpin — the unpin stays rightmost even past Retry.
 const pinnedStalled = {
   ...base,
   id: "pinned-stalled",
@@ -92,7 +92,7 @@ const pinnedDone = {
   pinnedAt: PINNED_AT,
 } as unknown as ThreadView
 
-// Unpinned and STALLED, for contrast: pin, door, Retry.
+// Unpinned and STALLED, for contrast: pin, then Retry.
 const unpinnedStalled = {
   ...base,
   id: "unpinned-stalled",

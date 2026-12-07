@@ -12,23 +12,22 @@ import type { ForkDividerTarget } from "../lib/forkDividers.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { openThread } from "../store.ts"
 import { DividerHint, WakeDivider } from "./WakeDivider.tsx"
+import { ThreadLinkDivider } from "./ThreadLinkDivider.tsx"
 
 export function ForkDivider({ target, sourceId }: { target: ForkDividerTarget; sourceId?: string }) {
   if (target.direction === "into" && target.slugs.length > 1) return <ForkList slugs={target.slugs} sourceId={sourceId} />
-  return <ForkLink lead={target.direction === "from" ? "Forked from" : "Forked into"} slug={target.direction === "from" ? target.slug : target.slugs[0] ?? ""} sourceId={sourceId} />
-}
-
-function ForkLink({ lead, slug, sourceId }: { lead: string; slug: string; sourceId?: string }) {
-  const other = useThreadSnapshot(slug || undefined)
-  const title = useShownTitle(other)
   // An original that has since been deleted leaves the fold with nowhere to go: the line still says
   // where this thread's history came from, without a link. A fork that is gone takes its line with it.
-  const label = other ? `${lead} «${title}»` : "Forked from a deleted thread"
-  const text = <span className="min-w-0 truncate">{label}</span>
-  // The clickable form names no single message (WakeDivider), so only the link-less line carries one.
-  return other
-    ? <WakeDivider icon={GitFork} marker="fork" ariaLabel={`${label}. Open it`} onClick={() => openThread(other.id)}>{text}</WakeDivider>
-    : <WakeDivider icon={GitFork} marker="fork" ariaLabel={label} sourceId={sourceId}>{text}</WakeDivider>
+  return (
+    <ThreadLinkDivider
+      icon={GitFork}
+      marker="fork"
+      lead={target.direction === "from" ? "Forked from" : "Forked into"}
+      slug={target.direction === "from" ? target.slug : target.slugs[0] ?? ""}
+      goneLabel="Forked from a deleted thread"
+      sourceId={sourceId}
+    />
+  )
 }
 
 function ForkList({ slugs, sourceId }: { slugs: string[]; sourceId?: string }) {

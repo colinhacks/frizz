@@ -42,6 +42,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { brotliCompressSync } from "node:zlib";
 import { WebSocket as WsClient, WebSocketServer } from "ws";
+import { postQuantumSigner } from "@frizz/server/claim-identity";
 import { frizzPaths } from "@frizz/server/frizz-paths";
 import {
   claimIdentityFromPrivateKey,
@@ -50,6 +51,7 @@ import {
   pickAnonymousClaimName,
   generateClaimIdentity,
   isAnonymousClaimName,
+  ML_DSA_65_SEED_BYTES,
 } from "@frizz/shared";
 import { claimName } from "../src/registrar-client.ts";
 import { connectRelay } from "../src/relay-connection.ts";
@@ -238,26 +240,42 @@ export async function probeRelay(origin, { board, check, depart }) {
 }
 
 /**
- * The probe's own key and name, minted on first use.
+ * The probe's own keys and name, minted on first use: the Ed25519 key and the ML-DSA-65 seed, as the
+ * board keeps them (claim-identity.ts). Both halves are saved, because a name that has claimed with both
+ * refuses an Ed25519-only claim from then on, and from ED25519_ONLY_CUTOFF_MS every name does.
  *
  * A file that will not load is REPLACED, unlike the board's `identity.key`: nothing depends on this
  * name, so the cost of a new one is one registry row, where the cost of refusing would be a check
- * nobody can run.
+ * nobody can run. A file from before 2026-12-07 has no seed and gains one, which binds its name's ML-DSA
+ * key on the next claim.
  */
 async function probeIdentity(path) {
+  let saved;
   try {
-    const saved = JSON.parse(readFileSync(path, "utf8"));
-    const identity = await claimIdentityFromPrivateKey(new Uint8Array(Buffer.from(saved.pkcs8, "base64")));
-    if (identity && isAnonymousClaimName(saved.name)) return { identity, name: saved.name };
+    saved = JSON.parse(readFileSync(path, "utf8"));
   } catch {
     // Absent or unreadable: mint below.
   }
-  const identity = await generateClaimIdentity();
-  // One of the key's own random names: the registrar takes no other (deriveAnonymousClaimName).
-  const name = await pickAnonymousClaimName(await exportClaimPublicKey(identity.publicKey));
-  mkdirSync(dirname(path), { recursive: true });
-  const pkcs8 = Buffer.from(await exportClaimPrivateKey(identity.privateKey)).toString("base64");
-  writeFileSync(path, `${JSON.stringify({ name, pkcs8 })}\n`, { mode: 0o600 });
+  let ed = null;
+  let name;
+  if (saved && typeof saved.pkcs8 === "string" && isAnonymousClaimName(saved.name)) {
+    ed = await claimIdentityFromPrivateKey(new Uint8Array(Buffer.from(saved.pkcs8, "base64")));
+    name = saved.name;
+  }
+  if (!ed) {
+    ed = await generateClaimIdentity({ postQuantum: false });
+    // One of the key's own random names: the registrar takes no other (deriveAnonymousClaimName).
+    name = await pickAnonymousClaimName(await exportClaimPublicKey(ed.publicKey));
+  }
+  let seed = typeof saved?.pqSeed === "string" && saved.name === name ? new Uint8Array(Buffer.from(saved.pqSeed, "base64")) : null;
+  if (!seed || seed.byteLength !== ML_DSA_65_SEED_BYTES) seed = crypto.getRandomValues(new Uint8Array(ML_DSA_65_SEED_BYTES));
+  const pkcs8 = Buffer.from(await exportClaimPrivateKey(ed.privateKey)).toString("base64");
+  const pqSeed = Buffer.from(seed).toString("base64");
+  if (saved?.name !== name || saved?.pkcs8 !== pkcs8 || saved?.pqSeed !== pqSeed) {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify({ name, pkcs8, pqSeed })}\n`, { mode: 0o600 });
+  }
+  const identity = { privateKey: ed.privateKey, publicKey: ed.publicKey, pq: postQuantumSigner(seed) };
   return { identity, name };
 }
 

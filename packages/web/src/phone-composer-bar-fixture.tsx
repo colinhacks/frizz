@@ -44,6 +44,9 @@ const GROUPS: ProfileGridGroup[] = [{
   options: [{ model: "opus", label: "Opus 5.5", edition: "5.5", efforts: ["low", "medium", "high"], defaultEffort: "high" }],
 }]
 
+const sends: { text: string; interrupt: boolean }[] = []
+;(window as unknown as { sends: typeof sends }).sends = sends
+
 function Bar() {
   useKeyboardPanGuard()
   const [value, setValue] = useState("")
@@ -61,10 +64,19 @@ function Bar() {
           surface="chatComposer"
           value={value}
           onChange={setValue}
-          onSubmit={() => setValue("")}
+          onSubmit={() => {
+            sends.push({ text: value, interrupt: false })
+            setValue("")
+          }}
           placeholder="Reply…"
           phone={{
             layout: "bar",
+            // What a thread passes while its turn can be interrupted (ThreadComposerBox `send(true)`): this
+            // render's words, sent now. Every send is recorded for phoneSendLongPress.e2e.test.ts.
+            onLongPressSend: () => {
+              sends.push({ text: value, interrupt: true })
+              setValue("")
+            },
             tools: <PhoneProfileSelector groups={GROUPS} value={profile} onValueChange={setProfile} ariaLabel="Model" />,
           }}
         />

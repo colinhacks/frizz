@@ -6,7 +6,8 @@ import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
+import { holdKeyboard } from "../lib/focusInTap.ts"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -25,7 +26,7 @@ import { showToast } from "../store.ts"
 import { snoozePresetInstant, snoozePresetLabel } from "../lib/snooze.ts"
 import { agentSuffix, liveAgentCount, rowSecondLine } from "../lib/mobileBoardRow.ts"
 import { phoneColumnReading, phoneLineReading, phoneLists, phoneQueueEmptyLine, rowInMotion, type PhoneList } from "../lib/phoneLists.ts"
-import { CONSOLE_SCOPE, projectsPageState, rememberPhoneScope, type PhoneScope } from "../lib/phoneScope.ts"
+import { CONSOLE_SCOPE, projectsPageState, type PhoneScope } from "../lib/phoneScope.ts"
 import { bandScope, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
@@ -34,7 +35,9 @@ import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
-import { FrizzLoader, FrizzLoaderExit, PHONE_BOARD_LOADER_SIZE, PROJECT_LOADER_LABEL } from "./FrizzLoader.tsx"
+import { SkeletonExit } from "./Skeleton.tsx"
+import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
+import { readPhoneRows, writePhoneRows } from "../lib/sidebarPresence.ts"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
@@ -825,6 +828,13 @@ const FAB_PX = 56
 const FAB_GAP_PX = 16
 const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX
 
+/** Whether the Queue can draw empty before its board arrives (MobileBoard's queueKnownEmpty): the rail's
+ *  counts say nothing is queued, and the Queue drew no rows the last time it showed. The counts leave out a
+ *  pinned thread at rest, which the remembered length counts with its open shelf. */
+export function queueKnownEmptyBeforeBoard(queued: number | undefined, rememberedRows: number | null): boolean {
+  return queued === 0 && (rememberedRows ?? 0) === 0
+}
+
 // The drawer stack and the modals stay the App's, and the restart overlay the PageFrame's that App
 // stands in: they are identical on both shells and mounting them twice would stack two of everything.
 export function MobileBoard() {
@@ -834,14 +844,11 @@ export function MobileBoard() {
   // The all-projects board names each row's project; a project's own board has one, in its header.
   const onConsole = isConsolePath()
   const consoleProjects = useConsoleProjectList(onConsole)
-  // What this board shows, for the Projects page's check and for where the phone opens next time. The
-  // URL's slug, so it is known before the board arrives; the board's own on the unprefixed launching
-  // project, whose URL names none.
+  // What this board shows, for the Projects page's check. The URL's slug, so it is known before the board
+  // arrives; the board's own on the unprefixed launching project, whose URL names none. App records the
+  // same scope as where a bare `/` opens next time (lib/phoneScope.ts).
   const { slug: urlSlug } = useParams()
   const scope: PhoneScope | null = onConsole ? CONSOLE_SCOPE : (urlSlug ?? board?.projectSlug ?? null)
-  useEffect(() => {
-    if (scope) rememberPhoneScope(scope)
-  }, [scope])
   // The usage card in Settings opens on readings already in the cache (lib/usage.ts): nothing else on a
   // phone asks for them, and the first Codex read can start a server.
   const queryClient = useQueryClient()
@@ -971,6 +978,17 @@ export function MobileBoard() {
   // switching tabs holds nothing.
   const listKey = statusView ? `status:${statusView}` : tab
   const shownRows = useMemo(() => (shelfShown && !pinnedFolded ? [lists.pinned, rows] : [rows]), [shelfShown, pinnedFolded, lists.pinned, rows])
+  // HOW LONG THE LIST IS, its open shelf's rows included, for the placeholder the next load draws before its
+  // board (BoardSkeleton.tsx), up to the placeholder's own rows. Keyed by the project the board names, so a
+  // switch cannot file one project's list under the next one's address, and by the list, which is the one a
+  // reload of this entry opens on.
+  const boardScope = onConsole ? CONSOLE_SCOPE : (board?.projectSlug ?? null)
+  const listLength = board && rows ? Math.min(shownRows.reduce((n, list) => n + (list?.length ?? 0), 0), PHONE_BOARD_SKELETON_ROWS.length) : null
+  useEffect(() => {
+    if (boardScope !== null && listLength !== null) writePhoneRows(boardScope, tab, listLength)
+  }, [boardScope, tab, listLength])
+  // Read once per list: the landing board writes its own length while the placeholder is still fading out.
+  const placeholderRows = useMemo(() => readPhoneRows(scope, tab), [scope, tab])
   const committedRowsRef = useRef<{ rows: readonly unknown[]; key: string } | null>(null)
   const rowPinRef = useRef<ReaderPin | null>(null)
   const committedRows = committedRowsRef.current
@@ -1061,13 +1079,14 @@ export function MobileBoard() {
   // as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
   // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
   // Under Show's asks alone a zero still holds (the asks are a part of what `queued` counts). A pinned
-  // thread at rest is not counted, so its shelf arrives with the board, over the fading aurora.
+  // thread at rest is not counted, so a zero is no answer for a Queue that drew rows last time: its open
+  // shelf is in the length it remembers (placeholderRows), and its placeholder stays until the board lands.
   const scopeCounts = scopeProject ? projectCounts.data?.[scopeProject.id] : undefined
-  const queueKnownEmpty = !board && scopeCounts?.queued === 0
-  // The Queue list proper: not a status view, and only once the board has loaded (before then the mark
-  // writes itself), or once the counts say it is empty.
+  const queueKnownEmpty = !board && queueKnownEmptyBeforeBoard(scopeCounts?.queued, placeholderRows)
+  // The Queue list proper: not a status view, and only once the board has loaded (before then its
+  // placeholder stands in), or once the counts say it is empty.
   const onQueue = onQueueTab && (!!board || queueKnownEmpty)
-  // The list waits on the board, so the mark stands in for it: every tab but a status view, which waits on
+  // The list waits on the board, so its placeholder stands in for it: every tab but a status view, which waits on
   // its own read, and a Queue already drawn empty.
   const boardLoading = !board && !statusView && !(onQueueTab && queueKnownEmpty)
   // A page opened on a thread's address waits for the board under that thread's sheet, which covers the
@@ -1146,6 +1165,27 @@ export function MobileBoard() {
               </button>
             ) : null}
           </div>
+          {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
+              palette, so it finds the same threads, projects, older sessions and actions. Drawn as the
+              gear is, so the two read as one pair. `-mr-[9px]` sets the pair's INK 19.5px apart, as the ‹
+              and the project's mark are: side by side on the row's 2px gap the two 44px circles drew 28.5px
+              of ink between the glass and the gear (dsf 4, sans, scripts/ink-gaps.mjs, 2026-12-08), and
+              read as two strangers. The gear draws over the 7px the targets share, so a tap there is its.
+              The tap raises the keyboard on a stand-in that hands it to the palette's field as it opens
+              (lib/focusInTap.ts holdKeyboard): a field focused after the tap leaves an iPhone's keyboard down. */}
+          <button
+            type="button"
+            aria-label="Search"
+            data-mobile-search
+            onClick={() => {
+              holdKeyboard()
+              store.showShortcuts = false
+              store.showPalette = true
+            }}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:inset-x-0`}
+          >
+            <Search size={21} strokeWidth={1.9} />
+          </button>
           <PhoneSettingsButton />
         </div>
       </div>
@@ -1216,17 +1256,17 @@ export function MobileBoard() {
         )}
       </div>
 
-      {/* THE BOARD'S LOADER (FrizzLoader), fixed between the header and the bar like the aurora, so it overlays
-          the list rather than standing in it: it fades out over the rows arriving under it. Lifted by the same
-          48px as an empty list's line (EmptyBand), so the two sit at one height. Not on a thread's address,
-          which draws the thread's placeholders over the whole board instead (below). */}
-      <FrizzLoaderExit
+      {/* THE BOARD'S PLACEHOLDER (BoardSkeleton.tsx): the list's rows where they will land, fixed between the
+          header and the bar like the aurora, so it overlays the list rather than standing in it, and fades out
+          over the rows arriving under it. It drew the Frizz mark at 64px here until 2026-12-04. Not on a
+          thread's address, which draws the thread's placeholders over the whole board instead (below). */}
+      <SkeletonExit
         show={boardLoading && parkedThread === null}
-        className="pointer-events-none fixed inset-x-0 flex items-center justify-center pb-24"
+        className="pointer-events-none fixed inset-x-0 overflow-hidden"
         style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
-        <FrizzLoader label={PROJECT_LOADER_LABEL} size={PHONE_BOARD_LOADER_SIZE} />
-      </FrizzLoaderExit>
+        <PhoneBoardSkeleton rows={placeholderRows} />
+      </SkeletonExit>
 
       <button
         {...fabPress}
@@ -1269,9 +1309,9 @@ export function MobileBoard() {
           and the thread is not placed until the board is. Its ← leaves the link for the board, since it covers
           the board's own way out. */}
       {landingOnThread && (
-        <FrizzLoaderExit show={parkedThread !== null} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
+        <SkeletonExit show={parkedThread !== null} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
           <ThreadSkeleton phone onClose={() => spaNavigate(queueDestination("/"), { replace: true })} />
-        </FrizzLoaderExit>
+        </SkeletonExit>
       )}
       <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
       <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>

@@ -325,3 +325,26 @@ test("a steer is recorded as a wait on its reply, and the reply across projects 
   await frizz.router.steerThread.handler({ input: { from: "copywriter", to: "audit-the-relay", message: "Here it is." } })
   assert.deepEqual(waiting(), [["nub", "bump-the-sdk", false], ["frizz", "copywriter", false]], "a reply on the same board ends its wait too")
 })
+
+test("a steer to a thread another project's thread took over waits on, and is answered by, the one that took it", async (t) => {
+  const home = homeSandbox(t)
+  const frizz = tenant(home, FRIZZ, "frizz")
+  const nub = tenant(home, NUB, "nub")
+  t.after(serve(frizz, nub))
+  frizz.thread("audit-the-relay")
+  nub.thread("bump-the-sdk")
+  nub.thread("bump-the-sdk-on-codex")
+  // `frizzctl takeover`: the second thread continues the first, which is Done.
+  nub.storage.setState("bump-the-sdk", "archived")
+  nub.storage.takeOverThread({ from: "bump-the-sdk", to: "bump-the-sdk-on-codex", atMs: Date.now() })
+
+  const receipt = await frizz.router.steerThread.handler({ input: { from: "audit-the-relay", to: "bump-the-sdk", project: "nub", message: "Draft the note?" } })
+  assert.equal(receipt.slug, "bump-the-sdk-on-codex")
+  assert.deepEqual(nub.sent.map((s) => s.threadSlug), ["bump-the-sdk-on-codex"])
+  assert.equal(nub.storage.getSession("bump-the-sdk")?.state, "archived", "the old thread is never reopened")
+  const waiting = () => frizz.storage.listThreadSteers("audit-the-relay").map((s) => [s.to_project, s.to_slug, s.replied_at === null])
+  assert.deepEqual(waiting(), [["nub", "bump-the-sdk-on-codex", true]], "the wait is on the thread that will answer")
+
+  await nub.router.steerThread.handler({ input: { from: "bump-the-sdk-on-codex", to: "audit-the-relay", project: "frizz", message: "Drafted." } })
+  assert.deepEqual(waiting(), [["nub", "bump-the-sdk-on-codex", false]], "its reply ends the wait")
+})

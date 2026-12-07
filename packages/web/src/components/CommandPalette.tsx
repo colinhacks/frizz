@@ -1,11 +1,12 @@
 import type { ThreadView } from "@frizz/shared"
+import { matchesEveryWord } from "@frizz/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
 import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
 import { openThreadFocused } from "../lib/threadPane.ts"
-import { store, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
+import { store, showToast, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoard, useBoardThreads } from "../hooks.ts"
 import { sortThreads, displayTitle, isActivelyRunning, lastActiveLabelAt, queued } from "../groups.ts"
@@ -15,7 +16,7 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { SheetPresence, useDialogPhase } from "../lib/sheetMotion.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { sessionIndicatorFor } from "./Sidebar.tsx"
+import { atRestMark, sessionIndicatorFor } from "./Sidebar.tsx"
 import { KeyHint } from "./Tooltip.tsx"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { railOrder } from "../lib/projectRail.ts"
@@ -23,7 +24,12 @@ import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
+import { useVisibleHeight } from "../lib/keyboardInset.ts"
+import { useBackClosesLayer } from "../lib/backDismiss.ts"
+import { useIsMobile } from "../lib/mobile.ts"
+import { useTouchPrimary } from "../lib/touch.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
+import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
 
 // Cmd+K palette: fuzzy-jump to any thread (matching title + slug, displaying title + status mark + age),
 // to any project, plus the common actions. cmdk owns the filtering; we set each item's `value` to the
@@ -40,6 +46,10 @@ const PALETTE_SEARCH_PAUSE_MS = 200
 /** How near the list's end its scroll must come before the next page of older matches is read: eight
  *  32px rows, so the page has usually landed before the last row shows. */
 const PALETTE_MORE_SLACK_PX = 256
+
+/** The cmdk keyword an older session's row carries, so the filter matches its title word by word, as the
+ *  server found it (lib/sessionHistory.ts), rather than as one run of text. */
+const OLDER_SESSION = "older-session"
 
 /** Whether a list is scrolled to within PALETTE_MORE_SLACK_PX of its end, or is too short to scroll. */
 export function nearListEnd(list: Pick<HTMLElement, "scrollTop" | "clientHeight" | "scrollHeight">): boolean {
@@ -69,6 +79,12 @@ function PaletteDialog() {
   const ordered = railOrder(projectList.data ?? [])
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
   const currentProject = board?.projectSlug ?? projectSlug()
+  // ON A PHONE the palette hangs from the top of the screen, and its list ends where the keyboard begins:
+  // the keyboard shrinks only the visual viewport (lib/keyboardInset.ts), so a list sized in `vh` ran on
+  // under it, as AddProjectDialog's folder browser does not.
+  const touch = useTouchPrimary()
+  const phone = useIsMobile()
+  const visibleHeight = useVisibleHeight(touch && snap.showPalette)
 
   // Whether this opening ended by RUNNING something. Escape and a press on the scrim hand the focus
   // back to where ⌘K was pressed (ui/ModalSurface); a command decides the focus for itself, and a jump
@@ -85,20 +101,38 @@ function PaletteDialog() {
   // list nears its end, by scroll or by the arrow keys (cmdk scrolls the selected row into view), or at
   // once while the matches so far do not fill the list. A broad query reads only what is scrolled to, and
   // every match is still reachable (Pullfrog on #224).
+  //
+  // THE OPERATOR'S OWN TERMINAL SESSIONS OLDER THAN THE BOARD'S DAY are searched the same way, by title
+  // (lib/sessionHistory.ts), and listed under the board's threads. They are not on the board until one is
+  // picked, so they are rows of their own rather than board rows the filter finds. The last query's rows
+  // stay until the next one's first page lands, filtered by the new query meanwhile, so typing on does
+  // not blank the group.
   const listRef = useRef<HTMLDivElement>(null)
   const doneSearch = useRef<DoneSearch | null>(null)
+  const sessionSearch = useRef<SessionSearch | null>(null)
+  const [olderHits, setOlderHits] = useState<OlderSessionHit[]>([])
   const readMoreAtEnd = () => {
     const list = listRef.current
-    if (list && doneSearch.current?.hasMore() && nearListEnd(list)) doneSearch.current.more()
+    if (!list || !nearListEnd(list)) return
+    if (doneSearch.current?.hasMore()) doneSearch.current.more()
+    if (sessionSearch.current?.hasMore()) sessionSearch.current.more()
   }
   useEffect(() => {
-    if (!snap.showPalette || !search.trim()) return
+    if (!snap.showPalette || !search.trim()) {
+      setOlderHits([])
+      return
+    }
     let frame = 0
+    // A page has landed and been drawn: read on if the list still ends in view.
+    const readOnWhenDrawn = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(readMoreAtEnd)
+    }
     const timer = setTimeout(() => {
-      // A page has landed and been drawn: read on if the list still ends in view.
-      doneSearch.current = searchDone(search, () => {
-        cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(readMoreAtEnd)
+      doneSearch.current = searchDone(search, readOnWhenDrawn)
+      sessionSearch.current = searchSessions(search, (hits) => {
+        setOlderHits(hits)
+        readOnWhenDrawn()
       })
     }, PALETTE_SEARCH_PAUSE_MS)
     return () => {
@@ -106,6 +140,8 @@ function PaletteDialog() {
       cancelAnimationFrame(frame)
       doneSearch.current?.cancel()
       doneSearch.current = null
+      sessionSearch.current?.cancel()
+      sessionSearch.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- readMoreAtEnd reads refs only
   }, [snap.showPalette, search])
@@ -130,6 +166,15 @@ function PaletteDialog() {
     openThreadFocused(slug) // side drawer: chat, or the frizz doc for a never-spawned thread
   }
 
+  // An older session is put on the board first, then opened as any thread is once the board has it.
+  function openOlder(hit: OlderSessionHit) {
+    openOlderSession(hit).then(jump, (error: unknown) => showToast(error instanceof Error ? error.message : "Couldn't open that session"))
+  }
+
+  // A hit the board has taken since (opened here, or fresh again) is the Threads group's row now.
+  const onBoard = new Set(boardThreads.map((t) => t.id))
+  const older = olderHits.filter((hit) => !onBoard.has(hit.key))
+
   return (
     // A modal dialog in Radix's layer stack (ui/ModalSurface), so it is the layer a drawer under it
     // defers to: the one Escape closes, the one that takes the pointer and the focus.
@@ -138,17 +183,20 @@ function PaletteDialog() {
       returnsFocus={() => !ranCommand.current}
       leaving={phase === "leaving"}
       // `text-sm`: the app frame's type (App.tsx), which a portal to <body> leaves behind.
-      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center pt-[12vh] text-sm`}
+      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center pt-[12vh] text-sm phone:px-3 phone:pt-[calc(env(safe-area-inset-top)+12px)]`}
     >
       {/* The scrim is a layer of its own, so it and the panel each fade once (ui/Overlay says why). */}
       <div aria-hidden data-sheet-phase={phase} onMouseDown={close} className="dialog-scrim absolute inset-0 bg-scrim-55 backdrop-blur-[1px]" />
+      <PaletteBackEntry onClose={close} />
       <Command
         label="Command palette"
         data-sheet-phase={phase}
         onTransitionEnd={onTransitionEnd}
-        className="dialog-panel relative w-[560px] max-w-[92vw] overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
+        className="dialog-panel relative w-[560px] max-w-[92vw] phone:w-full phone:max-w-none overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
         // cmdk defaults to matching the DOM text; we drive matching via each item's `value` instead.
-        filter={(value: string, query: string, _keywords?: string[]) => (value.toLowerCase().includes(query.toLowerCase()) ? 1 : 0)}
+        // An older session's row matches by every word, as the server matched it (OLDER_SESSION).
+        filter={(value: string, query: string, keywords?: string[]) =>
+          (keywords?.includes(OLDER_SESSION) ? matchesEveryWord(value, query) : value.toLowerCase().includes(query.toLowerCase())) ? 1 : 0}
       >
         {/* Every group — search, Actions, Projects, Threads — shares one 16px left icon rail (16px from
             the modal's inner edge) and one label rail 10px past it, so the whole palette scans as one column. */}
@@ -166,17 +214,24 @@ function PaletteDialog() {
             value={search}
             onValueChange={setSearch}
             placeholder="Jump to a thread or run a command…"
-            className="h-full min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted-70"
+            // 16px on a phone, below which iOS zooms the page into a focused field.
+            className="h-full min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted-70 phone:text-[16px]"
           />
         </div>
-        <Command.List ref={listRef} onScroll={readMoreAtEnd} data-scroll-view="one" className="max-h-[52vh] overflow-y-auto px-2 py-2">
+        {/* On a phone, the list ends where the keyboard begins: what the visual viewport leaves, less the gap
+            above the palette (12px), its field (48px) and as much again below. */}
+        <Command.List ref={listRef} onScroll={readMoreAtEnd} data-scroll-view="one" className="max-h-[52vh] overflow-y-auto overscroll-contain px-2 py-2"
+          style={touch && visibleHeight ? { maxHeight: `calc(${visibleHeight}px - env(safe-area-inset-top) - 72px)` } : undefined}
+        >
           <Command.Empty className="px-4 py-8 text-center text-[13px] text-muted">No matches.</Command.Empty>
 
           <Command.Group heading="Actions" className="cmdk-group">
             {/* "Home" died with the Home view (the dispatch box is always visible on the queue);
                 "New thread" opens the anywhere-modal. Queue remains as the way back from a status list. */}
             <Item value="new thread create home" onSelect={() => run(() => openNewThread())}>
-              <ActionIcon><Plus size={14} /></ActionIcon>
+              {/* The plus's ink fills its box's middle, so at the phone's 15px rows the shared half pixel sets it
+                  0.75px low (real 2x, 2026-12-07); lifted 0.5px there, it reads +0.25px. */}
+              <ActionIcon><Plus size={14} className="phone:-translate-y-[0.5px]" /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">New thread</span>
             </Item>
             <Item value="queue todos inbox pending" onSelect={() => run(() => { closeDrawersById(store.drawers.map((d) => d.id)); store.view = "todos" })}>
@@ -193,11 +248,14 @@ function PaletteDialog() {
               <ActionIcon><Megaphone size={14} className="-translate-y-[0.25px]" /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">Changelog</span>
             </Item>
-            <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
-              <ActionIcon><Keyboard size={14} /></ActionIcon>
-              <span className="min-w-0 flex-1 truncate">Keyboard shortcuts</span>
-              <PaletteHint keys={shortcutHint("shortcuts", keys)} />
-            </Item>
+            {/* Not on a phone, which has no keys to press. */}
+            {!phone && (
+              <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
+                <ActionIcon><Keyboard size={14} /></ActionIcon>
+                <span className="min-w-0 flex-1 truncate">Keyboard shortcuts</span>
+                <PaletteHint keys={shortcutHint("shortcuts", keys)} />
+              </Item>
+            )}
             {selected && (
               <>
                 <Item
@@ -264,6 +322,25 @@ function PaletteDialog() {
               ))}
             </Command.Group>
           )}
+
+          {older.length > 0 && (
+            <Command.Group heading="Older sessions" className="cmdk-group">
+              {older.map((hit) => (
+                <Item
+                  key={hit.key}
+                  value={`${hit.title} ${hit.id}`}
+                  keywords={[OLDER_SESSION]}
+                  onSelect={() => run(() => openOlder(hit))}
+                  data-palette-session={hit.key}
+                >
+                  {/* The mark an outside session wears on the board once it is there: at rest. */}
+                  <MarkSlot>{atRestMark()}</MarkSlot>
+                  <span className="min-w-0 flex-1 truncate">{hit.title}</span>
+                  <PaletteAge at={hit.modifiedAt} now={now} />
+                </Item>
+              ))}
+            </Command.Group>
+          )}
         </Command.List>
       </Command>
     </ModalSurface>
@@ -274,22 +351,34 @@ function PaletteDialog() {
 export function PaletteThreadBody({ t, now }: { t: ThreadView; now: number }) {
   // Match Sidebar's rest-age rule: spinning threads omit the timestamp because the spinner
   // is the reading; rested and queued threads carry the compact relative span.
-  const age = !isActivelyRunning(t) || queued(t) ? ageSpan(lastActiveLabelAt(t), now) : null
+  const at = !isActivelyRunning(t) || queued(t) ? lastActiveLabelAt(t) : undefined
   return (
     <>
-      <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
-        {sessionIndicatorFor(t).node}
-      </span>
+      <MarkSlot>{sessionIndicatorFor(t).node}</MarkSlot>
       <span className="min-w-0 flex-1 truncate">{displayTitle(t)}</span>
-      {age && <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span>}
+      <PaletteAge at={at} now={now} />
     </>
   )
+}
+
+/** A row's compact rest age at its right end; nothing without an instant. */
+function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
+  const age = at ? ageSpan(at, now) : null
+  return age ? <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span> : null
+}
+
+/** A thread row's status mark. It sits on the phone's 15px rows as drawn: under Chrome at a real 2x
+ *  (`--force-device-scale-factor=2`, sans, 2026-12-07) it reads 0.00px off the title's cap band, where a
+ *  0.75px nudge fitted under an emulated scale read 1.00px low. */
+function MarkSlot({ children }: { children: React.ReactNode }) {
+  return <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">{children}</span>
 }
 
 function ActionIcon({ children }: { children: React.ReactNode }) {
   return (
     /* Half a pixel down onto the 13px/18px label's cap band (measured 2026-12-01 with ink-align.mjs:
-       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). */
+       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). The phone's 15px rows
+       keep it: a 0.75px nudge fitted there under an emulated scale read up to 0.75px low at a real 2x. */
     <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] items-center justify-center text-muted transition-colors group-data-[selected=true]:text-fg/80">
       {children}
     </span>
@@ -297,8 +386,17 @@ function ActionIcon({ children }: { children: React.ReactNode }) {
 }
 
 /** A row's chord, at its right end; nothing where the chord does not work in this window. */
+/** A row's key chord. Not on a phone, which has no keys to press. */
 function PaletteHint({ keys }: { keys: string | null }) {
-  return keys ? <KeyHint keys={keys} className="ml-auto shrink-0 pl-2 text-[11px]" /> : null
+  const phone = useIsMobile()
+  return keys && !phone ? <KeyHint keys={keys} className="ml-auto shrink-0 pl-2 text-[11px]" /> : null
+}
+
+/** BACK CLOSES THE PALETTE on a phone, as it does every other phone layer (lib/backDismiss.ts): with no
+ *  history entry of its own, Back left the board under it. Mounted with the palette, so its entry is. */
+function PaletteBackEntry({ onClose }: { onClose: () => void }) {
+  useBackClosesLayer(useIsMobile(), false, onClose)
+  return null
 }
 
 function Item({
@@ -307,6 +405,7 @@ function Item({
   children,
   current,
   dimmed,
+  keywords,
   ...data
 }: {
   value: string
@@ -314,16 +413,20 @@ function Item({
   children: React.ReactNode
   current?: boolean
   dimmed?: boolean
+  keywords?: string[]
   "data-palette-project"?: string
   "data-palette-thread"?: string
+  "data-palette-session"?: string
 }) {
   return (
     <Command.Item
       value={value}
+      keywords={keywords}
       onSelect={onSelect}
       aria-current={current ? "page" : undefined}
       {...data}
-      className={`group flex h-8 cursor-pointer select-none items-center gap-2.5 rounded-md px-2 text-[13px] leading-[18px] transition-colors data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
+      // A finger's 44px on a phone, at the phone's list type.
+      className={`group flex h-8 cursor-pointer select-none items-center gap-2.5 rounded-md px-2 text-[13px] leading-[18px] transition-colors phone:h-11 phone:text-[15px] phone:leading-5 data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
         dimmed ? "text-muted" : "text-fg/90"
       }`}
     >

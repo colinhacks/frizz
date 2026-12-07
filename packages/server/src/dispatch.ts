@@ -262,6 +262,90 @@ export function writeScratchDir(projectDir: string, sessionId: string): string {
   return scratchDirRelPath(sessionId, projectRoot)
 }
 
+// A FILE THE SERVER WRITES INTO A THREAD'S SCRATCH DIRECTORY (the takeover's handoff.md). That folder is
+// the worker's to use however it likes, so nothing in it is trusted: each folder on the way is checked as
+// writeScratchDir checks it (a real directory, no symlink, exactly where it should be), and the file is
+// CREATED, never opened: O_EXCL refuses a name that exists, whatever it is, and O_NOFOLLOW refuses a
+// symlink planted under it. A name in use takes the next free `<stem>-2<ext>`, `-3`, …, so a worker's own
+// file is never overwritten. Returns the path written, which the caller reports, since it may not be the
+// name asked for.
+export function createScratchFile(projectDir: string, sessionId: string, name: string, text: string): string {
+  const file = openScratchFile(projectDir, sessionId, name)
+  file.write(text)
+  return file.path
+}
+
+/** A scratch file CREATED now (createScratchFile's checks and name rules) and written later: its name is
+ *  taken and its folder checked before the caller commits to anything, and its text can depend on what
+ *  happens in between. `write` writes it whole and closes it; `discard` closes it and removes it. Exactly
+ *  one of the two must run. */
+export interface ScratchFileHandle {
+  path: string
+  write(text: string): void
+  discard(): void
+}
+
+export function openScratchFile(projectDir: string, sessionId: string, name: string): ScratchFileHandle {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z0-9]+$/.test(name)) throw new Error("invalid scratch file name")
+  writeScratchDir(projectDir, sessionId)
+  const projectRoot = realpathSync(projectDir)
+  const frizzParent = isHomeDirectory(projectRoot) ? homeProjectParent() : projectRoot
+  const dir = join(frizzParent, ".frizz", "threads", sessionId)
+  const dot = name.lastIndexOf(".")
+  const stem = name.slice(0, dot)
+  const ext = name.slice(dot)
+  for (let n = 1; n <= 1000; n++) {
+    const path = join(dir, n === 1 ? name : `${stem}-${n}${ext}`)
+    let fd: number
+    try {
+      fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644)
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : ""
+      if (code === "EEXIST") continue
+      throw error
+    }
+    // The folder was checked before the open; a swap between the two would have created the file
+    // somewhere else. The same inode must be at the checked path, under the same real folder.
+    const opened = fstatSync(fd)
+    const there = lstatSync(path)
+    if (realpathSync(dir) !== dir || there.ino !== opened.ino || there.dev !== opened.dev) {
+      closeSync(fd)
+      throw new Error("unsafe scratch directory")
+    }
+    let done = false
+    // Only the file this created: the same inode, still at its path.
+    const removeOwn = () => {
+      try {
+        const now = lstatSync(path)
+        if (now.ino === opened.ino && now.dev === opened.dev) rmSync(path, { force: true })
+      } catch { /* already gone */ }
+    }
+    return {
+      path,
+      // A write that fails removes what it wrote: a partial file is never left behind looking finished.
+      write(text) {
+        if (done) return
+        done = true
+        try {
+          writeFileSync(fd, text)
+        } catch (error) {
+          closeSync(fd)
+          removeOwn()
+          throw error
+        }
+        closeSync(fd)
+      },
+      discard() {
+        if (done) return
+        done = true
+        closeSync(fd)
+        removeOwn()
+      },
+    }
+  }
+  throw new Error(`no free name for ${name} in the scratch directory`)
+}
+
 function homeProjectParent(): string {
   const parent = dirname(homeProjectFrizzDir())
   mkdirSync(parent, { recursive: true })

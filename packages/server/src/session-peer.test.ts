@@ -1,11 +1,12 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { formatThreadMessage, parseCrossSessionMessage, parseThreadMessage, type TranscriptMessage } from "@frizz/shared"
 import { parseTranscript, latestWindowStart } from "./transcript.ts"
-import { createSessionPeerResolver, projectTranscriptSessionPeers, sessionIdForPeerSocket } from "./session-peer.ts"
+import { createSessionPeerResolver, liveClaudeSessionIds, projectTranscriptSessionPeers, sessionIdForPeerSocket } from "./session-peer.ts"
 
 // The wrapper exactly as Claude Code 2.1.293 wrote it into the receiving thread (2026-10-08).
 const body = "Remove `sfltool dumpbtm` from your watcher pass (pass.sh line 33) now.\n\n- Keep the baseline."
@@ -194,4 +195,26 @@ test("a steer from another thread renders as that thread's message, not the huma
   assert.equal(sent.length, 1)
   assert.equal(sent[0].displayText, "Three folders are missing.")
   assert.deepEqual(sent[0].sessionPeer, { name: "Audit the fresh archive", thread: { slug: "fresh-archive-audit", title: "Audit the fresh archive" } })
+})
+
+// The live half of the registry: an entry counts only while its process answers. It decides whether an
+// outside session's unfinished turn may be taken over (tailer.ts foreignAdoptable).
+test("liveClaudeSessionIds: the sessions of registered processes that are still alive, across every registry dir", () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-live-sessions-"))
+  try {
+    const configured = join(root, "config", "sessions")
+    const fallback = join(root, "home", "sessions")
+    mkdirSync(configured, { recursive: true })
+    mkdirSync(fallback, { recursive: true })
+    const dead = spawnSync("true").pid
+    writeFileSync(join(configured, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: "alive-1" }))
+    writeFileSync(join(configured, `${dead}.json`), JSON.stringify({ pid: dead, sessionId: "dead-1" }))
+    // No pid field: the file name says which process registered it.
+    writeFileSync(join(fallback, `${process.pid}.json`), JSON.stringify({ sessionId: "alive-2" }))
+    writeFileSync(join(fallback, "not-a-pid.json"), JSON.stringify({ pid: process.pid, sessionId: "ignored" }))
+    writeFileSync(join(fallback, `${process.ppid}.json`), "{ torn")
+    assert.deepEqual([...liveClaudeSessionIds([configured, fallback, join(root, "missing")])].sort(), ["alive-1", "alive-2"])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

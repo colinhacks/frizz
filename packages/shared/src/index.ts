@@ -4632,6 +4632,9 @@ export const ProviderError = z.object({
   details: z.string().optional(),
   retrying: z.boolean().optional(),
   at: z.string().optional(),
+  // How long the provider said to wait before trying again, when it said (OpenCode 2.2.5 puts one on a Go
+  // usage limit). Optional so old transcripts and servers parse.
+  retryAfterMs: z.number().optional(),
 })
 export type ProviderError = z.infer<typeof ProviderError>
 
@@ -5830,6 +5833,52 @@ export const BoardDonePage = z.object({
 })
 export type BoardDonePage = z.infer<typeof BoardDonePage>
 
+/** Whether `text` holds every whitespace-separated word of `query`, ignoring case, in any order: how the
+ *  command palette's search matches an older session by its title (`searchSessions`). An empty query matches. */
+export function matchesEveryWord(text: string, query: string): boolean {
+  const hay = text.toLowerCase()
+  return query.toLowerCase().split(/\s+/).every((word) => !word || hay.includes(word))
+}
+
+/** Where a page of `searchSessions` stopped: the last session's mtime (ms) and id, newest first. */
+export const SessionSearchCursor = z.object({ at: z.number(), id: z.string().min(1).max(200) })
+export type SessionSearchCursor = z.infer<typeof SessionSearchCursor>
+
+/** `searchSessions`: the project's OUTSIDE sessions (the operator's own Claude or Codex terminal sessions,
+ *  which the board shows read-only for a day) that the board does not show, whatever their age, whose
+ *  title holds every word of `query` (matchesEveryWord), newest first, strictly after `before`. */
+export const SessionSearchInput = z.object({
+  query: z.string().trim().min(1).max(200),
+  limit: z.number().int().min(1).max(100),
+  before: SessionSearchCursor.optional(),
+}).strict()
+export type SessionSearchInput = z.infer<typeof SessionSearchInput>
+export const OlderSession = z.object({
+  /** The session id, which is also the thread id it gets once opened. */
+  id: z.string(),
+  backend: z.enum(["claude", "codex"]),
+  /** The board's title rule for an outside session (board.ts foreignThreadView). */
+  title: z.string(),
+  /** True when the title is not the harness's own name, as a ThreadView's `titleAuto`. */
+  titleAuto: z.boolean(),
+  /** ISO time the transcript last changed. */
+  modifiedAt: z.string(),
+})
+export type OlderSession = z.infer<typeof OlderSession>
+export const SessionSearchResult = z.object({
+  sessions: z.array(OlderSession),
+  /** Where the next page starts; absent at the end. */
+  next: SessionSearchCursor.optional(),
+})
+export type SessionSearchResult = z.infer<typeof SessionSearchResult>
+
+/** `openSession`: put one outside session the history found on the board, whatever its age. `slug` is the
+ *  thread it is drawn as (its session id). */
+export const OpenSessionInput = z.object({ id: z.string().min(1).max(200) }).strict()
+export type OpenSessionInput = z.infer<typeof OpenSessionInput>
+export const OpenSessionResult = z.object({ slug: z.string() })
+export type OpenSessionResult = z.infer<typeof OpenSessionResult>
+
 /** `boardThreads`: threads by slug, whatever window the page's board holds — each with the threads it is
  *  a child of, so a thread opened by its address can name its parent. A slug the board has not is left out. */
 export const BoardThreadsInput = z.object({ slugs: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict()
@@ -6357,6 +6406,30 @@ export const SteerThreadResult = z.object({
   delivery: z.enum(["running", "resting", "reopened"]),
 }).strict()
 export type SteerThreadResult = z.infer<typeof SteerThreadResult>
+
+// One worker TAKING OVER another thread of its project — `frizzctl takeover`, for a thread stuck on a
+// usage limit that the human has asked a thread on another harness to continue. `from` is the calling
+// worker's own slug, read from its env and never from the model; `source` is the thread to take over, by
+// slug or any link naming it. The server writes the handoff digest into the caller's scratch directory,
+// moves the source's live registrations onto the caller, archives the source and links the two.
+export const TakeoverThreadInput = z.object({
+  from: ThreadSlug,
+  // NOT ThreadSlug, for the reason SteerThreadInput.to is not: a name is answered with the threads it matches.
+  source: z.string().trim().min(1).max(200),
+  // The project a link named (`/project/<slug>/thread/…`, or a keyed `<project>:<slug>`), passed so the
+  // server can refuse one that is not its own rather than take over its own thread of the same slug.
+  project: z.string().trim().min(1).max(200).optional(),
+}).strict()
+export type TakeoverThreadInput = z.infer<typeof TakeoverThreadInput>
+export const TakeoverThreadResult = z.object({
+  slug: ThreadSlug,
+  title: z.string(),
+  // The digest, as an absolute path.
+  handoffPath: z.string(),
+  // What the worker reads back: what it now owns, where things are, how the source stopped.
+  orientation: z.string(),
+}).strict()
+export type TakeoverThreadResult = z.infer<typeof TakeoverThreadResult>
 
 // One worker starting a new thread — `frizzctl spawn-thread`, on its own board or with `--project` on
 // another's. It is its own route, not `dispatch`, because a spawn needs what only the server knows: that
@@ -6988,12 +7061,16 @@ export type ThreadProfileOptionsResult = z.infer<typeof ThreadProfileOptionsResu
 // renders "project" the same whether Claude called it `projectSettings` or Codex called it `repo`. It
 // is OPTIONAL, and deliberately so: the promise is "show it if we know it", and a harness that reports
 // a scope frizz has no mapping for must degrade to an unlabelled row rather than to a wrong label.
+//
+// `argumentHint` is what the skill takes after its name (`<PR#>`, `[low|medium|high] <target>`), from
+// the skill's own `argument-hint` frontmatter. Only Claude reports one; absent means none was given.
 export const ThreadSkillSource = z.enum(["project", "user", "builtin", "plugin"])
 export type ThreadSkillSource = z.infer<typeof ThreadSkillSource>
 export const ThreadSkill = z.object({
   name: z.string().min(1).max(512),
   description: z.string().max(1024),
   source: ThreadSkillSource.optional(),
+  argumentHint: z.string().min(1).max(512).optional(),
 }).strict()
 export type ThreadSkill = z.infer<typeof ThreadSkill>
 
@@ -8628,6 +8705,11 @@ export const TranscriptMessage = z.object({
   // client draws the right glyph (AlarmClock vs Check) without sniffing the label text. Additive +
   // optional: an older client draws an iconless divider carrying `text`.
   humanInteraction: z.enum(["snooze", "done"]).optional(),
+  // A takeover link (`frizzctl takeover`, server router takeoverThread) on a `boundary: "human"` divider:
+  // "Continued in «Y»" on the thread that was taken over, "Continued from «X»" on the one that took it
+  // over. The client draws the title as a link to that thread. Additive + optional: an older client draws
+  // the plain divider carrying `text`.
+  continuation: z.object({ direction: z.enum(["from", "in"]), slug: z.string(), title: z.string() }).optional(),
   // Block-ordered content for an assistant turn (see TranscriptPart). Defaults to [] so a pre-restart
   // server (which ships only text/tools) parses; the client renders `parts` when non-empty and falls
   // back to the legacy tools-then-text layout when it's empty. `text`/`tools` stay populated for that

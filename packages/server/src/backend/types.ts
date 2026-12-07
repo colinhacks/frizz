@@ -17,6 +17,9 @@ export interface LimitFault {
   // Codex does not identify the exhausted window. Credits require a positive credit reading; other
   // limits can recover from fresh headroom across ALL reported windows. Neither guesses a reset.
   codex?: "usage" | "credits"
+  // ISO8601 the window comes back, when the provider states it as a duration from the fault rather than a
+  // wall clock (OpenCode Go: "resets in 1d 5h"; opencode-usage-limit.ts). Absolute, so nothing re-reads it.
+  resetAt?: string
 }
 
 // ---- The agent-backend abstraction (Codex-support epic, Phase 1) ----

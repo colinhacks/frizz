@@ -58,6 +58,8 @@ export const REMOTE_ACCESS = {
   boardDeltas: "allow",
   boardDone: "allow",
   boardThreads: "allow",
+  // The titles of the outside sessions the board would show were they fresh; reads files, starts nothing.
+  searchSessions: "allow",
   threadBody: "allow",
   threadTranscript: "allow",
   threadFiles: "allow",
@@ -102,6 +104,9 @@ export const REMOTE_ACCESS = {
   setThreadPinned: "allow",
   reorderPinnedThreads: "allow",
   placePinnedThreads: "allow",
+  // Puts an outside session on the board to be read, as a fresh one already is. Starts and sends nothing:
+  // a message to it is `followUp`, which stays full control.
+  openSession: "allow",
   projectsReorder: "allow",
   // A snooze with a prompt is a message to the worker, sent later: the scheduler resumes the thread with
   // it when the snooze ends, in whatever permission mode that thread runs.
@@ -195,6 +200,7 @@ export const REMOTE_ACCESS = {
   // only scripts use. Refused because a page has no reason to ask, and because several act out of sight: a
   // command watch runs a shell on an existing thread, where `dispatch` puts a new thread on the board.
   steerThread: "deny",
+  takeoverThread: "deny",
   spawnThread: "deny",
   spawnChild: "deny",
   listThreads: "deny",

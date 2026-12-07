@@ -39,6 +39,7 @@ function plausible(procedure: string, body: any): unknown {
     case "listThreads": return { project: { slug: "frizz", id: "proj-1", name: "frizz" }, threads: [], counts: { rested: 0, active: 0, snoozed: 0, done: 0 } }
     case "findThreads": return { query: body.query, matches: [], total: 0, projects: 1 }
     case "setOwnThreadTitle": return { accepted: true, title: body.title }
+    case "takeoverThread": return { slug: body.source, title: "Fix the resolver", handoffPath: "/tmp/handoff.md", orientation: `You have taken over «Fix the resolver» (\`${body.source}\`).` }
     case "mcpReload": return { backend: "claude", agent: "Claude Code", supported: true, thread: { added: [], removed: [], changed: [], unchanged: 0, errors: {}, unapproved: [] }, others: { reloaded: 0, stale: 0, failed: 0 }, servers: [] }
     case "ask": return { registered: body.questions.map((q: any, i: number) => ({ id: `qst_${i}`, spec: q, ...(q.secret ? { secretPath: "/tmp/a dir/secret" } : {}) })) }
     case "unask": return { withdrawn: true }
@@ -1256,5 +1257,43 @@ test("`frizzctl models` lists models across all backends, ACP agents, `acp:<agen
     assert.match(out.stdout, /unavailable: Antigravity is not installed/)
   } finally {
     noAgy.close()
+  }
+})
+
+// `frizzctl takeover`: the caller is the env's thread, a link is reduced to its slug, and what the worker
+// reads back is the server's orientation, word for word.
+test("takeover sends the env's thread as the caller and prints the server's orientation", async () => {
+  const fake = await fakeFrizz()
+  try {
+    const ran = await run(["takeover", "http://localhost:9393/project/frizz/thread/fix-the-resolver?x=1"], { env: worker(fake) })
+    assert.equal(ran.code, 0, ran.stderr)
+    const call = fake.seen.find((s) => s.url.includes("/rpc/takeoverThread"))
+    // The link's project rides along, so the server can refuse another project's namesake.
+    assert.deepEqual(call?.body, { from: "the-caller", source: "fix-the-resolver", project: "frizz" })
+    assert.equal(ran.stdout.trim(), "You have taken over «Fix the resolver» (`fix-the-resolver`).")
+    fake.seen.length = 0
+    for (const [arg, body] of [
+      ["/thread/other~fix-the-resolver", { from: "the-caller", source: "fix-the-resolver", project: "other" }],
+      ["fix-the-resolver", { from: "the-caller", source: "fix-the-resolver" }],
+      ["/thread/fix-the-resolver", { from: "the-caller", source: "fix-the-resolver" }],
+    ] as const) {
+      fake.seen.length = 0
+      const again = await run(["takeover", arg], { env: worker(fake) })
+      assert.equal(again.code, 0, again.stderr)
+      assert.deepEqual(fake.seen.find((s) => s.url.includes("/rpc/takeoverThread"))?.body, body, arg)
+    }
+  } finally {
+    fake.close()
+  }
+})
+
+test("a refused takeover exits 2 with the server's sentence", async () => {
+  const fake = await fakeFrizz((procedure) => procedure === "takeoverThread" ? { status: 409, error: "«Fix the resolver» is mid-turn, so nothing was taken over." } : undefined)
+  try {
+    const ran = await run(["takeover", "fix-the-resolver"], { env: worker(fake) })
+    assert.equal(ran.code, 2, ran.stderr)
+    assert.match(ran.stderr + ran.stdout, /mid-turn, so nothing was taken over/)
+  } finally {
+    fake.close()
   }
 })

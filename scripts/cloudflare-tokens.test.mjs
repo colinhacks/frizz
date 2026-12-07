@@ -27,7 +27,7 @@ const groups = [
   { id: "g-zaraz-r", name: "Zaraz Read", scopes: [ZONE] },
   { id: "g-ssl-r", name: "SSL and Certificates Read", scopes: [ZONE] },
   { id: "g-waf-r", name: "Zone WAF Read", scopes: [ZONE] },
-  { id: "g-transform-r", name: "Transform Rules Read", scopes: [ZONE] },
+  { id: "g-transform-r", name: "Zone Transform Rules Read", scopes: [ZONE] },
   { id: "g-redirects-r", name: "Dynamic URL Redirects Read", scopes: [ZONE] },
   { id: "g-config-r", name: "Config Settings Read", scopes: [ZONE] },
   { id: "g-cache-r", name: "Cache Settings Read", scopes: [ZONE] },

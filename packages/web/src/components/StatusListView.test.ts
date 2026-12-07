@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
 import type { ThreadView } from "@frizz/shared"
-import { frontmatterStatusRows } from "./StatusListView.tsx"
+import { StatusListSkeleton, frontmatterStatusRows } from "./StatusListView.tsx"
 
 // A frontmatter status list (`/status/active`, …) must not change as the Done list pages. A session's
 // `status` is the server's placeholder "active", Done sessions included, and the board holds only the
@@ -20,4 +22,14 @@ test("a status list holds open sessions and legacy rows, never a Done session, h
   assert.deepEqual(ids(frontmatterStatusRows(window, "active")), ["legacy", "open"])
   assert.deepEqual(ids(frontmatterStatusRows(paged, "active")), ["legacy", "open"], "paging Done changes nothing")
   assert.deepEqual(ids(frontmatterStatusRows(paged, "blocked")), [])
+})
+
+// The list's name comes from the address, so any word can reach it. The placeholder draws before the board,
+// outside the workpane's error boundary, and `/status/__proto__` once handed React the object every record
+// inherits, which took the whole page to its error screen (Pullfrog on colinhacks/frizz#236).
+test("a status list's placeholder names an unknown list by its own text, whatever it is called", () => {
+  assert.match(renderToStaticMarkup(createElement(StatusListSkeleton, { status: "active" })), />Active</)
+  for (const status of ["__proto__", "constructor", "toString", "made-up"]) {
+    assert.match(renderToStaticMarkup(createElement(StatusListSkeleton, { status })), new RegExp(`>${status}<`), status)
+  }
 })

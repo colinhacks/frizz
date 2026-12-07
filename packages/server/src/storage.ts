@@ -251,6 +251,16 @@ export interface SessionRow {
   // The instant that turn ended (its record's timestamp). The copied history keeps its own timestamps, so
   // everything at or before this is the original's, not the fork's: questions, sub-agents, shells.
   fork_cut_at?: string | null
+  // A TAKEOVER (`frizzctl takeover`, router takeoverThread): the thread this one continued, on another
+  // harness, and the instant it did. Both NULL on every thread that took nothing over. Read the other way
+  // round too — the rows naming a slug here are the threads that continued it (threadContinuations). A
+  // column of its own rather than anything fork-shaped: nothing about it changes how the transcript folds.
+  continued_from_slug?: string | null
+  continued_at?: string | null
+  // What that takeover moved (TakeoverMoves, as JSON), the rename map among it, so the same caller asking
+  // again (a handoff the server could not finish writing) gets the same handoff and reply without moving
+  // anything twice (continuedMoves).
+  continued_moves?: string | null
 }
 
 /** Whether `row`'s worker was taught the MCP tools rather than the command line, and so still needs
@@ -661,9 +671,21 @@ export interface ThreadQuestionRow {
    *  good; null on a question `ask` registered, which only ever had the minted `qst_…` above. Added by
    *  ALTER on older files (2026-10-13); optional so a hand-built fixture row need not spell it. */
   handle?: string | null
+  /** A TAKEOVER'S CARRIED SETTLEMENT (storage takeOverThread): the id the OLD thread's worker asked it
+   *  under, and its spec with every id in its tree. Read only by the answer wake (board wakeQuestionName,
+   *  wakeQuestionSpec), so the new worker is told what the human said under the names it will find in the
+   *  handoff. The row itself answers to no worker-visible name: its own `handle` is null, its `spec` has
+   *  no ids, and its id carries CARRIED_QUESTION_ID_PREFIX. Null on every other row. */
+  carried_handle?: string | null
+  carried_spec?: string | null
   asked_at: number
   settled_at: number | null
 }
+
+/** The id prefix of a takeover's carried settlement. It begins with `_`, which no worker id can (the
+ *  question fence's id grammar, shared question-fence.ts), so no fence, reference or `unask` a worker
+ *  writes can ever name one. */
+export const CARRIED_QUESTION_ID_PREFIX = "_carried_"
 
 /** One operator-authored steer that Frizz delivered into a sub-agent from its drawer.
  *
@@ -687,6 +709,58 @@ export interface ThreadHumanInteractionRow {
   thread_slug: string
   kind: ThreadHumanInteractionKind
   at: string // ISO8601 UTC
+}
+
+/** One end of a takeover link: the other thread, by slug and title, and when the takeover happened. */
+export interface ThreadContinuationLink {
+  slug: string
+  title: string
+  at: string // ISO8601 UTC
+}
+export interface ThreadContinuations {
+  from?: ThreadContinuationLink
+  into: ThreadContinuationLink[]
+}
+
+/** What a takeover moved, by kind: each moved row's id, so the worker is told what it now owns. A question
+ *  is asked again on the caller under a new id (the source's row is withdrawn): `questions` lists the new ids. */
+/** A takeover's re-asked question renamed off an id the caller already used (`staging` → `staging-2`). */
+export interface QuestionRename {
+  from: string
+  to: string
+  /** What took the new id: a question asked again (`open`), or an answer or dismissal still owed. */
+  state: "open" | "answered" | "dismissed"
+}
+
+/** What a committed takeover stored (SessionRow.continued_moves): what it moved, and WHICH thread it took
+ *  over. A slug names a thread only while that thread exists; one forgotten frees its slug for another, so
+ *  the receipt is replayed only for the same session id. */
+export interface CommittedTakeover extends TakeoverMoves {
+  source?: { slug: string; sessionId: string }
+}
+
+export interface TakeoverMoves {
+  timers: string[]
+  prWatches: string[]
+  commandWatches: string[]
+  /** Open questions asked again on the caller: each new row's id, and the id the worker names it by. */
+  questions: { id: string; name: string | null }[]
+  /** Ids the caller already answered to, so what was placed under them took the next free one: the one
+   *  map the handoff, the reply and the wakes all name it by (allocateQuestionIds). */
+  renamedQuestions: QuestionRename[]
+  /** Answers (and dismissals) the human gave the source that had not reached its worker yet, copied onto
+   *  the caller to be delivered there once: the new rows' ids. */
+  answers: string[]
+  worktrees: { id: string; path: string }[]
+  links: string[]
+  /** Saved links whose label the caller already used for a different target, kept under a new label. */
+  relabeledLinks: { id: string; label: string }[]
+  children: string[]
+  /** The goal moved onto the caller; false when the source had none, or the caller already had its own. */
+  goal: boolean
+  /** The goal stayed on the source because the caller already had one of its own. */
+  goalKept: boolean
+  pinned: boolean
 }
 
 // ---- THE PER-THREAD REGISTRIES, READ WHOLE -------------------------------------------------------
@@ -1214,6 +1288,14 @@ export interface Storage {
   setParentSlug(slug: string, parentSlug: string): void
   /** Record where a forked thread came from — see SessionRow.forked_from_slug. */
   setForkedFrom(slug: string, fromSlug: string, at: string, cutAt: string): void
+  /** A takeover's links, both ways — see SessionRow.continued_from_slug. `from` is the thread this one
+   *  continued; `into` the threads that continued this one (one in practice; takeoverThread refuses a second). */
+  threadContinuations(slug: string): ThreadContinuations
+  /** THE TAKEOVER'S MOVE, in one transaction (router takeoverThread): everything `from` registered that
+   *  must wake the thread that can run moves onto `to`, and `to` is linked to `from`. See takeOverThread. */
+  takeOverThread(move: { from: string; to: string; atMs: number }): TakeoverMoves
+  /** What the takeover `slug` made moved, as it committed (SessionRow.continued_moves). */
+  continuedMoves(slug: string): CommittedTakeover | undefined
   /** Record the child rest whose handoff reached its parent — see SessionRow.child_reported_at. */
   setChildReportedAt(slug: string, at: string): void
   setProfile(slug: string, model: string, effort: string): void
@@ -1364,6 +1446,10 @@ export const STORAGE_SCHEMA = `
       forked_from_slug TEXT,
       forked_at TEXT,
       fork_cut_at TEXT,
+      -- SessionRow.continued_from_slug / continued_at (a takeover). Both in the ALTER list below.
+      continued_from_slug TEXT,
+      continued_at TEXT,
+      continued_moves TEXT,
       -- THE RECURRING PROMPT (scheduler.ts SOURCES 4, 5 and 7): one text, three independent triggers —
       -- every time the thread rests, every N ms on a clock, and/or every time its context is compacted.
       -- All flags 0 = off; there is no separate enable column, because another flag could only ever
@@ -1664,6 +1750,10 @@ export const STORAGE_SCHEMA = `
       -- ask RPC registered. Unique per thread by the registrar's check, not a constraint, so a file that
       -- predates the column needs nothing but the ALTER below.
       handle      TEXT,
+      -- A takeover's carried settlement: the old thread's id and spec, for the answer wake only
+      -- (ThreadQuestionRow.carried_handle). Both in the ALTER list below.
+      carried_handle TEXT,
+      carried_spec   TEXT,
       asked_at    INTEGER NOT NULL,
       settled_at  INTEGER
     );
@@ -1742,7 +1832,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -1772,6 +1862,8 @@ export function ensureStorageSchema(db: Database): void {
     // `thread_done.archive_at_rest` (2026-12-02): `frizzctl done --archive`, a thread marking itself done
     // when its human asked it to. Set until the archive lands at the turn's end (router selfArchive).
     ["thread_done", "archive_at_rest INTEGER NOT NULL DEFAULT 0"],
+    // `thread_question.carried_*` (2026-12-06): a takeover's carried settlement. See ThreadQuestionRow.
+    ["thread_question", "carried_handle TEXT"], ["thread_question", "carried_spec TEXT"],
   ] as const) {
     try {
       db.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`)
@@ -2645,6 +2737,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
     ) VALUES (@project_id, @slug, @subAgentId, @deliveryId, @message, @sentAtMs)
   `)
   const delThreadSteers = scope.prepare("DELETE FROM thread_steer WHERE project_id = @project_id AND thread_slug = ?")
+  // A forgotten thread's TAKEOVER LINK goes with it (SessionRow.continued_from_slug): a slug is reused, and a
+  // link left behind would name the next thread to take the slug as the one that was continued.
+  const clearContinuedFromStmt = scope.prepare("UPDATE session SET continued_from_slug = NULL, continued_at = NULL WHERE project_id = @project_id AND continued_from_slug = ?")
   const recordThreadSteerStmt = scope.prepare(`
     INSERT INTO thread_steer (project_id, thread_slug, to_project, to_slug, sent_at, replied_at)
     VALUES (@project_id, @slug, @toProject, @toSlug, @sentAtMs, NULL)
@@ -2756,6 +2851,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
     delThreadSteers.run(existing.slug)
+    clearContinuedFromStmt.run(existing.slug)
     delSession.run(existing.slug)
     return existing
   }
@@ -2796,6 +2892,267 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
   const forkedFromStmt = scope.prepare("UPDATE session SET forked_from_slug = ?, forked_at = ?, fork_cut_at = ? WHERE project_id = @project_id AND slug = ?")
   const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ? WHERE project_id = @project_id AND slug = ?")
+  // ---- A TAKEOVER (router takeoverThread) ----
+  const continuedFromStmt = scope.prepare<[string], { slug: string; title: string | null; continued_from_slug: string; continued_at: string | null }>(
+    "SELECT slug, title, continued_from_slug, continued_at FROM session WHERE project_id = @project_id AND slug = ? AND continued_from_slug IS NOT NULL",
+  )
+  const continuedIntoStmt = scope.prepare<[string], { slug: string; title: string | null; continued_at: string | null }>(
+    "SELECT slug, title, continued_at FROM session WHERE project_id = @project_id AND continued_from_slug = ? ORDER BY continued_at, slug",
+  )
+  const sessionTitleStmt = scope.prepare<[string], { title: string | null }>("SELECT title FROM session WHERE project_id = @project_id AND slug = ?")
+  // Only what is still LIVE moves: an armed timer or watcher, an open question. A fired, dropped or
+  // answered row is the source's history, and stays with the transcript it belongs to.
+  const armedTimerIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM thread_timer WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const moveTimersStmt = scope.prepare("UPDATE thread_timer SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const armedPrWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM pr_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const movePrWatchesStmt = scope.prepare("UPDATE pr_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const armedCommandWatchIdsStmt = scope.prepare<[string], { id: string }>("SELECT id FROM command_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  const moveCommandWatchesStmt = scope.prepare("UPDATE command_watch SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed'")
+  // An open question is WITHDRAWN on the source and asked again on the caller, rather than re-keyed. The
+  // source's own transcript still carries the fence that asked it, and a withdrawn row is what draws that
+  // fence as closed (threadSettledQuestions `closed`), takes no answer (answerThreadQuestion is guarded on
+  // `open`), and keeps a refold of the source from registering it again (question-fences handleIndex). The
+  // copy keeps the spec and the worker's handle, so the new worker can restate it under the same id.
+  // RE-STAMPED to the takeover: a card sits at the rest after the instant it was asked (web questionAnchor),
+  // and the new thread's transcript holds nothing that old. Asked "now", it draws at the new worker's next
+  // rest, and it stands as the thread's ask until the human next types (question-fences standingQuestions).
+  const openQuestionRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null }>(
+    "SELECT id, spec, handle FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state = 'open' ORDER BY asked_at, id",
+  )
+  const withdrawMovedQuestionStmt = scope.prepare("UPDATE thread_question SET state = 'withdrawn', settled_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
+  // A SETTLEMENT NOT YET DELIVERED: the human answered (or dismissed) while the source was stopped on its
+  // limit, so the answer is stored and waits for a worker to hand it to. The scheduler never hands it to an
+  // archived thread (evalQuestionAnswers), so on the source it would wait forever. It is COPIED onto the
+  // caller, settled as it was and undelivered, and the scheduler delivers the copy there like any other.
+  // The source keeps its row, answer and all, for its own history, marked delivered so a reopened source
+  // never delivers it a second time: it was delivered, to the thread now doing the work.
+  const undeliveredSettlementRowsStmt = scope.prepare<[string], { id: string; spec: string; handle: string | null; carried_handle: string | null; carried_spec: string | null; state: string; answer: string | null; settled_at: number | null }>(
+    "SELECT id, spec, handle, carried_handle, carried_spec, state, answer, settled_at FROM thread_question WHERE project_id = @project_id AND thread_slug = ? AND state IN ('answered', 'dismissed') AND delivered = 0 ORDER BY asked_at, rowid",
+  )
+  const insertCarriedSettlementStmt = scope.prepare(`
+    INSERT INTO thread_question (project_id, id, thread_slug, spec, state, answer, delivered, handle, carried_handle, carried_spec, asked_at, settled_at)
+    VALUES (@project_id, @id, @slug, @spec, @state, @answer, 0, NULL, @carriedHandle, @carriedSpec, @askedAtMs, @settledAtMs)
+  `)
+  const markCarriedSettlementStmt = scope.prepare("UPDATE thread_question SET delivered = 1 WHERE project_id = @project_id AND id = ? AND delivered = 0")
+  // THE CARRIED COPY SHARES NO NAME WITH THE CALLER'S QUESTIONS. The old thread's ids are its worker's,
+  // and the new worker writes its own, so one id can mean two questions; a copy answering to it would be
+  // found by the new thread's fences, references and `unask` in place of its own question. So the copy's
+  // id is CARRIED_QUESTION_ID_PREFIX (no worker id can begin with it), its handle is null and its spec has
+  // no ids in it. The old ids ride in carried_handle / carried_spec, which only the answer wake reads.
+  const withoutQuestionIds = (spec: string): string => {
+    const strip = (q: Record<string, unknown>): Record<string, unknown> => {
+      const { handle: _handle, options, ...rest } = q
+      return {
+        ...rest,
+        ...(Array.isArray(options) ? {
+          options: options.map((o: Record<string, unknown>) => Array.isArray(o.followUps) ? { ...o, followUps: o.followUps.map(strip) } : o),
+        } : {}),
+      }
+    }
+    try { return JSON.stringify(strip(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
+  }
+  // THE IDS A QUESTION IS NAMED BY ON THE CALLER: in its answer or dismissal wake, and, for a row of the
+  // caller's own, in every lookup by name. The root's (a carried row's old id, else its handle) and each id
+  // in its tree (the carried spec where there is one), lowercased, as the fence index reads them
+  // (question-fences rowNames).
+  type NamedRow = { handle: string | null; spec: string; carried_handle?: string | null; carried_spec?: string | null }
+  const callerQuestionRowsStmt = scope.prepare<[string], NamedRow>("SELECT handle, spec, carried_handle, carried_spec FROM thread_question WHERE project_id = @project_id AND thread_slug = ?")
+  const questionIds = (row: NamedRow): string[] => {
+    const root = row.carried_handle ?? row.handle
+    const out = root ? [root] : []
+    const walk = (q: unknown) => {
+      if (!q || typeof q !== "object") return
+      const node = q as { handle?: unknown; options?: unknown }
+      if (typeof node.handle === "string") out.push(node.handle)
+      if (Array.isArray(node.options)) for (const o of node.options) if (o && Array.isArray(o.followUps)) for (const f of o.followUps) walk(f)
+    }
+    try { walk(JSON.parse(row.carried_spec ?? row.spec)) } catch { /* unreadable: no ids */ }
+    return [...new Set(out.map((id) => id.toLowerCase()))]
+  }
+  // ONE NAME, ONE QUESTION, ON THE CALLER. Everything a takeover brings (each open question asked again,
+  // each answer or dismissal still owed) keeps its ids where it can, and takes the first free
+  // `<id>-2`, `-3`, … (valid in the worker id grammar, at most 64 characters) where the name is already
+  // RESERVED: by any question the caller ever had, in any state, carried ones included, or by anything
+  // this same takeover has already placed. One item at a time, its own kept names reserved before its
+  // renamed ones are picked, so a rename never lands on a name of the same tree. Run inside the transfer
+  // transaction, once: the handoff, the reply and every wake read the map it returns.
+  const allocateQuestionIds = (names: readonly string[], reserved: Set<string>): Map<string, string> => {
+    const renames = new Map<string, string>()
+    const clashing = names.filter((name) => reserved.has(name))
+    for (const name of names) if (!reserved.has(name)) reserved.add(name)
+    for (const name of clashing) {
+      let next = name
+      for (let n = 2; reserved.has(next); n++) next = `${name.slice(0, 64 - `-${n}`.length)}-${n}`
+      reserved.add(next)
+      renames.set(name, next)
+    }
+    return renames
+  }
+  const renameQuestionIds = (spec: string, renames: ReadonlyMap<string, string>): string => {
+    const walk = (q: Record<string, unknown>): Record<string, unknown> => {
+      const handle = typeof q.handle === "string" ? renames.get(q.handle.toLowerCase()) ?? q.handle : q.handle
+      const options = Array.isArray(q.options)
+        ? q.options.map((o: Record<string, unknown>) => Array.isArray(o.followUps) ? { ...o, followUps: o.followUps.map(walk) } : o)
+        : q.options
+      return { ...q, ...(handle !== undefined ? { handle } : {}), ...(options !== undefined ? { options } : {}) }
+    }
+    try { return JSON.stringify(walk(JSON.parse(spec) as Record<string, unknown>)) } catch { return spec }
+  }
+  const worktreeRowsStmt = scope.prepare<[string], { id: string; path: string }>("SELECT id, path FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at")
+  // OR IGNORE, then the leftovers dropped: a checkout (or a link label) the caller already registered keeps
+  // the caller's own row.
+  const moveWorktreesStmt = scope.prepare("UPDATE OR IGNORE thread_worktree SET thread_slug = ? WHERE project_id = @project_id AND thread_slug = ?")
+  const dropWorktreesStmt = scope.prepare("DELETE FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ?")
+  // A saved link moves under its own label, unless the caller already saved one by that label. The same
+  // target twice is one link, and the source's copy goes. A DIFFERENT target keeps both: the source's
+  // moves under the first free `<label> (2)`, `(3)`, … so neither URL is lost.
+  const linkRowsStmt = scope.prepare<[string], { id: string; label: string; target: string }>("SELECT id, label, target FROM thread_link WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id")
+  const linkByLabelStmt = scope.prepare<[string, string], { target: string }>("SELECT target FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND label = ?")
+  const moveLinkStmt = scope.prepare("UPDATE thread_link SET thread_slug = ?, label = ? WHERE project_id = @project_id AND id = ?")
+  const dropLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND id = ?")
+  const childSlugsStmt = scope.prepare<[string], { slug: string }>("SELECT slug FROM session WHERE project_id = @project_id AND parent_slug = ?")
+  // The caller is left out of its own move: were it the source's child, the move would make it its own
+  // parent. Its own parent is cleared only when the move would close a loop (below); any other stays.
+  const moveChildrenStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND parent_slug = ? AND slug != ?")
+  // The goal is COPIED as a fresh arming (armed now, nothing fired yet) onto a caller with none, then
+  // cleared on the source. A caller that already has a goal of its own keeps it.
+  const copyGoalStmt = scope.prepare(`
+    UPDATE session SET
+      recurring_prompt = src.recurring_prompt,
+      recurring_on_rest = src.recurring_on_rest,
+      recurring_on_schedule = src.recurring_on_schedule,
+      recurring_on_compact = src.recurring_on_compact,
+      recurring_interval_ms = src.recurring_interval_ms,
+      recurring_armed_at = @at,
+      recurring_rest_fired_at = NULL,
+      recurring_schedule_fired_at = NULL,
+      recurring_compact_fired_at = NULL
+    FROM (SELECT recurring_prompt, recurring_on_rest, recurring_on_schedule, recurring_on_compact, recurring_interval_ms
+          FROM session WHERE project_id = @project_id AND slug = @from) AS src
+    WHERE session.project_id = @project_id AND session.slug = @to
+  `)
+  const clearGoalStmt = scope.prepare(`
+    UPDATE session SET recurring_prompt = NULL, recurring_on_rest = 0, recurring_on_schedule = 0, recurring_on_compact = 0,
+      recurring_interval_ms = NULL, recurring_armed_at = NULL, recurring_rest_fired_at = NULL,
+      recurring_schedule_fired_at = NULL, recurring_compact_fired_at = NULL
+    WHERE project_id = @project_id AND slug = ?
+  `)
+  // The title travels with its provenance, so a worker title stays the worker's to change and a human's
+  // stays locked: the new thread is the same work under the same name.
+  const copyTitleStmt = scope.prepare(`
+    UPDATE session SET title = src.title, title_auto = src.title_auto, title_locked = src.title_locked, title_agent = src.title_agent
+    FROM (SELECT title, title_auto, title_locked, title_agent FROM session WHERE project_id = @project_id AND slug = @from AND title IS NOT NULL) AS src
+    WHERE session.project_id = @project_id AND session.slug = @to
+  `)
+  const movePinStmt = scope.prepare(`
+    UPDATE session SET pinned_at = src.pinned_at
+    FROM (SELECT pinned_at FROM session WHERE project_id = @project_id AND slug = @from AND pinned_at IS NOT NULL) AS src
+    WHERE session.project_id = @project_id AND session.slug = @to
+  `)
+  const clearPinStmt = scope.prepare("UPDATE session SET pinned_at = NULL WHERE project_id = @project_id AND slug = ?")
+  const linkContinuedStmt = scope.prepare("UPDATE session SET continued_from_slug = ?, continued_at = ?, continued_moves = ? WHERE project_id = @project_id AND slug = ?")
+  const takeOverThreadTxn = db.transaction((move: { from: string; to: string; atMs: number }): TakeoverMoves => {
+    const { from, to, atMs } = move
+    const at = new Date(atMs).toISOString()
+    // Asked again INSIDE the transaction, so two takeovers racing past the router's own checks cannot both
+    // commit: the second finds the first's link and moves nothing.
+    if (continuedIntoStmt.all(from).length > 0) throw new Error(`${from} was already taken over`)
+    if (continuedFromStmt.get(to)) throw new Error(`${to} already continues another thread`)
+    const ids = (rows: { id: string }[]) => rows.map((r) => r.id)
+    const timers = ids(armedTimerIdsStmt.all(from))
+    moveTimersStmt.run(to, from)
+    const prWatches = ids(armedPrWatchIdsStmt.all(from))
+    movePrWatchesStmt.run(to, from)
+    const commandWatches = ids(armedCommandWatchIdsStmt.all(from))
+    moveCommandWatchesStmt.run(to, from)
+    const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+    // Every name the caller already answers to, then each item placed (allocateQuestionIds): the open
+    // questions first, since the new worker will name those, then the settlements still owed.
+    const reserved = new Set(callerQuestionRowsStmt.all(to).flatMap(questionIds))
+    const renamedQuestions: QuestionRename[] = []
+    const placed = (row: NamedRow, state: QuestionRename["state"]) => {
+      const renames = allocateQuestionIds(questionIds(row), reserved)
+      for (const [from, to] of renames) renamedQuestions.push({ from, to, state })
+      return renames
+    }
+    const renamed = (name: string | null | undefined, renames: ReadonlyMap<string, string>) => name ? renames.get(name.toLowerCase()) ?? name : null
+    const questions = openQuestionRowsStmt.all(from).map((q) => {
+      withdrawMovedQuestionStmt.run(atMs, q.id)
+      const id = newQuestionId()
+      const renames = placed(q, "open")
+      const handle = renamed(q.handle, renames)
+      askThreadQuestionStmt.run({ id, slug: to, spec: renames.size ? renameQuestionIds(q.spec, renames) : q.spec, handle, askedAtMs: atMs })
+      return { id, name: handle }
+    })
+    const answers = undeliveredSettlementRowsStmt.all(from).map((q) => {
+      const id = `${CARRIED_QUESTION_ID_PREFIX}${randomUUID().replace(/-/g, "").slice(0, 12)}`
+      // A settlement already carried here from an earlier takeover keeps the ids it was carried with.
+      const renames = placed(q, q.state === "dismissed" ? "dismissed" : "answered")
+      const spec = q.carried_spec ?? q.spec
+      insertCarriedSettlementStmt.run({
+        id, slug: to, spec: withoutQuestionIds(q.spec), state: q.state, answer: q.answer,
+        carriedHandle: renamed(q.carried_handle ?? q.handle, renames), carriedSpec: renames.size ? renameQuestionIds(spec, renames) : spec,
+        // Settled, as far as the new thread can tell, when it got it: its answer-in-flight card and the
+        // sign-off guard compare a settlement against the thread's own last human message, which on the
+        // thread that took over is always later than the old answer (board.ts answersInFlight).
+        askedAtMs: atMs, settledAtMs: atMs,
+      })
+      markCarriedSettlementStmt.run(q.id)
+      return id
+    })
+    const worktrees = worktreeRowsStmt.all(from)
+    moveWorktreesStmt.run(to, from)
+    dropWorktreesStmt.run(from)
+    const links: string[] = []
+    const relabeledLinks: { id: string; label: string }[] = []
+    for (const link of linkRowsStmt.all(from)) {
+      const taken = linkByLabelStmt.get(to, link.label)
+      if (taken?.target === link.target) {
+        dropLinkStmt.run(link.id)
+        continue
+      }
+      let label = link.label
+      for (let n = 2; taken && linkByLabelStmt.get(to, label); n++) label = `${link.label} (${n})`
+      moveLinkStmt.run(to, label, link.id)
+      links.push(link.id)
+      if (label !== link.label) relabeledLinks.push({ id: link.id, label })
+    }
+    const children = childSlugsStmt.all(from).map((r) => r.slug).filter((slug) => slug !== to)
+    // NO PARENT CYCLE. The source's children now report to the caller, so if the caller's own chain of
+    // parents runs through the source or one of those children, the move closes a loop and a handoff
+    // would go round it for ever: the caller as the source's child (its parent becomes itself), or as a
+    // grandchild after an earlier takeover gave it a parent among them. The caller's OWN parent link is
+    // the one cut, so it reports to the human from now on. The alternative, leaving that child under the
+    // archived source, would send its report to a thread nothing reads.
+    const moving = new Set([from, ...children])
+    const seen = new Set([to])
+    let closesLoop = false
+    for (let up = selOne.get(to)?.parent_slug; up && !seen.has(up); up = selOne.get(up)?.parent_slug) {
+      if (moving.has(up)) { closesLoop = true; break }
+      seen.add(up)
+    }
+    moveChildrenStmt.run(to, from, to)
+    if (closesLoop) parentSlugStmt.run(null, to)
+    const source = selOne.get(from)
+    const target = selOne.get(to)
+    const sourceGoal = !!source?.recurring_prompt
+    const goalKept = sourceGoal && !!target?.recurring_prompt
+    const goal = sourceGoal && !goalKept
+    if (goal) {
+      copyGoalStmt.run({ from, to, at })
+      clearGoalStmt.run(from)
+    }
+    copyTitleStmt.run({ from, to })
+    const pinned = !!source?.pinned_at
+    if (pinned) {
+      movePinStmt.run({ from, to })
+      clearPinStmt.run(from)
+    }
+    const moves: TakeoverMoves = { timers, prWatches, commandWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
+    const committed: CommittedTakeover = { ...moves, ...(source ? { source: { slug: from, sessionId: source.session_id } } : {}) }
+    linkContinuedStmt.run(from, at, JSON.stringify(committed), to)
+    return moves
+  })
   // Stamps profile_set_at alongside model/effort: the OPERATOR's set-time. Both backends' setThreadProfile
   // paths write through here, and the stamp is what marks the pair as CHOSEN rather than observed — the
   // board reads it to keep the composer selector on the pick (resolveSessionProfile), and the observed
@@ -2969,6 +3326,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
     fork_cut_at: row.fork_cut_at ?? null,
     child_reported_at: row.child_reported_at ?? null,
     held_releases: row.held_releases ?? null,
+    continued_from_slug: row.continued_from_slug ?? null,
+    continued_at: row.continued_at ?? null,
+    continued_moves: row.continued_moves ?? null,
   })
 
   const getAdoptionRuntimeSnapshot = db.transaction((slug: string) => ({
@@ -3550,6 +3910,21 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
     setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
     setForkedFrom: (slug, fromSlug, at, cutAt) => void forkedFromStmt.run(fromSlug, at, cutAt, slug),
+    threadContinuations: (slug) => {
+      const titled = (s: string, title: string | null | undefined) => title?.trim() || s
+      const own = continuedFromStmt.get(slug)
+      const from = own
+        ? { slug: own.continued_from_slug, title: titled(own.continued_from_slug, sessionTitleStmt.get(own.continued_from_slug)?.title), at: own.continued_at ?? new Date(0).toISOString() }
+        : undefined
+      const into = continuedIntoStmt.all(slug).map((r) => ({ slug: r.slug, title: titled(r.slug, r.title), at: r.continued_at ?? new Date(0).toISOString() }))
+      return { ...(from ? { from } : {}), into }
+    },
+    takeOverThread: (move) => takeOverThreadTxn(move),
+    continuedMoves: (slug) => {
+      const raw = selOne.get(slug)?.continued_moves
+      if (!raw) return undefined
+      try { return JSON.parse(raw) as CommittedTakeover } catch { return undefined }
+    },
     setChildReportedAt: (slug, at) => void childReportedStmt.run(at, slug),
     setProfile: (slug, model, effort) => void profileStmt.run(model, effort, new Date().toISOString(), slug),
     setPermissionMode: (slug, permissionMode) => void permissionModeStmt.run(permissionMode, new Date().toISOString(), slug),

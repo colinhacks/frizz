@@ -53,13 +53,13 @@ test("settings save themselves — no Save button, no Cancel, no unsaved marker"
   // Closing must not strand the keystrokes still sitting in the debounce.
   const close = source.slice(source.indexOf("function close()"), source.indexOf("async function toggleNotifications"))
   assert.match(close, /flush\(\)/)
-  // Writes are serialized: a whole-object payload delivered out of order silently reverts settings.
+  // Writes are serialized, page-wide: a whole-object payload delivered out of order silently reverts settings.
   // And every write is a react-query mutation under one key, so a dispatch surface can wait on it.
-  assert.match(autosaveSource, /chain\.current = chain\.current\s*\n\s*\.then\(\(\) => writeRef\.current\.mutateAsync\(next\)\)/)
+  assert.match(autosaveSource, /const chained = writes\.then<[^>]+>\(\(\) => \(superseded\(\) \? SKIPPED : writeRef\.current\.mutateAsync\(next\)\)\)\n\s*writes = chained/)
   assert.match(autosaveSource, /export const SETTINGS_WRITE_KEY = \["settingsSet"\] as const/)
   assert.match(autosaveSource, /mutationKey: \[\.\.\.SETTINGS_WRITE_KEY\], mutationFn: writeSettings \}\)/)
   // And each write goes to the project it was queued for (hooks/useSettingsAutosave.test.ts).
-  assert.match(autosaveSource, /pending\.current = \{ project, settings \}/)
+  assert.match(autosaveSource, /pending\.current = \{ project, settings, where: writeTarget\(project\) \}/)
 })
 
 test("the drawer no longer duplicates the composer's controls or offers vestigial toggles", () => {

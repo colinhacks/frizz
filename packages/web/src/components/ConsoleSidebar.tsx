@@ -11,6 +11,7 @@ import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
+import { CONSOLE_MIRROR, writeRailHeight } from "../lib/sidebarPresence.ts"
 import {
   RUNNING_CAP,
   consoleCardOrder,
@@ -123,6 +124,11 @@ export function ConsoleSidebar() {
   const done = useDoneList(doneBand, boardThreads)
   const doneTotal = useDoneTotal(doneBand.length, boardThreads)
   const { railRef, activeId } = usePaneMarker()
+  // The rail's height, for the placeholder the next load draws before the board (BoardSkeleton.tsx), as
+  // Sidebar.tsx keeps its project's.
+  useEffect(() => {
+    if (railRef.current) writeRailHeight(CONSOLE_MIRROR, railRef.current.scrollHeight)
+  })
   // By status and by project are two different lists, so a switch opens the new one at its top
   // (scrollViews.guard.test.ts). Its chip is the list's first item, so this is seldom far.
   useLayoutEffect(() => {

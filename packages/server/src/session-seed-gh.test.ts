@@ -95,7 +95,7 @@ test("signed-out gh with keyward on PATH gets the Keyward block, and keyward is 
   assert.match(context, /⟦gh available through Keyward⟧/)
   assert.doesNotMatch(context, /⟦gh available⟧/)
   assert.match(context, /`keyward --reason "<what this command is for>" -- gh …`/)
-  assert.match(context, /10 minutes/)
+  assert.match(context, /grant period, forever grant or YOLO mode/)
   assert.match(context, /BATCH/)
   assert.match(context, /`keyward: not released:`.*STOP and report it to the human; NEVER retry/)
   assert.match(context, /frizzctl watch-pr add` \/ `frizzctl watch-issue add`/)

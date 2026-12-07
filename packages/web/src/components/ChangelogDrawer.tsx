@@ -9,13 +9,12 @@ import { useInnerHtml } from "../lib/innerHtml.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { BackStep } from "../lib/backDismiss.ts"
-import { PACKAGE_LABEL, releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
+import { releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
 import { mdToHtml } from "../lib/markdown.ts"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { ExternalMark } from "./ui/ExternalMark.tsx"
-import { SheetLoader } from "./FrizzLoader.tsx"
-import { SegmentedControl } from "./ui/SegmentedControl.tsx"
+import { CHANGELOG_CLASS, ChangelogPackageSwitch, ChangelogScroller, ReleaseListSkeleton, ReleasePageSkeleton } from "./SheetSkeleton.tsx"
 
 /**
  * FRIZZ'S RELEASE NOTES, IN FRIZZ (2026-12-03). The server reads them from the project's GitHub releases
@@ -45,11 +44,6 @@ export function ChangelogDrawer({ id, at, depth, widthDepth }: { id: number; at?
     </Sheet>
   )
 }
-
-const PRODUCT_OPTIONS = [
-  { value: "server", label: PACKAGE_LABEL.server },
-  { value: "shell", label: PACKAGE_LABEL.shell },
-] as const
 
 /** The changelog's own scroll: the list, or one release. It fills the rest of its host's column. */
 export function ChangelogView({ nav }: { nav: ChangelogNav }) {
@@ -109,31 +103,34 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   const note = changelog.data?.error
 
   return (
-    <div ref={scroller} data-scroll-view={nav.release ?? nav.product} data-changelog className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+    <ChangelogScroller ref={scroller} view={nav.release ?? nav.product}>
       {/* A release's page is a step of its own on a phone, so Back returns to the list as its ‹ does. Older
           and Newer move within the step: Back from any of them is the list. */}
       {nav.release ? <BackStep enabled={phone} onBack={nav.back} /> : null}
-      {changelog.isLoading ? (
-        <SheetLoader label="Loading changelog" />
-      ) : changelog.error ? (
+      {changelog.error ? (
         <Notice danger>Couldn’t load the changelog: {(changelog.error as Error).message}</Notice>
-      ) : entries.length === 0 ? (
+      ) : !changelog.isLoading && entries.length === 0 ? (
         <Notice>{changelog.data?.error ?? "No releases yet."}</Notice>
       ) : nav.release ? (
-        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <SheetLoader label="Loading changelog" />
+        // No entry yet: the changelog's first read, or a release asked for by name that is still being fetched.
+        entry ? <ReleasePage entry={entry} entries={entries} standing={releaseStanding(entry, status)} onOpen={open} /> : <ReleasePageSkeleton />
       ) : (
-        <div className="px-5 pb-5 pt-3 phone:px-4">
+        <div className={CHANGELOG_CLASS.page}>
           {unpublished ? <p data-changelog-unpublished className="mb-3 text-[13px] text-muted">{`The notes for ${releaseTitle(unpublished)} aren’t published yet.`}</p> : null}
-          <SegmentedControl label="Package" value={nav.product} options={PRODUCT_OPTIONS} onChange={switchProduct} size="auto" className="w-full" />
-          <ul data-changelog-list className="mt-2">
-            {entries.filter((candidate) => candidate.package === nav.product).map((candidate) => (
-              <ReleaseRow key={entryKey(candidate)} entry={candidate} standing={releaseStanding(candidate, status)} onOpen={open} />
-            ))}
-          </ul>
+          <ChangelogPackageSwitch product={nav.product} onChange={switchProduct} />
+          {changelog.isLoading ? (
+            <ReleaseListSkeleton />
+          ) : (
+            <ul data-changelog-list className={CHANGELOG_CLASS.list}>
+              {entries.filter((candidate) => candidate.package === nav.product).map((candidate) => (
+                <ReleaseRow key={entryKey(candidate)} entry={candidate} standing={releaseStanding(candidate, status)} onOpen={open} />
+              ))}
+            </ul>
+          )}
           {note ? <p className="mt-3 text-center text-[12px] text-muted-60 phone:text-[13px]">{note}</p> : null}
         </div>
       )}
-    </div>
+    </ChangelogScroller>
   )
 }
 
@@ -169,20 +166,20 @@ function Standing({ standing, lift = false }: { standing: ReleaseStanding; lift?
 
 function ReleaseRow({ entry, standing, onOpen }: { entry: ChangelogEntry; standing: ReleaseStanding; onOpen: (key: string) => void }) {
   return (
-    <li className="border-b border-border/60 last:border-b-0">
+    <li className={CHANGELOG_CLASS.row}>
       <button
         type="button"
         data-changelog-row={entryKey(entry)}
         onClick={() => onOpen(entryKey(entry))}
-        className="-mx-2 flex w-[calc(100%+16px)] items-center gap-2 rounded-md px-2 py-2.5 text-left outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:py-3 phone:active:bg-hover"
+        className={`${CHANGELOG_CLASS.rowBox} rounded-md text-left outline-none hover:bg-hover focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:active:bg-hover`}
       >
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="text-[13.5px] font-semibold tabular-nums text-fg phone:text-[16px]">{entry.version}</span>
+            <span className={`${CHANGELOG_CLASS.version} text-fg`}>{entry.version}</span>
             <Standing standing={standing} lift />
-            <ReleaseTime iso={entry.publishedAt} className="ml-auto shrink-0 text-[12px] tabular-nums text-muted phone:text-[13.5px]" />
+            <ReleaseTime iso={entry.publishedAt} className={`${CHANGELOG_CLASS.date} ml-auto shrink-0 text-muted`} />
           </div>
-          {entry.summary ? <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-[1.45] text-muted phone:text-[14px]">{plainSummary(entry.summary)}</p> : null}
+          {entry.summary ? <p className={`${CHANGELOG_CLASS.summary} line-clamp-2 text-muted`}>{plainSummary(entry.summary)}</p> : null}
         </div>
         <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-60" />
       </button>
@@ -198,8 +195,8 @@ function ReleasePage({ entry, entries, standing, onOpen }: { entry: ChangelogEnt
   const inner = useInnerHtml(html)
   const { older, newer } = neighbors(entries, entry)
   return (
-    <article data-release={entryKey(entry)} className="px-5 pb-5 pt-3 phone:px-4">
-      <div className="mb-3 flex items-baseline gap-2 text-[12px] text-muted phone:text-[13.5px]">
+    <article data-release={entryKey(entry)} className={CHANGELOG_CLASS.page}>
+      <div className={`${CHANGELOG_CLASS.meta} text-muted`}>
         <Standing standing={standing} />
         <ReleaseTime iso={entry.publishedAt} full className="tabular-nums" />
         <a
