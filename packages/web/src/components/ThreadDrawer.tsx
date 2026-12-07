@@ -8,6 +8,7 @@ import { useInnerHtml } from "../lib/innerHtml.ts"
 import { stripFrontmatter } from "../lib/markdown.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { canAdoptThread } from "../lib/adoption.ts"
+import { useIsMobile } from "../lib/mobile.ts"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { Composer } from "./Composer.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
@@ -52,6 +53,7 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
   // in place — the chat view's "Session starting…" spinner covers the spawn.
   const thread = threadBySlug(snap.board as BoardSnapshot | null, slug)
   const adoptable = canAdoptThread(thread)
+  const phone = useIsMobile()
   const projectDir = useProjectDir()
   const messageKey = draftKey.adopt(projectDir, slug)
   const [message, setMessage, clearMessage] = useDraft(messageKey)
@@ -109,12 +111,15 @@ export function ThreadDrawer({ id, slug, title, depth, widthDepth }: { id: numbe
             )}
           </div>
           {/* Session-less: the bottom-pinned no-session notice + composer (the affordance to start work). */}
+          {/* On a phone the box is the thread's phone bar (Composer's "bar" layout), which pads for the home
+              indicator and the keyboard itself; the desktop box's 13px field made iOS zoom the page. */}
           {adoptable && (
-            <div className="shrink-0 border-t border-border/60 px-5 pb-4 pt-3">
-              <p className="mb-2.5 text-[11.5px] text-muted-80">
+            <div className={phone ? "shrink-0 border-t border-border/60 bg-bg" : "shrink-0 border-t border-border/60 px-5 pb-4 pt-3"}>
+              <p className={phone ? "px-4 pt-3 text-[13px] leading-[18px] text-muted-80" : "mb-2.5 text-[11.5px] text-muted-80"}>
                 No session is attached to this thread yet. Send a message below to start one on this plan.
               </p>
               <Composer
+                phone={phone ? { layout: "bar" } : undefined}
                 surface="adoptComposer"
                 value={message}
                 onChange={setMessage}

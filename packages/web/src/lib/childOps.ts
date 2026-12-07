@@ -206,27 +206,12 @@ function compactCount(n: number | undefined): string | undefined {
 // to retire it. WHICH rows may carry it is a property of the ROW (a direct child with an id — see
 // lib/dismissChildOp.ts), never of the surface it happens to be rendered on.
 //
-// The copy is per-STATE, because the × does two different honest things and must claim only the one it
-// will actually do. This is the second half of the maintainer's 2026-07-30 ruling — first "the X button
-// didn't actually kill the sub-agent", then, when a shell's × cleared the row and confessed in a toast
-// that the work was probably still going: "We shouldn't show the X if it doesn't fucking work."
-//
-//   RUNNING  — the row is only given a × when the server says the child is STOPPABLE
-//              (lib/dismissChildOp.ts), so here the word can be "stop" and mean it. It now names the
-//              SUBTREE, because that is what the click ends: a stop that reached only the named agent
-//              left its own fan-out running and reporting back into this thread, so the server walks
-//              the descendants too (router.ts stopSubAgentSubtree). Under-claiming a destructive scope
-//              is the same failure as over-claiming one — the operator has to know what the × takes.
-//   STALE / RESTED — nothing is running to stop. The × retires a finished op from tracking, which is
-//              the phantom escape hatch it was built for, so it says "clear" and promises nothing more.
-//
-// A running row that cannot be stopped carries no × at all, so no wording is needed for it — the
-// absence IS the honesty.
-export const CHILD_DISMISS_TITLE = {
-  running: "Stop — end this operation and everything it spawned, then clear the row",
-  settled: "Clear — stop tracking this finished operation",
-} as const
-export const CHILD_DISMISS_VERB = { running: "Stop", settled: "Clear" } as const
+// It CLEARS: it retires a stale or rested op from tracking, the phantom escape hatch it was built for,
+// and promises nothing more. A running row carries none. It stopped a running child until 2026-12-04, when
+// the maintainer took every stop out of the board ("most like first-party harnesses don't have like a stop
+// button"): the reader tells the worker instead. See AGENTS.md § Prompt first.
+export const CHILD_DISMISS_TITLE = "Clear — stop tracking this finished operation"
+export const CHILD_DISMISS_VERB = "Clear"
 // A child thread's row carries no × (it is a thread: it is stopped or archived from its own drawer, and
 // its parent steers it), so its noun is here only to keep the record total over ChildOpKind.
 export const CHILD_DISMISS_NOUN = { AGENT: "sub-agent", SHELL: "background shell", GITHUB: "PR watcher", COMMAND: "monitor", TIMER: "timer", CHILD: "child thread" } as const

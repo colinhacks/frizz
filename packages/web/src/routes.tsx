@@ -6,7 +6,7 @@ import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, usePar
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
 import { ProjectGrid } from "./components/ProjectGrid.tsx"
-import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
+import { ProjectRail, railInsetClass } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
@@ -15,7 +15,7 @@ import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
-import { useProjectRailOnPage, useProjectRailVisible } from "./lib/projectRail.ts"
+import { useProjectRailOnPage, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
@@ -62,6 +62,7 @@ function RootLayout() {
   // so leaving the page does not rebuild it, but hidden, and the page takes no inset for it. Which pages
   // those are is lib/projectRail.ts `routeShowsRail`, the same answer the rail's own foot reads.
   const railVisible = useProjectRailOnPage()
+  const railStyle = useProjectRailStyle()
   return (
     <TooltipProvider>
       {/* Outside the <Outlet/> on purpose: this is the element that must survive the navigation.
@@ -75,7 +76,7 @@ function RootLayout() {
       {/* `data-page-root` names the page for the page lock's root pin (lib/pageScrollLock pinPageRoot),
           which lifts it by the reader's offset. Named, not found by position: the rail's wrapper above is
           `#root`'s first child whenever the rail is on. */}
-      <div data-page-root="" className={railVisible ? RAIL_INSET_CLASS : undefined}>
+      <div data-page-root="" className={railVisible ? railInsetClass(railStyle) : undefined}>
         <Outlet />
       </div>
       {/* HOSTED BY THE LAYOUT, not by the board: the toaster lived inside <App/>, so `showToast` from

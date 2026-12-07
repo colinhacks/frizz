@@ -122,5 +122,5 @@ test("nothing is left standing before the title in the /full header", () => {
   // there and why it does not.
   assert.ok(!/<ArrowLeft\b/.test(chatView), "ThreadHeader must not render an ArrowLeft back button")
   assert.ok(!/^import .*\bArrowLeft\b.*from "lucide-react"/m.test(chatView), "and must not still import the glyph")
-  assert.match(chatView, /collapse=\{showReturnToQueue\}/, "the /full page passes the closing half to HeaderActions instead")
+  assert.match(chatView, /collapse=\{showReturnToQueue && !pane\}/, "the /full page passes the closing half to HeaderActions instead")
 })

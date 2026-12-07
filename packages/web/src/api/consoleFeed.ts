@@ -129,6 +129,7 @@ export function keyThread(project: string, t: ThreadView): ThreadView {
     id: threadKey(project, t.id),
     dependsOn: t.dependsOn.map((slug) => threadKey(project, slug)),
     ...(t.parentSlug ? { parentSlug: threadKey(project, t.parentSlug) } : {}),
+    ...(t.forkedFrom?.slug ? { forkedFrom: { ...t.forkedFrom, slug: threadKey(project, t.forkedFrom.slug) } } : {}),
   }])[0]
 }
 
@@ -148,6 +149,7 @@ export function unkeyThread(t: ThreadView): ThreadView {
     id: slugOf(t.id),
     dependsOn: t.dependsOn.map(slugOf),
     ...(t.parentSlug ? { parentSlug: slugOf(t.parentSlug) } : {}),
+    ...(t.forkedFrom?.slug ? { forkedFrom: { ...t.forkedFrom, slug: slugOf(t.forkedFrom.slug) } } : {}),
   }
 }
 

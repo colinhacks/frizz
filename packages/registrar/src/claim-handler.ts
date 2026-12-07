@@ -1,6 +1,7 @@
 import {
   CLAIM_LEASE_MS,
   claimLeaseExpired,
+  ED25519_ONLY_CUTOFF_MS,
   isAnonymousClaimName,
   isKeysOwnAnonymousName,
   tunnelNameForClaim,
@@ -26,6 +27,12 @@ export interface ClaimRecord {
   renewedAt: number
   /** The GitHub user id this name was claimed under. Numeric, so a rename does not free the limit. */
   githubId?: number
+  /**
+   * base64url of the ML-DSA-65 public key bound to this name beside `pubkey`. Absent on a name claimed
+   * before 2026-12-04 that no hybrid claim has bound yet; once present, the registrar and the relay take
+   * nothing for this name without a signature from it (handleClaim, the relay's handshakeAccepted).
+   */
+  pq?: string
 }
 
 export interface ClaimStore {
@@ -150,6 +157,8 @@ export type ClaimFailure =
   | "too-many-claims"
   | "too-many-names"
   | "registrar-busy"
+  | "pq-key-mismatch"
+  | "post-quantum-too-late"
 
 export type ClaimOutcome =
   /** `token` is present only in tunnel mode; a relay board proves itself with its keypair instead. */
@@ -183,6 +192,13 @@ const MESSAGES: Record<ClaimFailure, string> = {
   "too-many-claims": "too many new names from this network just now — try again in an hour",
   "too-many-names": "frizz.sh has handed out all the new names it gives in an hour — try again later",
   "registrar-busy": "the registrar is busy with other claims — try again in a minute",
+  // What a board from before the post-quantum keys is told, in its own words: it shows `message` for a code it does not know.
+  "post-quantum-required":
+    "this version of Frizz is too old to keep a frizz.sh name: names now need a post-quantum signature. Update Frizz (stop it and run npx frizz again), then start it",
+  "pq-key-mismatch":
+    "this name is bound to another post-quantum key than this machine's identity-pq.key. Restore that file from a backup, or press R and claim a new frizz.sh name",
+  "post-quantum-too-late":
+    "this name never moved to a post-quantum key before Ed25519 alone stopped counting, so it can no longer be renewed. Press R and claim a new frizz.sh name",
 }
 
 /** The answer for a refusal, worded as the handler words it. The Worker's own early refusals use it too. */
@@ -203,12 +219,23 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
   const verdict = await verifyClaim(body, now)
   if (!verdict.ok) return reject(verdict.reason)
 
-  const { name, port, pubkey } = verdict.payload
+  const { name, port, pubkey, pq } = verdict.payload
   const hostname = `${name}.${deps.zone}`
   const existing = await deps.store.read(name)
   // A 20-character `[a-z2-7]` GitHub username carrying a GitHub token (or already bound to a GitHub id)
   // is a custom claim, not an anonymous name — otherwise its owner could never claim or take it back.
   const anonymous = isAnonymousClaimName(name) && verdict.payload.github === undefined && existing?.githubId === undefined
+
+  // POST-QUANTUM BINDING (2026-12-04; packages/shared/src/claim.ts says why). A name's ML-DSA key is bound
+  // by the first hybrid claim its Ed25519 key signs, while ED25519_ONLY_CUTOFF_MS is still ahead: that is the
+  // whole migration, and the one moment Ed25519 alone still vouches for anything. From then on the name
+  // takes nothing without that ML-DSA key. Another ML-DSA key under the same Ed25519 key (identity-pq.key
+  // lost, or someone who forged Ed25519 bound first), or a first one after the cutoff, is treated as another
+  // owner: a custom name goes back to whoever its GitHub account proves to be, and a random name is refused.
+  const sameEd25519 = existing?.pubkey === pubkey
+  if (sameEd25519 && pq === undefined && existing!.pq !== undefined) return reject("post-quantum-required")
+  const binds = sameEd25519 && pq !== undefined && existing!.pq === undefined && now < ED25519_ONLY_CUTOFF_MS
+  const otherPostQuantumKey = sameEd25519 && pq !== undefined && existing!.pq !== pq && !binds
 
   // A RANDOM NAME IS NEVER REUSED (maintainer, 2026-11-07: "there's plenty to go around"). Phones and
   // bookmarks keep pointing at a name after its board leaves it, and they send it their session cookies;
@@ -231,7 +258,7 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
   // Settled while deciding whether this claim may take the name from another key, and then not asked again.
   let proved: GithubIdentity | undefined
 
-  if (existing && existing.pubkey !== pubkey) {
+  if (existing && (existing.pubkey !== pubkey || otherPostQuantumKey)) {
     // A lapsed lease returns the name to the pool on demand, so a name frees up the moment someone
     // else wants it rather than when a cron happens to run. That is NOT a substitute for the sweeper
     // below: this branch only fires when somebody asks for this exact name, so a name nobody wants
@@ -252,7 +279,10 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
       // sides of a take-back hold a token for the SAME account, so a cancel tells the owner from the
       // thief no better than the take-back does. Revoking Frizz on GitHub is what ends a stolen token,
       // and after that only the owner can prove anything; a delay would only make the owner wait.
-      if (anonymous || existing.githubId === undefined || !deps.github) return reject("name-taken", 409)
+      if (anonymous || existing.githubId === undefined || !deps.github) {
+        if (otherPostQuantumKey) return reject(existing.pq !== undefined ? "pq-key-mismatch" : "post-quantum-too-late", 409)
+        return reject("name-taken", 409)
+      }
       const account = await proveAccount(verdict.payload.github, name, deps, now)
       if (!("who" in account)) return account.outcome
       if (account.who.id !== existing.githubId) return reject("name-taken", 409)
@@ -260,7 +290,7 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
     }
     releasing = existing
   } else if (existing) {
-    const renewed = await renew(existing, { name, hostname, port, pubkey }, deps, now)
+    const renewed = await renew(existing, { name, hostname, port, pubkey, pq }, deps, now)
     // The name a board serves is its key's one name, so coming back to a name it stepped off points
     // the key's index back at it, and the one-custom-name rule below sees the name actually in use.
     if (renewed.status === 200 && (await deps.store.readOwner(pubkey)) !== name) {
@@ -344,7 +374,7 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
   }
   if (staleOwner) await deps.store.removeOwner(pubkey)
 
-  return create({ name, hostname, port, pubkey, githubId }, deps, now)
+  return create({ name, hostname, port, pubkey, githubId, pq }, deps, now)
 }
 
 /**
@@ -376,6 +406,23 @@ interface ClaimTarget {
   port: number
   pubkey: string
   githubId?: number | undefined
+  /** The ML-DSA key the claim proved, if it was hybrid. */
+  pq?: string | undefined
+}
+
+/**
+ * The record a renewal writes. A hybrid renewal of a name with no ML-DSA key yet BINDS it (handleClaim
+ * decided that it may) and moves `claimedAt`, the relay's claim epoch: a relay location still caching the
+ * unbound record then refuses rather than let an Ed25519-only board back in (relay Board.fetch).
+ */
+function renewedRecord(existing: ClaimRecord, target: ClaimTarget, now: number): ClaimRecord {
+  const binding = target.pq !== undefined && existing.pq === undefined
+  return {
+    ...existing,
+    port: target.port,
+    renewedAt: now,
+    ...(binding ? { pq: target.pq, claimedAt: now } : {}),
+  }
 }
 
 async function renew(
@@ -384,9 +431,9 @@ async function renew(
   deps: ClaimDeps,
   now: number
 ): Promise<ClaimOutcome> {
-  // Relay mode: the lease is the only thing a renewal touches.
+  // Relay mode: the lease is the only thing a renewal touches, and a first ML-DSA key (renewedRecord).
   if (!deps.api) {
-    await deps.store.write(target.name, { ...existing, port: target.port, renewedAt: now })
+    await deps.store.write(target.name, renewedRecord(existing, target, now))
     return {
       status: 200,
       body: { hostname: target.hostname, leaseExpiresAt: now + CLAIM_LEASE_MS, renewed: true },
@@ -401,7 +448,7 @@ async function renew(
       await api.setTunnelIngress(existing.tunnelId, target.hostname, `http://localhost:${target.port}`)
     }
     const token = await api.tunnelToken(existing.tunnelId)
-    await deps.store.write(target.name, { ...existing, port: target.port, renewedAt: now })
+    await deps.store.write(target.name, renewedRecord(existing, target, now))
     return {
       status: 200,
       body: { hostname: target.hostname, token, leaseExpiresAt: now + CLAIM_LEASE_MS, renewed: true },
@@ -421,6 +468,7 @@ async function create(target: ClaimTarget, deps: ClaimDeps, now: number): Promis
       claimedAt: now,
       renewedAt: now,
       ...(target.githubId !== undefined ? { githubId: target.githubId } : {}),
+      ...(target.pq !== undefined ? { pq: target.pq } : {}),
     })
     await deps.store.writeOwner(target.pubkey, target.name)
     if (target.githubId !== undefined) await deps.store.writeGithubOwner(target.githubId, target.name)
@@ -454,6 +502,7 @@ async function create(target: ClaimTarget, deps: ClaimDeps, now: number): Promis
       claimedAt: now,
       renewedAt: now,
       ...(target.githubId !== undefined ? { githubId: target.githubId } : {}),
+      ...(target.pq !== undefined ? { pq: target.pq } : {}),
     })
     await deps.store.writeOwner(target.pubkey, target.name)
     if (target.githubId !== undefined) await deps.store.writeGithubOwner(target.githubId, target.name)

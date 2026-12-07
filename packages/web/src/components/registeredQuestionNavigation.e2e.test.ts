@@ -91,9 +91,9 @@ test("registered picks survive the pane folding, the full-screen page, project s
       await page.waitForSelector(`[data-pane-thread] [data-thread-surface='${slug}'] [data-question-option]`, { timeout: 15_000 })
     }
     await check()
-    // On the board the fullscreen door folds the pane: the same thread full screen in place, the same
+    // On the board hiding the sidebar folds the pane: the same thread full screen in place, the same
     // provider, nothing remounted.
-    await page.$eval(`[data-pane-thread] [data-expand-thread='${slug}']`, (el) => (el as HTMLAnchorElement).click())
+    await page.click("[data-pane-edge-toggle='left']")
     await page.waitForSelector("[data-pane-layout='folded']")
     await check()
     await page.click("[data-pane-edge-toggle='left']")
