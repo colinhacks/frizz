@@ -8,7 +8,7 @@
 // actions live in a stable footer), `awaiting` = a compact parked human/timer handoff. Distinct
 // from ```question blocks (their own machinery in questionBlocks.ts) — those never match here.
 
-import { fenceWaitsOnHuman, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type TranscriptMessage } from "@frizz/shared"
+import { fenceWaitsOnHuman, isDirectSubAgent, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type ThreadView, type TranscriptMessage } from "@frizz/shared"
 import { awaitingProseBlock } from "./awaitingPresentation.ts"
 
 export type FenceKind = "done" | "awaiting"
@@ -101,4 +101,40 @@ export function heldHandoffIndex(messages: readonly Pick<TranscriptMessage, "rol
     if (splitFenceBlocks(m.text).some((seg) => seg.kind === "fence" && seg.fenceKind === "awaiting" && fenceWaitsOnHuman(seg.hints))) return i
   }
   return -1
+}
+
+// THE REST A RUNNING TURN HAS NOT ENDED (2026-12-07): the newest agent message whose ```awaiting fence names
+// work the thread still has running, or -1. A turn starts on a reply, and on every wake: each sub-agent that
+// returns re-invokes the parent while its siblings run on. Every fence settled the moment one did
+// (ThreadSurface's cut sat past every message while running), so the card listing the work the worker
+// stopped for went with it, and on a phone, which draws no ops over the prompt box, the work was then shown
+// nowhere until the worker rested again. Only the work is asked about, never the wait: a fence whose named
+// kinds have all finished settles as before, and so does one naming nothing to run (`steps:`, questions, a
+// bare status), whose wait the reply or the wake did end.
+export function liveRestIndex(
+  messages: readonly Pick<TranscriptMessage, "role" | "kind" | "text" | "fenceRefused">[],
+  thread: Pick<ThreadView, "state" | "subAgents" | "bgShells" | "watches"> | undefined,
+): number {
+  if (!thread) return -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role !== "assistant" || m.kind === "event" || !m.text.includes("```awaiting")) continue
+    const fences = splitFenceBlocks(m.text).flatMap((seg) => (seg.kind === "fence" && seg.fenceKind === "awaiting" ? [seg] : []))
+    if (fences.length === 0) continue
+    if (m.fenceRefused) return -1
+    return fences.some((fence) => namesRunningWork(fence.hints, thread)) ? i : -1
+  }
+  return -1
+}
+
+function namesRunningWork(hints: readonly AwaitingHint[], thread: Pick<ThreadView, "state" | "subAgents" | "bgShells" | "watches">): boolean {
+  const named = new Set(hints.map((hint) => hint.kind))
+  const armed = thread.state === "archived" ? [] : (thread.watches ?? []).filter((watch) => watch.state === "armed")
+  return (
+    (named.has("agent") && (thread.subAgents ?? []).some((agent) => isDirectSubAgent(agent) && agent.state === "running")) ||
+    (named.has("shell") && (thread.bgShells ?? []).some((shell) => shell.state === "running")) ||
+    ((named.has("pr") || named.has("issue") || named.has("run")) && armed.some((watch) => watch.kind === "github")) ||
+    (named.has("command") && armed.some((watch) => watch.kind === "command")) ||
+    (named.has("timer") && armed.some((watch) => watch.kind === "timer"))
+  )
 }

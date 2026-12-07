@@ -5,7 +5,7 @@ import type { ChatMessage } from "../hooks.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
-import { heldHandoffIndex } from "../lib/fenceBlocks.ts"
+import { heldHandoffIndex, liveRestIndex } from "../lib/fenceBlocks.ts"
 import { useFileDropZone, useFileIntakeHandle, type FileDropZone, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { useRegisteredDoneBody } from "../lib/registeredDoneBody.ts"
@@ -270,6 +270,13 @@ export function useThreadTranscript(): ThreadTranscript {
   return transcript
 }
 
+/** Is the surface's thread running? Its own reading, which a send flips in the render that draws the reply
+ *  (lib/steering steeredSinceRest), while the board's snapshot still reads the rest for a moment. False
+ *  outside a surface (a sub-agent's transcript, a fixture). */
+export function useSurfaceRunning(): boolean {
+  return useContext(ThreadTranscriptContext)?.running ?? false
+}
+
 /** The thread the op counts over a prompt box should draw (ThreadTranscript.opsThread): inside a thread's
  *  surface, the surface's — in the pane, in the drawer and on the full page alike — and outside one
  *  (a fixture, a mockup), the thread as given. */
@@ -316,10 +323,14 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
 
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
   const lastAgentIdx = useMemo(() => lastAssistantIndex(messages), [messages])
-  const awaitingCut = running ? messages.length : lastAgentIdx
+  // While the thread runs, every fence settles, except the last rest's while the work it named still runs
+  // (lib/fenceBlocks liveRestIndex): its card stays where it was, the same card, with no Snooze.
+  const liveRestIdx = useMemo(() => (running ? liveRestIndex(messages, thread) : -1), [running, messages, thread])
+  const awaitingCut = running ? (liveRestIdx >= 0 ? liveRestIdx : messages.length) : lastAgentIdx
   // A handoff the board is holding the thread in the queue for stays drawn above the quiet park that
   // could not take it back (lib/fenceBlocks heldHandoffIndex); every other fence before the cut settles.
-  const heldIdx = useMemo(() => (thread?.heldHandoff ? heldHandoffIndex(messages, awaitingCut) : -1), [thread?.heldHandoff, messages, awaitingCut])
+  // Looked for below the running cut it always had, so a live rest cannot uncover an older handoff.
+  const heldIdx = useMemo(() => (thread?.heldHandoff ? heldHandoffIndex(messages, running ? messages.length : awaitingCut) : -1), [thread?.heldHandoff, messages, running, awaitingCut])
   // THE RESTING CARD STATES A FENCE ONLY WHILE IT TAKES THE SLOT (lib/restatedFences restOf): the ladder's
   // own answer, so under a snooze, a fault or a frozen ask every fence keeps a card of its own.
   const rest = useMemo(() => restOf(thread, running), [thread, running])

@@ -47,7 +47,7 @@ import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } 
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
 import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, TranscriptStaticGrowthContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
-import { ThreadSurface, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
+import { ThreadSurface, useSurfaceRunning, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
 import { MobileAnswerSheet } from "./MobileAnswerSheet.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -5731,6 +5731,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // actionable session thread, and the awaiting card needs the thread for its rows (null in a sub-agent
   // transcript, where there's no ThreadSlugContext → the fence renders card-only).
   const fenceThread = useThreadSnapshot(slug)
+  const surfaceRunning = useSurfaceRunning()
   const lifecycle = fenceThread ? threadLifecycleAvailability(fenceThread) : undefined
   // Deliberately NOT `lifecycle`: that stays true on a done thread — whose header cluster renders as a
   // "Done" readout — and keying on it here would grow a live Mark-as-done button on the done fence of a
@@ -5822,8 +5823,10 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // could not take it back, so it gets its own card. And only while the resting card TAKES THE SLOT
   // (runtimeStatusRung restingCardWins, 2026-12-02): under a snooze, a fault or a frozen ask nothing at the
   // tail states this fence, so it draws here. `running` is false because the answer cannot depend on it: the
-  // resting card needs a thread at `turn-idle`, which is never running.
-  if (fenceThread && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
+  // resting card needs a thread at `turn-idle`, which is never running. Except that the board's snapshot reads
+  // the rest for a moment after a send the surface already draws as running (`surfaceRunning`): the card is
+  // the last rest's then (ThreadSurface liveRestIndex), and no resting card stands at the tail to state it.
+  if (fenceThread && !surfaceRunning && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
   return <AwaitingBackgroundCard thread={fenceThread} fence={{ body, hints }} />
 }
 

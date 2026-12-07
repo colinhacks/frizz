@@ -211,7 +211,14 @@ test("every transcript surface cuts staleness at the same index", () => {
   // that kept the card at the last REST while the worker ran past it (lib/restAnchor, deleted with it).
   // The cut is the thread surface's, computed once for every surface (it was written out in each surface, and in each of the thread view's two columns, until 2026-10-13, and this
   // reversal had to be applied to each).
-  assert.equal(shell.match(/const awaitingCut = running \? messages\.length : lastAgentIdx/g)?.length, 1, "the cut sits past every message while running")
+  //
+  // ONE EXCEPTION, ASKED OF THE WORK AND NOT OF THE WAIT (2026-12-07): the last rest's fence stays live while
+  // the work it NAMED still runs (lib/fenceBlocks liveRestIndex). A reply, or a sub-agent returning while its
+  // siblings run on, starts a turn, and the card was the only place a phone showed that work: three running
+  // rows vanished on every send until the worker rested again. It stays in place, above the reply, not at the
+  // tail, so nothing new is drawn above the spinner; it settles the moment its named work is over.
+  assert.equal(shell.match(/const awaitingCut = running \? \(liveRestIdx >= 0 \? liveRestIdx : messages\.length\) : lastAgentIdx/g)?.length, 1, "the cut sits past every message while running, but for a rest whose work still runs")
+  assert.match(shell, /const liveRestIdx = useMemo\(\(\) => \(running \? liveRestIndex\(messages, thread\) : -1\)/, "…which only the work it named decides")
   assert.doesNotMatch(source, /const awaitingCut = /, "no surface computes a cut of its own")
   assert.equal(source.match(/\{ [^}]*awaitingCut, restingShown, [^}]*\} = transcript\n/g)?.length, 1, "the thread view reads it from the surface")
   assert.doesNotMatch(source, /lastRest\(|restAnchor\.ts|restedAt/, "the rest anchor is gone; nothing keeps a card at a rest the worker ran past")

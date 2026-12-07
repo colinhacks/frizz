@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { AWAITING_TITLE_MAX, isAwaitingItemKind } from "@frizz/shared"
-import { splitFenceBlocks, parseFenceBody, hasFence, heldHandoffIndex } from "./fenceBlocks.ts"
+import { splitFenceBlocks, parseFenceBody, hasFence, heldHandoffIndex, liveRestIndex } from "./fenceBlocks.ts"
 
 // ---- splitFenceBlocks ----
 
@@ -312,4 +312,31 @@ test("the held handoff is the newest steps or questions fence before the cut, wh
   assert.equal(heldHandoffIndex([report, wake, quiet], 2), -1)
   assert.equal(heldHandoffIndex(messages, 0), -1, "nothing before the cut")
   assert.equal(heldHandoffIndex([say("```md\n" + handoff.text + "\n```"), quiet], 1), -1, "a fence quoted inside a code block is no handoff")
+})
+
+// ---- liveRestIndex ----
+
+test("a running turn keeps the last rest live exactly while the work its fence named still runs", () => {
+  const say = (text: string, extra: { fenceRefused?: true; kind?: "event" } = {}) => ({ role: "assistant" as const, text, ...extra })
+  const human = { role: "user" as const, text: "Can this session end?" }
+  const rest = say("Two sweeps are running.\n\n```awaiting\nagents: [a1, a2]\nshells: [bz1]\nstatus: needs_input\nfor: 1h\n```")
+  const steps = say("```awaiting\ntitle: Approve the sign-in\nsteps:\n  - Approve it.\n```")
+  const pr = say("```awaiting\nprs: [acme/app#391]\nstatus: watching\nfor: 180d\n```")
+  const running = { state: "active" as const, subAgents: [{ id: "t1", label: "Sweep", state: "running" as const }], bgShells: [], watches: [] }
+  const finished = { state: "active" as const, subAgents: [{ id: "t1", label: "Sweep", state: "done" as const }], bgShells: [], watches: [] }
+  const shellOnly = { state: "active" as const, subAgents: [], bgShells: [{ id: "bz1", label: "Landing", state: "running" as const }], watches: [] }
+  const watched = { state: "active" as const, subAgents: [], bgShells: [], watches: [{ id: "w1", kind: "github" as const, target: "acme/app#391", state: "armed" as const }] }
+  const asView = (t: object) => t as unknown as Parameters<typeof liveRestIndex>[1]
+
+  assert.equal(liveRestIndex([rest, human], asView(running)), 0, "a reply does not settle a rest whose sub-agents still run")
+  assert.equal(liveRestIndex([rest, human, say("Checking.")], asView(running)), 0, "…nor does the turn's own prose after it")
+  assert.equal(liveRestIndex([rest, human], asView(shellOnly)), 0, "a shell it named still running keeps it too")
+  assert.equal(liveRestIndex([rest, human], asView(finished)), -1, "once the named work is over, the rest settles")
+  assert.equal(liveRestIndex([pr, human], asView(watched)), 0, "a PR it parked on, still watched")
+  assert.equal(liveRestIndex([pr, human], asView({ ...watched, state: "archived" })), -1, "an archived thread watches nothing")
+  assert.equal(liveRestIndex([steps, human], asView(running)), -1, "a fence naming no running work settles on the reply, whatever else runs")
+  assert.equal(liveRestIndex([rest, human, steps], asView(running)), -1, "only the NEWEST rest is asked about")
+  assert.equal(liveRestIndex([rest, human, say(rest.text, { fenceRefused: true })], asView(running)), -1, "a refused fence holds no wait")
+  assert.equal(liveRestIndex([rest, say(steps.text, { kind: "event" })], asView(running)), 0, "an event row is not the agent speaking")
+  assert.equal(liveRestIndex([rest, human], undefined), -1)
 })
