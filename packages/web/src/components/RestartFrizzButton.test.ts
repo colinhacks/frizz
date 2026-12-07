@@ -160,7 +160,7 @@ test("the restart control is live only when there is an update to install, and g
     assert.doesNotMatch(current, /Restart Frizz/)
   }
   // ALWAYS DRAWN (maintainer 2026-12-04): before a supervisor answers, or where none ever does, the icon
-  // sits greyed as when up to date rather than leaving a hole in the row.
+  // sits grayed as when up to date rather than leaving a hole in the row.
   const unanswered = render(null)
   assert.match(unanswered, /aria-label="Frizz is up to date"/)
   assert.equal(greyed(unanswered), true)

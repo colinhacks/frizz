@@ -80,10 +80,11 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
     <header
       data-thread-header
       data-mobile-thread-header
-      // `pl-1` / `pr-[5px]` are measured: the ← paints 14.5px of its 21px glyph and the ⋯ 16px, so the
-      // mockup's 4px / 6px put their ink 18.75px and 20px from the screen edges; 5px on the right brings
-      // the pair within a pixel of each other (scripts/ink-gaps.mjs, dsf 4, sans).
-      className="flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border bg-panel py-1 pl-1 pr-[5px]"
+      // `pl-1` / `pr-[9px]` are measured: the ← paints 14.5px of its 21px glyph and the ⋯ 16px, so the ←'s
+      // ink stands 20px from the screen's left edge and the ⋯'s 24px from its right, with 4px more room
+      // round the ⋯ than the ← has (maintainer 2026-12-04: "there should be more padding around the
+      // three-dot menu icon"). Its `ml-1` keeps the same 4px between it and the title.
+      className="flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border bg-panel py-1 pl-1 pr-[9px]"
     >
       <button
         type="button"
@@ -129,7 +130,8 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
           aria-label="Scroll to the top"
           data-mobile-thread-heading
           onClick={(e) => scrollTranscriptToTop(e.currentTarget)}
-          className="absolute inset-y-0 -inset-x-0.5 rounded-md outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-focus-ink-60"
+          // `-right-1.5` reaches over the ⋯'s `ml-1` as well as the row's gap, so no strip between them is dead.
+          className="absolute inset-y-0 -left-0.5 -right-1.5 rounded-md outline-none focus-visible:inset-ring-1 focus-visible:inset-ring-focus-ink-60"
         />
       </div>
       <button
@@ -144,7 +146,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
           listedAtOpen.current = listedInPhoneQueue(slug)
           setSheetOpen(true)
         }}
-        className="flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover"
+        className="ml-1 flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover"
       >
         <MoreHorizontal size={21} strokeWidth={2.1} />
       </button>

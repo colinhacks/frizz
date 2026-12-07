@@ -51,3 +51,43 @@ export const RAIL_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-top-2.
 // The gear: half the gap to reload, or up to the hairline when reload is not drawn, and down to the
 // window's bottom edge.
 export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-1 first:before:-top-2.5 before:-bottom-3"
+
+/**
+ * A row of the labeled project sidebar: a 20px mark and its name, the way a dashboard's sidebar reads
+ * (Linear, Vercel). Every control in the column is one of these, so a project, the Console, the add
+ * button, the updater and Settings share one height, inset and hover.
+ */
+export const SIDEBAR_ROW =
+  "group relative flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-[13px] leading-none outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+
+/** The pitch between two project rows, which the drag reorder steps by: the row's 32px and a 2px gap. */
+export const SIDEBAR_STEP_PX = 34
+
+/** The glyph in a labeled row's 20px icon slot (House, Plus, the gear, reload). */
+export const SIDEBAR_ICON = 16
+
+/**
+ * A labeled row's 20px icon slot, lowered onto its label's cap band. MEASURED 2026-12-04 with ink-align in
+ * the sans UI font at 13px, dark and light: every icon in a `SIDEBAR_ROW` sat 0.38px HIGH of its label's cap
+ * band under `items-center` (a project's square, the Console folder, Plus, the gear, reload), because the
+ * label's cap band sits below the middle of its line box. Text moves in whole pixels and a transform does
+ * not, so the icon moves. Re-measure if the row's type size or font changes.
+ */
+export const SIDEBAR_ICON_SLOT = "flex w-5 shrink-0 justify-center translate-y-[0.375px]"
+
+/** lucide's House paints its ink 0.31px above its box's center at 16px (measured as above): its extra drop. */
+export const SIDEBAR_HOUSE_NUDGE = "translate-y-[0.3px]"
+
+/**
+ * The labeled rows' hit areas, which tile the column edge to edge as the RAIL_HIT_* set does for the squares
+ * (2026-11-30): a click in the nav's 8px side padding, the 2px between two rows, the window's top or bottom
+ * 12px, or across a hairline lands on the nearest row instead of on nothing. Each `before:` reaches exactly
+ * to its neighbour's: the head over the window's top 12px and down through the 8px and the rule under it;
+ * a band row 1px each way into the 2px gaps, the first up into the band's `pt-2` and the last down into its
+ * `pb-1.5`; the updater's wrapper up through the foot's rule and the 8px either side of it; Settings down to
+ * the window's bottom edge. The band clips at its own box, so a scrolled row's reach never covers the head.
+ */
+export const SIDEBAR_HIT_HEAD = "z-[1] before:absolute before:-inset-x-2 before:-top-3 before:-bottom-[9px]"
+export const SIDEBAR_HIT_BAND = "before:absolute before:-inset-x-2 before:-inset-y-px first:before:-top-2 last:before:-bottom-1.5"
+export const SIDEBAR_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-top-[17px] before:-bottom-px"
+export const SIDEBAR_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-px before:-bottom-3"

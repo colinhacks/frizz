@@ -325,10 +325,9 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  * has the most left" without hiding either. In each row the window that would stop that account first, by the
  * gauge's own rule, is in full foreground and the other is muted, so the rule is shown, not applied unseen.
  * The heading named ONE window until 2026-12-06, the one the gauge would pick: it flipped from 5h to Weekly
- * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read
- * (maintainer: "it shows sometimes 5h and sometimes weekly and it's not clear what the rule is"). The one in
- * use is in full foreground with a tick after it, and the helper's reason for an account it cannot use rides
- * the address's title.
+ * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read.
+ * The one in use is in full foreground with a tick in the last column, and the helper's reason for an account
+ * it cannot use rides the address's title.
  */
 function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
   const read = list.accounts.map((account) => accountCells(account.windows, family))
@@ -336,17 +335,23 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   // each row a dash, so the list keeps its shape until the first reading lands.
   const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]))
   const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
-  // One grid for the heading and every row, so each column lines up under its label whatever the numbers.
-  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length}, minmax(3.25em, max-content))` }
+  const span = columns.length + 2
+  // The address, one column per window, the tick: shared by the heading and every row through subgrid, so each
+  // reading lines up under its label and a long address truncates at the first reading's column.
+  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length}, minmax(3.25em, max-content)) 0.75em` }
+  const all = { gridColumn: `span ${span}` }
   return (
-    <div data-helper-accounts={list.helper} className={`mt-2.5 grid gap-x-3 border-t border-border pt-2 ${scale.row}`} style={grid}>
-      {/* Small capitals on the heading alone: the column labels are duration readings, and `5h` in small
-          capitals renders "5H", off the house grammar. */}
-      <div className="col-span-full mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted">
-        <span className="petite-caps">Accounts</span>
-        {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="text-right">{c.label}</span>)}
+    <div data-helper-accounts={list.helper} className={`mt-2.5 grid gap-x-1.5 border-t border-border pt-2 ${scale.row}`} style={grid}>
+      {/* The tick has a column of its own at the far right (2026-12-04) rather than trailing each address at a
+          different place, or indenting every address past the heading. The container carries the row's type
+          size so `em` here is the row's. */}
+      {/* All headings in one style, and not small capitals: the column labels are duration readings, and `5h` in
+          small capitals renders "5H", off the house grammar. */}
+      <div className="mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted" style={all}>
+        <span>Accounts</span>
+        {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="justify-self-end whitespace-nowrap pl-1.5">{c.label}</span>)}
       </div>
-      <ul className={`col-span-full m-0 grid list-none grid-cols-subgrid p-0 ${scale.gap === "gap-1.5" ? "gap-y-1" : "gap-y-1.5"}`}>
+      <ul className={`m-0 grid list-none grid-cols-subgrid p-0 ${scale.gap === "gap-1.5" ? "gap-y-1" : "gap-y-1.5"}`} style={all}>
         {list.accounts.map((account, i) => {
           const active = account.id === list.active
           const cells = read[i]!
@@ -356,38 +361,38 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
           // reads whether it is back in hours or at the week's reset. With no such reading, the helper's word.
           const numbers = account.state === "ok" || (account.state === "spent" && columns.some((c) => left(c.span) === 0))
           return (
-            <li key={account.id} data-helper-account={account.id} aria-current={active || undefined} className="col-span-full grid grid-cols-subgrid items-baseline">
-              {/* The address truncates and the tick never does: a long address clipped the old "· in use" to
-                  "in u…" when they shared one truncating span (#156, measured at 18rem). The tick is the mark
-                  the project menu and ⌘K give the current project, after the name; on the cap band by the
-                  browser-computed offset, so it holds at both scales. */}
-              <span className="flex min-w-0 items-baseline">
-                <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
-                {active && (
-                  <span className="ml-1 shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)] text-fg/70" title="In use">
-                    <Check aria-hidden size="1em" className="block" />
-                    <span className="sr-only">In use</span>
-                  </span>
-                )}
-              </span>
+            <li key={account.id} data-helper-account={account.id} aria-current={active || undefined} className="grid grid-cols-subgrid items-baseline" style={all}>
+              <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
               {numbers
                 ? columns.map((c) => {
                   const w = cells[c.span]
                   const pct = left(c.span)
-                  if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="text-right text-muted" title={`No ${c.label} reading for this account`}>—</span>
+                  if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="justify-self-end pl-1.5 text-muted" title={`No ${c.label} reading for this account`}>—</span>
                   const tone = pct <= 8 ? "text-danger" : pct <= HEALTHY_MIN ? "text-accent" : w === binding ? "text-fg/80" : "text-muted"
                   const reset = resetText(w)
                   return (
-                    <span key={c.span} data-helper-cell={c.span} data-binding={w === binding || undefined} className={`text-right tabular-nums ${tone}`} title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}>
+                    <span key={c.span} data-helper-cell={c.span} data-binding={w === binding || undefined} className={`justify-self-end whitespace-nowrap pl-1.5 tabular-nums ${tone}`} title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}>
                       {pct}%
                     </span>
                   )
                 })
                 : (
-                  <span className="text-right" style={{ gridColumn: `span ${columns.length}` }}>
+                  <span className="justify-self-end whitespace-nowrap pl-1.5" style={{ gridColumn: `span ${columns.length}` }}>
                     <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state as Exclude<HelperAccount["state"], "ok">]}</span>
                   </span>
                 )}
+              {/* lucide's check paints x 3–21 and y 5–18 of its 24: the -0.125em and the 0.75em column put its
+                  ink's right edge on the block's and leave the gap to the reading at the column gap, and the
+                  cap-band offset gains 0.02em because the ink sits that far above the box's center. Measured in sans,
+                  2026-12-04: within 0.06px of the cap band at 11px and 13.5px. */}
+              <span className="-ml-[0.125em] self-baseline translate-y-[calc(0.5em_-_0.5cap_+_0.02em)] text-fg/70" title={active ? "In use" : undefined}>
+                {active && (
+                  <>
+                    <Check aria-hidden size="1em" className="block" />
+                    <span className="sr-only">In use</span>
+                  </>
+                )}
+              </span>
             </li>
           )
         })}

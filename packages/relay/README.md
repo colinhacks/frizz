@@ -46,10 +46,12 @@ A visitor's request body caps at 26 MB, a little over the largest a board accept
 
 ## How a board proves itself
 
-The same Ed25519 identity that claimed the name, signing a handshake that rides in the connect URL —
+The same identity that claimed the name, signing a handshake that rides in the connect URL —
 before the upgrade, so an unproven socket never occupies the name's Durable Object at all. The relay
-verifies it against the public key the registrar recorded, holds no secret of its own, and stops
+verifies it against the public keys the registrar recorded, holds no secret of its own, and stops
 believing a handshake older than five minutes.
+
+- **Two signatures, Ed25519 and ML-DSA-65, and both must verify** (2026-12-04). The NSA's advisory of 2026-12-02 flagged EdDSA, and Ed25519 may be forgeable from the public key the registrar and relay hold for every name. A name whose ML-DSA key the registrar has bound takes no handshake without it, and the Durable Object closes a board attached with Ed25519 alone (code 4426). A name never bound takes Ed25519 alone until `ED25519_ONLY_CUTOFF_MS` (2026-12-18) and nothing after. The ML-DSA check is workerd's Web Crypto, behind the `webcrypto_modern_algorithms` flag in `wrangler.toml`. [`packages/shared/src/claim.ts`](../shared/src/claim.ts) has the protocol and the migration.
 
 - **A handshake is spent on use.** The Durable Object keeps the newest one it accepted from each key and takes only a strictly newer one. Until 2026-11-12 one connect URL, seen by a TLS-inspecting proxy or a log of request URLs, could reconnect as the board for five minutes, replacing it each time and reading its visitors' cookies. The board signs a fresh handshake for every connect.
 - **The key is checked on every request, not only on connect.** The Worker reads the owner for every visitor request and hands it to the Durable Object, which closes the attached board (code 4003) when its key is no longer the owner. The board tells its operator, and so it does when another connection with its own key replaces it.

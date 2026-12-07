@@ -54,7 +54,8 @@ test("a draft typed in the board pane is in the thread's /full prompt box in ano
     }
     const pane = "[data-pane-thread]"
     const paneBox = `${pane} [data-thread-composer-box='chatComposer'] textarea`
-    const door = `${pane} [data-expand-thread='${slug}']`
+    // The thread's own row in the sidebar carries the door; the pane's header has none (2026-12-04).
+    const door = `[data-sidebar-item='${slug}'] [data-expand-thread='${slug}']`
     const fullBox = "[data-standalone-thread] [data-thread-composer-box='chatComposer'] textarea"
     type Tab = Awaited<ReturnType<typeof open>>
     // Polled on a timer, not on animation frames (puppeteer's default): one of the two tabs is always
@@ -71,7 +72,7 @@ test("a draft typed in the board pane is in the thread's /full prompt box in ano
     await board.click(paneBox)
     await board.keyboard.type("typed in the pane")
 
-    // 1. ANOTHER TAB — what ⌘-click on the pane's fullscreen door opens: the same href, a tab of its own.
+    // 1. ANOTHER TAB — what ⌘-click on the thread's fullscreen door opens: the same href, a tab of its own.
     const href = await board.$eval(door, (el) => el.getAttribute("href"))
     const full = await open()
     await full.goto(`${baseUrl}${href}`, { waitUntil: "networkidle2" })
