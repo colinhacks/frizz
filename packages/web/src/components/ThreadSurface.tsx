@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentPropsWithRef, type ReactElement } from "react"
 import { questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
-import type { ChatMessage } from "../hooks.ts"
+import { useChildThreads, type ChatMessage } from "../hooks.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
@@ -325,7 +325,8 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const lastAgentIdx = useMemo(() => lastAssistantIndex(messages), [messages])
   // While the thread runs, every fence settles, except the last rest's while the work it named still runs
   // (lib/fenceBlocks liveRestIndex): its card stays where it was, the same card, with no Snooze.
-  const liveRestIdx = useMemo(() => (running ? liveRestIndex(messages, thread) : -1), [running, messages, thread])
+  const children = useChildThreads(thread?.id ?? "")
+  const liveRestIdx = useMemo(() => (running ? liveRestIndex(messages, thread, children) : -1), [running, messages, thread, children])
   const awaitingCut = running ? (liveRestIdx >= 0 ? liveRestIdx : messages.length) : lastAgentIdx
   // A handoff the board is holding the thread in the queue for stays drawn above the quiet park that
   // could not take it back (lib/fenceBlocks heldHandoffIndex); every other fence before the cut settles.

@@ -218,7 +218,7 @@ test("every transcript surface cuts staleness at the same index", () => {
   // rows vanished on every send until the worker rested again. It stays in place, above the reply, not at the
   // tail, so nothing new is drawn above the spinner; it settles the moment its named work is over.
   assert.equal(shell.match(/const awaitingCut = running \? \(liveRestIdx >= 0 \? liveRestIdx : messages\.length\) : lastAgentIdx/g)?.length, 1, "the cut sits past every message while running, but for a rest whose work still runs")
-  assert.match(shell, /const liveRestIdx = useMemo\(\(\) => \(running \? liveRestIndex\(messages, thread\) : -1\)/, "…which only the work it named decides")
+  assert.match(shell, /const liveRestIdx = useMemo\(\(\) => \(running \? liveRestIndex\(messages, thread, children\) : -1\)/, "…which only the work it named decides")
   assert.doesNotMatch(source, /const awaitingCut = /, "no surface computes a cut of its own")
   assert.equal(source.match(/\{ [^}]*awaitingCut, restingShown, [^}]*\} = transcript\n/g)?.length, 1, "the thread view reads it from the surface")
   assert.doesNotMatch(source, /lastRest\(|restAnchor\.ts|restedAt/, "the rest anchor is gone; nothing keeps a card at a rest the worker ran past")
