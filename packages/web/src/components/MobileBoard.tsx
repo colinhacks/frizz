@@ -958,16 +958,6 @@ export function MobileBoard() {
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
   const doneList = useDoneList(lists.done, boardThreads)
   const rows = statusView ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
-  // HOW LONG THE LIST IS, for the placeholder the next load draws before its board (BoardSkeleton.tsx), up to
-  // the placeholder's own rows. Keyed by the project the board names, so a switch cannot file one project's
-  // list under the next one's address.
-  const boardScope = onConsole ? CONSOLE_SCOPE : (board?.projectSlug ?? null)
-  const listLength = board && rows ? Math.min(rows.length, PHONE_BOARD_SKELETON_ROWS.length) : null
-  useEffect(() => {
-    if (boardScope !== null && listLength !== null) writePhoneRows(boardScope, listLength)
-  }, [boardScope, listLength])
-  // Read once per board: the landing board writes its own length while the placeholder is still fading out.
-  const placeholderRows = useMemo(() => readPhoneRows(scope), [scope])
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
   const onRunning = tab === "running" && !statusView
@@ -983,6 +973,17 @@ export function MobileBoard() {
   // switching tabs holds nothing.
   const listKey = statusView ? `status:${statusView}` : tab
   const shownRows = useMemo(() => (shelfShown && !pinnedFolded ? [lists.pinned, rows] : [rows]), [shelfShown, pinnedFolded, lists.pinned, rows])
+  // HOW LONG THE LIST IS, its open shelf's rows included, for the placeholder the next load draws before its
+  // board (BoardSkeleton.tsx), up to the placeholder's own rows. Keyed by the project the board names, so a
+  // switch cannot file one project's list under the next one's address, and by the list, which is the one a
+  // reload of this entry opens on.
+  const boardScope = onConsole ? CONSOLE_SCOPE : (board?.projectSlug ?? null)
+  const listLength = board && rows ? Math.min(shownRows.reduce((n, list) => n + (list?.length ?? 0), 0), PHONE_BOARD_SKELETON_ROWS.length) : null
+  useEffect(() => {
+    if (boardScope !== null && listLength !== null) writePhoneRows(boardScope, tab, listLength)
+  }, [boardScope, tab, listLength])
+  // Read once per list: the landing board writes its own length while the placeholder is still fading out.
+  const placeholderRows = useMemo(() => readPhoneRows(scope, tab), [scope, tab])
   const committedRowsRef = useRef<{ rows: readonly unknown[]; key: string } | null>(null)
   const rowPinRef = useRef<ReaderPin | null>(null)
   const committedRows = committedRowsRef.current

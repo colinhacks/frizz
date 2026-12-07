@@ -6,6 +6,7 @@ import { PHONE_QUERY } from "../lib/breakpoints.ts"
 import { BAR_PX, HEADER_PX } from "../lib/phoneHeader.ts"
 import { CONSOLE_SCOPE } from "../lib/phoneScope.ts"
 import { PHONE_ROWS_PREFIX } from "../lib/sidebarPresence.ts"
+import { ASKS_LANDING, landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
 import { PHONE_BOARD_SKELETON_ROWS } from "./BoardSkeleton.tsx"
 import { FRIZZ_MARK_PATH } from "./frizzMarkPath.ts"
 import { SKELETON_TURNS } from "./ThreadSkeleton.tsx"
@@ -32,16 +33,20 @@ test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileB
   assert.ok(html.includes(`top: calc(${HEADER_PX}px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
 })
 
-// The boot script itself, run against a stub page: what it draws for the length the last board stored.
-function bootOn(pathname: string, stored: Record<string, string>) {
+// The boot script itself, run against a stub page: what it draws for the lengths the last board stored, on the
+// list the board will open on.
+type Entry = { key?: string; usr?: unknown } | null
+function bootOn(pathname: string, stored: Record<string, string>, entry: Entry = null, session: Storage = memoryStorage()) {
   const start = html.indexOf("<script>", html.indexOf('<div id="frizz-boot-mark"')) + "<script>".length
   const script = html.slice(start, html.indexOf("</script>", start))
   const mark = { innerHTML: "", style: { cssText: "" }, dataset: {} as Record<string, string>, hidden: true, removed: false, remove() { this.removed = true } }
   const page = {
     document: { getElementById: () => mark, querySelector: () => ({}) },
     location: { pathname, search: "" },
+    history: { state: entry },
     matchMedia: () => ({ matches: true }),
     localStorage: { getItem: (key: string) => stored[key] ?? null },
+    sessionStorage: session,
     performance: { now: () => 0 },
     window: {},
   }
@@ -54,14 +59,45 @@ function bootOn(pathname: string, stored: Record<string, string>) {
   }
 }
 
+function memoryStorage(): Storage {
+  const items = new Map<string, string>()
+  return { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) } as Storage
+}
+
 test("a board's boot placeholders are as many as its list drew last time, read from the key the app writes", () => {
   const full = PHONE_BOARD_SKELETON_ROWS.length
-  assert.deepEqual(bootOn("/project/acme", {}), { rows: full, hairlines: full - 1, fades: true, kind: "board" }, "a board this browser has not drawn")
-  assert.deepEqual(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}acme`]: "0" }), { rows: 0, hairlines: 0, fades: false, kind: "board" }, "an empty list draws no rows")
+  const queue = (scope: string) => `${PHONE_ROWS_PREFIX}${scope}:queue`
+  assert.deepEqual(bootOn("/project/acme", {}), { rows: full, hairlines: full - 1, fades: true, kind: "board" }, "a list this browser has not drawn")
+  assert.deepEqual(bootOn("/project/acme", { [queue("acme")]: "0" }), { rows: 0, hairlines: 0, fades: false, kind: "board" }, "an empty list draws no rows")
   assert.deepEqual(bootOn("/project/acme/status/x", {}).kind, undefined, "a status list draws nothing")
-  assert.deepEqual(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}acme`]: "2" }), { rows: 2, hairlines: 1, fades: false, kind: "board" })
-  assert.deepEqual(bootOn("/console", { [`${PHONE_ROWS_PREFIX}${CONSOLE_SCOPE}`]: "3" }), { rows: 3, hairlines: 2, fades: false, kind: "board" }, "the Console's key is the phone's scope")
-  assert.deepEqual(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}other`]: "0" }).rows, full, "another board's length is not this one's")
+  assert.deepEqual(bootOn("/project/acme", { [queue("acme")]: "2" }), { rows: 2, hairlines: 1, fades: false, kind: "board" })
+  assert.deepEqual(bootOn("/console", { [queue(CONSOLE_SCOPE)]: "3" }), { rows: 3, hairlines: 2, fades: false, kind: "board" }, "the Console's key is the phone's scope")
+  assert.equal(bootOn("/project/acme", { [queue("other")]: "0" }).rows, full, "another board's length is not this one's")
+  assert.equal(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}acme:snoozed`]: "0" }).rows, full, "another list's length is not the Queue's")
+})
+
+// The list the boot paint reads is the one MobileBoard opens on, decided by lib/phoneTabMemory.ts itself over
+// the same session storage: a copy that drifts draws one list's length over another.
+test("the boot paint reads the length of the list the board opens on", () => {
+  const lists = JSON.parse(mobileBoard.match(/const TABS: readonly Tab\[\] = (\[[^\]]*\])/)![1]) as string[]
+  assert.deepEqual(JSON.parse(html.match(/const lists = (\[[^\]]*\])/)![1]), lists, "index.html's lists are MobileBoard's tabs")
+  // Each list stores a different length, so the rows drawn name the list read.
+  const stored = Object.fromEntries(lists.map((list, i) => [`${PHONE_ROWS_PREFIX}acme:${list}`, String(i + 1)]))
+  const cases: [name: string, remembered: [entryKey: string, list: string][], entry: Entry][] = [
+    ["nothing remembered", [], null],
+    ["the entry's own list", [["k1", "running"]], { key: "k1" }],
+    ["the entry's own list over an asks landing", [["k1", "running"]], { key: "k1", usr: ASKS_LANDING }],
+    ["a row that showed asks lands on the Queue", [["k0", "done"]], { key: "k2", usr: ASKS_LANDING }],
+    ["the last list this browser tab showed", [["k0", "snoozed"]], { key: "k3" }],
+    ["the first entry of a page, keyed \"default\"", [["default", "done"], ["k0", "running"]], null],
+  ]
+  for (const [name, remembered, entry] of cases) {
+    const session = memoryStorage()
+    const writer = phoneTabMemory(lists, lists, () => session)
+    for (const [key, list] of remembered) writer.remember(key, list)
+    const opens = phoneTabMemory(lists, lists, () => session).initial(entry?.key ?? "default", landsOnAsks(entry?.usr) ? "queue" : null) ?? "queue"
+    assert.equal(bootOn("/project/acme", stored, entry, session).rows, lists.indexOf(opens) + 1, `${name}: reads ${opens}`)
+  }
 })
 
 // A THREAD'S ADDRESS draws the thread's placeholders instead (ThreadSkeleton.tsx), and the first ThreadSkeleton

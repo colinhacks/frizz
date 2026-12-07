@@ -23,7 +23,7 @@ test("the phone placeholder draws as many rows as the list drew last time, and a
   }
 })
 
-test("a board's list length is kept per scope, and nothing is read for a scope never written", () => {
+test("a list's length is kept per scope and list, and nothing is read for one never written", () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   const stored = new Map<string, string>()
   Object.defineProperty(globalThis, "localStorage", {
@@ -31,15 +31,18 @@ test("a board's list length is kept per scope, and nothing is read for a scope n
     value: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) },
   })
   try {
-    assert.equal(readPhoneRows("acme"), null)
-    assert.equal(readPhoneRows(null), null)
-    writePhoneRows("acme", 0)
-    writePhoneRows("@console", 4)
-    assert.equal(readPhoneRows("acme"), 0)
-    assert.equal(readPhoneRows("@console"), 4)
-    assert.equal(readPhoneRows("other"), null)
-    stored.set("frizz-phone-rows:acme", "garbage")
-    assert.equal(readPhoneRows("acme"), null, "an unreadable value draws the default rows")
+    assert.equal(readPhoneRows("acme", "queue"), null)
+    assert.equal(readPhoneRows(null, "queue"), null)
+    writePhoneRows("acme", "queue", 0)
+    writePhoneRows("acme", "running", 2)
+    writePhoneRows("@console", "queue", 4)
+    assert.equal(readPhoneRows("acme", "queue"), 0)
+    assert.equal(readPhoneRows("acme", "running"), 2)
+    assert.equal(readPhoneRows("@console", "queue"), 4)
+    assert.equal(readPhoneRows("acme", "done"), null, "a list never drawn")
+    assert.equal(readPhoneRows("other", "queue"), null, "a board never drawn")
+    stored.set("frizz-phone-rows:acme:queue", "garbage")
+    assert.equal(readPhoneRows("acme", "queue"), null, "an unreadable value draws the default rows")
   } finally {
     if (original) Object.defineProperty(globalThis, "localStorage", original)
     else delete (globalThis as { localStorage?: unknown }).localStorage
