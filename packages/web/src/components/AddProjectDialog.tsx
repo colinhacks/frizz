@@ -8,7 +8,7 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
 import { addsAProject, folderSubmit, insideReason, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
-import { FrizzLoader } from "./FrizzLoader.tsx"
+import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -525,9 +525,9 @@ function FolderBrowserBody({ b, formId, inline, stickyTop }: { b: FolderBrowser;
   const rows = (
     <>
       {b.loading ? (
-        // The house loader, which fades in only once a wait has gone on long enough to see (FrizzLoader): a
+        // The rows' placeholders, which fade in only once a wait has gone on long enough to see (Skeleton.tsx): a
         // folder on this machine lists in a few milliseconds, and a ring drawn at once flashed at every step.
-        <div data-folder-loading className="flex justify-center py-6"><FrizzLoader label="Loading folders" size={32} /></div>
+        <FolderRowsSkeleton inset={inset} sub={b.location === null} />
       ) : (
         b.rows.map((row) => {
           const adding = b.adding === row.path
@@ -671,6 +671,31 @@ export function InlineFolderBrowser({ onClose, stickyTop }: { onClose: () => voi
 }
 
 /** One row of the browser: a folder, the way back, or the way into the home folder. */
+/** The folder names' widths down the placeholder. */
+const FOLDER_SKELETON_WIDTHS = ["38%", "52%", "31%", "45%", "27%", "41%"]
+/** And their locations' widths, on a suggestion's second line. */
+const FOLDER_SKELETON_SUBS = ["58%", "49%", "63%", "46%", "55%", "51%"]
+
+/** A folder list on its way: FolderButton's rows, each its icon and its name's line, fading toward the end.
+ *  `sub` draws the second line the suggestions' rows carry (where each folder is), as FolderButton does. */
+function FolderRowsSkeleton({ inset, sub }: { inset: string; sub: boolean }) {
+  const reveal = useSkeletonReveal("Loading folders")
+  return (
+    <div role="status" aria-label="Loading folders" data-folder-loading className="skeleton-reveal [mask-image:linear-gradient(to_bottom,black_50%,transparent)]" style={reveal}>
+      {FOLDER_SKELETON_WIDTHS.map((width, i) => (
+        // FolderButton's box and type, so a row is as tall as the one that replaces it at either size.
+        <div key={i} className={`flex w-full items-center gap-2.5 ${inset} py-1.5 text-[13px] phone:min-h-[48px] phone:text-[15px]`}>
+          <Bone className={`size-[15px] shrink-0 rounded-[3px] ${sub ? "" : "translate-y-[0.04em]"}`} />
+          <span className="min-w-0 flex-1">
+            <span className="flex h-[1lh] items-center"><Bone className="h-2.5 rounded-full" style={{ width }} /></span>
+            {sub ? <span className="flex h-[1lh] items-center text-[11.5px] phone:text-[13px]"><Bone className="h-2 rounded-full" style={{ width: FOLDER_SKELETON_SUBS[i] }} /></span> : null}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function FolderButton({
   icon,
   trailing,

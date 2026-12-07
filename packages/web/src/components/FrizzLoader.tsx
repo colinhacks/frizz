@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizzMarkPath.ts"
-import { loaderClockFor, type LoaderClock } from "../lib/loaderClock.ts"
+import { loaderClockFor } from "../lib/loaderClock.ts"
 
-// THE PAGE LOADER: the fff mark WRITING ITSELF, for the wait before a board's first snapshot (App.tsx).
+// THE SHEET LOADER: the fff mark WRITING ITSELF, for the wait before a sheet's document, file or changelog.
 // It replaced a 20px grey ring on 2026-11-02 (maintainer: "make it more prominent/interesting"). The mark is
 // one continuous stroke (assets/logo-concepts/build-fff.mjs), so a single dash travelling its length
 // writes it the way it was drawn: in from the left, a held beat on the finished mark, then the pen lifts
@@ -11,23 +11,17 @@ import { loaderClockFor, type LoaderClock } from "../lib/loaderClock.ts"
 //
 // ONE LOADER FOR ALL OF FRIZZ (2026-12-01). The phone board said "Loading…" in muted text and a thread
 // opened on a 20px ring or a 10px one beside "Loading…": three spinners and a line of copy for the same
-// wait. Each is this mark now, at a size for where it stands: BOARD_LOADER_SIZE for a whole board, and
-// SHEET_LOADER_SIZE for a sheet (SheetLoader): a document, a file, the changelog. Those said "Loading…" or
-// drew the old ring until 2026-12-04.
-// A THREAD'S COLUMN DRAWS NO MARK (2026-12-04): its waits draw the thread's own parts as placeholders where
-// they will land (ThreadSkeleton.tsx), under the same clock and the same delay as this mark's.
-export const BOARD_LOADER_SIZE = 96
-export const PHONE_BOARD_LOADER_SIZE = 64
+// wait. Each was this mark, at a size for where it stood. A sheet's still is (SheetLoader): a document, a
+// file, the changelog, which said "Loading…" or drew the old ring until 2026-12-04.
+// A BOARD AND A THREAD DRAW NO MARK (2026-12-04): their waits draw their own parts as placeholders where
+// those parts will land (BoardSkeleton.tsx, ThreadSkeleton.tsx), with the same delay as this mark's fade.
 export const SHEET_LOADER_SIZE = 40
-/** What a screen reader hears while each kind of wait lasts; each also names that wait's clock (lib/loaderClock.ts). */
-export const PROJECT_LOADER_LABEL = "Loading project"
-export const THREAD_LOADER_LABEL = "Loading thread"
 
 /** Kept in step with styles.css § The page loader: the fade's delay, and one write-and-lift of the pen. */
 const LOADER_DELAY_MS = 250
 const LOADER_CYCLE_MS = 2800
 
-export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string; size?: number }) {
+export function FrizzLoader({ label, size = SHEET_LOADER_SIZE }: { label: string; size?: number }) {
   // A loader that takes over from another picks up the wait where it was (lib/loaderClock.ts): its fade
   // starts that far in, so a mark already on screen stays there, and its pen carries on mid-stroke.
   // One clock per label: a thread's loaders hand off to each other, never to the board's.
@@ -35,8 +29,6 @@ export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string
   const [elapsed] = useState(() => clock.elapsed(performance.now()))
   useLayoutEffect(() => {
     clock.enter(performance.now())
-    // The first loader on the page takes over from the one index.html drew, in the same commit.
-    releaseBootMark()
     return () => clock.leave(performance.now())
   }, [clock])
   return (
@@ -49,39 +41,6 @@ export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string
     </div>
   )
 }
-
-/**
- * THE BOOT MARK (index.html): what the page draws before any script runs, on a phone, where its first
- * loader will stand: the mark between the bars on a board, the thread's placeholders on a thread's address
- * (ThreadSkeleton.tsx). It is put on the shared clock as a loader that has been on screen for a whole cycle,
- * so what takes over starts fully shown (and the mark at the pen's place in its stroke): the boot mark is
- * drawn at full opacity from its first frame, and its pen started when it did. main.tsx calls this before
- * the first render; with no boot mark on the page it does nothing.
- */
-export function adoptBootMark(): void {
-  const at = (window as { frizzBootMarkAt?: unknown }).frizzBootMarkAt
-  if (typeof at !== "number" || !document.getElementById(BOOT_MARK_ID)) return
-  // On the clock of what takes over: index.html drew the thread's placeholders on a thread's address.
-  bootClock = loaderClockFor(document.getElementById(BOOT_MARK_ID)!.dataset.kind === "thread" ? THREAD_LOADER_LABEL : PROJECT_LOADER_LABEL)
-  bootClock.enter(at - LOADER_CYCLE_MS)
-  // A page whose first render draws no loader (a route that forwards, an error page) takes it off itself.
-  window.setTimeout(releaseBootMark, BOOT_MARK_MAX_MS)
-}
-
-/** Takes the boot mark off the page, once: the first FrizzLoader's or ThreadSkeleton's mount, or adoptBootMark's deadline. */
-export function releaseBootMark(): void {
-  const mark = document.getElementById(BOOT_MARK_ID)
-  if (!mark) return
-  mark.remove()
-  bootClock?.leave(performance.now())
-  bootClock = null
-}
-
-let bootClock: LoaderClock | null = null
-
-const BOOT_MARK_ID = "frizz-boot-mark"
-/** Long past the first render of any page that draws a loader: the entry has run by the time this counts. */
-const BOOT_MARK_MAX_MS = 3000
 
 /** A sheet's body while what it shows is on its way, centered on the space it fills. */
 export function SheetLoader({ label }: { label: string }) {
