@@ -9,6 +9,9 @@ import { defaultCodexHome } from "./codex.ts"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { resolveCodexExecutable } from "./codex-executable.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
+import { asEmail, readClaudeAccountEmail } from "./claude-account.ts"
+
+export { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -279,46 +282,8 @@ export async function readClaudePreflightAuth(opts?: { claudeBin?: string; cwd?:
 // on the signed-in path (measured 5449ms → "unknown" under fleet load); the same reasoning applies
 // tenfold to a decorative label.
 
-// An email-shaped string, capped at the RFC-max 320 chars — the shared AccountEmails schema rejects
-// anything longer, and a corrupt account record must not put arbitrary text into the popover.
-function asEmail(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const email = value.trim()
-  return email.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined
-}
-
-// Claude Code's account record. NOTE this is `.claude.json` beside the config dir, NOT the
-// `.credentials.json` INSIDE it: the credential file (and the Keychain item that replaces it on macOS)
-// carries the token and no identity at all. With CLAUDE_CONFIG_DIR set, Claude Code moves this file
-// into that dir, so it tracks the same override claudeConfigDir() honors.
-export function claudeAccountFile(): string {
-  const override = process.env.CLAUDE_CONFIG_DIR
-  return override && override.trim() ? join(override, ".claude.json") : join(homedir(), ".claude.json")
-}
-
-// That file also holds Claude Code's entire per-project history — it is routinely a few hundred KB, and
-// readAuthSnapshot is polled by every open tab. Memoize on (path, mtime, size) so the parse happens
-// once per actual write instead of once per poll.
-let claudeAccountMemo: { path: string; mtimeMs: number; size: number; email: string | undefined } | undefined
-export function readClaudeAccountEmail(path = claudeAccountFile()): string | undefined {
-  let stat: { mtimeMs: number; size: number }
-  try {
-    stat = statSync(path)
-  } catch {
-    return undefined
-  }
-  const memo = claudeAccountMemo
-  if (memo && memo.path === path && memo.mtimeMs === stat.mtimeMs && memo.size === stat.size) return memo.email
-  let email: string | undefined
-  try {
-    const doc = JSON.parse(readFileSync(path, "utf8")) as { oauthAccount?: { emailAddress?: unknown } }
-    email = asEmail(doc?.oauthAccount?.emailAddress)
-  } catch {
-    email = undefined
-  }
-  claudeAccountMemo = { path, mtimeMs: stat.mtimeMs, size: stat.size, email }
-  return email
-}
+// The Claude account record (`.claude.json`) is read in claude-account.ts, a module with no imports of
+// its own, because the broker daemon reads it too and must not pull this file's graph into its bundle.
 
 // Codex keeps no plaintext account record: the identity lives in the OIDC id_token inside auth.json.
 // Read the payload segment WITHOUT verifying the signature — this is a display label sourced from the
