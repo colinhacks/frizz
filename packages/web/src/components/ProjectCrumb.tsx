@@ -1,16 +1,17 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import { Check, ChevronDown } from "lucide-react"
-import { Fragment, type ReactNode } from "react"
+import { Check, ChevronDown, Settings as SettingsIcon } from "lucide-react"
+import { Fragment } from "react"
 import { Link } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
 import { hasAllProjects } from "../lib/allProjects.ts"
 import { CONSOLE_LABEL, CONSOLE_PATH, projectHref } from "../lib/base-path.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 import { useProjectCounts, useProjectsList } from "../lib/projectsQueries.ts"
-import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
+import { STATUS_ROW_ACTION, STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { githubAction, startsGroup, useCurrentProject, useProjectActions, type ProjectAction, type ProjectActions } from "./ProjectActions.tsx"
+import { homeDirOf } from "./MobileProjectRows.tsx"
+import { githubAction, startsGroup, useMayChangeProjects, useProjectActions, type ProjectAction } from "./ProjectActions.tsx"
 
 // THE BREADCRUMB'S LAST CRUMB — `<home> / <this>` at the head of the status row above the prompt box: the
 // page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26: "instead make
@@ -22,13 +23,16 @@ import { githubAction, startsGroup, useCurrentProject, useProjectActions, type P
 // "colinhacks/frizz" over a menu that lists "frizz" would be two names for one place. Until the list
 // answers it falls back to the name the board carries.
 //
-// Its last group acts on that project (ProjectActions.tsx) since 2026-11-30, when those left the home grid's
-// tile menu: clicking the name of the place you are in and finding what can be done to it is where Slack and
-// Linear keep a workspace's own settings. Since 2026-12-05 that group is the way out to the repo and one
-// Project settings…, which opens the panel with the icon, the name and Remove: the group had grown a
-// row per setting, and with six projects the switcher pushed most of it under the menu's cap.
+// THE MENU SWITCHES; THE GEAR BESIDE IT SETS (2026-12-07). The menu's last group acted on the project from
+// 2026-11-30 (ProjectActions.tsx), as a workspace's name does in Slack and Linear, and from 2026-12-05 it
+// ended on one "Project settings…". A switcher is the wrong place to look for the settings of the project
+// you are in (maintainer 2026-12-07: "It doesn't make any sense to me that the project settings would show
+// up in that drop-down"), so they open from a gear of their own, right after the name, where the eye lands
+// first on a project's page (ProjectSettingsButton, below). A setting sits where it is used: "if you're in a
+// project, then the kind of like place where your eye goes first is the upper left and then you should be
+// able to just see a gear icon". The menu keeps one row past the projects, the way out to the repo.
 //
-// THE SWITCHER SCROLLS IN A BAND OF ITS OWN, six and a half rows tall, so the rows under it are always in
+// THE SWITCHER SCROLLS IN A BAND OF ITS OWN, six and a half rows tall, so the row under it is always in
 // view however many projects there are (2026-12-05: at six projects, four of the six rows then under it,
 // Remove included, sat below the cap with nothing to say the menu scrolled). The half row is the cue that it
 // scrolls, and it opens scrolled to the project in view.
@@ -49,36 +53,10 @@ import { githubAction, startsGroup, useCurrentProject, useProjectActions, type P
 const ROW =
   "flex h-[26px] cursor-pointer items-center gap-2 rounded px-1.5 text-[12.5px] outline-none no-underline data-[highlighted]:bg-panel-2"
 
-export function ProjectCrumb(props: Parameters<typeof CrumbMenu>[0]) {
-  // The menu's last group acts on the project in view (ProjectActions.tsx): its repo and its settings.
-  // Only where one is in view (useCurrentProject) and this session may change it (useProjectActions), so
-  // the hook that needs a project is behind a component that has one.
-  const current = useCurrentProject()
-  return current ? (
-    <WithProjectActions project={current.project} home={current.home}>
-      {(actions) => <CrumbMenu {...props} actions={actions} />}
-    </WithProjectActions>
-  ) : (
-    <CrumbMenu {...props} />
-  )
-}
-
-/** The actions, and their dialogs hosted OUTSIDE the menu, which unmounts its items as it closes. */
-function WithProjectActions({ project, home, children }: { project: ProjectCard; home: string | undefined; children: (actions: ProjectActions | undefined) => ReactNode }) {
-  const actions = useProjectActions(project, home) ?? undefined
-  return (
-    <>
-      {children(actions)}
-      {actions?.host}
-    </>
-  )
-}
-
-function CrumbMenu({
+export function ProjectCrumb({
   name,
   currentSlug,
   githubRepo,
-  actions,
 }: {
   /** What the crumb reads before the project list answers. */
   name: string
@@ -86,19 +64,17 @@ function CrumbMenu({
   currentSlug: string | undefined
   /** owner/repo when the origin is github.com: the menu's way out to the repo. */
   githubRepo: string | null
-  /** What can be done to the project in view: the menu's last group. */
-  actions?: ProjectActions
 }) {
   const list = useProjectsList()
   const counts = useProjectCounts()
   const projects = (list.data ?? []).filter((project) => !project.stale)
   const current = currentSlug ? list.data?.find((project) => project.slug === currentSlug) : undefined
   const label = current?.name ?? name
-  // What can be done to the project in view, grouped (ProjectActions.tsx). A session that may not change
-  // projects still has the way out to the repo, the one row that changes nothing.
-  const items: readonly ProjectAction[] = actions?.items ?? (githubRepo ? [githubAction(githubRepo)] : [])
+  // The way out to the repo, the one row past the projects: the project's settings are the gear's
+  // (ProjectSettingsButton). Every session has it, since it changes nothing.
+  const items: readonly ProjectAction[] = githubRepo ? [githubAction(githubRepo)] : []
   return (
-    <RadixDropdown.Root modal={false} onOpenChange={(open) => { if (open) actions?.warm() }}>
+    <RadixDropdown.Root modal={false}>
       <RadixDropdown.Trigger asChild>
         {/* THE SAME HOVER SURFACE AS THE HOUSE beside it (STATUS_ROW_ACTION): 24px tall, `rounded-md`,
             `bg-hover-strong`, so the breadcrumb's two controls light up as one family rather than a square
@@ -217,5 +193,50 @@ function ActionRow({ item }: { item: ProjectAction }) {
       {glyph}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
     </RadixDropdown.Item>
+  )
+}
+
+/**
+ * THE PROJECT'S GEAR, right after its name at the head of the status row: the project in view's settings
+ * panel (ProjectActions.tsx), the icon, the name and Remove. The row's own square (STATUS_ROW_ACTION), so it
+ * lights as the house beside it does. Drawn from the first frame and grayed until the project list names the
+ * project, and grayed for good in a session that may not change projects (AGENTS.md § Controls stay put).
+ */
+export function ProjectSettingsButton({ currentSlug }: { currentSlug: string | undefined }) {
+  const list = useProjectsList()
+  const mayChange = useMayChangeProjects()
+  const project = currentSlug ? list.data?.find((p) => p.slug === currentSlug) : undefined
+  if (project && mayChange) return <ProjectGear project={project} home={homeDirOf(list.data)} />
+  return <GearButton disabled title={mayChange ? "Project settings" : "Project settings can't be changed from this session"} />
+}
+
+/** The gear for a project the list has named, and its panel, hosted beside it. */
+function ProjectGear({ project, home }: { project: ProjectCard; home: string | undefined }) {
+  const actions = useProjectActions(project, home)
+  return (
+    <>
+      {/* The pointer reaching the gear builds the icon's file picker on the server: "Choose a file…" is two
+          moves away, as it was from the menu this replaced. */}
+      <GearButton title="Project settings" onOpen={actions?.openSettings} onWarm={actions?.warm} />
+      {actions?.host}
+    </>
+  )
+}
+
+function GearButton({ title, disabled = false, onOpen, onWarm }: { title: string; disabled?: boolean; onOpen?: () => void; onWarm?: () => void }) {
+  return (
+    <button
+      type="button"
+      data-project-settings-gear=""
+      aria-label="Project settings"
+      title={title}
+      disabled={disabled}
+      onClick={onOpen}
+      onPointerEnter={onWarm}
+      onFocus={onWarm}
+      className={STATUS_ROW_ACTION}
+    >
+      <SettingsIcon size={STATUS_ROW_ICON} aria-hidden="true" />
+    </button>
   )
 }

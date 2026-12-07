@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// A PROJECT'S MENU DOES THINGS; ITS SETTINGS PANEL HOLDS WHAT IT IS SET TO (ProjectActions.tsx). Every desktop
-// door's menu ends on one "Project settings…", which opens a dialog listing each setting with its value on
-// its row; a row steps into its page in place and ‹ comes back; Remove project… is the panel's foot. And the
-// status row's dropdown keeps that row in view however many projects there are: its switcher scrolls in a
-// band of its own (ProjectCrumb.tsx), where until 2026-12-05 the project's rows fell below the menu's cap.
+// A PROJECT'S SETTINGS PANEL HOLDS WHAT IT IS SET TO (ProjectActions.tsx). The project in view opens it from the
+// gear after its name in the status row, and any project from the rail's right-click menu; it lists each
+// setting with its value on its row, a row steps into its page in place and ‹ comes back, and Remove
+// project… is the panel's foot. The name's dropdown is a switcher with one way out, to the repo, which stays
+// in view however many projects there are: the switcher scrolls in a band of its own (ProjectCrumb.tsx).
 //
 // Real server, eight projects, the launcher with a github.com origin and a seeded thread so its board draws
 // the status row:
@@ -35,12 +35,12 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     const PANEL = '[role="dialog"]'
     const onPage = (name: string) => page.waitForSelector(`${PANEL} [data-project-settings-page="${name}"]`, { visible: true })
 
-    // THE DROPDOWN, at a width with no rail: the project's rows are inside the menu's box, every one of them.
+    // THE DROPDOWN, at a width with no rail: a switcher, and the way out to the repo inside the menu's box.
     await page.setViewport({ width: 780, height: 820 })
     await page.goto(`${baseUrl}/project/${app.slug}`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-project-crumb]", { visible: true })
     await page.click("[data-project-crumb]")
-    await page.waitForSelector('[data-project-crumb-action="settings"]', { visible: true })
+    await page.waitForSelector("[data-project-crumb-github]", { visible: true })
     const fit = await page.$eval("[data-project-crumb-menu]", (menu) => {
       const box = menu.getBoundingClientRect()
       const band = menu.querySelector("[data-project-crumb-projects]")!
@@ -54,13 +54,16 @@ test("every desktop door opens the project's settings panel, whose rows reach th
         current: (() => { const r = band.querySelector('[aria-current="page"]')!.getBoundingClientRect(), b = band.getBoundingClientRect(); return r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5 })(),
       }
     })
-    assert.deepEqual(fit.rows, [{ row: "github", inside: true }, { row: "settings", inside: true }])
+    assert.deepEqual(fit.rows, [{ row: "github", inside: true }])
     assert.equal(fit.github, "Open acme/app on GitHub")
     assert.equal(fit.bandScrolls, true, "eight projects overflow the switcher's band, not the menu")
     assert.equal(fit.current, true, "the band opens with the project in view showing")
 
-    // THE PANEL: each setting with its value, Remove at the foot.
-    await page.click('[data-project-crumb-action="settings"]')
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[data-project-crumb-menu]", { hidden: true })
+
+    // THE PANEL, from the gear after the name: each setting with its value, Remove at the foot.
+    await page.click("[data-status-row] [data-project-settings-gear]")
     await onPage("settings")
     assert.deepEqual(await page.$$eval(`${PANEL} [data-project-setting]`, (rows) => rows.map((r) => r.getAttribute("data-project-setting"))), ["icon", "name", "remove"])
     assert.equal(await page.$eval(`${PANEL} [data-project-setting-value="name"]`, (v) => v.textContent), "app")

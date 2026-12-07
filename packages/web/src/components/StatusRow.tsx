@@ -9,7 +9,7 @@ import { projectDisplayName } from "../lib/projectName.ts"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
-import { ProjectCrumb } from "./ProjectCrumb.tsx"
+import { ProjectCrumb, ProjectSettingsButton } from "./ProjectCrumb.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
@@ -19,7 +19,7 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // THE STATUS ROW — one loose line along the TOP OF THE PROMPT BOX: where you are at the left, the
 // controls at the right.
 //
-//   ⌂ / frizz ▾                                                             ↻  GitHub  ⚙
+//   ⌂ / frizz ▾ ⚙                                                           ↻  GitHub  ⚙
 //
 // It rides the dispatch composer wherever that composer is: the sidebar's own top on a normal board,
 // the Console's sidebar, and the centered first-task box on a brand-new project (FirstTaskView), which
@@ -39,9 +39,13 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // repo link the right end used to be) — and the right end is the row's controls: reload, the GitHub
 // picker's door (GithubTrigger.tsx), and settings last, in the corner.
 //
+// THE PROJECT'S OWN GEAR FOLLOWS ITS NAME (2026-12-07): its icon, its name and Remove, at the point of use,
+// where the eye lands first on a project's page (ProjectCrumb.tsx ProjectSettingsButton). The gear in the
+// corner is Frizz's own settings, and is the rail's while the rail shows.
+//
 // WHILE THE PROJECT RAIL SHOWS, THE RAIL HOLDS RELOAD AND SETTINGS, AND THE BREADCRUMB STAYS (2026-12-04):
 //
-//   ⌂ / frizz ▾                                                                      GitHub
+//   ⌂ / frizz ▾ ⚙                                                                    GitHub
 //
 // The gear and reload moved to the rail's foot (ProjectRail.tsx RailFoot), because this row rides a column
 // that centers and resizes with the window and the pane, so a gear at its right end was never in the same
@@ -180,6 +184,7 @@ function Breadcrumb() {
           <span className="identity-placeholder w-24" aria-hidden="true" />
         )}
       </span>
+      <ProjectSettingsButton currentSlug={currentSlug} />
     </nav>
   )
 }
