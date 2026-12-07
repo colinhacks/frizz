@@ -540,7 +540,9 @@ export function reorderProjects(ids: readonly string[], home = homedir()): Regis
 export function seedProjectId(root: string, home = homedir(), gitId?: string): string | undefined {
   const registry = readRegistry(home)
   const canonical = canonicalPath(root)
-  const here = registry.projects.find((p) => p.path === canonical || p.path === root)
+  // Found as registerProject finds it, under any spelling: an entry whose stored path is now a symlink to this
+  // folder (the folder renamed, a link left behind) is still its board.
+  const here = registry.projects.find((p) => p.path === canonical || p.path === root) ?? registry.projects.find((p) => sameDirectory(p.path, canonical))
   if (!here) return gitId
   if (gitId && gitId !== here.id && registry.projects.some((p) => p.id === gitId)) return gitId
   return here.id
