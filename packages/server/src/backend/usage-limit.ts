@@ -216,7 +216,7 @@ export function textResetInstant(c: LimitClassification, faultAtMs: number): num
 //
 // Returns true when this fault's resume must restart the runtime rather than steer the live one.
 export function limitResumeNeedsFreshProcess(
-  fault: Pick<LimitFault, "window" | "at" | "resetClock">,
+  fault: Pick<LimitFault, "window" | "at" | "resetClock" | "resetAt">,
   nowMs: number,
 ): boolean {
   const resumesAt = faultResetInstant(fault)
@@ -286,14 +286,19 @@ export function needsFreshProcessForLimit(
 // instant are the same wall — the second is just the thread bouncing off it again — so anything that
 // must happen once per wall (see the scheduler's early-resume guard) keys on this rather than on
 // `fault.at`, which changes on every bounce.
-export function limitFaultResetKey(fault: Pick<LimitFault, "window" | "at" | "resetClock">): string {
+export function limitFaultResetKey(fault: Pick<LimitFault, "window" | "at" | "resetClock" | "resetAt">): string {
   const resumesAt = faultResetInstant(fault)
   return `${fault.window}:${resumesAt ?? "unresolved"}`
 }
 
 // The provider-stated reset instant for a fault, anchored on the fault itself (never on `now` — see
-// textResetInstant). `undefined` when the text cannot resolve one.
-function faultResetInstant(fault: Pick<LimitFault, "window" | "at" | "resetClock">): number | undefined {
+// textResetInstant). `undefined` when the text cannot resolve one. A fault that already carries an absolute
+// `resetAt` (a "resets in 1d 5h" provider) needs no resolving.
+export function faultResetInstant(fault: Pick<LimitFault, "window" | "at" | "resetClock" | "resetAt">): number | undefined {
+  if (fault.resetAt !== undefined) {
+    const resetAt = Date.parse(fault.resetAt)
+    return Number.isFinite(resetAt) ? resetAt : undefined
+  }
   const at = Date.parse(fault.at)
   if (!fault.resetClock || !Number.isFinite(at)) return undefined
   return textResetInstant({ window: fault.window, resetClock: fault.resetClock }, at)
@@ -324,6 +329,17 @@ const MAX_CLOSED_MS: Record<LimitWindow, number> = {
 export function limitPauseIsStale(window: LimitWindow, faultAtMs: number, nowMs: number): boolean {
   if (!Number.isFinite(faultAtMs)) return true
   return nowMs - faultAtMs > MAX_CLOSED_MS[window] + LIMIT_RESUME_GRACE_AFTER_RESET_MS
+}
+
+/** limitPauseIsStale for a whole fault. A fault with a stated `resetAt` is measured from that instant, the
+ *  moment it became resumable; a Codex fault names no window, but Codex meters a weekly one, so its bound
+ *  is the weekly span (the unknown window's 5h would write off every weekly cap more than 41h out). */
+export function limitFaultIsStale(fault: Pick<LimitFault, "window" | "at" | "resetAt" | "codex">, nowMs: number): boolean {
+  if (fault.resetAt !== undefined) {
+    const resetAt = Date.parse(fault.resetAt)
+    return !Number.isFinite(resetAt) || nowMs - resetAt > LIMIT_RESUME_GRACE_AFTER_RESET_MS
+  }
+  return limitPauseIsStale(fault.codex ? "weekly" : fault.window, Date.parse(fault.at), nowMs)
 }
 
 // ---- Recovery, read off the provider's own usage endpoint ------------------------------------------
