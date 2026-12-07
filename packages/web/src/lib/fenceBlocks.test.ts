@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { AWAITING_TITLE_MAX, isAwaitingItemKind } from "@frizz/shared"
-import { splitFenceBlocks, parseFenceBody, hasFence, heldHandoffIndex } from "./fenceBlocks.ts"
+import { splitFenceBlocks, parseFenceBody, hasFence, heldHandoffIndex, liveRestIndex } from "./fenceBlocks.ts"
 
 // ---- splitFenceBlocks ----
 
@@ -312,4 +312,55 @@ test("the held handoff is the newest steps or questions fence before the cut, wh
   assert.equal(heldHandoffIndex([report, wake, quiet], 2), -1)
   assert.equal(heldHandoffIndex(messages, 0), -1, "nothing before the cut")
   assert.equal(heldHandoffIndex([say("```md\n" + handoff.text + "\n```"), quiet], 1), -1, "a fence quoted inside a code block is no handoff")
+})
+
+// ---- liveRestIndex ----
+
+test("a running turn keeps the last rest live exactly while the work its fence named still runs", () => {
+  const say = (text: string, extra: { fenceRefused?: true } = {}) => ({ role: "assistant" as const, text, ...extra })
+  const rested = { role: "assistant" as const, kind: "event" as const, boundary: "rest" as const, text: "Agent rested" }
+  const human = { role: "user" as const, text: "Can this session end?" }
+  const rest = say("Two sweeps are running.\n\n```awaiting\nagents: [a01b2d20b32feab11]\nshells: [bz1]\nstatus: needs_input\nfor: 1h\n```")
+  const steps = say("```awaiting\ntitle: Approve the sign-in\nsteps:\n  - Approve it.\n```")
+  const pr = say("```awaiting\nprs: [https://github.com/Acme/App/pull/391]\nstatus: watching\nfor: 180d\n```")
+  const child = say("```awaiting\nthreads: [/project/acme/thread/fix-the-upload]\nstatus: working\nfor: 2h\n```")
+  const agent = (state: string, taskId = "a01b2d20b32feab11") => ({ id: "toolu_1", taskId, label: "Sweep", state })
+  const shell = (state: string, taskId = "bz1") => ({ id: "toolu_2", taskId, label: "Landing", state })
+  const view = (t: object) => ({ state: "active", subAgents: [], bgShells: [], watches: [], ...t }) as unknown as Parameters<typeof liveRestIndex>[1]
+  const prWatch = (target: string, subject?: string) => ({ id: "w1", kind: "github", target, state: "armed", createdAt: "", ...(subject ? { subject } : {}) })
+
+  assert.equal(liveRestIndex([rest, rested, human], view({ subAgents: [agent("running")] })), 0, "a reply does not settle a rest whose named sub-agent still runs")
+  assert.equal(liveRestIndex([rest, rested, human, say("Checking.")], view({ subAgents: [agent("running")] })), 0, "nor does the turn's own prose")
+  assert.equal(liveRestIndex([rest, rested, human], view({ bgShells: [shell("running")] })), 0, "a named shell still running keeps it")
+  assert.equal(liveRestIndex([rest, rested, human], view({ subAgents: [agent("done")], bgShells: [shell("exited")] })), -1, "once the named work is over, the rest settles")
+  // Pullfrog on colinhacks/frizz#252: only the work the fence NAMED, by its handle.
+  assert.equal(liveRestIndex([rest, rested, human], view({ subAgents: [agent("running", "a99")], bgShells: [shell("running", "other")] })), -1, "another sub-agent or shell running says nothing about this wait")
+  assert.equal(liveRestIndex([pr, rested, human], view({ watches: [prWatch("acme/app#391")] })), 0, "a PR named by URL matches its registered watch")
+  assert.equal(liveRestIndex([pr, rested, human], view({ watches: [prWatch("acme/app#391", "issue")] })), -1, "an issue watch on the same number is not the PR")
+  assert.equal(liveRestIndex([pr, rested, human], view({ watches: [prWatch("acme/app#392")] })), -1, "nor is another PR")
+  assert.equal(liveRestIndex([pr, rested, human], view({ state: "archived", watches: [prWatch("acme/app#391")] })), -1, "an archived thread watches nothing")
+  // …and a child thread it rests on, by slug, while that child works.
+  const kid = (runtime: string) => ({ id: "fix-the-upload", state: "active", runtime }) as never
+  assert.equal(liveRestIndex([child, rested, human], view({}), [kid("running")]), 0, "a named child thread still working keeps it")
+  assert.equal(liveRestIndex([child, rested, human], view({}), [kid("turn-idle")]), -1, "once the child hands back, it settles")
+  // Pullfrog on colinhacks/frizz#252: the rest is the transcript's last finished one.
+  const later = [rest, rested, human, say("Done with that, the shell is still landing."), rested, human]
+  assert.equal(liveRestIndex(later, view({ bgShells: [shell("running")] })), -1, "a later rest on prose alone settles the older card")
+  assert.equal(liveRestIndex([steps, rested, human, rest], view({ subAgents: [agent("running")] })), -1, "a fence the running turn writes waits for that turn's rest")
+  assert.equal(liveRestIndex([steps, rested, human], view({ subAgents: [agent("running")] })), -1, "a fence naming no running work settles on the reply")
+  assert.equal(liveRestIndex([say(rest.text, { fenceRefused: true }), rested, human], view({ subAgents: [agent("running")] })), -1, "a refused fence holds no wait")
+  assert.equal(liveRestIndex([rest, rested, human], undefined), -1)
+  // An ACP transcript marks no rest, and a reply cannot be told from a steer into a running turn there
+  // (Pullfrog on colinhacks/frizz#252), so with no marker nothing is kept.
+  assert.equal(liveRestIndex([rest, human], view({ subAgents: [agent("running")] })), -1, "no rest marker, nothing kept")
+  // A commit-form `runs:` wait, across the watcher finding its run (the board's target turns into the run's).
+  const run = say("```awaiting\nruns: [acme/app@3f9e2c1d]\nstatus: watching\nfor: 1h\n```")
+  const runWatch = (target: string, commit?: string) => ({ id: "w2", kind: "github", subject: "run", target, state: "armed", createdAt: "", ...(commit ? { commit } : {}) })
+  const sha = "3f9e2c1d55aa00112233445566778899aabbccdd"
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app@3f9e2c1", `acme/app@${sha}`)] })), 0, "before binding, the registered commit matches the fence's abbreviation")
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", `acme/app@${sha}`)] })), 0, "after binding, the registration still answers to its commit")
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/43")] })), -1, "a watch registered by run id answers to its run alone, whatever commit it ran on")
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", "acme/app@aaaaaaa11112222")] })), -1, "a registration on another commit does not")
+  const collide = say("```awaiting\nruns: [acme/app@3f9e2c1ffff0000]\nstatus: watching\nfor: 1h\n```")
+  assert.equal(liveRestIndex([collide, rested, human], view({ watches: [runWatch("acme/app@3f9e2c1", `acme/app@${sha}`)] })), -1, "before binding, another commit sharing the seven displayed characters does not match the full registered one")
 })

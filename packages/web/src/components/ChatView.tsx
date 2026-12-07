@@ -47,7 +47,7 @@ import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } 
 import { usePromptBoxSends } from "../lib/sendScope.tsx"
 import { QueueDismissContext, QueuedRunContext, ThreadSlugContext, TranscriptOverlayContext, TranscriptStaticGrowthContext, type SurfaceExit } from "../lib/threadContexts.ts"
 import { lastAssistantIndex } from "../lib/lastAssistant.ts"
-import { ThreadSurface, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
+import { ThreadSurface, useSurfaceRunning, useThreadMessages, useThreadSurface, useThreadTranscript, type ThreadTranscript } from "./ThreadSurface.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
 import { MobileAnswerSheet } from "./MobileAnswerSheet.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
@@ -158,7 +158,7 @@ import { isIOSWebKit } from "../lib/iosWebKit.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { answerSteps } from "../lib/answerSheet.ts"
-import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
+import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
@@ -1086,7 +1086,7 @@ function VirtualizedThreadTranscript({
   // `messages` here is the presentation list, which shares its indices with
   // the list the model was built over.
   const transcript = useThreadTranscript()
-  const { thread, running, lastAgentIdx, awaitingCut, restingShown, restated, heldIdx, doneIdx, paired, inFlightAnswers, settledPlacement, openQuestions } = transcript
+  const { thread, running, lastAgentIdx, awaitingCut, restingShown, restated, heldIdx, liveRestIdx, doneIdx, paired, inFlightAnswers, settledPlacement, openQuestions } = transcript
   // A marker in a message above the window has no message to render in, so its card goes back to its
   // anchor group.
   const placement = useMemo(() => placedFrom(transcript.placement, windowStart), [transcript.placement, windowStart])
@@ -1103,12 +1103,12 @@ function VirtualizedThreadTranscript({
   // draws — with the resting card as the third reason a fence draws nothing (rendersNothingIn).
   const activityMessages = useMemo(() => {
     const entries = running ? historicalToolActivityMessages(coalescedActivityMessages) : coalescedActivityMessages
-    return withoutRedundantRestDividers(entries, rendersNothingIn(entries, awaitingCut, restingShown, heldIdx, restated))
-  }, [coalescedActivityMessages, running, awaitingCut, restingShown, heldIdx, restated])
+    return withoutRedundantRestDividers(entries, rendersNothingIn(entries, awaitingCut, restingShown, heldIdx, restated, liveRestIdx))
+  }, [coalescedActivityMessages, running, awaitingCut, restingShown, heldIdx, restated, liveRestIdx])
   const messageRows = useMemo(() => {
     const rows = buildVirtualTranscriptMessageRows(
       activityMessages.map((entry) => entry.message),
-      rendersNothingIn(activityMessages, awaitingCut, restingShown, heldIdx, restated),
+      rendersNothingIn(activityMessages, awaitingCut, restingShown, heldIdx, restated, liveRestIdx),
       messageGap,
     )
     // A rest the human came back to after a long wait draws as the instant they came back (restGapOf).
@@ -1118,7 +1118,7 @@ function VirtualizedThreadTranscript({
       messageIndex: activityMessages[row.messageIndex].messageIndex,
       restGap: restGapOf(row.message, rows[i + 1]?.message),
     }))
-  }, [activityMessages, awaitingCut, restingShown, heldIdx, restated])
+  }, [activityMessages, awaitingCut, restingShown, heldIdx, restated, liveRestIdx])
   // The slot at the end, off the surface's one model (useRuntimeTail). Its ROW exists
   // whenever the slot draws anything — a rung, or the policy-denial card a rest with no rung still owes.
   const runtimeTail = useRuntimeTail(transcript, coalescedActivityMessages, activityMessages, steerSince)
@@ -3191,10 +3191,11 @@ export function rendersNothingIn<T extends { message: ChatMessage; messageIndex:
   restingCardShown = false,
   heldIdx = -1,
   restated: ReadonlySet<number> = NONE_RESTATED,
+  liveRestIdx = -1,
 ): (message: ChatMessage) => boolean {
   const stale = new WeakSet<ChatMessage>()
   const stated = new WeakSet<ChatMessage>()
-  if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx) stale.add(entry.message)
+  if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx && entry.messageIndex !== liveRestIdx) stale.add(entry.message)
   if (awaitingCut >= 0) for (const entry of entries) if ((restingCardShown && entry.messageIndex === awaitingCut) || restated.has(entry.messageIndex)) stated.add(entry.message)
   return (message) => messageRendersNothing(message, stale.has(message), stated.has(message))
 }
@@ -3347,7 +3348,7 @@ function toolBandEdges(tools: readonly CollapsedTool[]): PictureEdges {
   return { head: isPictureTool(tools[0]), tail: isPictureTool(tools[tools.length - 1]) }
 }
 
-export interface CollapsedTool {
+export interface CollapsedTool extends ListedLive {
   name: string
   detail?: string
   // Set for Edit/Write/MultiEdit entries: the (same-file) edits merged into one diff block. Distinct
@@ -3445,7 +3446,7 @@ function collapseTools(tools: TranscriptMessage["tools"]): CollapsedTool[] {
       // codex one brings only the correlation id (its dispatch message is encrypted) and carries the
       // call's own `input` as the expandable body. Keying on the prompt alone dropped agentId here,
       // silently demoting every codex dispatch to a generic card even after the router accepted it.
-      out.push({ name: t.name, detail: t.detail, prompt: t.prompt, input: t.input, subagentType: t.subagentType, agentId: t.agentId, agentStatus: t.agentStatus, agentElapsedMs: t.agentElapsedMs, output: t.output, status: t.status, durationMs: t.durationMs, count: 1 })
+      out.push({ name: t.name, detail: t.detail, prompt: t.prompt, input: t.input, subagentType: t.subagentType, agentId: t.agentId, agentStatus: t.agentStatus, agentElapsedMs: t.agentElapsedMs, output: t.output, status: t.status, durationMs: t.durationMs, count: 1, ...((t as ListedLive).listedLive ? { listedLive: true as const } : {}) })
     } else if (t.sendTo !== undefined || t.sendBody !== undefined) {
       // A SendMessage (peer message) renders as its own SendMessageCard — never folds into a ×N run.
       out.push({ name: t.name, detail: t.detail, sendTo: t.sendTo, sendSummary: t.sendSummary, sendBody: t.sendBody, sendType: t.sendType, sendDispatchId: t.sendDispatchId, sendTargetLabel: t.sendTargetLabel, status: t.status, durationMs: t.durationMs, count: 1 })
@@ -5710,6 +5711,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // actionable session thread, and the awaiting card needs the thread for its rows (null in a sub-agent
   // transcript, where there's no ThreadSlugContext → the fence renders card-only).
   const fenceThread = useThreadSnapshot(slug)
+  const surfaceRunning = useSurfaceRunning()
   const lifecycle = fenceThread ? threadLifecycleAvailability(fenceThread) : undefined
   // Deliberately NOT `lifecycle`: that stays true on a done thread — whose header cluster renders as a
   // "Done" readout — and keying on it here would grow a live Mark-as-done button on the done fence of a
@@ -5801,8 +5803,10 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // could not take it back, so it gets its own card. And only while the resting card TAKES THE SLOT
   // (runtimeStatusRung restingCardWins, 2026-12-02): under a snooze, a fault or a frozen ask nothing at the
   // tail states this fence, so it draws here. `running` is false because the answer cannot depend on it: the
-  // resting card needs a thread at `turn-idle`, which is never running.
-  if (fenceThread && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
+  // resting card needs a thread at `turn-idle`, which is never running. Except that the board's snapshot reads
+  // the rest for a moment after a send the surface already draws as running (`surfaceRunning`): the card is
+  // the last rest's then (ThreadSurface liveRestIndex), and no resting card stands at the tail to state it.
+  if (fenceThread && !surfaceRunning && restingCardWins(fenceThread, false) && statesFence(fenceThread.lastFence, body, hints)) return null
   return <AwaitingBackgroundCard thread={fenceThread} fence={{ body, hints }} />
 }
 
