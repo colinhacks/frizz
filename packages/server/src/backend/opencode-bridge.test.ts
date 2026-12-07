@@ -328,6 +328,28 @@ test("opencode-bridge: a provider sign-in failure is a provider error that says 
   } finally { await teardown(r) }
 })
 
+// OpenCode 2.2.5's Go limit carries its wait as `retryAfterMs`, which has to survive the bridge for the
+// thread to pause. The step writes text first, so the failed close carries it as finalText: the pause must
+// still stand after it.
+test("opencode-bridge: a 2.2.5 Go limit after some text pauses the thread until its retry delay", async () => {
+  const r = await rig()
+  try {
+    await spawn(r, "[say:Looking at the config][go-limit:3600000]")
+    await until(() => ends(r) === 1)
+    const error = records(r).find((x) => x.kind === "provider-error")!
+    assert.equal(error.error.code, "provider.go-limit")
+    assert.equal(error.error.retryAfterMs, 3600000)
+    const end = records(r).find((x) => x.kind === "turn-end")!
+    assert.equal(end.successful, false)
+    assert.equal(end.finalText, "Looking at the config")
+    const s = newTailState("t1", "s1", "/x")
+    const backend = createOpencodeBackend({ stateDir: r.stateDir })
+    for (const line of readFileSync(opencodeTranscriptPath(r.stateDir, "s1"), "utf8").split("\n")) backend.foldLine(s, line)
+    assert.equal(s.turn, "idle")
+    assert.deepEqual(s.limitFault, { window: "weekly", at: error.at, resetAt: new Date(Date.parse(error.at) + 3600000).toISOString() })
+  } finally { await teardown(r) }
+})
+
 // OpenCode keeps a session's environment in the service's memory and resumes a claimed turn at boot,
 // whoever is connected. What a turn resumed while Frizz was away ran in the meantime is put in the
 // transcript, once; a command that ran after Frizz put the environment back is not.

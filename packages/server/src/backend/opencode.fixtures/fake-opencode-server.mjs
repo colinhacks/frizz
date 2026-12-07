@@ -11,6 +11,8 @@
 //   [question]        the question tool: a form, answered through /form/:id/reply
 //   [sub:<label>]     the subagent tool: a child session that runs `[shell:echo $FRIZZ_THREAD_SLUG][say:child done]`
 //   [fail]            the execution fails with a `provider.auth` error
+//   [go-limit:<ms>]   the execution fails with OpenCode 2.2.5's weekly Go limit (`provider.go-limit`), with
+//                     `retryAfterMs: <ms>` when <ms> is given (to-session-error.ts `goLimit`)
 //   (any script)      fails `provider.no-route` while the fake is still "activating" (opts.activatingMs)
 //
 // A test drives the service's own misbehaviour through the returned handle: `dropStreams()` ends every
@@ -112,7 +114,7 @@ export async function startFakeOpencode(opts = {}) {
   }
 
   async function runScript(s, text, signal) {
-    const tokens = [...text.matchAll(/\[(say|think|shell|wait|question|sub|fail)(?::([^\]]*))?\]/g)]
+    const tokens = [...text.matchAll(/\[(say|think|shell|wait|question|sub|fail|go-limit)(?::([^\]]*))?\]/g)]
     if (!tokens.length) tokens.push([null, "say", "ok"])
     let assistant
     const step = () => {
@@ -137,6 +139,18 @@ export async function startFakeOpencode(opts = {}) {
       if (kind === "wait") { await waitOrAbort(Number(arg), signal); continue }
       if (kind === "fail") {
         const error = { type: "provider.auth", message: "No credentials for opencode" }
+        assistant.error = error
+        emit("session.step.failed", { sessionID: s.id, assistantMessageID: assistant.id, error })
+        return { failed: error }
+      }
+      if (kind === "go-limit") {
+        const error = {
+          type: "provider.go-limit",
+          message: "OpenCode Go weekly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.",
+          status: 429,
+          response: { body: JSON.stringify({ type: "error", error: { type: "GoUsageLimitError", message: "Go usage limit reached", metadata: { limitName: "weekly" } } }) },
+          ...(arg ? { retryAfterMs: Number(arg) } : {}),
+        }
         assistant.error = error
         emit("session.step.failed", { sessionID: s.id, assistantMessageID: assistant.id, error })
         return { failed: error }
