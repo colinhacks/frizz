@@ -556,9 +556,21 @@ export function safeQuestionAnswer(raw: string | null): QuestionAnswer | undefin
  *  nameQuestionAnswer). The board's in-flight card and the scheduler's delivery both compose from this,
  *  which is what keeps the two byte-identical — and an answer stored before the wake learned the id
  *  (2026-10-13) is named all the same, because nothing about it was missing from the row. */
-export function wakeQuestionAnswer(q: Pick<ThreadQuestionRow, "answer" | "spec" | "handle">): NamedQuestionAnswer | undefined {
+export function wakeQuestionAnswer(q: Pick<ThreadQuestionRow, "answer" | "spec" | "handle" | "carried_handle" | "carried_spec">): NamedQuestionAnswer | undefined {
   const parsed = safeQuestionAnswer(q.answer)
-  return parsed && nameQuestionAnswer(parsed, safeQuestionSpec(q.spec), q.handle)
+  return parsed && nameQuestionAnswer(parsed, wakeQuestionSpec(q), wakeQuestionName(q))
+}
+
+/** The id an answer or dismissal is NAMED by in the message the worker reads: the row's own, or, on a
+ *  takeover's carried settlement, the id the old thread asked it under (ThreadQuestionRow.carried_handle).
+ *  For the message only: nothing looks a question up by it. */
+export function wakeQuestionName(q: Pick<ThreadQuestionRow, "handle" | "carried_handle">): string | null | undefined {
+  return q.carried_handle ?? q.handle
+}
+
+/** The spec a message names follow-ups from: the carried one, with its ids, where there is one. */
+export function wakeQuestionSpec(q: Pick<ThreadQuestionRow, "spec" | "carried_spec">): AskedQuestion | undefined {
+  return safeQuestionSpec(q.carried_spec ?? q.spec)
 }
 
 /** THE ANSWER THE HUMAN HAS ALREADY SENT, WHICH THE WORKER HAS NOT SEEN YET — as the exact message the
@@ -593,7 +605,8 @@ export function answersInFlight(rows: readonly ThreadQuestionRow[], receivedAt: 
     if (Number.isFinite(userAt) && userAt >= q.settled_at) continue
     if (q.state === "dismissed") {
       const spec = safeQuestionSpec(q.spec)
-      if (spec) dismissed.push({ question: spec.question, ...(q.handle ? { handle: q.handle } : {}) })
+      const name = wakeQuestionName(q)
+      if (spec) dismissed.push({ question: spec.question, ...(name ? { handle: name } : {}) })
       continue
     }
     if (q.state !== "answered") continue
@@ -1946,13 +1959,21 @@ export function resolveNetworkBlock(tele: Pick<SessionTelemetry, "networkBlock">
 //
 // Auto-resume is ALWAYS armed — there is no setting to turn it off. `autoResume` is therefore purely a
 // staleness verdict: a fault whose window is long past no longer promises a wake it will never deliver.
+//
+// `archived`: the thread is Done. The scheduler never resumes an archived thread, so its card keeps the
+// record of the limit and promises nothing, the way a stopped thread's network-block card does
+// (resolveNetworkBlock). A thread a takeover continued elsewhere draws no card (`continuedElsewhere`).
 export function resolveLimitPause(
   row: Pick<SessionRow, "backend">,
   tele: Pick<SessionTelemetry, "limitFault"> | undefined,
   nowMs: number,
+  archived = false,
+  // Another thread took this one over (router takeoverThread). No card: the transcript's "Continued in"
+  // divider says where the work went, and the card's "Continue now" would run the two side by side.
+  continuedElsewhere = false,
 ): ThreadView["limitPause"] {
   const fault = tele?.limitFault
-  if (!fault) return undefined
+  if (!fault || continuedElsewhere) return undefined
   // Codex has no trustworthy reset clock. Keep its provider-authored error card (not the timed
   // Claude pause card); recovery is conditional on a fresh live capacity reading in the scheduler.
   if (fault.codex) return undefined
@@ -1978,7 +1999,7 @@ export function resolveLimitPause(
     // advertising (it WAS, until 2026-08-31: a fleet killed by an unrecognized limit phrasing sat
     // behind that promise for 40+ minutes). session/weekly/model each have at least one trigger, and so
     // does any fault whose reset instant is known.
-    autoResume: !stale && (fault.window !== "unknown" || resumesAtMs !== undefined),
+    autoResume: !archived && !stale && (fault.window !== "unknown" || resumesAtMs !== undefined),
   }
 }
 
@@ -2385,7 +2406,11 @@ function sessionThreadView(
   )
   const state = effectiveSessionState(row, registeredLegacyTerminal)
   const archived = state === "archived"
-  const limitPause = resolveLimitPause(row, tele, nowMs)
+  // A thread another one CONTINUED (`frizzctl takeover`) draws no limit card at all: its "Continue now"
+  // would start it again beside the thread doing its work. Asked only of an archived row with a limit
+  // fault standing, so the board's rebuild pays the lookup for almost no row.
+  const continuedElsewhere = archived && tele?.limitFault !== undefined && storage.threadContinuations(row.slug).into.length > 0
+  const limitPause = resolveLimitPause(row, tele, nowMs, archived, continuedElsewhere)
   const answerInFlight = answerAwaitingDelivery(questionRows, answersReceivedAt(rawTele), nowMs)
   // Only the questions STANDING at this rest queue the thread (`standingIds`, above).
   const standingCount = standingIds.size

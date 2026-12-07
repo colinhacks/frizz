@@ -18,7 +18,7 @@ import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
-import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer } from "./board.ts"
+import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { completionsDueForRelay, relayMessage } from "./completion-relay.ts"
 import {
@@ -5142,7 +5142,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (!deps.storage.recordCommandWatchRun(w.id, { atMs, outcome: result.outcome, exitCode: result.exitCode, output: result.output })) return
     if (result.outcome !== "exit" || result.exitCode !== 0) return
     const current = deps.storage.getCommandWatch(w.id)
-    const row = deps.storage.getSession(w.thread_slug)
+    // The OWNER AT COMPLETION, read off the row: a takeover (storage takeOverThread) that moved this
+    // check while it ran moved who the pass belongs to. `w` is the row as it was when the run started.
+    const owner = current?.thread_slug ?? w.thread_slug
+    const row = deps.storage.getSession(owner)
     // PASSED. Wake THEN settle, for the expiry's reason: a crash between leaves the row armed, the next
     // server runs the check again, and the second pass's wake dedupes against the first by its id.
     if (threadIsLive(row)) {
@@ -5161,7 +5164,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
     }
     deps.storage.settleCommandWatch(w.id, "passed", atMs)
-    log(`waker: settled ${w.thread_slug} — monitor ${w.id} passed`)
+    log(`waker: settled ${owner} — monitor ${w.id} passed`)
     kick()
   }
 
@@ -5217,6 +5220,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   function evalMonitor(service: CommandWatchService, w: CommandWatchRow, nowMs: number): void {
     const live = monitors.get(w.id)
+    // A TAKEOVER moved the row to another thread (router takeoverThread). The script keeps running, and
+    // its events go to whoever owns the row now, not to the thread that started it, which is archived.
+    if (live && live.slug !== w.thread_slug) live.slug = w.thread_slug
     const row = deps.storage.getSession(w.thread_slug)
     // An ARCHIVED thread's monitor stays armed, as its checks do, but its script does not run: nothing can
     // be woken. Reopened, the next pass starts it again.
@@ -5276,6 +5282,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     const w = deps.storage.getCommandWatch(live.id)
+    if (w && w.thread_slug !== live.slug) live.slug = w.thread_slug // moved by a takeover, see evalMonitor
     const row = deps.storage.getSession(live.slug)
     if (!w || !threadIsLive(row)) return
     enqueueCommandWatchWake(
@@ -5300,6 +5307,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // script exits, only when the server does.
     const w = deps.storage.getCommandWatch(live.id)
     if (!w || w.state !== "armed") return
+    if (w.thread_slug !== live.slug) live.slug = w.thread_slug // moved by a takeover, see evalMonitor
     if (live.registration) {
       live.registration.exited = { at: new Date(run.finishedAtMs).toISOString(), outcome: run.outcome, exitCode: run.exitCode, output: run.output }
       deps.storage.settleCommandWatch(live.id, "passed", atMs)
@@ -5468,7 +5476,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (q.state === "dismissed") {
           dismissedIds.push(q.id)
           const spec = safeQuestionSpec(q.spec)
-          if (spec) dismissed.push({ question: spec.question, ...(q.handle ? { handle: q.handle } : {}) })
+          const name = wakeQuestionName(q)
+          if (spec) dismissed.push({ question: spec.question, ...(name ? { handle: name } : {}) })
           continue
         }
         // Named by the worker's own id where it has one — the same stamp the board's in-flight card

@@ -139,6 +139,27 @@ test("a failing check is recorded and wakes nobody; a passing one wakes ONCE, wi
   assert.equal(h.resumes.length, 1)
 })
 
+// A takeover (storage takeOverThread) can move a check while it runs. The pass belongs to the thread that
+// owns the row when the check FINISHES; reported to the archived source, it was settled with nobody told.
+test("a check in flight when a takeover moves it wakes the thread that took over", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("old"))
+  h.storage.upsertSession(row("new"))
+  h.tele.set("old", tele())
+  h.tele.set("new", tele())
+  const id = h.arm("old")
+  await h.s.tick()
+  assert.equal(h.fake.calls.length, 1, "the check is running")
+  h.storage.setState("old", "archived")
+  h.storage.takeOverThread({ from: "old", to: "new", atMs: h.clock.ms })
+  h.fake.calls[0].resolve({ exitCode: 0, output: "released" })
+  await h.s.commandRunsIdle!()
+  await h.s.tick()
+  assert.equal(h.storage.getCommandWatch(id)!.state, "passed")
+  assert.deepEqual(h.resumes.map((r) => r.slug), ["new"], "the pass is delivered to its owner now")
+  assert.deepEqual(wakeHead(h.resumes[0].message), { kind: "passed", id })
+})
+
 test("never two checks of one watch at once, however long one takes", async () => {
   const h = harness()
   h.storage.upsertSession(row("t"))
