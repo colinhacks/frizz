@@ -42,7 +42,11 @@ export type SettingsWrite = { project: string | undefined; settings: Settings }
 /** The key a project's saves are counted under: `undefined` is this page's own project. */
 const projectKey = (project: string | undefined) => project ?? ""
 
-/** Which save is each project's newest. A save to one project supersedes nothing of another's. */
+/**
+ * Which save is each project's newest. A save to one project supersedes nothing of another's. One for the
+ * whole page, not per surface: a refused save keeps its retry after its drawer closes, and a reopened
+ * drawer's newer save must still win over it (Pullfrog on colinhacks/frizz#254).
+ */
 export class SaveSequence {
   private readonly newest = new Map<string, number>()
   private sent = 0
@@ -56,6 +60,8 @@ export class SaveSequence {
     return this.newest.get(projectKey(project)) === id
   }
 }
+
+const saveSequence = new SaveSequence()
 
 export function mayReplaySave(error: unknown, { superseded, retries }: { superseded: boolean; retries: number }): boolean {
   return !superseded && isRetryableRpcError(error) && retries < MAX_RETRIES
@@ -94,19 +100,10 @@ export function useSettingsAutosave() {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   const inflight = useRef(0)
   const linger = useRef<number | undefined>(undefined)
-  // Per project, keyed by `projectKey`: how often its failed save was sent again, and which send is its newest,
-  // so a failed save knows whether a newer one for the same project followed it (`mayReplaySave`). Per
-  // project, because the Console keeps this hook while the prompt box's chip moves between projects, and
-  // a save to one project supersedes nothing of another's (Pullfrog on colinhacks/frizz#254).
+  // How often each project's failed save was sent again, keyed by `projectKey`. Per project, because the
+  // Console keeps this hook while the prompt box's chip moves between projects; which save is newest is
+  // the page-wide `saveSequence`.
   const retries = useRef(new Map<string, number>())
-  const sequence = useRef(new SaveSequence())
-  // Each project's retry still waiting on its timer. Closing the surface sends it at once, as the debounce
-  // is flushed: a timer left running fired after the reopened drawer saved a newer value, and the stale
-  // payload wrote last (Pullfrog on colinhacks/frizz#254).
-  const owed = useRef(new Map<string, { timer: number; next: SettingsWrite }>())
-  // Closed: nothing retries after that, since only an open surface can tell its saves apart from the next
-  // surface's. A reopened drawer reads what the server holds.
-  const closed = useRef(false)
   // `send` schedules its own retry, so it needs a handle to itself that doesn't make the callback
   // depend on its own identity. Assigned immediately below.
   const sendRef = useRef<(next: SettingsWrite) => void>(() => {})
@@ -119,16 +116,10 @@ export function useSettingsAutosave() {
 
   const send = useCallback((next: SettingsWrite) => {
     const key = projectKey(next.project)
-    const mine = sequence.current.begin(next.project)
-    const waiting = owed.current.get(key)
-    if (waiting) {
-      // This send is newer than the retry it would have been.
-      window.clearTimeout(waiting.timer)
-      owed.current.delete(key)
-    }
+    const mine = saveSequence.begin(next.project)
     // A newer value for the same project, debouncing or already chained, supersedes this payload entirely,
     // so replaying the stale one would undo the newer edit.
-    const superseded = () => !sequence.current.isNewest(next.project, mine) || (pending.current !== null && projectKey(pending.current.project) === key)
+    const superseded = () => !saveSequence.isNewest(next.project, mine) || (pending.current !== null && projectKey(pending.current.project) === key)
     inflight.current += 1
     setState("saving")
     chain.current = chain.current
@@ -147,15 +138,15 @@ export function useSettingsAutosave() {
         inflight.current -= 1
         setState("error")
         const tries = retries.current.get(key) ?? 0
-        if (closed.current || !mayReplaySave(error, { superseded: superseded(), retries: tries })) return
+        if (!mayReplaySave(error, { superseded: superseded(), retries: tries })) return
         retries.current.set(key, tries + 1)
         // Its own timer, not the debounce's: a save for another project may be debouncing meanwhile, and
-        // putting this one in `pending` would drop it.
-        const timer = window.setTimeout(() => {
-          owed.current.delete(key)
+        // putting this one in `pending` would drop it. It outlives the surface (a drawer closed before the
+        // refusal arrived still saves the edit), and checks again before it sends: a newer save from any
+        // surface, a reopened drawer's included, wins.
+        window.setTimeout(() => {
           if (!superseded()) sendRef.current(next)
         }, RETRY_DELAY_MS)
-        owed.current.set(key, { timer, next })
       })
   }, [])
   sendRef.current = send
@@ -182,22 +173,13 @@ export function useSettingsAutosave() {
     [flush, project],
   )
 
-  useEffect(() => {
-    // Set on mount as well as cleared on close, so a remount (React's development double mount) reopens it.
-    closed.current = false
-    return () => {
-      closed.current = true
-      // Owed retries first, then the debounce: a project's pending edit is newer than its retry, so that
-      // retry is dropped rather than sent after it.
-      for (const [key, { timer, next }] of [...owed.current]) {
-        window.clearTimeout(timer)
-        owed.current.delete(key)
-        if (pending.current === null || projectKey(pending.current.project) !== key) sendRef.current(next)
-      }
+  useEffect(
+    () => () => {
       flush()
       if (linger.current !== undefined) window.clearTimeout(linger.current)
-    }
-  }, [flush])
+    },
+    [flush],
+  )
 
   return { state, queue, flush }
 }
