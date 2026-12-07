@@ -1229,12 +1229,12 @@ export function createRouter(ctx: AppContext) {
    *  stuck harness beside the thread doing its work, so the message goes to the thread that took it over,
    *  along a chain of takeovers while each link is still Done. The reply names that thread, so the sender
    *  learns where the work went. The human reopening it from the board is a different act. */
-  function continuationOf(row: SessionRow): SessionRow {
+  function continuationOf(row: SessionRow, storage: Pick<Storage, "threadContinuations" | "getSession"> = ctx.storage): SessionRow {
     const seen = new Set([row.slug])
     let current = row
     while (current.state === "archived" || current.archived === 1) {
-      const into = ctx.storage.threadContinuations(current.slug).into[0]
-      const next = into && !seen.has(into.slug) ? ctx.storage.getSession(into.slug) : undefined
+      const into = storage.threadContinuations(current.slug).into[0]
+      const next = into && !seen.has(into.slug) ? storage.getSession(into.slug) : undefined
       if (!next) break
       seen.add(next.slug)
       current = next
@@ -3890,7 +3890,9 @@ export function createRouter(ctx: AppContext) {
         }
         const from = { slug: sender.slug, title: threadTitleOf(sender), project: projectSlugOf(ctx.project.id) }
         const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
-        const remoteRow = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+        const remoteNamed = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+        // The wait is on the thread that will receive it and answer: a taken-over one's successor there.
+        const remoteRow = remoteNamed && remote?.storage ? continuationOf(remoteNamed, remote.storage) : undefined
         const toSlug = remoteRow?.slug ?? threadFenceKey(input.to)
         ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug, sentAtMs })
         const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) }).catch((err: unknown) => {

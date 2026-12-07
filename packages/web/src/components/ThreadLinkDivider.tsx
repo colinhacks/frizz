@@ -9,7 +9,9 @@
 import type { LucideIcon } from "lucide-react"
 import { useThreadSnapshot } from "../hooks.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
+import { keyProject, threadKey } from "../lib/threadKey.ts"
 import { openThread } from "../store.ts"
+import { useThreadTranscript } from "./ThreadSurface.tsx"
 import { DividerQuotedTitle, WakeDivider } from "./WakeDivider.tsx"
 
 export function ThreadLinkDivider({ icon, marker, lead, slug, fallbackTitle, goneLabel, sourceId, at }: {
@@ -24,7 +26,12 @@ export function ThreadLinkDivider({ icon, marker, lead, slug, fallbackTitle, gon
   sourceId?: string
   at?: string
 }) {
-  const other = useThreadSnapshot(slug || undefined)
+  // The other thread is in the SAME project as the transcript drawing this line, so on the Console, where
+  // a thread is named by its key (lib/threadKey.ts), the slug is keyed by that project: a bare one could
+  // find or open another project's thread of the same slug.
+  const project = keyProject(useThreadTranscript().thread?.id ?? "")
+  const key = slug && project ? threadKey(project, slug) : slug
+  const other = useThreadSnapshot(key || undefined)
   const shown = useShownTitle(other)
   const title = other ? shown : fallbackTitle
   const label = title ? `${lead} «${title}»` : goneLabel
@@ -32,6 +39,6 @@ export function ThreadLinkDivider({ icon, marker, lead, slug, fallbackTitle, gon
   const text = title ? <DividerQuotedTitle lead={lead} title={title} leadStays /> : <span className="min-w-0 truncate">{label}</span>
   // The clickable form names no single message (WakeDivider), so only the link-less line carries one.
   return title
-    ? <WakeDivider icon={icon} marker={marker} at={at} ariaLabel={`${label}. Open it`} onClick={() => openThread(other?.id ?? slug)}>{text}</WakeDivider>
+    ? <WakeDivider icon={icon} marker={marker} at={at} ariaLabel={`${label}. Open it`} onClick={() => openThread(other?.id ?? key)}>{text}</WakeDivider>
     : <WakeDivider icon={icon} marker={marker} at={at} ariaLabel={label} sourceId={sourceId}>{text}</WakeDivider>
 }
