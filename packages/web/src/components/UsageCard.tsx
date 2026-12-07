@@ -4,7 +4,7 @@ import { Check, ChevronRight, Loader2 } from "lucide-react"
 import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
-import { HEALTHY_MIN, gaugeWindow, windowsMetering } from "../lib/quotaGauge.ts"
+import { HEALTHY_MIN, gaugeWindow, modelFamily, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { useGlide } from "../lib/glide.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -274,11 +274,9 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
       {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
       {/* Not gated on the gauge: after a switch to an account with no reading yet the gauge is empty, and the
-          list is still where the in-use mark and the other accounts' states are read, compared on the window
-          the gauge would pick from the readings of the accounts whose rows show a percentage (a spent
-          account's window would leave every other row a dash). */}
+          list is still where the in-use mark and the other accounts' states and readings are read. */}
       {signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
-        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined) ?? gaugeWindow(quota.helperAccounts.accounts.filter((a) => a.state === "ok").flatMap((a) => a.windows), undefined)} scale={scale} />
+        <AccountsBlock list={quota.helperAccounts} family={modelFamily(provider, activeModel)} scale={scale} />
       ) : null}
     </div>
   )
@@ -292,55 +290,112 @@ const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string>
   error: "Unreadable",
 }
 
+/** The columns the account list reads every account on, in this order. */
+const ACCOUNT_COLUMNS = [{ span: "5h", label: "5h" }, { span: "weekly", label: "Weekly" }] as const
+type AccountSpan = (typeof ACCOUNT_COLUMNS)[number]["span"]
+
+/**
+ * One account's reading in each column: the tightest window of that span. Weekly takes the general cap and
+ * a per-model weekly cap only when it binds `family`, the model the prompt box has selected (`weekly-opus` on
+ * an Opus box), by the gauge's own test (lib/quotaGauge.ts scopedElsewhere). With no model, as in the phone's
+ * Settings, it is the general cap alone; the per-model caps keep their own rows above the list.
+ */
+export function accountCells(windows: readonly QuotaWindow[], family: string | undefined): Partial<Record<AccountSpan, QuotaWindow>> {
+  const cells: Partial<Record<AccountSpan, QuotaWindow>> = {}
+  for (const w of windows) {
+    const span = w.span ?? w.key
+    // The key says a weekly cap is one model's (`weekly-fable`) whatever its span says, so the scope is read first:
+    // a spent Fable cap must not read 0% under Weekly on an Opus box or in Settings.
+    const scoped = w.key.startsWith("weekly-")
+    const column: AccountSpan | undefined = span === "5h"
+      ? "5h"
+      : scoped
+        ? scopedElsewhere(w.key, family) ? undefined : "weekly"
+        : span === "weekly" ? "weekly" : undefined
+    if (!column) continue
+    const held = cells[column]
+    if (!held || w.usedPercent > held.usedPercent) cells[column] = w
+  }
+  return cells
+}
+
 /**
  * THE ACCOUNT HELPER'S ACCOUNTS (docs/account-helper.md): every account the operator's helper can sign this
- * provider in as, each read on ONE window, so the column answers "which account has the most of what I am
- * about to spend". On the desktop that is the window the gauge reads; the phone has no gauge, so it is the
- * window the gauge would pick. The one in use is in full foreground with a tick in the last column, and the
- * helper's reason for an account it cannot use rides the address's title.
+ * provider in as, read on BOTH its 5h and its weekly window, side by side, so the list answers "which account
+ * has the most left" without hiding either. In each row the window that would stop that account first, by the
+ * gauge's own rule, is in full foreground and the other is muted, so the rule is shown, not applied unseen.
+ * The heading named ONE window until 2026-12-06, the one the gauge would pick: it flipped from 5h to Weekly
+ * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read.
+ * The one in use is in full foreground with a tick in the last column, and the helper's reason for an account
+ * it cannot use rides the address's title.
  */
-function AccountsBlock({ list, window, scale }: { list: AccountList; window: QuotaWindow | undefined; scale: Scale }) {
-  // With no window to compare on, the rows show each account's state and no percentage.
+function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
+  const read = list.accounts.map((account) => accountCells(account.windows, family))
+  // A column no account reports is left out (a provider with no weekly cap); with none reported yet, both stay,
+  // each row a dash, so the list keeps its shape until the first reading lands.
+  const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]))
+  const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
+  const span = columns.length + 2
+  // The address, one column per window, the tick: shared by the heading and every row through subgrid, so each
+  // reading lines up under its label and a long address truncates at the first reading's column.
+  // Each reading column is as wide as its widest entry, no wider: a fixed minimum took the width from the address
+  // column, and at 320px a phone truncated addresses that fit beside one reading.
+  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length}, max-content) 0.75em` }
+  const all = { gridColumn: `span ${span}` }
   return (
-    <div data-helper-accounts={list.helper} className={`mt-2.5 grid grid-cols-[minmax(0,1fr)_auto_0.75em] gap-x-1.5 border-t border-border pt-2 ${scale.row}`}>
-      {/* THREE COLUMNS, shared by the heading and every row through subgrid (2026-12-04): the address, the
-          reading, the tick. The address truncates at the reading column's edge on every row, so a long one
-          never runs under the heading's window label, and the tick has a column of its own at the far right
-          rather than trailing each address at a different place, or indenting every address past the
-          heading. The container carries the row's type size so `em` here is the row's. */}
-      {/* Both headings in one style, and not small capitals: the window's label is a duration reading, and
-          `5h` in small capitals renders "5H", off the house grammar. */}
-      <div className={`col-span-3 mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted ${scale.row}`}>
+    <div data-helper-accounts={list.helper} className={`mt-2.5 grid gap-x-1.5 border-t border-border pt-2 ${scale.row}`} style={grid}>
+      {/* The tick has a column of its own at the far right (2026-12-04) rather than trailing each address at a
+          different place, or indenting every address past the heading. The container carries the row's type
+          size so `em` here is the row's. */}
+      {/* All headings in one style, and not small capitals: the column labels are duration readings, and `5h` in
+          small capitals renders "5H", off the house grammar. */}
+      <div className="mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted" style={all}>
         <span>Accounts</span>
-        {window && <span className="justify-self-end">{window.label}</span>}
+        {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="justify-self-end whitespace-nowrap pl-1.5">{c.label}</span>)}
       </div>
-      <ul className={`col-span-3 m-0 grid list-none grid-cols-subgrid p-0 ${scale.gap === "gap-1.5" ? "gap-y-1" : "gap-y-1.5"}`}>
-        {list.accounts.map((account) => {
+      <ul className={`m-0 grid list-none grid-cols-subgrid p-0 ${scale.gap === "gap-1.5" ? "gap-y-1" : "gap-y-1.5"}`} style={all}>
+        {list.accounts.map((account, i) => {
           const active = account.id === list.active
-          // Only the window named in the heading: an account that does not report it shows a dash, never
-          // another window's percent under this window's name.
-          const read = window && account.windows.find((w) => w.key === window.key)
-          const left = read ? clampPct(100 - read.usedPercent) : undefined
-          const tone = left === undefined ? "" : left <= 8 ? "text-danger" : left <= HEALTHY_MIN ? "text-accent" : "text-fg/80"
+          const cells = read[i]!
+          const binding = gaugeWindow(Object.values(cells), family)
+          const left = (span: AccountSpan) => cells[span] && clampPct(100 - cells[span]!.usedPercent)
+          // A spent account shows its numbers when they say which window ran out, the one at 0% in red, so it
+          // reads whether it is back in hours or at the week's reset. With no such reading, the helper's word.
+          const numbers = account.state === "ok" || (account.state === "spent" && columns.some((c) => left(c.span) === 0))
           return (
-            <li key={account.id} data-helper-account={account.id} aria-current={active || undefined} className={`col-span-3 grid grid-cols-subgrid items-baseline ${scale.row}`}>
-              <span className={`col-start-1 row-start-1 min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
+            <li key={account.id} data-helper-account={account.id} aria-current={active || undefined} className="grid grid-cols-subgrid items-baseline" style={all}>
+              <span className={`min-w-0 truncate select-text ${active ? "text-fg" : "text-muted"}`} title={account.detail ? `${account.label} — ${account.detail}` : account.label}>{account.label}</span>
+              {numbers
+                ? columns.map((c) => {
+                  const w = cells[c.span]
+                  const pct = left(c.span)
+                  if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="justify-self-end pl-1.5 text-muted" title={`No ${c.label} reading for this account`}>—</span>
+                  // The binding window in FULL foreground: at fg/80 it sat 12 levels from the muted one in light
+                  // (rgb 84 against 96, 2026-12-07), so the emphasis that carries the gauge's rule did not read.
+                  const tone = pct <= 8 ? "text-danger" : pct <= HEALTHY_MIN ? "text-accent" : w === binding ? "text-fg" : "text-muted"
+                  const reset = resetText(w)
+                  return (
+                    <span key={c.span} data-helper-cell={c.span} data-binding={w === binding || undefined} className={`justify-self-end whitespace-nowrap pl-1.5 tabular-nums ${tone}`} title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}>
+                      {pct}%
+                    </span>
+                  )
+                })
+                : (
+                  <span className="justify-self-end whitespace-nowrap pl-1.5" style={{ gridColumn: `span ${columns.length}` }}>
+                    <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state as Exclude<HelperAccount["state"], "ok">]}</span>
+                  </span>
+                )}
               {/* lucide's check paints x 3–21 and y 5–18 of its 24: the -0.125em and the 0.75em column put its
                   ink's right edge on the block's and leave the gap to the reading at the column gap, and the
                   cap-band offset gains 0.02em because the ink sits that far above the box's center. Measured in sans,
                   2026-12-04: within 0.06px of the cap band at 11px and 13.5px. */}
-              <span className="col-start-3 row-start-1 -ml-[0.125em] self-baseline translate-y-[calc(0.5em_-_0.5cap_+_0.02em)] text-fg/70" title={active ? "In use" : undefined}>
+              <span className="-ml-[0.125em] self-baseline translate-y-[calc(0.5em_-_0.5cap_+_0.02em)] text-fg/70" title={active ? "In use" : undefined}>
                 {active && (
                   <>
                     <Check aria-hidden size="1em" className="block" />
                     <span className="sr-only">In use</span>
                   </>
                 )}
-              </span>
-              <span className="col-start-2 row-start-1 justify-self-end whitespace-nowrap pl-1.5 tabular-nums">
-                {account.state === "ok"
-                  ? left !== undefined ? <span className={tone}>{left}%</span> : <span className="text-muted" title={window ? `No ${window.label} reading for this account` : "No reading yet"}>—</span>
-                  : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
               </span>
             </li>
           )

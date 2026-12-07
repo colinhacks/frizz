@@ -25,6 +25,15 @@ export function modelFamily(backend: string, model: string | undefined): string 
 export const HEALTHY_MIN = 25
 
 /**
+ * A weekly cap scoped to a model OTHER than `family` (`weekly-opus` while Sonnet is selected, or any scoped
+ * cap with no model selected): it does not bind the next turn. The one test for it, read by the gauge and by
+ * the account list's Weekly column (UsageCard.tsx accountCells), so the two cannot disagree on which cap counts.
+ */
+export function scopedElsewhere(key: string, family: string | undefined): boolean {
+  return key.startsWith("weekly-") && !(family && (key === `weekly-${family}` || key.startsWith(`weekly-${family}-`)))
+}
+
+/**
  * The window the gauge reads: the 5h window, unless a longer cap binding the selected model is in the
  * warn zone (HEALTHY_MIN or less left) with less left than the 5h window — then the tightest such cap.
  *
@@ -46,9 +55,7 @@ export const HEALTHY_MIN = 25
  * is the reading. Equal readings keep the earlier window.
  */
 export function gaugeWindow(windows: readonly QuotaWindow[], family: string | undefined): QuotaWindow | undefined {
-  const scopedElsewhere = (key: string) =>
-    key.startsWith("weekly-") && !(family && (key === `weekly-${family}` || key.startsWith(`weekly-${family}-`)))
-  const binding = windows.filter((w) => !scopedElsewhere(w.key))
+  const binding = windows.filter((w) => !scopedElsewhere(w.key, family))
   const pool = binding.length > 0 ? binding : windows
   if (pool.length === 0) return undefined
   const tightest = pool.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a))
