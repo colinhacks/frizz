@@ -1,12 +1,12 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import type { FolderRow } from "@frizz/shared"
+import type { FolderInside, FolderRow } from "@frizz/shared"
 import { Check, ChevronLeft, ChevronRight, Folder, FolderGit2, Loader2, Plus } from "lucide-react"
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { projectHref } from "../lib/base-path.ts"
-import { addsAProject, folderSubmit, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
+import { addsAProject, folderSubmit, insideReason, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
 import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
@@ -19,7 +19,11 @@ export interface AddProject {
   start: () => void
   /** The pointer or the focus reached the control: build the panel ahead of the press (warmProjectPicker). */
   warm: () => void
-  /** The add dialog while it is open, else null. Rendered beside the control. Always null when `inline`. */
+  /**
+   * The add dialog while it is open, else null. Rendered beside the control. When `inline`, only the ask a
+   * pick can answer with (InsideProjectDialog): the browser is drawn by the control, but a pick has no other
+   * place to ask.
+   */
   dialog: ReactNode
   /** The folder browser is open: the dialog, or for `inline`, the browser the control draws itself. */
   browsing: boolean
@@ -61,6 +65,8 @@ export function useAddProject({ proposed, inline = false }: { proposed?: string;
   const readAndAnswerHost = useReadAndAnswerHost()
   const [offered, setOffered] = useState(proposed)
   const [open, setOpen] = useState(Boolean(proposed))
+  // The folder picked sits inside another project: nothing was added, and the ask is up.
+  const [inside, setInside] = useState<FolderInside | null>(null)
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const pick = useMutation({
@@ -71,7 +77,8 @@ export function useAddProject({ proposed, inline = false }: { proposed?: string;
         // app-wide, so the rail kept drawing the list it loaded before the pick.
         void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
         navigate(projectHref(result.project.slug))
-      } else if (result.kind === "unavailable") setOpen(true)
+      } else if (result.kind === "inside") setInside(result)
+      else if (result.kind === "unavailable") setOpen(true)
     },
     // A picker that throws is still a machine without a working picker.
     onError: () => setOpen(true),
@@ -87,7 +94,9 @@ export function useAddProject({ proposed, inline = false }: { proposed?: string;
     warm: () => {
       if (!touchScreen()) warmProjectPicker()
     },
-    dialog: open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
+    dialog: inside
+      ? <InsideProjectDialog inside={inside} onClose={() => setInside(null)} onAdded={() => setInside(null)} />
+      : open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
     browsing: open,
     stop: () => {
       setOpen(false)
@@ -113,13 +122,19 @@ function warmProjectPicker(): void {
   rpc.projectPickWarm({}).catch(() => { pickerWarmedAt = 0 })
 }
 
-/** Add a folder as a project and open its board: what every way through the dialog ends in. */
+/**
+ * Add a folder as a project and open its board: what every way through the dialog ends in. A folder inside
+ * another project adds nothing and comes back as `inside`, for the caller to draw the ask from
+ * (InsideProjectDialog); `exact` is that ask's "this folder", which adds it as it is.
+ */
 function useAddFolder(onClose: () => void) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (path: string) => rpc.projectAdd({ path }),
-    onSuccess: (project) => {
+  const [inside, setInside] = useState<FolderInside | null>(null)
+  const add = useMutation({
+    mutationFn: (input: { path: string; exact?: boolean }) => rpc.projectAdd(input),
+    onSuccess: (result) => {
+      if (result.kind === "inside") return setInside(result)
       void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
       // A listing marks the folders that are projects, and the suggestions leave them out.
       void queryClient.invalidateQueries({ queryKey: ["projectFolders"] })
@@ -129,11 +144,12 @@ function useAddFolder(onClose: () => void) {
       queryClient.removeQueries({ queryKey: ["projectFolderSuggestions"] })
       // Adding a project is only ever a step towards opening it. `navigate`, not location.assign:
       // the rail is already showing and must not be torn down to open what was just added.
-      navigate(projectHref(project.slug))
+      navigate(projectHref(result.project.slug))
       // The grid goes with the navigation and takes this with it. The rail stays, so it is told.
       onClose()
     },
   })
+  return { ...add, inside, dismissInside: () => setInside(null) }
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : error ? String(error) : null)
@@ -151,6 +167,7 @@ function ProposedFolderDialog({ proposed, onClose }: { proposed: string; onClose
   const add = useAddFolder(onClose)
   const error = errorText(add.error)
   return (
+    <>
     <Dialog
       open
       onOpenChange={(open) => { if (!open && !add.isPending) onClose() }}
@@ -170,7 +187,7 @@ function ProposedFolderDialog({ proposed, onClose }: { proposed: string; onClose
             type="button"
             data-dialog-default
             disabled={add.isPending}
-            onClick={() => add.mutate(proposed)}
+            onClick={() => add.mutate({ path: proposed })}
             className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT}`}
           >
             {add.isPending && <Loader2 size={12} className="animate-spin" />}
@@ -187,6 +204,85 @@ function ProposedFolderDialog({ proposed, onClose }: { proposed: string; onClose
         {error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </div>
     </Dialog>
+    {add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={() => { add.dismissInside(); onClose() }} /> : null}
+    </>
+  )
+}
+
+/**
+ * THE FOLDER CHOSEN SITS INSIDE ANOTHER PROJECT, so nothing was added, and this asks which one is meant. Every
+ * way to add asks it: the native picker, the folder browser, a typed path, the launcher's proposal (server
+ * router projectAdd). Until it did, the add registered the containing project instead, without a word: a
+ * stray empty `package.json` in `~/code` made a brand-new folder in it open `code`.
+ *
+ * Adding the folder chosen is the default, last, as "Add it" is (ProposedFolderDialog); the container is the
+ * other answer, "Open" when it is a project already. Inside a Git work tree the folder is not `addable` (Frizz
+ * opens one whole), so the container is the only answer and the default. The × adds nothing. Either add
+ * closes whatever asked, through `onAdded`, as a normal add closes it.
+ */
+function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInside; onClose: () => void; onAdded: () => void }) {
+  const add = useAddFolder(onAdded)
+  const error = errorText(add.error)
+  const { folder, container } = inside
+  const reason = insideReason(container.marker)
+  // Which answer is out, so its button spins and the other waits.
+  const pressed = add.isPending ? (add.variables?.exact ? "folder" : "container") : null
+  return (
+    <>
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open && !add.isPending) onClose() }}
+      // The two names in mono, as the paths under them are: set in the title's own face, "another-new is inside
+      // code" read as one phrase. 12.5px against the title's 13px, the body's ratio.
+      title={<><span className="font-mono text-[12.5px]">{folder.name}</span> is inside <span className="font-mono text-[12.5px]">{container.name}</span></>}
+      className={`w-[460px] max-w-[90vw] ${PHONE_FROM_TOP}`}
+      footer={
+        <>
+          <button
+            type="button"
+            data-inside-container
+            data-dialog-default={folder.addable ? undefined : true}
+            disabled={add.isPending}
+            onClick={() => add.mutate({ path: container.path })}
+            className={folder.addable
+              ? `${FOOTER_BUTTON} button-outline min-w-0 text-fg/80 transition-colors hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60`
+              : `${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
+          >
+            {pressed === "container" && <Loader2 size={12} className="shrink-0 animate-spin" />}
+            <span className="truncate">{container.project ? `Open ${container.name}` : `Add ${container.name}`}</span>
+          </button>
+          {folder.addable ? (
+            <button
+              type="button"
+              data-dialog-default
+              data-inside-folder
+              disabled={add.isPending}
+              onClick={() => add.mutate({ path: folder.path, exact: true })}
+              className={`${FOOTER_BUTTON} ${FOOTER_DEFAULT} min-w-0`}
+            >
+              {pressed === "folder" && <Loader2 size={12} className="shrink-0 animate-spin" />}
+              <span className="truncate">Add {folder.name}</span>
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 p-4">
+        <p className="m-0 text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere] phone:text-[14px]">
+          <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{container.display}</span> {reason.text}
+          {reason.file ? <> <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{reason.file}</span></> : null}
+          {folder.addable ? (
+            // The default's question, not what Frizz "would" do: that read as if adding the folder still merged it
+            // into the container.
+            <>. Add <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{folder.name}</span> as its own project?</>
+          ) : ", so Frizz treats everything in it as one project."}
+        </p>
+        {error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
+      </div>
+    </Dialog>
+    {/* The container can itself sit inside another project, and adding it asks again. */}
+    {add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={onAdded} /> : null}
+    </>
   )
 }
 
@@ -291,11 +387,11 @@ function useFolderBrowser(onClose: () => void) {
     ? filter ? `No folders match “${(typed ? typed.name : query).trim()}”` : location === null ? null : "No folders in here"
     : null
   // The path an add is out for, so the spinner goes on what was pressed (a row, or the folder's own add).
-  const adding = add.isPending ? (add.variables ?? null) : null
+  const adding = add.isPending ? (add.variables?.path ?? null) : null
 
   const choose = (row: FolderRow) => {
     if (add.isPending) return
-    if (row.repo || row.project) return add.mutate(row.path)
+    if (row.repo || row.project) return add.mutate({ path: row.path })
     if (pathMode) setQuery(`${row.display}/`)
     else {
       setTrail((trail) => [...trail, { path: row.path, display: row.display }])
@@ -326,12 +422,13 @@ function useFolderBrowser(onClose: () => void) {
     form.current?.parentElement?.scrollTo({ top: 0 })
     reset()
   }, [location, reset])
-  // What Add registers is the checkout the folder sits in (server chosenProjectRoot), so that is the name it
-  // carries: inside `~/code/app/packages` it reads "Add app". Home and the root offer none (addsAProject).
+  // What Add registers is the folder shown, so that is the name it carries: inside `~/code/app/packages` it
+  // reads "Add packages", and the server asks before adding a folder inside a project (InsideProjectDialog).
+  // Home and the root offer none (addsAProject).
   const addShown = shown && !listingError && !placeholder && addsAProject(shown)
     ? { label: shown.adds.project ? `Open ${shown.adds.name}` : `Add ${shown.adds.name}`, path: shown.adds.path, run: () => {
         // The phone's add row stays at full strength, spinning, through its own add, so a second tap lands.
-        if (!add.isPending) add.mutate(shown.adds.path)
+        if (!add.isPending) add.mutate({ path: shown.adds.path })
       } }
     : null
   // Where the folder's own add will stand, kept while the folder loads, so stepping into one does not take
@@ -344,10 +441,12 @@ function useFolderBrowser(onClose: () => void) {
     if (add.isPending) return
     const action = folderSubmit({ query, rows, shown, placeholder })
     if (action?.kind === "choose") choose(action.row)
-    else if (action?.kind === "add") add.mutate(action.path)
+    else if (action?.kind === "add") add.mutate({ path: action.path })
   }
+  // The ask, when an add answered with one. Adding from it closes the browser, as any add does.
+  const ask = add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={() => { add.dismissInside(); onClose() }} /> : null
   return {
-    query, setQuery, field, focusField, form, add, adding, addingRow, error, loading, empty, rows, location, filter, shown, back, backLabel, choose, addShown, addSlot, submit,
+    query, setQuery, field, focusField, form, add, adding, addingRow, error, loading, empty, rows, location, filter, shown, back, backLabel, choose, addShown, addSlot, submit, ask,
     browseHome: () => setTrail([{ path: "~", display: "~" }]),
   }
 }
@@ -489,6 +588,7 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
   const touch = touchScreen()
   const visibleHeight = useVisibleHeight(touch)
   return (
+    <>
     <Dialog
       open
       onOpenChange={(open) => { if (!open && !b.add.isPending) onClose() }}
@@ -522,6 +622,8 @@ function FolderBrowserDialog({ onClose }: { onClose: () => void }) {
     >
       <FolderBrowserBody b={b} formId={formId} />
     </Dialog>
+    {b.ask}
+    </>
   )
 }
 
@@ -563,6 +665,7 @@ export function InlineFolderBrowser({ onClose, stickyTop }: { onClose: () => voi
       }}
     >
       <FolderBrowserBody b={b} inline stickyTop={stickyTop} />
+      {b.ask}
     </div>
   )
 }

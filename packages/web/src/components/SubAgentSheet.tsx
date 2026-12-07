@@ -9,6 +9,7 @@ import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.
 import { AGENT_OUTCOME_VERB } from "../lib/subAgentCompletion.ts"
 import { subAgentProfileParts, subAgentProfileText } from "../lib/subAgentProfile.ts"
 import { effortLabel } from "../lib/options.ts"
+import { useIsMobile } from "../lib/mobile.ts"
 import { coalesceToolActivityMessages, historicalToolActivityMessages, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, toolActivityLabel } from "../lib/toolActivity.ts"
 import { BackgroundOpsStrip, ChildDrillSlugContext, Message, VSpace, WorkingIndicator, withMessageSpacers, workingIndicatorGap } from "./ChatView.tsx"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
@@ -308,6 +309,7 @@ function SubAgentSteerFooter({
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const qc = useQueryClient()
+  const phone = useIsMobile()
 
   function send() {
     const text = message.trim()
@@ -337,7 +339,24 @@ function SubAgentSteerFooter({
     // Nothing to steer and nothing to explain — the strip is the whole footer, so it carries the
     // panel's chrome. It still renders NOTHING when no work hangs off this child, so a settled drawer
     // keeps its bare bottom edge rather than gaining an empty bordered band.
-    if (!unavailableNote) return <>{ops?.("w-full shrink-0 border-t border-border bg-panel px-4 pb-2 pt-3")}</>
+    // On a phone it is the drawer's bottom edge, so it takes the phone band's chrome and pads for the home
+    // indicator, as the note and the bar below do.
+    if (!unavailableNote) {
+      return <>{ops?.(phone
+        ? "w-full shrink-0 border-t border-border/60 bg-bg px-4 pb-[max(8px,env(safe-area-inset-bottom))] pt-3"
+        : "w-full shrink-0 border-t border-border bg-panel px-4 pb-2 pt-3")}</>
+    }
+    // On a phone the note takes the phone's type and the readout the phone's chip, and the band pads for
+    // the home indicator itself: nothing under it does.
+    if (phone) {
+      return (
+        <div data-subagent-steer-note className="w-full shrink-0 border-t border-border/60 bg-bg px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-3">
+          <div className="pb-2.5 text-[13px] leading-[18px] text-muted-80">{unavailableNote}</div>
+          <SubAgentPhoneProfile subagentType={subagentType} observedModel={observedModel} />
+          {ops?.("pt-2")}
+        </div>
+      )
+    }
     return (
       <div data-subagent-steer-note className="w-full shrink-0 border-t border-border bg-panel px-3 py-3">
         <div className="px-1 pb-2 text-[11.5px] text-muted-70">{unavailableNote}</div>
@@ -348,6 +367,27 @@ function SubAgentSteerFooter({
             No `empty:hidden` wrapper needed — the strip itself renders nothing when it has no rows, so
             the class comes and goes with them. */}
         {ops?.("px-1 pt-1.5 ops-column-optical-inset")}
+      </div>
+    )
+  }
+
+  // ON A PHONE IT IS THE THREAD'S OWN BAR (Composer's "bar" layout, as ThreadComposerBox draws it): a round +,
+  // a pill field and the ↑, opening into a box whose toolbar carries the profile. The desktop box drew here
+  // until 2026-12-05, with its 13px type (which iOS zooms the page into), a paperclip and the uppercase chip.
+  // The bar pads for the home indicator and the keyboard, so the rows of work under this child go above it.
+  if (phone) {
+    return (
+      <div data-subagent-steer className="w-full shrink-0 border-t border-border/60 bg-bg">
+        {ops?.("px-4 pt-2.5")}
+        <Composer
+          value={message}
+          onChange={setMessage}
+          onSubmit={send}
+          surface="subAgentComposer"
+          placeholder="Steer this sub-agent…"
+          busy={busy}
+          phone={{ layout: "bar", tools: <SubAgentPhoneProfile subagentType={subagentType} observedModel={observedModel} /> }}
+        />
       </div>
     )
   }
@@ -396,6 +436,34 @@ function SubAgentProfileReadout({ subagentType, observedModel }: { subagentType?
             {parts.model}
             {parts.edition && <> <span className="profile-grid-edition text-edition">{parts.edition}</span></>}
             {parts.effort && `${parts.model ? " › " : ""}${effortLabel(parts.effort)}`}
+          </>
+        ) : label}
+      </span>
+    </span>
+  )
+}
+
+// The phone's reading of the same profile: the phone model chip's pill and type (MobileModelSheet's
+// PhoneProfileSelector), "Opus 5.5 · High" in sentence case, with no chevron, because a running child's
+// model cannot be changed and the chip opens nothing.
+function SubAgentPhoneProfile({ subagentType, observedModel }: { subagentType?: string; observedModel?: string }) {
+  const parts = subAgentProfileParts(subagentType, observedModel)
+  const label = parts ? subAgentProfileText(parts) : "Profile unknown"
+  // A Claude family arrives lowercase ("opus"); a slug that carries its own spelling ("gpt-5.6-terra") is kept.
+  const model = parts?.model && /^[a-z]+$/.test(parts.model) ? `${parts.model[0].toUpperCase()}${parts.model.slice(1)}` : parts?.model
+  return (
+    <span
+      data-subagent-profile
+      aria-label={`Sub-agent profile: ${label}`}
+      className="inline-flex h-[32px] min-w-0 max-w-full shrink items-center rounded-full border border-border px-[11px] text-[13.5px] font-medium text-muted"
+    >
+      <span className="min-w-0 truncate">
+        {parts && parts.verbatim === undefined ? (
+          <>
+            {parts.role && `${parts.role} · `}
+            {model}
+            {parts.edition && <> <span className="text-edition">{parts.edition}</span></>}
+            {parts.effort && `${model ? " · " : ""}${effortLabel(parts.effort)}`}
           </>
         ) : label}
       </span>

@@ -171,6 +171,14 @@ test("Return is a newline in every multi-line box on a touch screen, and sends o
     })
     assert.ok(add.bottom <= 844 - 336 && add.hit, `Add comment is above the keyboard and tappable: ${JSON.stringify(add)}`)
     await shot(page, "phone-comment")
+    // Saved over an empty prompt box, the comment is what the bar's Send carries, as the desktop's does: Send
+    // stands where the resting Done was.
+    await page.tap("[data-comment-save]")
+    await page.waitForSelector('[data-pending-comments="1"]', { visible: true })
+    assert.equal(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value), "")
+    await page.waitForSelector("[data-phone-send]:not([disabled])", { visible: true })
+    await page.tap("[data-phone-send]")
+    await until("the comment alone was sent from the phone", async () => (await received(idle)).includes("comment one"))
     await page.close()
 
     // ── a tablet, which draws the desktop's boxes ──────────────────────────────────────────────────────

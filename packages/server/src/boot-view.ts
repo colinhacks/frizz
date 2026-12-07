@@ -16,7 +16,7 @@
 import type { BootProgress, BootRuntime } from "./boot-progress.ts"
 
 import type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip } from "@frizz/shared/boot-view"
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle } from "@frizz/shared/boot-view"
+import { BOOT_RUNTIME_DEFERRED_NOTE, BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, withEveryStep } from "@frizz/shared/boot-view"
 import type { RuntimeDownload } from "./runtimes.ts"
 
 export type { BootView, BootViewKind, BootViewStep, RuntimeDownloadChip }
@@ -204,6 +204,17 @@ export function bootView(input: BootViewInput): BootView {
   const progress = input.progress
   const detail = progress?.detail
   const runtimes = detail?.runtimes ?? (progress ? runtimesFromPhase(progress.phase) : {})
+  const pastRuntimePhase = progress !== null && progress.phase !== "launch ownership" && progress.phase !== "runtimes" && !progress.phase.startsWith("runtimes:")
+  const reported = (["claude", "codex"] as const).some((backend) => runtimes[backend] !== undefined)
+  // The server starts until it reaches its runtimes: forked and saying nothing yet, or taking launch
+  // ownership. The steps after it are listed from the first frame (withEveryStep), so it is too.
+  steps.push(
+    input.stopped === "stopping"
+      ? { key: "start", label: BOOT_STEP_LABELS.start.todo, state: "todo" }
+      : !progress || (!reported && !pastRuntimePhase)
+        ? { key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }
+        : { key: "start", label: BOOT_STEP_LABELS.start.done, state: "done" },
+  )
   let waitingOnRuntimes = false
   const downloading: string[] = []
   let openNow = false
@@ -211,6 +222,11 @@ export function bootView(input: BootViewInput): BootView {
   for (const backend of ["claude", "codex"] as const) {
     const runtime = runtimes[backend]
     if (!runtime) continue
+    // Signed out of this backend: it waits for its first thread, and nothing here waits on it.
+    if (runtime.state === "deferred") {
+      steps.push({ key: backend, label: RUNTIME_NAMES[backend], ...(runtime.label ? { version: runtime.label } : {}), state: "done", note: BOOT_RUNTIME_DEFERRED_NOTE })
+      continue
+    }
     const step = runtimeStep(backend, runtime, platform)
     if (!step) continue
     steps.push(step)
@@ -233,28 +249,27 @@ export function bootView(input: BootViewInput): BootView {
     hint = undefined
   }
 
-  if (!progress) {
-    // Forked, and not far enough into its boot to say anything yet (or still waiting on the stop).
-    steps.push({ key: "start", label: BOOT_STEP_LABELS.start.live, state: input.stopped === "stopping" ? "todo" : "live" })
-  } else {
+  if (progress) {
     const threads = detail?.threads ?? (() => {
       const match = /^tailer producer (\d+)\/(\d+)$/u.exec(progress.phase)
       return match ? { done: Number(match[1]), total: Number(match[2]) } : undefined
     })()
-    const pastRuntimes = !waitingOnRuntimes && progress.phase !== "launch ownership" && progress.phase !== "runtimes" && !progress.phase.startsWith("runtimes:")
-    steps.push({
-      key: "threads",
-      label: pastRuntimes ? BOOT_STEP_LABELS.threads.live : BOOT_STEP_LABELS.threads.todo,
-      state: pastRuntimes ? "live" : "todo",
-      ...(pastRuntimes && threads && threads.total > 0
-        ? { note: `${count.format(threads.done)} of ${count.format(threads.total)}`, fraction: Math.min(1, threads.done / threads.total) }
-        : {}),
-    })
+    const pastRuntimes = !waitingOnRuntimes && pastRuntimePhase
+    if (pastRuntimes) {
+      steps.push({
+        key: "threads",
+        label: BOOT_STEP_LABELS.threads.live,
+        state: "live",
+        ...(threads && threads.total > 0
+          ? { note: `${count.format(threads.done)} of ${count.format(threads.total)} threads`, fraction: Math.min(1, threads.done / threads.total) }
+          : {}),
+      })
+    }
   }
 
   const opening = input.openNowRequested === true && waitingOnRuntimes
   const offered = openNow && !input.openNowRequested
-  return {
+  return withEveryStep({
     kind: input.kind,
     title,
     elapsedMs,
@@ -264,7 +279,7 @@ export function bootView(input: BootViewInput): BootView {
     ...(opening ? { opening: true } : {}),
     ...(downloading.length > 0 ? { downloading } : {}),
     ...(opening || offered ? { callout: openNowCallout(opening ? "opening" : hint ?? "slow", downloading) } : {}),
-  }
+  })
 }
 
 /** `Codex`, `Claude Code and Codex`. */

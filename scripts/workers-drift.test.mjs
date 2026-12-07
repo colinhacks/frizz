@@ -362,6 +362,17 @@ test("anything that re-points a board's name or copies its traffic without an up
   await flagged({ [`${relay}/subdomain`]: { enabled: true } }, "it also answers on workers.dev")
 })
 
+test("a read Cloudflare refuses to account-owned tokens is skipped with a warning, not a failure", async () => {
+  // What Page Rules answers the drift token, which is account-owned on purpose.
+  const refused = new Error("Cloudflare /zones/zone1/pagerules: HTTP 400 (1011: Page Rules endpoint does not support account owned tokens.)")
+  const warnings = []
+  assert.deepEqual(await checkAccount({ cf: account({ "/zones/zone1/pagerules": refused }), warn: (w) => warnings.push(w) }), [])
+  assert.ok(warnings.some((w) => w.startsWith("Page Rules: skipped")), warnings.join("\n"))
+  // Any other 400 still fails the run.
+  const other = new Error("Cloudflare /zones/zone1/pagerules: HTTP 400 (7003: Could not route)")
+  await assert.rejects(checkAccount({ cf: account({ "/zones/zone1/pagerules": other }) }), /7003/)
+})
+
 test("a tail in the lookback is an alarm, because it changes nothing else the check can see", async () => {
   const asked = []
   const script = { type: "script", id: "frizz-relay" }

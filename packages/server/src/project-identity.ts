@@ -397,6 +397,15 @@ export function resolveGitWorktree(dir: string): GitWorktree {
   }
 }
 
+/** The canonical top level of the Git work tree `dir` sits in, or undefined outside one or where Git cannot say. */
+export function gitTopLevel(dir: string): string | undefined {
+  try {
+    return revParsePath(dir, "--show-toplevel")
+  } catch {
+    return undefined
+  }
+}
+
 function readProjectIdConfig(dir: string, args: string[], description: string): string | undefined {
   let output: string
   try {

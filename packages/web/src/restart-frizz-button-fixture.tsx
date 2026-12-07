@@ -3,6 +3,7 @@ import { useSnapshot } from "valtio"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import "./styles.css"
 import { store } from "./store.ts"
+import { BOOT_STEP_LABELS, withEveryStep, type BootView } from "@frizz/shared"
 
 // The board ships in two fonts (html[data-font], applied before first paint in index.html), and a
 // fixture that sets neither silently renders the MONO default — so make the choice explicit and
@@ -48,11 +49,12 @@ const BUILD_VIEW = {
 // The restart overlay's checklist in each state the launcher reports (server/src/boot-view.ts).
 const stop = { key: "stop", label: "Stopped", version: "0.4.2", state: "done", note: "900ms" } as const
 const claudeReady = { key: "claude", label: "Claude Code", version: "2.1.325", state: "done", note: "on this Mac" } as const
-const threadsTodo = { key: "threads", label: "Load threads", state: "todo" } as const
-const OVERLAYS: Record<string, unknown> = {
+const threadsTodo = { key: "threads", label: BOOT_STEP_LABELS.threads.todo, state: "todo" } as const
+// Every view lists every step, as the launcher sends them (@frizz/shared withEveryStep).
+const LAUNCHER_VIEWS: Record<string, unknown> = {
   stopping: { kind: "restart", title: "Restarting Frizz", elapsedMs: 1_000, openNow: false, steps: [{ key: "stop", label: "Stopping the server", state: "live" }, { key: "start", label: "Starting the server", state: "todo" }] },
-  quick: { kind: "restart", title: "Restarting Frizz", elapsedMs: 2_000, openNow: false, steps: [{ ...stop, label: "Stopped the server", version: undefined }, claudeReady, { key: "threads", label: "Loading threads", state: "live", note: "1,240 of 4,880", fraction: 0.254 }] },
-  threads: { kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 41_000, openNow: false, steps: [stop, claudeReady, { key: "codex", label: "Codex", version: "0.169.0", state: "done", note: "downloaded" }, { key: "threads", label: "Loading threads", state: "live", note: "3,902 of 4,880", fraction: 0.8 }] },
+  quick: { kind: "restart", title: "Restarting Frizz", elapsedMs: 2_000, openNow: false, steps: [{ ...stop, label: "Stopped the server", version: undefined }, claudeReady, { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live", note: "1,240 of 4,880 threads", fraction: 0.254 }] },
+  threads: { kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 41_000, openNow: false, steps: [stop, claudeReady, { key: "codex", label: "Codex", version: "0.169.0", state: "done", note: "downloaded" }, { key: "threads", label: BOOT_STEP_LABELS.threads.live, state: "live", note: "3,902 of 4,880 threads", fraction: 0.8 }] },
   slow: {
     kind: "update", title: "Updating Frizz to 0.5.0", elapsedMs: 192_000, openNow: true, hint: "slow", downloading: ["Codex"],
     steps: [stop, claudeReady, { key: "codex", label: "Downloading Codex", version: "0.169.0", state: "live", note: "60%", fraction: 0.61, meta: "212 of 348 MB · 480 KB/s · about 5m left" }, threadsTodo],
@@ -69,6 +71,7 @@ const OVERLAYS: Record<string, unknown> = {
     callout: { text: "Opening Frizz. Codex keeps downloading in the background." },
   },
 }
+const OVERLAYS = Object.fromEntries(Object.entries(LAUNCHER_VIEWS).map(([name, view]) => [name, withEveryStep(view as BootView)]))
 const overlay = params.get("overlay")
 
 const nativeFetch = window.fetch.bind(window)

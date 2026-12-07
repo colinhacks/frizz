@@ -3,16 +3,15 @@ import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import {
   CLAIM_PROTOCOL_VERSION,
-  claimIdentityFromPrivateKey,
+  type ClaimIdentity,
   claimNameIsValid,
-  exportClaimPrivateKey,
   exportClaimPublicKey,
-  generateClaimIdentity,
   isAnonymousClaimName,
   normalizeClaimName,
   pickAnonymousClaimName,
   signClaim,
 } from "@frizz/shared/claim"
+import { loadOrCreateClaimIdentity } from "../claim-identity.ts"
 import { frizzPaths } from "../frizz-paths.ts"
 import { GithubCredentialError, githubClaimToken } from "../github-credential.ts"
 import { CLAIM_ZONE, type CloudConfig, CUSTOM_NAMES_PAUSED, customNamesOffered } from "./setup.ts"
@@ -31,37 +30,8 @@ import { CLAIM_ZONE, type CloudConfig, CUSTOM_NAMES_PAUSED, customNamesOffered }
 
 // ── The claim key ────────────────────────────────────────────────────────────────────────────────────
 
-/** One key per machine, in the state root beside the run token. src/identity.ts says why not `~/.frizz`. */
-export function claimIdentityPath(home = homedir(), env?: NodeJS.ProcessEnv): string {
-  return join(frizzPaths({ home, env }).state, "identity.key")
-}
-
-/**
- * Load the identity, or mint one on first use. An unreadable key is an ERROR naming the file, never
- * quietly replaced: it is what proves the name is this machine's, and it is recoverable from a backup.
- */
-export async function loadOrCreateClaimIdentity(home = homedir()): Promise<CryptoKeyPair> {
-  const path = claimIdentityPath(home)
-  let stored: Buffer | undefined
-  try {
-    stored = readFileSync(path)
-  } catch {
-    stored = undefined
-  }
-  if (stored !== undefined) {
-    const identity = await claimIdentityFromPrivateKey(new Uint8Array(stored))
-    if (identity) return identity
-    throw new Error(
-      `${path} is not a usable Frizz identity key. It is what proves you own your frizz.sh name, so it is not replaced automatically — restore it from a backup, or delete it to claim a new name.`,
-    )
-  }
-  const identity = await generateClaimIdentity()
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  // 0600 before anything is written: a world-readable identity is a name anyone on the box can take.
-  writeFileSync(path, await exportClaimPrivateKey(identity.privateKey), { mode: 0o600 })
-  try { chmodSync(path, 0o600) } catch { /* Windows */ }
-  return identity
-}
+// One loader for the shell and the server: claim-identity.ts. Re-exported because callers and tests reach it here.
+export { claimIdentityPath, loadOrCreateClaimIdentity, postQuantumSeedPath } from "../claim-identity.ts"
 
 /** Where the per-tunnel run token is cached: a credential, so 0600 and apart from cloud.json. */
 export function tunnelTokenPath(home = homedir()): string {
@@ -174,7 +144,7 @@ export class ClaimError extends Error {
 export interface ClaimOptions {
   name: string
   port: number
-  identity: CryptoKeyPair
+  identity: ClaimIdentity
   /** Frizz's own GitHub sign-in token, on a FIRST claim of a custom name only. */
   github?: string
   origin?: string
