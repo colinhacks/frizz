@@ -836,7 +836,9 @@ function safeReaddir(dir: string) {
   }
 }
 
-function allRolloutsByMtime(codexHome: string, cap = 4096): { path: string; mtimeMs: number }[] {
+/** How many rollouts the mtime-ranked scans stat, newest date shard first. The whole machine shares it. */
+export const ROLLOUT_SCAN_CAP = 4096
+export function allRolloutsByMtime(codexHome: string, cap = ROLLOUT_SCAN_CAP): { path: string; mtimeMs: number }[] {
   const out: { path: string; mtimeMs: number }[] = []
   collectRollouts(sessionsDir(codexHome), out, { n: cap })
   // Filesystems commonly give concurrent rollouts the same coarse mtime. Keep ordering deterministic
@@ -848,23 +850,43 @@ function allRolloutsByMtime(codexHome: string, cap = 4096): { path: string; mtim
 
 // Locate an ALREADY-DISCOVERED session's rollout by its codex id (filename suffix -<id>.jsonl). Used by
 // the tailer once the id is pinned on the registry row. Returns the path or undefined (not yet written).
+//
+// The ranked walk stops at ROLLOUT_SCAN_CAP files across EVERY project on the machine, so an old session
+// opened from history (session-history.ts) can sit past it. When the walk was cut short, a miss is asked
+// again by name over the whole tree: a readdir per date shard and no stat, which is cheaper than the walk
+// that missed. A tree the walk saw whole has nothing more to find, so a rollout not written yet costs no more.
 export function findRolloutById(sessionId: string, codexHome = defaultCodexHome()): string | undefined {
   const suffix = `-${sessionId}.jsonl`
-  for (const r of allRolloutsByMtime(codexHome)) {
+  const ranked = allRolloutsByMtime(codexHome)
+  for (const r of ranked) {
     if (r.path.endsWith(suffix)) return r.path
   }
-  return undefined
+  return ranked.length >= ROLLOUT_SCAN_CAP ? findRolloutByName(sessionsDir(codexHome), suffix) : undefined
+}
+
+/** Every rollout file under $CODEX_HOME/sessions, by name alone: no stat, no cap. For the whole-history
+ *  listing (session-history.ts), which reads each file's mtime itself and only for this project's. */
+export function allRolloutPaths(codexHome = defaultCodexHome()): string[] {
+  const out: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of safeReaddir(dir)) {
+      if (entry.isDirectory()) walk(join(dir, entry.name))
+      else if (entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) out.push(join(dir, entry.name))
+    }
+  }
+  walk(sessionsDir(codexHome))
+  return out
 }
 
 // Cold rollouts don't belong in the mtime-ranked live/discovery scan. Locate a known id by name
 // without statting the compressed corpus or capping history at the most recent 4096 files.
-function findCompressedRollout(dir: string, suffix: string): string | undefined {
+function findRolloutByName(dir: string, suffix: string): string | undefined {
   const entries = safeReaddir(dir)
   const match = entries.find((e) => e.isFile() && e.name.startsWith("rollout-") && e.name.endsWith(suffix))
   if (match) return join(dir, match.name)
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
-    const path = findCompressedRollout(join(dir, entry.name), suffix)
+    const path = findRolloutByName(join(dir, entry.name), suffix)
     if (path) return path
   }
 }
@@ -950,7 +972,7 @@ export function readCodexThreadNames(codexHome = defaultCodexHome()): Map<string
 //     the 621 files in a 30-day window on this machine. Each would otherwise list as its own session.
 //   • THE PROJECT. `cwd` is compared against BOTH the project dir and its realpath: a rollout records
 //     the cwd the process actually had, which on macOS is `/private/tmp/x` where frizz holds `/tmp/x`.
-const FOREIGN_ROLLOUT_HEAD_BYTES = 256 * 1024 // line 1 inlines `base_instructions`; 16KB truncates it
+export const FOREIGN_ROLLOUT_HEAD_BYTES = 256 * 1024 // line 1 inlines `base_instructions`; 16KB truncates it
 export interface ForeignRolloutScan {
   cwds: readonly string[] // the project dir and any alias of it (realpath); a rollout matching ANY belongs here
   nowMs: number
@@ -968,20 +990,26 @@ export function scanForeignRollouts(scan: ForeignRolloutScan, codexHome = defaul
     if (scan.nowMs - r.mtimeMs > scan.freshMs) continue
     const id = rolloutIdOf(r.path)
     if (!id || scan.exclude.has(id)) continue
-    const meta = readSessionMeta(r.path)
-    if (!meta || !meta.cwd || !wanted.has(meta.cwd)) continue
-    // A child rollout is not a session anybody opened; it is a tool call with a transcript.
-    if (meta.threadSource === "subagent" || meta.parentThreadId) continue
-    // A rollout Frizz's own app-server wrote is never a terminal's, even once the row that names it is
-    // gone (a project deleted with its threads, then added again): `exclude` only covers live rows.
-    if (meta.originator === FRIZZ_CODEX_CLIENT_NAME) continue
+    if (!isOperatorRollout(readSessionMeta(r.path), wanted)) continue
     out.push({ id, path: r.path })
   }
   return out
 }
 
+/** Whether a rollout's `session_meta` (see parseSessionMeta) is a session the operator opened in one of
+ *  `cwds`: the filters the foreign scan applies after freshness, shared with the whole-history listing
+ *  (session-history.ts) so the two can never disagree about what counts as an outside session. */
+export function isOperatorRollout(meta: RolloutSessionMeta | undefined, cwds: ReadonlySet<string>): boolean {
+  if (!meta || !meta.cwd || !cwds.has(meta.cwd)) return false
+  // A child rollout is not a session anybody opened; it is a tool call with a transcript.
+  if (meta.threadSource === "subagent" || meta.parentThreadId) return false
+  // A rollout Frizz's own app-server wrote is never a terminal's, even once the row that names it is
+  // gone (a project deleted with its threads, then added again): `exclude` only covers live rows.
+  return meta.originator !== FRIZZ_CODEX_CLIENT_NAME
+}
+
 /** The session uuid a rollout filename ends with (`rollout-<ISO8601>-<uuid>.jsonl`), or undefined. */
-function rolloutIdOf(path: string): string | undefined {
+export function rolloutIdOf(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1)
   // The ISO timestamp between the prefix and the id contains hyphens too, so anchor on the TAIL: a
   // canonical uuid is the last 36 characters before `.jsonl`.
@@ -990,14 +1018,12 @@ function rolloutIdOf(path: string): string | undefined {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tail) ? tail.toLowerCase() : undefined
 }
 
-/** Line 1's `session_meta` payload, reduced to the four fields the foreign scan reads. */
-function readSessionMeta(path: string): { cwd?: string; threadSource?: string; parentThreadId?: string; originator?: string } | undefined {
-  let fd: number | undefined
+/** The four fields of a rollout's `session_meta` the foreign scan reads. */
+export interface RolloutSessionMeta { cwd?: string; threadSource?: string; parentThreadId?: string; originator?: string }
+
+/** Line 1 of a rollout as its `session_meta`, or undefined when it is not one (or not whole JSON). */
+export function parseSessionMeta(line: string): RolloutSessionMeta | undefined {
   try {
-    fd = openSync(path, "r")
-    const buf = Buffer.allocUnsafe(FOREIGN_ROLLOUT_HEAD_BYTES)
-    const n = readSync(fd, buf, 0, FOREIGN_ROLLOUT_HEAD_BYTES, 0)
-    const line = buf.toString("utf8", 0, n).split("\n", 1)[0]
     const record = JSON.parse(line) as { type?: string; payload?: Record<string, unknown> }
     if (record.type !== "session_meta" || !record.payload) return undefined
     const p = record.payload
@@ -1007,6 +1033,19 @@ function readSessionMeta(path: string): { cwd?: string; threadSource?: string; p
       parentThreadId: typeof p.parent_thread_id === "string" ? p.parent_thread_id : undefined,
       originator: typeof p.originator === "string" ? p.originator : undefined,
     }
+  } catch {
+    return undefined
+  }
+}
+
+/** Line 1's `session_meta` payload, reduced to the four fields the foreign scan reads. */
+function readSessionMeta(path: string): RolloutSessionMeta | undefined {
+  let fd: number | undefined
+  try {
+    fd = openSync(path, "r")
+    const buf = Buffer.allocUnsafe(FOREIGN_ROLLOUT_HEAD_BYTES)
+    const n = readSync(fd, buf, 0, FOREIGN_ROLLOUT_HEAD_BYTES, 0)
+    return parseSessionMeta(buf.toString("utf8", 0, n).split("\n", 1)[0])
   } catch {
     return undefined
   } finally {
@@ -1039,7 +1078,7 @@ export function createCodexBackend(opts: CodexBackendOptions = {}): AgentBackend
     transcriptPath(sessionId: string, opts): string | undefined {
       const plain = findRolloutById(sessionId, codexHome)
       return plain ?? (opts?.includeCompressed
-        ? findCompressedRollout(sessionsDir(codexHome), `-${sessionId}.jsonl.zst`)
+        ? findRolloutByName(sessionsDir(codexHome), `-${sessionId}.jsonl.zst`)
         : undefined)
     },
 

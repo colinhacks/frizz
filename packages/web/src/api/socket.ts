@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/shared"
 import { holdThreads, store } from "../store.ts"
 import { setDoneSource } from "../lib/doneHistory.ts"
+import { setSessionSource } from "../lib/sessionHistory.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
 import { noteServerBootId } from "./boot.ts"
@@ -116,6 +117,13 @@ setDoneSource("", {
   boardDone: (input) => rpc.boardDone(input),
   boardThreads: (input) => rpc.boardThreads(input),
   hold: (threads) => void holdThreads(threads),
+  key: (slug) => slug,
+})
+
+// …and so are its older outside sessions, which the palette searches (lib/sessionHistory.ts).
+setSessionSource("", {
+  searchSessions: (input) => rpc.searchSessions(input),
+  openSession: (input) => rpc.openSession(input),
   key: (slug) => slug,
 })
 

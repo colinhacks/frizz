@@ -9,6 +9,7 @@ import { projectHref } from "../lib/base-path.ts"
 import { addsAProject, folderSubmit, insideReason, isPathQuery, mayAddAProject, splitPathQuery } from "../lib/folderBrowse.ts"
 import { isTouchPrimary } from "../lib/touch.ts"
 import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
+import { useVisibleHeight } from "../lib/keyboardInset.ts"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -293,20 +294,6 @@ const PHONE_FROM_TOP = "phone:left-3 phone:right-3 phone:top-[calc(env(safe-area
 // Under a finger the footer's answers split it at 44px, the target ui/Dialog gives its ×.
 const FOOTER_BUTTON = "flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] outline-none disabled:opacity-50 phone:min-h-[44px] phone:flex-1 phone:text-[15px] phone:leading-5"
 const FOOTER_DEFAULT = "bg-accent-fill font-medium text-on-accent hover:brightness-110 focus-visible:ring-1 focus-visible:ring-focus-accent-60"
-
-/** The height the visual viewport leaves, which the on-screen keyboard takes from; null where there is none. */
-function useVisibleHeight(enabled: boolean): number | null {
-  const [height, setHeight] = useState<number | null>(null)
-  useEffect(() => {
-    const viewport = window.visualViewport
-    if (!enabled || !viewport) return
-    const read = () => setHeight(viewport.height)
-    read()
-    viewport.addEventListener("resize", read)
-    return () => viewport.removeEventListener("resize", read)
-  }, [enabled])
-  return height
-}
 
 /**
  * BROWSE TO A PROJECT, DON'T TYPE IT. On a phone, and wherever else no native folder panel opens, this is how

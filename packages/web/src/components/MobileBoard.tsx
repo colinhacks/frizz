@@ -6,7 +6,8 @@ import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
+import { holdKeyboard } from "../lib/focusInTap.ts"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -1145,6 +1146,27 @@ export function MobileBoard() {
               </div>
             )}
           </div>
+          {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
+              palette, so it finds the same threads, projects, older sessions and actions. Drawn as the
+              gear is, so the two read as one pair. `-mr-[9px]` sets the pair's INK 19.5px apart, as the ‹
+              and the project's mark are: side by side on the row's 2px gap the two 44px circles drew 28.5px
+              of ink between the glass and the gear (dsf 4, sans, scripts/ink-gaps.mjs, 2026-12-08), and
+              read as two strangers. The gear draws over the 7px the targets share, so a tap there is its.
+              The tap raises the keyboard on a stand-in that hands it to the palette's field as it opens
+              (lib/focusInTap.ts holdKeyboard): a field focused after the tap leaves an iPhone's keyboard down. */}
+          <button
+            type="button"
+            aria-label="Search"
+            data-mobile-search
+            onClick={() => {
+              holdKeyboard()
+              store.showShortcuts = false
+              store.showPalette = true
+            }}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:inset-x-0`}
+          >
+            <Search size={21} strokeWidth={1.9} />
+          </button>
           <PhoneSettingsButton />
         </div>
       </div>
