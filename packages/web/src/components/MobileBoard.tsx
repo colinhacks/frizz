@@ -35,7 +35,8 @@ import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { SkeletonExit } from "./Skeleton.tsx"
-import { PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
+import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
+import { readPhoneRows, writePhoneRows } from "../lib/sidebarPresence.ts"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 import { ThreadActionsSheet } from "./lazySurfaces.tsx"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
@@ -957,6 +958,16 @@ export function MobileBoard() {
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
   const doneList = useDoneList(lists.done, boardThreads)
   const rows = statusView ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
+  // HOW LONG THE LIST IS, for the placeholder the next load draws before its board (BoardSkeleton.tsx), up to
+  // the placeholder's own rows. Keyed by the project the board names, so a switch cannot file one project's
+  // list under the next one's address.
+  const boardScope = onConsole ? CONSOLE_SCOPE : (board?.projectSlug ?? null)
+  const listLength = board && rows ? Math.min(rows.length, PHONE_BOARD_SKELETON_ROWS.length) : null
+  useEffect(() => {
+    if (boardScope !== null && listLength !== null) writePhoneRows(boardScope, listLength)
+  }, [boardScope, listLength])
+  // Read once per board: the landing board writes its own length while the placeholder is still fading out.
+  const placeholderRows = useMemo(() => readPhoneRows(scope), [scope])
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
   const onRunning = tab === "running" && !statusView
@@ -1065,10 +1076,10 @@ export function MobileBoard() {
   // thread at rest is not counted, so its shelf arrives with the board, over the fading aurora.
   const scopeCounts = scopeProject ? projectCounts.data?.[scopeProject.id] : undefined
   const queueKnownEmpty = !board && scopeCounts?.queued === 0
-  // The Queue list proper: not a status view, and only once the board has loaded (before then the mark
-  // writes itself), or once the counts say it is empty.
+  // The Queue list proper: not a status view, and only once the board has loaded (before then its
+  // placeholder stands in), or once the counts say it is empty.
   const onQueue = onQueueTab && (!!board || queueKnownEmpty)
-  // The list waits on the board, so the mark stands in for it: every tab but a status view, which waits on
+  // The list waits on the board, so its placeholder stands in for it: every tab but a status view, which waits on
   // its own read, and a Queue already drawn empty.
   const boardLoading = !board && !statusView && !(onQueueTab && queueKnownEmpty)
   // A page opened on a thread's address waits for the board under that thread's sheet, which covers the
@@ -1207,7 +1218,7 @@ export function MobileBoard() {
         className="pointer-events-none fixed inset-x-0 overflow-hidden"
         style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
-        <PhoneBoardSkeleton />
+        <PhoneBoardSkeleton rows={placeholderRows} />
       </SkeletonExit>
 
       <button

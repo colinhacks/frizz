@@ -215,16 +215,24 @@
           mark.dataset.kind = "thread"
         } else {
           // PhoneBoardSkeleton's rows, spelled out (PHONE_BOARD_SKELETON_ROWS): each its glyph, its title with the
-          // rest time at the right and its second line, under MobileBoard's hairlines, fading toward the bar.
+          // rest time at the right and its second line, under MobileBoard's hairlines. As many as the list drew
+          // the last time this board was up (lib/sidebarPresence.ts readPhoneRows, keyed by the phone's scope),
+          // and a full screen of them, fading toward the bar, for a board this browser has not drawn.
           const rows = [["72%","86%"],["58%","79%"],["66%","90%"],["49%","74%"],["61%","83%"],["54%","88%"],["68%","77%"]]
+          let count = rows.length
+          try {
+            const stored = localStorage.getItem("frizz-phone-rows:" + (path.startsWith("/project/") ? path.split("/")[2] : "@console"))
+            if (stored !== null && Number.isInteger(Number(stored)) && Number(stored) >= 0) count = Math.min(Number(stored), rows.length)
+          } catch {}
+          const shown = rows.slice(0, count)
           const row = ([title, line], i) =>
             '<div style="display: flex; align-items: flex-start; gap: 12px; padding: 11px 16px">' +
             '<span style="display: flex; height: 21px; width: 18px; flex-shrink: 0; align-items: center; justify-content: center">' + bone("width: 15px; height: 15px; border-radius: 4px") + "</span>" +
             '<span style="display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px">' +
             '<span style="display: flex; height: 22px; align-items: center; gap: 10px">' + pill(12, title) + bone("margin-left: auto; height: 8px; width: 24px; flex-shrink: 0; border-radius: 9999px") + "</span>" +
             '<span style="display: flex; height: 19px; align-items: center">' + pill(10, line) + "</span></span></div>" +
-            (i === rows.length - 1 ? "" : '<div style="margin-left: 46px; height: 1px; background: color-mix(in oklab, var(--color-border) 70%, transparent)"></div>')
-          mark.innerHTML = '<div style="mask-image: linear-gradient(to bottom, black 55%, transparent)">' + rows.map(row).join("") + "</div>"
+            (i === shown.length - 1 ? "" : '<div style="margin-left: 46px; height: 1px; background: color-mix(in oklab, var(--color-border) 70%, transparent)"></div>')
+          mark.innerHTML = "<div" + (count === rows.length ? ' style="mask-image: linear-gradient(to bottom, black 55%, transparent)"' : "") + ">" + shown.map(row).join("") + "</div>"
           mark.style.cssText = "position: fixed; left: 0; right: 0; overflow: hidden; pointer-events: none; top: calc(57px + env(safe-area-inset-top)); bottom: calc(50px + env(safe-area-inset-bottom))"
           mark.dataset.kind = "board"
         }

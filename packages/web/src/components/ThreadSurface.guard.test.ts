@@ -196,7 +196,7 @@ test("the board draws its placeholders while it loads", () => {
   assert.match(sources.get("App.tsx")!, /<FirstTaskSkeleton \/>/, "App draws the first-task screen's placeholder")
   assert.match(sources.get("App.tsx")!, /<SidebarSkeleton\b/, "App draws the sidebar's placeholder")
   assert.match(sources.get("App.tsx")!, /<StatusListSkeleton\b/, "App draws a status list's placeholder")
-  assert.match(sources.get("components/MobileBoard.tsx")!, /<PhoneBoardSkeleton \/>/, "the phone board draws its rows' placeholder")
+  assert.match(sources.get("components/MobileBoard.tsx")!, /<PhoneBoardSkeleton\b/, "the phone board draws its rows' placeholder")
 })
 
 // A SHEET'S LOADING STATE draws what the sheet will show (SheetSkeleton.tsx): a document's first blocks, a

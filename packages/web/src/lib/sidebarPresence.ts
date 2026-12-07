@@ -95,3 +95,37 @@ export function writeRailHeight(slug: string | undefined, px: number): void {
     // storage unavailable — the next load's placeholder draws its default rows
   }
 }
+
+/**
+ * How many rows the phone board's list drew the last time this board was up, so the placeholder a reload
+ * draws (BoardSkeleton.tsx PhoneBoardSkeleton, and index.html's copy before any script) is as long as the
+ * list that replaces it. A placeholder of seven rows over an empty Queue was taken away for "All clear" on
+ * every slow reload, which is why the phone drew the Frizz mark there until 2026-12-04 (colinhacks/frizz#136).
+ * Keyed by the phone's scope (lib/phoneScope.ts: the project's slug, or "@console"); null for a board this
+ * browser has not drawn a list for. index.html reads the same key, spelled out.
+ */
+export const PHONE_ROWS_PREFIX = "frizz-phone-rows:"
+const phoneRowsWritten = new Map<string, number>()
+
+export function readPhoneRows(scope: string | null): number | null {
+  if (scope === null) return null
+  try {
+    const stored = localStorage.getItem(PHONE_ROWS_PREFIX + scope)
+    const rows = Number(stored)
+    return stored !== null && Number.isInteger(rows) && rows >= 0 ? rows : null
+  } catch {
+    return null
+  }
+}
+
+/** Written on every change of the list, so it stores only a count that changed. */
+export function writePhoneRows(scope: string, rows: number): void {
+  const key = PHONE_ROWS_PREFIX + scope
+  if (phoneRowsWritten.get(key) === rows) return
+  phoneRowsWritten.set(key, rows)
+  try {
+    localStorage.setItem(key, String(rows))
+  } catch {
+    // storage unavailable — the next load's placeholder draws its default rows
+  }
+}
