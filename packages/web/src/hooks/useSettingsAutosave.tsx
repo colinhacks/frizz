@@ -32,6 +32,17 @@ export const SETTINGS_WRITE_KEY = ["settingsSet"] as const
 // project, as it always was, under the same bare key.
 export type SettingsWrite = { project: string | undefined; settings: Settings }
 
+/**
+ * Whether a failed save is sent again. Only a failure the RPC layer certifies as side-effect-free, a few
+ * times, and never once a newer save was queued after it: every payload is a whole Settings object, so the
+ * replay would land after the newer one and undo it. "Newer" counts a save already handed to the chain, not
+ * only one still debouncing: toggling a switch on and off while Frizz was unreachable stored the first value
+ * (Pullfrog on colinhacks/frizz#254).
+ */
+export function mayReplaySave(error: unknown, { superseded, retries }: { superseded: boolean; retries: number }): boolean {
+  return !superseded && isRetryableRpcError(error) && retries < MAX_RETRIES
+}
+
 /** The settings read for `project` (undefined: this page's), and the cache entry it lives in. */
 export function settingsQuery(project: string | undefined) {
   return { queryKey: scopedKey(["settingsGet"], project), queryFn: () => rpcFor(project).settingsGet() }
@@ -66,6 +77,8 @@ export function useSettingsAutosave() {
   const inflight = useRef(0)
   const linger = useRef<number | undefined>(undefined)
   const retries = useRef(0)
+  // Which flush is the newest, so a failed save knows whether one was queued after it (`mayReplaySave`).
+  const latest = useRef(0)
   // `flush` schedules its own retry, so it needs a handle to itself that doesn't make the callback
   // depend on its own identity. Assigned immediately below.
   const flushRef = useRef<() => void>(() => {})
@@ -82,6 +95,7 @@ export function useSettingsAutosave() {
     const next = pending.current
     if (!next) return
     pending.current = null
+    const mine = ++latest.current
     inflight.current += 1
     setState("saving")
     chain.current = chain.current
@@ -99,9 +113,9 @@ export function useSettingsAutosave() {
       .catch((error: unknown) => {
         inflight.current -= 1
         setState("error")
-        // A newer value is already queued behind this one — it supersedes this payload entirely, so
-        // replaying the stale one would undo the newer edit.
-        if (pending.current || !isRetryableRpcError(error) || retries.current >= MAX_RETRIES) return
+        // A newer value queued behind this one, debouncing or already chained, supersedes this payload
+        // entirely, so replaying the stale one would undo the newer edit.
+        if (!mayReplaySave(error, { superseded: pending.current !== null || latest.current !== mine, retries: retries.current })) return
         retries.current += 1
         pending.current = next
         timer.current = window.setTimeout(flushRef.current, RETRY_DELAY_MS)

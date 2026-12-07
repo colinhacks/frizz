@@ -3,7 +3,8 @@ import test from "node:test"
 import { QueryClient } from "@tanstack/react-query"
 import type { Settings } from "@frizz/shared"
 import { projectScopedQueryKeyHash } from "../lib/queryKeyScope.ts"
-import { settingsQuery, writeSettings } from "./useSettingsAutosave.tsx"
+import { mayReplaySave, settingsQuery, writeSettings } from "./useSettingsAutosave.tsx"
+import { parseRpcResponse } from "../api/rpc.ts"
 
 // WHOSE SETTINGS A SURFACE EDITS. The agent settings behind the prompt box's gear (permissions, the
 // prompt cache tier, the compaction windows) are stored per project, and a dispatch runs under its own
@@ -66,4 +67,15 @@ test("with no scope the call is the page's, as before: the project page's own, o
     await settingsQuery(undefined).queryFn()
     assert.deepEqual(sent.map((s) => s.path), ["/_frizz/rpc/settingsGet"])
   })
+})
+
+// A save refused before it reached the board is sent again, but never once a newer save was queued after it:
+// the replay would land last and undo the newer value (Pullfrog on colinhacks/frizz#254).
+test("a refused save is replayed only while nothing newer was queued after it", async () => {
+  const refused = await parseRpcResponse(new Response("This Frizz board is not running right now.", { status: 502, headers: { "content-type": "text/plain" } }), "settingsSet").then(() => null, (e: unknown) => e)
+  assert.equal(mayReplaySave(refused, { superseded: false, retries: 0 }), true)
+  assert.equal(mayReplaySave(refused, { superseded: true, retries: 0 }), false, "a newer save is queued")
+  assert.equal(mayReplaySave(refused, { superseded: false, retries: 6 }), false, "out of tries")
+  const lost = await parseRpcResponse(new Response("The board did not answer: the board disconnected", { status: 504, headers: { "content-type": "text/plain" } }), "settingsSet").then(() => null, (e: unknown) => e)
+  assert.equal(mayReplaySave(lost, { superseded: false, retries: 0 }), false, "it may have landed")
 })
