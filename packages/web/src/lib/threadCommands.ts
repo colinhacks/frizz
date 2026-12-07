@@ -17,8 +17,8 @@ export function parseThreadCommand(text: string): { name: ThreadCommandName; tex
 
 /** The two at the top of the `/` typeahead, ahead of the harness's own list. */
 export const THREAD_COMMANDS: readonly ThreadSkill[] = [
-  { name: "fork", description: "Start a new thread from this conversation, with this as its first message", source: "builtin" },
-  { name: "btw", description: "Ask a side question this thread never sees", source: "builtin" },
+  { name: "fork", description: "Start a new thread from this conversation, with this as its first message", source: "builtin", argumentHint: "<message>" },
+  { name: "btw", description: "Ask a side question this thread never sees", source: "builtin", argumentHint: "<question>" },
 ]
 
 /** The harness's list with Frizz's own on top. One of the same name from the harness is left out: typed, the
