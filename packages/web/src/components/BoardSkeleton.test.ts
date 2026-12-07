@@ -4,6 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { readPhoneRows, writePhoneRows } from "../lib/sidebarPresence.ts"
 import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
+import { queueKnownEmptyBeforeBoard } from "./MobileBoard.tsx"
 
 // The phone board's placeholder is as long as the list the board drew last time, so an empty Queue's slow
 // reload has no rows to take away for "All clear".
@@ -47,4 +48,13 @@ test("a list's length is kept per scope and list, and nothing is read for one ne
     if (original) Object.defineProperty(globalThis, "localStorage", original)
     else delete (globalThis as { localStorage?: unknown }).localStorage
   }
+})
+
+test("a Queue draws empty before its board only when the counts and its remembered length both say so", () => {
+  assert.equal(queueKnownEmptyBeforeBoard(0, 0), true, "nothing queued, and nothing drawn last time")
+  assert.equal(queueKnownEmptyBeforeBoard(0, null), true, "nothing queued, in a browser that has not drawn this Queue")
+  // The counts leave out a pinned thread at rest; the remembered length has the open shelf's rows.
+  assert.equal(queueKnownEmptyBeforeBoard(0, 1), false, "a shelf drawn last time keeps the placeholder")
+  assert.equal(queueKnownEmptyBeforeBoard(2, 0), false, "something queued")
+  assert.equal(queueKnownEmptyBeforeBoard(undefined, 0), false, "counts not read yet")
 })
