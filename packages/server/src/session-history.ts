@@ -1,7 +1,7 @@
 import { open, readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { matchesEveryWord, type SessionSearchCursor } from "@frizz/shared"
-import { allRolloutsByMtime, FOREIGN_ROLLOUT_HEAD_BYTES, isOperatorRollout, parseCodexLine, parseSessionMeta, readCodexThreadNames, rolloutIdOf } from "./backend/codex.ts"
+import { allRolloutPaths, FOREIGN_ROLLOUT_HEAD_BYTES, isOperatorRollout, parseCodexLine, parseSessionMeta, readCodexThreadNames, rolloutIdOf } from "./backend/codex.ts"
 import { fallbackTitle } from "./dispatch.ts"
 import { headNamesOwnScratch, HEAD_BYTES } from "./discover.ts"
 import { applyEvent, applyRecord, newTailState, parseLine, type TailState } from "./tailer.ts"
@@ -73,6 +73,8 @@ interface FileReading {
   mtimeMs: number
   /** Frizz dispatched it (Claude), or it is not an operator's rollout in this project (Codex). */
   excluded: boolean
+  /** Codex: line 1 was read whole, so `excluded` is final whatever the file goes on to hold. */
+  metaRead?: boolean
   /** Claude's newest `ai-title`. */
   aiTitle?: string
   firstUserText?: string
@@ -80,6 +82,10 @@ interface FileReading {
 
 export function createSessionHistory(deps: SessionHistoryDeps): SessionHistory {
   const readings = new Map<string, FileReading>()
+  // Rollouts whose line 1 put them in another project, or made them a child or Frizz's own. Line 1 never
+  // changes, so these are never stat'ed or read again: the machine's other projects cost one readdir.
+  const elsewhere = new Set<string>()
+  let elsewhereFor = ""
   let inFlight: Promise<HistorySession[]> | undefined
 
   async function reading(path: string, size: number, mtimeMs: number, read: () => Promise<Omit<FileReading, "size" | "mtimeMs">>): Promise<FileReading> {
@@ -121,20 +127,39 @@ export function createSessionHistory(deps: SessionHistoryDeps): SessionHistory {
   async function codexSessions(sources: SessionHistorySources, owned: ReadonlySet<string>, seen: Set<string>): Promise<HistorySession[]> {
     if (!sources.cwds.length) return []
     const cwds = new Set(sources.cwds)
+    const key = [...cwds].sort().join("\0")
+    if (key !== elsewhereFor) {
+      elsewhere.clear()
+      elsewhereFor = key
+    }
+    // THE WHOLE TREE, by name. The ranked walk the board's scan uses (codex.ts allRolloutsByMtime) stops at
+    // ROLLOUT_SCAN_CAP files across every project on the machine, so other projects' newer rollouts could
+    // hide this one's old sessions. Only a file not yet known to be elsewhere is stat'ed, and only a changed
+    // one is read.
+    const paths = allRolloutPaths(sources.codexHome)
+    const present = new Set(paths)
+    for (const path of elsewhere) if (!present.has(path)) elsewhere.delete(path)
     const found: { id: string; path: string; modifiedMs: number; firstUserText?: string }[] = []
-    await eachLimited(allRolloutsByMtime(sources.codexHome), async (r) => {
-      const id = rolloutIdOf(r.path)
+    await eachLimited(paths, async (path) => {
+      if (elsewhere.has(path)) return
+      const id = rolloutIdOf(path)
       if (!id || owned.has(id)) return
-      seen.add(r.path)
-      let size: number
+      seen.add(path)
+      let info: { size: number; mtimeMs: number }
       try {
-        size = (await stat(r.path)).size
+        info = await stat(path)
       } catch {
         return
       }
-      const reading_ = await reading(r.path, size, r.mtimeMs, () => readCodexRollout(r.path, size, cwds))
-      if (reading_.excluded) return
-      found.push({ id, path: r.path, modifiedMs: r.mtimeMs, firstUserText: reading_.firstUserText })
+      const r = await reading(path, info.size, info.mtimeMs, () => readCodexRollout(path, info.size, cwds))
+      if (r.excluded) {
+        if (r.metaRead) {
+          elsewhere.add(path)
+          readings.delete(path)
+        }
+        return
+      }
+      found.push({ id, path, modifiedMs: info.mtimeMs, firstUserText: r.firstUserText })
     })
     // Codex's own names live in one sidecar, read once per listing and only when there is a session to name.
     const names = found.length ? readCodexThreadNames(sources.codexHome) : undefined
@@ -228,7 +253,9 @@ export async function readClaudeTranscript(path: string, id: string, size: numbe
   // The tail is where the newest name is (the whole file, when it is small); the head stands in for a
   // session that stopped naming itself early, with the names the opening fold passed on the way.
   const tailStart = Math.max(0, size - TITLE_TAIL_BYTES)
-  const tail = tailStart < head.length ? head : await readRange(path, tailStart, size - tailStart)
+  // The head is the tail only when it holds the whole file. A file a little past the head still has
+  // records the head never read, and the newest name can be among them.
+  const tail = head.length >= size ? head : await readRange(path, tailStart, size - tailStart)
   const aiTitle = lastAiTitle(tail.toString("utf8")) ?? lastAiTitle(head.toString("utf8")) ?? state.aiTitle
   return { excluded: false, aiTitle, firstUserText: state.firstUserText }
 }
@@ -237,7 +264,8 @@ export async function readClaudeTranscript(path: string, id: string, size: numbe
 export async function readCodexRollout(path: string, size: number, cwds: ReadonlySet<string>): Promise<Omit<FileReading, "size" | "mtimeMs">> {
   const head = await readRange(path, 0, Math.min(size, FOREIGN_ROLLOUT_HEAD_BYTES))
   const nl = head.indexOf(10)
-  if (!isOperatorRollout(parseSessionMeta(head.toString("utf8", 0, nl === -1 ? head.length : nl)), cwds)) return { excluded: true }
+  const meta = parseSessionMeta(head.toString("utf8", 0, nl === -1 ? head.length : nl))
+  if (!isOperatorRollout(meta, cwds)) return { excluded: true, metaRead: meta !== undefined }
   const state: TailState = newTailState("", "", path, true)
   await foldLines(path, size, head, (line) => {
     for (const ev of parseCodexLine(line)) applyEvent(state, ev)

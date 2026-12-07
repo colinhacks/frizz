@@ -836,7 +836,9 @@ function safeReaddir(dir: string) {
   }
 }
 
-export function allRolloutsByMtime(codexHome: string, cap = 4096): { path: string; mtimeMs: number }[] {
+/** How many rollouts the mtime-ranked scans stat, newest date shard first. The whole machine shares it. */
+export const ROLLOUT_SCAN_CAP = 4096
+export function allRolloutsByMtime(codexHome: string, cap = ROLLOUT_SCAN_CAP): { path: string; mtimeMs: number }[] {
   const out: { path: string; mtimeMs: number }[] = []
   collectRollouts(sessionsDir(codexHome), out, { n: cap })
   // Filesystems commonly give concurrent rollouts the same coarse mtime. Keep ordering deterministic
@@ -848,23 +850,43 @@ export function allRolloutsByMtime(codexHome: string, cap = 4096): { path: strin
 
 // Locate an ALREADY-DISCOVERED session's rollout by its codex id (filename suffix -<id>.jsonl). Used by
 // the tailer once the id is pinned on the registry row. Returns the path or undefined (not yet written).
+//
+// The ranked walk stops at ROLLOUT_SCAN_CAP files across EVERY project on the machine, so an old session
+// opened from history (session-history.ts) can sit past it. When the walk was cut short, a miss is asked
+// again by name over the whole tree: a readdir per date shard and no stat, which is cheaper than the walk
+// that missed. A tree the walk saw whole has nothing more to find, so a rollout not written yet costs no more.
 export function findRolloutById(sessionId: string, codexHome = defaultCodexHome()): string | undefined {
   const suffix = `-${sessionId}.jsonl`
-  for (const r of allRolloutsByMtime(codexHome)) {
+  const ranked = allRolloutsByMtime(codexHome)
+  for (const r of ranked) {
     if (r.path.endsWith(suffix)) return r.path
   }
-  return undefined
+  return ranked.length >= ROLLOUT_SCAN_CAP ? findRolloutByName(sessionsDir(codexHome), suffix) : undefined
+}
+
+/** Every rollout file under $CODEX_HOME/sessions, by name alone: no stat, no cap. For the whole-history
+ *  listing (session-history.ts), which reads each file's mtime itself and only for this project's. */
+export function allRolloutPaths(codexHome = defaultCodexHome()): string[] {
+  const out: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of safeReaddir(dir)) {
+      if (entry.isDirectory()) walk(join(dir, entry.name))
+      else if (entry.isFile() && entry.name.startsWith("rollout-") && entry.name.endsWith(".jsonl")) out.push(join(dir, entry.name))
+    }
+  }
+  walk(sessionsDir(codexHome))
+  return out
 }
 
 // Cold rollouts don't belong in the mtime-ranked live/discovery scan. Locate a known id by name
 // without statting the compressed corpus or capping history at the most recent 4096 files.
-function findCompressedRollout(dir: string, suffix: string): string | undefined {
+function findRolloutByName(dir: string, suffix: string): string | undefined {
   const entries = safeReaddir(dir)
   const match = entries.find((e) => e.isFile() && e.name.startsWith("rollout-") && e.name.endsWith(suffix))
   if (match) return join(dir, match.name)
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
-    const path = findCompressedRollout(join(dir, entry.name), suffix)
+    const path = findRolloutByName(join(dir, entry.name), suffix)
     if (path) return path
   }
 }
@@ -1056,7 +1078,7 @@ export function createCodexBackend(opts: CodexBackendOptions = {}): AgentBackend
     transcriptPath(sessionId: string, opts): string | undefined {
       const plain = findRolloutById(sessionId, codexHome)
       return plain ?? (opts?.includeCompressed
-        ? findCompressedRollout(sessionsDir(codexHome), `-${sessionId}.jsonl.zst`)
+        ? findRolloutByName(sessionsDir(codexHome), `-${sessionId}.jsonl.zst`)
         : undefined)
     },
 
