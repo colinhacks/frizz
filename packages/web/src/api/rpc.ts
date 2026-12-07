@@ -253,11 +253,11 @@ const unanswered = (type: ProcType, opts?: RpcCallOpts) => (error: unknown): nev
   throw markUnreachable(type === "mutation" ? new Error(LOST_ANSWER_MESSAGE, { cause: error }) : error)
 }
 
-async function call(name: string, type: ProcType, rawInput?: unknown, opts?: RpcCallOpts, project?: string): Promise<unknown> {
+async function call(name: string, type: ProcType, rawInput?: unknown, opts?: RpcCallOpts, project?: string, fixedBase?: string): Promise<unknown> {
   // The old child may remain healthy while its durable owner is building a replacement. Do not let
   // a mutation race that handoff; local draft state remains editable and every query stays available.
   assertMutationAllowedDuringControlPlaneTransition(type)
-  const routed = routeCall(name, rawInput, project)
+  const routed: RoutedCall = fixedBase === undefined ? routeCall(name, rawInput, project) : { base: fixedBase, input: rawInput }
   const { base, input } = routed
   // Whether this is a Console call is decided NOW, not when the answer lands: a dispatch can take
   // seconds, and an operator who moved to a project's page meanwhile still started a thread in the
@@ -284,17 +284,24 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
   return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))
 }
 
-function rpcProxy(project?: string): Api {
+function rpcProxy(project?: string, fixedBase?: string): Api {
   return new Proxy({} as Api, {
     get(_target, name: string) {
       const type = (PROCEDURES as Record<string, ProcType | undefined>)[name]
       if (!type) return undefined
-      return (input?: unknown, opts?: RpcCallOpts) => call(name, type, input, opts, project)
+      return (input?: unknown, opts?: RpcCallOpts) => call(name, type, input, opts, project, fixedBase)
     },
   })
 }
 
 export const rpc = rpcProxy()
+
+/**
+ * The project that launched the server, whatever page is open: what `rpc` means on the Console, held fixed.
+ * A Console settings write retried after the page opened a project still goes there
+ * (hooks/useSettingsAutosave.tsx; Pullfrog on colinhacks/frizz#254).
+ */
+export const launchingRpc = rpcProxy(undefined, FRIZZ_ROUTE_PREFIX)
 
 const projectRpcs = new Map<string, Api>()
 

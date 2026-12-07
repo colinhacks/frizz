@@ -55,7 +55,7 @@ test("settings save themselves — no Save button, no Cancel, no unsaved marker"
   assert.match(close, /flush\(\)/)
   // Writes are serialized, page-wide: a whole-object payload delivered out of order silently reverts settings.
   // And every write is a react-query mutation under one key, so a dispatch surface can wait on it.
-  assert.match(autosaveSource, /const chained = writes\.then<[^>]+>\(\(\) => \(superseded\(\) \|\| lostItsPage\(next\) \? SKIPPED : writeRef\.current\.mutateAsync\(next\)\)\)\n\s*writes = chained/)
+  assert.match(autosaveSource, /const chained = writes\.then<[^>]+>\(\(\) => \(superseded\(\) \? SKIPPED : writeRef\.current\.mutateAsync\(next\)\)\)\n\s*writes = chained/)
   assert.match(autosaveSource, /export const SETTINGS_WRITE_KEY = \["settingsSet"\] as const/)
   assert.match(autosaveSource, /mutationKey: \[\.\.\.SETTINGS_WRITE_KEY\], mutationFn: writeSettings \}\)/)
   // And each write goes to the project it was queued for (hooks/useSettingsAutosave.test.ts).

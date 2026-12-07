@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type Settings } from "@frizz/shared"
-import { isRetryableRpcError, rpcFor } from "../api/rpc.ts"
+import { isRetryableRpcError, launchingRpc, rpcFor } from "../api/rpc.ts"
 import { projectSlug } from "../lib/base-path.ts"
 import { scopedKey, useProjectScope } from "../lib/projectScope.tsx"
 
@@ -46,9 +46,6 @@ export type SettingsWrite = {
 /** Where a write queued now for `project` goes (`SettingsWrite.where`). */
 export const writeTarget = (project: string | undefined): string | null => project ?? projectSlug() ?? null
 
-/** A write for the Console's own project whose page has since left the Console: nothing can route it there. */
-const lostItsPage = (next: SettingsWrite) => next.where === null && projectSlug() !== undefined
-
 /**
  * Whether a failed save is sent again. Only a failure the RPC layer certifies as side-effect-free, a few
  * times, and never once a newer save was queued after it: every payload is a whole Settings object, so the
@@ -91,7 +88,9 @@ export function settingsQuery(project: string | undefined) {
 
 /** One settings write, to the project it was queued for. */
 export function writeSettings({ project, settings, where }: SettingsWrite): Promise<Settings> {
-  return rpcFor(where === undefined ? project : (where ?? undefined)).settingsSet(settings)
+  if (where === undefined) return rpcFor(project).settingsSet(settings)
+  // null: the Console's own, the launching project, held there however the page has moved since.
+  return (where === null ? launchingRpc : rpcFor(where)).settingsSet(settings)
 }
 
 /**
@@ -150,7 +149,7 @@ export function useSettingsAutosave() {
     const superseded = () => !saveSequence.isNewest(target(next), mine) || (pending.current !== null && projectKey(target(pending.current)) === key)
     inflight.current += 1
     setState("saving")
-    const chained = writes.then<Settings | typeof SKIPPED>(() => (superseded() || lostItsPage(next) ? SKIPPED : writeRef.current.mutateAsync(next)))
+    const chained = writes.then<Settings | typeof SKIPPED>(() => (superseded() ? SKIPPED : writeRef.current.mutateAsync(next)))
     writes = chained.catch(() => {})
     void chained
       .then((saved) => {
@@ -178,7 +177,7 @@ export function useSettingsAutosave() {
         // refusal arrived still saves the edit), and checks again before it sends: a newer save from any
         // surface, a reopened drawer's included, wins.
         window.setTimeout(() => {
-          if (!superseded() && !lostItsPage(next)) sendRef.current(next)
+          if (!superseded()) sendRef.current(next)
         }, RETRY_DELAY_MS)
       })
   }, [])

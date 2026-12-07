@@ -106,4 +106,9 @@ test("a write goes to the project it was queued on, whatever page is open when i
     await writeSettings({ project: undefined, settings: { permissionMode: "auto" } as Settings, where: "billing" })
     assert.deepEqual(sent.map((s) => `${s.method} ${s.path}`), ["POST /_frizz/billing/rpc/settingsSet"])
   })
+  // The Console's own, retried after the page opened a project, still goes to the launching project.
+  await onPage("/project/docs-site", async (sent) => {
+    await writeSettings({ project: undefined, settings: { permissionMode: "auto" } as Settings, where: null })
+    assert.deepEqual(sent.map((s) => `${s.method} ${s.path}`), ["POST /_frizz/rpc/settingsSet"])
+  })
 })
