@@ -6,7 +6,7 @@ import { useSnapshot } from "valtio"
 import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, type LucideIcon } from "lucide-react"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -1145,6 +1145,24 @@ export function MobileBoard() {
               </div>
             )}
           </div>
+          {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
+              palette, so it finds the same threads, projects, older sessions and actions. Drawn as the
+              gear is, so the two read as one pair. `-mr-2` sets the pair's INK 20.5px apart, as the ‹ and
+              the project's mark are (19.5px): side by side on the row's 2px gap the two 44px circles drew
+              28.5px of ink between the glass and the gear (dsf 4, sans, scripts/ink-gaps.mjs, 2026-12-08),
+              and read as two strangers. The gear draws over the 8px the targets share, so a tap there is its. */}
+          <button
+            type="button"
+            aria-label="Search"
+            data-mobile-search
+            onClick={() => {
+              store.showShortcuts = false
+              store.showPalette = true
+            }}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-2 rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:inset-x-0`}
+          >
+            <Search size={21} strokeWidth={1.9} />
+          </button>
           <PhoneSettingsButton />
         </div>
       </div>

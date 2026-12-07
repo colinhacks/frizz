@@ -1,0 +1,128 @@
+import { subscribe } from "valtio"
+import type { OlderSession, OpenSessionInput, OpenSessionResult, SessionSearchCursor, SessionSearchInput, SessionSearchResult } from "@frizz/shared"
+import { doneHistory } from "./doneHistory.ts"
+import { store, threadBySlug } from "../store.ts"
+
+// THE OUTSIDE SESSIONS THE BOARD DOES NOT SHOW, searched from the command palette.
+//
+// The board shows the operator's own Claude and Codex terminal sessions for a day (server tailer.ts
+// FOREIGN_FRESH_MS). Older ones are found by title on the server (`searchSessions`, server
+// session-history.ts) and put on the board when one is picked (`openSession`), where it is a read-only
+// outside thread like a fresh one, and a message adopts it as it adopts a fresh one.
+//
+// A SCOPE is one project's board, as in lib/doneHistory.ts: "" on a project's page, the project's slug on
+// the Console. The transport that reads each board registers how to ask its server (`setSessionSource`);
+// a search asks every board the page holds.
+
+/** How many matches one read asks for. A screen of the palette and more. */
+export const SESSION_SEARCH_PAGE = 30
+/** How long a picked session may take to reach the page's board before it is opened anyway. */
+const LAND_TIMEOUT_MS = 8_000
+
+export interface SessionSource {
+  searchSessions(input: SessionSearchInput): Promise<SessionSearchResult>
+  /** Its `slug` is the board's id for the thread (keyed on the Console). */
+  openSession(input: OpenSessionInput): Promise<OpenSessionResult>
+  /** The id the board holds a thread of this scope under. */
+  key(slug: string): string
+}
+
+/** One older session the search found, with the board id it will be drawn under. */
+export interface OlderSessionHit extends OlderSession {
+  scope: string
+  key: string
+}
+
+const sources = new Map<string, SessionSource>()
+
+export function setSessionSource(scope: string, source: SessionSource): void {
+  sources.set(scope, source)
+}
+
+export interface SessionSearch {
+  /** Read the next page of every board that has one, unless a read of it is already out. */
+  more(): void
+  /** Whether a board has matches still unread, or a read on its way. */
+  hasMore(): boolean
+  /** Stop: the query was typed over, or the palette closed. */
+  cancel(): void
+}
+
+/**
+ * Search every board's older sessions for `query`, a page at a time. `onResults` is handed every match so
+ * far, newest first, each time a page lands.
+ */
+export function searchSessions(query: string, onResults: (hits: OlderSessionHit[]) => void, scopes: readonly string[] = Object.keys(doneHistory.scopes)): SessionSearch {
+  const q = query.trim().slice(0, 200)
+  let cancelled = false
+  type Read = { cursor: SessionSearchCursor | null; started: boolean; reading: boolean }
+  const reads = new Map<string, Read>()
+  const hits = new Map<string, OlderSessionHit>()
+  for (const scope of scopes) if (sources.has(scope)) reads.set(scope, { cursor: null, started: false, reading: false })
+  const read = (scope: string, state: Read): void => {
+    const source = sources.get(scope)
+    if (cancelled || !q || state.reading || (state.started && !state.cursor) || !source) return
+    state.reading = true
+    source.searchSessions({ query: q, limit: SESSION_SEARCH_PAGE, ...(state.cursor ? { before: state.cursor } : {}) }).then(
+      (page) => {
+        state.reading = false
+        if (cancelled) return
+        state.started = true
+        state.cursor = page.next ?? null
+        for (const s of page.sessions) {
+          const key = source.key(s.id)
+          if (!hits.has(key)) hits.set(key, { ...s, scope, key })
+        }
+        onResults([...hits.values()].sort(newestFirst))
+      },
+      () => {
+        // Left where it was, so the next `more()` asks again.
+        state.reading = false
+      },
+    )
+  }
+  for (const [scope, state] of reads) read(scope, state)
+  return {
+    more: () => {
+      for (const [scope, state] of reads) read(scope, state)
+    },
+    hasMore: () => !cancelled && [...reads.values()].some((r) => r.reading || !r.started || r.cursor !== null),
+    cancel: () => {
+      cancelled = true
+    },
+  }
+}
+
+function newestFirst(a: OlderSession, b: OlderSession): number {
+  return Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
+/**
+ * Put a found session on its board, and hand back the board id it is drawn under once the page's board
+ * holds it (or once LAND_TIMEOUT_MS has passed, when the board is slow to say so). Throws what the server
+ * refused with.
+ */
+export async function openOlderSession(hit: Pick<OlderSessionHit, "id" | "scope">): Promise<string> {
+  const source = sources.get(hit.scope)
+  if (!source) throw new Error("This project's board is not open")
+  const { slug } = await source.openSession({ id: hit.id })
+  await boardHolds(slug, LAND_TIMEOUT_MS)
+  return slug
+}
+
+/** Resolves true once the page's board holds `id`, false after `timeoutMs`. */
+export function boardHolds(id: string, timeoutMs: number): Promise<boolean> {
+  const holds = () => threadBySlug(store.board, id) !== undefined
+  if (holds()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const done = (held: boolean) => {
+      clearTimeout(timer)
+      unsubscribe()
+      resolve(held)
+    }
+    const unsubscribe = subscribe(store, () => {
+      if (holds()) done(true)
+    })
+    const timer = setTimeout(() => done(false), timeoutMs)
+  })
+}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react"
 
 // THE SOFTWARE KEYBOARD, and how a phone bottom bar stays on top of it.
 //
@@ -188,4 +188,20 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>, enabled: bo
     }
   }, [ref, enabled])
   return enabled ? inset : 0
+}
+
+/** The height the visual viewport leaves, which the on-screen keyboard takes from; null where there is none.
+ *  What a phone dialog anchored to the top sizes itself by, so its rows stay above the keyboard
+ *  (AddProjectDialog's folder browser, the command palette). */
+export function useVisibleHeight(enabled: boolean): number | null {
+  const [height, setHeight] = useState<number | null>(null)
+  useEffect(() => {
+    const viewport = window.visualViewport
+    if (!enabled || !viewport) return
+    const read = () => setHeight(viewport.height)
+    read()
+    viewport.addEventListener("resize", read)
+    return () => viewport.removeEventListener("resize", read)
+  }, [enabled])
+  return height
 }
