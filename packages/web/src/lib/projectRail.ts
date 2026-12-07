@@ -98,8 +98,11 @@ function useProjectRailSetting(): { on: boolean; style: ProjectRailStyle } {
  * right for a first PAINT, which the next answer corrects in place, and wrong for a decision that cannot be
  * taken back: the rail turned off from another client leaves this browser's mirror saying it is on, and a
  * bare `/` that trusted it forwarded to a board the operator had asked to leave behind (routes.tsx
- * GridRoute, review of colinhacks/frizz#246). Only when the read fails does it fall back to the mirror, so
- * a caller never waits for good.
+ * GridRoute, review of colinhacks/frizz#246). The same goes for the CACHED answer: a Back to `/` inside the
+ * page found the entry an earlier board left, and forwarded on it after another client had turned the rail
+ * off. So the answer counts only once a read that finished after this mount has landed (the queries'
+ * staleTime is 0, so every mount asks again). Only when the read fails does it fall back to the mirror, so a
+ * caller never waits for good.
  */
 export function useProjectRailServerAnswer(): boolean | undefined {
   useLocation()
@@ -108,9 +111,10 @@ export function useProjectRailServerAnswer(): boolean | undefined {
     queryFn: () => rpc.settingsGet(),
     placeholderData: keepPreviousData,
   })
+  if (settings.isError) return settings.data?.projectRail ?? readMirror().on
+  if (!settings.isFetchedAfterMount) return undefined
   const on = settings.data?.projectRail
-  if (on !== undefined) return on === true
-  return settings.isError || settings.data !== undefined ? readMirror().on : undefined
+  return on === undefined ? readMirror().on : on === true
 }
 
 /** The rail's chosen style (Settings.projectRailStyle), for RootLayout's inset. */

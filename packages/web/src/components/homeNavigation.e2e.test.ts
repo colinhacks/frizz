@@ -375,6 +375,21 @@ test("with the rail on, a bare / opens the last board; the house, a reload of it
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
     await onGrid(page)
     assert.equal(await at(page), "/", "with the rail off a bare / is the grid, whatever the mirror said")
+
+    // The same inside the page: a bare `/` forwarded with the rail on leaves its answer in the query cache,
+    // and a later bare `/` after another client turned the rail off waits for a fresh answer rather than
+    // forwarding on the cached one.
+    await api.mutate("settingsSet", { ...settings, projectRail: true })
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    await page.waitForFunction((slug) => location.pathname === `/project/${slug}`, { timeout: 15_000 }, launching.slug)
+    await page.waitForSelector("[data-rail-home]")
+    await api.mutate("settingsSet", { ...settings, projectRail: false })
+    await page.evaluate(() => {
+      history.pushState(null, "", "/")
+      dispatchEvent(new PopStateEvent("popstate", { state: null }))
+    })
+    await onGrid(page)
+    assert.equal(await at(page), "/", "a bare / reached inside the page follows the server's answer, not the cached one")
     assert.deepEqual(errors, [])
   } finally {
     await api.mutate("settingsSet", settings)
