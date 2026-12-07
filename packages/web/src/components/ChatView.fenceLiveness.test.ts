@@ -337,3 +337,14 @@ test("a done card draws Mark as done only while the thread rests on it", () => {
   assert.match(source, /case "registered-done":\n\s+return <RegisteredDoneCard thread=\{thread!\} \/>/)
   assert.match(source, /return <FenceCard fenceKind="done" body=\{body\} hints=\{thread\.lastFence!\.hints\} \/>/)
 })
+
+// A DISPATCH THE AWAITING CARD LISTS FOLDS INTO ITS RUN (lib/toolActivity withDispatchesListedLive). ToolCalls
+// splits a run on the COLLAPSED tool, which collapseTools rebuilds field by field, so the mark has to ride
+// across that rebuild or every listed dispatch still stands alone beside the card (caught in a real browser on
+// 2026-12-07, after the unit test of the transform alone had passed).
+test("collapseTools carries a dispatch's listed mark to the run splitter", () => {
+  const collapse = source.match(/function collapseTools\([\s\S]*?\n}/)?.[0]
+  assert.ok(collapse, "collapseTools must exist")
+  assert.match(collapse, /t\.prompt \|\| t\.agentId[\s\S]*?listedLive: true as const/, "the dispatch branch keeps listedLive")
+  assert.match(source, /export interface CollapsedTool extends ListedLive \{/)
+})

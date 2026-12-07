@@ -155,7 +155,7 @@ import { isIOSWebKit } from "../lib/iosWebKit.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { answerSteps } from "../lib/answerSheet.ts"
-import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
+import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
 import { ThreadLoader } from "./FrizzLoader.tsx"
@@ -3377,7 +3377,7 @@ function toolBandEdges(tools: readonly CollapsedTool[]): PictureEdges {
   return { head: isPictureTool(tools[0]), tail: isPictureTool(tools[tools.length - 1]) }
 }
 
-export interface CollapsedTool {
+export interface CollapsedTool extends ListedLive {
   name: string
   detail?: string
   // Set for Edit/Write/MultiEdit entries: the (same-file) edits merged into one diff block. Distinct
@@ -3475,7 +3475,7 @@ function collapseTools(tools: TranscriptMessage["tools"]): CollapsedTool[] {
       // codex one brings only the correlation id (its dispatch message is encrypted) and carries the
       // call's own `input` as the expandable body. Keying on the prompt alone dropped agentId here,
       // silently demoting every codex dispatch to a generic card even after the router accepted it.
-      out.push({ name: t.name, detail: t.detail, prompt: t.prompt, input: t.input, subagentType: t.subagentType, agentId: t.agentId, agentStatus: t.agentStatus, agentElapsedMs: t.agentElapsedMs, output: t.output, status: t.status, durationMs: t.durationMs, count: 1 })
+      out.push({ name: t.name, detail: t.detail, prompt: t.prompt, input: t.input, subagentType: t.subagentType, agentId: t.agentId, agentStatus: t.agentStatus, agentElapsedMs: t.agentElapsedMs, output: t.output, status: t.status, durationMs: t.durationMs, count: 1, ...((t as ListedLive).listedLive ? { listedLive: true as const } : {}) })
     } else if (t.sendTo !== undefined || t.sendBody !== undefined) {
       // A SendMessage (peer message) renders as its own SendMessageCard — never folds into a ×N run.
       out.push({ name: t.name, detail: t.detail, sendTo: t.sendTo, sendSummary: t.sendSummary, sendBody: t.sendBody, sendType: t.sendType, sendDispatchId: t.sendDispatchId, sendTargetLabel: t.sendTargetLabel, status: t.status, durationMs: t.durationMs, count: 1 })
