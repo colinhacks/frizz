@@ -361,4 +361,6 @@ test("a running turn keeps the last rest live exactly while the work its fence n
   assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", `acme/app@${sha}`)] })), 0, "after binding, the registration still answers to its commit")
   assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/43")] })), -1, "a watch registered by run id answers to its run alone, whatever commit it ran on")
   assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", "acme/app@aaaaaaa11112222")] })), -1, "a registration on another commit does not")
+  const collide = say("```awaiting\nruns: [acme/app@3f9e2c1ffff0000]\nstatus: watching\nfor: 1h\n```")
+  assert.equal(liveRestIndex([collide, rested, human], view({ watches: [runWatch("acme/app@3f9e2c1", `acme/app@${sha}`)] })), -1, "before binding, another commit sharing the seven displayed characters does not match the full registered one")
 })

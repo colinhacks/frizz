@@ -196,11 +196,13 @@ function runRefKey(value: string): string | undefined {
 // (ThreadWatchView.commit), which outlives the board's target turning from `owner/repo@<7 chars>` to the
 // run's own once the watcher finds it — the two keys the server's live set holds (awaiting.ts
 // runWatchLiveKeys). A watch registered by run id answers to that run alone, whatever commit it ran on.
+// A watch that has its full commit answers to that alone on the commit side: the board's seven-character
+// display target would also match another commit sharing those characters.
 function runWatchKeys(watch: Pick<ThreadWatchView, "target" | "commit">): string[] {
-  return [watch.target, watch.commit].flatMap((ref) => {
-    const key = ref ? runRefKey(ref) : undefined
-    return key ? [key] : []
-  })
+  const target = runRefKey(watch.target)
+  const commit = watch.commit ? runRefKey(watch.commit) : undefined
+  if (!commit) return target ? [target] : []
+  return target && !target.includes("@") ? [target, commit] : [commit]
 }
 
 // A commit is named however it was abbreviated, on either side: the fence may hold the full sha against the
