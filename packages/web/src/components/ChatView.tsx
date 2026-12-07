@@ -158,7 +158,7 @@ import { answerSteps } from "../lib/answerSheet.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -415,7 +415,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // and a thread at rest decides where it opens once, on the first copy it has (lib/openLanding, lib/
   // transcriptScrollMemory). On the old copy, a message typed in another tab opened on the steer before it,
   // and what arrived under a reader who left on the tail was not there to open on. So that read is waited
-  // for, the pane blank as on a first open, for at most TRANSCRIPT_CATCH_UP_MS.
+  // for, the transcript's placeholder drawn as on a first open, for at most TRANSCRIPT_CATCH_UP_MS.
   const movedAt = Date.parse(boardThread?.lastActivityAt ?? "")
   const caughtUp = useCaughtUpTranscript(slug, opensAtRest(thread) && q.data !== undefined && q.isFetching && movedAt > q.dataUpdatedAt)
   const empty = emptyTranscriptState({ pending: q.isPending, failed: q.isError, expired: !!q.data?.expired }, { running, adoptable: canAdoptThread(thread) })
@@ -488,7 +488,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 outline-none [overflow-anchor:none] focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
       {count > 0 ? (
-        !caughtUp ? null : <VirtualizedThreadTranscript
+        !caughtUp ? <TranscriptSkeleton /> : <VirtualizedThreadTranscript
           // One transcript per thread, as the pane has it (PaneThread is keyed by slug): the phone's full-
           // screen page keeps this view mounted when a link takes it to another thread, and a transcript
           // carried across read where it opens, its folds and its hold from the thread before.
@@ -512,36 +512,34 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           windowStart={windowStart}
           sentAt={steerStamp}
         />
+      ) : empty === "loading" ? (
+        // THE FIRST READ: the conversation's first turns as placeholders where they will land, between the
+        // header and the prompt box this thread already draws for real (ThreadSkeleton.tsx).
+        <TranscriptSkeleton />
       ) : (
       <>
-      {empty !== "loading" && (
-        <>
-          <InteractionStack
-            thread={thread}
-            className="px-6 pt-5"
-            autoFocusFirst
-          />
-          {/* A REGISTERED question sits with the pending interactions rather than in the transcript: both are
-              things the human still owes an answer to, and neither may scroll out of reach. Held back while
-              the transcript is still loading (`empty === "loading"`), or opening a thread from the sidebar
-              renders only those bottom-of-chat cards at the top of an empty pane — over the centered loader —
-              and then unmounts and shifts the whole conversation when the messages arrive. */}
-          <RegisteredQuestionStack thread={thread} inFlight={inFlightAnswers} className="px-6 pt-5" />
-          {q.transportFallback && (
-            <TranscriptSyncFallbackBanner fallback={q.transportFallback} isFetching={q.isFetching} onRefresh={() => void q.refetch()} onRetryLive={q.retryLiveUpdates} className="mx-6 mt-3" />
-          )}
-        </>
-      )}
+        <InteractionStack
+          thread={thread}
+          className="px-6 pt-5"
+          autoFocusFirst
+        />
+        {/* A REGISTERED question sits with the pending interactions rather than in the transcript: both are
+            things the human still owes an answer to, and neither may scroll out of reach. Not drawn while
+            the transcript is still loading (the placeholder above stands there instead), or opening a thread
+            from the sidebar renders only those bottom-of-chat cards at the top of an empty pane — over the
+            placeholder — and then unmounts and shifts the whole conversation when the messages arrive. */}
+        <RegisteredQuestionStack thread={thread} inFlight={inFlightAnswers} className="px-6 pt-5" />
+        {q.transportFallback && (
+          <TranscriptSyncFallbackBanner fallback={q.transportFallback} isFetching={q.isFetching} onRefresh={() => void q.refetch()} onRetryLive={q.retryLiveUpdates} className="mx-6 mt-3" />
+        )}
       {/* AN EMPTY TRANSCRIPT, the one thing this branch draws: VirtualizedThreadTranscript draws every
           message the thread has, and it needs at least one to hang its rows on. The thread view drew the
           whole transcript a second way here until 2026-10-14, a non-virtualized column no production
           surface reached once the drawer and the full-screen page both virtualized. */}
       <div className="flex min-h-full flex-col px-6 py-5">
         <div className="flex-1 flex items-center justify-center text-sm text-muted">
-          {/* Which of the six, and why in that order: lib/emptyTranscript.ts. */}
-          {empty === "loading" ? (
-            <ColumnCenteredThreadLoader />
-          ) : empty === "failed" ? (
+          {/* Which of the six, and why in that order: lib/emptyTranscript.ts. "loading" draws the placeholder above. */}
+          {empty === "failed" ? (
             <TranscriptReadFailed error={q.error} retry={() => q.refetch()} />
           ) : empty === "starting" ? (
             <span className="flex items-center gap-2"><Dots /> Session starting…</span>
@@ -733,40 +731,6 @@ export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, 
       <button type="button" onClick={onRetryLive} className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel">
         Retry live
       </button>
-    </div>
-  )
-}
-/**
- * The transcript's loader, held on the CENTER OF THE THREAD'S COLUMN rather than of the transcript between
- * the header and the prompt box. Every loader before it on a cold landing (the board's, the thread chunk's,
- * the route's) stands at the column's center, because the header and the prompt box are not drawn yet; this
- * one mounts with both around it, and centered on the space between them it stood 8px (phone) to 31px
- * (desktop pane) higher, so the mark jumped as the thread arrived. Measured off the column, not off the
- * header's and footer's heights, which differ by surface and by width.
- */
-function ColumnCenteredThreadLoader() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [offset, setOffset] = useState(0)
-  useLayoutEffect(() => {
-    const own = ref.current
-    // The loader's untransformed center is its parent's, a flex box that centers it.
-    const area = own?.parentElement
-    const column = own?.closest<HTMLElement>("[data-thread-surface]")
-    if (!own || !area || !column) return
-    const measure = () => {
-      const c = column.getBoundingClientRect()
-      const a = area.getBoundingClientRect()
-      setOffset(c.top + c.height / 2 - (a.top + a.height / 2))
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(column)
-    observer.observe(area)
-    return () => observer.disconnect()
-  }, [])
-  return (
-    <div ref={ref} style={offset ? { transform: `translateY(${offset}px)` } : undefined}>
-      <ThreadLoader />
     </div>
   )
 }
