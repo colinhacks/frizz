@@ -40,7 +40,7 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { decodeQuestionPick, encodeQuestionPick, questionSpecAt } from "../lib/registeredPicks.ts"
 import { AnswersCard } from "./AnswersCard.tsx"
 import { QueueDismissContext, TranscriptStaticGrowthContext } from "../lib/threadContexts.ts"
-import { OtherOptionsToggle, QuestionBlockCard, QuestionBody, hiddenOptionCount, questionKindOf } from "./QuestionBlockCard.tsx"
+import { QuestionBlockCard, QuestionBody, questionKindOf } from "./QuestionBlockCard.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
 import { CompactQuestionList, usePhoneQuestions } from "./PhoneQuestionCards.tsx"
 import { ReadAndAnswerCardNote } from "./ReadAndAnswerNote.tsx"
@@ -386,22 +386,15 @@ export function openQuestionsOf(thread: ThreadView | undefined, settled: readonl
   return open.some((q) => ids.has(q.id)) ? open.filter((q) => !ids.has(q.id)) : open
 }
 
-/** How many options an answered registration keeps out of sight, across its whole tree. */
-function settledHidden(s: SettledQuestion): number {
-  return settledQuestionNodes(s.spec, s.answer).reduce((n, node) => n + hiddenOptionCount(node.question, node.settled), 0)
-}
-
 /** ONE answered registration, in the slot its open card filled: headed "Answered", its root and the
  *  follow-ups its answer opened, each with its picks marked in its own list, the follow-ups indented
- *  behind the rule the open card draws (QuestionBranch), and every other option behind one line at the
- *  foot. Read-only — the answer has been sent. It wore the asking card's own kind word, greyed to 60%,
+ *  behind the rule the open card draws (QuestionBranch), and each list's other options behind a row under
+ *  its picks (QuestionBody). Read-only — the answer has been sent. It wore the asking card's own kind word, greyed to 60%,
  *  until 2026-12-02. */
 export function SettledQuestionCard({ s, copy }: { s: SettledQuestion; copy?: boolean }) {
-  const [showAll, setShowAll] = useState(false)
   const nodes = useMemo(() => settledQuestionNodes(s.spec, s.answer), [s.spec, s.answer])
-  const hidden = useMemo(() => settledHidden(s), [s])
   const body = (node: (typeof nodes)[number]) => (
-    <QuestionBody key={node.path} question={node.question} settled={node.settled} showAll={showAll} groupLabel="Answered question" />
+    <QuestionBody key={node.path} question={node.question} settled={node.settled} groupLabel="Answered question" />
   )
   const branch = nodes.slice(1)
   return (
@@ -413,7 +406,6 @@ export function SettledQuestionCard({ s, copy }: { s: SettledQuestion; copy?: bo
             {branch.map((node) => <div key={node.path} className="pt-5">{branchDepth(node, body(node))}</div>)}
           </QuestionBranch>
         )}
-        {hidden > 0 && <OtherOptionsToggle count={hidden} open={showAll} onToggle={() => setShowAll((v) => !v)} />}
       </TranscriptCard>
     </article>
   )

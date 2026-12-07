@@ -22,7 +22,7 @@
 // surface (InteractionCards.tsx) is imported BY ChatView, so a question card defined inside ChatView
 // could only have been shared through a module cycle.
 import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { AlertTriangle, Check, ChevronRight, CircleHelp, KeyRound, ListChecks, Star } from "lucide-react"
+import { AlertTriangle, Check, CircleHelp, KeyRound, ListChecks, Star } from "lucide-react"
 import { SECRET_ANSWER_MASK } from "@frizz/shared"
 import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
@@ -32,6 +32,7 @@ import { OptionHitRow } from "./OptionHitRow.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
+import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 
 export interface BlockInteractive {
   answer: BlockAnswer
@@ -66,7 +67,7 @@ export function questionKindOf(q: Pick<ParsedQuestion, "danger" | "secret" | "ki
 
 /** How many of a settled question's options the card keeps out of sight: every one nobody picked, once
  *  something was picked or typed. A question that ended unanswered shows them all, so nothing hides. */
-export function hiddenOptionCount(q: ParsedQuestion, settled: SettledAnswer): number {
+function hiddenOptionCount(q: ParsedQuestion, settled: SettledAnswer): number {
   if (settled.chosenIdxs.length === 0 && !settled.text) return 0
   return q.options.length - settled.chosenIdxs.length
 }
@@ -106,8 +107,8 @@ export function QuestionBlockCard({
   /** Overrides the card's kind word ("Question dismissed"). Absent ⇒ the kind's own word. */
   label?: string
   /** The SETTLED state of an ask read back out of the transcript. Read-only by definition (never
-   *  combined with `interactive`): the picks draw as the record, the rest fold behind one line, and an
-   *  ask that ended with neither a pick nor text says "Not answered". */
+   *  combined with `interactive`): the picks draw as the record, the rest fold behind one row under
+   *  them, and an ask that ended with neither a pick nor text says "Not answered". */
   settled?: SettledAnswer
   /** A question that is about to become answerable — a ```question fence in the second before the server
    *  registers its row (UnregisteredQuestionCard). Read-only, but drawn with the ROWS the answerable card
@@ -118,13 +119,11 @@ export function QuestionBlockCard({
     () => question ?? parseQuestionBlock(raw ?? "", questionKind ?? "question", danger),
     [question, raw, questionKind, danger],
   )
-  const [showAll, setShowAll] = useState(false)
   // An ANSWERED card is headed as the record it now is, "Answered" with a check, like a registered
   // question's (RegisteredQuestionCards SettledQuestionCard); one settled with no answer keeps its kind.
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || !!settled.text?.trim())
   const kind = answered ? { icon: Check, label: "Answered" } : questionKindOf(parsed)
   const kindLabel = label ?? kind.label
-  const hidden = settled ? hiddenOptionCount(parsed, settled) : 0
   // `risk`, not `danger`: the neutral border with a red kind line. A destructive gate is a question nobody
   // has answered wrongly yet, not a thing that has broken (maintainer 2026-08-26: they "look way too scary").
   return (
@@ -139,27 +138,30 @@ export function QuestionBlockCard({
       // A card holding an answer says so, as the registered one does (SettledQuestionCard).
       {...(answered ? { "data-question-settled": "" } : {})}
     >
-      <QuestionBody question={parsed} interactive={interactive} settled={settled} pending={pending} showAll={showAll} groupLabel={kindLabel} />
-      {hidden > 0 && <OtherOptionsToggle count={hidden} open={showAll} onToggle={() => setShowAll((v) => !v)} />}
+      <QuestionBody question={parsed} interactive={interactive} settled={settled} pending={pending} groupLabel={kindLabel} />
     </TranscriptCard>
   )
 }
 
-/** The line under an answered card that brings back the options nobody picked, dimmed in their places. */
-export function OtherOptionsToggle({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
+/** The row under an answered question's picks that unfolds the options nobody picked, BELOW it, in the
+ *  same list. It was a line at the card's foot until 2026-12-07, which opened the options in their old
+ *  places up the card, above the line clicked, and summed a follow-up's options into its root's count
+ *  (maintainer: "it doesn't even show up where the other options label is"). Each list now carries its
+ *  own row. A row of the list on the options' grid, so the expand icon takes the marks' column and the
+ *  words start where the labels do. */
+function OtherOptionsRow({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
   return (
-    <div className="-mx-4 mt-4 border-t border-border px-4 pt-3">
-      <button
-        type="button"
-        data-question-others
-        aria-expanded={open}
-        onClick={onToggle}
-        className="-my-1 flex items-center gap-1 rounded-md py-1 pr-1.5 text-[12px] leading-4 text-muted outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
-      >
-        <ChevronRight aria-hidden size={13} className={`-ml-[3px] shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
-        {open ? "Hide other options" : `${count} other option${count === 1 ? "" : "s"}`}
-      </button>
-    </div>
+    <button
+      type="button"
+      data-question-others
+      aria-expanded={open}
+      onClick={onToggle}
+      onMouseDown={(e) => e.preventDefault()}
+      className="flex w-full items-baseline gap-x-2.5 px-3 py-2 text-left text-[12px] leading-5 text-muted outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
+    >
+      <ExpandIcon open={open} />
+      <span>{open ? "Hide other options" : `${count} other option${count === 1 ? "" : "s"}`}</span>
+    </button>
   )
 }
 
@@ -170,15 +172,12 @@ export function QuestionBody({
   interactive,
   settled,
   pending,
-  showAll = false,
   groupLabel,
 }: {
   question: ParsedQuestion
   interactive?: BlockInteractive
   settled?: SettledAnswer
   pending?: boolean
-  /** A settled body draws its unpicked options too, dimmed, where they were (OtherOptionsToggle). */
-  showAll?: boolean
   /** Names the options group when the question has no text of its own to name it by. */
   groupLabel: string
 }) {
@@ -212,16 +211,57 @@ export function QuestionBody({
   }, [freetext])
 
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || Boolean(settled.text))
-  // A SETTLED card is a record of the answer: the picks draw, the rest wait behind the card's "other
-  // options" line (maintainer 2026-09-25: "show the selected answer, as opposed to showing all the
-  // answers"). An ask that ended unanswered keeps every option, dimmed, under its "Not answered".
-  const shown = (i: number) => !answered || showAll || settled!.chosenIdxs.includes(i)
+  // A SETTLED card is a record of the answer: the picks draw, and the rest wait behind the "other options"
+  // row under them, which unfolds them below itself (maintainer 2026-09-25: "show the selected answer, as
+  // opposed to showing all the answers"). An ask that ended unanswered keeps every option, dimmed, under
+  // its "Not answered".
+  const [othersOpen, setOthersOpen] = useState(false)
+  const hidden = answered ? hiddenOptionCount(parsed, settled!) : 0
+  const isPick = (i: number) => !answered || settled!.chosenIdxs.includes(i)
   const textRow = interactive && !interactive.optionsOnly
   // The free-text row wears a mark only beside options: alone, a question asks for words, and a mark
   // would offer a choice there is none of.
   const textGrid = parsed.options.length > 0 ? ROW_GRID : "block"
   const textMark = (state: MarkState) => parsed.options.length > 0 && <OptionMark multi={isMulti} state={state} dashed />
-  const hasRows = parsed.options.some((_, i) => shown(i)) || textRow || pending || (answered && settled!.text)
+  const hasRows = parsed.options.length > 0 || textRow || pending || (answered && settled!.text)
+  const optionRow = (opt: string, i: number) => (
+    <Fragment key={i}>
+      {/* A group heading the worker wrote between choices ("Melee family:" over D–F) rides WITH its
+          option rather than being stranded below the list as unanswerable prose. */}
+      {parsed.optionHeadings?.[i] && <OptionHeading md={parsed.optionHeadings[i]!} />}
+      <OptionRow
+        label={opt}
+        // The option's BODY — a multi-line trade-off, the diff, the message that would actually be
+        // posted — rendered INSIDE the row, ALWAYS (maintainer 2026-09-01: "you should just be
+        // rendering it as part of the answer before I click on it").
+        bodyMd={parsed.optionBodies?.[i]}
+        name={parsed.optionNames?.[i]}
+        multi={isMulti}
+        recommended={recIdxs.includes(i)}
+        recTitle={recIdxs[0] === i ? parsed.recommendedNote : undefined}
+        // MULTI: selected == toggled in the set. SINGLE: selected while the row is the staged
+        // answer — picking it again lets it go, and the free-text box taking focus clears it.
+        selected={isMulti ? chosenSet.includes(i) : chosen === i}
+        picked={settled?.chosenIdxs.includes(i) ?? false}
+        dimmed={answered && !settled!.chosenIdxs.includes(i)}
+        disabled={!interactive}
+        onClick={(clicks) => {
+          if (!interactive) return
+          // THE SECOND CLICK OF A DOUBLE-CLICK IS THE SAME PICK, not a change of mind: picking a
+          // picked option lets it go, so a double-click would pick it and let it go again.
+          const was = isMulti ? chosenSet.includes(i) : chosen === i
+          if (!(clicks > 1 && was)) interactive.onChip(i, opt)
+          // The next Enter sends, wherever the focus is by then (lib/pickEnter).
+          armEnterAfterPick(() => submitRef.current?.(), gridRef.current)
+          // Park keyboard focus on the list, so an Enter sends right after the click. MULTI with
+          // the note box focused is the exception: picks and a note coexist there, so the caret
+          // stays put. For SINGLE this also blurs the free-text box (its mousedown is prevented).
+          if (isMulti && taRef.current && document.activeElement === taRef.current) return
+          gridRef.current?.focus({ preventScroll: true })
+        }}
+      />
+    </Fragment>
+  )
 
   return (
     <div data-question-body className="min-w-0">
@@ -266,44 +306,7 @@ export function QuestionBody({
           // lines (maintainer 2026-12-02: "Why the fuck would we render it as plain text?").
           className="mt-3 flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-bg/40 outline-none"
         >
-          {parsed.options.map((opt, i) => shown(i) && (
-            <Fragment key={i}>
-              {/* A group heading the worker wrote between choices ("Melee family:" over D–F) rides WITH its
-                  option rather than being stranded below the list as unanswerable prose. */}
-              {parsed.optionHeadings?.[i] && <OptionHeading md={parsed.optionHeadings[i]!} />}
-              <OptionRow
-                label={opt}
-                // The option's BODY — a multi-line trade-off, the diff, the message that would actually be
-                // posted — rendered INSIDE the row, ALWAYS (maintainer 2026-09-01: "you should just be
-                // rendering it as part of the answer before I click on it").
-                bodyMd={parsed.optionBodies?.[i]}
-                name={parsed.optionNames?.[i]}
-                multi={isMulti}
-                recommended={recIdxs.includes(i)}
-                recTitle={recIdxs[0] === i ? parsed.recommendedNote : undefined}
-                // MULTI: selected == toggled in the set. SINGLE: selected while the row is the staged
-                // answer — picking it again lets it go, and the free-text box taking focus clears it.
-                selected={isMulti ? chosenSet.includes(i) : chosen === i}
-                picked={settled?.chosenIdxs.includes(i) ?? false}
-                dimmed={answered && !settled!.chosenIdxs.includes(i)}
-                disabled={!interactive}
-                onClick={(clicks) => {
-                  if (!interactive) return
-                  // THE SECOND CLICK OF A DOUBLE-CLICK IS THE SAME PICK, not a change of mind: picking a
-                  // picked option lets it go, so a double-click would pick it and let it go again.
-                  const was = isMulti ? chosenSet.includes(i) : chosen === i
-                  if (!(clicks > 1 && was)) interactive.onChip(i, opt)
-                  // The next Enter sends, wherever the focus is by then (lib/pickEnter).
-                  armEnterAfterPick(() => submitRef.current?.(), gridRef.current)
-                  // Park keyboard focus on the list, so an Enter sends right after the click. MULTI with
-                  // the note box focused is the exception: picks and a note coexist there, so the caret
-                  // stays put. For SINGLE this also blurs the free-text box (its mousedown is prevented).
-                  if (isMulti && taRef.current && document.activeElement === taRef.current) return
-                  gridRef.current?.focus({ preventScroll: true })
-                }}
-              />
-            </Fragment>
-          ))}
+          {parsed.options.map((opt, i) => isPick(i) && optionRow(opt, i))}
           {/* The free-text answer IS the final option: the last row of the same list, its mark dashed (the
               phone sheet's free-text row, RegisteredAnswerSheet's Mark), and an auto-growing textarea rather
               than a one-line input so a long "something else…" answer stays fully visible. */}
@@ -404,6 +407,8 @@ export function QuestionBody({
               </span>
             </div>
           )}
+          {hidden > 0 && <OtherOptionsRow count={hidden} open={othersOpen} onToggle={() => setOthersOpen((v) => !v)} />}
+          {othersOpen && parsed.options.map((opt, i) => !isPick(i) && optionRow(opt, i))}
         </div>
       )}
       {interactive && textRow && parsed.secret && <SecretCaption className="mt-2 text-[11px] leading-snug text-muted" />}
