@@ -191,12 +191,25 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
     }
   };
 
-  // What of the run is still running, in a `ps` snapshot.
+  // Nothing that started before the run can be the run's: not the Frizz server, an agent, or another
+  // run. On macOS `ps -E` joins a process's environment into one line with spaces, so a variable whose
+  // value merely spells out ` TMPDIR=<the run's folder>` reads as that entry. This floor keeps such a
+  // misreading off every process older than the run, whatever either source says. `lstart` counts
+  // whole seconds, so the run's own second counts as the run's. A time that does not parse counts as
+  // too old: the failure is a helper left running, never a process stopped that was not ours.
+  let rootStartMs = NaN;
+  const startedWithRun = (procs, start) => {
+    if (Number.isNaN(rootStartMs)) rootStartMs = Date.parse(procs.get(rootPid)?.start ?? "");
+    const at = Date.parse(start);
+    return !Number.isNaN(rootStartMs) && !Number.isNaN(at) && at >= rootStartMs;
+  };
+
+  // What of the run is still running, in a `ps` snapshot. Every pid endAll() signals comes from here.
   const liveIn = (procs) => {
     recordMarked(procs);
     return [...seen].filter(([pid, start]) => {
       const proc = procs.get(pid);
-      return proc && proc.start === start && !proc.stat.startsWith("Z");
+      return proc && proc.start === start && !proc.stat.startsWith("Z") && startedWithRun(procs, start);
     }).map(([pid]) => pid);
   };
 

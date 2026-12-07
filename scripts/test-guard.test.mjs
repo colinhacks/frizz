@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { reconcile } from "./test-guard/reconcile.mjs";
 import { pidsWithEnv, trackRunProcesses } from "./test-guard/run-processes.mjs";
@@ -544,6 +544,37 @@ test("a process is the run's by its environment, not by an argument that spells 
   } finally {
     viaEnv.kill("SIGKILL");
     viaArg.kill("SIGKILL");
+  }
+});
+
+test("a process older than the run is never stopped, even carrying the run's TMPDIR", { skip: process.platform === "win32" }, async () => {
+  // The run's TMPDIR in an environment is the strongest claim either source can make, so an older
+  // process holding it stands in for anything misread as the run's (the Frizz server, an agent).
+  const marker = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-older-"));
+  const idle = "setInterval(() => {}, 1000)";
+  const older = spawn(process.execPath, ["-e", idle], { env: { ...process.env, TMPDIR: marker }, stdio: "ignore" });
+  try {
+    // `lstart` counts whole seconds, so the run must start in a later one.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    const run = [
+      `import { spawn } from "node:child_process";`,
+      `import { trackRunProcesses } from ${JSON.stringify(pathToFileURL(path.join(here, "test-guard", "run-processes.mjs")).href)};`,
+      `const own = spawn(process.execPath, ["-e", ${JSON.stringify(idle)}], { detached: true, stdio: "ignore" });`,
+      `own.unref();`,
+      `await new Promise((resolve) => setTimeout(resolve, 300));`,
+      `const ended = await trackRunProcesses(process.pid, { marker: process.env.TMPDIR }).endAll({ deadline: Date.now() + 8000 });`,
+      `console.log(JSON.stringify({ ended, own: own.pid }));`,
+    ].join("\n");
+    const env = { ...process.env, TMPDIR: marker };
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", run], { encoding: "utf8", env, timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+    const { ended, own } = JSON.parse(result.stdout);
+    assert.equal(ended, 1, "the run's own helper was stopped");
+    assert.equal(running(own), false);
+    assert.equal(running(older.pid), true, "the older process was left alone");
+  } finally {
+    older.kill("SIGKILL");
+    fs.rmSync(marker, { recursive: true, force: true });
   }
 });
 
