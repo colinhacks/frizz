@@ -43,11 +43,10 @@ function markUnreachable<E>(error: E): E {
 
 /**
  * A write the board never answered. It may have landed or not, so the message says so rather than calling it
- * failed: an update restart drops every request in flight and the relay answers a 504 for each, and a push
- * reported as failed had in fact gone through (2026-12-07). The caller that can check, checks
- * (GitPush.tsx re-reads the branch); every other one at least says what is known.
+ * failed: an update restart drops every request in flight and the relay answers a 504 for each, and a write
+ * reported as failed had in fact gone through (2026-12-07). So the message says what is known.
  */
-export const LOST_ANSWER_MESSAGE = "Lost contact with Frizz before it answered, so it may have gone through."
+export const LOST_ANSWER_MESSAGE = "Lost connection before Frizz answered, so this may have gone through."
 
 /** A write the relay refused before forwarding it (shared RELAY_UNSENT_TEXTS): it provably did not happen. */
 export const UNSENT_MESSAGE = "Couldn't reach Frizz, so this didn't go through."
