@@ -194,7 +194,9 @@ export interface ThreadTranscript {
   /** NO AWAITING CARD WHILE THE THREAD RUNS. An awaiting card states a REST, and a spinning thread is not
    *  at rest on anything, so the cut sits past the last message and every fence in the window is stale.
    *  At rest it is the last thing the agent said, which the resting card at the tail keys on too
-   *  (maintainer 2026-09-24: "When the agent is running, an awaiting card should never be shown at all"). */
+   *  (maintainer 2026-09-24: "When the agent is running, an awaiting card should never be shown at all").
+   *  One exception since 2026-12-07: the last rest's card, in place, while the work it named still runs
+   *  (`liveRestIdx`), because on a phone that card is the only place the work is shown. */
   awaitingCut: number
   /** The one message before the cut whose fence is NOT stale: the `needs_input` handoff the board is holding
    *  the thread in the queue for (ThreadView.heldHandoff, lib/fenceBlocks heldHandoffIndex), or -1. */
