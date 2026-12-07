@@ -16,6 +16,8 @@ import {
   RELAY_MAX_VISITOR_BODY,
   relayHandshakeInput,
   type RelayHandshake,
+  RELAY_BOARD_OFFLINE_TEXT,
+  RELAY_OWNERSHIP_CHANGED_TEXT,
 } from "@frizz/shared"
 import { BoardSocket, RelayFailure } from "./board-socket.ts"
 import { CLAIMED_AT_HEADER, headersForBoard, headersForVisitor, ISSUED_HEADER, keyTagOf, OWNER_HEADER } from "./visitor-headers.ts"
@@ -446,7 +448,7 @@ export class Board {
         if (url.pathname === "/_relay/connect" && isUpgrade) {
           return new Response("handshake rejected: stale claim", { status: 401, headers: { "x-content-type-options": "nosniff" } })
         }
-        return unavailable(request, 503, "This board recently changed ownership; please retry.", "not-answering")
+        return unavailable(request, 503, RELAY_OWNERSHIP_CHANGED_TEXT, "not-answering")
       }
       if (!stored || claimedAt > stored.claimedAt || (claimedAt === stored.claimedAt && stored.pubkey !== owner)) {
         await this.state.storage.put(OWNER_EPOCH_KEY, { pubkey: owner, claimedAt })
@@ -523,7 +525,7 @@ export class Board {
     if (!boardHere) {
       // The name exists but nothing is serving it. Said plainly, because "this board is offline" is a
       // different problem from "no such board" and the visitor can act on one of them.
-      return unavailable(request, 502, "This Frizz board is not running right now.", "offline")
+      return unavailable(request, 502, RELAY_BOARD_OFFLINE_TEXT, "offline")
     }
 
     const body = await readAtMost(request, RELAY_MAX_VISITOR_BODY)
