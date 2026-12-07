@@ -73,6 +73,10 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-"));
 // Linux, and the code under test puts sockets straight in TMPDIR (backend/ipc-path.ts): one level
 // down the per-user /var/folders/…/T/, or down a 58-byte TMPDIR on Linux, pushed
 // stale-socket-sweep.test.ts's socket past the cap. From /tmp the paths are shorter than before.
+// A nested run (scripts/test-guard.test.mjs starts several) makes its folder inside the outer run's
+// instead, so the outer run removes it however the nested one ends, SIGKILLed by the outer run's own
+// cleanup included. FRIZZ_TEST_RUN_TMP is how a run knows it is nested: the outer run sets it beside
+// TMPDIR, and it counts only while TMPDIR still names that folder.
 const runTmp = makeRunTmp();
 const ledgerPath = path.join(scratch, "emitted.jsonl");
 const receivedPath = path.join(scratch, "received.json");
@@ -111,6 +115,7 @@ const runner = spawn(
       GIT_CONFIG_GLOBAL: os.devNull,
       GIT_CONFIG_NOSYSTEM: "1",
       FRIZZ_TEST_LEDGER: ledgerPath,
+      FRIZZ_TEST_RUN_TMP: runTmp,
       TMPDIR: runTmp,
       TMP: runTmp,
       TEMP: runTmp,
@@ -231,6 +236,14 @@ runner.on("exit", async (code, signal) => {
 // /tmp keeps socket paths short (see above); os.tmpdir() is the fallback where there is no /tmp,
 // and the only choice on Windows, which has no socket paths to keep short.
 function makeRunTmp() {
+  const outer = process.env.FRIZZ_TEST_RUN_TMP;
+  if (outer && process.env.TMPDIR === outer) {
+    try {
+      return fs.mkdtempSync(path.join(outer, "frizz-tmp-"));
+    } catch {
+      // The outer run's folder is gone; make one as a run of its own would.
+    }
+  }
   if (process.platform !== "win32") {
     try {
       return fs.mkdtempSync("/tmp/frizz-tmp-");

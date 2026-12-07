@@ -285,11 +285,32 @@ const HELPER_CASES = [
   { name: "a run stopped by a signal to the runner alone stops a helper started without TMPDIR, before it removes the helper's files", launch: "direct", stop: "runner" },
 ];
 /** Starts a guarded run of STARTS_A_HELPER, and waits until its helper is running. */
-async function startHelperRun(scratch, { launch, hang = false, stubborn = false }) {
+// A file that runs a nested guarded run, as this one does, of the file FIXTURE_INNER names.
+const NESTS_A_RUN = [
+  'import test from "node:test";',
+  'import { spawnSync } from "node:child_process";',
+  'import fs from "node:fs";',
+  'import os from "node:os";',
+  'test("runs a nested run", () => {',
+  "  fs.writeFileSync(process.env.FIXTURE_OUTER_SAW, os.tmpdir());",
+  "  const env = { ...process.env };",
+  "  delete env.NODE_TEST_CONTEXT;",
+  "  delete env.FRIZZ_TEST_LEDGER;",
+  '  spawnSync(process.execPath, [process.env.FIXTURE_RUN_TESTS, process.env.FIXTURE_INNER], { env, stdio: "ignore" });',
+  "});",
+];
+
+/**
+ * Starts a guarded run of STARTS_A_HELPER, and waits until its helper is running. `nested` puts that
+ * run inside another one, as this file's own guarded runs are inside the suite's.
+ */
+async function startHelperRun(scratch, { launch, hang = false, stubborn = false, nested = false }) {
   const saw = path.join(scratch, "dir");
+  const outerSaw = path.join(scratch, "outer");
   const helperFile = path.join(scratch, "helper");
   const fixture = path.join(scratch, "fixture.test.mjs");
   fs.writeFileSync(fixture, STARTS_A_HELPER.join("\n"));
+  fs.writeFileSync(path.join(scratch, "outer.test.mjs"), NESTS_A_RUN.join("\n"));
   fs.writeFileSync(path.join(scratch, "helper.cjs"), HELPER.join("\n"));
   fs.writeFileSync(path.join(scratch, "launcher.cjs"), LAUNCHER.join("\n"));
   const env = {
@@ -299,6 +320,9 @@ async function startHelperRun(scratch, { launch, hang = false, stubborn = false 
     FIXTURE_HELPER_SCRIPT: path.join(scratch, "helper.cjs"),
     FIXTURE_LAUNCHER: path.join(scratch, "launcher.cjs"),
     FIXTURE_LAUNCH: launch,
+    FIXTURE_OUTER_SAW: outerSaw,
+    FIXTURE_RUN_TESTS: path.join(here, "run-tests.mjs"),
+    FIXTURE_INNER: fixture,
     ...(hang ? { FIXTURE_HANG: "1" } : {}),
     ...(stubborn ? { FIXTURE_STUBBORN: "1" } : {}),
   };
@@ -306,7 +330,8 @@ async function startHelperRun(scratch, { launch, hang = false, stubborn = false 
   delete env.FRIZZ_TEST_LEDGER;
   delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
   // Detached, so the run has a process group of its own to signal, as a terminal's would be.
-  const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), fixture], { cwd: root, env, stdio: "ignore", detached: true });
+  const first = nested ? path.join(scratch, "outer.test.mjs") : fixture;
+  const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), first], { cwd: root, env, stdio: "ignore", detached: true });
   const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal, at: Date.now() })));
   const deadline = Date.now() + 60_000;
   while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -315,6 +340,7 @@ async function startHelperRun(scratch, { launch, hang = false, stubborn = false 
     child,
     exited,
     runTmp: path.dirname(fs.readFileSync(saw, "utf8")),
+    outerTmp: nested ? fs.readFileSync(outerSaw, "utf8") : null,
     helper: Number(fs.readFileSync(helperFile, "utf8")),
     stopped: () => (fs.existsSync(`${helperFile}.stopped`) ? fs.readFileSync(`${helperFile}.stopped`, "utf8") : "it was never told to stop"),
   };
@@ -354,6 +380,31 @@ test("a helper that ignores SIGTERM is killed after the grace, and the run still
     assert.equal(fs.existsSync(run.runTmp), false, `${run.runTmp} was removed`);
   } finally {
     if (helper && running(helper)) process.kill(helper, "SIGKILL");
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+// A nested run gets the same Ctrl-C as the run around it. The outer run's cleanup reaches the nested
+// runner as one of its own processes and can kill it before the nested run has removed its folder,
+// while it still waits on a helper that ignores SIGTERM. Both folders must go all the same.
+test("one Ctrl-C to a run with a nested run inside it removes both runs' folders", { skip: process.platform === "win32" }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-nested-"));
+  let helper = 0;
+  const folders = [];
+  try {
+    const run = await startHelperRun(scratch, { launch: "launcher", hang: true, stubborn: true, nested: true });
+    helper = run.helper;
+    folders.push(run.outerTmp, run.runTmp);
+    assert.notEqual(run.runTmp, run.outerTmp, "the nested run has a folder of its own");
+    process.kill(-run.child.pid, "SIGINT");
+    const { code, signal } = await run.exited;
+    assert.deepEqual({ code, signal }, { code: 130, signal: null }, "the outer run exits as Ctrl-C ends it");
+    assert.equal(running(helper), false, "the nested run's helper was stopped");
+    assert.equal(fs.existsSync(run.outerTmp), false, `the outer run's folder ${run.outerTmp} was removed`);
+    assert.equal(fs.existsSync(run.runTmp), false, `the nested run's folder ${run.runTmp} was removed`);
+  } finally {
+    if (helper && running(helper)) process.kill(helper, "SIGKILL");
+    for (const folder of folders) if (folder) fs.rmSync(folder, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
@@ -469,6 +520,11 @@ test("a process is the run's by its environment, not by an argument that spells 
     assert.ok(pids.includes(viaEnv.pid), "the process whose environment holds it is found");
     assert.ok(shows(viaArg.pid, ready), "the other one is running with the argument");
     assert.ok(!pidsWithEnv("TMPDIR", value).includes(viaArg.pid), "an argument is not an environment");
+    // A nested run's processes carry a folder inside the outer run's, and count as its too.
+    const parent = path.dirname(value);
+    assert.ok(pidsWithEnv("TMPDIR", parent, { orBelow: true }).includes(viaEnv.pid), "a folder below the value counts with orBelow");
+    assert.ok(!pidsWithEnv("TMPDIR", parent).includes(viaEnv.pid), "and only with it");
+    assert.ok(!pidsWithEnv("TMPDIR", value.slice(0, -2), { orBelow: true }).includes(viaEnv.pid), "a value that merely starts the same does not");
   } finally {
     viaEnv.kill("SIGKILL");
     viaArg.kill("SIGKILL");

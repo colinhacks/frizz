@@ -20,7 +20,7 @@
 //
 // POSIX only. Windows has no `ps`, and none of the suite's detached helpers run there.
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 
 const POLL_MS = 500;
@@ -43,27 +43,34 @@ export function parsePs(out) {
   return procs;
 }
 
+// Without the `ps` that took the snapshot, which is a child of this process and would otherwise be
+// taken for one of the run's.
+const withoutSelf = (procs, pid) => {
+  procs.delete(pid);
+  return procs;
+};
+
 const readSync = (timeout = PS_TIMEOUT_MS) => {
-  try {
-    return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "ignore"], timeout }));
-  } catch {
-    return null;
-  }
+  const result = spawnSync("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "ignore"], timeout });
+  return result.status === 0 ? withoutSelf(parsePs(result.stdout), result.pid) : null;
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Pids whose environment holds exactly `NAME=value`, among the processes this user can read, looked
- * for for at most `timeoutMs`.
+ * Pids whose environment holds exactly `NAME=value` (with `orBelow`, or a path below `value`), among
+ * the processes this user can read, looked for for at most `timeoutMs`.
  */
-export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS } = {}) {
+export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS, orBelow = false } = {}) {
   const until = Date.now() + timeoutMs;
   const pids = [];
+  // What may follow the value: the end of the entry, or with `orBelow`, a path separator, so that
+  // `value/anything` counts and `value-other` does not.
+  const ends = orBelow ? ["", "/"] : [""];
   if (process.platform === "linux") {
     // Compared as bytes, NUL to NUL: node writes a child's environment as UTF-8, so decoding it any
     // other way would miss a path with a non-ASCII character in it.
-    const entry = Buffer.from(`\0${name}=${value}\0`);
+    const entries = [Buffer.from(`\0${name}=${value}\0`), ...(orBelow ? [Buffer.from(`\0${name}=${value}/`)] : [])];
     let names = [];
     try {
       names = fs.readdirSync("/proc").filter((dir) => /^\d+$/.test(dir));
@@ -73,7 +80,8 @@ export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS } = {}) {
     for (const dir of names) {
       if (Date.now() >= until) break;
       try {
-        if (Buffer.concat([Buffer.from("\0"), fs.readFileSync(`/proc/${dir}/environ`), Buffer.from("\0")]).includes(entry)) pids.push(Number(dir));
+        const environ = Buffer.concat([Buffer.from("\0"), fs.readFileSync(`/proc/${dir}/environ`), Buffer.from("\0")]);
+        if (entries.some((entry) => environ.includes(entry))) pids.push(Number(dir));
       } catch {
         // Another user's process, or gone.
       }
@@ -108,13 +116,14 @@ export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS } = {}) {
   } catch {
     return pids;
   }
-  const entry = ` ${name}=${value} `;
+  const entry = `${name}=${value}`;
   for (const [pid, line] of withEnv) {
     const args = argsOnly.get(pid);
     // A process that changed between the two listings is left to the next look.
     if (args === undefined || !line.startsWith(args)) continue;
     // One space-separated word per variable, so the entry is a whole word.
-    if (`${line.slice(args.length)} `.includes(entry)) pids.push(pid);
+    const words = line.slice(args.length).split(" ");
+    if (words.some((word) => word.startsWith(entry) && ends.some((end) => (end === "" ? word === entry : word.startsWith(entry + end))))) pids.push(pid);
   }
   return pids;
 }
@@ -158,17 +167,18 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
   const timer = setInterval(() => {
     if (busy) return;
     busy = true;
-    execFile("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, timeout: PS_TIMEOUT_MS }, (err, out) => {
+    const ps = execFile("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, timeout: PS_TIMEOUT_MS }, (err, out) => {
       busy = false;
-      if (!err) record(parsePs(out));
+      if (!err) record(withoutSelf(parsePs(out), ps.pid));
     });
   }, pollMs);
   timer.unref();
 
-  // Adds every process carrying the run's TMPDIR, whoever its parent is now.
+  // Adds every process carrying the run's TMPDIR, or a folder inside it (a nested run's), whoever its
+  // parent is now.
   const recordMarked = (procs) => {
     if (!marker || budget() <= 0) return;
-    for (const pid of pidsWithEnv("TMPDIR", marker, { timeoutMs: budget() })) {
+    for (const pid of pidsWithEnv("TMPDIR", marker, { timeoutMs: budget(), orBelow: true })) {
       const proc = procs.get(pid);
       if (pid !== process.pid && proc && !seen.has(pid)) seen.set(pid, proc.start);
     }
