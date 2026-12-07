@@ -100,15 +100,17 @@ const saveSequence = new SaveSequence()
 
 /**
  * Learn the launching project's slug the first time a Console write needs it: its bare board names it
- * (BoardSnapshot.projectSlug), and nothing else on the Console does. Once per page once it answers; a failed
- * lookup is asked again by the next caller. Resolves whether the slug is known.
+ * (BoardSnapshot.projectSlug), and nothing else on the Console does. Once per page once it names one. Resolves
+ * whether a Console retry may go ahead: the slug is known, or the board names none, so no named page of the
+ * launching project can have saved after it; a failed lookup, and one that named none, are asked again by
+ * the next caller (Pullfrog on colinhacks/frizz#254: a cached slugless answer stopped every later retry).
  */
 let launcherLookup: Promise<boolean> | null = null
 function learnLauncher(): Promise<boolean> {
   launcherLookup ??= launchingRpc.board().then(
     (board) => {
-      if (!board.projectSlug) return false
-      saveSequence.setLauncher(board.projectSlug)
+      if (board.projectSlug) saveSequence.setLauncher(board.projectSlug)
+      else launcherLookup = null
       return true
     },
     () => {
