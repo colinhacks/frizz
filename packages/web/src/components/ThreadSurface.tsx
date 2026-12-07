@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentPropsWithRef, type ReactElement } from "react"
-import { questionFencesLive } from "@frizz/shared"
+import { isDirectSubAgent, questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
 import { useChildThreads, type ChatMessage } from "../hooks.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
@@ -24,6 +24,7 @@ import { stepsDoneReplies, type StepsReply } from "../lib/stepsAnswer.ts"
 import { replaceEqualDeep } from "@tanstack/react-query"
 import { QueueDismissContext, QueuedRunContext, RestSnoozeInBarContext, ThreadSlugContext, type RestSnoozeInBar, type SurfaceExit } from "../lib/threadContexts.ts"
 import { transcriptBackgroundShells, withoutLiveTranscriptBackgroundTools } from "../lib/transcriptShells.ts"
+import { withDispatchesListedLive } from "../lib/toolActivity.ts"
 import { TranscriptCommentLayer, TranscriptCommentsProvider, useTranscriptCommentsController, type TranscriptComments } from "./TranscriptComments.tsx"
 import { QuestionNavProvider, useQuestionNavController, type QuestionNav } from "./OpenQuestionsCount.tsx"
 import { useThreadPageZone } from "./ThreadPageZone.tsx"
@@ -116,12 +117,31 @@ export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMe
   const boardQuestions = useMemo(() => openQuestionsOf(thread, settledQuestions), [thread, settledQuestions])
   const held = useTranscriptHeldForBoard(thread, loaded)
   const transcriptShells = useMemo(() => transcriptBackgroundShells(held), [held])
-  const shown = useMemo(() => withoutLiveTranscriptBackgroundTools(held), [held])
+  // A child the awaiting card is listing as running is drawn there alone: its dispatch folds into the run
+  // (lib/toolActivity withDispatchesListedLive). Keyed by the ids, so a board delta that changes nothing
+  // about them keeps the list's identity.
+  const listedKey = useCardListedDispatches(thread, held).join(" ")
+  const shown = useMemo(() => withDispatchesListedLive(withoutLiveTranscriptBackgroundTools(held), new Set(listedKey ? listedKey.split(" ") : [])), [held, listedKey])
   const openQuestions = useArrivedQuestions(boardQuestions, held)
   const refused = useRefusedFences(shown, thread, openQuestions, settledQuestions)
   const owned = useQuestionOwners(refused, thread, openQuestions, settledQuestions)
   const messages = useKeptSignOffs(owned, thread)
   return { messages, openQuestions, settledQuestions, transcriptShells }
+}
+
+/** The dispatch ids of the running children a drawn awaiting card rows: every running direct child
+ *  (AwaitingBackgroundCard liveAgents) while the resting card takes the slot at rest (lib/restatedFences restOf), or while a
+ *  running turn keeps the last rest's card in place (lib/fenceBlocks liveRestIndex). None otherwise: then no
+ *  card lists them, and the dispatch rows in the transcript are where a phone sees them. */
+function useCardListedDispatches(thread: ThreadView | undefined, messages: readonly ChatMessage[]): string[] {
+  const children = useChildThreads(thread?.id ?? "")
+  return useMemo(() => {
+    if (!thread) return []
+    const running = thread.runtime === "running" || thread.runtime === "spawning"
+    const cardDrawn = running ? liveRestIndex(messages, thread, children) >= 0 : restOf(thread, false).cardWins
+    if (!cardDrawn) return []
+    return (thread.subAgents ?? []).flatMap((agent) => (isDirectSubAgent(agent) && agent.state === "running" && agent.id ? [agent.id] : [])).sort()
+  }, [thread, messages, children])
 }
 
 /** Step 5: every sign-off since the human last spoke, marked `keptSignOff` on a thread AT REST, so each
