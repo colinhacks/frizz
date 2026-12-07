@@ -35,6 +35,7 @@ import { ShortcutSheet } from "./components/ShortcutSheet.tsx"
 import { projectHref } from "./lib/base-path.ts"
 import { isAppWindow, useAppWindow } from "./lib/displayMode.ts"
 import { projectChordTarget } from "./lib/projectRail.ts"
+import { CONSOLE_SCOPE, rememberPhoneScope } from "./lib/phoneScope.ts"
 import { globalChord, targetOwnsKeys } from "./lib/shortcuts.ts"
 
 // The not-signed-in hint fires at most once per page load. A module-scoped flag (not React state)
@@ -224,6 +225,15 @@ export function App() {
   }, [navigate])
 
   const board = useBoard()
+
+  // WHERE A BARE `/` OPENS NEXT TIME: the board this browser last showed (lib/phoneScope.ts). Recorded on
+  // both shells, because a phone and a desktop with the project rail on both forward there (routes.tsx
+  // GridRoute). The URL's slug, so it is known before the board arrives; the board's own on the unprefixed
+  // launching project, whose URL names none.
+  const scope = onConsole ? CONSOLE_SCOPE : (projectSlug() ?? board?.projectSlug ?? null)
+  useEffect(() => {
+    if (scope) rememberPhoneScope(scope)
+  }, [scope])
 
   // Settle a parked `?thread=<slug>` URL. It waits for the board, which says whether the thread exists in
   // this project and so whether the pane can show it. (resolveRoutedThread no-ops unless there is a parked

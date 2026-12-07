@@ -1,7 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { queryPriority, assertMutationAllowedDuringControlPlaneTransition, CONTROL_PLANE_RESTARTING_MESSAGE, isKeptDeliveryError, isRetryableRpcError, isUnreachableRpcError, parseRpcResponse, routeCall } from "./rpc.ts"
+import { assertMutationAllowedDuringControlPlaneTransition, CONTROL_PLANE_RESTARTING_MESSAGE, isKeptDeliveryError, isRetryableRpcError, isUnreachableRpcError, LOST_ANSWER_MESSAGE, parseRpcResponse, queryPriority, routeCall, UNSENT_MESSAGE } from "./rpc.ts"
 import { store } from "../store.ts"
+import { RELAY_BOARD_OFFLINE_TEXT, RELAY_OWNERSHIP_CHANGED_TEXT } from "@frizz/shared"
 
 test("RPC response: a stale server's plain-text missing route asks for a server restart", async () => {
   await assert.rejects(
@@ -157,4 +158,77 @@ test("a fork started on the Console comes back keyed to its project, so the page
 
 test("an aside is read from its thread's project on the Console", () => {
   assert.deepEqual(routeCall("asideRun", { slug: "billing~retry-policy", id: "a1" }, undefined, "/console"), { base: "/_frizz/billing", input: { slug: "retry-policy", id: "a1" }, project: "billing" })
+})
+
+// A write the board never answered may have landed: an update restart drops it mid-flight and the relay answers
+// 504 for it, and a push reported as failed had gone through (2026-12-07). The relay's line names the cause.
+test("a write the board never answered says it may have gone through, with what the relay said", async () => {
+  const failure = (res: Response, name: string) => parseRpcResponse(res, name).then(() => null, (e: unknown) => e as Error)
+  const relay = (status: number) => new Response("The board did not answer: the board disconnected", { status, headers: { "content-type": "text/plain; charset=utf-8" } })
+  const write = await failure(relay(504), "dispatch")
+  assert.equal(write?.message, `${LOST_ANSWER_MESSAGE} (HTTP 504: The board did not answer: the board disconnected)`)
+  assert.equal(isUnreachableRpcError(write), true)
+  // A read keeps naming its procedure, and gains the reason.
+  assert.equal((await failure(relay(504), "projectsList"))?.message, "RPC projectsList returned a non-JSON response (HTTP 504: The board did not answer: the board disconnected)")
+  // A proxy's HTML page is not repeated, and a write the board itself failed is not a lost answer.
+  assert.equal((await failure(new Response("<html><body>Bad gateway</body></html>", { status: 502, headers: { "content-type": "text/html" } }), "dispatch"))?.message, `${LOST_ANSWER_MESSAGE} (HTTP 502)`)
+  assert.equal((await failure(new Response("Internal Server Error", { status: 500, headers: { "content-type": "text/plain" } }), "dispatch"))?.message, "RPC dispatch returned a non-JSON response (HTTP 500: Internal Server Error)")
+})
+
+test("a write whose connection dropped says it may have gone through; a read keeps the browser's error", async () => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location")
+  const previousFetch = globalThis.fetch
+  Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: { pathname: "/project/app", origin: "http://frizz.test" } })
+  globalThis.fetch = (async () => { throw new TypeError("Load failed") }) as typeof fetch
+  try {
+    const { rpc } = await import("./rpc.ts")
+    const write = await rpc.dispatch({ prompt: "x" } as never).then(() => null, (e: unknown) => e as Error)
+    assert.equal(write?.message, LOST_ANSWER_MESSAGE)
+    assert.equal(isUnreachableRpcError(write), true)
+    const read = await rpc.projectsList().then(() => null, (e: unknown) => e as Error)
+    assert.ok(read instanceof TypeError, "the read's own error")
+    assert.equal(isUnreachableRpcError(read), true)
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousLocation) Object.defineProperty(globalThis, "location", previousLocation)
+    else Reflect.deleteProperty(globalThis, "location")
+  }
+})
+
+// The relay's offline and ownership answers come before it forwards anything (relay worker.ts), so a write that
+// got one did not happen, and is safe to send again (Pullfrog on colinhacks/frizz#254).
+test("a write the relay refused before forwarding it says it didn't go through, and may be sent again", async () => {
+  const failure = (res: Response, name: string) => parseRpcResponse(res, name).then(() => null, (e: unknown) => e as Error)
+  const plain = { "content-type": "text/plain; charset=utf-8" }
+  for (const [status, text] of [[502, RELAY_BOARD_OFFLINE_TEXT], [503, RELAY_OWNERSHIP_CHANGED_TEXT]] as const) {
+    const write = await failure(new Response(text, { status, headers: plain }), "dispatch")
+    assert.equal(write?.message, `${UNSENT_MESSAGE} (HTTP ${status}: ${text})`)
+    assert.equal(isRetryableRpcError(write), true)
+    assert.equal(isUnreachableRpcError(write), true)
+  }
+  // "The board did not answer" can follow a request the board took: still uncertain, and not replayable.
+  const lost = await failure(new Response("The board did not answer: the board disconnected", { status: 504, headers: plain }), "dispatch")
+  assert.equal(isRetryableRpcError(lost), false)
+})
+
+test("an answer cut off after its headers is a lost answer for a write, and a caller's abort stays an abort", async () => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location")
+  const previousFetch = globalThis.fetch
+  Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: { pathname: "/project/app", origin: "http://frizz.test" } })
+  const cut = () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("network error")) }), { status: 200 })
+  globalThis.fetch = (async () => cut()) as typeof fetch
+  try {
+    const { rpc } = await import("./rpc.ts")
+    const write = await rpc.dispatch({ prompt: "x" } as never).then(() => null, (e: unknown) => e as Error)
+    assert.equal(write?.message, LOST_ANSWER_MESSAGE)
+    assert.equal(isUnreachableRpcError(write), true)
+    const aborted = new AbortController()
+    aborted.abort()
+    const caller = await (rpc.dispatch as unknown as (input: unknown, opts: { signal: AbortSignal }) => Promise<unknown>)({ prompt: "x" }, { signal: aborted.signal }).then(() => null, (e: unknown) => e as Error)
+    assert.equal(isUnreachableRpcError(caller), false, "the caller's own abort")
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousLocation) Object.defineProperty(globalThis, "location", previousLocation)
+    else Reflect.deleteProperty(globalThis, "location")
+  }
 })

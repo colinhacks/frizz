@@ -1252,6 +1252,11 @@ a[href] {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
+/* Code in that heading is a literal: a path or an identifier uppercased is a different name. */
+.md-body h4 code {
+  text-transform: none;
+  letter-spacing: normal;
+}
 /* Real block rhythm: paragraphs and lists breathe. Margin-collapse makes the gap between two adjacent
    blocks max(top,bottom) = --md-step, so an intra-prose paragraph break is EXACTLY the same 14px as
    the between-block VSpace and the inter-message gap — one rhythm, no 16-vs-14 wobble. (An em value

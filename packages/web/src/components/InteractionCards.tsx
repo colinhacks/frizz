@@ -676,7 +676,7 @@ function InteractionApprovalCard({
       // button inside keeps its own tap.
       onClick={onPhoneBar
         ? (event) => {
-            if (event.target instanceof Element && event.target.closest("a, summary, button, input, textarea, select, label")) return
+            if (event.target instanceof Element && event.target.closest("a, summary, button, [role=button], input, textarea, select, label")) return
             phoneApprovals?.open(record.id)
           }
         : undefined}

@@ -130,7 +130,8 @@ const HERO = {
   } },
   // The whole window, with the pointer on one project and that project's tooltip open.
   "f-home": { w: 1100, h: 580, stage: async (page) => {
-    await page.goto(`${base}/`, { waitUntil: "networkidle2" })
+    // The grid's own address: with the rail on, a bare `/` opens the last board (routes.tsx GridRoute).
+    await page.goto(`${base}/?home=projects`, { waitUntil: "networkidle2" })
     await need(page, "[data-home-grid]")
     await settle(1500)
     await railCounts(page)

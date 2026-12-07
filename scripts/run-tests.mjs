@@ -30,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { reconcile } from "./test-guard/reconcile.mjs";
+import { trackRunProcesses } from "./test-guard/run-processes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -63,6 +64,20 @@ if (usingDefaults) {
 }
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-"));
+// The run's own temp folder, handed to every process it starts as TMPDIR and removed when it ends.
+// Tests make their throwaway folders under os.tmpdir() and most never remove them, and the code they
+// boot leaves its sockets and logs there too: about 1,550 entries and 260 MB a run on macOS
+// (measured 2026-12-07), so a checkout whose agents run the suite all day collected ~129,000 of
+// them (24 GB) in three days. One folder per run catches all of it, whoever made it, at once.
+// It goes in /tmp, whatever TMPDIR says. A socket path is capped at 104 bytes on macOS and 108 on
+// Linux, and the code under test puts sockets straight in TMPDIR (backend/ipc-path.ts): one level
+// down the per-user /var/folders/…/T/, or down a 58-byte TMPDIR on Linux, pushed
+// stale-socket-sweep.test.ts's socket past the cap. From /tmp the paths are shorter than before.
+// A nested run (scripts/test-guard.test.mjs starts several) makes its folder inside the outer run's
+// instead, so the outer run removes it however the nested one ends, SIGKILLed by the outer run's own
+// cleanup included. FRIZZ_TEST_RUN_TMP is how a run knows it is nested: the outer run sets it beside
+// TMPDIR, and it counts only while TMPDIR still names that folder.
+const runTmp = makeRunTmp();
 const ledgerPath = path.join(scratch, "emitted.jsonl");
 const receivedPath = path.join(scratch, "received.json");
 fs.writeFileSync(ledgerPath, "");
@@ -93,22 +108,98 @@ const runner = spawn(
     // Tests make throwaway repos and commit in them, so the developer's own git config (a global
     // commit.gpgsign above all) must not reach them: CI has none, and a signer that cannot sign
     // unattended failed every such test on a contributor's Mac (colinhacks/frizz#148).
-    env: { FRIZZ_RUNTIMES: "path", ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", FRIZZ_TEST_LEDGER: ledgerPath },
+    // TMP and TEMP are where os.tmpdir() looks on Windows, and after TMPDIR elsewhere.
+    env: {
+      FRIZZ_RUNTIMES: "path",
+      ...process.env,
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: "1",
+      FRIZZ_TEST_LEDGER: ledgerPath,
+      FRIZZ_TEST_RUN_TMP: runTmp,
+      TMPDIR: runTmp,
+      TMP: runTmp,
+      TEMP: runTmp,
+    },
   },
 );
 
-runner.on("error", (err) => {
+// Everything the run starts, detached helpers included, so it can be stopped before its files go.
+// The run's TMPDIR, which every one of them inherits, is how a helper is found after whatever started
+// it has gone (see run-processes.mjs).
+const processes = trackRunProcesses(process.pid, { marker: runTmp });
+
+// A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
+// leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
+// the exit handler below cleans up as it does for a finished run, then exits as the first signal
+// would have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped.
+//
+// Every signal after the first is ignored, and the handlers stay installed so that a repeat cannot
+// end the process by default either. One press can arrive more than once, at any delay: the terminal
+// signals the whole foreground group, and a launcher in it that passes signals on to its child (nub
+// does, and so does an outer run for a nested one) delivers the same press again whenever it gets to
+// it. Node does not say who sent a signal, so no rule can tell that copy from a second press, and
+// honoring a second press would leave the folders behind. Nothing here can hang instead: the runner
+// is SIGKILLed if it has not exited RUNNER_STOP_GRACE_MS after the signal, and cleanup has a
+// wall-clock deadline. SIGKILL stays the way to end a run at once.
+const RUNNER_STOP_GRACE_MS = 10_000;
+let stoppedBy = null;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    if (stoppedBy) return;
+    stoppedBy = signal;
+    processes.record();
+    runner.kill(signal);
+    setTimeout(() => runner.kill("SIGKILL"), RUNNER_STOP_GRACE_MS).unref();
+  });
+}
+
+// One way out for a finished run, a stopped one and one whose runner never started: stop what the
+// run started that is still running, then remove both folders. Their files are in use until then.
+// Stopping has a wall-clock deadline, CLEANUP_CEILING_MS from the moment cleanup starts: endAll()
+// gives every `ps` it runs only the time left before it, and stops waiting when it passes. A timer
+// raced against it could not do that, since a sync `ps` blocks the timer too.
+const CLEANUP_CEILING_MS = 30_000;
+let cleaning = null;
+const cleanUp = () =>
+  (cleaning ??= (async () => {
+    const deadline = Date.now() + CLEANUP_CEILING_MS;
+    try {
+      await processes.endAll({ deadline });
+    } catch {
+      // Stopping what it can is best effort; the folders go regardless.
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+      fs.rmSync(runTmp, { recursive: true, force: true });
+    }
+  })());
+
+// How the run ends once cleanup has run: by letting the event loop empty, never by process.exit().
+// process.exit() joins node's worker threads without tearing the V8 heap down first, so a background
+// compile job that is waiting for a garbage collection at that moment waits forever, and the process
+// with it. A nested run hung that way for 15 minutes (2026-12-07, node 26.12.1: the main thread in
+// uv_thread_join under Environment::Exit, a V8 worker in CollectionBarrier::AwaitCollectionBackground),
+// and ignored SIGTERM, because the handler that would have taken it is JavaScript. A natural exit
+// tears the heap down first, which releases such a job. The timer is the ceiling if something keeps
+// the loop alive all the same; it fires only then.
+function finish(code) {
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 10_000).unref();
+}
+
+runner.on("error", async (err) => {
   console.error(`test runner failed to start: ${err.message}`);
-  process.exit(1);
+  await cleanUp();
+  finish(1);
 });
 
-runner.on("exit", (code, signal) => {
+runner.on("exit", async (code, signal) => {
   let problems;
   try {
     problems = checkRun(code === 0);
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    await cleanUp();
   }
+  if (stoppedBy) return finish(128 + os.constants.signals[stoppedBy]);
 
   // Each of these already failed its file and said why where the file's output is. Said once more
   // at the end, because that is where a run of six hundred files is read.
@@ -132,15 +223,36 @@ runner.on("exit", (code, signal) => {
     console.error("  synchronously at exit; the reporter counts what the parent received. A");
     console.error("  shortfall means a child exited with part of its report still in the pipe");
     console.error("  (nodejs/node#64833). Re-run; if it persists, see scripts/test-guard/preload.mjs.");
-    process.exit(1);
+    return finish(1);
   }
 
   if (signal) {
     console.error(`test runner terminated by ${signal}`);
-    process.exit(1);
+    return finish(1);
   }
-  process.exit(code ?? 1);
+  return finish(code ?? 1);
 });
+
+// /tmp keeps socket paths short (see above); os.tmpdir() is the fallback where there is no /tmp,
+// and the only choice on Windows, which has no socket paths to keep short.
+function makeRunTmp() {
+  const outer = process.env.FRIZZ_TEST_RUN_TMP;
+  if (outer && process.env.TMPDIR === outer) {
+    try {
+      return fs.mkdtempSync(path.join(outer, "frizz-tmp-"));
+    } catch {
+      // The outer run's folder is gone; make one as a run of its own would.
+    }
+  }
+  if (process.platform !== "win32") {
+    try {
+      return fs.mkdtempSync("/tmp/frizz-tmp-");
+    } catch {
+      // No writable /tmp.
+    }
+  }
+  return fs.mkdtempSync(path.join(os.tmpdir(), "frizz-tmp-"));
+}
 
 // Reads both tallies off disk and hands them to the shared checker.
 function checkRun(runnerSaidGreen) {

@@ -55,7 +55,7 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
         placeholderText: document.querySelector("[data-case=placeholder]")?.textContent?.trim(),
         detailsText: document.querySelector("[data-case=details]")?.textContent?.replace(/\s+/g, " ").trim(),
         // what the walk mints, and what an author may not write
-        localLink: Array.from(document.querySelectorAll("[data-case=local-link] button")).map((n) => ({
+        localLink: Array.from(document.querySelectorAll("[data-case=local-link] .local-file-action")).map((n) => ({
           className: n.className,
           path: n.getAttribute("data-local-path"),
           text: n.textContent,
@@ -109,9 +109,9 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
     assert.deepEqual(seen.foreignImages, [], "no picture may load from anywhere but the server's image route")
     // an author names no file and places nothing
     assert.deepEqual(seen.escapePaths, [
-      "x-local-link-img BUTTON /tmp/frizz-fixture.txt",
-      "x-local-link-remote-img BUTTON /tmp/frizz-fixture.txt",
-      "x-local-link-nested BUTTON /tmp/frizz-fixture.txt",
+      "x-local-link-img SPAN /tmp/frizz-fixture.txt",
+      "x-local-link-remote-img SPAN /tmp/frizz-fixture.txt",
+      "x-local-link-nested SPAN /tmp/frizz-fixture.txt",
       "x-class-overlay IMG /tmp/frizz-fixture.png",
     ], "data-local-path is minted from the destination, never taken from the author")
     assert.deepEqual(seen.escapeImageFlags, ["IMG"], "data-local-image is minted on a local picture only")

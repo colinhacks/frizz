@@ -55,7 +55,7 @@ export function CompactQuestionList({ questions }: { questions: readonly Registe
         <div
           key={q.id}
           data-question-id={q.id}
-          onClick={phone?.open ? (event) => { if (!(event.target as Element).closest("a, button")) phone.open?.(q.id) } : undefined}
+          onClick={phone?.open ? (event) => { if (!(event.target as Element).closest("a, button, [role=button]")) phone.open?.(q.id) } : undefined}
           className={`${i > 0 ? "mt-2.5 border-t border-border" : ""}${phone?.open ? " cursor-pointer" : ""}`}
         >
           <CompactQuestion q={q} n={phone?.numberOf(q.id) ?? i + 1} />

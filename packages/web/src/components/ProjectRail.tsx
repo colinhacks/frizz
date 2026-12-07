@@ -936,7 +936,8 @@ export function ProjectRail() {
           The hover fill is the project squares' own shape — 40px at `rounded-[30%]`, like the add slot
           at the bottom. It was 36px with an 8px corner (22%) until 2026-10-11, a visibly different
           rounded rect at the head of a column of identical ones.
-          ALWAYS THE GRID, through PROJECTS_HREF rather than `/`, which forwards to a kept Console. It
+          ALWAYS THE GRID, through PROJECTS_HREF rather than `/`, which with the rail on forwards to the
+          board this browser last showed (routes.tsx GridRoute), and with it off to a kept Console. It
           followed the kept home until 2026-10-27, and wore the Console's queue count while that was the
           Console; the grid's All projects tile carries that count (ProjectGrid.tsx AllProjectsTile).
           Its label is "Projects", the grid's own name. It read "All projects" until 2026-11-11, when the

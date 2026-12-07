@@ -17,7 +17,7 @@
 export const RELAY_PROTOCOL_VERSION = 1
 
 // The page drawn when a page load cannot be served; its own module because it is mostly markup.
-export { relayUnavailableHeaders, relayUnavailablePage, type RelayUnavailableKind } from "./relay-unavailable-page.ts"
+export { RELAY_BOARD_OFFLINE_TEXT, RELAY_OWNERSHIP_CHANGED_TEXT, RELAY_UNSENT_TEXTS, relayUnavailableHeaders, relayUnavailablePage, type RelayUnavailableKind } from "./relay-unavailable-page.ts"
 
 /** Frames the relay sends DOWN to the board. */
 export type RelayDownFrame =

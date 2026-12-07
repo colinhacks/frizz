@@ -46,7 +46,8 @@ test("switching projects from the grid re-points the live feed at the project th
         },
       })
     })
-    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
+    // The grid's own address: with the rail on, a bare `/` opens the last board (routes.tsx GridRoute).
+    await page.goto(`${baseUrl}/?home=projects`, { waitUntil: "networkidle2" })
 
     const slugs = await page.evaluate(() =>
       [...document.querySelectorAll('a[href^="/project/"]')]

@@ -15,9 +15,13 @@ import { CONSOLE_PATH, projectHref } from "./base-path.ts"
 // the board it came from, which keeps that `/` from forwarding back to the board (a reload of the page
 // keeps the state, so it stays the page too) and checks that board's row.
 //
+// A DESKTOP WITH THE PROJECT RAIL ON OPENS THE SAME WAY (2026-12-05): the rail shows every project's queue
+// beside the board, so the grid is not where it looks first. Every board records its scope here, on both
+// shells (App.tsx), so "last showed" means this browser's last board whichever shell showed it.
+//
 // Remembered per browser, like the kept home (lib/homeView.ts), which it does not replace: that one says
-// where a DESKTOP's bare `/` goes, and the phone never followed it, because its board's ← came back to the
-// Projects page. Separate keys, so a phone opening a project does not move a desktop's home.
+// where a desktop's bare `/` goes while the rail is OFF, and the phone never followed it, because its
+// board's ← came back to the Projects page. Separate keys, so opening a project does not move that home.
 
 /** A phone board's scope: a project's slug, or the Console. */
 export type PhoneScope = string
@@ -52,6 +56,17 @@ export function phoneHome(projects: readonly ProjectCard[], remembered: PhoneSco
   if (kept) return projectHref(kept.slug)
   if (console) return console
   return open.length === 1 ? projectHref(open[0]!.slug) : null
+}
+
+/**
+ * Does this arrival at `/` open the board this browser last showed (`phoneHome`), rather than the grid? On a
+ * phone, and on a desktop with the project rail on, for a BARE `/` alone: anything in the query is for the
+ * grid to read (PROJECTS_HREF's marker, the launcher's `?add=`), and an entry marked as the Projects page
+ * (`projectsPageState`) was asked for. `railOn` is the rail ON SCREEN: the server's setting, and a window
+ * wide enough to show it (routes.tsx GridRoute).
+ */
+export function opensLastBoard(arrival: { phone: boolean; railOn: boolean; search: string; state: unknown }): boolean {
+  return (arrival.phone || arrival.railOn) && arrival.search === "" && projectsPageFrom(arrival.state) === null
 }
 
 /** The history state the board's ‹ opens the Projects page with: the board it came from. */
