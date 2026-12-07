@@ -17,7 +17,7 @@
 // to a session, that pairing is kept in `session-peers.json` under Frizz's state root. A thread whose
 // sender has since exited still links to it, across a Frizz restart too. A pid the OS later reuses
 // comes with a different name (the name is derived from the session), so the pairing key holds both.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import type { TranscriptMessage } from "@frizz/shared"
@@ -33,6 +33,47 @@ export function claudeSessionDirs(env: NodeJS.ProcessEnv = process.env, home = h
   const override = env.CLAUDE_CONFIG_DIR?.trim()
   if (override) dirs.unshift(join(override, "sessions"))
   return [...new Set(dirs)]
+}
+
+// Every Claude session id a LIVE process holds right now: each registry entry whose pid still answers
+// (`kill(pid, 0)`; EPERM is a process of another user, which is alive too). The pid comes from the entry,
+// or from its file name. An unreadable entry or directory names nothing. A pid the OS has since reused
+// still counts, so this errs toward "held", which is the safe side for its one use: deciding that an
+// outside session's unfinished turn is abandoned (tailer.ts foreignAdoptable).
+export function liveClaudeSessionIds(dirs: readonly string[] = claudeSessionDirs()): Set<string> {
+  const live = new Set<string>()
+  for (const dir of dirs) {
+    let names: string[]
+    try {
+      names = readdirSync(dir)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const fromName = /^(\d+)\.json$/.exec(name)?.[1]
+      if (!fromName) continue
+      let entry: { pid?: unknown; sessionId?: unknown }
+      try {
+        entry = JSON.parse(readFileSync(join(dir, name), "utf8"))
+      } catch {
+        continue
+      }
+      if (typeof entry.sessionId !== "string" || !entry.sessionId) continue
+      const pid = typeof entry.pid === "number" && entry.pid > 0 ? entry.pid : Number(fromName)
+      if (pidAlive(pid)) live.add(entry.sessionId)
+    }
+  }
+  return live
+}
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM"
+  }
 }
 
 const SOCKET_PID = /[\\/](\d+)\.sock$/

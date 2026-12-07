@@ -3,9 +3,9 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { matchesEveryWord } from "@frizz/shared"
+import { matchesEveryWord, type BoardSnapshot } from "@frizz/shared"
 import { createStorage, type SessionRow } from "./storage.ts"
-import { Bus } from "./bus.ts"
+import { Bus, Emitter } from "./bus.ts"
 import type { Project } from "./project.ts"
 import type { AppContext } from "./context.ts"
 import { createTailer, FOREIGN_KEPT_AT_REST_MS } from "./tailer.ts"
@@ -171,9 +171,12 @@ test("searchHistory: every word in any order, the board's own left out, paged ne
 function tailerHarness() {
   const root = tmp("frizz-history-tail-")
   const logDir = join(root, "-a-project")
+  const codexHome = join(root, "codex")
   mkdirSync(logDir, { recursive: true })
   const storage = createStorage(join(root, "ui.db"), "p")
   const clock = { ms: NOW }
+  // Claude Code's process registry, faked: the session ids a live process holds.
+  const live = new Set<string>()
   const tailer = createTailer({
     project: { cwdSlug: "x", id: "p", dir: root, stateDir: root, name: "p", label: "p" } as Project,
     storage,
@@ -182,10 +185,37 @@ function tailerHarness() {
     now: () => clock.ms,
     paneDead: () => false,
     sessionLogDir: logDir,
+    codexHome,
+    liveClaudeSessions: () => live,
   })
-  const router = createRouter({ project: { dir: root, stateDir: root, id: "p" }, storage, tailer } as unknown as AppContext)
+  // What a follow-up reaches on its way to adopting an outside session: the dispatcher writes the row (the
+  // fake writes the same one the real one does), and the broker takes the message.
+  const adopted: string[] = []
+  const delivered: string[] = []
+  const snapshot = { threads: [] } as unknown as BoardSnapshot
+  const ctx = {
+    project: { dir: root, stateDir: root, id: "p" },
+    storage,
+    tailer,
+    board: { snapshot: async () => snapshot, refresh: () => snapshot },
+    transcriptChange: new Emitter<string[]>(),
+    bus: new Bus(),
+    endWithContext: () => {},
+    getSettings: () => ({ permissionMode: "auto" }),
+    dispatcher: {
+      adoptSession: async (input: { sessionId: string; backend: string; title?: string }) => {
+        adopted.push(input.sessionId)
+        storage.upsertSession({ slug: input.sessionId, session_id: input.sessionId, thread_name: `frizz-${input.sessionId}`, spawned_at: "2026-12-08T00:00:00.000Z", last_read_at: null, unread: 0, exited: 0, archived: 0, rested_at: null, title_auto: 0, title: input.title ?? null, state: "open", meta: null, seen_at: null, transcript_id: null } as SessionRow)
+        storage.setBackend(input.sessionId, input.backend)
+        storage.setClaudeRuntime(input.sessionId, "broker")
+        return { slug: input.sessionId, sessionId: input.sessionId }
+      },
+    },
+    claudeBroker: { followUp: async ({ text }: { text: string }) => void delivered.push(text) },
+  }
+  const router = createRouter(ctx as unknown as AppContext)
   const board = () => createBoard({ cwdSlug: "x", id: "p", dir: root, stateDir: root, name: "p", label: "p" } as Project, storage, new Bus(), tailer, "boot")
-  return { root, logDir, storage, tailer, router, board, clock, cleanup: () => { tailer.stop(); storage.close?.(); rmSync(root, { recursive: true, force: true }) } }
+  return { root, logDir, codexHome, storage, tailer, router, board, clock, live, adopted, delivered, cleanup: () => { tailer.stop(); storage.close?.(); rmSync(root, { recursive: true, force: true }) } }
 }
 
 test("openSession: an old outside session joins the board past the window, only by an id the history lists, until a row owns it", async () => {
@@ -260,14 +290,14 @@ test("openSession: an interrupted old session opens and is listed; a recently wr
 
     assert.deepEqual(await h.router.openSession.handler({ input: { id: INTERRUPTED } }), { slug: INTERRUPTED })
     assert.equal(h.tailer.get(INTERRUPTED)?.turn, "in-flight", "its last turn never ended")
-    assert.equal(h.tailer.foreignAtRest?.(INTERRUPTED), true, `kept, and unchanged for more than ${FOREIGN_KEPT_AT_REST_MS}ms`)
+    assert.equal(h.tailer.foreignReadable?.(INTERRUPTED), true, `kept, and unchanged for more than ${FOREIGN_KEPT_AT_REST_MS}ms`)
     const listed = (await h.board().snapshot()).threads.find((t) => t.id === INTERRUPTED)
     assert.equal(listed?.foreign, true, "the board lists it, read-only")
     assert.equal(listed?.title, "Release build")
 
     await assert.rejects(h.router.openSession.handler({ input: { id: LIVE } }), /still running/)
     assert.ok(!h.tailer.foreignIds().includes(LIVE), "let go again")
-    assert.equal(h.tailer.foreignAtRest?.(LIVE), false, "so no message can adopt it")
+    assert.equal(h.tailer.foreignReadable?.(LIVE), false, "so no message can adopt it")
     assert.ok(!(await h.board().snapshot()).threads.some((t) => t.id === LIVE), "and the board does not list it")
     assert.deepEqual((await h.router.searchSessions.handler({ input: { query: "live build", limit: 10 } })).sessions.map((s) => s.id), [LIVE], "the search offers it for another try")
     // A FRESH session mid-turn is in the board's set but not at rest, so nothing can adopt it either.
@@ -275,7 +305,7 @@ test("openSession: an interrupted old session opens and is listed; a recently wr
     writeAt(join(h.logDir, `${SPINNING}.jsonl`), [user("now"), pending], NOW - 1000)
     for (let i = 0; i < 5 && !h.tailer.foreignIds().includes(SPINNING); i++) h.tailer.tick()
     assert.ok(h.tailer.foreignIds().includes(SPINNING))
-    assert.equal(h.tailer.foreignAtRest?.(SPINNING), false)
+    assert.equal(h.tailer.foreignReadable?.(SPINNING), false)
   } finally {
     h.cleanup()
   }
@@ -305,5 +335,130 @@ test("codex: an old session behind more than the scan cap of newer rollouts is s
     assert.deepEqual((await history.list()).map((s) => s.id), [OLD])
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// A native AskUserQuestion still waiting for its answer. The terminal writes nothing while it waits, so
+// its transcript can stand still for hours with the turn open and the process alive.
+const asking = JSON.stringify({ type: "assistant", timestamp: "2026-11-01T00:00:02.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "ask1", name: "AskUserQuestion", input: { questions: [{ question: "Ship it?", header: "Ship", options: [{ label: "Yes" }, { label: "No" }], multiSelect: false }] } }], stop_reason: "tool_use" } })
+
+// AGE MAKES A SESSION READABLE, NEVER ADOPTABLE (Pullfrog on colinhacks/frizz#256). A kept session older
+// than the cutoff is on the board whatever its turn says; a message takes it over only once no live
+// process holds it.
+test("adoption: an old session waiting on a question is readable but not adoptable while a live process holds it", async () => {
+  const h = tailerHarness()
+  try {
+    const WAITING = "abababab-1111-4111-8111-111111111111"
+    writeAt(join(h.logDir, `${WAITING}.jsonl`), [user("ship the release"), aiTitle("Release question"), asking], NOW - 2 * FOREIGN_KEPT_AT_REST_MS - DAY)
+    h.tailer.tick()
+    assert.deepEqual(await h.router.openSession.handler({ input: { id: WAITING } }), { slug: WAITING })
+    assert.equal(h.tailer.get(WAITING)?.turn, "in-flight")
+
+    // The terminal is still open on the question.
+    h.live.add(WAITING)
+    assert.equal(h.tailer.foreignReadable?.(WAITING), true, "the board still lists it")
+    assert.ok((await h.board().snapshot()).threads.some((t) => t.id === WAITING && t.foreign))
+    assert.equal(h.tailer.foreignAdoptable?.(WAITING), false, "but nothing may take it over")
+    await assert.rejects(
+      h.router.followUp.handler({ input: { slug: WAITING, sessionId: WAITING, message: "yes, ship it" } }),
+      /That session is still running in its terminal/,
+    )
+    assert.deepEqual(h.adopted, [], "no row was written")
+    assert.equal(h.storage.getSession(WAITING), undefined)
+    assert.deepEqual(h.delivered, [])
+
+    // The terminal is closed: the same session, with no live entry, is adoptable.
+    h.live.delete(WAITING)
+    assert.equal(h.tailer.foreignAdoptable?.(WAITING), true)
+    await h.router.followUp.handler({ input: { slug: WAITING, sessionId: WAITING, message: "yes, ship it" } })
+    assert.deepEqual(h.adopted, [WAITING])
+    assert.equal(h.storage.getSession(WAITING)?.session_id, WAITING)
+    // (Re-read as a plain array: the assertion that it was empty above narrowed its type.)
+    const delivered: string[] = [...(h.delivered as string[])]
+    assert.equal(delivered.length, 1)
+    assert.ok(delivered[0]!.startsWith("yes, ship it"), "the message is delivered (with Frizz's note of the gap)")
+  } finally {
+    h.cleanup()
+  }
+})
+
+test("openSession: a session a live process holds is refused before it is kept", async () => {
+  const h = tailerHarness()
+  try {
+    const HELD = "abababab-2222-4222-8222-222222222222"
+    writeAt(join(h.logDir, `${HELD}.jsonl`), [user("long running question"), asking], NOW - 30 * DAY)
+    h.live.add(HELD)
+    h.tailer.tick()
+    await assert.rejects(h.router.openSession.handler({ input: { id: HELD } }), /That session is still running in its terminal/)
+    for (let i = 0; i < 6; i++) h.tailer.tick()
+    assert.ok(!h.tailer.foreignIds().includes(HELD))
+    assert.deepEqual((await h.router.searchSessions.handler({ input: { query: "long running", limit: 10 } })).sessions.map((s) => s.id), [HELD], "offered again")
+    // An idle session a live process holds is refused too: the process is what says it is running.
+    const IDLE_HELD = "abababab-3333-4333-8333-333333333333"
+    writeAt(join(h.logDir, `${IDLE_HELD}.jsonl`), [user("idle but open"), assistant()], NOW - 30 * DAY)
+    h.live.add(IDLE_HELD)
+    await assert.rejects(h.router.openSession.handler({ input: { id: IDLE_HELD } }), /still running/)
+    h.live.delete(IDLE_HELD)
+    assert.deepEqual(await h.router.openSession.handler({ input: { id: IDLE_HELD } }), { slug: IDLE_HELD })
+  } finally {
+    h.cleanup()
+  }
+})
+
+// Codex keeps no process registry, so nothing can say an unfinished Codex turn was abandoned.
+test("adoption: an old unfinished Codex session is readable and never adoptable", async () => {
+  const h = tailerHarness()
+  try {
+    const shard = join(h.codexHome, "sessions", "2026", "11", "01")
+    mkdirSync(shard, { recursive: true })
+    const CODEX = "abababab-4444-4444-8444-444444444444"
+    writeAt(join(shard, `rollout-2026-11-01T00-00-00-${CODEX}.jsonl`), [
+      JSON.stringify({ timestamp: "2026-11-01T00:00:00.000Z", type: "session_meta", payload: { session_id: CODEX, id: CODEX, cwd: h.root, thread_source: "user" } }),
+      JSON.stringify({ timestamp: "2026-11-01T00:00:01.000Z", type: "event_msg", payload: { type: "user_message", message: "migrate the codex store" } }),
+      JSON.stringify({ timestamp: "2026-11-01T00:00:02.000Z", type: "event_msg", payload: { type: "task_started" } }),
+    ], NOW - 30 * DAY)
+    h.tailer.tick()
+    assert.deepEqual(await h.router.openSession.handler({ input: { id: CODEX } }), { slug: CODEX })
+    assert.equal(h.tailer.get(CODEX)?.turn, "in-flight")
+    assert.equal(h.tailer.foreignReadable?.(CODEX), true)
+    assert.equal(h.tailer.foreignAdoptable?.(CODEX), false)
+    await assert.rejects(h.router.followUp.handler({ input: { slug: CODEX, sessionId: CODEX, message: "go on" } }), /still running in its terminal/)
+    assert.deepEqual(h.adopted, [])
+  } finally {
+    h.cleanup()
+  }
+})
+
+// A refused open must not cost another kept session its place: with every kept slot full, the oldest is
+// let go only when a new open SUCCEEDS.
+test("openSession: a refused open evicts no kept session; a successful one drops the oldest opened", async () => {
+  const h = tailerHarness()
+  try {
+    const old = (i: number) => `acacacac-0000-4000-8000-${String(i).padStart(12, "0")}`
+    for (let i = 0; i < 21; i++) writeAt(join(h.logDir, `${old(i)}.jsonl`), [user(`archive ${i}`), assistant()], NOW - 30 * DAY - i * 1000)
+    // Twenty fresh sessions fill the scan's cap, so a recently written one mid-turn is left to the history.
+    for (let i = 0; i < 20; i++) writeAt(join(h.logDir, `bcbcbcbc-0000-4000-8000-${String(i).padStart(12, "0")}.jsonl`), [user(`fresh ${i}`), assistant()], NOW - 60_000 - i * 1000)
+    const RECENT = "cdcdcdcd-1111-4111-8111-111111111111"
+    writeAt(join(h.logDir, `${RECENT}.jsonl`), [user("recent work"), asking], NOW - 10 * 60_000)
+    const HELD = "cdcdcdcd-2222-4222-8222-222222222222"
+    writeAt(join(h.logDir, `${HELD}.jsonl`), [user("held work"), asking], NOW - 30 * DAY)
+    h.live.add(HELD)
+    h.tailer.tick()
+    for (let i = 0; i < 20; i++) assert.deepEqual(await h.router.openSession.handler({ input: { id: old(i) } }), { slug: old(i) })
+    const kept = () => h.tailer.foreignIds().filter((id) => id.startsWith("acacacac"))
+    assert.equal(kept().length, 20, "every kept slot is full")
+
+    await assert.rejects(h.router.openSession.handler({ input: { id: RECENT } }), /still running/)
+    await assert.rejects(h.router.openSession.handler({ input: { id: HELD } }), /still running/)
+    for (let i = 0; i < 6; i++) h.tailer.tick()
+    assert.deepEqual(kept().sort(), Array.from({ length: 20 }, (_, i) => old(i)).sort(), "the refused opens evicted nothing")
+
+    assert.deepEqual(await h.router.openSession.handler({ input: { id: old(20) } }), { slug: old(20) })
+    for (let i = 0; i < 6; i++) h.tailer.tick()
+    assert.equal(kept().length, 20)
+    assert.ok(kept().includes(old(20)))
+    assert.ok(!kept().includes(old(0)), "the first one opened is the one let go")
+  } finally {
+    h.cleanup()
   }
 })

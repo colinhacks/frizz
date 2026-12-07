@@ -1129,7 +1129,7 @@ export function createRouter(ctx: AppContext) {
     const until = Date.now() + timeoutMs
     for (;;) {
       if (ctx.tailer.foreignIds().includes(id) && ctx.tailer.get(id)) {
-        return ctx.tailer.foreignAtRest ? ctx.tailer.foreignAtRest(id) : ctx.tailer.get(id)?.turn === "idle"
+        return ctx.tailer.foreignReadable ? ctx.tailer.foreignReadable(id) : ctx.tailer.get(id)?.turn === "idle"
       }
       if (Date.now() >= until) return false
       await new Promise((resolve) => setTimeout(resolve, 100))
@@ -1189,9 +1189,17 @@ export function createRouter(ctx: AppContext) {
     if (slug !== sessionId) return false
     if (ctx.storage.getSession(slug)) return false
     if (!ctx.tailer.foreignIds().includes(slug)) return false
-    // …and at rest, by the reading the board lists it by: a terminal still working is never taken over,
-    // whether its id was fresh or kept from history (tailer.ts foreignAtRest).
-    if (ctx.tailer.foreignAtRest && !ctx.tailer.foreignAtRest(slug)) return false
+    // …and free to take over: its turn is finished, or nothing holds it any more (tailer.ts
+    // foreignAdoptable). Being on the board is not enough, because an old session the board lists can be
+    // a terminal waiting on a question it asked an hour ago. The refusal THROWS, before anything is written
+    // or sent, so the sender reads why instead of the ownership guard's "This thread was replaced", and the
+    // composer gets the words back.
+    const adoptable = ctx.tailer.foreignAdoptable
+      ? ctx.tailer.foreignAdoptable(slug)
+      : ctx.tailer.foreignReadable
+        ? ctx.tailer.foreignReadable(slug)
+        : ctx.tailer.get(slug)?.turn === "idle"
+    if (!adoptable) throw new Error("That session is still running in its terminal")
     const tele = ctx.tailer.get(slug)
     await ctx.dispatcher.adoptSession({
       sessionId: slug,
@@ -3272,6 +3280,9 @@ export function createRouter(ctx: AppContext) {
         if (!found || !ThreadSlug.safeParse(found.id).success) throw new Error("No outside session of this project has that id")
         const tailer = ctx.tailer
         if (!tailer.keepForeign) throw new Error("This server cannot open older sessions")
+        // A session a live Claude Code process holds is still running, whatever its transcript's age says:
+        // refused before it is kept, so the board's kept set is not touched at all.
+        if (found.backend === "claude" && tailer.heldByLiveProcess?.(found.id)) throw new Error("That session is still running in its terminal")
         tailer.keepForeign({
           id: found.id,
           path: found.path,
@@ -3283,7 +3294,10 @@ export function createRouter(ctx: AppContext) {
         // Answer once the tailer has read it and it is at rest, which is when the board lists it. One that is
         // still working in its terminal (it changed within the hour and its turn is open), or that the tailer
         // cannot read, is let go again, so the search offers it for another try, and the caller is told.
-        if (await settlesAtRest(found.id)) return { slug: found.id }
+        if (await settlesAtRest(found.id)) {
+          tailer.confirmKept?.(found.id)
+          return { slug: found.id }
+        }
         tailer.dropKept?.(found.id)
         throw new Error("That session is still running in its terminal")
       },

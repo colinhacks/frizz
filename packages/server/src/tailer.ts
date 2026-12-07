@@ -32,6 +32,7 @@ import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeD
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
 import { defaultCodexHome, readCodexThreadNames, scanForeignRollouts } from "./backend/codex.ts"
 import type { SessionHistorySources } from "./session-history.ts"
+import { liveClaudeSessionIds } from "./session-peer.ts"
 import {
   isModelFacingCarrier, isNotificationCarrier, reportKind, blockTaskIds, parseReportBlock, relayedTaskIds,
   MAX_TRACKED_REPORTS, type QueuedReport,
@@ -821,14 +822,19 @@ export const FOREIGN_FRESH_MS = 24 * 60 * 60_000
 // holding thousands of historical sessions.
 const FOREIGN_MAX = 20
 // Cap on outside sessions kept on the board past the freshness window because the operator opened
-// them (Tailer.keepForeign). The oldest opened drops first.
+// them (Tailer.keepForeign). The oldest opened drops first, and only once a new open has succeeded
+// (Tailer.confirmKept): an open the server refuses leaves the kept set exactly as it was.
 const FOREIGN_KEPT_MAX = 20
 // How long a KEPT session's transcript must have stood still to count as at rest whatever its last turn
 // says. An outside session found in the history can end mid-turn (the terminal was closed on a pending
 // tool call), and the board lists only rested ones, so without this it could be opened and never shown.
 // A live terminal writes as it works, and one kept session has to sit silent this long first; anything
-// fresher is still treated as running, which is what keeps a working terminal off the board and away
-// from a takeover (Tailer.foreignAtRest).
+// fresher is still treated as running, which is what keeps a working terminal off the board.
+//
+// AGE MAKES A SESSION READABLE, NEVER ADOPTABLE. A terminal can sit on an unanswered question (a native
+// AskUserQuestion) for hours without writing a byte, so the clock alone says nothing about whether
+// anything still holds the turn. Taking one over is a separate decision (Tailer.foreignAdoptable) that
+// asks the process registry instead.
 export const FOREIGN_KEPT_AT_REST_MS = 60 * 60_000
 /** One foreign session the tailer surfaces: its transcript, the agent that writes it, and its harness name. */
 export interface ForeignEntry { id: string; path: string; backend: "claude" | "codex"; title?: string }
@@ -3777,10 +3783,19 @@ export interface Tailer {
   keepForeign?(entry: ForeignEntry): void
   // Undo a keepForeign the board could not show, so the history offers that session again.
   dropKept?(id: string): void
-  // Whether a foreign session is at rest: the board lists it and a message may adopt it. A finished turn,
-  // or a session kept from history whose transcript has not changed for FOREIGN_KEPT_AT_REST_MS. Absent
-  // (a narrow fixture), callers read the turn alone.
-  foreignAtRest?(id: string): boolean
+  // Whether the board lists a foreign session (it is READABLE): a finished turn, or a session kept from
+  // history whose transcript has not changed for FOREIGN_KEPT_AT_REST_MS. Absent (a narrow fixture),
+  // callers read the turn alone.
+  foreignReadable?(id: string): boolean
+  // Whether a message may take a foreign session over (it is ADOPTABLE): it is readable, and its turn is
+  // finished, or it is unfinished and no live process holds it. Only Claude Code registers its running
+  // sessions (session-peer.ts liveClaudeSessionIds), so an unfinished Codex session is never adoptable.
+  foreignAdoptable?(id: string): boolean
+  // Whether a live Claude Code process holds this session id right now, by its process registry.
+  heldByLiveProcess?(id: string): boolean
+  // Make room for an open that succeeded: trims the kept set to FOREIGN_KEPT_MAX, dropping the oldest
+  // opened. keepForeign itself never evicts, so a refused open (dropKept) costs no other kept session.
+  confirmKept?(id: string): void
   // Drill-in drawer lookup: a tracked or retained sub-agent's transcript path + state, or undefined if
   // unknown (never dispatched, or aged out of the retained ring). The router maps undefined → "gone".
   // `outputFormat` tells the reader which schema the file is: absent = Claude JSONL, "codex" = the
@@ -3973,6 +3988,10 @@ export interface TailerDeps {
   // project has no stateDir, i.e. the pre-existing `exited`-only behavior.
   brokerDaemonAlive?: (sessionId: string) => boolean
   sessionLogDir?: string // injectable transcript dir (tests); defaults to the Claude Code path
+  // Injectable process registry (tests): every Claude session id a live process holds. Defaults to
+  // reading `<config dir>/sessions/<pid>.json` (session-peer.ts liveClaudeSessionIds). It decides
+  // whether an outside session's unfinished turn may be taken over (Tailer.foreignAdoptable).
+  liveClaudeSessions?: () => ReadonlySet<string>
   codexHome?: string // injectable $CODEX_HOME (tests); where a codex sub-agent's child rollout is located
   mtimeMs?: (path: string) => number | undefined // injectable file mtime (tests); a sub-agent transcript's staleness clock
   /** Is a background shell still alive? EXACT, not a heuristic: whichever process holds its
@@ -4290,6 +4309,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   const paneDead = deps.paneDead ?? (() => true)
   const brokerDaemonAlive = deps.brokerDaemonAlive ?? defaultBrokerDaemonAlive(deps.project, now)
   const logDir = deps.sessionLogDir ?? defaultLogDir(deps.project)
+  const liveClaudeSessions = deps.liveClaudeSessions ?? (() => liveClaudeSessionIds())
   // Keyed on THIS project's state dir: the stall log is named for a thread slug alone, which is not
   // unique across projects (and, in a shared /tmp, not across OS users either).
   const stallLogDir = frizzTempDir("frizz-worker-logs", deps.project.stateDir)
@@ -5601,8 +5621,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   }
 
   // A foreign session is at rest when its turn is over, or when the operator kept it from history and its
-  // transcript has stood still for FOREIGN_KEPT_AT_REST_MS (see there). One predicate for the board's band,
-  // the adoption gate and the tick's own "something is still moving".
+  // transcript has stood still for FOREIGN_KEPT_AT_REST_MS (see there). One predicate for the board's band
+  // (foreignReadable) and the tick's own "something is still moving". The adoption gate asks more of a
+  // session than this (foreignAdoptable).
   function foreignRests(id: string, state: TailState, nowMs: number): boolean {
     if (state.turn === "idle") return true
     if (!foreignKept.some((k) => k.id === id)) return false
@@ -7426,12 +7447,34 @@ export function createTailer(deps: TailerDeps): Tailer {
       foreignScanRequested = true
       deps.onChange()
     },
-    foreignAtRest(id) {
+    foreignReadable(id) {
       const state = foreignStates.get(id)
       return !!state && foreignFresh.some((f) => f.id === id) && foreignRests(id, state, now())
     },
+    foreignAdoptable(id) {
+      const state = foreignStates.get(id)
+      const entry = foreignFresh.find((f) => f.id === id)
+      if (!state || !entry || !foreignRests(id, state, now())) return false
+      if (state.turn === "idle") return true
+      // An unfinished turn is abandoned only when nothing holds it, and only Claude says so.
+      return entry.backend === "claude" && !liveClaudeSessions().has(id)
+    },
+    heldByLiveProcess(id) {
+      return liveClaudeSessions().has(id)
+    },
     keepForeign(entry) {
-      foreignKept = [entry, ...foreignKept.filter((k) => k.id !== entry.id)].slice(0, FOREIGN_KEPT_MAX)
+      // No cap here: the open is not settled yet, and one the server refuses must not have cost another
+      // kept session its place (confirmKept trims once it succeeds).
+      foreignKept = [entry, ...foreignKept.filter((k) => k.id !== entry.id)]
+      foreignScanRequested = true
+      nudge()
+    },
+    confirmKept(id) {
+      if (!foreignKept.some((k) => k.id === id) || foreignKept.length <= FOREIGN_KEPT_MAX) return
+      // The most recently opened stay, and this one is among them whatever else was opened meanwhile.
+      const kept = [...foreignKept.filter((k) => k.id === id), ...foreignKept.filter((k) => k.id !== id)].slice(0, FOREIGN_KEPT_MAX)
+      const order = new Map(foreignKept.map((k, i) => [k.id, i]))
+      foreignKept = kept.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
       foreignScanRequested = true
       nudge()
     },
