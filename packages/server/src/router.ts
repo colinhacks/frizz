@@ -1104,6 +1104,9 @@ function mergeSubAgentSteers(messages: TranscriptMessage[], steers: SubAgentStee
   return merged
 }
 
+/** How long `openSession` waits for the tailer to read a session it kept before calling the open failed. */
+const OPEN_SESSION_WAIT_MS = 10_000
+
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1119,6 +1122,19 @@ export function createRouter(ctx: AppContext) {
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
   // Fork names chosen but not yet on a row (forkThread).
   const forkTitlesInFlight = new Set<string>()
+
+  // Whether a session just kept from history reaches the board: polled, since the tailer reads it on its
+  // own next tick. A transcript of many MB takes a few ticks to read.
+  async function settlesAtRest(id: string, timeoutMs = OPEN_SESSION_WAIT_MS): Promise<boolean> {
+    const until = Date.now() + timeoutMs
+    for (;;) {
+      if (ctx.tailer.foreignIds().includes(id) && ctx.tailer.get(id)) {
+        return ctx.tailer.foreignAtRest ? ctx.tailer.foreignAtRest(id) : ctx.tailer.get(id)?.turn === "idle"
+      }
+      if (Date.now() >= until) return false
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
 
   // EVERY OUTSIDE SESSION OF THIS PROJECT, WHATEVER ITS AGE (session-history.ts): what the palette's
   // `searchSessions` searches and `openSession` opens. The tailer says where they live and which ids a row
@@ -1173,6 +1189,9 @@ export function createRouter(ctx: AppContext) {
     if (slug !== sessionId) return false
     if (ctx.storage.getSession(slug)) return false
     if (!ctx.tailer.foreignIds().includes(slug)) return false
+    // …and at rest, by the reading the board lists it by: a terminal still working is never taken over,
+    // whether its id was fresh or kept from history (tailer.ts foreignAtRest).
+    if (ctx.tailer.foreignAtRest && !ctx.tailer.foreignAtRest(slug)) return false
     const tele = ctx.tailer.get(slug)
     await ctx.dispatcher.adoptSession({
       sessionId: slug,
@@ -3251,7 +3270,9 @@ export function createRouter(ctx: AppContext) {
         const listing = sessionHistory()
         const found = listing && (await listing.list()).find((s) => s.id === input.id)
         if (!found || !ThreadSlug.safeParse(found.id).success) throw new Error("No outside session of this project has that id")
-        ctx.tailer.keepForeign?.({
+        const tailer = ctx.tailer
+        if (!tailer.keepForeign) throw new Error("This server cannot open older sessions")
+        tailer.keepForeign({
           id: found.id,
           path: found.path,
           backend: found.backend,
@@ -3259,7 +3280,12 @@ export function createRouter(ctx: AppContext) {
           // hands it over. Claude names itself inside the transcript, which the fold reads.
           ...(found.backend === "codex" && !found.titleAuto ? { title: found.title } : {}),
         })
-        return { slug: found.id }
+        // Answer once the tailer has read it and it is at rest, which is when the board lists it. One that is
+        // still working in its terminal (it changed within the hour and its turn is open), or that the tailer
+        // cannot read, is let go again, so the search offers it for another try, and the caller is told.
+        if (await settlesAtRest(found.id)) return { slug: found.id }
+        tailer.dropKept?.(found.id)
+        throw new Error("That session is still running in its terminal")
       },
     }),
 

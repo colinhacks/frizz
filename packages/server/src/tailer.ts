@@ -823,6 +823,13 @@ const FOREIGN_MAX = 20
 // Cap on outside sessions kept on the board past the freshness window because the operator opened
 // them (Tailer.keepForeign). The oldest opened drops first.
 const FOREIGN_KEPT_MAX = 20
+// How long a KEPT session's transcript must have stood still to count as at rest whatever its last turn
+// says. An outside session found in the history can end mid-turn (the terminal was closed on a pending
+// tool call), and the board lists only rested ones, so without this it could be opened and never shown.
+// A live terminal writes as it works, and one kept session has to sit silent this long first; anything
+// fresher is still treated as running, which is what keeps a working terminal off the board and away
+// from a takeover (Tailer.foreignAtRest).
+export const FOREIGN_KEPT_AT_REST_MS = 60 * 60_000
 /** One foreign session the tailer surfaces: its transcript, the agent that writes it, and its harness name. */
 export interface ForeignEntry { id: string; path: string; backend: "claude" | "codex"; title?: string }
 // Foreign discovery is a readdir + per-file stat; too costly per 1s tick, so scan at most every 5th
@@ -3768,6 +3775,12 @@ export interface Tailer {
   // only an entry the history listing itself found, which is what makes it un-forgeable. Asks for a
   // scan on the next tick and nudges one.
   keepForeign?(entry: ForeignEntry): void
+  // Undo a keepForeign the board could not show, so the history offers that session again.
+  dropKept?(id: string): void
+  // Whether a foreign session is at rest: the board lists it and a message may adopt it. A finished turn,
+  // or a session kept from history whose transcript has not changed for FOREIGN_KEPT_AT_REST_MS. Absent
+  // (a narrow fixture), callers read the turn alone.
+  foreignAtRest?(id: string): boolean
   // Drill-in drawer lookup: a tracked or retained sub-agent's transcript path + state, or undefined if
   // unknown (never dispatched, or aged out of the retained ring). The router maps undefined → "gone".
   // `outputFormat` tells the reader which schema the file is: absent = Claude JSONL, "codex" = the
@@ -5587,6 +5600,19 @@ export function createTailer(deps: TailerDeps): Tailer {
     return dispatched
   }
 
+  // A foreign session is at rest when its turn is over, or when the operator kept it from history and its
+  // transcript has stood still for FOREIGN_KEPT_AT_REST_MS (see there). One predicate for the board's band,
+  // the adoption gate and the tick's own "something is still moving".
+  function foreignRests(id: string, state: TailState, nowMs: number): boolean {
+    if (state.turn === "idle") return true
+    if (!foreignKept.some((k) => k.id === id)) return false
+    try {
+      return nowMs - statSync(state.path).mtimeMs >= FOREIGN_KEPT_AT_REST_MS
+    } catch {
+      return false
+    }
+  }
+
   function scanForeign(nowMs: number): { id: string; path: string }[] {
     let names: string[]
     try {
@@ -6938,7 +6964,7 @@ export function createTailer(deps: TailerDeps): Tailer {
         if (f.title && state.aiTitle !== f.title) state.aiTitle = f.title
         if (tailForeign(state, nowMs, transcriptDirty, resolveBackend(f.backend))) dirty = true
         // A terminal session mid-turn is about to write again, and nothing will say so.
-        if (state.turn !== "idle") unsettled = true
+        if (!foreignRests(f.id, state, nowMs)) unsettled = true
       }
     }
 
@@ -7391,6 +7417,18 @@ export function createTailer(deps: TailerDeps): Tailer {
         }
       }
       return { logDir, cwds: [...cwds], codexHome: deps.codexHome ?? defaultCodexHome() }
+    },
+    dropKept(id) {
+      if (!foreignKept.some((k) => k.id === id)) return
+      foreignKept = foreignKept.filter((k) => k.id !== id)
+      // Off the board now, not at the next scan: the history leaves out whatever foreignIds() names.
+      foreignFresh = foreignFresh.filter((f) => f.id !== id)
+      foreignScanRequested = true
+      deps.onChange()
+    },
+    foreignAtRest(id) {
+      const state = foreignStates.get(id)
+      return !!state && foreignFresh.some((f) => f.id === id) && foreignRests(id, state, now())
     },
     keepForeign(entry) {
       foreignKept = [entry, ...foreignKept.filter((k) => k.id !== entry.id)].slice(0, FOREIGN_KEPT_MAX)

@@ -99,14 +99,15 @@ function newestFirst(a: OlderSession, b: OlderSession): number {
 
 /**
  * Put a found session on its board, and hand back the board id it is drawn under once the page's board
- * holds it (or once LAND_TIMEOUT_MS has passed, when the board is slow to say so). Throws what the server
- * refused with.
+ * holds it. Throws what the server refused with (a session still running in its terminal is refused, and
+ * stays in the search), and throws too when the board has not shown it within LAND_TIMEOUT_MS, rather than
+ * opening a thread the page cannot draw.
  */
 export async function openOlderSession(hit: Pick<OlderSessionHit, "id" | "scope">): Promise<string> {
   const source = sources.get(hit.scope)
   if (!source) throw new Error("This project's board is not open")
   const { slug } = await source.openSession({ id: hit.id })
-  await boardHolds(slug, LAND_TIMEOUT_MS)
+  if (!(await boardHolds(slug, LAND_TIMEOUT_MS))) throw new Error("Couldn't open that session. Try again.")
   return slug
 }
 

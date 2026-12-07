@@ -3189,7 +3189,9 @@ export function createBoard(
       // hyphens). Checked anyway: the id comes off a FILENAME, and an invalid board id must never ship.
       if (!ThreadSlug.safeParse(id).success) continue
       const tele = tailer.get(id)
-      if (!tele || tele.turn !== "idle") continue
+      // At rest by the tailer's one reading, which also takes a session the operator opened from history
+      // that ended mid-turn and has long stood still (tailer.ts FOREIGN_KEPT_AT_REST_MS).
+      if (!tele || !(tailer.foreignAtRest ? tailer.foreignAtRest(id) : tele.turn === "idle")) continue
       // Absent (an older tailer, or a narrow fixture) reads as claude — what every foreign thread was
       // before codex rollouts joined the scan.
       out.push(shippedViewOr(foreignThreadView(id, tele, tailer.foreignBackend?.(id) ?? "claude")))

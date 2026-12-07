@@ -8,10 +8,13 @@ import { createStorage, type SessionRow } from "./storage.ts"
 import { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import type { AppContext } from "./context.ts"
-import { createTailer } from "./tailer.ts"
+import { createTailer, FOREIGN_KEPT_AT_REST_MS } from "./tailer.ts"
+import { createBoard } from "./board.ts"
+import { findRolloutById, ROLLOUT_SCAN_CAP } from "./backend/codex.ts"
 import { createRouter } from "./router.ts"
 import { fallbackTitle } from "./dispatch.ts"
-import { createSessionHistory, searchHistory, TITLE_TAIL_BYTES, type HistorySession } from "./session-history.ts"
+import { createSessionHistory, readClaudeTranscript, searchHistory, TITLE_TAIL_BYTES, type HistorySession } from "./session-history.ts"
+import { HEAD_BYTES } from "./discover.ts"
 
 // THE WHOLE HISTORY OF A PROJECT'S OUTSIDE SESSIONS (session-history.ts): the same sessions the tailer's
 // scans would surface were they fresh, named by the board's rule, read from heads and tails only.
@@ -172,7 +175,7 @@ function tailerHarness() {
   const storage = createStorage(join(root, "ui.db"), "p")
   const clock = { ms: NOW }
   const tailer = createTailer({
-    project: { cwdSlug: "x", id: "p" } as Project,
+    project: { cwdSlug: "x", id: "p", dir: root, stateDir: root, name: "p", label: "p" } as Project,
     storage,
     bus: new Bus(),
     onChange: () => {},
@@ -181,7 +184,8 @@ function tailerHarness() {
     sessionLogDir: logDir,
   })
   const router = createRouter({ project: { dir: root, stateDir: root, id: "p" }, storage, tailer } as unknown as AppContext)
-  return { root, logDir, storage, tailer, router, cleanup: () => { tailer.stop(); storage.close?.(); rmSync(root, { recursive: true, force: true }) } }
+  const board = () => createBoard({ cwdSlug: "x", id: "p", dir: root, stateDir: root, name: "p", label: "p" } as Project, storage, new Bus(), tailer, "boot")
+  return { root, logDir, storage, tailer, router, board, clock, cleanup: () => { tailer.stop(); storage.close?.(); rmSync(root, { recursive: true, force: true }) } }
 }
 
 test("openSession: an old outside session joins the board past the window, only by an id the history lists, until a row owns it", async () => {
@@ -217,5 +221,89 @@ test("openSession: an old outside session joins the board past the window, only 
     await assert.rejects(h.router.openSession.handler({ input: { id: OLD } }), "a session a row owns is no longer an outside one")
   } finally {
     h.cleanup()
+  }
+})
+
+// A file a little past the head: its tail window starts INSIDE the head, but the head still stops short of
+// the end, and the newest name sits between the two. Reading the head alone for such a file lost the name.
+test("session history: a name past the head is found when the tail window overlaps the head", async () => {
+  const root = tmp("frizz-history-overlap-")
+  try {
+    const path = join(root, `${ids.named}.jsonl`)
+    const pad = (bytes: number) => Array.from({ length: Math.ceil(bytes / 1000) }, () => assistant("x".repeat(940)))
+    const lines = [user("open the thing"), aiTitle("Early name"), ...pad(150_000), aiTitle("Latest name"), ...pad(140_000)]
+    writeAt(path, lines, NOW - DAY)
+    const size = statSync(path).size
+    assert.ok(size > HEAD_BYTES && size - TITLE_TAIL_BYTES < HEAD_BYTES, `fixture is ${size} bytes: past the head, its tail overlapping it`)
+    assert.equal((await readClaudeTranscript(path, ids.named, size)).aiTitle, "Latest name")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// A terminal closed on a pending tool call leaves a transcript whose last turn never ended. Found in the
+// history, it has to open for reading; a session still working in its terminal must not.
+test("openSession: an interrupted old session opens and is listed; a recently written one is refused and offered again", async () => {
+  const h = tailerHarness()
+  try {
+    const pending = JSON.stringify({ type: "assistant", timestamp: "2026-11-01T00:00:02.000Z", message: { role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "Bash", input: { command: "make" } }], stop_reason: "tool_use" } })
+    const INTERRUPTED = "aaaaaaaa-1111-4111-8111-111111111111"
+    writeAt(join(h.logDir, `${INTERRUPTED}.jsonl`), [user("build the release"), aiTitle("Release build"), pending], NOW - 30 * DAY)
+    // Twenty sessions fresh enough for the board fill its cap, so a 21st, written ten minutes ago and still
+    // mid-turn, is left to the history: the one way a session the board does not list can still be live.
+    for (let i = 0; i < 20; i++) writeAt(join(h.logDir, `bbbbbbbb-0000-4000-8000-${String(i).padStart(12, "0")}.jsonl`), [user(`fresh ${i}`), assistant()], NOW - 60_000 - i * 1000)
+    const LIVE = "cccccccc-2222-4222-8222-222222222222"
+    writeAt(join(h.logDir, `${LIVE}.jsonl`), [user("run the live build"), aiTitle("Live build"), pending], NOW - 10 * 60_000)
+    h.tailer.tick()
+    assert.equal(h.tailer.foreignIds().length, 20)
+    assert.ok(!h.tailer.foreignIds().includes(LIVE))
+
+    assert.deepEqual(await h.router.openSession.handler({ input: { id: INTERRUPTED } }), { slug: INTERRUPTED })
+    assert.equal(h.tailer.get(INTERRUPTED)?.turn, "in-flight", "its last turn never ended")
+    assert.equal(h.tailer.foreignAtRest?.(INTERRUPTED), true, `kept, and unchanged for more than ${FOREIGN_KEPT_AT_REST_MS}ms`)
+    const listed = (await h.board().snapshot()).threads.find((t) => t.id === INTERRUPTED)
+    assert.equal(listed?.foreign, true, "the board lists it, read-only")
+    assert.equal(listed?.title, "Release build")
+
+    await assert.rejects(h.router.openSession.handler({ input: { id: LIVE } }), /still running/)
+    assert.ok(!h.tailer.foreignIds().includes(LIVE), "let go again")
+    assert.equal(h.tailer.foreignAtRest?.(LIVE), false, "so no message can adopt it")
+    assert.ok(!(await h.board().snapshot()).threads.some((t) => t.id === LIVE), "and the board does not list it")
+    assert.deepEqual((await h.router.searchSessions.handler({ input: { query: "live build", limit: 10 } })).sessions.map((s) => s.id), [LIVE], "the search offers it for another try")
+    // A FRESH session mid-turn is in the board's set but not at rest, so nothing can adopt it either.
+    const SPINNING = "dddddddd-3333-4333-8333-333333333333"
+    writeAt(join(h.logDir, `${SPINNING}.jsonl`), [user("now"), pending], NOW - 1000)
+    for (let i = 0; i < 5 && !h.tailer.foreignIds().includes(SPINNING); i++) h.tailer.tick()
+    assert.ok(h.tailer.foreignIds().includes(SPINNING))
+    assert.equal(h.tailer.foreignAtRest?.(SPINNING), false)
+  } finally {
+    h.cleanup()
+  }
+})
+
+// The ranked walk the board's scan uses stops at ROLLOUT_SCAN_CAP files across every project on the
+// machine. The history, and the lookup that reads an opened session's transcript, cover the whole tree.
+test("codex: an old session behind more than the scan cap of newer rollouts is still listed and found", async () => {
+  const root = tmp("frizz-history-codex-cap-")
+  const home = join(root, "codex")
+  const newer = join(home, "sessions", "2026", "11", "30")
+  const older = join(home, "sessions", "2025", "01", "02")
+  mkdirSync(newer, { recursive: true })
+  mkdirSync(older, { recursive: true })
+  try {
+    const line = (id: string, cwd: string) => `${JSON.stringify({ timestamp: "2026-11-30T00:00:00.000Z", type: "session_meta", payload: { session_id: id, cwd, thread_source: "user" } })}\n`
+    for (let i = 0; i <= ROLLOUT_SCAN_CAP; i++) {
+      const id = `eeeeeeee-0000-4000-8000-${String(i).padStart(12, "0")}`
+      writeFileSync(join(newer, `rollout-2026-11-30T00-00-00-${id}.jsonl`), line(id, "/work/other"))
+    }
+    const OLD = "ffffffff-1111-4111-8111-111111111111"
+    writeAt(join(older, `rollout-2025-01-02T00-00-00-${OLD}.jsonl`), [line(OLD, "/work/app").trim(), JSON.stringify({ timestamp: "2025-01-02T00:00:01.000Z", type: "event_msg", payload: { type: "user_message", message: "tune the old cache" } })], Date.parse("2025-01-02T00:00:00.000Z"))
+    assert.ok(findRolloutById(OLD, home)?.endsWith(`-${OLD}.jsonl`), "the lookup goes past the cap by name")
+    const history = createSessionHistory({ sources: () => ({ logDir: join(root, "no-claude"), cwds: ["/work/app"], codexHome: home }), ownedIds: () => new Set() })
+    assert.deepEqual((await history.list()).map((s) => s.id), [OLD])
+    // Every other project's rollout is now known to be elsewhere: a second listing reads none of them.
+    assert.deepEqual((await history.list()).map((s) => s.id), [OLD])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
