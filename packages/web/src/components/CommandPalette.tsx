@@ -24,7 +24,7 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
-import { isTouchPrimary } from "../lib/touch.ts"
+import { useTouchPrimary } from "../lib/touch.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
 
@@ -68,7 +68,7 @@ export function CommandPalette() {
   // ON A PHONE the palette hangs from the top of the screen, and its list ends where the keyboard begins:
   // the keyboard shrinks only the visual viewport (lib/keyboardInset.ts), so a list sized in `vh` ran on
   // under it, as AddProjectDialog's folder browser does not.
-  const touch = isTouchPrimary()
+  const touch = useTouchPrimary()
   const visibleHeight = useVisibleHeight(touch && snap.showPalette)
 
   // Whether this opening ended by RUNNING something. Escape and a press on the scrim hand the focus
@@ -204,12 +204,9 @@ export function CommandPalette() {
             className="h-full min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted-70 phone:text-[16px]"
           />
         </div>
-        <Command.List
-          ref={listRef}
-          onScroll={readMoreAtEnd}
-          data-scroll-view="one"
-          className="max-h-[52vh] overflow-y-auto overscroll-contain px-2 py-2"
-          // What the keyboard leaves, less the gap above the palette (12px), its field (48px) and as much again below.
+        {/* On a phone, the list ends where the keyboard begins: what the visual viewport leaves, less the gap
+            above the palette (12px), its field (48px) and as much again below. */}
+        <Command.List ref={listRef} onScroll={readMoreAtEnd} data-scroll-view="one" className="max-h-[52vh] overflow-y-auto overscroll-contain px-2 py-2"
           style={touch && visibleHeight ? { maxHeight: `calc(${visibleHeight}px - env(safe-area-inset-top) - 72px)` } : undefined}
         >
           <Command.Empty className="px-4 py-8 text-center text-[13px] text-muted">No matches.</Command.Empty>

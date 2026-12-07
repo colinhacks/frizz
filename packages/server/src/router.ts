@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
-import { createSessionHistory, searchHistory } from "./session-history.ts"
+import { createSessionHistory, searchHistory, type SessionHistory } from "./session-history.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
   BoardSnapshot,
@@ -1123,9 +1123,14 @@ export function createRouter(ctx: AppContext) {
   // EVERY OUTSIDE SESSION OF THIS PROJECT, WHATEVER ITS AGE (session-history.ts): what the palette's
   // `searchSessions` searches and `openSession` opens. The tailer says where they live and which ids a row
   // owns, so the listing applies the scans' own exclusions; one without those hooks has no history.
-  const sessionHistory = ctx.tailer.historySources && ctx.tailer.ownedIds
-    ? createSessionHistory({ sources: () => ctx.tailer.historySources!(), ownedIds: () => ctx.tailer.ownedIds!() })
-    : undefined
+  // Made on first use, which keeps its file readings for the server's life.
+  let history: SessionHistory | undefined
+  const sessionHistory = (): SessionHistory | undefined => {
+    const tailer = ctx.tailer
+    if (!tailer?.historySources || !tailer.ownedIds) return undefined
+    history ??= createSessionHistory({ sources: () => tailer.historySources!(), ownedIds: () => tailer.ownedIds!() })
+    return history
+  }
   // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
   // project its board was opened with, so the list runs no `git` per project.
   const projectCards = (): ProjectCard[] => {
@@ -3224,8 +3229,9 @@ export function createRouter(ctx: AppContext) {
       input: SessionSearchInput,
       output: SessionSearchResult,
       handler: async ({ input }) => {
-        if (!sessionHistory) return { sessions: [] }
-        const page = searchHistory(await sessionHistory.list(), input.query, input.limit, input.before, new Set(ctx.tailer.foreignIds()))
+        const listing = sessionHistory()
+        if (!listing) return { sessions: [] }
+        const page = searchHistory(await listing.list(), input.query, input.limit, input.before, new Set(ctx.tailer.foreignIds()))
         return {
           sessions: page.sessions.map((s) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })),
           ...(page.next ? { next: page.next } : {}),
@@ -3242,7 +3248,8 @@ export function createRouter(ctx: AppContext) {
       output: OpenSessionResult,
       handler: async ({ input }) => {
         if (ctx.tailer.foreignIds().includes(input.id)) return { slug: input.id }
-        const found = sessionHistory && (await sessionHistory.list()).find((s) => s.id === input.id)
+        const listing = sessionHistory()
+        const found = listing && (await listing.list()).find((s) => s.id === input.id)
         if (!found || !ThreadSlug.safeParse(found.id).success) throw new Error("No outside session of this project has that id")
         ctx.tailer.keepForeign?.({
           id: found.id,
