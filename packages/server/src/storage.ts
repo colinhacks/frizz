@@ -2737,6 +2737,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
     ) VALUES (@project_id, @slug, @subAgentId, @deliveryId, @message, @sentAtMs)
   `)
   const delThreadSteers = scope.prepare("DELETE FROM thread_steer WHERE project_id = @project_id AND thread_slug = ?")
+  // A forgotten thread's TAKEOVER LINK goes with it (SessionRow.continued_from_slug): a slug is reused, and a
+  // link left behind would name the next thread to take the slug as the one that was continued.
+  const clearContinuedFromStmt = scope.prepare("UPDATE session SET continued_from_slug = NULL, continued_at = NULL WHERE project_id = @project_id AND continued_from_slug = ?")
   const recordThreadSteerStmt = scope.prepare(`
     INSERT INTO thread_steer (project_id, thread_slug, to_project, to_slug, sent_at, replied_at)
     VALUES (@project_id, @slug, @toProject, @toSlug, @sentAtMs, NULL)
@@ -2848,6 +2851,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
     delThreadSteers.run(existing.slug)
+    clearContinuedFromStmt.run(existing.slug)
     delSession.run(existing.slug)
     return existing
   }
@@ -3088,7 +3092,10 @@ export function createStorage(source: string | Database, projectId: string): Sto
       insertCarriedSettlementStmt.run({
         id, slug: to, spec: withoutQuestionIds(q.spec), state: q.state, answer: q.answer,
         carriedHandle: renamed(q.carried_handle ?? q.handle, renames), carriedSpec: renames.size ? renameQuestionIds(spec, renames) : spec,
-        askedAtMs: atMs, settledAtMs: q.settled_at ?? atMs,
+        // Settled, as far as the new thread can tell, when it got it: its answer-in-flight card and the
+        // sign-off guard compare a settlement against the thread's own last human message, which on the
+        // thread that took over is always later than the old answer (board.ts answersInFlight).
+        askedAtMs: atMs, settledAtMs: atMs,
       })
       markCarriedSettlementStmt.run(q.id)
       return id

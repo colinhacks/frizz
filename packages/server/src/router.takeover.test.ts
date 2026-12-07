@@ -19,7 +19,7 @@ import type { AppContext } from "./context.ts"
 import type { Project } from "./project.ts"
 import type { SessionTelemetry, Tailer } from "./tailer.ts"
 import { readWholeThreadTranscript } from "./transcript.ts"
-import { wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
+import { answersInFlight, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { handleIndex } from "./question-fences.ts"
 import { questionRenameText, type QuestionRenameLine } from "./handoff-digest.ts"
 import type { ThreadQuestionRow } from "./storage.ts"
@@ -30,7 +30,8 @@ process.env.HOME = home
 
 const rec = (r: Record<string, unknown>) => JSON.stringify(r)
 
-function harness() {
+/** `extra` joins the router's context: a fake runtime bridge, for the tests that need one. */
+function harness(extra: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-takeover-"))
   const project: Project = { dir, id: "tk", name: "test", label: "test", stateDir: dir, cwdSlug: "takeover-test" }
   const storage = createStorage(join(dir, "ui.db"), "p")
@@ -54,6 +55,7 @@ function harness() {
     project, storage, board, tailer, bus: new Bus(), transcriptChange,
     endWithContext: (fn: () => void) => { enders.push(fn) },
     getSettings: () => ({ permissionMode: "auto" }) as unknown as Settings,
+    ...extra,
   } as unknown as AppContext
   const router = createRouter(ctx)
   /** A Claude transcript for `sessionId`, where the project's log dir puts it. */
@@ -773,8 +775,8 @@ test("a retry never replays the receipt against a different thread that reused t
     seedStuckThread(h)
     const first = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
     assert.deepEqual(h.storage.continuedMoves("y")?.source, { slug: "x", sessionId: "sid-x" })
-    // The source is forgotten, and a new thread takes its slug.
-    h.storage.forgetSession("x")
+    // A new session now runs under the source's slug while the link still stands. (Forgetting the source
+    // drops the link: see "forgetting a taken-over thread drops the link" below.)
     h.storage.upsertSession(row("x", { session_id: "sid-x-new", title: "Something else" }))
     h.transcript("sid-x-new", [rec({ type: "user", timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: "Unrelated work." } })])
     h.tele.set("x", { ...resting })
@@ -784,6 +786,113 @@ test("a retry never replays the receipt against a different thread that reused t
     assert.deepEqual(readdirSync(scratch), files, "no handoff written for the new thread")
     assert.equal(h.storage.getSession("x")?.state, "open", "the new thread is untouched")
     assert.ok(first.handoffPath)
+  } finally {
+    h.close()
+  }
+})
+
+test("a source that starts working while the takeover is prepared refuses it, nothing moved and no handoff left", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    // Resting when the router first asks; a turn running by the time it stops the source (a wake, an
+    // answer or the limit's resume landing while the transcript fold caught up).
+    let reads = 0
+    const tail: Partial<SessionTelemetry> = { ...resting }
+    Object.defineProperty(tail, "turn", { enumerable: true, get: () => (reads++ === 0 ? "idle" : "in-flight") })
+    h.tele.set("x", tail)
+    await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "x" } }), /started working again/)
+    assert.ok(reads >= 2, "the stop read the source's state afresh")
+    unmoved(h)
+    assert.deepEqual(readdirSync(join(realpathSync(h.dir), ".frizz", "threads", "sid-y")), [], "no handoff left behind")
+  } finally {
+    h.close()
+  }
+})
+
+test("a steer to a taken-over thread reaches the thread that took it over, and never reopens it", async () => {
+  // A broker that records what it is handed, so the delivery's target is observable.
+  const handed: { threadSlug: string; text: string }[] = []
+  const claudeBroker = {
+    isDaemonAlive: () => false,
+    releaseSession: () => true,
+    lastInputAt: () => undefined,
+    followUp: async (f: { threadSlug: string; text: string }) => { handed.push({ threadSlug: f.threadSlug, text: f.text }); return { state: "delivered" } },
+  }
+  const h = harness({ claudeBroker })
+  try {
+    seedStuckThread(h)
+    for (const slug of ["x", "y"]) {
+      h.storage.setBackend(slug, "claude")
+      h.storage.setClaudeRuntime(slug, "broker")
+    }
+    h.storage.upsertSession(row("peer", { title: "Spawned by the resolver thread" }))
+    await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    assert.equal(h.storage.getSession("x")?.state, "archived")
+
+    // A thread x spawned steers back to x, as its footer tells it to.
+    const receipt = await h.router.steerThread.handler({ input: { from: "peer", to: "x", message: "The results you asked for." } })
+    assert.equal(receipt.slug, "y")
+    assert.notEqual(receipt.delivery, "reopened")
+    assert.equal(h.storage.getSession("x")?.state, "archived", "x stays Done")
+    assert.deepEqual(handed.map((f) => f.threadSlug), ["y"])
+    assert.match(handed[0].text, /The results you asked for\./)
+    // The wait is on the thread that will answer it.
+    assert.deepEqual(h.storage.listThreadSteers("peer").map((s) => s.to_slug), ["y"])
+
+    // The thread that took x over messaging x is messaging itself.
+    await assert.rejects(h.router.steerThread.handler({ input: { from: "y", to: "x", message: "hello" } }), /was taken over by this thread/)
+    assert.equal(handed.length, 1, "nothing was sent")
+  } finally {
+    h.close()
+  }
+})
+
+test("forgetting a taken-over thread drops the link, so a new thread under its slug can be taken over", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    h.storage.forgetSession("x")
+    assert.equal(h.storage.threadContinuations("y").from, undefined, "y continues nothing that exists")
+    assert.equal(h.storage.getSession("y")?.continued_from_slug, null)
+
+    // A new thread takes the slug, stops on its own limit, and another thread takes it over.
+    h.storage.upsertSession(row("x", { session_id: "sid-x-new", title: "Something else" }))
+    h.transcript("sid-x-new", [rec({ type: "user", timestamp: "2026-12-06T12:00:00.000Z", message: { role: "user", content: "Unrelated work." } })])
+    h.tele.set("x", { ...resting })
+    h.storage.upsertSession(row("z"))
+    h.tele.set("z", { turn: "in-flight", subAgents: [], bgShells: [] })
+    assert.deepEqual(h.storage.threadContinuations("x").into, [], "the new x was taken over by nobody")
+    const result = await h.router.takeoverThread.handler({ input: { from: "z", source: "x" } })
+    assert.equal(result.slug, "x")
+    assert.equal(h.storage.getSession("x")?.state, "archived")
+    assert.equal(h.storage.threadContinuations("z").from?.title, "Something else")
+    assert.deepEqual(h.storage.threadContinuations("x").into.map((l) => l.slug), ["z"])
+  } finally {
+    h.close()
+  }
+})
+
+test("an answer carried to the caller reads as on its way until the caller receives it", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    h.storage.askThreadQuestion({ id: "qst_pending", slug: "x", spec: JSON.stringify({ question: "Ship it?", kind: "question", options: [{ label: "Yes" }] }), askedAtMs: now - 600_000, handle: "ship" })
+    h.storage.answerThreadQuestion("qst_pending", JSON.stringify({ questionId: "qst_pending", question: "Ship it?", chosen: ["Yes"] }), now - 300_000)
+    // The human answered x's card, then started y and told it to take x over: y's newest user record is
+    // after the answer and before the takeover.
+    const receivedAt = new Date(now - 60_000).toISOString()
+    await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+    const rows = h.storage.listThreadQuestions("y")
+    const carried = rows.find((q) => q.id.startsWith("_carried_"))
+    assert.ok(carried && carried.delivered === 0)
+    assert.ok(carried.settled_at! >= now, "stamped at the takeover, when it reached this thread")
+    const inFlight = answersInFlight(rows, receivedAt)
+    assert.ok(inFlight?.includes("ship"), "the caller's board shows the answer on its way, named by the source's id")
+    // Once the caller has received something after the takeover, it is no longer on its way.
+    assert.equal(answersInFlight(rows, new Date(Date.now() + 1_000).toISOString()), undefined)
   } finally {
     h.close()
   }

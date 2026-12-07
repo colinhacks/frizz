@@ -1224,12 +1224,31 @@ export function createRouter(ctx: AppContext) {
     ctx.board.refresh()
   }
 
+  /** The thread carrying `row`'s work now. A thread another one TOOK OVER (`frizzctl takeover`) is Done,
+   *  and a message to it (from a thread it spawned, or one it was waiting on) would reopen it and run its
+   *  stuck harness beside the thread doing its work, so the message goes to the thread that took it over,
+   *  along a chain of takeovers while each link is still Done. The reply names that thread, so the sender
+   *  learns where the work went. The human reopening it from the board is a different act. */
+  function continuationOf(row: SessionRow): SessionRow {
+    const seen = new Set([row.slug])
+    let current = row
+    while (current.state === "archived" || current.archived === 1) {
+      const into = ctx.storage.threadContinuations(current.slug).into[0]
+      const next = into && !seen.has(into.slug) ? ctx.storage.getSession(into.slug) : undefined
+      if (!next) break
+      seen.add(next.slug)
+      current = next
+    }
+    return current
+  }
+
   // THE RECEIVING HALF OF `frizzctl steer`: one `<thread-message>` into a thread of THIS project. The
   // sender is the caller's to have verified — this project's own `steerThread` for a sender here, the
   // sending project's for one elsewhere, which reaches this through `ctx.threadInbox` below.
   async function receiveThreadMessage(sent: Parameters<ThreadInbox>[0]): Promise<SteerThreadResult> {
-    const target = threadNamed(ctx.storage, sent.to)
-    if (!target) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
+    const named = threadNamed(ctx.storage, sent.to)
+    if (!named) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
+    const target = continuationOf(named)
     const delivery: SteerThreadResult["delivery"] =
       target.state === "archived" || target.archived === 1 ? "reopened"
       : ctx.tailer.get(target.slug)?.turn === "in-flight" ? "running"
@@ -3852,9 +3871,13 @@ export function createRouter(ctx: AppContext) {
         // delivery, so a reply quick enough to land while this call is still returning finds the row to end.
         const sentAtMs = Date.now()
         if (!target) {
-          const local = threadNamed(ctx.storage, input.to)
+          const named = threadNamed(ctx.storage, input.to)
+          // A thread taken over is answered by the one that took it (continuationOf), and the wait is on that one.
+          const local = named && continuationOf(named)
           if (input.from === (local?.slug ?? input.to)) {
-            throw new RpcRefusal("That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
+            throw new RpcRefusal(named && local && named.slug !== local.slug
+              ? `«${threadTitleOf(named)}» was taken over by this thread, so its work is already yours and nothing was sent`
+              : "That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
           }
           const toProject = projectSlugOf(ctx.project.id)
           if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject, toSlug: local.slug, sentAtMs })
@@ -4006,10 +4029,16 @@ export function createRouter(ctx: AppContext) {
           try {
             // Stop whatever runtime the source still has. Mark as done does it for an open source; an archived
             // one is only stopped, since it is already done and its transcript already says so.
+            // NEVER CUT A TURN OFF. The checks above read the source before the transcript fold was awaited,
+            // and a wake, an answer or a limit resume can start a turn in that window (a big transcript's
+            // fold takes seconds). The stop asks the source's FRESH state instead of confirming a kill for
+            // it, so a turn or a background op that started meanwhile refuses the takeover, nothing moved.
             const done = archived
-              ? await completeRegisteredThread(ctx.storage, source, true, cachedLivenessTerminator, tele, ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge)
-              : await completeThreadAsDone(source, true)
-            if (done.needsConfirmation) throw new RpcRefusal(`«${threadTitleOf(source)}» could not be marked done, so nothing was moved`)
+              ? await completeRegisteredThread(ctx.storage, source, false, cachedLivenessTerminator, ctx.tailer.get(source.slug), ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge)
+              : await completeThreadAsDone(source, false)
+            if (done.needsConfirmation) {
+              throw new RpcRefusal(`«${threadTitleOf(source)}» started working again while the takeover was being prepared, so nothing was taken over. A thread is taken over only once it has stopped, so the two never do the same work at once. Run this again once it has`)
+            }
             moves = ctx.storage.takeOverThread({ from: source.slug, to: caller.slug, atMs: Date.now() })
           } catch (err) {
             handoff.discard()
@@ -4019,7 +4048,7 @@ export function createRouter(ctx: AppContext) {
           // owner off the row on its next pass. Everything else is read off its row at the moment it fires.
           ctx.transcriptChange?.emit([source.slug, caller.slug])
           ctx.board.refresh()
-          return finishTakeover(source, caller, tele, whole, handoff, moves)
+          return finishTakeover(source, caller, ctx.tailer.get(source.slug) ?? tele, whole, handoff, moves)
         } finally {
           takeoversInFlight.delete(source.slug)
           takeoversInFlight.delete(caller.slug)
