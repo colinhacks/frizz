@@ -8,7 +8,8 @@ import test from "node:test"
 // in view however many projects there are: the switcher scrolls in a band of its own (ProjectCrumb.tsx).
 // On the launcher's unprefixed pages (`/status/active`), whose address names no project, the gear on the
 // desktop and the phone still finds the launcher, and removing it there leaves for the Projects page
-// (ProjectActions.tsx useSlugInView). The test adds the launcher back at its end.
+// (ProjectActions.tsx useSlugInView); the grid, which keeps the last board's feed, is no board in view. The
+// test adds the launcher back at its end.
 //
 // Real server, eight projects, the launcher with a github.com origin and a seeded thread so its board draws
 // the status row:
@@ -106,6 +107,29 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     const after = (await api.query("projectsList")) as Project[]
     assert.equal(after.some((p) => p.id === doomed.id), false, "the panel's Remove removed it")
 
+    // THE GRID SHOWS NO BOARD, though it keeps the last one's feed: removing that project from its tile leaves
+    // the grid's entry alone. A probe on the entry stands for its state, which a navigation would replace.
+    const last = after.find((p) => p.name === "p7")
+    assert.ok(last)
+    await page.goto(`${baseUrl}/project/${last.slug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-status-row] [data-project-settings-gear]:not([disabled])", { visible: true })
+    await page.click('[data-status-row] a[aria-label="Projects"]')
+    await page.waitForSelector(`[data-home-tile="${last.slug}"]`, { visible: true })
+    await page.waitForFunction(() => location.pathname === "/" && location.search === "")
+    await page.evaluate(() => history.replaceState({ ...history.state, probe: 1 }, ""))
+    await page.hover(`[data-home-tile="${last.slug}"]`)
+    await page.click(`[data-home-tile="${last.slug}"] button[aria-label="More actions for p7"]`)
+    await page.waitForSelector("[role=menu]", { visible: true })
+    await page.$$eval("[role=menu] [role=menuitem]", (items) => (items.at(-1) as HTMLElement).click())
+    await onPage("settings")
+    await page.click(`${PANEL} [data-project-setting="remove"]`)
+    await onPage("remove")
+    await page.click(`${PANEL} [data-project-settings-remove-go]`)
+    await page.waitForSelector(PANEL, { hidden: true, timeout: 10_000 })
+    await page.waitForSelector(`[data-home-tile="${last.slug}"]`, { hidden: true, timeout: 10_000 })
+    await new Promise((r) => setTimeout(r, 500)) // past the removal's navigation, a task after its toast
+    assert.equal(await page.evaluate(() => (history.state as { probe?: number } | null)?.probe), 1, "the grid's entry was not replaced")
+
     // THE LAUNCHER'S UNPREFIXED PAGES: the phone's gear is live and opens the launcher's settings…
     const phone = await browser.newPage()
     phone.on("pageerror", (e) => errors.push(String(e)))
@@ -127,7 +151,11 @@ test("every desktop door opens the project's settings panel, whose rows reach th
       await page.click(`${PANEL} [data-project-setting="remove"]`)
       await onPage("remove")
       await page.click(`${PANEL} [data-project-settings-remove-go]`)
-      await page.waitForFunction(() => location.pathname === "/", { timeout: 10_000 })
+      // The Projects page, and it stays: at this width the rail is on (the right-click above), and a bare `/`
+      // with the rail on forwards to the last board, the one just removed, which fell through to the Console.
+      await page.waitForFunction(() => location.pathname === "/" && document.querySelector("[data-home-grid]") !== null, { timeout: 10_000 })
+      await new Promise((r) => setTimeout(r, 1_500))
+      assert.equal(await page.evaluate(() => location.pathname + location.search), "/", "still on the Projects page")
     } finally {
       const left = (await api.query("projectsList")) as Project[]
       if (!left.some((p) => p.path === app.path)) await api.mutate("projectAdd", { path: app.path })

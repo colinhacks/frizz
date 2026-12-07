@@ -29,7 +29,7 @@
 // THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and removing takes away the
 // board: done from the grid that never mattered, but from the gear or the rail it is usually the
 // project on screen. So a rename of the project
-// in view moves the address to the new slug, and a removal of it goes home (`/`), rather than leaving the
+// in view moves the address to the new slug, and a removal of it goes to the Projects page, rather than leaving the
 // page on an address that no longer answers.
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
@@ -41,6 +41,8 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { useBoard } from "../hooks.ts"
 import { PROJECT_PREFIX, isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
+import { isGridAddress } from "../lib/router.ts"
+import { projectsPageState } from "../lib/phoneScope.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
 import { showToast } from "../store.ts"
@@ -192,14 +194,17 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   // microtask after any write, for as long as it is mounted. Navigating in the same tick put that write
   // after ours: the board read its own project's address back over `/` and went straight back to the
   // project just removed. A task later, that write has found the address unchanged and done nothing.
-  const leave = (to: { pathname: string; search?: string }) => setTimeout(() => navigate(to, { replace: true }), 0)
+  const leave = (to: { pathname: string; search?: string }, state?: unknown) => setTimeout(() => navigate(to, { replace: true, state }), 0)
   const onRenamed = (updated: ProjectCard) => {
     if (!addressed || updated.slug === project.slug) return
     const from = `${PROJECT_PREFIX}/${project.slug}`
     leave({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search })
   }
   const afterRemove = () => {
-    if (inView) leave({ pathname: "/" })
+    // `/` marked as the Projects page, as the grid marks its own entry (routes.tsx GridPage), so it draws the
+    // grid. A bare `/` with the rail on opens the board last shown, which is the one just removed, and fell
+    // through to the Console (Pullfrog on colinhacks/frizz#234).
+    if (inView) leave({ pathname: "/" }, projectsPageState(null))
   }
   if (!mayChange) return null
   const items: ProjectAction[] = [
@@ -241,15 +246,16 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
 /**
  * THE SLUG OF THE PROJECT ON SCREEN, one answer for every door that acts on it: the address's, or, on the
  * launching project's unprefixed pages (`/status/active`), which name no slug, its board's. None on the
- * Console. The settings gear found its project by the board and the removal that leaves the page by the
+ * Console or the grid. The settings gear found its project by the board and the removal that leaves the page by the
  * address, so removing the launcher from its own unprefixed board left the board open, and the phone's
  * gear and title stayed inert there (Pullfrog on colinhacks/frizz#234, 2026-12-07).
  */
 export function useSlugInView(): string | undefined {
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const board = useBoard()
   if (isConsolePath(pathname)) return undefined
-  return projectSlug(pathname) ?? board?.projectSlug
+  // The grid shows no board, though it keeps the last one's feed (routes.tsx GridPage).
+  return projectSlug(pathname) ?? (isGridAddress(pathname, search) ? undefined : board?.projectSlug)
 }
 
 /**
