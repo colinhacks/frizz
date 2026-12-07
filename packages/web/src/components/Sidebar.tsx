@@ -13,7 +13,7 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
-import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
+import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
@@ -1630,7 +1630,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,
-      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${limitWindowName(p?.window)} — ${resume}`,
+      tip: `${limitPauseLabel(p)} — ${resume}`,
     }
   }
   if (kind === "network") {
