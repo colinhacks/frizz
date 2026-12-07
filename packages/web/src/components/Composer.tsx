@@ -1024,6 +1024,12 @@ export function Composer({
         onPointerLeave={() => clearTimeout(pressTimerRef.current)}
         onPointerCancel={() => clearTimeout(pressTimerRef.current)}
         onClick={() => {
+          // A tap that sends ends the press, whatever became of its pointerup. iOS Safari can deliver the
+          // click while the long-press timer is still armed (a pointerup late or lost to a re-render), and the
+          // timer then fired 500ms later with the words this send had just cleared, as a send-now that
+          // interrupts the turn: two identical bubbles, 430ms and 575ms apart in the audit log (2026-12-01,
+          // 2026-12-07), and the only two interrupts ever logged.
+          clearTimeout(pressTimerRef.current)
           // The long press already sent; the click that ends it must not send again.
           if (longPressedRef.current) {
             longPressedRef.current = false
