@@ -278,6 +278,25 @@ test("applyEvent: an OpenCode Go limit stands through its failed turn's close an
   assert.equal(s.limitFault, undefined)
 })
 
+// A failed close that carries text written BEFORE the failure (OpenCode's closeTurn(false), the ACP bridge's
+// error path) keeps the whole fault: a thread whose turn failed is not at rest, so the sign-off reminder,
+// which skips an apiFault, must not nudge it. A successful close on text still clears it.
+test("applyEvent: a failed close on earlier text keeps the turn's fault; a successful one clears it", () => {
+  const s = newTailState("t", "sid", "/x")
+  const at = "2026-12-07T10:00:00.000Z"
+  applyEvent(s, { kind: "turn-start", at } as NormalizedEvent)
+  applyEvent(s, { kind: "provider-error", at, error: { code: "provider.go-limit", message: "OpenCode Go weekly usage limit reached.", retryAfterMs: 60_000 } } as NormalizedEvent)
+  applyEvent(s, { kind: "turn-end", at, finalText: "Looking at the config", successful: false } as NormalizedEvent)
+  assert.equal(s.apiFault, true)
+  assert.equal(s.providerError?.code, "provider.go-limit")
+  assert.equal(s.limitFault?.resetAt, "2026-12-07T10:01:00.000Z")
+  applyEvent(s, { kind: "turn-start", at } as NormalizedEvent)
+  applyEvent(s, { kind: "turn-end", at, finalText: "Done", successful: true } as NormalizedEvent)
+  assert.equal(s.apiFault, undefined)
+  assert.equal(s.providerError, undefined)
+  assert.equal(s.limitFault, undefined)
+})
+
 // The phone board's running row names the call the agent is waiting on (web toolActivityLabel).
 test("applyRecord: liveTools holds each call until its result, and a prompt or end of turn clears it", () => {
   const s = newTailState("t", "sid", "/x")

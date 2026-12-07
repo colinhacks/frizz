@@ -3474,13 +3474,15 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       state.turn = "idle"
       if (typeof ev.at === "string") state.lastAssistantAt = ev.at
-      if (ev.finalText !== undefined || ev.successful) {
+      // A FAILED close keeps the turn's fault, even when it carries text written before the failure
+      // (OpenCode's closeTurn(false) and the ACP bridge's error path both close on that text). Clearing it
+      // here made a failed turn read as a plain rest: the sign-off reminder nudged it (2026-12-07, an
+      // OpenCode Go limit nudged seconds after it hit), and a limit pause lost the fault the scheduler
+      // continues. Text written AFTER the fault clears it, as an assistant-text event.
+      if (ev.successful !== false && (ev.finalText !== undefined || ev.successful)) {
         state.apiFault = undefined
         state.providerError = undefined
-        // A turn a usage limit FAILED keeps its fault even when it closes on text written before the wall
-        // (OpenCode's closeTurn(false) carries that text as finalText): the fault is what the scheduler
-        // continues. Text written AFTER the fault clears it, as an assistant-text event.
-        if (ev.successful !== false) state.limitFault = undefined
+        state.limitFault = undefined
       }
       if (ev.finalText !== undefined) {
         applyFinalText(state, ev.finalText)
