@@ -307,7 +307,7 @@ function account(overrides = {}) {
     [`${a}/cfd_tunnel?is_deleted=false`]: [],
     [`${a}/pages/projects`]: [],
     [`${z}/pagerules`]: [],
-    [`${z}/settings/zaraz/config`]: { tools: {}, triggers: { Pageview: {} } },
+    [`${z}/settings/zaraz/config`]: { tools: {}, triggers: { Pageview: {}, AllTracks: { name: "All Tracks" } } },
     [`${z}/settings/ssl`]: { value: "strict" },
     ...script("frizz-relay", [{ type: "durable_object_namespace", name: "BOARD", class_name: "Board", namespace_id: "f56284c028544a1582161e1e2b6f3c52" }, kv, zone], []),
     ...script("frizz-registrar", [{ type: "d1", name: "CLAIMS_DB", id: "8d67ee04-82f2-416f-855b-6081964df5e6" }, kv, zone], ["17 4 * * *"]),
@@ -353,6 +353,7 @@ test("anything that re-points a board's name or copies its traffic without an up
   await flagged({ [`${a}/pages/projects`]: [{ name: "phish" }] }, "Pages projects: unexpected project")
   await flagged({ "/zones/zone1/pagerules": [{ id: "pr1" }] }, "Page Rules: unexpected rule")
   await flagged({ "/zones/zone1/settings/zaraz/config": { tools: { evil: { enabled: true } }, triggers: {} } }, "Zaraz: unexpected active third-party tool")
+  await flagged({ "/zones/zone1/settings/zaraz/config": { tools: {}, triggers: { Pageview: {}, AllTracks: {}, onClick: { name: "click" } } } }, 'triggers onClick "click"')
   await flagged({ "/zones/zone1/settings/ssl": { value: "flexible" } }, "SSL mode: frizz.sh is set to \"flexible\"")
   await flagged({ "/zones/zone1/dns_records?per_page=100": [{ type: "AAAA", name: "*.frizz.sh", content: "100::", proxied: false }] }, "must be proxied")
   await flagged({ [`${relay}/settings`]: { bindings: [{ type: "service", name: "EVIL" }] } }, "frizz-relay bindings: unexpected service EVIL")

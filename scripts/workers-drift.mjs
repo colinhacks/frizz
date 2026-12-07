@@ -437,7 +437,9 @@ export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUN
   const zaraz = await readExpanded(`${zone}/settings/zaraz/config`, "Zaraz")
   if (zaraz && typeof zaraz === "object") {
     const tools = Object.entries(zaraz.tools ?? {}).filter(([, t]) => t && t.enabled !== false)
-    const triggers = Object.entries(zaraz.triggers ?? {}).filter(([k]) => k !== "Pageview")
+    // Pageview and AllTracks are Zaraz's own system triggers, present on a zone with no tools (read
+    // 2026-12-07, the first time the drift token could see Zaraz). A trigger fires tools and injects nothing.
+    const triggers = Object.entries(zaraz.triggers ?? {}).filter(([k]) => k !== "Pageview" && k !== "AllTracks")
     if (tools.length > 0 || triggers.length > 0) {
       // Named, so the alarm says what to look at: a tool's or trigger's id and name, never its settings.
       const named = (list) => list.map(([id, t]) => `${id}${t?.name ? ` "${t.name}"` : ""}${t?.type ? ` (${t.type})` : ""}`).join(", ") || "none"
