@@ -14,8 +14,8 @@ import { Tooltip } from "./Tooltip.tsx"
 import { shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 
-// THE FULLSCREEN DOOR — one affordance, three surfaces (the sidebar row on hover, the queue card's
-// action strip, the drawer header), all opening the thread's full-screen page, `…/thread/<slug>`. It replaced the ↗
+// THE FULLSCREEN DOOR — the drawer header's ⤢, opening the thread's full-screen page, `…/thread/<slug>`
+// (the sidebar row carried one too until 2026-12-07, and the queue card until it was deleted). It replaced the ↗
 // "Open in new tab" arrow on 2026-08-28: the maintainer wants the fullscreen view to be the ordinary
 // way to focus on a thread, in THIS tab, with the address bar following — and a new tab only on the
 // gestures a browser already reserves for that.
@@ -30,18 +30,17 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // AFTER this click, so a click-time clear removed the very sheet the transition slides.
 export function ExpandThreadLink({ slug, size = 14, className, label = "Open fullscreen" }: { slug: string; size?: number; className?: string; label?: string }) {
   const href = standaloneThreadHref(slug)
-  // ⌘\ folds the PANE's thread (ThreadPane.tsx), so the door names it only when this is that thread: on its
-  // own row in the sidebar (the pane's header has no door). A drawer's door, or another row's, would be promising
-  // a chord that folds something else. Read at render, not subscribed: the pane's header remounts per
-  // thread, and a row's hint catching up a render late costs nothing a hover will not fix.
+  // ⌘\ folds the PANE's thread (ThreadPane.tsx), so the door names it only when this is that thread: a door
+  // for any other thread would be promising a chord that folds something else. Read at render, not
+  // subscribed: a hint catching up a render late costs nothing a hover will not fix.
   const keys = useShortcutContext()
   const hint = paneEnabled() && store.paneSlug === slug ? shortcutHint("fullScreen", keys) : null
   // Read off the context rather than through useQueryClient, which throws without a provider: the door
-  // renders in bare tests (the sidebar row's), and with no client there is nothing to warm.
+  // renders in bare tests (the header's), and with no client there is nothing to warm.
   const queryClient = useContext(QueryClientContext)
   const warming = useRef(false)
   function onClick(event: MouseEvent<HTMLAnchorElement>) {
-    // Never let the click reach the row/card underneath: the sidebar row would ALSO open its drawer.
+    // Never let the click reach the surface underneath, which may act on a click of its own.
     event.stopPropagation()
     if (!isPlainLeftClick(event)) return
     event.preventDefault()
@@ -63,8 +62,8 @@ export function ExpandThreadLink({ slug, size = 14, className, label = "Open ful
     // than to the board root — which for a drawer-read thread mounts nothing to morph back into. The
     // QUERY is the drawer (`?thread=<slug>`, lib/router.ts), so it is part of the address.
     if (typeof location !== "undefined") rememberFullscreenOrigin(slug, `${location.pathname}${location.search}`)
-    // A door on a surface already showing the thread has its transcript cached and goes at once. A
-    // sidebar row's door usually does not: the page would mount on "Loading…", and the view transition
+    // A door on a surface already showing the thread has its transcript cached and goes at once. Without
+    // it the page would mount on "Loading…", and the view transition
     // would cross-fade that frame in and then cut to the transcript. So it waits for the transcript, a
     // few hundred ms at most (hooks.ts warmTranscript), and a second click meanwhile is the same one.
     if (!queryClient || queryClient.getQueryData(["transcript", slug]) !== undefined) return go(surface, animate)
@@ -80,7 +79,7 @@ export function ExpandThreadLink({ slug, size = 14, className, label = "Open ful
       // Tag it as the transition's shared element — imperatively, so exactly ONE element ever carries
       // the name (a queue card and an open drawer can both be on screen; `view-transition-name` must be
       // unique). The /full page's thread column wears the same name statically, so the browser morphs
-      // one into the other. A sidebar-row door has no tagged ancestor — the column then simply fades in.
+      // one into the other. A door with no tagged ancestor simply fades the column in.
       surface.style.viewTransitionName = "thread-chat"
       // And start the morph from the part of it the reader can SEE: a tall card scrolled to its middle
       // has a box that begins far above the viewport, and morphing from the whole box swept the entire

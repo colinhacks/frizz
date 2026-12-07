@@ -57,6 +57,20 @@ test("a cue row dates its rest from the agent's own last output, without the wor
   assert.match(html, /title="12m ago"/)
 })
 
+// The hover strip overlays the column, so the time fades out on hover — but only on a row whose strip
+// has a verb in it. A foreign row (the External band) has no pin and never offers Retry, so it draws no
+// strip, and fading its time would leave a blank where the reading was.
+test("the time gives way on hover only to a strip that has a verb in it", () => {
+  const fades = /data-rail-rested-age[^>]*group-hover:opacity-0/
+  const own = row({ lastAssistantAt: ago(12 * 60_000) })
+  assert.match(own, /data-sidebar-pin=/)
+  assert.match(own, fades, "a row with a pin to show yields its time to it")
+  const foreign = row({ foreign: true, lastAssistantAt: ago(12 * 60_000) })
+  assert.match(foreign, /data-rail-rested-age/)
+  assert.doesNotMatch(foreign, /class="absolute right-1\.5/, "a foreign row draws no hover strip")
+  assert.doesNotMatch(foreign, fades, "…so its time stays put on hover")
+})
+
 test("the column is the CUE's alone — a running row carries no rest time", () => {
   const html = row({ runtime: "running", needsYou: false, lastActivityAt: ago(60_000) }, false)
   assert.doesNotMatch(html, /data-rail-rested-age/)
