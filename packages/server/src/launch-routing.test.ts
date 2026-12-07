@@ -45,6 +45,17 @@ test("a folder Frizz knows opens as itself, from anywhere inside it, and is regi
   assert.equal(listProjects(home).length, 1)
 })
 
+// The add's answer to a folder inside one holding a manifest (router projectAdd `exact`) makes it a project of
+// its own, and a launch in it opens it, not the folder around it. A Git work tree's folder never gets here.
+test("a folder added on its own inside a manifest folder opens as itself", (t) => {
+  const { home, folder, open } = machine(t)
+  folder("code", "package.json")
+  const app = folder("code/new-app")
+  ensureProjectIdFile(app, home)
+  assert.deepEqual(classifyLaunch(app, home), { kind: "open", root: app })
+  assert.deepEqual(routeLaunch(app, open, home), { path: "/project/new-app", project: { name: "new-app", dir: app } })
+})
+
 test("a folder known only to the registry still opens, so an uncommitted id file never costs a board", (t) => {
   const { home, folder, open } = machine(t)
   const plain = folder("notes")

@@ -133,3 +133,28 @@ test("an answer the relay gave for a board it could not reach is marked unreacha
   assert.equal(isUnreachableRpcError(await failure(new Response("refused", { status: 403 }))), false)
   assert.equal(isUnreachableRpcError(await failure(new Response(JSON.stringify({ error: "no such thread" }), { status: 502 }))), false, "the board answered")
 })
+
+test("a fork started on the Console comes back keyed to its project, so the page can open it", async () => {
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location")
+  const previousFetch = globalThis.fetch
+  Object.defineProperty(globalThis, "location", { configurable: true, writable: true, value: { pathname: "/console", origin: "http://frizz.test" } })
+  const sent: string[] = []
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    sent.push(String(url))
+    return new Response(JSON.stringify({ result: { slug: "retry-policy-fork", sessionId: "s" } }), { status: 200 })
+  }) as typeof fetch
+  try {
+    const { rpc } = await import("./rpc.ts")
+    const res = await rpc.forkThread({ slug: "billing~retry-policy", at: "claude:s:10#rest", prompt: "x" } as never)
+    assert.deepEqual(sent, ["/_frizz/billing/rpc/forkThread"])
+    assert.equal(res.slug, "billing~retry-policy-fork")
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousLocation) Object.defineProperty(globalThis, "location", previousLocation)
+    else Reflect.deleteProperty(globalThis, "location")
+  }
+})
+
+test("an aside is read from its thread's project on the Console", () => {
+  assert.deepEqual(routeCall("asideRun", { slug: "billing~retry-policy", id: "a1" }, undefined, "/console"), { base: "/_frizz/billing", input: { slug: "retry-policy", id: "a1" }, project: "billing" })
+})

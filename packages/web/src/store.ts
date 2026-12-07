@@ -129,6 +129,12 @@ export const store = proxy({
   // Transient bottom-center toast (e.g. "Steer failed …" when an eager reply is rejected). `id` bumps per call so
   // repeat toasts re-trigger the fade. Rendered by <Toaster>; null when nothing is showing.
   toast: null as { id: number; text: string; spinner?: boolean; sticky?: boolean; duration?: number; link?: { label: string; slug: string }; action?: ToastAction } | null,
+  // The aside just asked (lib/aside.ts): the question as it was sent, and the aside's id once the server
+  // has taken it. One at a time; null when none is. The rail beside the thread draws it at the top of its
+  // Asides (FocusRail), and with no rail in sight it comes up over the prompt box (AsideAnswer).
+  aside: null as { slug: string; question: string; id?: string } | null,
+  // How many rails in sight list each thread's asides (SidePane): where one is, the prompt box draws none.
+  asideRails: {} as Record<string, number>,
   // The open image LIGHTBOX — one ```lightbox gallery's pictures and which of them is on screen. Here
   // rather than in the gallery's own state because the gallery is a transcript row: the virtualizer
   // unmounts it once it scrolls out of the window, and a worker still writing below a gallery the

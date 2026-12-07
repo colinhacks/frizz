@@ -35,9 +35,9 @@ test("the indent is re-based on the drawer's own root while `depth` stays the th
 
 test("a descendant row still refuses the × after the indent is re-based", () => {
   for (const row of childOpSubtree(FOREST, "a")) {
-    assert.equal(childOpDismisser("t", { ...row, stoppable: true }), undefined, `${row.id} is not a direct child`)
+    // Stale, so the depth is the only reason left to refuse it: a running row has no × at all.
+    assert.equal(childOpDismisser("t", { ...row, state: "stale" }), undefined, `${row.id} is not a direct child`)
   }
-  // The control the drawer DOES offer for these is its own stop check, not this ×.
 })
 
 test("a self-parented row terminates instead of spinning", () => {

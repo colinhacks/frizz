@@ -115,6 +115,20 @@ const NUB_NODE_SHIM_PATH_SEGMENT = /(?:^|[\\/])nub-node-shim-[^\\/]+$/
 export type ClaudeSessionSelection =
   | { kind: "new"; sessionId: string }
   | { kind: "resume"; sessionId: string }
+  // A FORK (2026-12-04): a new session, pinned to `sessionId` like a new one, that starts with `from`'s
+  // conversation (up to and including the chain entry `at`, when given). Used for a forked thread's
+  // FIRST start only; every later start of it is a plain resume of `sessionId`. Measured against the
+  // real CLI the same day: `resume` + `forkSession` + `sessionId` writes `<sessionId>.jsonl` beside the
+  // original's, copies its entries with their uuids and timestamps kept and `sessionId` rewritten, and
+  // leaves the original's file byte for byte; `resumeSessionAt` drops every turn after `at`.
+  | { kind: "fork"; sessionId: string; from: string; at?: string }
+
+/** The SDK options that select a session: start it, resume it, or fork another into it. */
+export function sessionOptions(session: ClaudeSessionSelection, sessionId: string): { sessionId?: string; resume?: string; forkSession?: boolean; resumeSessionAt?: string } {
+  if (session.kind === "new") return { sessionId }
+  if (session.kind === "resume") return { resume: sessionId }
+  return { resume: validateSessionId(session.from), forkSession: true, sessionId, ...(session.at ? { resumeSessionAt: session.at } : {}) }
+}
 
 export interface ClaudeQueryStartOptions {
   cwd: string
@@ -1220,7 +1234,7 @@ function startClaudeQuery(executablePath: string, options: ClaudeQueryStartOptio
       pathToClaudeCodeExecutable: executablePath,
       permissionMode,
       ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-      ...(options.session.kind === "new" ? { sessionId } : { resume: sessionId }),
+      ...sessionOptions(options.session, sessionId),
       canUseTool,
       onElicitation,
       // EVERY scope by default — see ClaudeQueryStartOptions.settingSources. `[]` was correct while this

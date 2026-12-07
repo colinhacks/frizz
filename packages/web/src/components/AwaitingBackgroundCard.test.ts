@@ -388,14 +388,14 @@ test("the rail's row for a stale sub-agent wears the stale dot, never the spinne
 })
 
 // On /full the rail REPLACES the ops strip, so its agent and shell rows carry the strip's × where nothing
-// else on the page does its job: CLEAR on a settled row, with ChildOpRow's own words, and STOP only on a
-// running row with no drawer — a running row that opens leaves its stop to the drawer (maintainer
-// 2026-10-08). The card passes none (the strip sits beneath it).
-test("a rail row given onDismiss carries the strip's × only where its drawer cannot stand in", () => {
+// else on the page does its job: CLEAR on a settled row, with ChildOpRow's own words. A running row has
+// none, drawer or no drawer: nothing on the board stops running work (2026-12-04). The card passes none
+// (the strip sits beneath it).
+test("a rail row given onDismiss carries the strip's × only on a settled row", () => {
   const now = Date.parse("2026-07-28T09:30:00.000Z")
   const noop = () => {}
   const running = renderToStaticMarkup(createElement(AgentRow, { agent: agent("running"), slug: "demo-thread", now, onDismiss: noop }))
-  assert.doesNotMatch(running, /aria-label="Stop/, "a running sub-agent is stopped from its drawer")
+  assert.doesNotMatch(running, /data-op-row|aria-label="(Stop|Clear)/, "a running sub-agent has no ×")
   const clearAgent = renderToStaticMarkup(createElement(AgentRow, { agent: agent("stale"), slug: "demo-thread", now, onDismiss: noop }))
   assert.match(clearAgent, /aria-label="Clear sub-agent: Audit the parser"/)
   assert.ok(clearAgent.indexOf("Audit the parser</button>") < clearAgent.indexOf('aria-label="Clear sub-agent'), "the × follows the name")
@@ -403,9 +403,9 @@ test("a rail row given onDismiss carries the strip's × only where its drawer ca
   const clearX = renderToStaticMarkup(createElement(BgShellRow, { shell: { ...shell("running"), state: "stale" }, slug: "demo-thread", now, onDismiss: noop }))
   assert.match(clearX, /aria-label="Clear background shell: vite dev"/)
   assert.match(clearX, /title="Clear — stop tracking this finished operation"/)
-  // A shell whose output cannot be read has no drawer, so its row keeps the only stop it has.
+  // …nor does a running shell with no drawer to open.
   const drawerless = renderToStaticMarkup(createElement(BgShellRow, { shell: { ...shell("running"), outputUnavailable: true }, slug: "demo-thread", now, onDismiss: noop }))
-  assert.match(drawerless, /aria-label="Stop background shell: vite dev"/)
+  assert.doesNotMatch(drawerless, /aria-label="(Stop|Clear)/)
   assert.doesNotMatch(renderToStaticMarkup(createElement(AgentRow, { agent: agent("stale"), slug: "demo-thread", now })), /aria-label="Clear/, "no onDismiss, no ×")
 })
 

@@ -4,11 +4,11 @@ import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises
 import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
-import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute } from "./claude-quota.ts"
+import { forgetCodexQuota, parseCodexQuotaFromRollout, parseCodexQuotaFromRateLimits, queryCodexRateLimits, readCodexQuota, resetCodexQuotaMemo } from "./codex-quota.ts"
+import { parseClaudeUsage, parseClaudeUsageOutput, tokenFromCredentialsJson, readAccessToken, readClaudeQuota, refreshClaudeQuotaInBackground, claudeQuotaRefreshSettled, withObservedClaudeQuota, resolveConfiguredRoute , forgetClaudeQuota } from "./claude-quota.ts"
 import { recordObservedClaudeQuota, resetObservedClaudeQuotaThrottle } from "./claude-quota-observed.ts"
 import { frizzRoots, resetFrizzRoots } from "../frizz-paths.ts"
-import { readQuota } from "../quota.ts"
+import { oneReadingPerAccount, readQuota } from "../quota.ts"
 import { deferRuntime, ensureRuntime, resetDeferredRuntimes } from "../runtime-deferral.ts"
 
 // ---- Codex rollout parsing ----
@@ -402,6 +402,78 @@ test("codex quota: a healthy reading is shared for a minute, and callers that ar
   await readCodexQuota(home, bin, { now: () => 61 * SEC, force: true })
   assert.equal(await starts(), 3)
 }))
+
+// The account helper rotates auth.json under a running server. A reading taken for one account is that
+// account's, and a poll inside its minute after the switch asks about the new one.
+test("codex quota: a reading taken for one account is never served for another", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts, signIn) => {
+  await signIn("acct-1")
+  await readCodexQuota(home, bin, { now: () => 0 })
+  assert.equal(await starts(), 1)
+  await readCodexQuota(home, bin, { now: () => 10 * SEC })
+  assert.equal(await starts(), 1, "the same account shares its reading")
+  await signIn("acct-2")
+  await readCodexQuota(home, bin, { now: () => 20 * SEC })
+  assert.equal(await starts(), 2, "another account inside the minute reads fresh")
+  // A read already running for one account is not joined by a caller asking about another.
+  await signIn("acct-3")
+  const first = readCodexQuota(home, bin, { now: () => 30 * SEC })
+  await signIn("acct-4")
+  await Promise.all([first, readCodexQuota(home, bin, { now: () => 30 * SEC })])
+  assert.equal(await starts(), 4)
+}))
+
+// The account helper's switch (account-helper.ts) can land before auth.json shows it.
+test("codex quota: a forgotten reading is asked for again inside its minute", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts, signIn) => {
+  await signIn("acct-1")
+  await readCodexQuota(home, bin, { now: () => 0 })
+  await readCodexQuota(home, bin, { now: () => 5 * SEC })
+  assert.equal(await starts(), 1)
+  forgetCodexQuota(home)
+  await readCodexQuota(home, bin, { now: () => 10 * SEC })
+  assert.equal(await starts(), 2)
+}))
+
+// A token-only auth.json names no account, so a switch the helper makes leaves the credential key where it
+// was. The read that was already running asked about the old account: its answer goes to its caller, and
+// writes nothing over what the read after the switch learned.
+test("codex quota: a read that was running when the reading was forgotten writes nothing over the next one", { skip: process.platform === "win32" }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "frizz-codex-fence-"))
+  const saved = Object.fromEntries(CODEX_KEYS.map((name) => [name, process.env[name]]))
+  for (const name of CODEX_KEYS) delete process.env[name]
+  try {
+    const bin = join(dir, "codex-stand-in")
+    // The first start answers 90% once `release` exists; every later one answers 10% at once.
+    await writeFile(bin, `#!/bin/sh
+n=$(cat '${dir}/count' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${dir}/count'
+while IFS= read -r line; do
+  case "$line" in
+    *'"id":1'*) printf '%s\\n' '{"id":1,"result":{}}' ;;
+    *'"id":2'*)
+      if [ "$n" = 1 ]; then while [ ! -f '${dir}/release' ]; do sleep 0.05; done; p=90; else p=10; fi
+      printf '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":%s,"windowDurationMins":300}}}}\\n' "$p" ;;
+  esac
+done
+`)
+    await chmod(bin, 0o755)
+    await writeFile(join(dir, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-a" } }))
+    resetCodexQuotaMemo()
+    const old = readCodexQuota(dir, bin, { now: () => 0 })
+    while (!(await readFile(join(dir, "count"), "utf8").catch(() => ""))) await new Promise((r) => setTimeout(r, 20))
+    await writeFile(join(dir, "auth.json"), JSON.stringify({ tokens: { access_token: "tok-b" } }))
+    forgetCodexQuota(dir)
+    assert.equal((await readCodexQuota(dir, bin, { now: () => 1 })).windows[0]?.usedPercent, 10)
+    await writeFile(join(dir, "release"), "")
+    assert.equal((await old).windows[0]?.usedPercent, 90, "the old read's caller still gets its answer")
+    assert.equal((await readCodexQuota(dir, bin, { now: () => 10 * SEC })).windows[0]?.usedPercent, 10)
+  } finally {
+    resetCodexQuotaMemo()
+    for (const name of CODEX_KEYS) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+    await rm(dir, { recursive: true, force: true })
+  }
+})
 
 test("codex quota: a live read that cannot succeed backs off, doubling — until a recheck or a new credential asks again", { skip: process.platform === "win32" }, () => withCodexStandIn(false, async (home, bin, starts, signIn) => {
   await signIn("acct-1")
@@ -949,6 +1021,151 @@ test("claude quota: a failed refresh retains the last good reading with an hones
   assert.equal(stale.detail, "Could not refresh · last updated 4m ago")
 }))
 
+// The account helper signs another account in under the same config directory while a session that
+// started as the first account is still running and reporting. Its reports are that account's alone.
+test("claude quota: a session's report is laid over its own account's reading, never another's", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let account = "a@example.com"
+  let requests = 0
+  const bodies: Record<string, unknown> = { "tok-a": fiveHour(10), "tok-b": fiveHour(80) }
+  const at = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => account,
+    readToken: async () => (account === "b@example.com" ? "tok-b" : "tok-a"),
+    fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+      requests++
+      const token = String((init?.headers as Record<string, string>).Authorization).replace("Bearer ", "")
+      return new Response(JSON.stringify(bodies[token]), { status: 200 })
+    }) as unknown as typeof fetch,
+  })
+  const percent = async (now: number) => (await readClaudeQuota("claude-test", at(now))).windows[0]?.usedPercent
+
+  assert.equal(await percent(0), 10)
+  await recordObservedClaudeQuota(REPORTED, { cacheDir, configDir: join(cacheDir, "config"), account: "a@example.com", now: 10 * SEC })
+  assert.equal(await percent(20 * SEC), 65, "A's session report freshens A's reading")
+  assert.equal(requests, 1)
+  account = "b@example.com"
+  assert.equal(await percent(30 * SEC), 80)
+  // A's session goes on reporting after the switch, newer than B's reading.
+  await recordObservedClaudeQuota(REPORTED, { cacheDir, configDir: join(cacheDir, "config"), account: "a@example.com", now: 40 * SEC })
+  assert.equal(await percent(50 * SEC), 80, "A's report is not laid over B's reading")
+  assert.equal(requests, 2)
+  await claudeQuotaRefreshSettled()
+})))
+
+// The account helper calls this on a switch (account-helper.ts). A switch through the credential alone
+// leaves `.claude.json`'s email, and so the reading's stamp, where it was: the stamp cannot age it out.
+test("claude quota: a reading whose account changed during the request is nobody's to serve", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let account = "a@example.com"
+  let requests = 0
+  const deps = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => account,
+    readToken: signedIn,
+    fetchImpl: (async () => {
+      requests++
+      if (requests === 1) account = "b@example.com"
+      return new Response(JSON.stringify(fiveHour(requests === 1 ? 90 : 10)), { status: 200 })
+    }) as unknown as typeof fetch,
+  })
+  const first = await readClaudeQuota("claude-test", deps(0), { force: true })
+  assert.equal(first.readAt, undefined, "and is filed under no account, at no time")
+  assert.equal((await readClaudeQuota("claude-test", deps(10 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(requests, 2)
+  await claudeQuotaRefreshSettled()
+})))
+
+test("claude quota: a refusal that came back after a switch binds no account", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let account = "a@example.com"
+  let requests = 0
+  const deps = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => account,
+    readToken: signedIn,
+    fetchImpl: (async () => {
+      requests++
+      // The helper hands over while the request is out: whose token was refused is unknowable.
+      if (requests === 1) account = "b@example.com"
+      return requests === 1
+        ? new Response("", { status: 429, headers: { "retry-after": "600" } })
+        : new Response(JSON.stringify(fiveHour(10)), { status: 200 })
+    }) as unknown as typeof fetch,
+  })
+  await readClaudeQuota("claude-test", deps(0), { force: true })
+  account = "a@example.com"
+  assert.equal((await readClaudeQuota("claude-test", deps(SEC), { force: true })).windows[0]?.usedPercent, 10, "a is not held back by it")
+  assert.equal(requests, 2)
+  await claudeQuotaRefreshSettled()
+})))
+
+test("claude quota: a forgotten reading is asked for again at once, keeping Claude Code's backoff", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let requests = 0
+  const deps = (now: number) => ({
+    cacheDir,
+    now: () => now,
+    readAccount: () => "a@example.com",
+    readToken: signedIn,
+    fetchImpl: (async () => { requests++; return new Response(JSON.stringify(fiveHour(10 * requests)), { status: 200 }) }) as unknown as typeof fetch,
+  })
+  await forgetClaudeQuota({ cacheDir }) // nothing cached yet: nothing to do
+  assert.equal((await readClaudeQuota("claude-test", deps(0))).windows[0]?.usedPercent, 10)
+  assert.equal((await readClaudeQuota("claude-test", deps(30 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(requests, 1)
+  const record = join(cacheDir, `claude-${createHash("sha256").update(join(cacheDir, "config")).digest("hex").slice(0, 12)}.json`)
+  const cli = { runs: 2, retryAt: 99 * MIN }
+  await writeFile(record, JSON.stringify({ ...JSON.parse(await readFile(record, "utf8")), cli, retryAt: 50 * MIN }))
+  await forgetClaudeQuota({ cacheDir })
+  assert.deepEqual(JSON.parse(await readFile(record, "utf8")).cli, cli, "Claude Code's starts are counted whoever is signed in")
+  // Inside the TTL, and inside the old token's 429 deadline, which went with it.
+  assert.equal((await readClaudeQuota("claude-test", deps(40 * SEC))).windows[0]?.usedPercent, 20)
+  assert.equal(requests, 2)
+})))
+
+// A credential-only handover leaves the stamp's email where it was, so a refresh that started under the old
+// account's token, before the forget, would file that account's reading as current again. Its caller gets
+// the answer; the record does not (Pullfrog on #241).
+test("claude quota: a refresh running when the reading was forgotten writes nothing over it", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  let percent = 90
+  let hold: Promise<void> | undefined
+  let fetches = 0
+  const fetchImpl = (async () => {
+    fetches++
+    const answer = percent
+    if (hold) await hold
+    return new Response(JSON.stringify(fiveHour(answer)), { status: 200 })
+  }) as unknown as typeof fetch
+  const deps = (now: number) => ({ cacheDir, now: () => now, readToken: signedIn, readAccount: () => "a@example.com", fetchImpl })
+  const until = async (n: number) => { while (fetches < n) await new Promise((r) => setTimeout(r, 5)) }
+  let release = () => {}
+  const held = () => { hold = new Promise<void>((resolve) => { release = () => { hold = undefined; resolve() } }) }
+
+  await readClaudeQuota("claude-test", deps(0))
+  // The heartbeat's background refresh, past the TTL, is asking for a when the helper switches to b.
+  held()
+  await readClaudeQuota("claude-test", deps(3 * MIN))
+  await until(2)
+  await forgetClaudeQuota({ cacheDir })
+  percent = 10
+  release()
+  await claudeQuotaRefreshSettled()
+  assert.equal((await readClaudeQuota("claude-test", deps(3 * MIN + 10 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(fetches, 3, "the next poll asks")
+
+  // The same for a forced recheck that holds the lock.
+  percent = 90
+  held()
+  const pending = readClaudeQuota("claude-test", deps(4 * MIN), { force: true })
+  await until(4)
+  await forgetClaudeQuota({ cacheDir })
+  percent = 10
+  release()
+  assert.equal((await pending).windows[0]?.usedPercent, 90, "its caller still gets its answer")
+  assert.equal((await readClaudeQuota("claude-test", deps(4 * MIN + 10 * SEC))).windows[0]?.usedPercent, 10)
+  assert.equal(fetches, 5)
+})))
+
 // ---- What Claude Code's own sessions report (claude-quota-observed.ts) ----
 
 // The frame Claude Code 2.1.296 sent on 2026-10-11; see claude-quota-observed.test.ts.
@@ -1067,7 +1284,7 @@ test("claude quota: while the endpoint cannot be reached, the chip follows the s
 
     await recordObservedClaudeQuota({ rateLimitType: "five_hour", utilization: 0.35, resetsAt: 1791757200 }, { cacheDir, configDir, now: 21 * MIN })
     const followed = await outage(22 * MIN)
-    assert.deepEqual(followed.windows, [{ key: "5h", label: "5h", usedPercent: 35, resetsAt: 1791757200 }])
+    assert.deepEqual(followed.windows, [{ key: "5h", label: "5h", usedPercent: 35, resetsAt: 1791757200, readAt: 21 * MIN }])
     assert.equal(followed.planType, "max", "what only the endpoint knows is kept")
     assert.equal(followed.detail, "Updated from this machine's Claude sessions · 1m ago")
     await claudeQuotaRefreshSettled()
@@ -1206,4 +1423,121 @@ test("claude quota: a reading another process wrote with the old weekly label re
     if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = saved
   }
+}))
+
+test("claude quota: a reading names its account, and after a switch the old account's reading is never served", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  let status = 200
+  let body: unknown = endpointBody
+  let fetches = 0
+  const fetchImpl = (async () => { fetches++; return new Response(status === 200 ? JSON.stringify(body) : "", { status }) }) as unknown as typeof fetch
+  const deps = (at: number) => ({ cacheDir, readToken: signedIn, readAccount: () => account, fetchImpl, now: () => at })
+
+  const first = await readClaudeQuota("claude-test", deps(0))
+  assert.equal(first.account, "a@example.com")
+  assert.equal(first.readAt, 0)
+  await readClaudeQuota("claude-test", deps(30_000))
+  assert.equal(fetches, 1, "inside its TTL, the same account's reading is served")
+
+  // The old account's token is refused: its deadline is that token's, not the next account's.
+  status = 429
+  await readClaudeQuota("claude-test", deps(40_000), { force: true })
+  assert.equal(fetches, 2)
+
+  account = "b@example.com"
+  status = 200
+  body = fiveHour(5)
+  const switched = await readClaudeQuota("claude-test", deps(50_000))
+  assert.equal(fetches, 3, "another account's reading is read again at once, rate-limited or not")
+  assert.equal(switched.account, "b@example.com")
+  assert.deepEqual(switched.windows.map((w) => [w.key, w.usedPercent]), [["5h", 5]])
+
+  // A sign-in that changes during the read names no account.
+  let reads = 0
+  const flipping = { ...deps(60_000), readAccount: () => `user${reads++}@example.com` }
+  const unnamed = await readClaudeQuota("claude-test", flipping, { force: true })
+  assert.equal(unnamed.account, undefined)
+}))
+
+// A refusal belongs to the token it was earned by. With nothing cached there is no reading to stamp, so the
+// refusal names the account itself; a switch then rechecks at once, and the same account waits it out.
+test("claude quota: a refusal with nothing cached binds the account it was earned under, and no other", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  let status = 429
+  let fetches = 0
+  const fetchImpl = (async () => { fetches++; return new Response(status === 200 ? JSON.stringify(fiveHour(5)) : "", { status }) }) as unknown as typeof fetch
+  const deps = (at: number) => ({ cacheDir, readToken: signedIn, readAccount: () => account, fetchImpl, now: () => at })
+
+  await readClaudeQuota("claude-test", deps(0), { force: true })
+  assert.equal(fetches, 1)
+  await readClaudeQuota("claude-test", deps(10 * SEC), { force: true })
+  assert.equal(fetches, 1, "the same account waits its refusal out")
+
+  account = "b@example.com"
+  await readClaudeQuota("claude-test", deps(20 * SEC), { force: true })
+  assert.equal(fetches, 2, "another account's recheck asks at once")
+  await readClaudeQuota("claude-test", deps(30 * SEC), { force: true })
+  assert.equal(fetches, 2, "and then waits out its own refusal")
+
+  // The heartbeat's refresh, cold, is held to the same.
+  account = "c@example.com"
+  status = 200
+  const q = await readClaudeQuota("claude-test", deps(40 * SEC))
+  assert.equal(fetches, 3, "a poll under a third account asks too")
+  assert.equal(q.windows[0]?.usedPercent, 5)
+}))
+
+test("claude quota: a background refresh's refusal binds the account it was earned under, and no other", () => withCache(async (cacheDir) => {
+  let account = "a@example.com"
+  let status = 429
+  let fetches = 0
+  const fetchImpl = (async () => { fetches++; return new Response(status === 200 ? JSON.stringify(fiveHour(5)) : "", { status }) }) as unknown as typeof fetch
+  const deps = (at: number) => ({ cacheDir, readToken: signedIn, readAccount: () => account, fetchImpl, now: () => at })
+
+  await refreshClaudeQuotaInBackground("claude-test", deps(0))
+  await claudeQuotaRefreshSettled()
+  assert.equal(fetches, 1)
+  await refreshClaudeQuotaInBackground("claude-test", deps(10 * SEC))
+  await claudeQuotaRefreshSettled()
+  assert.equal(fetches, 1, "the same account waits its refusal out")
+  account = "b@example.com"
+  status = 200
+  await refreshClaudeQuotaInBackground("claude-test", deps(20 * SEC))
+  await claudeQuotaRefreshSettled()
+  assert.equal(fetches, 2, "another account's heartbeat asks at once")
+}))
+
+// A session's report freshens the windows it names, and only those: the weekly the endpoint read earlier
+// keeps the endpoint's time, so a helper reading of it taken since still wins (Pullfrog on #241).
+test("claude quota: a session's report dates only the windows it names", () => withCache(async (cacheDir) => withConfigDir(join(cacheDir, "config"), async () => {
+  const T0 = Date.parse("2026-07-20T00:00:00Z")
+  const deps = (now: number) => ({ cacheDir, now: () => now, readToken: signedIn, readAccount: () => "a@example.com", fetchImpl: usageResponse(200, endpointBody) })
+  await readClaudeQuota("claude-test", deps(T0)) // 5h 30%, weekly 47%
+  const list = { helper: "h", active: "a", readAt: T0 + 30 * SEC, accounts: [
+    { id: "a", label: "a@example.com", state: "ok" as const, windows: [{ key: "5h", label: "5h", usedPercent: 20 }, { key: "weekly", label: "Weekly", usedPercent: 80 }] },
+  ] }
+  await recordObservedClaudeQuota({ rateLimitType: "five_hour", utilization: 0.35, resetsAt: T0 / 1000 + 3600 }, { cacheDir, configDir: join(cacheDir, "config"), account: "a@example.com", now: T0 + 60 * SEC })
+  const q = await readClaudeQuota("claude-test", deps(T0 + 90 * SEC))
+  assert.equal(q.windows.find((w) => w.key === "5h")?.usedPercent, 35, "the report's own window takes its number")
+  const card = oneReadingPerAccount(q, list, undefined, T0 + 90 * SEC)
+  assert.equal(card.windows.find((w) => w.key === "weekly")?.usedPercent, 80, "the gauge keeps the helper's newer weekly")
+  assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "weekly")?.usedPercent, 80, "and so does the row")
+  // And the report, newer than the helper's 5h, wins that window on both.
+  assert.equal(card.windows.find((w) => w.key === "5h")?.usedPercent, 35)
+  assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "5h")?.usedPercent, 35)
+})))
+
+test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
+  const signInAs = (accountId: string, email: string) => writeFile(join(home, "auth.json"), JSON.stringify({
+    tokens: { access_token: "tok", account_id: accountId, id_token: `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.y` },
+  }))
+  await signInAs("acct-1", "one@example.com")
+  const first = await readCodexQuota(home, bin, { now: () => 0 })
+  assert.equal(first.account, "one@example.com")
+  assert.equal(typeof first.readAt, "number")
+  assert.equal(await starts(), 1)
+  await signInAs("acct-2", "two@example.com")
+  const second = await readCodexQuota(home, bin, { now: () => 10 * SEC })
+  assert.equal(await starts(), 2, "inside the minute, but under another sign-in")
+  assert.equal(second.account, "two@example.com")
 }))

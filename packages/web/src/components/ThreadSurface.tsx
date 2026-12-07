@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ComponentPropsWithRef, type ReactElement } from "react"
 import { isDirectSubAgent, questionFencesLive } from "@frizz/shared"
 import type { BgShellView, RegisteredQuestionView, ThreadView } from "@frizz/shared"
-import { useChildThreads, type ChatMessage } from "../hooks.ts"
+import { useChildThreads, useForksOf, type ChatMessage } from "../hooks.ts"
+import { withForkDividers } from "../lib/forkDividers.ts"
 import { useLiveAnswering, type LiveAnswering } from "../lib/answering.ts"
 import { pairAllAnswers, unrenderedAnswers, type PairedAnswer } from "../lib/answersMessage.ts"
 import type { TranscriptShellRecord } from "../lib/childOps.ts"
@@ -115,7 +116,12 @@ export function useThreadMessages(thread: ThreadView | undefined, loaded: ChatMe
   // the board view cuts to its head (lib/registeredDoneBody). The card reads the same cache.
   useRegisteredDoneBody(thread)
   const boardQuestions = useMemo(() => openQuestionsOf(thread, settledQuestions), [thread, settledQuestions])
-  const held = useTranscriptHeldForBoard(thread, loaded)
+  // FORKS first, on the transcript as loaded: a fork's copied history folds into one line, and an
+  // original gains a line under each turn it was forked at (lib/forkDividers). Before every step below,
+  // so the copy's questions and sign-offs never reach them.
+  const forks = useForksOf(thread?.id)
+  const forked = useMemo(() => withForkDividers(loaded, thread, forks), [loaded, thread, forks])
+  const held = useTranscriptHeldForBoard(thread, forked)
   const transcriptShells = useMemo(() => transcriptBackgroundShells(held), [held])
   // A child the awaiting card is listing as running is drawn there alone: its dispatch folds into the run
   // (lib/toolActivity withDispatchesListedLive). Keyed by the ids, so a board delta that changes nothing

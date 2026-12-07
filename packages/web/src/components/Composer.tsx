@@ -113,6 +113,9 @@ export type PhoneComposerLayout =
       // Long-press (≈500ms) on Send. Only passed where interrupt-and-send is allowed
       // (canInterruptAndSend); without it a long press is an ordinary send.
       onLongPressSend?: () => void
+      // Something to send besides the words: a passage comment waiting under the box. It arms Send as
+      // words do (the desktop box's `staged`), so a comment alone can be sent.
+      armed?: boolean
     }
   | { layout: "page"; tools?: ReactNode }
 
@@ -599,8 +602,9 @@ export function Composer({
   }
 
   const hasContent = value.trim().length > 0
-  // Something to send: words in the box, or — on a thread composer — an answer staged on a card.
-  const armed = hasContent || (send?.staged ?? 0) > 0
+  // Something to send: words in the box, or — on a thread composer — an answer staged on a card, or on the
+  // phone bar a passage comment waiting under it. The button and the keys read the same one.
+  const armed = hasContent || (send?.staged ?? 0) > 0 || (phone?.layout === "bar" && Boolean(phone.armed))
   // Where each rail mark sits, and the padding every text row keeps clear of the absolutely-placed rail.
   const rail = composerRail({ lead: Boolean(railLead), mic: micShown, sendWidth: send && !phone ? (send.steerable === false ? SEND_SOLO_WIDTH : sendSplitWidth(send.mode)) : undefined })
   // On the footer row's inset, or centred on the one line of a box with no footer row.
@@ -830,7 +834,7 @@ export function Composer({
   useEffect(() => { if (!isPhone) setTray("closed") }, [isPhone])
 
   if (phone) {
-    const canSend = hasContent && !busy && !uploading
+    const canSend = armed && !busy && !uploading
     // The textarea's type is 16px on a phone, not the mockup's 15.5: iOS Safari zooms the whole page
     // into any focused field set below 16px, and the desktop's 13px would do exactly that.
     const page = phone.layout === "page"
@@ -1045,7 +1049,7 @@ export function Composer({
         {busy ? <Loader2 size={compact ? 17 : 19} strokeWidth={2.4} className="animate-spin" /> : <ArrowUp size={compact ? 17 : 19} strokeWidth={2.4} />}
       </button>
     )
-    const primary = (compact: boolean) => (hasContent ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
+    const primary = (compact: boolean) => (armed ? sendButton(compact) : (phone.idlePrimary?.(compact) ?? sendButton(compact)))
 
     return (
       <div ref={phoneRootRef} data-phone-composer="bar" data-phone-composer-open={expanded ? "" : undefined} className="relative bg-bg">

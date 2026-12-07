@@ -45,6 +45,7 @@ import { selfProcessStart } from "./daemon-identity.ts"
 import { createClaudeBrokerDiagnosticWriter, createClaudeBrokerExitWriter, type ClaudeBrokerExitReason } from "./claude-broker-diagnostics.ts"
 import { claudeClosureFingerprint, claudePluginSyncEnabled, createClaudePluginSync } from "./claude-plugin-sync.ts"
 import { recordObservedClaudeQuota } from "./claude-quota-observed.ts"
+import { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
 import { CLAUDE_BROKER_CAPABILITY_CANCEL_INPUT, CLAUDE_BROKER_CAPABILITY_INPUT_ACK, CLAUDE_BROKER_CAPABILITY_LIST_SKILLS, CLAUDE_BROKER_CAPABILITY_MCP, CLAUDE_BROKER_CAPABILITY_MCP_RELOAD, CLAUDE_BROKER_CAPABILITY_RELOAD_PLUGINS, CLAUDE_BROKER_CAPABILITY_RENAME, CLAUDE_BROKER_CAPABILITY_STOP_TASK, CLAUDE_BROKER_CAPABILITY_SUBAGENT_STEER, CLAUDE_INPUT_DROP_DIAGNOSTIC_PREFIX, type ClaudeMcpReload } from "./claude-agent-sdk-protocol.ts"
 import type {
   ClaudeDiagnostic,
@@ -70,6 +71,9 @@ export interface ClaudeBrokerConfig {
   /** Resume the session from its on-disk transcript instead of starting a fresh one. Set when a
    *  follow-up cold-starts a daemon after the previous one died (the live-daemon reconnect never forks). */
   resume?: boolean
+  /** Start the session as a FORK of another (a forked thread's first start; never a resume): the
+   *  session at `from`, cut after the chain entry `at` when given. See ClaudeSessionSelection. */
+  fork?: { from: string; at?: string }
   /** The frizz WORKER ENVIRONMENT — the SDK equivalents of the argv path's --plugin-dir/--mcp-config
    *  injection. Without these a broker worker is bare: no frizz sub-agent profiles, no frizz MCP,
    *  no cc-worker hooks. `pluginDir` loads the local cc-worker plugin; `mcpServers`/`allowedTools` mount + pre-approve
@@ -217,6 +221,19 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     // Where claude itself will look, from the environment it is about to be started with.
     configDir: env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME || homedir(), ".claude"),
   }
+  // The account this session's Claude Code starts as, read from the same environment. Its rate-limit
+  // reports are that account's, and are filed under it (claudeQuotaProfile) even if the operator's
+  // account helper signs another account in while the session runs — the reports are still this
+  // session's. Read once: `.claude.json` is large. A daemon started before the reports were keyed by
+  // account goes on writing the directory-only file until it exits; the server no longer reads that file
+  // for a machine with an account record, so those reports go unseen until the session's next start.
+  const quotaAccount = (() => {
+    try {
+      return readClaudeAccountEmail(claudeAccountFile(env, env.HOME || homedir()))
+    } catch {
+      return undefined
+    }
+  })()
   const pluginSync = claudePluginSyncEnabled()
     ? createClaudePluginSync({
         fingerprint: () => claudeClosureFingerprint(closure),
@@ -241,7 +258,9 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
   }
   const handle = factory.start({
     cwd: config.cwd,
-    session: config.resume ? { kind: "resume", sessionId: config.sessionId } : { kind: "new", sessionId: config.sessionId },
+    session: config.fork
+      ? { kind: "fork", sessionId: config.sessionId, from: config.fork.from, ...(config.fork.at ? { at: config.fork.at } : {}) }
+      : config.resume ? { kind: "resume", sessionId: config.sessionId } : { kind: "new", sessionId: config.sessionId },
     permissionMode: config.permissionMode ?? "default",
     env,
     launchPrefix: config.launchPrefix,
@@ -318,7 +337,7 @@ export function runClaudeBroker(config: ClaudeBrokerConfig, options: RunClaudeBr
     // process because it is the one that sees the stream and it outlives the Frizz server; the server
     // only reads the file (claude-quota-observed.ts). Fire-and-forget: the recorder never rejects.
     onRateLimit: (info: unknown) => {
-      void recordObservedClaudeQuota(info, { cacheDir: join(frizzRoots().cache, "quota-cache"), configDir: closure.configDir })
+      void recordObservedClaudeQuota(info, { cacheDir: join(frizzRoots().cache, "quota-cache"), configDir: closure.configDir, account: quotaAccount })
     },
     onDiagnostic: (diagnostic: ClaudeDiagnostic) => {
       // Persist FIRST, then relay. A `crashed` diagnostic is emitted with the process seconds from

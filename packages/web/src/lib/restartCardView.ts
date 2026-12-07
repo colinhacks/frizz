@@ -1,4 +1,4 @@
-import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, type BootView, type BootViewStep } from "@frizz/shared"
+import { BOOT_RUNTIME_NAMES, BOOT_STEP_LABELS, bootViewTitle, preparedTarget, withEveryStep, type BootView, type BootViewStep } from "@frizz/shared"
 import { formatBootElapsed } from "../components/BootProgress.tsx"
 
 // ONE CARD FOR THE WHOLE RESTART (2026-12-02). The overlay drew two cards for one restart: a plain one
@@ -105,24 +105,32 @@ export function restartCardView(record: RestartRecord, launcher: BootView | unde
   // An update's download view, shown while a source build holds the overlay up from the click, carries
   // its own steps and its own title. The restart's lead row would repeat it, so it is not added there.
   if (launcher && launcher.kind === "prepare") return { ...launcher, elapsedMs: Math.max(launcher.elapsedMs, elapsedMs) }
-  if (launcher) return { ...launcher, elapsedMs, steps: lead ? [lead, ...launcher.steps] : launcher.steps }
-  return {
+  // Every view lists every step from the first frame (withEveryStep), a launcher from before that too.
+  const listed = (view: BootView): BootView => {
+    const full = withEveryStep(view)
+    return { ...full, elapsedMs, steps: lead ? [lead, ...full.steps] : full.steps }
+  }
+  // A launcher that replaced itself (an update of the launcher, or frizz-dev re-running after its build)
+  // reports its first boot, "Starting Frizz", with no stop. To the reader it is the same restart, so the
+  // card keeps its title and the stop it already showed done.
+  if (launcher && launcher.kind === "start") {
+    const stopped: BootViewStep = { key: "stop", label: record.from ? "Stopped" : BOOT_STEP_LABELS.stop.done, ...(record.from ? { version: record.from } : {}), state: "done" }
+    return listed({ ...launcher, kind: record.kind, title: bootViewTitle(record.kind, record.to), steps: [stopped, ...launcher.steps] })
+  }
+  if (launcher) return listed(launcher)
+  return listed({
     kind: record.kind,
     // The title the launcher gives the same restart, so the card does not retitle when it speaks.
     title: bootViewTitle(record.kind, record.to),
     elapsedMs,
     openNow: false,
-    steps: [
-      ...(lead ? [lead] : []),
-      { key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" },
-      { key: "start", label: BOOT_STEP_LABELS.start.live, state: "todo" },
-    ],
-  }
+    steps: [{ key: "stop", label: BOOT_STEP_LABELS.stop.live, state: "live" }],
+  })
 }
 
 /**
- * A step's label once it is done. The launcher names a running step by what it is doing ("Loading
- * threads", "Downloading Codex"), so the server's own steps take their done names from the shared
+ * A step's label once it is done. The launcher names a running step by what it is doing ("Opening
+ * Frizz", "Downloading Codex"), so the server's own steps take their done names from the shared
  * vocabulary and a runtime its bare name, as the launcher writes one that is on disk. Any other step (a
  * source build's) keeps its label.
  */

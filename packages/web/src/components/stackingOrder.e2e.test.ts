@@ -190,30 +190,36 @@ test("a toast fired from inside the sign-in modal is drawn over it", { skip: !ur
   }
 })
 
-test("the project rail sits under the Settings scrim", { skip: !url, timeout: 120_000 }, async () => {
+// In either style (Settings.projectRailStyle, 2026-12-04): 57px of squares, or the labeled 224px column.
+test("the project rail sits under the Settings scrim, in either style", { skip: !url, timeout: 240_000 }, async () => {
   const origin = new URL(url!).origin
   const rpc = `${origin}/_frizz/rpc`
   const headers = { origin, "content-type": "application/json" }
   const found = ((await (await fetch(`${rpc}/settingsGet`, { headers })).json()) as { result: Record<string, unknown> }).result
-  const set = (projectRail: unknown) => fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...found, projectRail }) })
-  assert.equal((await set(true)).status, 200)
-  const { page, errors } = await open("desktop")
+  const set = (patch: Record<string, unknown>) => fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...found, ...patch }) })
   try {
-    await page.goto(url!, { waitUntil: "networkidle2" })
-    await page.waitForSelector('nav[aria-label="Projects"]')
-    // With the rail showing, its foot holds the gear (ProjectRail.tsx RailFoot), not the status row.
-    await page.click("[data-rail-settings]")
-    await page.waitForSelector('[role="dialog"][aria-label="Settings"]')
-    await settle(500)
-    const top = await page.evaluate(() => {
-      const rail = document.querySelector('nav[aria-label="Projects"]')!.getBoundingClientRect()
-      return document.elementFromPoint(rail.left + rail.width / 2, rail.top + rail.height / 2)?.closest('nav[aria-label="Projects"]') !== null
-    })
-    assert.equal(top, false, "the scrim covers the rail")
-    assert.deepEqual(errors, [])
+    for (const style of ["icons", "labeled"] as const) {
+      assert.equal((await set({ projectRail: true, projectRailStyle: style })).status, 200)
+      const { page, errors } = await open("desktop")
+      try {
+        await page.goto(url!, { waitUntil: "networkidle2" })
+        await page.waitForSelector(`nav[aria-label="Projects"][data-rail-style="${style}"]`)
+        // With the rail showing, its foot holds the gear (ProjectRail.tsx RailFoot), not the status row.
+        await page.click("[data-rail-settings]")
+        await page.waitForSelector('[role="dialog"][aria-label="Settings"]')
+        await settle(500)
+        const top = await page.evaluate(() => {
+          const rail = document.querySelector('nav[aria-label="Projects"]')!.getBoundingClientRect()
+          return document.elementFromPoint(rail.left + rail.width / 2, rail.top + rail.height / 2)?.closest('nav[aria-label="Projects"]') !== null
+        })
+        assert.equal(top, false, `${style}: the scrim covers the rail`)
+        assert.deepEqual(errors, [], `${style}: no page errors`)
+      } finally {
+        await page.close()
+      }
+    }
   } finally {
-    await page.close()
-    await set(found.projectRail)
+    await set({})
   }
 })
 

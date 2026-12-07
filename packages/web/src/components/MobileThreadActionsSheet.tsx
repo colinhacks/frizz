@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
+import { flushSync } from "react-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -26,6 +27,8 @@ import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { standaloneThreadHref } from "../lib/standaloneThreadRoute.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
 import { retrySession } from "../lib/retrySession.ts"
+import { offersFork } from "../lib/forkDividers.ts"
+import { forkFocusesBox, forkFromBox } from "../lib/forkBox.ts"
 import { restartWorker } from "../lib/restartWorker.ts"
 import { useDevFrizzBuild } from "../lib/devBuild.ts"
 import { offersRestartWorker } from "../lib/threadMaintenance.ts"
@@ -113,7 +116,7 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
       footer={view === "rename" ? <RenameSave /> : undefined}
     >
       {view === "actions" ? (
-        <ActionsList thread={thread} title={title} underHeader={underHeader} setView={setView} startRename={startRename} dismiss={dismiss} onArchived={onArchived} />
+        <ActionsList thread={thread} title={title} underHeader={underHeader} setView={setView} startRename={startRename} dismiss={dismiss} closeNow={() => flushSync(onClose)} onArchived={onArchived} />
       ) : view === "snooze" ? (
         <SnoozeView thread={thread} back={() => setView("actions")} custom={() => setView("snooze-custom")} dismiss={dismiss} />
       ) : view === "snooze-custom" ? (
@@ -133,13 +136,15 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
 
 // ── the list ──────────────────────────────────────────────────────────────────────────────────────
 
-function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, onArchived }: {
+function ActionsList({ thread, title, underHeader, setView, startRename, dismiss, closeNow, onArchived }: {
   thread: ThreadView
   title: string
   underHeader: { modelInView: boolean } | undefined
   setView: (view: ThreadActionsView) => void
   startRename: () => void
   dismiss: (then?: () => void) => void
+  /** Unmount the sheet in this tap, for a row that then focuses a field outside it (QueuedMessageSheet). */
+  closeNow: () => void
   onArchived?: () => void
 }) {
   const queryClient = useQueryClient()
@@ -234,6 +239,23 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
       )}
       {owned && <ActionRow data="rename" icon={<Pencil size={19} />} label="Rename" onClick={startRename} />}
       <ActionRow data="copy-link" icon={<Copy size={19} />} label="Copy link" onClick={copyLink} />
+      {/* The header's Fork on a desktop (HeaderActions): what is in the prompt box starts a fork, and an empty
+          box starts `/fork ` for its first message. That box takes the caret, and iOS raises the keyboard only
+          for a focus made in the tap (lib/focusInTap.ts), so then the sheet closes at once rather than through
+          Back, as Take back to edit does. Words in the box fork and open the fork, a navigation that waits for
+          the sheet's history entry to come off. */}
+      {offersFork(thread) && (
+        <ActionRow
+          data="fork"
+          icon={<GitFork size={19} />}
+          label="Fork thread"
+          onClick={() => {
+            if (!forkFocusesBox(thread.id)) return dismiss(() => forkFromBox(thread.id))
+            closeNow()
+            forkFromBox(thread.id)
+          }}
+        />
+      )}
       {retry && (
         <ActionRow data="retry" icon={<RotateCcw size={19} />} label="Retry" onClick={() => dismiss(() => void retrySession(queryClient, thread.id))} />
       )}

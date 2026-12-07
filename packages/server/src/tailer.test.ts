@@ -65,6 +65,7 @@ test("applyRecord: extracts trimmed assistant preview + advances activity", () =
 // it carried, content-addressed (`api-request-blob`). A blob's `message` is `{ role: "user", content }`
 // — a human turn's shape — so the turn state must key on the record's `type` and never on that role:
 // read as a user record, the model's own context would re-invoke a rested thread and reorder its row.
+// 2.1.337 adds `api-request-route` (the provider and credential a request went out on).
 test("applyRecord: Claude Code's request records (2.1.300+) are not turns", () => {
   const s = newTailState("t", "sid", "/x")
   // Through parseLine, as the tailer reads them: these carry fields the Record interface never names.
@@ -78,6 +79,7 @@ test("applyRecord: Claude Code's request records (2.1.300+) are not turns", () =
   applyRecord(s, { type: "assistant", timestamp: "2026-07-01T00:00:02.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: "done" }] } })
   applyRecord(s, blob)
   applyRecord(s, request("2026-07-01T00:00:03.000Z"))
+  applyRecord(s, line({ type: "api-request-route", provider: "anthropic", credential: "login", sessionId: "sid" }))
   assert.equal(s.lastKind, "assistant", "a request record after the reply leaves the turn at rest")
   assert.equal(s.lastAssistant, "done")
   assert.equal(s.lastUserAt, "2026-07-01T00:00:00.000Z", "a role-user blob never reorders the row")
