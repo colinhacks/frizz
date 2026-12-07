@@ -26,6 +26,7 @@ import fs from "node:fs";
 const POLL_MS = 500;
 const TERM_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 2_000;
+const DEFAULT_DEADLINE_MS = 30_000;
 // No `ps` may hold cleanup up for long: a sync call blocks the loop, and with it every timer.
 const PS_TIMEOUT_MS = 5_000;
 // One column per -o: BSD ps reads everything after `=` as the header, commas included.
@@ -42,9 +43,9 @@ export function parsePs(out) {
   return procs;
 }
 
-const readSync = () => {
+const readSync = (timeout = PS_TIMEOUT_MS) => {
   try {
-    return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "ignore"], timeout: PS_TIMEOUT_MS }));
+    return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "ignore"], timeout }));
   } catch {
     return null;
   }
@@ -52,8 +53,12 @@ const readSync = () => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Pids whose environment holds exactly `NAME=value`, among the processes this user can read. */
-export function pidsWithEnv(name, value) {
+/**
+ * Pids whose environment holds exactly `NAME=value`, among the processes this user can read, looked
+ * for for at most `timeoutMs`.
+ */
+export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS } = {}) {
+  const until = Date.now() + timeoutMs;
   const pids = [];
   if (process.platform === "linux") {
     // Compared as bytes, NUL to NUL: node writes a child's environment as UTF-8, so decoding it any
@@ -66,6 +71,7 @@ export function pidsWithEnv(name, value) {
       return pids;
     }
     for (const dir of names) {
+      if (Date.now() >= until) break;
       try {
         if (Buffer.concat([Buffer.from("\0"), fs.readFileSync(`/proc/${dir}/environ`), Buffer.from("\0")]).includes(entry)) pids.push(Number(dir));
       } catch {
@@ -84,7 +90,7 @@ export function pidsWithEnv(name, value) {
       env: { ...process.env, LC_ALL: "en_US.UTF-8" },
       maxBuffer: 256 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: PS_TIMEOUT_MS,
+      timeout: Math.max(1, until - Date.now()),
     });
   const byPid = (out) => {
     const lines = new Map();
@@ -122,6 +128,9 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
 
   /** pid -> start time, for every descendant of rootPid seen while it was running. */
   const seen = new Map();
+  /** When endAll() must be done by. Every `ps` from then on gets only the time left before it. */
+  let deadline = Infinity;
+  const budget = () => Math.min(PS_TIMEOUT_MS, Math.floor(deadline - Date.now()));
 
   const record = (procs = readSync()) => {
     if (!procs) return;
@@ -158,16 +167,18 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
 
   // Adds every process carrying the run's TMPDIR, whoever its parent is now.
   const recordMarked = (procs) => {
-    if (!marker) return;
-    for (const pid of pidsWithEnv("TMPDIR", marker)) {
+    if (!marker || budget() <= 0) return;
+    for (const pid of pidsWithEnv("TMPDIR", marker, { timeoutMs: budget() })) {
       const proc = procs.get(pid);
       if (pid !== process.pid && proc && !seen.has(pid)) seen.set(pid, proc.start);
     }
   };
 
+  // null once the deadline has passed, or when `ps` cannot answer in the time left.
   const running = () => {
-    const procs = readSync();
-    if (!procs) return [];
+    if (budget() <= 0) return null;
+    const procs = readSync(budget());
+    if (!procs) return null;
     recordMarked(procs);
     return [...seen].filter(([pid, start]) => {
       const proc = procs.get(pid);
@@ -185,12 +196,15 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
     }
   };
 
-  const until = async (ms) => {
-    const deadline = Date.now() + ms;
-    let left = running();
-    while (left.length > 0 && Date.now() < deadline) {
+  // Waits up to `ms` for `pids` to stop, and returns those still running, as last seen.
+  const until = async (pids, ms) => {
+    const end = Math.min(Date.now() + ms, deadline);
+    let left = pids;
+    while (left.length > 0 && Date.now() < end) {
       await sleep(100);
-      left = running();
+      const now = running();
+      if (now === null) break;
+      left = now;
     }
     return left;
   };
@@ -198,19 +212,24 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
   return {
     /** Reads the tree now, synchronously: for a signal handler, before the signal is passed on. */
     record: () => record(),
-    /** Stops whatever the run started that is still running, and resolves with how many there were. */
-    async endAll() {
+    /**
+     * Stops whatever the run started that is still running, by `deadline` at the latest, and resolves
+     * with how many there were.
+     */
+    async endAll({ deadline: by = Date.now() + DEFAULT_DEADLINE_MS } = {}) {
       clearInterval(timer);
-      record();
+      deadline = by;
+      if (budget() > 0) record(readSync(budget()));
       // running() adds the marked processes too, and again on every check below, so a helper one of
       // them starts while it is being stopped is stopped as well.
-      const left = running();
+      const left = running() ?? [];
       if (left.length === 0) return 0;
       signalAll(left, "SIGTERM");
-      const stubborn = await until(TERM_GRACE_MS);
+      const stubborn = await until(left, TERM_GRACE_MS);
       if (stubborn.length > 0) {
+        // Sent even past the deadline: a signal costs nothing, and only the waiting is cut short.
         signalAll(stubborn, "SIGKILL");
-        await until(KILL_GRACE_MS);
+        await until(stubborn, KILL_GRACE_MS);
       }
       return left.length;
     },

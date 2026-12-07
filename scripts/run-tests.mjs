@@ -126,12 +126,25 @@ const processes = trackRunProcesses(process.pid, { marker: runTmp });
 // A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
 // leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
 // the exit handler below cleans up as it does for a finished run, then exits as the signal would
-// have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped. A second signal stops
+// have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped. A second press stops
 // waiting: the handler steps aside and the signal ends the process as it would have without one.
+//
+// One press can arrive twice. The terminal signals the whole foreground group, and a launcher in that
+// group which passes signals on to its child (nub does, and so does an outer run for a nested one)
+// delivers the same press again a moment later. Node does not say who sent a signal, so that copy
+// cannot be told from a second press by its sender, and not forwarding is no answer either: a signal
+// sent to this process alone (a command timeout) must still reach the runner. It is told apart by
+// time instead. A repeat within REPEAT_WINDOW_MS of the first press being handled is the same press;
+// a person pressing again because cleanup is slow does so well after that. The window runs from the
+// END of the first handling, so a copy that queued up behind it, however long its sync `ps` took,
+// still falls inside.
+const REPEAT_WINDOW_MS = 1_000;
 let stoppedBy = null;
+let handledAt = 0;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
     if (stoppedBy) {
+      if (Date.now() - handledAt < REPEAT_WINDOW_MS) return;
       process.removeAllListeners(signal);
       process.kill(process.pid, signal);
       return;
@@ -139,24 +152,25 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     stoppedBy = signal;
     processes.record();
     runner.kill(signal);
+    handledAt = Date.now();
   });
 }
 
 // One way out for a finished run, a stopped one and one whose runner never started: stop what the
 // run started that is still running, then remove both folders. Their files are in use until then.
-// Stopping is bounded twice over: endAll() gives up after its own SIGTERM and SIGKILL graces, and
-// whatever it is still doing after CLEANUP_CEILING_MS, the folders go and the run ends.
+// Stopping has a wall-clock deadline, CLEANUP_CEILING_MS from the moment cleanup starts: endAll()
+// gives every `ps` it runs only the time left before it, and stops waiting when it passes. A timer
+// raced against it could not do that, since a sync `ps` blocks the timer too.
 const CLEANUP_CEILING_MS = 30_000;
 let cleaning = null;
 const cleanUp = () =>
   (cleaning ??= (async () => {
-    let ceiling;
+    const deadline = Date.now() + CLEANUP_CEILING_MS;
     try {
-      await Promise.race([processes.endAll(), new Promise((resolve) => (ceiling = setTimeout(resolve, CLEANUP_CEILING_MS)))]);
+      await processes.endAll({ deadline });
     } catch {
       // Stopping what it can is best effort; the folders go regardless.
     } finally {
-      clearTimeout(ceiling);
       fs.rmSync(scratch, { recursive: true, force: true });
       fs.rmSync(runTmp, { recursive: true, force: true });
     }

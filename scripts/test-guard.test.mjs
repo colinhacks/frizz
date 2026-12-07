@@ -11,7 +11,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { reconcile } from "./test-guard/reconcile.mjs";
-import { pidsWithEnv } from "./test-guard/run-processes.mjs";
+import { pidsWithEnv, trackRunProcesses } from "./test-guard/run-processes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -359,6 +359,59 @@ test("a helper that ignores SIGTERM is killed after the grace, and the run still
   }
 });
 
+// One Ctrl-C reaches a run twice when a launcher in the same process group passes signals on to its
+// child, as nub does, and as an outer run does for a nested one: once from the terminal, once from
+// the launcher a moment later. That copy is not a second press, and the run still cleans up.
+const FORWARDER = [
+  'const { spawn } = require("node:child_process");',
+  'const fs = require("node:fs");',
+  'const child = spawn(process.execPath, process.argv.slice(2), { stdio: "ignore" });',
+  'process.on("SIGINT", () => child.kill("SIGINT"));',
+  'child.on("exit", (code, signal) => fs.writeFileSync(process.env.FIXTURE_EXIT, JSON.stringify({ code, signal })));',
+];
+const WAITS = [
+  'import test from "node:test";',
+  'import fs from "node:fs";',
+  'import os from "node:os";',
+  'test("waits", async () => {',
+  "  fs.writeFileSync(process.env.FIXTURE_SAW, os.tmpdir());",
+  "  await new Promise((resolve) => setTimeout(resolve, 60_000));",
+  "});",
+];
+
+test("one Ctrl-C that reaches the run twice, through a launcher in its group, still cleans up", { skip: process.platform === "win32" }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-forwarded-"));
+  const saw = path.join(scratch, "saw");
+  const exitFile = path.join(scratch, "exit");
+  let runTmp = "";
+  try {
+    fs.writeFileSync(path.join(scratch, "forwarder.cjs"), FORWARDER.join("\n"));
+    fs.writeFileSync(path.join(scratch, "fixture.test.mjs"), WAITS.join("\n"));
+    const env = { ...process.env, FIXTURE_SAW: saw, FIXTURE_EXIT: exitFile };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.FRIZZ_TEST_LEDGER;
+    delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
+    const launcher = spawn(process.execPath, [path.join(scratch, "forwarder.cjs"), path.join(here, "run-tests.mjs"), path.join(scratch, "fixture.test.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+      detached: true,
+    });
+    const exited = new Promise((resolve) => launcher.on("exit", resolve));
+    const deadline = Date.now() + 60_000;
+    while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    runTmp = fs.readFileSync(saw, "utf8");
+
+    process.kill(-launcher.pid, "SIGINT");
+    await exited;
+    assert.deepEqual(JSON.parse(fs.readFileSync(exitFile, "utf8")), { code: 130, signal: null }, "the run exits as one Ctrl-C ends it, not forced out");
+    assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
+  } finally {
+    if (runTmp) fs.rmSync(runTmp, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("a second Ctrl-C ends a run that is still waiting on its cleanup", { skip: process.platform === "win32" }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-twice-"));
   let helper = 0;
@@ -367,11 +420,14 @@ test("a second Ctrl-C ends a run that is still waiting on its cleanup", { skip: 
     const run = await startHelperRun(scratch, { launch: "launcher", hang: true, stubborn: true });
     helper = run.helper;
     runTmp = run.runTmp;
+    const first = Date.now();
     process.kill(-run.child.pid, "SIGINT");
     // Cleanup is now waiting out the SIGTERM grace on a helper that will not go.
     const deadline = Date.now() + 10_000;
     while (run.stopped() === "it was never told to stop" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(run.stopped(), "its folder was there", "cleanup had started on the helper");
+    // A second press, not a copy of the first: those arrive within the runner's one-second window.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, first + 1_500 - Date.now())));
     const second = Date.now();
     process.kill(run.child.pid, "SIGINT");
     const { signal, at } = await run.exited;
@@ -416,6 +472,28 @@ test("a process is the run's by its environment, not by an argument that spells 
   } finally {
     viaEnv.kill("SIGKILL");
     viaArg.kill("SIGKILL");
+  }
+});
+
+test("stopping keeps to its deadline, and still kills what ignored SIGTERM", { skip: process.platform === "win32" }, async () => {
+  // A child of this file that ignores SIGTERM. Without a deadline, endAll() would wait out the
+  // five-second grace before the SIGKILL.
+  const stubborn = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); process.send("ready"); setInterval(() => {}, 1000)'], {
+    stdio: ["ignore", "ignore", "ignore", "ipc"],
+  });
+  try {
+    await new Promise((resolve) => stubborn.once("message", resolve));
+    const tracker = trackRunProcesses(process.pid);
+    tracker.record();
+    const started = Date.now();
+    await tracker.endAll({ deadline: started + 800 });
+    const took = Date.now() - started;
+    assert.ok(took < 2_500, `it stopped waiting at the deadline: ${took}ms`);
+    const deadline = Date.now() + 5_000;
+    while (running(stubborn.pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(running(stubborn.pid), false, "and the SIGKILL still went out");
+  } finally {
+    stubborn.kill("SIGKILL");
   }
 });
 
