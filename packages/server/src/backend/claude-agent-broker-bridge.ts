@@ -141,6 +141,8 @@ export interface ClaudeSpawnDispatchInput {
   appendSystemPrompt?: string
   model?: string
   effort?: string
+  /** Fork another session into this one on its first start (a forked thread). */
+  fork?: { from: string; at?: string }
 }
 
 // The uuid to hand the SDK for one input. frizz's own deliveryId when it is UUID-shaped (the browser
@@ -161,7 +163,7 @@ function inputIdFor(deliveryId: string | undefined): string {
 
 // Options that shape a FORK (only consulted when attach cold-starts a daemon; ignored when it reattaches
 // to a live one — the running session already carries them). `resume` picks up the on-disk transcript.
-type ForkOpts = Pick<ClaudeSpawnDispatchInput, "appendSystemPrompt" | "model" | "effort"> & { resume?: boolean }
+type ForkOpts = Pick<ClaudeSpawnDispatchInput, "appendSystemPrompt" | "model" | "effort" | "fork"> & { resume?: boolean }
 
 
 interface ActiveSession {
@@ -808,7 +810,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       // refuses is discarded there with nobody to tell, and for a DISPATCH that means a worker that
       // boots, receives no task at all, and sits idle looking frozen from birth.
       const message = validatedInput({ id: randomUUID(), text: input.prompt })
-      const session = await attachOnce(input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default", { appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort })
+      const session = await attachOnce(input.threadSlug, input.sessionId, input.cwd, input.permissionMode ?? "default", { appendSystemPrompt: input.appendSystemPrompt, model: input.model, effort: input.effort, ...(input.fork ? { fork: input.fork } : {}) })
       // Acknowledged like a follow-up: a dispatch whose opening prompt never arrived is a worker that
       // boots with no task and looks frozen from birth, so it must fail the dispatch instead.
       await deliver(session, message)

@@ -45,7 +45,7 @@ import { underAnyRoot, worktreeChanges } from "./worktree-changes.ts"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { repoCarriedEditedFiles } from "./repo-files.ts"
 import { stripDeliveryMarkers } from "./delivery-marker.ts"
-import { RELAYED_MARKER, relayNotificationBlock } from "./completion-relay.ts"
+import { RELAYED_MARKER, isNotificationCarrier, relayNotificationBlock } from "./completion-relay.ts"
 import { CODEX_FIRST_FINAL_TITLE_TRANSPORT, CODEX_LEGACY_FIRST_FINAL_TITLE_TRANSPORT, parseCodexLine, createCodexBackend, extractCodexFrizzTitle } from "./backend/codex.ts"
 import { projectAcpTranscript, readAcpTranscriptFile, type AcpUserRecordProjector } from "./backend/acp-transcript.ts"
 import { projectOpencodeTranscript, readOpencodeTranscriptFile, type OpencodeToolCardBuilder } from "./backend/opencode-transcript.ts"
@@ -226,6 +226,11 @@ function userDisplayText(text: string, first: boolean): string | undefined {
     projected = frizzDispatchDisplayText(projected) ?? projected
     projected = githubDispatchDisplayText(projected) ?? projected
     projected = dispatchEpilogueDisplayText(projected) ?? projected
+  } else if (projected.includes(DISPATCH_TASK_BANNER_MARKER)) {
+    // A FORKED thread's opening prompt (2026-12-04) is a dispatch that lands mid-transcript, after the
+    // conversation it was forked from, so it is not the file's first user record. Only the full banner
+    // is read here, never the legacy bare marker, which a person could type.
+    projected = frizzDispatchDisplayText(projected) ?? projected
   }
   projected = stripWakeDeliveryToken(projected)
   // The token comes off FIRST and the clock second, because that is the order they were appended in
@@ -1780,6 +1785,67 @@ function readRecordAt(file: string, offset: number): string | undefined {
   }
 }
 
+/** How much of a transcript `claudeLastTurnEnd` reads at a time, walking back from the end. */
+const LAST_TURN_CHUNK_BYTES = 1024 * 1024
+
+/**
+ * The newest finished turn of a Claude thread: where an aside reads up to (aside.ts), and where a fork is
+ * cut (router.ts forkThread), as the chain uuid the SDK takes as `resumeSessionAt`, its timestamp, and its
+ * rest divider's sourceId. A RUNNING turn is left out, since its records are still being written: an aside
+ * must not answer from half of it, and a fork must never cut a turn in half.
+ *
+ * Read backward a chunk at a time, however far back the turn is: a running turn's own tool output can run to
+ * megabytes, and a tail of fixed size found no finished turn behind 8MB of it (colinhacks/frizz#216). Each
+ * byte is read and searched once, and what is held is the record being read, never the file.
+ */
+export function claudeLastTurnEnd(project: Project, transcriptId: string): { uuid: string; at: string; rest: string } | undefined {
+  let fd: number
+  try {
+    fd = openSync(resolveTranscriptPath(project, transcriptId), "r")
+  } catch {
+    return undefined
+  }
+  try {
+    // Bytes [0, end) are unread. `tail` holds, in file order, the chunks after them that a line started
+    // before `end` runs on into: they are searched once, and joined once, when that line's start is found.
+    let end = fstatSync(fd).size
+    let tail: Buffer[] = []
+    const finished = (line: Buffer, at: number) => {
+      if (!line.includes('"end_turn"')) return undefined
+      let rec: Raw | undefined
+      try {
+        rec = JSON.parse(line.toString("utf8"))
+      } catch {
+        return undefined
+      }
+      if (rec?.type !== "assistant" || rec?.message?.stop_reason !== "end_turn" || typeof rec.uuid !== "string" || typeof rec.timestamp !== "string") return undefined
+      // The rest divider is named by its record's offset in the file.
+      return { uuid: rec.uuid as string, at: rec.timestamp as string, rest: `claude:${transcriptId}:${at}#rest` }
+    }
+    while (end > 0) {
+      const start = Math.max(0, end - LAST_TURN_CHUNK_BYTES)
+      const chunk = Buffer.alloc(end - start)
+      readSync(fd, chunk, 0, chunk.length, start)
+      // Newest line first; the newest one in this chunk runs on into `tail`.
+      let lineEnd = chunk.length
+      for (let nl = chunk.lastIndexOf(10, lineEnd - 1); nl >= 0; nl = lineEnd > 0 ? chunk.lastIndexOf(10, lineEnd - 1) : -1) {
+        const piece = chunk.subarray(nl + 1, lineEnd)
+        const found = finished(tail.length && lineEnd === chunk.length ? Buffer.concat([piece, ...tail]) : piece, start + nl + 1)
+        if (found) return found
+        if (lineEnd === chunk.length) tail = []
+        lineEnd = nl
+      }
+      // What is left of this chunk is the end of a line that starts before it.
+      if (lineEnd > 0) tail.unshift(chunk.subarray(0, lineEnd))
+      end = start
+    }
+    // The file's first line.
+    return tail.length ? finished(Buffer.concat(tail), 0) : undefined
+  } finally {
+    closeSync(fd)
+  }
+}
+
 function inScreenshotCache(path: string): boolean {
   const dir = dirname(path)
   if (dir === SCREENSHOT_CACHE_DIR) return true
@@ -2461,6 +2527,7 @@ function uncorrelatedWakeLabel(rawDesc: string, status: string, raw: string): st
 //     left the card "running" forever even though the live chip retired (the tailer fixed the same
 //     race on 2026-07-22).
 function notificationCarrierText(rec: Raw): string | undefined {
+  if (!isNotificationCarrier(rec.type)) return undefined
   if (typeof rec.content === "string") return rec.content
   if (typeof rec.attachment?.prompt === "string") return rec.attachment.prompt
   const c = rec.message?.content

@@ -19,7 +19,7 @@ const nativeRealpath = (path: string): string => (realpathSync.native ?? realpat
 //     except the home directory, whose threads' scratch is read through the state root instead;
 //   · the state root's attachment folders and the host and home folders' thread scratch, and nothing
 //     else under any state root (`session-key`,
-//     `identity.key` and `sessions.json` live there);
+//     `identity.key`, `identity-pq.key` and `sessions.json` live there);
 //   · below any of those, no dot-segment but `.frizz`, and no name that looks like a key.
 //
 // Judged on the path as asked AND where it really leads, so neither a symlink inside a project pointing

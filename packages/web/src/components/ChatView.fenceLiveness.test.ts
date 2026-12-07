@@ -65,9 +65,9 @@ test("a fence the resting card states never reaches the card either", () => {
 test("a thread holds its tail cards until the transcript window has loaded", () => {
   // The thread view holds it by construction: the slot is a row of the virtualized transcript, which is
   // mounted only once the window has messages, and the empty state drawn before then has no slot at all.
-  // A further hold may stand between the two (`!caughtUp ? null :`, a return that waits for its refetch):
-  // it only delays the mount more.
-  assert.match(source, /\{count > 0 \? \(\n\s*(?:!caughtUp \? null : )?<VirtualizedThreadTranscript/)
+  // A further hold may stand between the two (`!caughtUp ? <TranscriptSkeleton /> :`, a return that waits for
+  // its refetch under the transcript's placeholder, which has no slot either): it only delays the mount more.
+  assert.match(source, /\{count > 0 \? \(\n\s*(?:!caughtUp \? (?:null|<TranscriptSkeleton \/>) : )?<VirtualizedThreadTranscript/)
   const empty = source.slice(source.indexOf("AN EMPTY TRANSCRIPT, the one thing this branch draws"), source.indexOf("data-transcript-overlay"))
   assert.ok(empty.length > 0, "the empty-state branch must be found")
   assert.doesNotMatch(empty, /RuntimeStatus/, "the empty state draws no slot under its Loading… line")

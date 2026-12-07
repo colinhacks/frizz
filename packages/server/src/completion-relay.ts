@@ -97,6 +97,19 @@ export function isModelFacingCarrier(recType: unknown): boolean {
 }
 
 /**
+ * Is this record shape one of the three a `<task-notification>` arrives on: the `queue-operation`, the
+ * `queued_command` attachment, or the user record? Every reader of a notification asks this first.
+ *
+ * Anything else that holds one is a COPY of a delivery, never a delivery. Claude Code 2.1.300+ logs every
+ * request's messages as `api-request-blob` records, and a new process logs them all again on its first
+ * request, so an old shell's "stopped" notice reappeared after the latest rest and was drawn a second time.
+ * A fork's first request did it every time: its copied history ends on the original's notices (2026-12-03).
+ */
+export function isNotificationCarrier(recType: unknown): recType is "queue-operation" | "user" | "attachment" {
+  return recType === "queue-operation" || isModelFacingCarrier(recType)
+}
+
+/**
  * Is this notification an AGENT's report, as opposed to a background shell's or Monitor's exit line?
  *
  * Only an agent's is worth repairing. A shell's output stays on disk and pollable, so losing its

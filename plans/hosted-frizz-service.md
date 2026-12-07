@@ -449,7 +449,7 @@ This supersedes the "Stage 2, concretely" sketch above. The Cloudflare API calls
 
 ### Ownership is a keypair, not an account
 
-The CLI generates an Ed25519 keypair on first use and writes it to `~/.frizz/identity.key` (0600). That key IS the account. No email, no password, no OAuth, no user table.
+The CLI generates an Ed25519 keypair on first use and writes it to `~/.frizz/identity.key` (0600). That key IS the account. No email, no password, no OAuth, no user table. (Since 2026-12-04 the account is a hybrid pair: an ML-DSA-65 key beside it in `identity-pq.key`, and both sign every claim and handshake. `packages/shared/src/claim.ts` says why.)
 
 ```
 POST /claim                       →  { name, port, pubkey, sig }

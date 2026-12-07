@@ -1,6 +1,13 @@
 import {
+  ED25519_ONLY_CUTOFF_MS,
   importClaimPublicKey,
+  importPostQuantumPublicKey,
   isNavigation,
+  postQuantumFingerprint,
+  RELAY_CLOSE_POST_QUANTUM_REQUIRED,
+  relayHybridHandshakeInput,
+  verifyEd25519,
+  verifyPostQuantum,
   relayUnavailableHeaders,
   relayUnavailablePage,
   type RelayUnavailableKind,
@@ -93,16 +100,28 @@ export function boardNameFor(hostname: string, zone: string): string | null {
   return name.length > 0 && !name.includes(".") ? name : null
 }
 
+/** The keys the registrar recorded for a name: Ed25519 always, and ML-DSA-65 once a hybrid claim bound it. */
+export interface OwnerKeys {
+  pubkey: string
+  /** base64url of the raw ML-DSA-65 public key, once bound. */
+  pq?: string
+}
+
 /**
- * Is this handshake signed by the key that owns the name?
+ * Is this handshake signed by the keys that own the name?
  *
- * The relay holds no secret of its own — it reads the pubkey the REGISTRAR recorded and checks the
- * signature against it. So a board proves itself with the same identity that claimed the name, and a
+ * The relay holds no secret of its own — it reads the public keys the REGISTRAR recorded and checks the
+ * signatures against them. So a board proves itself with the same identity that claimed the name, and a
  * relay compromise leaks no credential capable of taking anyone's hostname.
+ *
+ * A name with an ML-DSA key bound takes only a hybrid handshake: both `hybridSig` (Ed25519) and `pqSig`
+ * (ML-DSA-65) over relayHybridHandshakeInput. One without takes Ed25519 alone (`sig`) until
+ * ED25519_ONLY_CUTOFF_MS, and nothing after it. `sig` is checked either way: it costs one verify, and a
+ * handshake that carries a bad one is not a board's.
  */
 export async function handshakeAccepted(
   handshake: unknown,
-  ownerPubkey: string | null,
+  owner: OwnerKeys | null,
   now: number
 ): Promise<boolean> {
   if (typeof handshake !== "object" || handshake === null) return false
@@ -117,27 +136,35 @@ export async function handshakeAccepted(
   }
   // The key must be the one on record. Without this any well-formed self-signed handshake would be
   // accepted, and a board could serve a name it never claimed.
-  if (!ownerPubkey || candidate.pubkey !== ownerPubkey) return false
+  if (!owner || candidate.pubkey !== owner.pubkey) return false
   if (!Number.isFinite(candidate.issuedAt) || Math.abs(now - candidate.issuedAt) > HANDSHAKE_MAX_AGE_MS) return false
+  if (!owner.pq && now >= ED25519_ONLY_CUTOFF_MS) return false
 
   const key = await importClaimPublicKey(candidate.pubkey)
   if (!key) return false
-  let signature: Uint8Array<ArrayBuffer>
-  try {
-    const binary = atob(candidate.sig.replace(/-/g, "+").replace(/_/g, "/"))
-    signature = new Uint8Array(new ArrayBuffer(binary.length))
-    for (let i = 0; i < binary.length; i++) signature[i] = binary.charCodeAt(i)
-  } catch {
-    return false
-  }
-  if (signature.byteLength !== 64) return false
-  return crypto.subtle.verify(
-    { name: "Ed25519" },
-    key,
-    signature,
-    relayHandshakeInput(candidate.name, candidate.pubkey, candidate.issuedAt)
-  )
+  if (!(await verifyEd25519(key, candidate.sig, relayHandshakeInput(candidate.name, candidate.pubkey, candidate.issuedAt)))) return false
+  if (!owner.pq) return true
+
+  if (typeof candidate.hybridSig !== "string" || typeof candidate.pqSig !== "string") return false
+  const pqKey = await importPostQuantumPublicKey(owner.pq)
+  if (!pqKey) return false
+  const input = relayHybridHandshakeInput(candidate.name, candidate.pubkey, await postQuantumFingerprint(owner.pq), candidate.issuedAt)
+  const [edOk, pqOk] = await Promise.all([verifyEd25519(key, candidate.hybridSig, input), verifyPostQuantum(pqKey, candidate.pqSig, input)])
+  return edOk && pqOk
 }
+
+/**
+ * The one string that names a name's owner inside the relay: the Ed25519 key, then `.` and the ML-DSA key's
+ * fingerprint once one is bound (`.` is not base64url, so it cannot be part of either). The Durable Object
+ * compares boards by it, so binding a key, or a GitHub take-back that binds another, makes every board
+ * attached under the old string prove itself again.
+ */
+export async function relayOwnerId(owner: OwnerKeys): Promise<string> {
+  return owner.pq ? `${owner.pubkey}.${await postQuantumFingerprint(owner.pq)}` : owner.pubkey
+}
+
+/** Did the board behind this owner id prove an ML-DSA key? */
+export const provedPostQuantum = (ownerId: string): boolean => ownerId.includes(".")
 
 /**
  * How the board's answer is handed to the visitor.
@@ -174,15 +201,17 @@ function unavailable(request: Request, status: number, text: string, kind: Relay
 /** Statuses the Fetch spec forbids a body on; `new Response(body, { status })` throws for them. */
 const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 204, 205, 304])
 
-/** The owning pubkey and claim epoch recorded for a name, or null if unclaimed. */
-export async function ownerRecordFor(env: RelayEnv, name: string): Promise<{ pubkey: string; claimedAt: number } | null> {
+/** The owning keys and claim epoch recorded for a name, or null if unclaimed. */
+export async function ownerRecordFor(env: RelayEnv, name: string): Promise<(OwnerKeys & { claimedAt: number }) | null> {
   const raw = await env.CLAIMS.get(`claim:${name}`)
   if (!raw) return null
   try {
-    const record = JSON.parse(raw) as { pubkey?: unknown; claimedAt?: unknown }
+    const record = JSON.parse(raw) as { pubkey?: unknown; claimedAt?: unknown; pq?: unknown }
     if (typeof record.pubkey !== "string") return null
     const claimedAt = typeof record.claimedAt === "number" && Number.isFinite(record.claimedAt) ? record.claimedAt : 0
-    return { pubkey: record.pubkey, claimedAt }
+    // A `pq` that is there but not a string is not read as absent: that would let Ed25519 alone back in.
+    if (record.pq !== undefined && typeof record.pq !== "string") return null
+    return { pubkey: record.pubkey, claimedAt, ...(typeof record.pq === "string" ? { pq: record.pq } : {}) }
   } catch {
     return null
   }
@@ -240,6 +269,8 @@ export class Board {
   private board: { ws: WorkerWebSocket; pubkey: string | null } | null = null
 
   private readonly state: DurableObjectState
+  /** The clock ED25519_ONLY_CUTOFF_MS is read against. A field so a test can stand on either side of it. */
+  clock: () => number = () => Date.now()
 
   constructor(state: DurableObjectState) {
     this.state = state
@@ -373,14 +404,27 @@ export class Board {
   /**
    * Close the attached board if its key is not the name's owner now. A board attached before 2026-11-12
    * carries no key and is closed too, once: it reconnects within a second and proves itself again.
+   *
+   * POST-QUANTUM (2026-12-04). The owner is a relayOwnerId, so a name whose ML-DSA key was bound since this
+   * board attached with Ed25519 alone has a different owner now, and the board is closed: nothing here can
+   * tell the real board from one that forged its Ed25519 signature. Past ED25519_ONLY_CUTOFF_MS a board
+   * that proved Ed25519 alone is closed whatever the name. Either way it is told so with
+   * RELAY_CLOSE_POST_QUANTUM_REQUIRED rather than 4003, which says the name moved to another key: a
+   * current board reconnects with both signatures, and one from before learns at its next claim to update.
    */
-  private dropBoardUnlessOwner(owner: string | null): void {
+  private dropBoardUnlessOwner(owner: string | null, now = this.clock()): void {
     const board = this.board
-    if (!board || (owner !== null && board.pubkey === owner)) return
+    if (!board) return
+    const owned = owner !== null && board.pubkey === owner
+    const edOnly = board.pubkey !== null && !provedPostQuantum(board.pubkey)
+    if (owned && !(edOnly && now >= ED25519_ONLY_CUTOFF_MS)) return
+    // The same Ed25519 key, now owning the name with an ML-DSA key it never proved: the board must prove both.
+    const needsPostQuantum = edOnly && (owned || (owner !== null && owner.startsWith(`${board.pubkey}.`)))
     this.board = null
-    this.relay.retire(this.adapterFor(board.ws), "the board's key changed")
+    this.relay.retire(this.adapterFor(board.ws), needsPostQuantum ? "the board must prove a post-quantum key" : "the board's key changed")
     try {
-      board.ws.close(4003, "this name now belongs to another key")
+      if (needsPostQuantum) board.ws.close(RELAY_CLOSE_POST_QUANTUM_REQUIRED, "this name now needs a post-quantum signature; update Frizz")
+      else board.ws.close(4003, "this name now belongs to another key")
     } catch {
       // Already gone.
     }
@@ -592,7 +636,8 @@ export default {
 
     const ownerRecord = await ownerRecordFor(env, name)
     if (!ownerRecord) return unavailable(request, 404, "No Frizz board has claimed this name.", "unclaimed")
-    const { pubkey: owner, claimedAt } = ownerRecord
+    const { claimedAt } = ownerRecord
+    const owner = await relayOwnerId(ownerRecord)
     // The owner and its claim epoch ride to the Durable Object on every request, so it can drop a board
     // whose key it no longer is (Board.board) without letting a stale KV PoP kick a newer owner.
     const forwarded = new Headers(request.headers)
@@ -610,7 +655,7 @@ export default {
       } catch {
         handshake = null
       }
-      if (!(await handshakeAccepted(handshake, owner, Date.now()))) {
+      if (!(await handshakeAccepted(handshake, ownerRecord, Date.now()))) {
         return new Response("handshake rejected", { status: 401, headers: { "x-content-type-options": "nosniff" } })
       }
       if ((handshake as RelayHandshake).name !== name) {

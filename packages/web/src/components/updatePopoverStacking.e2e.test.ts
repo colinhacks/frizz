@@ -39,9 +39,10 @@ function coveredPoints(selector: string) {
   return { covered: by.length, by: [...new Set(by)] }
 }
 
-// Both places the control stands: at the project rail's foot (the rail is on by default since 2026-11-30),
-// where the panels open to its right, and in the status row with the rail turned off.
-test("nothing paints over the update popover or its failure card, at the rail's foot or in the status row", { skip: !url, timeout: 360_000 }, async () => {
+// Every place the control stands: at the project rail's foot (the rail is on by default since 2026-11-30),
+// where the panels open to its right, as a square or as the labeled rail's row (Settings.projectRailStyle,
+// 2026-12-04), and in the status row with the rail turned off.
+test("nothing paints over the update popover or its failure card, at the rail's foot in either style or in the status row", { skip: !url, timeout: 720_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${url!.replace(/\/$/, "")}/`)
@@ -89,11 +90,13 @@ test("nothing paints over the update popover or its failure card, at the rail's 
     // open beside the sidebar, over a status list, the one board view with no pane.
     await page.evaluateOnNewDocument(() => localStorage.removeItem("frizz.threadPanePrototype.v1"))
     const board = url!.replace(/\/$/, "")
-    for (const rail of [true, false]) {
-      await api.mutate("settingsSet", { ...settings, projectRail: rail })
+    for (const style of ["icons", "labeled", null] as const) {
+      await api.mutate("settingsSet", style ? { ...settings, projectRail: true, projectRailStyle: style } : { ...settings, projectRail: false })
       failed = false
-      button = rail ? '[data-restart-frizz="rail"] button[aria-label="Update Frizz"]' : '[data-status-row] button[aria-label="Update Frizz"]'
-      const placement = rail ? "at the rail's foot" : "in the status row"
+      button = style === "icons"
+        ? '[data-restart-frizz="rail"] button[aria-label="Update Frizz"]'
+        : style === "labeled" ? '[data-restart-frizz="sidebar"] button[aria-label="Update Frizz"]' : '[data-status-row] button[aria-label="Update Frizz"]'
+      const placement = style ? `at the ${style} rail's foot` : "in the status row"
       await page.goto(`${origin}/console`, { waitUntil: "networkidle2" })
       await page.waitForSelector("[data-console-sidebar]")
       await page.waitForSelector("[data-sidebar-item]")

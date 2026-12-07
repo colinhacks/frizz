@@ -436,13 +436,30 @@ export function SettingsBody({
           />
         )}
         {phone ? null : (
+          // One choice over two machine settings: Off is `projectRail: false`, and the other two keep the rail on
+          // in a style (Settings.projectRailStyle). Turning it off keeps the style for when it comes back.
           <SettingsRow
             phone={false}
             setting="project-rail"
-            onPress={draft ? () => update({ ...draft, projectRail: !draft.projectRail }) : undefined}
             label="Project sidebar"
             description={SETTINGS_DESCRIPTION.projectRail}
-            control={<SettingsSwitch phone={false} label="Project sidebar" checked={draft?.projectRail ?? false} disabled={!draft} onChange={(projectRail) => draft && update({ ...draft, projectRail })} />}
+            control={
+              <div className="w-[132px] shrink-0">
+                <Select
+                  variant="bordered"
+                  value={!draft ? "labeled" : draft.projectRail ? draft.projectRailStyle : "off"}
+                  disabled={!draft}
+                  onValueChange={(value) => {
+                    if (!draft) return
+                    if (value === "off") update({ ...draft, projectRail: false })
+                    else if (value === "labeled" || value === "icons") update({ ...draft, projectRail: true, projectRailStyle: value })
+                  }}
+                  options={[{ value: "labeled", label: "Labeled" }, { value: "icons", label: "Icons" }, { value: "off", label: "Off" }]}
+                  indicatorPosition="right"
+                  ariaLabel="Project sidebar"
+                />
+              </div>
+            }
           />
         )}
         {/* This browser's own preference (lib/codeWrap.ts), and the phone is where it bites: at 393px a

@@ -19,6 +19,7 @@ import { prefs } from "../lib/prefs.ts"
 import { PRIMER } from "../lib/primer.ts"
 import { AgentRow, BgShellRow, ChildThreadRow, CommandWatchRow, GithubWatchRow, ON_CAP, ROW_INSET, TimerRow, WaitGrid, WaitRow, type WaitGroup } from "./AwaitingBackgroundCard.tsx"
 import { transcriptBackgroundShells } from "../lib/transcriptShells.ts"
+import { useAsideRailRows } from "./AsideRail.tsx"
 
 // THE FULLSCREEN PAGE'S OPERATIONAL RAIL — what is going on in this thread, listed beside the transcript
 // (maintainer 2026-08-28): its sub-agents and background shells (live, or stale and saying so), the
@@ -377,6 +378,8 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   // RESTED child is one whose own run ended while sub-agents it dispatched are still working (the server
   // emits it only while that fan-out runs, tailer anchorRoots), so it stands for its branch here.
   const agents = unresolved.filter(isDirectSubAgent)
+  // The thread's side questions (AsideRail), on a thread that has them.
+  const asideRows = useAsideRailRows(thread, now)
   const { railFilesCollapsed, railChangesCollapsed, railScratchCollapsed } = useSnapshot(prefs)
   const [changesOverrides, setChangesOverrides] = useState<Record<string, boolean>>({})
   useEffect(() => {
@@ -393,6 +396,8 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
   // the wait rows above are what the reader came for. Each group folds independently (maintainer
   // 2026-12-01), backed by saved view preferences (lib/prefs.ts) so folds hold across reloads.
   const groups: WaitGroup[] = [
+    // FIRST: the human's own questions, whose answer is what they are waiting to read (2026-12-04).
+    { head: "Asides", rows: asideRows },
     { head: "Sub-agents", rows: agents.map((a) => <AgentRow key={a.id ?? a.label} agent={a} slug={thread.id} now={now} onDismiss={childOpDismisser(thread.id, a)} />) },
     // Beside the sub-agents they resemble, as the counts over a prompt box order them (lib/queueOpsCounts).
     { head: "Child threads", rows: children.map((c) => <ChildThreadRow key={c.id} child={c} now={now} />) },

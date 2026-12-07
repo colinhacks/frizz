@@ -29,8 +29,9 @@ test("a download watched before the restart leads the card, with how long it too
   const view = restartCardView(record, undefined, 343_000)
   assert.equal(view.title, bootViewTitle("update", "0.5.0"))
   assert.equal(view.elapsedMs, 1_000)
-  assert.deepEqual(steps(view), ["prepared:done 0.5.0 · 4m 12s", "stop:live", "start:todo"])
-  assert.deepEqual(view.steps.slice(1).map((step) => step.label), [BOOT_STEP_LABELS.stop.live, BOOT_STEP_LABELS.start.live])
+  // Every step of the restart from the first frame, as the launcher lists them (withEveryStep).
+  assert.deepEqual(steps(view), ["prepared:done 0.5.0 · 4m 12s", "stop:live", "start:todo", "claude:todo", "codex:todo", "threads:todo"])
+  assert.deepEqual(view.steps.slice(1).map((step) => step.label), [BOOT_STEP_LABELS.stop.live, BOOT_STEP_LABELS.start.todo, BOOT_RUNTIME_NAMES.claude, BOOT_RUNTIME_NAMES.codex, BOOT_STEP_LABELS.threads.todo])
 })
 
 test("a download retried after a pause, or retargeted, starts its own count", () => {
@@ -63,7 +64,7 @@ test("a download last seen a minute before is not this restart's, and a plain re
   assert.equal(record.to, undefined, "a restart names no target")
   const view = restartCardView(record, undefined, PREPARE_SIGHTING_MS + 1)
   assert.equal(view.title, bootViewTitle("restart"))
-  assert.deepEqual(steps(view), ["stop:live", "start:todo"])
+  assert.deepEqual(steps(view), ["stop:live", "start:todo", "claude:todo", "codex:todo", "threads:todo"])
 })
 
 test("the launcher's checklist replaces the first frame, under the same lead, and the clock never runs back", () => {
@@ -79,9 +80,22 @@ test("the launcher's checklist replaces the first frame, under the same lead, an
   const view = restartCardView(record, launcher, 13_000)
   assert.equal(view.title, restartCardView(record, undefined, 13_000).title, "the title holds when the launcher speaks")
   assert.equal(view.elapsedMs, 12_000)
-  assert.deepEqual(steps(view), ["prepared:done 0.5.0 · 1m 00s", "stop:done 0.4.2 · 900ms", "threads:live · 3 of 4"])
+  // A launcher from before every step was listed sends only what it has reached: the steps it passed
+  // read as done, so the card keeps its rows.
+  assert.deepEqual(steps(view), ["prepared:done 0.5.0 · 1m 00s", "stop:done 0.4.2 · 900ms", "start:done", "claude:done", "codex:done", "threads:live · 3 of 4"])
   // A launcher further along than the page (a page that arrived late) keeps the launcher's count.
   assert.equal(restartCardView(record, { ...launcher, elapsedMs: 40_000 }, 13_000).elapsedMs, 40_000)
+})
+
+// A launcher that replaced itself (an update of the launcher, or frizz-dev re-running after its build)
+// reports its own first boot, with no stop and its own title. The card stays the restart it was.
+test("a launcher that replaced itself mid-restart keeps the card's title and its stop", () => {
+  const record = startRestartRecord({ now: 0, update: true, version: "0.4.2", updateVersion: "0.5.0", prepare: null })
+  const relaunched: BootView = { kind: "start", title: bootViewTitle("start"), elapsedMs: 1_000, openNow: false, steps: [{ key: "start", label: BOOT_STEP_LABELS.start.live, state: "live" }] }
+  const view = restartCardView(record, relaunched, 5_000)
+  assert.equal(view.kind, "update")
+  assert.equal(view.title, bootViewTitle("update", "0.5.0"))
+  assert.deepEqual(steps(view), ["stop:done 0.4.2", "start:live", "claude:todo", "codex:todo", "threads:todo"])
 })
 
 test("a source build shown under the overlay keeps its own steps and gets no lead row", () => {
