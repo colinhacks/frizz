@@ -24,6 +24,8 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
+import { useBackClosesLayer } from "../lib/backDismiss.ts"
+import { useIsMobile } from "../lib/mobile.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
@@ -69,6 +71,7 @@ export function CommandPalette() {
   // the keyboard shrinks only the visual viewport (lib/keyboardInset.ts), so a list sized in `vh` ran on
   // under it, as AddProjectDialog's folder browser does not.
   const touch = useTouchPrimary()
+  const phone = useIsMobile()
   const visibleHeight = useVisibleHeight(touch && snap.showPalette)
 
   // Whether this opening ended by RUNNING something. Escape and a press on the scrim hand the focus
@@ -176,6 +179,7 @@ export function CommandPalette() {
       className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center bg-scrim-55 pt-[12vh] text-sm backdrop-blur-[1px] phone:px-3 phone:pt-[calc(env(safe-area-inset-top)+12px)]`}
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
+      <PaletteBackEntry onClose={close} />
       <Command
         label="Command palette"
         className="pop-in w-[560px] max-w-[92vw] phone:w-full phone:max-w-none overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
@@ -232,11 +236,14 @@ export function CommandPalette() {
               <ActionIcon><Megaphone size={14} className="-translate-y-[0.25px]" /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">Changelog</span>
             </Item>
-            <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
-              <ActionIcon><Keyboard size={14} /></ActionIcon>
-              <span className="min-w-0 flex-1 truncate">Keyboard shortcuts</span>
-              <PaletteHint keys={shortcutHint("shortcuts", keys)} />
-            </Item>
+            {/* Not on a phone, which has no keys to press. */}
+            {!phone && (
+              <Item value="keyboard shortcuts keys help hotkeys" onSelect={() => run(() => (store.showShortcuts = true))}>
+                <ActionIcon><Keyboard size={14} /></ActionIcon>
+                <span className="min-w-0 flex-1 truncate">Keyboard shortcuts</span>
+                <PaletteHint keys={shortcutHint("shortcuts", keys)} />
+              </Item>
+            )}
             {selected && (
               <>
                 <Item
@@ -348,26 +355,36 @@ function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
   return age ? <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span> : null
 }
 
-/** A thread row's status mark. At the phone's 15px rows the 15px box rode 0.72px above the title's cap
- *  band, against 0.42px at the desktop's 13px (sans, dsf 3, 2026-12-08); 0.75px down leaves -0.03px. */
+/** A thread row's status mark. It sits on the phone's 15px rows as drawn: under Chrome at a real 2x
+ *  (`--force-device-scale-factor=2`, sans, 2026-12-07) it reads 0.00px off the title's cap band, where a
+ *  0.75px nudge fitted under an emulated scale read 1.00px low. */
 function MarkSlot({ children }: { children: React.ReactNode }) {
-  return <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center phone:translate-y-[0.75px]">{children}</span>
+  return <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">{children}</span>
 }
 
 function ActionIcon({ children }: { children: React.ReactNode }) {
   return (
     /* Half a pixel down onto the 13px/18px label's cap band (measured 2026-12-01 with ink-align.mjs:
-       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). At the phone's 15px
-       rows they still sat 0.22px high after it (2026-12-08); 0.75px there leaves -0.03px. */
-    <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] phone:translate-y-[0.75px] items-center justify-center text-muted transition-colors group-data-[selected=true]:text-fg/80">
+       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). The phone's 15px rows
+       keep it: a 0.75px nudge fitted there under an emulated scale read up to 0.75px low at a real 2x. */
+    <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] items-center justify-center text-muted transition-colors group-data-[selected=true]:text-fg/80">
       {children}
     </span>
   )
 }
 
 /** A row's chord, at its right end; nothing where the chord does not work in this window. */
+/** A row's key chord. Not on a phone, which has no keys to press. */
 function PaletteHint({ keys }: { keys: string | null }) {
-  return keys ? <KeyHint keys={keys} className="ml-auto shrink-0 pl-2 text-[11px]" /> : null
+  const phone = useIsMobile()
+  return keys && !phone ? <KeyHint keys={keys} className="ml-auto shrink-0 pl-2 text-[11px]" /> : null
+}
+
+/** BACK CLOSES THE PALETTE on a phone, as it does every other phone layer (lib/backDismiss.ts): with no
+ *  history entry of its own, Back left the board under it. Mounted with the palette, so its entry is. */
+function PaletteBackEntry({ onClose }: { onClose: () => void }) {
+  useBackClosesLayer(useIsMobile(), false, onClose)
+  return null
 }
 
 function Item({
