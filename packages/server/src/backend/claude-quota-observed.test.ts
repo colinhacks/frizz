@@ -94,6 +94,17 @@ test("observed quota: a report is kept per window — a frame naming only the bi
   assert.equal(((await stat(observedQuotaPath(cacheDir, where.configDir))).mode & 0o777).toString(8), "600")
 }))
 
+// An account switch under one config directory: a session that started as A goes on reporting A, and
+// those reports are A's alone. A machine with no account record keeps the directory-only file.
+test("observed quota: reports recorded under one account are never read for another", () => withDir(async (cacheDir) => {
+  const configDir = "/home/a/.claude"
+  assert.equal(await recordObservedClaudeQuota(CAPTURED, { cacheDir, configDir, account: "uuid-a", now: T0 }), true)
+  assert.equal((await readObservedClaudeQuota(cacheDir, configDir, T0 + MIN, "uuid-a"))?.windows.length, 2)
+  assert.equal(await readObservedClaudeQuota(cacheDir, configDir, T0 + MIN, "uuid-b"), undefined)
+  assert.equal(await readObservedClaudeQuota(cacheDir, configDir, T0 + MIN), undefined)
+  assert.notEqual(observedQuotaPath(cacheDir, configDir, "uuid-a"), observedQuotaPath(cacheDir, configDir))
+}))
+
 test("observed quota: a window is shown only until its own reset, and a report only for a day", () => withDir(async (cacheDir) => {
   const where = { cacheDir, configDir: "/home/a/.claude" }
   await recordObservedClaudeQuota(CAPTURED, { ...where, now: T0 })
