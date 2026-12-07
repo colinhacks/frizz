@@ -1,4 +1,4 @@
-import type { LimitPause, LimitWindow, NetworkBlock } from "@frizz/shared"
+import type { Backend, LimitPause, LimitWindow, NetworkBlock } from "@frizz/shared"
 import { limitResumeClock } from "./activityTime.ts"
 
 // WHY A STOPPED THREAD STOPPED, in one set of words for every surface that says it: the desktop rail's
@@ -21,6 +21,23 @@ const WINDOW_NAME: Record<LimitWindow, string> = {
 /** "5-hour limit", "weekly limit", else "usage limit", lowercase for the middle of a sentence. */
 export function limitWindowName(window: LimitWindow | undefined): string {
   return window ? WINDOW_NAME[window] : "usage limit"
+}
+
+/** Whose limit paused a thread, as the card's label and the rail's tooltip both name it. A Record over every
+ *  backend, so a new one fails typecheck here: the rail spelled this as `codex ? "Codex" : "Claude"` until
+ *  2026-12-07 and called an OpenCode Go pause Claude's. ACP agents keep their limits inside their own CLI,
+ *  so one is named generically. */
+const LIMIT_PROVIDER: Record<Backend, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  acp: "agent's",
+}
+
+/** "Paused by the OpenCode weekly limit": the pause's one sentence, the card's label and the tooltip's lead. */
+export function limitPauseLabel(p: Pick<LimitPause, "backend" | "window"> | undefined): string {
+  return `Paused by the ${p ? LIMIT_PROVIDER[p.backend] : "provider's"} ${limitWindowName(p?.window)}`
 }
 
 /**
