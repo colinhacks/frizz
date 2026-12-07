@@ -2935,13 +2935,15 @@ test("a registered run watcher gets a github row with subject run, its reading a
     "t", parked({ kind: "run", value: "acme/app/actions/runs/900" }), FENCE_AT, {},
     [
       { target: "acme/app/actions/runs/900", kind: "run", createdAt: FENCE_AT, bookKey: "acme/app/actions/runs/900" },
-      { target: "acme/app@3f9e2c1", kind: "run", createdAt: FENCE_AT, workflow: "test.yml" },
+      { target: "acme/app@3f9e2c1", kind: "run", createdAt: FENCE_AT, workflow: "test.yml", commit: "acme/app@3f9e2c1d55aa00112233445566778899aabbccdd" },
     ],
     [], [], {}, [], { "acme/app/actions/runs/900": reading },
   )
-  assert.deepEqual(views.map((v) => [v.id, v.subject, v.run?.done, v.workflow]), [
-    ["github:t:run:acme/app/actions/runs/900", "run", 41, undefined],
-    ["github:t:run:acme/app@3f9e2c1", "run", undefined, "test.yml"],
+  // A commit-form registration carries its full commit, the alias a `runs:` fence keeps after binding; one by
+  // run id carries none (ThreadWatchView.commit).
+  assert.deepEqual(views.map((v) => [v.id, v.subject, v.run?.done, v.workflow, v.commit]), [
+    ["github:t:run:acme/app/actions/runs/900", "run", 41, undefined, undefined],
+    ["github:t:run:acme/app@3f9e2c1", "run", undefined, "test.yml", "acme/app@3f9e2c1d55aa00112233445566778899aabbccdd"],
   ])
 })
 

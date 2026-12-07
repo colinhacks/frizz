@@ -129,12 +129,8 @@ export function liveRestIndex(
   let rest = -1
   for (let i = messages.length - 1; i >= 0 && rest < 0; i--) if (messages[i].kind === "event" && messages[i].boundary === "rest") rest = i
   // AN ACP TRANSCRIPT MARKS NO REST (server backend/acp-transcript.ts closes the turn and writes nothing, and
-  // OpenCode and Antigravity project through it), so the turn now running began at the newest user record —
-  // the reply, or the wake — and the rest is the agent's last word before it. Only with no marker anywhere:
-  // where markers exist, a wake landing mid-turn is not the turn's start.
-  if (rest < 0 && !messages.some((m) => m.kind === "event" && m.boundary === "rest")) {
-    for (let i = messages.length - 1; i >= 0 && rest < 0; i--) if (messages[i].role === "user") rest = i
-  }
+  // OpenCode and Antigravity project through it), and nothing else in it tells a reply after a rest from a
+  // steer into a running turn, so no rest is found and every fence settles as it did before 2026-12-07.
   for (let i = rest - 1; i >= 0; i--) {
     const m = messages[i]
     if (m.kind === "event") continue
@@ -196,15 +192,15 @@ function runRefKey(value: string): string | undefined {
   return commit ? commit[1].toLowerCase() : undefined
 }
 
-// What a run watch answers to: its target, and once a commit-form watch has found its run (the board's
-// target turns from `owner/repo@<7 chars>` to the run's own), that run's commit too, as the server's live
-// set keeps both (awaiting.ts runWatchLiveKeys).
-function runWatchKeys(watch: Pick<ThreadWatchView, "target" | "run">): string[] {
-  const target = runRefKey(watch.target)
-  if (!target) return []
-  const repo = /^([^/\s@]+\/[^/\s@]+)/.exec(target)?.[1]
-  const head = watch.run?.head && repo ? runRefKey(`${repo}@${watch.run.head}`) : undefined
-  return head && head !== target ? [target, head] : [target]
+// What a run watch answers to: its target, and for a watch registered by commit, that commit in full
+// (ThreadWatchView.commit), which outlives the board's target turning from `owner/repo@<7 chars>` to the
+// run's own once the watcher finds it — the two keys the server's live set holds (awaiting.ts
+// runWatchLiveKeys). A watch registered by run id answers to that run alone, whatever commit it ran on.
+function runWatchKeys(watch: Pick<ThreadWatchView, "target" | "commit">): string[] {
+  return [watch.target, watch.commit].flatMap((ref) => {
+    const key = ref ? runRefKey(ref) : undefined
+    return key ? [key] : []
+  })
 }
 
 // A commit is named however it was abbreviated, on either side: the fence may hold the full sha against the

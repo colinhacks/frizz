@@ -350,14 +350,15 @@ test("a running turn keeps the last rest live exactly while the work its fence n
   assert.equal(liveRestIndex([steps, rested, human], view({ subAgents: [agent("running")] })), -1, "a fence naming no running work settles on the reply")
   assert.equal(liveRestIndex([say(rest.text, { fenceRefused: true }), rested, human], view({ subAgents: [agent("running")] })), -1, "a refused fence holds no wait")
   assert.equal(liveRestIndex([rest, rested, human], undefined), -1)
-  // An ACP transcript marks no rest (Pullfrog on colinhacks/frizz#252): the turn began at the newest user record.
-  assert.equal(liveRestIndex([rest, human], view({ subAgents: [agent("running")] })), 0, "with no rest marker anywhere, the rest is the last word before the reply")
-  assert.equal(liveRestIndex([rest, human, say("Working on it.")], view({ subAgents: [agent("running")] })), 0, "…and the turn's prose after it does not move it")
-  assert.equal(liveRestIndex([rest, human, say("Rested on prose."), human], view({ subAgents: [agent("running")] })), -1, "…and a later rest on prose settles it")
+  // An ACP transcript marks no rest, and a reply cannot be told from a steer into a running turn there
+  // (Pullfrog on colinhacks/frizz#252), so with no marker nothing is kept.
+  assert.equal(liveRestIndex([rest, human], view({ subAgents: [agent("running")] })), -1, "no rest marker, nothing kept")
   // A commit-form `runs:` wait, across the watcher finding its run (the board's target turns into the run's).
   const run = say("```awaiting\nruns: [acme/app@3f9e2c1d]\nstatus: watching\nfor: 1h\n```")
-  const runWatch = (target: string, head?: string) => ({ id: "w2", kind: "github", subject: "run", target, state: "armed", createdAt: "", ...(head ? { run: { status: "in_progress", head, jobs: 0, done: 0 } } : {}) })
-  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app@3f9e2c1")] })), 0, "before binding, the board's seven characters match the fence's longer sha")
-  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", "3f9e2c1d55aa00")] })), 0, "after binding, the run's head still answers to the commit")
-  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", "aaaaaaa1111")] })), -1, "a run on another commit does not")
+  const runWatch = (target: string, commit?: string) => ({ id: "w2", kind: "github", subject: "run", target, state: "armed", createdAt: "", ...(commit ? { commit } : {}) })
+  const sha = "3f9e2c1d55aa00112233445566778899aabbccdd"
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app@3f9e2c1", `acme/app@${sha}`)] })), 0, "before binding, the registered commit matches the fence's abbreviation")
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", `acme/app@${sha}`)] })), 0, "after binding, the registration still answers to its commit")
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/43")] })), -1, "a watch registered by run id answers to its run alone, whatever commit it ran on")
+  assert.equal(liveRestIndex([run, rested, human], view({ watches: [runWatch("acme/app/actions/runs/42", "acme/app@aaaaaaa11112222")] })), -1, "a registration on another commit does not")
 })
