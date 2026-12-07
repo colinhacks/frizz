@@ -827,6 +827,13 @@ const FAB_PX = 56
 const FAB_GAP_PX = 16
 const FAB_CLEARANCE = FAB_PX + FAB_GAP_PX
 
+/** Whether the Queue can draw empty before its board arrives (MobileBoard's queueKnownEmpty): the rail's
+ *  counts say nothing is queued, and the Queue drew no rows the last time it showed. The counts leave out a
+ *  pinned thread at rest, which the remembered length counts with its open shelf. */
+export function queueKnownEmptyBeforeBoard(queued: number | undefined, rememberedRows: number | null): boolean {
+  return queued === 0 && (rememberedRows ?? 0) === 0
+}
+
 // The drawer stack and the modals stay the App's, and the restart overlay the PageFrame's that App
 // stands in: they are identical on both shells and mounting them twice would stack two of everything.
 export function MobileBoard() {
@@ -1074,9 +1081,10 @@ export function MobileBoard() {
   // as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing
   // moves; if a row arrived in between, it arrives as any first row does and the aurora fades under it.
   // Under Show's asks alone a zero still holds (the asks are a part of what `queued` counts). A pinned
-  // thread at rest is not counted, so its shelf arrives with the board, over the fading aurora.
+  // thread at rest is not counted, so a zero is no answer for a Queue that drew rows last time: its open
+  // shelf is in the length it remembers (placeholderRows), and its placeholder stays until the board lands.
   const scopeCounts = scopeProject ? projectCounts.data?.[scopeProject.id] : undefined
-  const queueKnownEmpty = !board && scopeCounts?.queued === 0
+  const queueKnownEmpty = !board && queueKnownEmptyBeforeBoard(scopeCounts?.queued, placeholderRows)
   // The Queue list proper: not a status view, and only once the board has loaded (before then its
   // placeholder stands in), or once the counts say it is empty.
   const onQueue = onQueueTab && (!!board || queueKnownEmpty)
