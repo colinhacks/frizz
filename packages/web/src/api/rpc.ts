@@ -2,7 +2,7 @@ import { noteServerBootId } from "./boot.ts"
 import { evictExpiredRemoteSession } from "./signOut.ts"
 import { store } from "../store.ts"
 import { PROCEDURES, type Api, type ProcType, type RpcCallOpts } from "./contract.ts"
-import { FRIZZ_ROUTE_PREFIX, RPC_CALL_HEADER } from "@frizz/shared"
+import { FRIZZ_ROUTE_PREFIX, RELAY_UNSENT_TEXTS, RPC_CALL_HEADER } from "@frizz/shared"
 import { apiBase, isConsolePath, projectApiBase } from "../lib/base-path.ts"
 import { splitThreadKey, threadKey } from "../lib/threadKey.ts"
 
@@ -48,6 +48,9 @@ function markUnreachable<E>(error: E): E {
  * (GitPush.tsx re-reads the branch); every other one at least says what is known.
  */
 export const LOST_ANSWER_MESSAGE = "Lost contact with Frizz before it answered, so it may have gone through."
+
+/** A write the relay refused before forwarding it (shared RELAY_UNSENT_TEXTS): it provably did not happen. */
+export const UNSENT_MESSAGE = "Couldn't reach Frizz, so this didn't go through."
 
 /**
  * What answered instead of the board, when it said so in one short plain-text line: the relay's `The board did
@@ -99,6 +102,10 @@ export async function parseRpcResponse(res: Response, name: string): Promise<unk
     const status = `HTTP ${res.status}${reason ? `: ${reason}` : ""}`
     const unreachable = res.status === 502 || res.status === 503 || res.status === 504
     const mutation = (PROCEDURES as Record<string, ProcType | undefined>)[name] === "mutation"
+    // The relay's offline and ownership answers come before it forwards anything, so a write that got one
+    // never reached the board: safe to send again, and not a "may have gone through".
+    const unsent = unreachable && reason !== null && RELAY_UNSENT_TEXTS.has(reason)
+    if (unsent && mutation) throw markUnreachable(markRetryable(new Error(`${UNSENT_MESSAGE} (${status})`)))
     const error = new Error(unreachable && mutation ? `${LOST_ANSWER_MESSAGE} (${status})` : `RPC ${name} returned a non-JSON response (${status})`)
     throw unreachable ? markUnreachable(error) : error
   }
@@ -264,7 +271,7 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     // RPC_CALL_HEADER: the board's word that it asked, which a LAN board needs from a read (shared/routes.ts).
     const res = await fetch(url.toString(), { headers: { [RPC_CALL_HEADER]: "1" }, signal: opts?.signal, priority: queryPriority(name) }).catch(unanswered(type, opts))
     noteServerBootId(res.headers.get("x-frizz-boot")) // notice a server restart on any RPC roundtrip
-    return finish(await parseRpcResponse(res, name))
+    return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))
   }
   const res = await fetch(`${base}/rpc/${name}`, {
     method: "POST",
@@ -273,7 +280,8 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     signal: opts?.signal,
   }).catch(unanswered(type, opts))
   noteServerBootId(res.headers.get("x-frizz-boot"))
-  return finish(await parseRpcResponse(res, name))
+  // The answer can be cut off after its headers too, and the body read then fails the same way.
+  return finish(await parseRpcResponse(res, name).catch(unanswered(type, opts)))
 }
 
 function rpcProxy(project?: string): Api {
