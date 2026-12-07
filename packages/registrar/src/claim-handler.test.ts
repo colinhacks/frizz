@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { CLAIM_LEASE_MS, deriveAnonymousClaimName, exportClaimPublicKey, generateClaimIdentity, signClaim } from "@frizz/shared"
+import { CLAIM_LEASE_MS, deriveAnonymousClaimName, ED25519_ONLY_CUTOFF_MS, exportClaimPublicKey, generateClaimIdentity, signClaim, type ClaimIdentity } from "@frizz/shared"
 import { handleClaim, sweepExpiredClaims, type ClaimDeps, type ClaimRecord } from "./claim-handler.ts"
 
 const NOW = 1_800_000_000_000
@@ -130,7 +130,7 @@ async function ownRandom(identity: CryptoKeyPair, index = 0) {
   return deriveAnonymousClaimName(await exportClaimPublicKey(identity.publicKey), index)
 }
 
-async function claimFor(identity: CryptoKeyPair, name = "colin", port = 9393, issuedAt = NOW) {
+async function claimFor(identity: ClaimIdentity, name = "colin", port = 9393, issuedAt = NOW) {
   return signClaim({ name, port, issuedAt }, identity)
 }
 
@@ -292,7 +292,7 @@ test("a renewal whose token cannot be re-read fails without disturbing the recor
   })
   const identity = await generateClaimIdentity()
   const request = await claimFor(identity)
-  st.rows.set("colin", { ...st.rows.get("colin")!, pubkey: request.pubkey })
+  st.rows.set("colin", { ...st.rows.get("colin")!, pubkey: request.pubkey, pq: request.pq! })
 
   const cf = fakeCloudflare("tunnelToken")
   const result = await handleClaim(request, deps({ api: cf.api, store: st.store }))
@@ -737,7 +737,7 @@ test("a RENEWAL is never refused for a full namespace", async () => {
   const identity = await generateClaimIdentity()
   const request = await claimFor(identity, "mine")
   const st = fakeStore({
-    mine: { pubkey: request.pubkey, tunnelId: "t1", port: 9393, claimedAt: NOW, renewedAt: NOW },
+    mine: { pubkey: request.pubkey, pq: request.pq!, tunnelId: "t1", port: 9393, claimedAt: NOW, renewedAt: NOW },
     other: { pubkey: "p2", tunnelId: "t2", port: 1, claimedAt: NOW, renewedAt: NOW },
   })
   const renewed = await handleClaim(request, deps({ api: cf.api, store: st.store, maxNames: 1 }))
@@ -881,7 +881,8 @@ test("a NEW random name must be one of the key's own; a chosen one is told to up
   // A name claimed before the rule, by a launcher that drew it at random, keeps renewing by its key,
   // and comes back to it after a lapse: it is the key's own either way.
   const legacy = "abcdefghijklmnopqrst"
-  st.rows.set(legacy, { pubkey: (await claimFor(identity)).pubkey, tunnelId: "", port: 9393, claimedAt: NOW, renewedAt: NOW })
+  const signed = await claimFor(identity)
+  st.rows.set(legacy, { pubkey: signed.pubkey, pq: signed.pq!, tunnelId: "", port: 9393, claimedAt: NOW, renewedAt: NOW })
   const renewed = await handleClaim(await claimFor(identity, legacy), d)
   assert.equal(renewed.status, 200)
   assert.equal("renewed" in renewed.body && renewed.body.renewed, true)
@@ -1003,4 +1004,115 @@ test("a claim refused late releases nothing: a lapsed name stays with its last h
   assert.equal("error" in anyone.body && anyone.body.error, "github-required")
   assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(first)).pubkey)
   assert.equal(st.githubOwners.get(1), "colin")
+})
+
+// ── Post-quantum binding (claim-handler.ts, handleClaim) ───────────────────────────────────────────
+
+/** Inside the migration window, where an unbound name still binds on its key's first hybrid claim. */
+const WINDOW = ED25519_ONLY_CUTOFF_MS - 24 * 60 * 60_000
+
+/** The same Ed25519 key with ITS OWN ML-DSA half dropped, as a board from before signs. */
+const edOnly = (identity: ClaimIdentity): ClaimIdentity => ({ privateKey: identity.privateKey, publicKey: identity.publicKey })
+/** The same Ed25519 key with ANOTHER ML-DSA key: a lost identity-pq.key, or someone who forged Ed25519. */
+const withOtherPostQuantum = async (identity: ClaimIdentity): Promise<ClaimIdentity> => ({ ...(await generateClaimIdentity()), privateKey: identity.privateKey, publicKey: identity.publicKey })
+const errorOf = (outcome: Awaited<ReturnType<typeof handleClaim>>) => ("error" in outcome.body ? outcome.body.error : null)
+
+test("a name claimed with Ed25519 alone binds its key's ML-DSA half on the first hybrid claim, inside the window", async () => {
+  const st = fakeStore()
+  const identity = await generateClaimIdentity()
+  const name = await ownRandom(identity)
+  const d = deps({ api: undefined, store: st.store, now: () => WINDOW })
+  // A board from before claims it: the record has no ML-DSA key.
+  assert.equal((await handleClaim(await claimFor(edOnly(identity), name, 9393, WINDOW - 1000), d)).status, 200)
+  assert.equal(st.rows.get(name)?.pq, undefined)
+  // It updates. Its next claim is a renewal that binds, and moves the claim epoch so a relay location still
+  // caching the unbound record refuses rather than let an Ed25519-only board back in.
+  const bound = await handleClaim(await claimFor(identity, name, 9393, WINDOW), d)
+  assert.equal(bound.status, 200)
+  assert.equal("renewed" in bound.body && bound.body.renewed, true, "binding is a renewal: no devices are signed out")
+  assert.equal(st.rows.get(name)?.pq, identity.pq!.publicKey)
+  assert.equal(st.rows.get(name)?.claimedAt, WINDOW)
+  // And renews like any name after.
+  assert.equal((await handleClaim(await claimFor(identity, name, 9494, WINDOW + 1000), d)).status, 200)
+  assert.equal(st.rows.get(name)?.claimedAt, WINDOW, "an ordinary renewal leaves the epoch alone")
+})
+
+test("a bound name refuses Ed25519 alone, by name, even from its own key and inside the window", async () => {
+  const st = fakeStore()
+  const identity = await generateClaimIdentity()
+  const name = await ownRandom(identity)
+  const d = deps({ api: undefined, store: st.store, now: () => WINDOW })
+  assert.equal((await handleClaim(await claimFor(identity, name, 9393, WINDOW), d)).status, 200)
+  const before = structuredClone(st.rows.get(name))
+  const refused = await handleClaim(await claimFor(edOnly(identity), name, 9393, WINDOW), d)
+  assert.equal(refused.status, 400)
+  assert.equal(errorOf(refused), "post-quantum-required")
+  assert.match("message" in refused.body ? refused.body.message : "", /Update Frizz/u, "a board from before shows this message as it is")
+  assert.deepEqual(st.rows.get(name), before, "a refused claim changed the record")
+})
+
+test("another ML-DSA key under a bound name's Ed25519 key takes nothing from a random name", async () => {
+  // Whoever forged the Ed25519 signature brings an ML-DSA key of their own. So does an owner who lost
+  // identity-pq.key, and nothing tells the two apart, so neither gets the name.
+  const st = fakeStore()
+  const identity = await generateClaimIdentity()
+  const name = await ownRandom(identity)
+  const d = deps({ api: undefined, store: st.store, now: () => WINDOW })
+  assert.equal((await handleClaim(await claimFor(identity, name, 9393, WINDOW), d)).status, 200)
+  const refused = await handleClaim(await claimFor(await withOtherPostQuantum(identity), name, 9393, WINDOW), d)
+  assert.equal(refused.status, 409)
+  assert.equal(errorOf(refused), "pq-key-mismatch")
+  assert.equal(st.rows.get(name)?.pq, identity.pq!.publicKey)
+})
+
+test("past the cutoff a name never bound cannot be bound by its Ed25519 key alone, only taken back by its GitHub account", async () => {
+  const st = fakeStore()
+  const year = NOW - 365 * 86_400_000
+  const github = fakeGithub({ ghu_colin: { id: 4242, login: "colin", createdAt: year } })
+  const d = deps({ api: undefined, store: st.store, github, now: () => NOW })
+  const identity = await generateClaimIdentity()
+  const random = await ownRandom(identity)
+  const pubkey = (await claimFor(identity)).pubkey
+  // Both claimed by a board from before, which never updated in time.
+  st.rows.set(random, { pubkey, tunnelId: "", port: 9393, claimedAt: WINDOW, renewedAt: NOW - 1000 })
+  st.rows.set("colin", { pubkey, tunnelId: "", port: 9393, claimedAt: WINDOW, renewedAt: NOW - 1000, githubId: 4242 })
+  await st.store.writeGithubOwner(4242, "colin")
+
+  const tooLate = await handleClaim(await claimFor(identity, random), d)
+  assert.equal(errorOf(tooLate), "post-quantum-too-late")
+  assert.equal(st.rows.get(random)?.pq, undefined)
+
+  const asked = await handleClaim(await claimFor(identity, "colin"), d)
+  assert.equal(errorOf(asked), "github-required", "a custom name is asked for its account, not refused")
+  const proved = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, identity), d)
+  assert.equal(proved.status, 200)
+  assert.equal(st.rows.get("colin")?.pq, identity.pq!.publicKey)
+  assert.equal(st.rows.get("colin")?.githubId, 4242)
+})
+
+test("a GitHub take-back moves a bound custom name onto the ML-DSA key that proves the account", async () => {
+  const st = fakeStore()
+  const year = NOW - 365 * 86_400_000
+  const github = fakeGithub({ ghu_colin: { id: 4242, login: "colin", createdAt: year } })
+  const d = deps({ api: undefined, store: st.store, github, now: () => NOW })
+  const identity = await generateClaimIdentity()
+  assert.equal((await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, identity), d)).status, 200)
+  // identity-pq.key lost: the machine has a new ML-DSA key under the same Ed25519 key.
+  const restored = await withOtherPostQuantum(identity)
+  assert.equal(errorOf(await handleClaim(await claimFor(restored, "colin"), d)), "github-required")
+  const back = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, restored), d)
+  assert.equal(back.status, 200)
+  assert.equal("renewed" in back.body && back.body.renewed, false, "a fresh claim: the board signs out sessions issued under the old key")
+  assert.equal(st.rows.get("colin")?.pq, restored.pq!.publicKey)
+  // The ML-DSA key it replaced is refused from then on.
+  assert.equal(errorOf(await handleClaim(await claimFor(identity, "colin"), d)), "github-required")
+})
+
+test("inside the window a board from before still claims a new name, with no ML-DSA key", async () => {
+  const st = fakeStore()
+  const identity = await generateClaimIdentity({ postQuantum: false })
+  const name = await ownRandom(identity)
+  const outcome = await handleClaim(await claimFor(identity, name, 9393, WINDOW), deps({ api: undefined, store: st.store, now: () => WINDOW }))
+  assert.equal(outcome.status, 200)
+  assert.equal(st.rows.get(name)?.pq, undefined)
 })

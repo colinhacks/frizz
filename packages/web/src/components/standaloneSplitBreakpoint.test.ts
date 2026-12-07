@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs"
 import { SPLIT_MIN_PX } from "../lib/breakpoints.ts"
 import { SHEET_BASE_WIDTH } from "../lib/sheet.ts"
 import type { CSSProperties } from "react"
-import { layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
+import { FULL_THREAD_COLUMN_CLASS, layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { parseStoredPrefs } from "../lib/prefs.ts"
 
 // WHERE /full BECOMES TWO COLUMNS IS ONE NUMBER, AND IT LIVES IN TWO PLACES.
@@ -59,6 +59,9 @@ test("the split is drawn by the `split:` variant alone — no stray `md:` on the
     const uses = page.match(new RegExp(String.raw`md:[\w-]*\[var\(` + varName + String.raw`\)\]|md:block[^"]*` + varName, "g"))
     assert.equal(uses, null, `${varName} must be gated by \`split:\`, never \`md:\` — found ${uses?.join(", ")}`)
   }
-  assert.ok(page.includes("split:w-[var(--full-thread)]"), "the wide column is behind `split:`")
+  // The column's classes are one constant, which the page and its chunk's placeholder (lazySurfaces.tsx) both draw.
+  assert.ok(page.includes("FULL_THREAD_COLUMN_CLASS"), "the page draws the shared column")
+  assert.ok(FULL_THREAD_COLUMN_CLASS.includes("split:w-[var(--full-thread)]"), "the wide column is behind `split:`")
+  assert.doesNotMatch(FULL_THREAD_COLUMN_CLASS, /\bmd:/, "the column has no stray `md:`")
   assert.ok(page.includes("split:block"), "the rail/pane region is behind `split:`")
 })

@@ -43,13 +43,17 @@ test("a listing holds a folder's subfolders by name, marks repos and projects, a
   }
 })
 
-test("inside a checkout, adding registers the checkout, and says so", async () => {
+// What the footer's add names is the folder on screen. One inside a checkout is asked about when it is
+// added (router projectAdd), never swapped for the checkout here, where nothing would say why.
+test("adding names the folder shown, inside a checkout too", async () => {
   const { home, folder, done } = sandbox()
   try {
     const app = folder("code/app", { repo: true })
     folder("code/app/packages/web")
+    const packages = join(app, "packages")
     const listing = await listFolder("~/code/app/packages", [{ path: app, slug: "app" }], home)
-    assert.deepEqual(listing.adds, { path: app, name: "app", project: "app" })
+    assert.deepEqual(listing.adds, { path: packages, name: "packages", project: null })
+    assert.deepEqual((await listFolder("~/code/app", [{ path: app, slug: "app" }], home)).adds, { path: app, name: "app", project: "app" })
     assert.deepEqual((await listFolder("~", [], home)).adds, { path: home, name: "~", project: null })
   } finally {
     done()

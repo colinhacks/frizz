@@ -6,7 +6,7 @@ import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, usePar
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
 import { ProjectGrid } from "./components/ProjectGrid.tsx"
-import { ProjectRail, RAIL_INSET_CLASS } from "./components/ProjectRail.tsx"
+import { ProjectRail, railInsetClass } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
@@ -15,7 +15,7 @@ import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
-import { RAIL_WIDTH_QUERY, useProjectRailOnPage, useProjectRailSetting, useProjectRailVisible } from "./lib/projectRail.ts"
+import { RAIL_WIDTH_QUERY, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
@@ -63,6 +63,7 @@ function RootLayout() {
   // so leaving the page does not rebuild it, but hidden, and the page takes no inset for it. Which pages
   // those are is lib/projectRail.ts `routeShowsRail`, the same answer the rail's own foot reads.
   const railVisible = useProjectRailOnPage()
+  const railStyle = useProjectRailStyle()
   return (
     <TooltipProvider>
       {/* Outside the <Outlet/> on purpose: this is the element that must survive the navigation.
@@ -76,7 +77,7 @@ function RootLayout() {
       {/* `data-page-root` names the page for the page lock's root pin (lib/pageScrollLock pinPageRoot),
           which lifts it by the reader's offset. Named, not found by position: the rail's wrapper above is
           `#root`'s first child whenever the rail is on. */}
-      <div data-page-root="" className={railVisible ? RAIL_INSET_CLASS : undefined}>
+      <div data-page-root="" className={railVisible ? railInsetClass(railStyle) : undefined}>
         <Outlet />
       </div>
       {/* HOSTED BY THE LAYOUT, not by the board: the toaster lived inside <App/>, so `showToast` from
@@ -211,11 +212,11 @@ function GridRoute() {
   // by). Below that width the rail is hidden, so the window keeps the grid, or the kept Console. The setting
   // is the SERVER's answer, waited for: the mirror paints the rail on a first frame and is corrected in
   // place, but a forward cannot be taken back, and a mirror left "shown" by a browser that has not loaded
-  // since the rail was turned off elsewhere forwarded to a board (useProjectRailSetting). A phone's `/`
+  // since the rail was turned off elsewhere forwarded to a board (useProjectRailServerAnswer). A phone's `/`
   // does not depend on the rail, and nor does an address with a query, so neither waits.
   const isMobile = useIsMobile()
   const wide = useMediaQuery(RAIL_WIDTH_QUERY)
-  const railSetting = useProjectRailSetting()
+  const railSetting = useProjectRailServerAnswer()
   const { search, state } = useLocation()
   // An entry marked as the Projects page (GridPage) is the grid whatever the rail says, so it never waits.
   const asksRail = !isMobile && wide && search === "" && projectsPageFrom(state) === null

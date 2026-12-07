@@ -81,7 +81,9 @@ test("GET /claim/<name> says who owns a name via pubkeyHash without leaking the 
   const owned = await worker.fetch(new Request("https://r.frizz.sh/claim/colin"), env(kv))
   assert.equal(owned.status, 200)
   const expectedHash = createHash("sha256").update("owner-key").digest("hex")
-  assert.deepEqual(await owned.json(), { pubkeyHash: expectedHash, renewedAt: 7_200_000 })
+  assert.deepEqual(await owned.json(), { pubkeyHash: expectedHash, postQuantum: false, renewedAt: 7_200_000 })
+  const bound = fakeKv({ "claim:colin": JSON.stringify({ ...row, pq: "PQ-KEY" }) })
+  assert.equal(((await (await worker.fetch(new Request("https://r.frizz.sh/claim/colin"), env(bound))).json()) as { postQuantum: boolean }).postQuantum, true)
 
   const free = await worker.fetch(new Request("https://r.frizz.sh/claim/free"), env(kv))
   assert.equal(free.status, 404)

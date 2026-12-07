@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { FolderListing, FolderRow } from "@frizz/shared"
-import { addsAProject, folderSubmit, isPathQuery, mayAddAProject, splitPathQuery } from "./folderBrowse.ts"
+import { addsAProject, folderSubmit, insideReason, isPathQuery, mayAddAProject, splitPathQuery } from "./folderBrowse.ts"
 
 const row = (name: string, repo = false): FolderRow => ({ name, path: `/h/code/${name}`, display: `~/code/${name}`, where: "~/code", repo, project: null })
 const code: FolderListing = {
@@ -62,4 +62,13 @@ test("home and the root are not offered as a project to add, and Enter adds neit
   assert.equal(folderSubmit({ query: "", rows: root.rows, shown: root, placeholder: false }), null)
   for (const display of ["~", "~/", "/", "C:\\", "c:/"]) assert.equal(mayAddAProject(display), false, display)
   for (const display of ["~/code", "~/code/", "/Users", "C:\\code\\"]) assert.equal(mayAddAProject(display), true, display)
+})
+
+test("the ask names what makes the container a project: its version control, or the manifest it holds", () => {
+  assert.deepEqual(insideReason(".git"), { text: "is a Git repository", file: null })
+  assert.deepEqual(insideReason(".jj"), { text: "is a Jujutsu repository", file: null })
+  assert.deepEqual(insideReason(".hg"), { text: "is a Mercurial repository", file: null })
+  assert.deepEqual(insideReason(".svn"), { text: "is a Subversion checkout", file: null })
+  assert.deepEqual(insideReason("package.json"), { text: "has a", file: "package.json" })
+  assert.deepEqual(insideReason("Makefile"), { text: "has a", file: "Makefile" })
 })

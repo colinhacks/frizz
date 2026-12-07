@@ -32,7 +32,7 @@ import { Tooltip } from "./Tooltip.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -309,9 +309,6 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
       cancel: () => reinstate(slug),
       sent: () => paneAfterSend(slug),
     },
-    // Full screen is one click from the open thread at every width: it is how one thread gets the page to
-    // itself (maintainer 2026-11-09). Already there, the header has the door's closing half instead.
-    expand: !folded,
     railBeside,
     queueWindow: opensQueued === true,
   }), [slug, folded, railBeside, opensQueued])
@@ -372,7 +369,7 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
                 ? <div className="flex flex-1 items-center justify-center px-6 text-center text-sm text-muted" role="status">Thread “{slug}” was not found in this project.</div>
                 : <MissingThread slug={slug} />
             ) : (
-              <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
+              <ThreadSkeleton />
             )}
           </div>
           <PaneEdgeToggle side="left" hidden={folded} onToggle={() => setPaneFolded(!folded)} />
@@ -397,7 +394,7 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
 // a knob holding the panel icon. They belong to the line, not to the transcript ("setting this control
 // inside of the content column itself doesn't make semantic sense"), so the dot's centre is the line's;
 // the open knob lies half over the thread's empty margin, clear of the text, and half over the 16px inset
-// of the column beside it. The left one is the header's full-screen door by another name.
+// of the column beside it. The left one is the pane's way to full screen: its header has no door (2026-12-04).
 function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hidden: boolean; onToggle: () => void }) {
   const label = `${hidden ? "Show" : "Hide"} ${side === "left" ? "sidebar" : "artifacts"}`
   // The left one is ⌘\ by another name (PaneLayout's handler), and says so.

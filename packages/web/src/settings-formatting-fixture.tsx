@@ -5,6 +5,7 @@ let settings: Record<string, unknown> = {
   permissionMode: "auto",
   notifications: true,
   projectRail: false,
+  projectRailStyle: "labeled",
   childThreads: false,
 }
 

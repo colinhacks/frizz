@@ -1,5 +1,5 @@
-import { exportClaimPublicKey } from "@frizz/shared/claim";
-import { parseFrame, RELAY_KEEPALIVE_PING, relayHandshakeInput, serializeFrame, type RelayDownFrame, type RelayHandshake, type RelayUpFrame } from "@frizz/shared/relay-protocol";
+import { type ClaimIdentity, exportClaimPublicKey, postQuantumFingerprint, toBase64Url } from "@frizz/shared/claim";
+import { parseFrame, RELAY_KEEPALIVE_PING, relayHandshakeInput, relayHybridHandshakeInput, serializeFrame, type RelayDownFrame, type RelayHandshake, type RelayUpFrame } from "@frizz/shared/relay-protocol";
 import { serveRelayRequest, serveRelayWebSocket, type NestedSession, type RelayedRequest } from "./relay-agent.ts";
 
 /**
@@ -17,8 +17,8 @@ import { serveRelayRequest, serveRelayWebSocket, type NestedSession, type Relaye
 export interface RelayConnectionOptions {
   /** The claimed name, e.g. `ada`. */
   name: string;
-  /** The identity that claimed it. The handshake proves ownership with the same key. */
-  identity: CryptoKeyPair;
+  /** The identity that claimed it. The handshake proves ownership with the same keys, both of them when it has its ML-DSA half. */
+  identity: ClaimIdentity;
   /** The relay's origin, e.g. `https://frizz.sh`. */
   relayOrigin: string;
   /** The supervisor's relay listener on loopback, e.g. `http://127.0.0.1:53124`: see relayListener. */
@@ -116,14 +116,27 @@ export const RELAY_PONG_DEADLINE_MS = 5_000;
 export const RELAY_MAX_OPEN_REQUESTS = 256;
 export const RELAY_MAX_OPEN_SOCKETS = 64;
 
-export async function signRelayHandshake(name: string, identity: CryptoKeyPair, issuedAt: number): Promise<RelayHandshake> {
+/**
+ * The handshake, signed with every key the identity has. `sig` (Ed25519 alone) is what a relay from before
+ * the post-quantum keys checks; `hybridSig` and `pqSig` are what a current one requires of a name whose
+ * ML-DSA key is bound (packages/shared/src/relay-protocol.ts). The ML-DSA public key is not sent: the relay
+ * reads the bound one, which keeps the handshake, which rides in the connect URL, near 6 KB.
+ */
+export async function signRelayHandshake(name: string, identity: ClaimIdentity, issuedAt: number): Promise<RelayHandshake> {
   const pubkey = await exportClaimPublicKey(identity.publicKey);
   const signature = await crypto.subtle.sign(
     { name: "Ed25519" },
     identity.privateKey,
     relayHandshakeInput(name, pubkey, issuedAt) as BufferSource,
   );
-  return { v: 1, name, pubkey, issuedAt, sig: b64url(signature) };
+  const handshake: RelayHandshake = { v: 1, name, pubkey, issuedAt, sig: b64url(signature) };
+  if (!identity.pq) return handshake;
+  const hybrid = relayHybridHandshakeInput(name, pubkey, await postQuantumFingerprint(identity.pq.publicKey), issuedAt);
+  const [hybridSig, pqSig] = await Promise.all([
+    crypto.subtle.sign({ name: "Ed25519" }, identity.privateKey, hybrid),
+    identity.pq.sign(hybrid),
+  ]);
+  return { ...handshake, hybridSig: b64url(hybridSig), pqSig: toBase64Url(pqSig) };
 }
 
 export interface RelayConnection {

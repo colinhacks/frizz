@@ -4,7 +4,7 @@ import { useLocation } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
-import { COLUMNS_QUERY } from "./breakpoints.ts"
+import { COLUMNS_QUERY, SPLIT_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { isGridAddress } from "./router.ts"
@@ -23,21 +23,28 @@ import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
  */
 const MIRROR_KEY = "frizz-project-rail"
 
-/** The mirror's answer, or undefined when this browser has none (a fresh profile, or storage refused). */
-function readMirror(): boolean | undefined {
+/** How the rail draws while it is on (Settings.projectRailStyle). */
+export type ProjectRailStyle = "labeled" | "icons"
+
+/**
+ * The mirror holds `hidden`, `icons` or `labeled`, so the first paint has the rail's WIDTH right too, not
+ * only whether it is there: 57px against 224px is the same layout shift the mirror exists to prevent.
+ * `shown` is what it held before the rail had a style (until 2026-12-04), and reads as the default style.
+ */
+function readMirror(): { on: boolean; style: ProjectRailStyle } {
   try {
-    const kept = localStorage.getItem(MIRROR_KEY)
-    return kept === null ? undefined : kept !== "hidden"
+    const value = localStorage.getItem(MIRROR_KEY)
+    return { on: value !== "hidden", style: value === "icons" ? "icons" : "labeled" }
   } catch {
-    return undefined
+    return { on: true, style: "labeled" }
   }
 }
 
-function writeMirror(shown: boolean) {
+function writeMirror(on: boolean, style: ProjectRailStyle) {
   try {
-    localStorage.setItem(MIRROR_KEY, shown ? "shown" : "hidden")
+    localStorage.setItem(MIRROR_KEY, on ? style : "hidden")
   } catch {
-    // storage unavailable — the next load falls back to shown, the server default
+    // storage unavailable — the next load falls back to the server default, a labeled rail
   }
 }
 
@@ -65,39 +72,62 @@ function writeMirror(shown: boolean) {
  * settings.ts), so the previous project's answer is the right placeholder, not merely a tolerable one.
  */
 export function useProjectRailVisible(): boolean {
-  const fromServer = useSettingsAnswer().data?.projectRail
-  return fromServer === undefined ? (readMirror() ?? true) : fromServer === true
+  return useProjectRailSetting().on
 }
 
-/**
- * THE SERVER'S ANSWER, with no mirror in front of it: undefined until `settingsGet` answers. The mirror is
- * right for a first PAINT, which the next answer corrects in place, and wrong for a decision that cannot be
- * taken back: the rail turned off from another client leaves this browser's mirror saying "shown", and a
- * bare `/` that trusted it forwarded to a board the operator had asked to leave behind (routes.tsx
- * GridRoute, review of colinhacks/frizz#246). Only when the read fails does it fall back to the mirror,
- * then the default, so a caller never waits for good.
- */
-export function useProjectRailSetting(): boolean | undefined {
-  const settings = useSettingsAnswer()
-  const fromServer = settings.data?.projectRail
-  if (fromServer !== undefined) return fromServer === true
-  return settings.isError || settings.data !== undefined ? (readMirror() ?? true) : undefined
-}
-
-function useSettingsAnswer() {
+/** Whether the rail is on, and how it draws: the server's answer, or the mirror's until it arrives. */
+function useProjectRailSetting(): { on: boolean; style: ProjectRailStyle } {
   useLocation()
   const settings = useQuery({
     queryKey: ["settingsGet"],
     queryFn: () => rpc.settingsGet(),
     placeholderData: keepPreviousData,
   })
-  const fromServer = settings.data?.projectRail
+  const on = settings.data?.projectRail
+  const style = settings.data?.projectRailStyle
   // The drawer's save lands in this same cache entry (`setQueryData(["settingsGet"], saved)`), so
   // this re-runs on a flip as well as on a load — the mirror tracks every answer, not just the first.
   useEffect(() => {
-    if (fromServer !== undefined) writeMirror(fromServer === true)
-  }, [fromServer])
-  return settings
+    if (on !== undefined) writeMirror(on === true, style ?? "labeled")
+  }, [on, style])
+  return on === undefined ? readMirror() : { on: on === true, style: style ?? "labeled" }
+}
+
+/**
+ * THE SERVER'S ANSWER, with no mirror in front of it: undefined until `settingsGet` answers. The mirror is
+ * right for a first PAINT, which the next answer corrects in place, and wrong for a decision that cannot be
+ * taken back: the rail turned off from another client leaves this browser's mirror saying it is on, and a
+ * bare `/` that trusted it forwarded to a board the operator had asked to leave behind (routes.tsx
+ * GridRoute, review of colinhacks/frizz#246). Only when the read fails does it fall back to the mirror, so
+ * a caller never waits for good.
+ */
+export function useProjectRailServerAnswer(): boolean | undefined {
+  useLocation()
+  const settings = useQuery({
+    queryKey: ["settingsGet"],
+    queryFn: () => rpc.settingsGet(),
+    placeholderData: keepPreviousData,
+  })
+  const on = settings.data?.projectRail
+  if (on !== undefined) return on === true
+  return settings.isError || settings.data !== undefined ? readMirror().on : undefined
+}
+
+/** The rail's chosen style (Settings.projectRailStyle), for RootLayout's inset. */
+export function useProjectRailStyle(): ProjectRailStyle {
+  return useProjectRailSetting().style
+}
+
+/**
+ * Is the rail drawing LABELED right now: chosen, and the window at the `split` band (1200px) or wider?
+ * Below it a labeled rail draws as icons, because 224px beside the board's sidebar and thread is what a
+ * narrow window cannot spare. The inset (ProjectRail.tsx railInsetClass) switches at the same band in CSS,
+ * so the column and the space reserved for it change together.
+ */
+export function useProjectRailLabeled(): boolean {
+  const style = useProjectRailStyle()
+  const wide = useMediaQuery(SPLIT_QUERY)
+  return style === "labeled" && wide
 }
 
 /**
