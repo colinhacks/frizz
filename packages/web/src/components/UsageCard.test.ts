@@ -165,7 +165,7 @@ test("the account list shows every account's 5h and weekly side by side, the win
   assert.match(row("b"), />Spent</)
   assert.match(cell("c", "weekly"), /data-binding="true"[^>]*text-accent[^>]*>18%/, "the low weekly binds and warns")
   assert.match(cell("c", "5h"), /class="[^"]*text-muted[^"]*"[^>]*>92%/, "the 5h it outlasts is muted")
-  assert.match(cell("d", "5h"), /data-binding="true"[^>]*text-fg\/80[^>]*>60%/)
+  assert.match(cell("d", "5h"), /data-binding="true"[^>]*text-fg[ "][^>]*>60%/)
   assert.match(cell("d", "weekly"), />—$/, "a window the account does not report is a dash")
 })
 

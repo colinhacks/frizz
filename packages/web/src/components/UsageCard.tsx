@@ -368,7 +368,9 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
                   const w = cells[c.span]
                   const pct = left(c.span)
                   if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="justify-self-end pl-1.5 text-muted" title={`No ${c.label} reading for this account`}>—</span>
-                  const tone = pct <= 8 ? "text-danger" : pct <= HEALTHY_MIN ? "text-accent" : w === binding ? "text-fg/80" : "text-muted"
+                  // The binding window in FULL foreground: at fg/80 it sat 12 levels from the muted one in light
+                  // (rgb 84 against 96, 2026-12-07), so the emphasis that carries the gauge's rule did not read.
+                  const tone = pct <= 8 ? "text-danger" : pct <= HEALTHY_MIN ? "text-accent" : w === binding ? "text-fg" : "text-muted"
                   const reset = resetText(w)
                   return (
                     <span key={c.span} data-helper-cell={c.span} data-binding={w === binding || undefined} className={`justify-self-end whitespace-nowrap pl-1.5 tabular-nums ${tone}`} title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}>

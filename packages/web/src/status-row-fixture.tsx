@@ -25,8 +25,9 @@ import "./styles.css"
 //                       for Opus and ignores it for Sonnet
 //   ?state=signedout  — Codex signed out, which renders NO gauge while a Codex model is selected
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
-//   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, a spent one,
-//                       one that needs a sign-in, and an address long enough to truncate
+//   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, one spent on
+//                       its weekly and one on its 5h, one spent with no reading, one bound by a low weekly,
+//                       one with no 5h reading, one that needs a sign-in, and an address long enough to truncate
 //   ?view=settings    — the phone Settings Usage group (the same card, at the phone scale) in place of the row
 //   ?identity=loading|unavailable|gitlab|local|console
 //                                  — gitlab: an owner/repo label with NO githubRepo (a non-GitHub
@@ -82,8 +83,10 @@ const quota =
             accounts: [
               { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100) },
               { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38) },
-              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 71) },
+              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 82) },
+              { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45) },
               { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12).slice(1) },
+              { id: "g", label: "paused@example.com", state: "spent", windows: [] },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
             ],
           },
