@@ -219,7 +219,9 @@ export function CommandPalette() {
             {/* "Home" died with the Home view (the dispatch box is always visible on the queue);
                 "New thread" opens the anywhere-modal. Queue remains as the way back from a status list. */}
             <Item value="new thread create home" onSelect={() => run(() => openNewThread())}>
-              <ActionIcon><Plus size={14} /></ActionIcon>
+              {/* The plus's ink fills its box's middle, so at the phone's 15px rows the shared half pixel sets it
+                  0.75px low (real 2x, 2026-12-07); lifted 0.5px there, it reads +0.25px. */}
+              <ActionIcon><Plus size={14} className="phone:-translate-y-[0.5px]" /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">New thread</span>
             </Item>
             <Item value="queue todos inbox pending" onSelect={() => run(() => { closeDrawersById(store.drawers.map((d) => d.id)); store.view = "todos" })}>
