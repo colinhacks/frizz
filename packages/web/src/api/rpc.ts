@@ -155,6 +155,9 @@ export const PROJECT_SCOPED_PROCEDURES: ReadonlySet<string> = new Set([
   // Names its threads in a list, not by a keyed `slug`, so the key cannot route it: All projects makes
   // one call per project through `rpcFor` (ConsoleSidebar.tsx useConsolePinReorder).
   "placePinnedThreads",
+  // The project's outside sessions: the palette asks each project's through `rpcFor` (lib/sessionHistory.ts).
+  "searchSessions",
+  "openSession",
 ])
 
 /** Machine-wide procedures whose input carries a REAL slug that is not this page's thread. */
@@ -197,6 +200,7 @@ function rekeyOutput(name: string, result: unknown, project: string): unknown {
     case "dispatch":
     case "forkThread":
     case "adoptThread":
+    case "openSession":
     case "repairThread": {
       const r = result as { slug?: unknown }
       return { ...r, slug: key(r.slug) }

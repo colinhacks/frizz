@@ -12,13 +12,13 @@ import type { LimitFault } from "./backend/types.ts"
 import { codexLimitFault, codexLimitRecovery } from "./backend/codex-usage-limit.ts"
 import type { ProviderError, ThreadMessageSender, ThreadView } from "@frizz/shared"
 import { NETWORK_PROBE_INTERVAL_MS, networkBlockAutoResumes, networkContinueNotBefore } from "./backend/network-block.ts"
-import { limitFaultResetKey, limitPauseIsStale, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
+import { faultResetInstant, limitFaultIsStale, limitFaultResetKey, mayHaveLiveBackgroundWork, quotaWindowKeyFor, quotaWindowRecovered, scopedQuotaWindow, scopedQuotaWindowRecovered, textResetInstant } from "./backend/usage-limit.ts"
 import { claudeFallbackModel, claudeModelFromLimitName, claudeProfile, normalizeObservedThreadModel } from "./backend/thread-profiles.ts"
 import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from "./wake-store.ts"
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
-import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer } from "./board.ts"
+import { answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
 import { completionsDueForRelay, relayMessage } from "./completion-relay.ts"
 import {
@@ -2163,7 +2163,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   interface LimitCandidate {
     slug: string
     sessionId: string
-    backend: "claude" | "codex"
+    backend: "claude" | "codex" | "opencode"
     fault: LimitFault
   }
   function limitCandidates(nowMs: number): LimitCandidate[] {
@@ -2180,13 +2180,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // The boot guard, and the same age policy the board renders — so a card never promises a wake
       // the waker has already written off. A Codex fault names no window, but Codex meters a weekly
       // one (on a Pro account it is the only one reported, 2026-10-21), so its bound is the weekly
-      // span: the unknown window's 5h would write off every weekly cap more than 41h from its reset.
-      // The live capacity reading, not this clock, decides when it wakes.
-      if (limitPauseIsStale(fault.codex ? "weekly" : fault.window, Date.parse(fault.at), nowMs)) continue
+      // span (limitFaultIsStale). The live capacity reading, not this clock, decides when it wakes.
+      if (limitFaultIsStale(fault, nowMs)) continue
       out.push({
         slug: row.slug,
         sessionId: row.session_id,
-        backend: row.backend === "codex" ? "codex" : "claude",
+        backend: row.backend === "codex" ? "codex" : row.backend === "opencode" ? "opencode" : "claude",
         fault,
       })
     }
@@ -2223,6 +2222,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     nowMs: number,
   ): boolean | undefined {
     const faultAtMs = Date.parse(c.fault.at)
+
+    // OpenCode reports no quota to read (opencode-usage.ts), so the reset its error stated is the one
+    // trigger. A fault with no stated reset never reaches here: opencodeLimitFault mints none.
+    if (c.backend === "opencode") {
+      const resetAt = faultResetInstant(c.fault)
+      return resetAt === undefined ? undefined : nowMs >= resetAt + LIMIT_RESUME_GRACE_MS
+    }
     const provider = quota?.[c.backend]
 
     if (c.backend === "codex") {
@@ -2484,8 +2490,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       //
       // Only a thread Frizz may restart can move: the switch reaches a fresh process and nothing else, the
       // same fail-closed reading modelFallbackFor makes. Such a thread neither asks nor is answered.
-      const movable = deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug))
-      const answering = movable ? deps.accountHandover?.switchedSince(c.backend, c.fault) : undefined
+      // OpenCode has no account helper protocol (account-helper.ts speaks for Claude and Codex), so its
+      // threads wait for their own reset.
+      const helper = c.backend !== "opencode" && deps.accountHandover !== undefined && !mayHaveLiveBackgroundWork(deps.tailer.get(c.slug)) ? c.backend : undefined
+      const answering = helper ? deps.accountHandover?.switchedSince(helper, c.fault) : undefined
       const switched = answering && resumedBySwitch.get(c.slug) !== answering.atMs ? answering : undefined
       // A model-scoped cap the thread can simply step down from needs no recovery at all — the account
       // is not out of capacity, this model is. Everything else waits for its window.
@@ -2496,12 +2504,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // the thread is held and the next tick reads it. With no helper configured nothing is asked, and
         // both paths are exactly what they were without one.
         if (fallback) {
-          if (movable && deps.accountHandover?.requestHandover(c.backend, c.fault)) continue
+          if (helper && deps.accountHandover?.requestHandover(helper, c.fault)) continue
         } else if (limitRecovered(c, quota, now()) !== true) {
           // (limitRecovered compares against the current clock: the awaited live request may have
           // STARTED after this tick's original clock sample, and valid post-tick evidence must not read
           // as future data.)
-          if (movable) deps.accountHandover?.requestHandover(c.backend, c.fault)
+          if (helper) deps.accountHandover?.requestHandover(helper, c.fault)
           continue
         }
       }
@@ -2523,6 +2531,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           : fallback
           ? `${fallback.capped} limit — restarting on ${fallback.label} (interrupted ${c.fault.at})`
           : c.backend === "codex" ? `Codex capacity recovered (interrupted ${c.fault.at})`
+          : c.backend === "opencode" ? `OpenCode ${c.fault.window === "unknown" ? "usage" : c.fault.window} limit reset (interrupted ${c.fault.at})`
           : `${c.fault.window} usage limit reset (interrupted ${c.fault.at})`,
       }, nowMs).delivery
       log(`waker: queued ${c.slug} — ${item.reason}`)
@@ -5133,7 +5142,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (!deps.storage.recordCommandWatchRun(w.id, { atMs, outcome: result.outcome, exitCode: result.exitCode, output: result.output })) return
     if (result.outcome !== "exit" || result.exitCode !== 0) return
     const current = deps.storage.getCommandWatch(w.id)
-    const row = deps.storage.getSession(w.thread_slug)
+    // The OWNER AT COMPLETION, read off the row: a takeover (storage takeOverThread) that moved this
+    // check while it ran moved who the pass belongs to. `w` is the row as it was when the run started.
+    const owner = current?.thread_slug ?? w.thread_slug
+    const row = deps.storage.getSession(owner)
     // PASSED. Wake THEN settle, for the expiry's reason: a crash between leaves the row armed, the next
     // server runs the check again, and the second pass's wake dedupes against the first by its id.
     if (threadIsLive(row)) {
@@ -5152,7 +5164,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       )
     }
     deps.storage.settleCommandWatch(w.id, "passed", atMs)
-    log(`waker: settled ${w.thread_slug} — monitor ${w.id} passed`)
+    log(`waker: settled ${owner} — monitor ${w.id} passed`)
     kick()
   }
 
@@ -5208,6 +5220,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   function evalMonitor(service: CommandWatchService, w: CommandWatchRow, nowMs: number): void {
     const live = monitors.get(w.id)
+    // A TAKEOVER moved the row to another thread (router takeoverThread). The script keeps running, and
+    // its events go to whoever owns the row now, not to the thread that started it, which is archived.
+    if (live && live.slug !== w.thread_slug) live.slug = w.thread_slug
     const row = deps.storage.getSession(w.thread_slug)
     // An ARCHIVED thread's monitor stays armed, as its checks do, but its script does not run: nothing can
     // be woken. Reopened, the next pass starts it again.
@@ -5267,6 +5282,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       return
     }
     const w = deps.storage.getCommandWatch(live.id)
+    if (w && w.thread_slug !== live.slug) live.slug = w.thread_slug // moved by a takeover, see evalMonitor
     const row = deps.storage.getSession(live.slug)
     if (!w || !threadIsLive(row)) return
     enqueueCommandWatchWake(
@@ -5291,6 +5307,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // script exits, only when the server does.
     const w = deps.storage.getCommandWatch(live.id)
     if (!w || w.state !== "armed") return
+    if (w.thread_slug !== live.slug) live.slug = w.thread_slug // moved by a takeover, see evalMonitor
     if (live.registration) {
       live.registration.exited = { at: new Date(run.finishedAtMs).toISOString(), outcome: run.outcome, exitCode: run.exitCode, output: run.output }
       deps.storage.settleCommandWatch(live.id, "passed", atMs)
@@ -5459,7 +5476,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (q.state === "dismissed") {
           dismissedIds.push(q.id)
           const spec = safeQuestionSpec(q.spec)
-          if (spec) dismissed.push({ question: spec.question, ...(q.handle ? { handle: q.handle } : {}) })
+          const name = wakeQuestionName(q)
+          if (spec) dismissed.push({ question: spec.question, ...(name ? { handle: name } : {}) })
           continue
         }
         // Named by the worker's own id where it has one — the same stamp the board's in-flight card

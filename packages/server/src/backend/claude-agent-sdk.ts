@@ -650,7 +650,7 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
       const source = sources.get(command.name)
       // The wire cap for a typeahead row is tighter than the 4KB the initialize mapper allows a
       // command description — the shared ThreadSkill schema rejects anything past 1024.
-      skills.push({ name: command.name, description: withoutRedundantSource(command.description, source).slice(0, 1024), source })
+      skills.push({ name: command.name, description: withoutRedundantSource(command.description, source).slice(0, 1024), source, ...argumentHintOf(command.argumentHint) })
     }
     return skills
   }
@@ -694,19 +694,20 @@ class RealClaudeQueryHandle implements ClaudeQueryHandle {
       // between them needs its label too.
       this.fetchSkillSources().catch(() => new Map<string, ThreadSkillSource>()),
     ])
-    const commandNames = new Set(boundedArray(commands, "supportedCommands", 1024).map((entry) => {
-      const command = entry && typeof entry === "object" ? entry as { name?: unknown } : {}
-      return typeof command.name === "string" ? command.name : ""
+    // name → argument hint, for every slash command; membership is what makes a skill invocable.
+    const commandHints = new Map(boundedArray(commands, "supportedCommands", 1024).map((entry) => {
+      const command = entry && typeof entry === "object" ? entry as { name?: unknown; argumentHint?: unknown } : {}
+      return [typeof command.name === "string" ? command.name : "", typeof command.argumentHint === "string" ? command.argumentHint : ""] as const
     }))
     const skills: ClaudeSkillInfo[] = []
     for (const [index, entry] of boundedArray(reloaded?.skills, "reloadSkills.skills", 1024).entries()) {
       try {
         const row = objectValue(entry, `reloadSkills.skills[${index}]`)
         const name = safeText(row.name, `reloadSkills.skills[${index}].name`, 512)
-        if (!name || !commandNames.has(name)) continue
+        if (!name || !commandHints.has(name)) continue
         const source = sources.get(name)
         const description = safeText(row.description ?? "", `reloadSkills.skills[${index}].description`, 4 * 1024)
-        skills.push({ name, description: withoutRedundantSource(description, source).slice(0, 1024), source })
+        skills.push({ name, description: withoutRedundantSource(description, source).slice(0, 1024), source, ...argumentHintOf(commandHints.get(name)) })
       } catch { continue }
     }
     return skills
@@ -1987,6 +1988,13 @@ function withoutRedundantSource(description: string, source: ThreadSkillSource |
 // `getContextUsage().skills.skillFrontmatter[].source` reported exactly these four across 48 skills.
 // Anything else answers undefined, so a CLI that grows a fifth root leaves the row unlabelled rather
 // than mislabelled — which is the whole point of the source being optional on the wire.
+// A command's argument hint as a skill row carries it: the key only when there is a hint, capped to the
+// shared schema's 512, so a skill with none reads the same on the wire as before hints were relayed.
+function argumentHintOf(hint: string | undefined): { argumentHint?: string } {
+  const trimmed = hint?.trim()
+  return trimmed ? { argumentHint: trimmed.slice(0, 512) } : {}
+}
+
 function claudeSkillSource(source: string): ThreadSkillSource | undefined {
   if (source === "projectSettings") return "project"
   if (source === "userSettings") return "user"

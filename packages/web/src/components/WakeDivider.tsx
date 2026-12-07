@@ -175,15 +175,16 @@ export function DividerHint({ open }: { open?: boolean }) {
  *  update harn…» finished`. The guillemets sit outside the truncating element, in a gap-less nested
  *  flex, so a clipped title still closes its quote, and the tail — the outcome, which is the news —
  *  survives whole. The lead names the kind of thing, which the divider's icon already does, so it is the
- *  first part to go on a narrow row, with any `note` after the outcome ("(completion relayed)"). The
- *  full title is the hover, for when it was cut. */
-export function DividerQuotedTitle({ lead, title, tail, note }: { lead?: string; title: string; tail?: string; note?: string }) {
+ *  first part to go on a narrow row, with any `note` after the outcome ("(completion relayed)"), unless
+ *  `leadStays`: a lead that says which way something went (ThreadLinkDivider's "Forked from", "Continued
+ *  in") is the meaning, not the kind. The full title is the hover, for when it was cut. */
+export function DividerQuotedTitle({ lead, title, tail, note, leadStays }: { lead?: string; title: string; tail?: string; note?: string; leadStays?: boolean }) {
   // The spaces INSIDE the lead, tail and note are for the text, not the layout: a flex item's edge
   // whitespace draws nothing (the label's gap is what spaces the parts), but without it the row's
   // `textContent` — what find-in-page, a copy and every test read — runs the words together.
   return (
     <>
-      {lead && <span className={`shrink-0 ${WAKE_DIVIDER_WIDE_ONLY}`}>{lead} </span>}
+      {lead && <span className={leadStays ? "shrink-0" : `shrink-0 ${WAKE_DIVIDER_WIDE_ONLY}`}>{lead} </span>}
       <span className="flex min-w-0 items-center" title={title}>
         <span className="shrink-0">«</span>
         <span className="min-w-0 truncate">{title}</span>

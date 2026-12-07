@@ -13,7 +13,7 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
-import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
+import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
@@ -1636,7 +1636,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,
-      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${limitWindowName(p?.window)} — ${resume}`,
+      tip: `${limitPauseLabel(p)} — ${resume}`,
     }
   }
   if (kind === "network") {
@@ -1790,9 +1790,15 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
   // glyph says "at rest" and the popover says what it thinks it is waiting for, which is the one thing
   // the rail cannot show and the operator most wants on hover (maintainer 2026-08-16).
   return {
-    node: <StatusBox>{ellipsisGlyph}</StatusBox>,
+    node: atRestMark(),
     tip: popover(t, "At rest"),
   }
+}
+
+/** The plain at-rest mark: what an outside session wears on the rail, and what the command palette draws
+ *  beside an older one it has not opened yet (CommandPalette "Older sessions"). */
+export function atRestMark(): ReactElement {
+  return <StatusBox>{ellipsisGlyph}</StatusBox>
 }
 
 // THE shared rounded-rect checkbox — the ONE outer shape every status glyph sits in. Its size and the
