@@ -64,9 +64,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS, orBelow = false } = {}) {
   const until = Date.now() + timeoutMs;
   const pids = [];
-  // What may follow the value: the end of the entry, or with `orBelow`, a path separator, so that
+  // What may follow the value is the end of the entry, or with `orBelow` a path separator, so that
   // `value/anything` counts and `value-other` does not.
-  const ends = orBelow ? ["", "/"] : [""];
   if (process.platform === "linux") {
     // Compared as bytes, NUL to NUL: node writes a child's environment as UTF-8, so decoding it any
     // other way would miss a path with a non-ASCII character in it.
@@ -116,14 +115,22 @@ export function pidsWithEnv(name, value, { timeoutMs = PS_TIMEOUT_MS, orBelow = 
   } catch {
     return pids;
   }
-  const entry = `${name}=${value}`;
+  // Variables are separated by spaces, but a value can hold spaces too, so the line is not split.
+  // The whole entry is looked for instead, starting a variable, and must be followed by the end of
+  // the line or a space (the next variable), or with `orBelow` a `/`.
+  const entry = ` ${name}=${value}`;
+  const follows = orBelow ? [" ", "/"] : [" "];
   for (const [pid, line] of withEnv) {
     const args = argsOnly.get(pid);
     // A process that changed between the two listings is left to the next look.
     if (args === undefined || !line.startsWith(args)) continue;
-    // One space-separated word per variable, so the entry is a whole word.
-    const words = line.slice(args.length).split(" ");
-    if (words.some((word) => word.startsWith(entry) && ends.some((end) => (end === "" ? word === entry : word.startsWith(entry + end))))) pids.push(pid);
+    const env = `${line.slice(args.length)} `;
+    for (let at = env.indexOf(entry); at !== -1; at = env.indexOf(entry, at + 1)) {
+      if (follows.includes(env[at + entry.length])) {
+        pids.push(pid);
+        break;
+      }
+    }
   }
   return pids;
 }

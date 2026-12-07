@@ -525,6 +525,22 @@ test("a process is the run's by its environment, not by an argument that spells 
     assert.ok(pidsWithEnv("TMPDIR", parent, { orBelow: true }).includes(viaEnv.pid), "a folder below the value counts with orBelow");
     assert.ok(!pidsWithEnv("TMPDIR", parent).includes(viaEnv.pid), "and only with it");
     assert.ok(!pidsWithEnv("TMPDIR", value.slice(0, -2), { orBelow: true }).includes(viaEnv.pid), "a value that merely starts the same does not");
+    // Where /tmp cannot be written, the run's folder is under os.tmpdir(), which can hold a space.
+    const spaced = path.join(os.tmpdir(), `frizz env space ${process.pid}`);
+    const viaSpaced = spawn(process.execPath, idle, { env: { ...process.env, TMPDIR: path.join(spaced, "nested run") }, stdio: "ignore" });
+    try {
+      let found = false;
+      const until = Date.now() + 10_000;
+      while (!found && Date.now() < until) {
+        found = pidsWithEnv("TMPDIR", path.join(spaced, "nested run")).includes(viaSpaced.pid);
+        if (!found) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.ok(found, "a value with spaces in it is found exactly");
+      assert.ok(pidsWithEnv("TMPDIR", spaced, { orBelow: true }).includes(viaSpaced.pid), "and below one with spaces in it");
+      assert.ok(!pidsWithEnv("TMPDIR", spaced).includes(viaSpaced.pid), "but a folder below is still not an exact match");
+    } finally {
+      viaSpaced.kill("SIGKILL");
+    }
   } finally {
     viaEnv.kill("SIGKILL");
     viaArg.kill("SIGKILL");
