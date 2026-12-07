@@ -270,8 +270,12 @@ function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInsid
       <div className="flex flex-col gap-3 p-4">
         <p className="m-0 text-[12.5px] leading-relaxed text-muted [overflow-wrap:anywhere] phone:text-[14px]">
           <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{container.display}</span> {reason.text}
-          {reason.file ? <> <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{reason.file}</span></> : null}, so Frizz
-          {folder.addable ? " would treat" : " treats"} everything in it as one project.
+          {reason.file ? <> <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{reason.file}</span></> : null}
+          {folder.addable ? (
+            // The default's question, not what Frizz "would" do: that read as if adding the folder still merged it
+            // into the container.
+            <>. Add <span className="font-mono text-[12px] text-fg phone:text-[13.5px]">{folder.name}</span> as its own project?</>
+          ) : ", so Frizz treats everything in it as one project."}
         </p>
         {error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </div>
