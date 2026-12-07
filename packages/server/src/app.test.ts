@@ -458,11 +458,13 @@ test("missing file → 404", () => {
   assert.equal(resolveLocalImage(join(root, "nope.png")).status, 404)
 })
 
-test("/_frizz/local-image route serves an agent screenshot under /tmp end-to-end", async () => {
+test("/_frizz/local-image route serves an agent screenshot under /tmp end-to-end", async (t) => {
   const port = 49_233
   const app = originTestApp(port)
   // A Claude-Code-scratchpad-shaped screenshot under the shared temp tree, driven through the REAL route.
+  // Named /tmp on purpose, so the suite's own TMPDIR does not hold it and it is removed here.
   const scratch = mkdtempSync(join("/tmp", "claude-501-worker-"))
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const shot = join(scratch, "summary-dark-crop.png")
   writeFileSync(shot, PNG)
   const served = await app.request(`http://127.0.0.1:${port}/_frizz/local-image?path=${encodeURIComponent(shot)}`, {
