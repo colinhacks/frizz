@@ -126,11 +126,17 @@ const processes = trackRunProcesses(process.pid, { marker: runTmp });
 // A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
 // leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
 // the exit handler below cleans up as it does for a finished run, then exits as the signal would
-// have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped.
+// have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped. A second signal stops
+// waiting: the handler steps aside and the signal ends the process as it would have without one.
 let stoppedBy = null;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
-    stoppedBy ??= signal;
+    if (stoppedBy) {
+      process.removeAllListeners(signal);
+      process.kill(process.pid, signal);
+      return;
+    }
+    stoppedBy = signal;
     processes.record();
     runner.kill(signal);
   });
@@ -138,21 +144,41 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 
 // One way out for a finished run, a stopped one and one whose runner never started: stop what the
 // run started that is still running, then remove both folders. Their files are in use until then.
+// Stopping is bounded twice over: endAll() gives up after its own SIGTERM and SIGKILL graces, and
+// whatever it is still doing after CLEANUP_CEILING_MS, the folders go and the run ends.
+const CLEANUP_CEILING_MS = 30_000;
 let cleaning = null;
 const cleanUp = () =>
   (cleaning ??= (async () => {
+    let ceiling;
     try {
-      return await processes.endAll();
+      await Promise.race([processes.endAll(), new Promise((resolve) => (ceiling = setTimeout(resolve, CLEANUP_CEILING_MS)))]);
+    } catch {
+      // Stopping what it can is best effort; the folders go regardless.
     } finally {
+      clearTimeout(ceiling);
       fs.rmSync(scratch, { recursive: true, force: true });
       fs.rmSync(runTmp, { recursive: true, force: true });
     }
   })());
 
+// How the run ends once cleanup has run: by letting the event loop empty, never by process.exit().
+// process.exit() joins node's worker threads without tearing the V8 heap down first, so a background
+// compile job that is waiting for a garbage collection at that moment waits forever, and the process
+// with it. A nested run hung that way for 15 minutes (2026-12-07, node 26.12.1: the main thread in
+// uv_thread_join under Environment::Exit, a V8 worker in CollectionBarrier::AwaitCollectionBackground),
+// and ignored SIGTERM, because the handler that would have taken it is JavaScript. A natural exit
+// tears the heap down first, which releases such a job. The timer is the ceiling if something keeps
+// the loop alive all the same; it fires only then.
+function finish(code) {
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 10_000).unref();
+}
+
 runner.on("error", async (err) => {
   console.error(`test runner failed to start: ${err.message}`);
   await cleanUp();
-  process.exit(1);
+  finish(1);
 });
 
 runner.on("exit", async (code, signal) => {
@@ -162,7 +188,7 @@ runner.on("exit", async (code, signal) => {
   } finally {
     await cleanUp();
   }
-  if (stoppedBy) process.exit(128 + os.constants.signals[stoppedBy]);
+  if (stoppedBy) return finish(128 + os.constants.signals[stoppedBy]);
 
   // Each of these already failed its file and said why where the file's output is. Said once more
   // at the end, because that is where a run of six hundred files is read.
@@ -186,14 +212,14 @@ runner.on("exit", async (code, signal) => {
     console.error("  synchronously at exit; the reporter counts what the parent received. A");
     console.error("  shortfall means a child exited with part of its report still in the pipe");
     console.error("  (nodejs/node#64833). Re-run; if it persists, see scripts/test-guard/preload.mjs.");
-    process.exit(1);
+    return finish(1);
   }
 
   if (signal) {
     console.error(`test runner terminated by ${signal}`);
-    process.exit(1);
+    return finish(1);
   }
-  process.exit(code ?? 1);
+  return finish(code ?? 1);
 });
 
 // /tmp keeps socket paths short (see above); os.tmpdir() is the fallback where there is no /tmp,

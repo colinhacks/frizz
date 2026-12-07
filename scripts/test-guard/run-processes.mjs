@@ -26,6 +26,8 @@ import fs from "node:fs";
 const POLL_MS = 500;
 const TERM_GRACE_MS = 5_000;
 const KILL_GRACE_MS = 2_000;
+// No `ps` may hold cleanup up for long: a sync call blocks the loop, and with it every timer.
+const PS_TIMEOUT_MS = 5_000;
 // One column per -o: BSD ps reads everything after `=` as the header, commas included.
 const PS_ARGS = ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart="];
 const PS_ENV = { ...process.env, LC_ALL: "C" };
@@ -42,7 +44,7 @@ export function parsePs(out) {
 
 const readSync = () => {
   try {
-    return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "ignore"] }));
+    return parsePs(execFileSync("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, stdio: ["ignore", "pipe", "ignore"], timeout: PS_TIMEOUT_MS }));
   } catch {
     return null;
   }
@@ -82,6 +84,7 @@ export function pidsWithEnv(name, value) {
       env: { ...process.env, LC_ALL: "en_US.UTF-8" },
       maxBuffer: 256 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: PS_TIMEOUT_MS,
     });
   const byPid = (out) => {
     const lines = new Map();
@@ -146,7 +149,7 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
   const timer = setInterval(() => {
     if (busy) return;
     busy = true;
-    execFile("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV }, (err, out) => {
+    execFile("ps", PS_ARGS, { encoding: "utf8", env: PS_ENV, timeout: PS_TIMEOUT_MS }, (err, out) => {
       busy = false;
       if (!err) record(parsePs(out));
     });

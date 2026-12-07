@@ -227,11 +227,12 @@ test("whatever a run's files leave in the temp folder is gone when the run ends"
 
 // A detached helper, in a process group of its own, as monitor.test.ts and tailer.test.ts start. It
 // must be stopped while its files are still there, so it says, when told to stop, whether they were.
+// With FIXTURE_STUBBORN it ignores SIGTERM, and only SIGKILL ends it.
 const HELPER = [
   'const fs = require("node:fs");',
   'process.on("SIGTERM", () => {',
   '  fs.writeFileSync(`${process.env.FIXTURE_HELPER}.stopped`, fs.existsSync(process.env.FIXTURE_DIR) ? "its folder was there" : "its folder was gone");',
-  "  process.exit(0);",
+  "  if (!process.env.FIXTURE_STUBBORN) process.exit(0);",
   "});",
   "fs.writeFileSync(process.env.FIXTURE_HELPER, String(process.pid));",
   "setInterval(() => {}, 1000);",
@@ -283,49 +284,106 @@ const HELPER_CASES = [
   { name: "a run stopped by Ctrl-C to its process group stops a helper whose launcher exited at once, before it removes the helper's files", launch: "launcher", stop: "group" },
   { name: "a run stopped by a signal to the runner alone stops a helper started without TMPDIR, before it removes the helper's files", launch: "direct", stop: "runner" },
 ];
+/** Starts a guarded run of STARTS_A_HELPER, and waits until its helper is running. */
+async function startHelperRun(scratch, { launch, hang = false, stubborn = false }) {
+  const saw = path.join(scratch, "dir");
+  const helperFile = path.join(scratch, "helper");
+  const fixture = path.join(scratch, "fixture.test.mjs");
+  fs.writeFileSync(fixture, STARTS_A_HELPER.join("\n"));
+  fs.writeFileSync(path.join(scratch, "helper.cjs"), HELPER.join("\n"));
+  fs.writeFileSync(path.join(scratch, "launcher.cjs"), LAUNCHER.join("\n"));
+  const env = {
+    ...process.env,
+    FIXTURE_SAW: saw,
+    FIXTURE_HELPER: helperFile,
+    FIXTURE_HELPER_SCRIPT: path.join(scratch, "helper.cjs"),
+    FIXTURE_LAUNCHER: path.join(scratch, "launcher.cjs"),
+    FIXTURE_LAUNCH: launch,
+    ...(hang ? { FIXTURE_HANG: "1" } : {}),
+    ...(stubborn ? { FIXTURE_STUBBORN: "1" } : {}),
+  };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.FRIZZ_TEST_LEDGER;
+  delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
+  // Detached, so the run has a process group of its own to signal, as a terminal's would be.
+  const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), fixture], { cwd: root, env, stdio: "ignore", detached: true });
+  const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal, at: Date.now() })));
+  const deadline = Date.now() + 60_000;
+  while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(fs.existsSync(saw), "the fixture started its helper and made its folder");
+  return {
+    child,
+    exited,
+    runTmp: path.dirname(fs.readFileSync(saw, "utf8")),
+    helper: Number(fs.readFileSync(helperFile, "utf8")),
+    stopped: () => (fs.existsSync(`${helperFile}.stopped`) ? fs.readFileSync(`${helperFile}.stopped`, "utf8") : "it was never told to stop"),
+  };
+}
+
 for (const { name, launch, stop } of HELPER_CASES) {
   test(name, { skip: process.platform === "win32" }, async () => {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-helper-"));
-    const saw = path.join(scratch, "dir");
-    const helperFile = path.join(scratch, "helper");
     let helper = 0;
     try {
-      const fixture = path.join(scratch, "fixture.test.mjs");
-      fs.writeFileSync(fixture, STARTS_A_HELPER.join("\n"));
-      fs.writeFileSync(path.join(scratch, "helper.cjs"), HELPER.join("\n"));
-      fs.writeFileSync(path.join(scratch, "launcher.cjs"), LAUNCHER.join("\n"));
-      const env = {
-        ...process.env,
-        FIXTURE_SAW: saw,
-        FIXTURE_HELPER: helperFile,
-        FIXTURE_HELPER_SCRIPT: path.join(scratch, "helper.cjs"),
-        FIXTURE_LAUNCHER: path.join(scratch, "launcher.cjs"),
-        FIXTURE_LAUNCH: launch,
-        ...(stop ? { FIXTURE_HANG: "1" } : {}),
-      };
-      delete env.NODE_TEST_CONTEXT;
-      delete env.FRIZZ_TEST_LEDGER;
-      delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
-      // Detached, so the run has a process group of its own to signal, as a terminal's would be.
-      const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), fixture], { cwd: root, env, stdio: "ignore", detached: true });
-      const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
-      const deadline = Date.now() + 60_000;
-      while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-      assert.ok(fs.existsSync(saw), "the fixture started its helper and made its folder");
-      const runTmp = path.dirname(fs.readFileSync(saw, "utf8"));
-      helper = Number(fs.readFileSync(helperFile, "utf8"));
-
-      if (stop) process.kill(stop === "runner" ? child.pid : -child.pid, "SIGINT");
-      assert.equal(await exited, stop ? 130 : 0, stop ? "the run exits as Ctrl-C would have ended it" : "the run passes");
+      const run = await startHelperRun(scratch, { launch, hang: Boolean(stop) });
+      helper = run.helper;
+      if (stop) process.kill(stop === "runner" ? run.child.pid : -run.child.pid, "SIGINT");
+      const { code } = await run.exited;
+      assert.equal(code, stop ? 130 : 0, stop ? "the run exits as Ctrl-C would have ended it" : "the run passes");
       assert.equal(running(helper), false, "the helper was stopped before the run ended");
-      assert.equal(fs.existsSync(`${helperFile}.stopped`) ? fs.readFileSync(`${helperFile}.stopped`, "utf8") : "it was never told to stop", "its folder was there");
-      assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
+      assert.equal(run.stopped(), "its folder was there");
+      assert.equal(fs.existsSync(run.runTmp), false, `${run.runTmp} was removed`);
     } finally {
       if (helper && running(helper)) process.kill(helper, "SIGKILL");
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 }
+
+// Every wait in cleanup has an end. A helper that ignores SIGTERM is killed after the grace, and a
+// second Ctrl-C does not wait even that long.
+test("a helper that ignores SIGTERM is killed after the grace, and the run still ends", { skip: process.platform === "win32" }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-stubborn-"));
+  let helper = 0;
+  try {
+    const run = await startHelperRun(scratch, { launch: "launcher", stubborn: true });
+    helper = run.helper;
+    const { code } = await run.exited;
+    assert.equal(code, 0, "the run passes");
+    assert.equal(run.stopped(), "its folder was there", "it was asked first");
+    assert.equal(running(helper), false, "then killed");
+    assert.equal(fs.existsSync(run.runTmp), false, `${run.runTmp} was removed`);
+  } finally {
+    if (helper && running(helper)) process.kill(helper, "SIGKILL");
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("a second Ctrl-C ends a run that is still waiting on its cleanup", { skip: process.platform === "win32" }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-twice-"));
+  let helper = 0;
+  let runTmp = "";
+  try {
+    const run = await startHelperRun(scratch, { launch: "launcher", hang: true, stubborn: true });
+    helper = run.helper;
+    runTmp = run.runTmp;
+    process.kill(-run.child.pid, "SIGINT");
+    // Cleanup is now waiting out the SIGTERM grace on a helper that will not go.
+    const deadline = Date.now() + 10_000;
+    while (run.stopped() === "it was never told to stop" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(run.stopped(), "its folder was there", "cleanup had started on the helper");
+    const second = Date.now();
+    process.kill(run.child.pid, "SIGINT");
+    const { signal, at } = await run.exited;
+    assert.equal(signal, "SIGINT", "the second Ctrl-C ended it");
+    assert.ok(at - second < 2_000, `at once, not after the grace: ${at - second}ms`);
+  } finally {
+    if (helper && running(helper)) process.kill(helper, "SIGKILL");
+    // Forced out, the run leaves its folder: that is the price of the second Ctrl-C.
+    if (runTmp) fs.rmSync(runTmp, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
 
 test("a process is the run's by its environment, not by an argument that spells the same thing", { skip: process.platform === "win32" }, async () => {
   // Non-ASCII on purpose: where /tmp cannot be written, the run's folder is under os.tmpdir(), which
@@ -334,7 +392,9 @@ test("a process is the run's by its environment, not by an argument that spells 
   const value = path.join(os.tmpdir(), `frizz-env-café-${process.pid}`);
   const idle = ["-e", "setInterval(() => {}, 1000)"];
   const viaEnv = spawn(process.execPath, idle, { env: { ...process.env, TMPDIR: value }, stdio: "ignore" });
-  const viaArg = spawn(process.execPath, [...idle, `TMPDIR=${value}`], { stdio: "ignore" });
+  // `ps` escapes non-ASCII bytes under LC_ALL=C, so readiness is read off an ASCII token of its own.
+  const ready = `frizz-env-ready-${process.pid}`;
+  const viaArg = spawn(process.execPath, [...idle, `TMPDIR=${value}`, ready], { stdio: "ignore" });
   try {
     const shows = (pid, text) => {
       try {
@@ -347,11 +407,11 @@ test("a process is the run's by its environment, not by an argument that spells 
     let pids = [];
     while (Date.now() < deadline) {
       pids = pidsWithEnv("TMPDIR", value);
-      if (pids.includes(viaEnv.pid) && shows(viaArg.pid, `TMPDIR=${value}`)) break;
+      if (pids.includes(viaEnv.pid) && shows(viaArg.pid, ready)) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.ok(pids.includes(viaEnv.pid), "the process whose environment holds it is found");
-    assert.ok(shows(viaArg.pid, `TMPDIR=${value}`), "the other one is running with the argument");
+    assert.ok(shows(viaArg.pid, ready), "the other one is running with the argument");
     assert.ok(!pidsWithEnv("TMPDIR", value).includes(viaArg.pid), "an argument is not an environment");
   } finally {
     viaEnv.kill("SIGKILL");
