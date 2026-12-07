@@ -39,6 +39,24 @@ export type SettingsWrite = { project: string | undefined; settings: Settings }
  * only one still debouncing: toggling a switch on and off while Frizz was unreachable stored the first value
  * (Pullfrog on colinhacks/frizz#254).
  */
+/** The key a project's saves are counted under: `undefined` is this page's own project. */
+const projectKey = (project: string | undefined) => project ?? ""
+
+/** Which save is each project's newest. A save to one project supersedes nothing of another's. */
+export class SaveSequence {
+  private readonly newest = new Map<string, number>()
+  private sent = 0
+  /** Number a save as its project's newest. */
+  begin(project: string | undefined): number {
+    const id = ++this.sent
+    this.newest.set(projectKey(project), id)
+    return id
+  }
+  isNewest(project: string | undefined, id: number): boolean {
+    return this.newest.get(projectKey(project)) === id
+  }
+}
+
 export function mayReplaySave(error: unknown, { superseded, retries }: { superseded: boolean; retries: number }): boolean {
   return !superseded && isRetryableRpcError(error) && retries < MAX_RETRIES
 }
@@ -76,12 +94,15 @@ export function useSettingsAutosave() {
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   const inflight = useRef(0)
   const linger = useRef<number | undefined>(undefined)
-  const retries = useRef(0)
-  // Which flush is the newest, so a failed save knows whether one was queued after it (`mayReplaySave`).
-  const latest = useRef(0)
-  // `flush` schedules its own retry, so it needs a handle to itself that doesn't make the callback
+  // Per project, keyed by `projectKey`: how often its failed save was sent again, and which send is its newest,
+  // so a failed save knows whether a newer one for the same project followed it (`mayReplaySave`). Per
+  // project, because the Console keeps this hook while the prompt box's chip moves between projects, and
+  // a save to one project supersedes nothing of another's (Pullfrog on colinhacks/frizz#254).
+  const retries = useRef(new Map<string, number>())
+  const sequence = useRef(new SaveSequence())
+  // `send` schedules its own retry, so it needs a handle to itself that doesn't make the callback
   // depend on its own identity. Assigned immediately below.
-  const flushRef = useRef<() => void>(() => {})
+  const sendRef = useRef<(next: SettingsWrite) => void>(() => {})
   // A react-query mutation rather than a bare RPC so the write is visible to `useIsMutating` — and it
   // stays in the mutation cache after this surface unmounts, so a flush-on-close is still counted.
   const write = useMutation({ mutationKey: [...SETTINGS_WRITE_KEY], mutationFn: writeSettings })
@@ -89,13 +110,12 @@ export function useSettingsAutosave() {
   writeRef.current = write
   const queryClient = useQueryClient()
 
-  const flush = useCallback(() => {
-    if (timer.current !== undefined) window.clearTimeout(timer.current)
-    timer.current = undefined
-    const next = pending.current
-    if (!next) return
-    pending.current = null
-    const mine = ++latest.current
+  const send = useCallback((next: SettingsWrite) => {
+    const key = projectKey(next.project)
+    const mine = sequence.current.begin(next.project)
+    // A newer value for the same project, debouncing or already chained, supersedes this payload entirely,
+    // so replaying the stale one would undo the newer edit.
+    const superseded = () => !sequence.current.isNewest(next.project, mine) || (pending.current !== null && projectKey(pending.current.project) === key)
     inflight.current += 1
     setState("saving")
     chain.current = chain.current
@@ -104,7 +124,7 @@ export function useSettingsAutosave() {
         // Publish the server's validated copy rather than racing queued writes with a refetch.
         queryClient.setQueryData(settingsQuery(next.project).queryKey, saved)
         inflight.current -= 1
-        retries.current = 0
+        retries.current.delete(key)
         if (inflight.current > 0 || pending.current) return
         setState("saved")
         if (linger.current !== undefined) window.clearTimeout(linger.current)
@@ -113,21 +133,32 @@ export function useSettingsAutosave() {
       .catch((error: unknown) => {
         inflight.current -= 1
         setState("error")
-        // A newer value queued behind this one, debouncing or already chained, supersedes this payload
-        // entirely, so replaying the stale one would undo the newer edit.
-        if (!mayReplaySave(error, { superseded: pending.current !== null || latest.current !== mine, retries: retries.current })) return
-        retries.current += 1
-        pending.current = next
-        timer.current = window.setTimeout(flushRef.current, RETRY_DELAY_MS)
+        const tries = retries.current.get(key) ?? 0
+        if (!mayReplaySave(error, { superseded: superseded(), retries: tries })) return
+        retries.current.set(key, tries + 1)
+        // Its own timer, not the debounce's: a save for another project may be debouncing meanwhile, and
+        // putting this one in `pending` would drop it.
+        window.setTimeout(() => {
+          if (!superseded()) sendRef.current(next)
+        }, RETRY_DELAY_MS)
       })
   }, [])
-  flushRef.current = flush
+  sendRef.current = send
+
+  const flush = useCallback(() => {
+    if (timer.current !== undefined) window.clearTimeout(timer.current)
+    timer.current = undefined
+    const next = pending.current
+    if (!next) return
+    pending.current = null
+    send(next)
+  }, [send])
 
   const queue = useCallback(
     (settings: Settings, debounce = false) => {
       if (pending.current && pending.current.project !== project) flush()
       pending.current = { project, settings }
-      retries.current = 0
+      retries.current.delete(projectKey(project))
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
       if (!debounce) return flush()

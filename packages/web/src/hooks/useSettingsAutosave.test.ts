@@ -3,7 +3,7 @@ import test from "node:test"
 import { QueryClient } from "@tanstack/react-query"
 import type { Settings } from "@frizz/shared"
 import { projectScopedQueryKeyHash } from "../lib/queryKeyScope.ts"
-import { mayReplaySave, settingsQuery, writeSettings } from "./useSettingsAutosave.tsx"
+import { mayReplaySave, SaveSequence, settingsQuery, writeSettings } from "./useSettingsAutosave.tsx"
 import { parseRpcResponse } from "../api/rpc.ts"
 
 // WHOSE SETTINGS A SURFACE EDITS. The agent settings behind the prompt box's gear (permissions, the
@@ -78,4 +78,18 @@ test("a refused save is replayed only while nothing newer was queued after it", 
   assert.equal(mayReplaySave(refused, { superseded: false, retries: 6 }), false, "out of tries")
   const lost = await parseRpcResponse(new Response("The board did not answer: the board disconnected", { status: 504, headers: { "content-type": "text/plain" } }), "settingsSet").then(() => null, (e: unknown) => e)
   assert.equal(mayReplaySave(lost, { superseded: false, retries: 0 }), false, "it may have landed")
+})
+
+// The Console keeps one autosave while the prompt box's chip moves between projects, so a save to another
+// project must leave this one's retry owed (Pullfrog on colinhacks/frizz#254).
+test("a save supersedes only an earlier save of its own project", () => {
+  const sequence = new SaveSequence()
+  const billing = sequence.begin("billing")
+  const docs = sequence.begin("docs-site")
+  assert.equal(sequence.isNewest("billing", billing), true, "a save to docs-site leaves billing's retry owed")
+  assert.equal(sequence.isNewest("docs-site", docs), true)
+  sequence.begin("billing")
+  assert.equal(sequence.isNewest("billing", billing), false, "a newer billing save supersedes it")
+  const page = sequence.begin(undefined)
+  assert.equal(sequence.isNewest(undefined, page), true, "the page's own project is a project too")
 })
