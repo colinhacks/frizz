@@ -6,6 +6,9 @@ import test from "node:test"
 // setting with its value on its row, a row steps into its page in place and ‹ comes back, and Remove
 // project… is the panel's foot. The name's dropdown is a switcher with one way out, to the repo, which stays
 // in view however many projects there are: the switcher scrolls in a band of its own (ProjectCrumb.tsx).
+// On the launcher's unprefixed pages (`/status/active`), whose address names no project, the gear on the
+// desktop and the phone still finds the launcher, and removing it there leaves for the Projects page
+// (ProjectActions.tsx useSlugInView). The test adds the launcher back at its end.
 //
 // Real server, eight projects, the launcher with a github.com origin and a seeded thread so its board draws
 // the status row:
@@ -16,7 +19,7 @@ import test from "node:test"
 //   FRIZZ_PROJECT_SETTINGS_E2E_URL=http://127.0.0.1:<port> nub run test <this file>
 const baseUrl = process.env.FRIZZ_PROJECT_SETTINGS_E2E_URL
 
-type Project = { id: string; slug: string; name: string }
+type Project = { id: string; slug: string; name: string; path: string }
 
 test("every desktop door opens the project's settings panel, whose rows reach their pages and back, and remove", { skip: !baseUrl, timeout: 180_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
@@ -102,6 +105,33 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     await page.waitForSelector(PANEL, { hidden: true, timeout: 10_000 })
     const after = (await api.query("projectsList")) as Project[]
     assert.equal(after.some((p) => p.id === doomed.id), false, "the panel's Remove removed it")
+
+    // THE LAUNCHER'S UNPREFIXED PAGES: the phone's gear is live and opens the launcher's settings…
+    const phone = await browser.newPage()
+    phone.on("pageerror", (e) => errors.push(String(e)))
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await phone.goto(`${baseUrl}/status/active`, { waitUntil: "networkidle2" })
+    await phone.waitForSelector("[data-mobile-project-gear]:not([disabled])", { visible: true, timeout: 15_000 })
+    await phone.tap("[data-mobile-project-gear]")
+    await phone.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-settings-page]", { visible: true })
+    assert.equal(await phone.$eval('[data-mobile-project-sheet] [data-mobile-project-setting-value="name"]', (v) => v.textContent), "app")
+    await phone.close()
+
+    // …and the desktop's, whose Remove there leaves the launcher's board for the Projects page.
+    await page.goto(`${baseUrl}/status/active`, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-status-row] [data-project-settings-gear]:not([disabled])", { visible: true })
+    await page.click("[data-status-row] [data-project-settings-gear]")
+    await onPage("settings")
+    assert.equal(await page.$eval(`${PANEL} [data-project-setting-value="name"]`, (v) => v.textContent), "app")
+    try {
+      await page.click(`${PANEL} [data-project-setting="remove"]`)
+      await onPage("remove")
+      await page.click(`${PANEL} [data-project-settings-remove-go]`)
+      await page.waitForFunction(() => location.pathname === "/", { timeout: 10_000 })
+    } finally {
+      const left = (await api.query("projectsList")) as Project[]
+      if (!left.some((p) => p.path === app.path)) await api.mutate("projectAdd", { path: app.path })
+    }
 
     assert.deepEqual(errors, [])
   } finally {

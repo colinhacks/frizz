@@ -39,7 +39,7 @@ import { slugify, type ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { useBoard } from "../hooks.ts"
-import { PROJECT_PREFIX, projectSlug } from "../lib/base-path.ts"
+import { PROJECT_PREFIX, isConsolePath, projectSlug } from "../lib/base-path.ts"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
@@ -182,7 +182,10 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   const githubRepo = useProjectGithubRepo(project)
   const location = useLocation()
   const navigate = useNavigate()
-  const inView = projectSlug(location.pathname) === project.slug
+  const inView = useSlugInView() === project.slug
+  // A rename moves an address that names the old slug. The launching project's unprefixed pages name none,
+  // and stay where they are.
+  const addressed = projectSlug(location.pathname) === project.slug
 
   // A TASK LATER, not in the dialog's success handler. The handler also raises a toast, which is a store
   // write, and the board under the dialog writes the address from the store (lib/router.ts startRouter) a
@@ -191,7 +194,7 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   // project just removed. A task later, that write has found the address unchanged and done nothing.
   const leave = (to: { pathname: string; search?: string }) => setTimeout(() => navigate(to, { replace: true }), 0)
   const onRenamed = (updated: ProjectCard) => {
-    if (!inView || updated.slug === project.slug) return
+    if (!addressed || updated.slug === project.slug) return
     const from = `${PROJECT_PREFIX}/${project.slug}`
     leave({ pathname: `${PROJECT_PREFIX}/${updated.slug}${location.pathname.slice(from.length)}`, search: location.search })
   }
@@ -236,13 +239,25 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
 }
 
 /**
- * The project the page shows, for the doors that act on the project in view — or null where there is
- * none to act on: the Console, the projects page, and the launching project's unprefixed board (no slug
- * to find it by).
+ * THE SLUG OF THE PROJECT ON SCREEN, one answer for every door that acts on it: the address's, or, on the
+ * launching project's unprefixed pages (`/status/active`), which name no slug, its board's. None on the
+ * Console. The settings gear found its project by the board and the removal that leaves the page by the
+ * address, so removing the launcher from its own unprefixed board left the board open, and the phone's
+ * gear and title stayed inert there (Pullfrog on colinhacks/frizz#234, 2026-12-07).
+ */
+export function useSlugInView(): string | undefined {
+  const { pathname } = useLocation()
+  const board = useBoard()
+  if (isConsolePath(pathname)) return undefined
+  return projectSlug(pathname) ?? board?.projectSlug
+}
+
+/**
+ * The project the page shows, for the doors that act on the project in view (useSlugInView) — or null
+ * where there is none to act on: the Console, or before the list names it.
  */
 export function useCurrentProject(): { project: ProjectCard; home: string | undefined } | null {
-  const { pathname } = useLocation()
-  const slug = projectSlug(pathname)
+  const slug = useSlugInView()
   const list = useProjectsList()
   if (!slug) return null
   const project = list.data?.find((p) => p.slug === slug)
