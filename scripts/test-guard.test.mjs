@@ -340,8 +340,7 @@ for (const { name, launch, stop } of HELPER_CASES) {
   });
 }
 
-// Every wait in cleanup has an end. A helper that ignores SIGTERM is killed after the grace, and a
-// second Ctrl-C does not wait even that long.
+// Every wait in cleanup has an end. A helper that ignores SIGTERM is killed after the grace.
 test("a helper that ignores SIGTERM is killed after the grace, and the run still ends", { skip: process.platform === "win32" }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-stubborn-"));
   let helper = 0;
@@ -361,7 +360,7 @@ test("a helper that ignores SIGTERM is killed after the grace, and the run still
 
 // One Ctrl-C reaches a run twice when a launcher in the same process group passes signals on to its
 // child, as nub does, and as an outer run does for a nested one: once from the terminal, once from
-// the launcher a moment later. That copy is not a second press, and the run still cleans up.
+// the launcher a moment later. The run still cleans up.
 const FORWARDER = [
   'const { spawn } = require("node:child_process");',
   'const fs = require("node:fs");',
@@ -412,30 +411,31 @@ test("one Ctrl-C that reaches the run twice, through a launcher in its group, st
   }
 });
 
-test("a second Ctrl-C ends a run that is still waiting on its cleanup", { skip: process.platform === "win32" }, async () => {
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-twice-"));
+// Every signal after the first is ignored, whether it is a copy of the same press or a new one, at
+// whatever delay: cleanup has a deadline of its own, and giving way to a repeat would leave the folder.
+test("signals that repeat while cleanup runs, at once or later, do not stop it", { skip: process.platform === "win32" }, async () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-repeat-"));
   let helper = 0;
   let runTmp = "";
   try {
     const run = await startHelperRun(scratch, { launch: "launcher", hang: true, stubborn: true });
     helper = run.helper;
     runTmp = run.runTmp;
-    const first = Date.now();
     process.kill(-run.child.pid, "SIGINT");
+    process.kill(run.child.pid, "SIGINT");
     // Cleanup is now waiting out the SIGTERM grace on a helper that will not go.
     const deadline = Date.now() + 10_000;
     while (run.stopped() === "it was never told to stop" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(run.stopped(), "its folder was there", "cleanup had started on the helper");
-    // A second press, not a copy of the first: those arrive within the runner's one-second window.
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, first + 1_500 - Date.now())));
-    const second = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
     process.kill(run.child.pid, "SIGINT");
-    const { signal, at } = await run.exited;
-    assert.equal(signal, "SIGINT", "the second Ctrl-C ended it");
-    assert.ok(at - second < 2_000, `at once, not after the grace: ${at - second}ms`);
+    process.kill(run.child.pid, "SIGTERM");
+    const { code, signal } = await run.exited;
+    assert.deepEqual({ code, signal }, { code: 130, signal: null }, "it exits as the first signal, a SIGINT, would have");
+    assert.equal(running(helper), false, "the helper was killed after its grace");
+    assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
   } finally {
     if (helper && running(helper)) process.kill(helper, "SIGKILL");
-    // Forced out, the run leaves its folder: that is the price of the second Ctrl-C.
     if (runTmp) fs.rmSync(runTmp, { recursive: true, force: true });
     fs.rmSync(scratch, { recursive: true, force: true });
   }

@@ -125,34 +125,26 @@ const processes = trackRunProcesses(process.pid, { marker: runTmp });
 
 // A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
 // leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
-// the exit handler below cleans up as it does for a finished run, then exits as the signal would
-// have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped. A second press stops
-// waiting: the handler steps aside and the signal ends the process as it would have without one.
+// the exit handler below cleans up as it does for a finished run, then exits as the first signal
+// would have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped.
 //
-// One press can arrive twice. The terminal signals the whole foreground group, and a launcher in that
-// group which passes signals on to its child (nub does, and so does an outer run for a nested one)
-// delivers the same press again a moment later. Node does not say who sent a signal, so that copy
-// cannot be told from a second press by its sender, and not forwarding is no answer either: a signal
-// sent to this process alone (a command timeout) must still reach the runner. It is told apart by
-// time instead. A repeat within REPEAT_WINDOW_MS of the first press being handled is the same press;
-// a person pressing again because cleanup is slow does so well after that. The window runs from the
-// END of the first handling, so a copy that queued up behind it, however long its sync `ps` took,
-// still falls inside.
-const REPEAT_WINDOW_MS = 1_000;
+// Every signal after the first is ignored, and the handlers stay installed so that a repeat cannot
+// end the process by default either. One press can arrive more than once, at any delay: the terminal
+// signals the whole foreground group, and a launcher in it that passes signals on to its child (nub
+// does, and so does an outer run for a nested one) delivers the same press again whenever it gets to
+// it. Node does not say who sent a signal, so no rule can tell that copy from a second press, and
+// honoring a second press would leave the folders behind. Nothing here can hang instead: the runner
+// is SIGKILLed if it has not exited RUNNER_STOP_GRACE_MS after the signal, and cleanup has a
+// wall-clock deadline. SIGKILL stays the way to end a run at once.
+const RUNNER_STOP_GRACE_MS = 10_000;
 let stoppedBy = null;
-let handledAt = 0;
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
-    if (stoppedBy) {
-      if (Date.now() - handledAt < REPEAT_WINDOW_MS) return;
-      process.removeAllListeners(signal);
-      process.kill(process.pid, signal);
-      return;
-    }
+    if (stoppedBy) return;
     stoppedBy = signal;
     processes.record();
     runner.kill(signal);
-    handledAt = Date.now();
+    setTimeout(() => runner.kill("SIGKILL"), RUNNER_STOP_GRACE_MS).unref();
   });
 }
 

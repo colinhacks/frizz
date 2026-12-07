@@ -174,16 +174,20 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
     }
   };
 
-  // null once the deadline has passed, or when `ps` cannot answer in the time left.
-  const running = () => {
-    if (budget() <= 0) return null;
-    const procs = readSync(budget());
-    if (!procs) return null;
+  // What of the run is still running, in a `ps` snapshot.
+  const liveIn = (procs) => {
     recordMarked(procs);
     return [...seen].filter(([pid, start]) => {
       const proc = procs.get(pid);
       return proc && proc.start === start && !proc.stat.startsWith("Z");
     }).map(([pid]) => pid);
+  };
+
+  // null once the deadline has passed, or when `ps` cannot answer in the time left.
+  const running = () => {
+    if (budget() <= 0) return null;
+    const procs = readSync(budget());
+    return procs ? liveIn(procs) : null;
   };
 
   const signalAll = (pids, signal) => {
@@ -219,10 +223,13 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
     async endAll({ deadline: by = Date.now() + DEFAULT_DEADLINE_MS } = {}) {
       clearInterval(timer);
       deadline = by;
-      if (budget() > 0) record(readSync(budget()));
-      // running() adds the marked processes too, and again on every check below, so a helper one of
-      // them starts while it is being stopped is stopped as well.
-      const left = running() ?? [];
+      // One snapshot both completes the tree and says what is still running, so a process already
+      // known is stopped even if a later `ps` runs out of time. liveIn() adds the marked processes
+      // too, and so does every check below, so a helper one of them starts while it is being stopped
+      // is stopped as well.
+      const procs = budget() > 0 ? readSync(budget()) : null;
+      if (procs) record(procs);
+      const left = (procs ? liveIn(procs) : running()) ?? [];
       if (left.length === 0) return 0;
       signalAll(left, "SIGTERM");
       const stubborn = await until(left, TERM_GRACE_MS);
