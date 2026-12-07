@@ -318,7 +318,7 @@ export function CommandPalette() {
                   data-palette-session={hit.key}
                 >
                   {/* The mark an outside session wears on the board once it is there: at rest. */}
-                  <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">{atRestMark()}</span>
+                  <MarkSlot>{atRestMark()}</MarkSlot>
                   <span className="min-w-0 flex-1 truncate">{hit.title}</span>
                   <PaletteAge at={hit.modifiedAt} now={now} />
                 </Item>
@@ -338,9 +338,7 @@ export function PaletteThreadBody({ t, now }: { t: ThreadView; now: number }) {
   const at = !isActivelyRunning(t) || queued(t) ? lastActiveLabelAt(t) : undefined
   return (
     <>
-      <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">
-        {sessionIndicatorFor(t).node}
-      </span>
+      <MarkSlot>{sessionIndicatorFor(t).node}</MarkSlot>
       <span className="min-w-0 flex-1 truncate">{displayTitle(t)}</span>
       <PaletteAge at={at} now={now} />
     </>
@@ -353,11 +351,18 @@ function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
   return age ? <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-muted-60">{age}</span> : null
 }
 
+/** A thread row's status mark. At the phone's 15px rows the 15px box rode 0.72px above the title's cap
+ *  band, against 0.42px at the desktop's 13px (sans, dsf 3, 2026-12-08); 0.75px down leaves -0.03px. */
+function MarkSlot({ children }: { children: React.ReactNode }) {
+  return <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center phone:translate-y-[0.75px]">{children}</span>
+}
+
 function ActionIcon({ children }: { children: React.ReactNode }) {
   return (
     /* Half a pixel down onto the 13px/18px label's cap band (measured 2026-12-01 with ink-align.mjs:
-       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). */
-    <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] items-center justify-center text-muted transition-colors group-data-[selected=true]:text-fg/80">
+       14px lucide icons sat 0.38–0.44px high in an h-8 row; +0.06 to +0.13px after). At the phone's 15px
+       rows they still sat 0.22px high after it (2026-12-08); 0.75px there leaves -0.03px. */
+    <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] phone:translate-y-[0.75px] items-center justify-center text-muted transition-colors group-data-[selected=true]:text-fg/80">
       {children}
     </span>
   )
