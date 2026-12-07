@@ -1,17 +1,27 @@
 // What a test run has started, so run-tests.mjs can stop it before it removes the run's temp folder.
 //
-// A helper a test starts `detached` leaves the runner's process group, and once the file that started
-// it has gone it leaves the run's process tree too: it is re-parented to init (launchd on macOS) and
-// nothing links it to the run any more. Ctrl-C reaches the whole foreground group at once, so by the
-// time run-tests.mjs hears the signal the test files may already be gone, and the helpers with them.
-// So the tree is read while the run is going (every POLL_MS, and again when a signal arrives), every
-// descendant seen is remembered by pid and start time, and whatever of it is still running when the
-// run ends is stopped: SIGTERM, then SIGKILL after a grace. The start time keeps a pid the system has
-// since given to another process from being taken for one of ours.
+// A helper a test starts `detached` leaves the runner's process group, and once whatever started it
+// has gone it leaves the run's process tree too: it is re-parented to init (launchd on macOS) and its
+// parentage no longer links it to the run. A launcher can be gone within milliseconds (a shell that
+// runs `cmd &` and exits), so no sampling of the tree is sure to see the two together.
+//
+// What links it instead is its environment. Every process the run starts inherits TMPDIR set to the
+// run's own temp folder, a path no other process on the machine carries, so at cleanup every process
+// whose environment holds that exact TMPDIR is the run's. It is read from /proc/<pid>/environ on
+// Linux, and from `ps -E` on macOS, which shows the environment of the user's own processes.
+//
+// The tree stays as a second source, for what the environment cannot show: a process started with an
+// environment that leaves TMPDIR out, and, on macOS, Apple's own binaries (/bin/sh, sleep), whose
+// environment `ps -E` does not print. So it is read while the run is going (every POLL_MS, and again
+// when a signal arrives), and every descendant seen is remembered by pid and start time. Either way, a
+// process of the run that is still running when the run ends is stopped: SIGTERM, then SIGKILL after
+// a grace. The start time keeps a pid the system has since given to another process from being taken
+// for one of ours.
 //
 // POSIX only. Windows has no `ps`, and none of the suite's detached helpers run there.
 
 import { execFile, execFileSync } from "node:child_process";
+import fs from "node:fs";
 
 const POLL_MS = 500;
 const TERM_GRACE_MS = 5_000;
@@ -40,7 +50,50 @@ const readSync = () => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export function trackRunProcesses(rootPid, { pollMs = POLL_MS } = {}) {
+/** Pids whose environment holds exactly `NAME=value`, among the processes this user can read. */
+export function pidsWithEnv(name, value) {
+  const entry = `${name}=${value}`;
+  const pids = [];
+  if (process.platform === "linux") {
+    let names = [];
+    try {
+      names = fs.readdirSync("/proc").filter((dir) => /^\d+$/.test(dir));
+    } catch {
+      return pids;
+    }
+    for (const dir of names) {
+      try {
+        if (fs.readFileSync(`/proc/${dir}/environ`, "latin1").split("\0").includes(entry)) pids.push(Number(dir));
+      } catch {
+        // Another user's process, or gone.
+      }
+    }
+    return pids;
+  }
+  let out = "";
+  try {
+    out = execFileSync("ps", ["-A", "-E", "-ww", "-o", "pid=", "-o", "command="], {
+      encoding: "utf8",
+      env: PS_ENV,
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return pids;
+  }
+  // The environment follows the arguments, one space-separated word each, so the entry is a whole word.
+  for (const line of out.split("\n")) {
+    const match = /^\s*(\d+)\s(.*)$/.exec(line);
+    if (match && ` ${match[2]} `.includes(` ${entry} `)) pids.push(Number(match[1]));
+  }
+  return pids;
+}
+
+/**
+ * Follows what a run started. `marker` is the TMPDIR every process of the run inherits; without one,
+ * only the tree is followed.
+ */
+export function trackRunProcesses(rootPid, { pollMs = POLL_MS, marker } = {}) {
   if (process.platform === "win32") return { record() {}, endAll: async () => 0 };
 
   /** pid -> start time, for every descendant of rootPid seen while it was running. */
@@ -79,9 +132,19 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS } = {}) {
   }, pollMs);
   timer.unref();
 
+  // Adds every process carrying the run's TMPDIR, whoever its parent is now.
+  const recordMarked = (procs) => {
+    if (!marker) return;
+    for (const pid of pidsWithEnv("TMPDIR", marker)) {
+      const proc = procs.get(pid);
+      if (pid !== process.pid && proc && !seen.has(pid)) seen.set(pid, proc.start);
+    }
+  };
+
   const running = () => {
     const procs = readSync();
     if (!procs) return [];
+    recordMarked(procs);
     return [...seen].filter(([pid, start]) => {
       const proc = procs.get(pid);
       return proc && proc.start === start && !proc.stat.startsWith("Z");
@@ -102,7 +165,7 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS } = {}) {
     const deadline = Date.now() + ms;
     let left = running();
     while (left.length > 0 && Date.now() < deadline) {
-      await sleep(50);
+      await sleep(100);
       left = running();
     }
     return left;
@@ -115,6 +178,8 @@ export function trackRunProcesses(rootPid, { pollMs = POLL_MS } = {}) {
     async endAll() {
       clearInterval(timer);
       record();
+      // running() adds the marked processes too, and again on every check below, so a helper one of
+      // them starts while it is being stopped is stopped as well.
       const left = running();
       if (left.length === 0) return 0;
       signalAll(left, "SIGTERM");

@@ -119,7 +119,9 @@ const runner = spawn(
 );
 
 // Everything the run starts, detached helpers included, so it can be stopped before its files go.
-const processes = trackRunProcesses(process.pid);
+// The run's TMPDIR, which every one of them inherits, is how a helper is found after whatever started
+// it has gone (see run-processes.mjs).
+const processes = trackRunProcesses(process.pid, { marker: runTmp });
 
 // A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
 // leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
