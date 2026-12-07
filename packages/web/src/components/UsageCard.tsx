@@ -273,7 +273,9 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
           it on the header's title to keep the hover popover scannable. */}
       {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
-      {signedIn !== "signed-out" && quota?.status === "ok" && quota.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
+      {/* Not gated on the gauge: after a switch to an account with no reading yet the gauge is empty, and the
+          list is still where the in-use mark and the other accounts' states and readings are read. */}
+      {signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
         <AccountsBlock list={quota.helperAccounts} family={modelFamily(provider, activeModel)} scale={scale} />
       ) : null}
     </div>
