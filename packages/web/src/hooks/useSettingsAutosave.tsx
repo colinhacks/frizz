@@ -64,18 +64,53 @@ const projectKey = (project: string | undefined) => project ?? ""
 export class SaveSequence {
   private readonly newest = new Map<string, number>()
   private sent = 0
+  private launcher: string | undefined
+  /**
+   * The launching project's slug, once known. Its saves come two ways, the Console's bare routes (`undefined`)
+   * and its own page's named ones, and they are one project: a Console retry overwrote a newer save made on
+   * the launching project's page (Pullfrog on colinhacks/frizz#254). A bare save numbered before it was known
+   * carries over, so ids stay comparable.
+   */
+  setLauncher(slug: string): void {
+    if (this.launcher !== undefined) return
+    this.launcher = slug
+    const bare = this.newest.get("")
+    if (bare !== undefined) this.newest.set(slug, Math.max(bare, this.newest.get(slug) ?? 0))
+    this.newest.delete("")
+  }
+  private key(project: string | undefined): string {
+    const key = projectKey(project)
+    return key === "" && this.launcher !== undefined ? this.launcher : key
+  }
   /** Number a save as its project's newest. */
   begin(project: string | undefined): number {
     const id = ++this.sent
-    this.newest.set(projectKey(project), id)
+    this.newest.set(this.key(project), id)
     return id
   }
   isNewest(project: string | undefined, id: number): boolean {
-    return this.newest.get(projectKey(project)) === id
+    return this.newest.get(this.key(project)) === id
+  }
+  same(a: string | undefined, b: string | undefined): boolean {
+    return this.key(a) === this.key(b)
   }
 }
 
 const saveSequence = new SaveSequence()
+
+/**
+ * Learn the launching project's slug the first time a Console write needs it: its bare board names it
+ * (BoardSnapshot.projectSlug), and nothing else on the Console does. Once per page.
+ */
+let learningLauncher = false
+function learnLauncher() {
+  if (learningLauncher) return
+  learningLauncher = true
+  void launchingRpc.board().then(
+    (board) => { if (board.projectSlug) saveSequence.setLauncher(board.projectSlug) },
+    () => { learningLauncher = false },
+  )
+}
 
 export function mayReplaySave(error: unknown, { superseded, retries }: { superseded: boolean; retries: number }): boolean {
   return !superseded && isRetryableRpcError(error) && retries < MAX_RETRIES
@@ -146,7 +181,7 @@ export function useSettingsAutosave() {
     const mine = saveSequence.begin(target(next))
     // A newer value for the same project, debouncing or already sent, supersedes this payload entirely, so
     // sending or replaying the stale one would undo the newer edit.
-    const superseded = () => !saveSequence.isNewest(target(next), mine) || (pending.current !== null && projectKey(target(pending.current)) === key)
+    const superseded = () => !saveSequence.isNewest(target(next), mine) || (pending.current !== null && saveSequence.same(target(pending.current), target(next)))
     inflight.current += 1
     setState("saving")
     const chained = writes.then<Settings | typeof SKIPPED>(() => (superseded() ? SKIPPED : writeRef.current.mutateAsync(next)))
@@ -196,6 +231,7 @@ export function useSettingsAutosave() {
     (settings: Settings, debounce = false) => {
       if (pending.current && pending.current.project !== project) flush()
       pending.current = { project, settings, where: writeTarget(project) }
+      if (pending.current.where === null) learnLauncher()
       retries.current.delete(projectKey(writeTarget(project) ?? undefined))
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
