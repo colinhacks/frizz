@@ -31,8 +31,7 @@ import { IconChoiceList, NameChoiceList, useIconChoices } from "./ProjectChoices
 import { useProjectsList } from "../lib/projectsQueries.ts"
 
 // THE PHONE'S PROJECT SHEET — a project's way out to its repository and its settings (ProjectActions.tsx),
-// the items the desktop keeps in the rail's right-click menu. The board header's gear opens it on its
-// settings, and the title opens it on its menu (MobileBoard). A phone had none of
+// the items the desktop keeps in the rail's right-click menu. A phone had none of
 // them until 2026-11-30: they were the desktop grid's tile menu, and the phone's Projects list has no menus,
 // so a project added from a phone could not be renamed or removed from one.
 //
@@ -84,19 +83,18 @@ const sheetLabel = (label: string) => label.replace(/…$/u, "")
  * (useMayChangeProjects) gets no sheet at all, so neither door opens one.
  */
 export function useProjectSheet(home: string | undefined): {
-  /** `settings` opens on the settings page, with no ‹ to the menu: the board header's gear (MobileBoard). */
-  open: ((project: ProjectCard, start?: "settings") => void) | null
+  open: ((project: ProjectCard) => void) | null
   /** Close the sheet if it is up, as its scrim would: the Projects list's drag, which the sheet gives way to. */
   close: () => void
   element: ReactNode
 } {
   const mayChange = useMayChangeProjects()
-  const [target, setTarget] = useState<{ project: ProjectCard; key: number; shown: boolean; start?: "settings" } | null>(null)
+  const [target, setTarget] = useState<{ project: ProjectCard; key: number; shown: boolean } | null>(null)
   const closeSheet = useRef<((then: () => void) => void) | null>(null)
   const close = useCallback(() => closeSheet.current?.(() => {}), [])
   if (!mayChange) return { open: null, close, element: null }
   return {
-    open: (project, start) => setTarget({ project, key: Date.now(), shown: true, start }),
+    open: (project) => setTarget({ project, key: Date.now(), shown: true }),
     close,
     element: target ? (
       <ProjectSheetHost
@@ -104,7 +102,6 @@ export function useProjectSheet(home: string | undefined): {
         project={target.project}
         home={home}
         shown={target.shown}
-        start={target.start}
         closeRef={closeSheet}
         onClose={() => setTarget((t) => (t ? { ...t, shown: false } : t))}
       />
@@ -112,11 +109,10 @@ export function useProjectSheet(home: string | undefined): {
   }
 }
 
-function ProjectSheetHost({ project, home, shown, start, closeRef, onClose }: {
+function ProjectSheetHost({ project, home, shown, closeRef, onClose }: {
   project: ProjectCard
   home: string | undefined
   shown: boolean
-  start?: "settings"
   /** Where the sheet's close is published while it is up, for `useProjectSheet`'s `close`. */
   closeRef: RefObject<((then: () => void) => void) | null>
   onClose: () => void
@@ -145,7 +141,7 @@ function ProjectSheetHost({ project, home, shown, start, closeRef, onClose }: {
   if (!actions) return null
   return (
     <>
-      <SheetPresence>{shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} rename={rename} start={start} registerClose={registerClose} onClose={onClose} /> : null}</SheetPresence>
+      <SheetPresence>{shown ? <ProjectSheet project={project} home={home} actions={actions} removal={removal} rename={rename} registerClose={registerClose} onClose={onClose} /> : null}</SheetPresence>
       {actions.host}
     </>
   )
@@ -154,13 +150,12 @@ function ProjectSheetHost({ project, home, shown, start, closeRef, onClose }: {
 /** The sheet's pages: its actions, the settings, then each setting's own page and the removal. */
 type ProjectSheetPage = "actions" | "settings" | "icon" | "rename" | "remove"
 
-function ProjectSheet({ project, home, actions, removal, rename, start, registerClose, onClose }: {
+function ProjectSheet({ project, home, actions, removal, rename, registerClose, onClose }: {
   project: ProjectCard
   home: string | undefined
   actions: ProjectActions
   removal: RemoveProject
   rename: RenameProject
-  start?: "settings"
   registerClose: (close: ((then: () => void) => void) | null) => void
   onClose: () => void
 }) {
@@ -172,8 +167,8 @@ function ProjectSheet({ project, home, actions, removal, rename, start, register
   }, [dismiss, registerClose])
   // With nothing on the menu but Project settings it would be one row to tap past, so the sheet opens on the
   // settings. The way out to the repository is on it when the project has one (useProjectGithubRepo, which
-  // the actions read). Opened by the board header's gear, it starts on the settings with no ‹ to the menu.
-  const hasMenu = start !== "settings" && actions.items.some((item) => item.key !== "settings")
+  // the actions read).
+  const hasMenu = actions.items.some((item) => item.key !== "settings")
   const [page, setPage] = useState<ProjectSheetPage>(hasMenu ? "actions" : "settings")
   const nameField = useRef<HTMLInputElement>(null)
   // Not mid-act: coming back in resets the page (startRename, startRemove), and a reset would drop the call

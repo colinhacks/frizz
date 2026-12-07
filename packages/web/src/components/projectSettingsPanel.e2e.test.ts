@@ -1,15 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// A PROJECT'S SETTINGS PANEL HOLDS WHAT IT IS SET TO (ProjectActions.tsx). The project in view opens it from the
-// gear after its name in the status row, and any project from the rail's right-click menu; it lists each
-// setting with its value on its row, a row steps into its page in place and ‹ comes back, and Remove
-// project… is the panel's foot. The name's dropdown is a switcher with one way out, to the repo, which stays
-// in view however many projects there are: the switcher scrolls in a band of its own (ProjectCrumb.tsx).
-// On the launcher's unprefixed pages (`/status/active`), whose address names no project, the gear on the
-// desktop and the phone still finds the launcher, and removing it there leaves for the Projects page
-// (ProjectActions.tsx useSlugInView); the grid, which keeps the last board's feed, is no board in view. The
-// test adds the launcher back at its end.
+// A PROJECT'S SETTINGS PANEL HOLDS WHAT IT IS SET TO (ProjectActions.tsx). The rail's right-click menu and the
+// Projects page's tile open it; it lists each setting with its value on its row, a row steps into its page
+// in place and ‹ comes back, and Remove project… is the panel's foot. The status row's crumb is a switcher
+// with one way out, to the repo, which stays in view however many projects there are: the switcher scrolls
+// in a band of its own (ProjectCrumb.tsx). On the launcher's unprefixed pages (`/status/active`), whose
+// address names no project, a phone's title still opens the launcher's sheet, and removing the launcher
+// there leaves for the Projects page (ProjectActions.tsx useSlugInView); the grid, which keeps the last
+// board's feed, is no board in view. The test adds the launcher back at its end.
 //
 // Real server, eight projects, the launcher with a github.com origin and a seeded thread so its board draws
 // the status row:
@@ -66,9 +65,20 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-project-crumb-menu]", { hidden: true })
 
-    // THE PANEL, from the gear after the name: each setting with its value, Remove at the foot.
-    await page.click("[data-status-row] [data-project-settings-gear]")
-    await onPage("settings")
+    // THE PANEL, from the rail's right-click on the project in view: each setting with its value, Remove at the
+    // foot.
+    await page.setViewport({ width: 1280, height: 820 })
+    const openFromRail = async (slug: string) => {
+      const square = await page.waitForSelector(`nav a[href$="/project/${slug}"]`, { visible: true })
+      const box = (await square!.boundingBox())!
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" })
+      await page.waitForSelector("[role=menu]", { visible: true })
+      const rows = await page.$$eval("[role=menu] [role=menuitem]", (items) => items.map((i) => i.textContent?.trim() ?? ""))
+      await page.$$eval("[role=menu] [role=menuitem]", (items) => (items.at(-1) as HTMLElement).click())
+      await onPage("settings")
+      return rows
+    }
+    await openFromRail(app.slug)
     assert.deepEqual(await page.$$eval(`${PANEL} [data-project-setting]`, (rows) => rows.map((r) => r.getAttribute("data-project-setting"))), ["icon", "name", "remove"])
     assert.equal(await page.$eval(`${PANEL} [data-project-setting-value="name"]`, (v) => v.textContent), "app")
     assert.equal(await page.$(`${PANEL} [data-dialog-back]`), null, "the list is the panel's first page")
@@ -90,16 +100,8 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     await page.keyboard.press("Escape")
     await page.waitForSelector(PANEL, { hidden: true })
 
-    // THE RAIL: a right-click's menu has the same rows after the link menu's own, and removes from the panel.
-    await page.setViewport({ width: 1280, height: 820 })
-    const square = await page.waitForSelector(`nav a[href$="/project/${doomed.slug}"]`, { visible: true })
-    const box = (await square!.boundingBox())!
-    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: "right" })
-    await page.waitForSelector("[role=menu]", { visible: true })
-    const railRows = await page.$$eval("[role=menu] [role=menuitem]", (items) => items.map((i) => i.textContent?.trim() ?? ""))
-    assert.deepEqual(railRows, ["Open in a new tab", "Copy link", "Project settings…"])
-    await page.$$eval("[role=menu] [role=menuitem]", (items) => (items.at(-1) as HTMLElement).click())
-    await onPage("settings")
+    // Another project's square: the link menu's own rows, then Project settings…, and its panel removes it.
+    assert.deepEqual(await openFromRail(doomed.slug), ["Open in a new tab", "Copy link", "Project settings…"])
     await page.click(`${PANEL} [data-project-setting="remove"]`)
     await onPage("remove")
     await page.click(`${PANEL} [data-project-settings-remove-go]`)
@@ -112,7 +114,7 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     const last = after.find((p) => p.name === "p7")
     assert.ok(last)
     await page.goto(`${baseUrl}/project/${last.slug}`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-status-row] [data-project-settings-gear]:not([disabled])", { visible: true })
+    await page.waitForSelector("[data-status-row] [data-project-crumb]", { visible: true })
     await page.click('[data-status-row] a[aria-label="Projects"]')
     await page.waitForSelector(`[data-home-tile="${last.slug}"]`, { visible: true })
     await page.waitForFunction(() => location.pathname === "/" && location.search === "")
@@ -130,22 +132,24 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     await new Promise((r) => setTimeout(r, 500)) // past the removal's navigation, a task after its toast
     assert.equal(await page.evaluate(() => (history.state as { probe?: number } | null)?.probe), 1, "the grid's entry was not replaced")
 
-    // THE LAUNCHER'S UNPREFIXED PAGES: the phone's gear is live and opens the launcher's settings…
+    // THE LAUNCHER'S UNPREFIXED PAGES: the phone's title opens the launcher's sheet, and its settings…
     const phone = await browser.newPage()
     phone.on("pageerror", (e) => errors.push(String(e)))
     await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await phone.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }])
     await phone.goto(`${baseUrl}/status/active`, { waitUntil: "networkidle2" })
-    await phone.waitForSelector("[data-mobile-project-gear]:not([disabled])", { visible: true, timeout: 15_000 })
-    await phone.tap("[data-mobile-project-gear]")
+    await phone.waitForSelector("button[data-mobile-board-title]", { visible: true, timeout: 15_000 })
+    await phone.tap("button[data-mobile-board-title]")
+    await phone.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-settings]", { visible: true })
+    await phone.click("[data-mobile-project-sheet] [data-mobile-project-settings]")
     await phone.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-settings-page]", { visible: true })
     assert.equal(await phone.$eval('[data-mobile-project-sheet] [data-mobile-project-setting-value="name"]', (v) => v.textContent), "app")
     await phone.close()
 
-    // …and the desktop's, whose Remove there leaves the launcher's board for the Projects page.
+    // …and on the desktop the rail's, whose Remove there leaves the launcher's board for the Projects page.
     await page.goto(`${baseUrl}/status/active`, { waitUntil: "networkidle2" })
-    await page.waitForSelector("[data-status-row] [data-project-settings-gear]:not([disabled])", { visible: true })
-    await page.click("[data-status-row] [data-project-settings-gear]")
-    await onPage("settings")
+    await page.waitForSelector("[data-status-row] [data-project-crumb]", { visible: true })
+    await openFromRail(app.slug)
     assert.equal(await page.$eval(`${PANEL} [data-project-setting-value="name"]`, (v) => v.textContent), "app")
     try {
       await page.click(`${PANEL} [data-project-setting="remove"]`)

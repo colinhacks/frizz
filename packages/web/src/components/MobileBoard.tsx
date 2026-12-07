@@ -7,7 +7,7 @@ import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { holdKeyboard } from "../lib/focusInTap.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, Settings as SettingsIcon, type LucideIcon } from "lucide-react"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -1120,7 +1120,7 @@ export function MobileBoard() {
                 row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}
             <ChevronLeft size={26} strokeWidth={2} className="translate-y-[1.2px]" />
           </Link>
-          <div className="flex min-w-0 flex-1 items-center">
+          <div className="min-w-0 flex-1">
             {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
                 the phone's counterpart of the rail's right-click menu, and the door to it that is not a
                 gesture (the Projects page's long-press is the other). The mark is in the button too, so
@@ -1145,25 +1145,6 @@ export function MobileBoard() {
                 <span className="truncate">{titleText}</span>
               </div>
             )}
-            {/* THE PROJECT'S GEAR, right after its name, where the eye lands first on a project's page: the
-                sheet on its settings page, the icon, the name and Remove (maintainer 2026-12-07: "if you're
-                in a project, then the kind of like place where your eye goes first is the upper left and then
-                you should be able to just see a gear icon"). The desktop's is at the head of the status row
-                (ProjectCrumb.tsx ProjectSettingsButton). The gear at the header's end is Frizz's own
-                settings. Drawn from the first frame on every project's board, grayed until the project list
-                names the project, and for good in a session that may not change projects. */}
-            {!onConsole ? (
-              <button
-                type="button"
-                data-mobile-project-gear=""
-                aria-label="Project settings"
-                disabled={!currentProject || !projectSheet.open}
-                onClick={() => currentProject && projectSheet.open?.(currentProject.project, "settings")}
-                className={`relative -ml-0.5 flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/75 active:bg-hover-strong disabled:opacity-55 ${PHONE_HEADER_HIT_Y}`}
-              >
-                <SettingsIcon size={19} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-            ) : null}
           </div>
           {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
               palette, so it finds the same threads, projects, older sessions and actions. Drawn as the

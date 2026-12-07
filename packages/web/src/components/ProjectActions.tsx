@@ -6,8 +6,6 @@
 // has no menus, could do none of it, and on a desktop they were a page away from every board. Every door
 // to them now draws from `useProjectActions`, so none can come to offer different things or to reach the
 // server differently:
-//   · the gear beside the project's name in the status row, for the project in view (ProjectCrumb.tsx);
-//     the name's own dropdown is a switcher and keeps only the way out to the repo
 //   · a right-click on a rail square (ProjectRail.tsx RailProjectMenu)
 //   · the grid tile's ⋯ menu (ProjectGrid.tsx)
 //   · on a phone, a sheet from a long-press on a Projects row or a tap on a project board's title
@@ -18,16 +16,15 @@
 // THE MENU DOES THINGS; THE PANEL HOLDS WHAT THE PROJECT IS SET TO (colinhacks/frizz#234). The menu had
 // become a list of every project setting, one row each, so every new one made it longer, and in the
 // dropdown the rows fell below the switcher's cap. Now the rail's and the grid's menus have the ways out
-// (Open on GitHub, and the rail's link rows) and one "Project settings…", the crumb's switcher keeps only the
-// way out, and the project in view has a gear of its own after its name in the status row
-// (ProjectCrumb.tsx ProjectSettingsButton). Each opens a panel
+// (Open on GitHub, and the rail's link rows) and one "Project settings…", and the status row's crumb is a
+// switcher that keeps only the way out (ProjectCrumb.tsx). "Project settings…" opens a panel
 // listing each setting with its value on its row, so the panel is read at a glance before anything in it
 // is opened. A setting is one entry in `ProjectActions.settings`: a new one is a row in the panel, never a
 // row in a menu. The panel is a dialog on a desktop (ProjectSettingsDialog, below) and a page of the
 // phone's sheet, and Remove is at its foot.
 //
 // THE CURRENT PAGE FOLLOWS THE PROJECT. Renaming changes the slug in the URL, and removing takes away the
-// board: done from the grid that never mattered, but from the gear or the rail it is usually the
+// board: done from the grid that never mattered, but from the rail or a phone's title it is usually the
 // project on screen. So a rename of the project
 // in view moves the address to the new slug, and a removal of it goes to the Projects page, rather than leaving the
 // page on an address that no longer answers.
@@ -124,8 +121,6 @@ export type ProjectSetting = {
 export interface ProjectActions {
   /** The menu's rows, in order and grouped (ProjectActionGroup): the ways out, then Project settings…. */
   items: readonly ProjectAction[]
-  /** Opens the settings panel: the status row's gear, which is no menu (ProjectCrumb.tsx). */
-  openSettings: () => void
   /** The settings panel's rows, in order (ProjectSetting). Remove is not one: it is the panel's foot. */
   settings: readonly ProjectSetting[]
   /** Whether the panel offers Remove at its foot. A built-in project (Home) cannot be removed. */
@@ -220,7 +215,6 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
   ]
   return {
     items,
-    openSettings: () => setPanel(true),
     settings,
     // REMOVE, NOT DELETE: what it does by default is take the project off Frizz's list, and its folder and
     // its threads stay where they are, so adding the folder again brings it all back. "Delete" beside a
@@ -246,9 +240,9 @@ export function useProjectActions(project: ProjectCard, home: string | undefined
 /**
  * THE SLUG OF THE PROJECT ON SCREEN, one answer for every door that acts on it: the address's, or, on the
  * launching project's unprefixed pages (`/status/active`), which name no slug, its board's. None on the
- * Console or the grid. The settings gear found its project by the board and the removal that leaves the page by the
- * address, so removing the launcher from its own unprefixed board left the board open, and the phone's
- * gear and title stayed inert there (Pullfrog on colinhacks/frizz#234, 2026-12-07).
+ * Console or the grid. The status row found its project by the board and the removal that leaves the page
+ * by the address, so removing the launcher from its own unprefixed board left the board open, and the
+ * phone's title stayed inert there (Pullfrog on colinhacks/frizz#234, 2026-12-07).
  */
 export function useSlugInView(): string | undefined {
   const { pathname, search } = useLocation()
@@ -396,8 +390,8 @@ export function RenameFolderHint({ project, home, rename }: { project: ProjectCa
 }
 
 /**
- * THE PROJECT'S SETTINGS PANEL on a desktop: the status row's gear, and the "Project settings…" of the rail's
- * and the grid's menus (ProjectActions.items).
+ * THE PROJECT'S SETTINGS PANEL on a desktop: the "Project settings…" of the rail's and the grid's menus
+ * (ProjectActions.items).
  *
  * ONE DIALOG THAT PAGES, as the phone's sheet does (MobileProjectActionsSheet): the list of settings, each
  * with its value on its row, and a row that opens steps into its page in place, the icon's list or the

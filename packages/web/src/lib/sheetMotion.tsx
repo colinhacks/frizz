@@ -157,8 +157,8 @@ export function keepMovedFocus(event: Event): void {
 
 /** A dialog in, and out a little quicker: the size of a popover's motion, not a sheet's (styles.css,
  *  "dialogs"; sheetMotion.test.ts holds the two together). */
-export const DIALOG_IN_MS = 120
-export const DIALOG_OUT_MS = 100
+export const DIALOG_IN_MS = 70
+export const DIALOG_OUT_MS = 50
 
 /** The one open dialog dropped without an exit in the commit now running, if any (useDialogPhase). */
 let droppedOpen: object | null = null
