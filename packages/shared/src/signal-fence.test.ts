@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { signalFenceOf } from "./signal-fence.ts"
+import { signalFenceBlocks, signalFenceOf } from "./signal-fence.ts"
 
 // Which fence a message signals with. The server's fold and the web's renderer both read this, so these
 // shapes are where the two used to disagree (2026-11-11): the web drew a card for every one the server
@@ -39,4 +39,12 @@ test("a code block that closes the fence early leaves no signal", () => {
   assert.equal(kind("```awaiting\nsteps:\n  - Paste the email below\n---\n```\nHi Ana,\n```\n\nThanks.\n```"), "none")
   // …and a fence opened with four backticks holds one.
   assert.equal(kind(`${T4}awaiting\nsteps:\n  - Paste the email below\n---\n\`\`\`\nHi Ana,\n\`\`\`\n${T4}`), "awaiting")
+})
+
+test("an empty fence closes on its own closer, not a later code block's", () => {
+  const text = "```done\n```\n\nOne more thing:\n\n```ts\nconst x = 1\n```"
+  assert.deepEqual(signalFenceBlocks(text).map((f) => text.slice(f.start, f.end)), ["```done\n```"])
+  assert.equal(kind(text), "none", "prose follows it")
+  assert.equal(kind("Shipped.\n\n```done\n```"), "done")
+  assert.equal(signalFenceOf("Shipped.\n\n```done\n```")?.raw, "")
 })

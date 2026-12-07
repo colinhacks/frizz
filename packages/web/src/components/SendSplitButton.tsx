@@ -1,4 +1,5 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu"
+import { Fragment } from "react"
 import { Check, ChevronDown, Loader2 } from "lucide-react"
 import { SEND_SOLO_WIDTH, SEND_SPLIT_CARET_WIDTH, SEND_SPLIT_LABEL_WIDTH, SEND_SPLIT_SEAM_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
@@ -168,11 +169,13 @@ export function SendSplitButton({
             className={`${OPAQUE_PORTAL_SURFACE_CLASS} w-[304px] rounded-lg p-1`}
           >
             <RadixMenu.RadioGroup value={mode} onValueChange={(next) => onMode(next as SendMode)}>
-              {ROWS.map((row) => {
+              {ROWS.map((row, i) => {
                 const on = row.mode === mode
                 return (
+                  <Fragment key={row.mode}>
+                  {/* A rule between every two rows (maintainer 2026-12-04). */}
+                  {i > 0 && <RadixMenu.Separator className="mx-1 my-1 h-px bg-border" />}
                   <RadixMenu.RadioItem
-                    key={row.mode}
                     value={row.mode}
                     data-send-mode-row={row.mode}
                     className="flex cursor-pointer select-none items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition-colors data-[highlighted]:bg-panel-2"
@@ -187,10 +190,10 @@ export function SendSplitButton({
                       <span className="block text-[11.5px] leading-[16px] text-muted">{row.says}</span>
                     </span>
                   </RadixMenu.RadioItem>
+                  </Fragment>
                 )
               })}
             </RadixMenu.RadioGroup>
-            {!running && <div className="px-2 pb-1 pt-1.5 text-[11px] leading-[15px] text-muted-70">The agent is at rest, so both send now.</div>}
             {onSendAndNext && (
               <>
                 <RadixMenu.Separator className="mx-1 my-1 h-px bg-border" />

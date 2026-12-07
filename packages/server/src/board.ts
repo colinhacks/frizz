@@ -2531,6 +2531,9 @@ function sessionThreadView(
     pinnedAt: row.pinned_at ?? undefined,
     leavePinned: row.leave_pinned_at ? true as const : undefined,
     parentSlug,
+    forkedFrom: row.forked_at && row.fork_cut_at
+      ? { ...(row.forked_from_slug && storage.getSession(row.forked_from_slug) ? { slug: row.forked_from_slug } : {}), at: row.forked_at, cutAt: row.fork_cut_at }
+      : undefined,
     handoffToParent: handoffToParent ? true as const : undefined,
     handoffRestAt: handoffToParent ? tele?.lastAssistantAt : undefined,
     // The event-snooze, as a fact the CHAT can read. `awaitingBackground` still ignores it — that flag
