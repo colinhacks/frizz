@@ -227,7 +227,7 @@ test("listSkills round-trips the harness's skill list over the broker socket", {
     const c = clientWith(b.socketPath)
     await c.waitEvent((e) => e.kind === "init")
     assert.deepEqual(await c.client.listSkills(), [
-      { name: "review", description: "Review changes", source: "project" },
+      { name: "review", description: "Review changes", source: "project", argumentHint: "<path>" },
       { name: "explore", description: "Explore the repository (dynamic workflow)", source: undefined },
     ])
     c.client.close()

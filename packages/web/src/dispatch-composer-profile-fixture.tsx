@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput } from "@frizz/shared"
+import type { BoardSnapshot, CodexModel, DispatchPreferences, SetDispatchPreferenceInput, ThreadSkill } from "@frizz/shared"
 import { LightboxHost } from "./components/Lightbox.tsx"
 import { DispatchForm, NewThreadDialog } from "./components/NewThreadModal.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
@@ -48,6 +48,15 @@ declare global {
 
 window.dispatchComposerProfileFixture = { preferences, writes, settingsWrites }
 
+// `?skills`: a `/` menu as long as a real one, which names a hundred skills, many with a description written
+// for the model and running to the 1024-character cap (slashMenuPhone.e2e.test.ts).
+const LONG_DESCRIPTION = "Read this skill before the first step of any request to do something in an app on the person's own computer (Notes, Finder, System Settings, any desktop app), to look at their screen, or for computer use. Computer use (desktop control) lets Claude take screenshots of the person's desktop and control it with clicks, typing and scrolling through the desktop app; its tools are named one way when the session runs in the desktop app and another when a cloud session is linked to the person's computer; before computer use is turned on for a conversation there may be no such tools, only one that turns it on. It covers turning it on, picking the right tool, the access flow, and the safety rules for tiered apps, links and financial actions. It is not for websites, which go through the browser and their own skills."
+const FIXTURE_SKILLS: ThreadSkill[] = [
+  { name: "anthropic-skills:computer-use", description: LONG_DESCRIPTION },
+  { name: "code-review", description: "Review the current diff, or a PR number, branch or path, for correctness bugs at the effort level given first", source: "builtin", argumentHint: "[low|medium|high|xhigh|max|ultra] [--fix] [--comment] [<pr#>|<branch>|<path>]" },
+  ...Array.from({ length: 18 }, (_, i): ThreadSkill => ({ name: `skill-${String(i + 1).padStart(2, "0")}`, description: `What skill ${i + 1} does, in a sentence of about the usual length for one`, source: i % 2 ? "project" : "user" })),
+]
+
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
@@ -68,6 +77,7 @@ window.fetch = async (input, init) => {
     window.dispatchComposerProfileFixture = { preferences, writes, settingsWrites }
     return json(preferences)
   }
+  if (url.pathname === "/_frizz/rpc/threadSkills") return json({ skills: params().has("skills") ? FIXTURE_SKILLS : [] })
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
   if (url.pathname === "/_frizz/rpc/projectsList") return json(fixtureProject ? [fixtureProject] : [])
