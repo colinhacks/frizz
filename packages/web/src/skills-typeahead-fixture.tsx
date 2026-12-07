@@ -18,11 +18,18 @@ document.documentElement.dataset.font = font
 // One row per SOURCE the harness can report, plus one with none — the unlabelled row is the case that
 // matters, because "show it if we know it" means a harness that stays silent must still render.
 const SKILLS: ThreadSkill[] = [
-  { name: "frizz-stack", description: "Boot a real, fully-isolated, disposable Frizz you can poke", source: "project" },
+  // A LONG description and an argument hint, as real skills carry: the highlighted row shows both in full.
+  {
+    name: "frizz-stack",
+    description: "Boot a real, fully-isolated, disposable Frizz you can poke — own server, sandbox HOME, throwaway port, one or many projects — and seed real state through its own RPC surface. Use it whenever the question is whether this actually works in a running Frizz.",
+    source: "project",
+    argumentHint: "[--projects <n>] [--creds]",
+  },
   { name: "frizz:gh", description: "The gh-CLI playbook for a frizz worker signed into GitHub", source: "plugin" },
   { name: "headless-browser", description: "Drive a local page in Chrome and capture it without putting a window on screen", source: "project" },
   { name: "optical-spacing", description: "Space a row of small marks by the ink the eye reads instead of the boxes CSS lays out", source: "user" },
-  { name: "verify", description: "Check the pending changes on the current branch", source: "builtin" },
+  // A hint as long as Claude's own `/code-review` reports, which wraps rather than truncates.
+  { name: "verify", description: "Check the pending changes on the current branch", source: "builtin", argumentHint: "[low|medium|high] [--fix] [--comment] [<pr#>|<branch>|<path>]" },
   // A SHORT description, so the source column has to hold its own next to a row that never truncates.
   { name: "todo", description: "Parse status-tagged todo lines", source: "user" },
   { name: "visual-review", description: "Judge and dial in the visual correctness of a UI change by measuring glyph ink" },

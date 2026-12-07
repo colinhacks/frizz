@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { QuotaWindow } from "@frizz/shared"
-import { UsageCard, displayGroupName, shortPlan, visibleWindows } from "./UsageCard.tsx"
+import { UsageCard, accountCells, displayGroupName, shortPlan, visibleWindows } from "./UsageCard.tsx"
 
 const PAID_AGY: QuotaWindow[] = [
   { key: "gemini-5h", label: "5h", usedPercent: 10, models: ["gemini-4-neon", ""], group: "Gemini", span: "5h" },
@@ -106,7 +106,70 @@ test("desktop UsageCard puts the harness name before its mark, shows compact pla
   assert.doesNotMatch(claudeBlock, /data-quota-window-row="5h"[^>]*><span class="[^"]*text-fg[^"]*">5h<\/span>/, "inactive provider rows do not highlight in full fg")
 })
 
-test("an empty gauge after a switch still lists the helper's accounts, compared on their own readings", () => {
+test("accountCells reads the 5h and weekly windows, folding in a per-model weekly cap only for its own model", () => {
+  const windows: QuotaWindow[] = [
+    { key: "5h", label: "5h", usedPercent: 8 },
+    { key: "weekly", label: "Weekly", usedPercent: 2 },
+    { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 60 },
+  ]
+  assert.deepEqual(Object.fromEntries(Object.entries(accountCells(windows, undefined)).map(([k, w]) => [k, w.key])), { "5h": "5h", weekly: "weekly" })
+  assert.equal(accountCells(windows, "fable").weekly?.key, "weekly-fable", "the tighter Fable cap binds a Fable box")
+  assert.equal(accountCells(windows, "opus").weekly?.key, "weekly", "and nothing else")
+  // A scoped cap that also names its span is still one model's: a spent Fable cap leaves Weekly at the general cap.
+  const spanned: QuotaWindow[] = [
+    { key: "weekly", label: "Weekly", usedPercent: 20 },
+    { key: "weekly-fable", label: "Weekly (Fable)", usedPercent: 100, span: "weekly" },
+  ]
+  assert.equal(accountCells(spanned, undefined).weekly?.key, "weekly", "Settings reads the general cap")
+  assert.equal(accountCells(spanned, "opus").weekly?.key, "weekly", "so does an Opus box")
+  assert.equal(accountCells(spanned, "fable").weekly?.key, "weekly-fable", "and a Fable box the Fable cap")
+})
+
+test("the account list shows every account's 5h and weekly side by side, the window that binds each in full fg", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
+  client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "c@example.com" } })
+  const win = (h5: number, wk: number): QuotaWindow[] => [{ key: "5h", label: "5h", usedPercent: h5 }, { key: "weekly", label: "Weekly", usedPercent: wk }]
+  client.setQueryData(["quota"], {
+    claude: {
+      status: "ok",
+      windows: win(8, 82),
+      helperAccounts: {
+        helper: "accounts-helper",
+        active: "c",
+        accounts: [
+          // Spent on its weekly: the numbers say which window ran out, so they replace the word.
+          { id: "a", label: "a@example.com", state: "spent", windows: win(0, 100) },
+          // Spent with no reading that says so: the helper's word, across both columns.
+          { id: "b", label: "b@example.com", state: "spent", windows: [] },
+          // Weekly at 18% and below the 5h: the weekly binds this one.
+          { id: "c", label: "c@example.com", state: "ok", windows: win(8, 82) },
+          { id: "d", label: "d@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
+        ],
+      },
+    },
+    codex: { status: "unavailable", windows: [] },
+  })
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
+  const cell = (id: string, span: string) => {
+    const r = row(id)
+    const at = r.indexOf(`data-helper-cell="${span}"`)
+    return at < 0 ? "" : r.slice(at, r.indexOf("</span>", at))
+  }
+  assert.match(html, /data-helper-column="5h"[^>]*>5h</)
+  assert.match(html, /data-helper-column="weekly"[^>]*>Weekly</)
+  assert.match(cell("a", "weekly"), /text-danger[^>]*>0%/, "a spent weekly reads 0% in red")
+  assert.match(cell("a", "5h"), />100%/)
+  assert.doesNotMatch(row("a"), />Spent</)
+  assert.match(row("b"), />Spent</)
+  assert.match(cell("c", "weekly"), /data-binding="true"[^>]*text-accent[^>]*>18%/, "the low weekly binds and warns")
+  assert.match(cell("c", "5h"), /class="[^"]*text-muted[^"]*"[^>]*>92%/, "the 5h it outlasts is muted")
+  assert.match(cell("d", "5h"), /data-binding="true"[^>]*text-fg[ "][^>]*>60%/)
+  assert.match(cell("d", "weekly"), />—$/, "a window the account does not report is a dash")
+})
+
+test("an empty gauge after a switch still lists the helper's accounts, each on its own readings", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
   client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "b@example.com" } })
@@ -121,7 +184,6 @@ test("an empty gauge after a switch still lists the helper's accounts, compared 
         accounts: [
           { id: "a", label: "a@example.com", state: "spent", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] },
           { id: "b", label: "b@example.com", state: "ok", windows: [] },
-          // A spent account's weekly must not become the window the list compares on: c reports only 5h.
           { id: "c", label: "c@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 38 }] },
         ],
       },
@@ -131,8 +193,8 @@ test("an empty gauge after a switch still lists the helper's accounts, compared 
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
   const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
   assert.match(html, /data-helper-accounts="accounts-helper"/, "the list is drawn")
-  assert.match(row("a"), />Spent</, "another account's state")
+  assert.match(row("a"), /data-helper-cell="weekly"[^>]*text-danger[^>]*>0%/, "another account's spent window")
   assert.match(row("b"), /aria-current="true"/, "the account in use is marked")
-  assert.match(row("b"), />—</, "and shows no percentage, having no reading")
-  assert.match(row("c"), />62%</, "an account with a reading of the window shows it")
+  assert.doesNotMatch(row("b"), /%</, "and shows no percentage, having no reading")
+  assert.match(row("c"), />62%</, "an account with a reading shows it")
 })

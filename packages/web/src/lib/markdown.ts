@@ -470,7 +470,28 @@ function sanitize(dirty: string, { block = false, baseDir, homeDir, project, quo
   const tpl = document.createElement("template")
   tpl.innerHTML = dirty
   walk(tpl.content, { block, baseDir, homeDir, project, quotes })
+  breakPathsAfterSlashes(tpl.content)
   return tpl.innerHTML
+}
+
+// A path in inline code may wrap after each `/`. With no break point inside it, a path is one long
+// word: `(zod/runtime/emit/const.ts:106,` did not fit the end of a phone's line, so all of it moved
+// down and left a short line above (2026-12-06). A `<wbr>` adds nothing to the text, so copying,
+// `textContent` and the path lookup in localFileCode.ts read the same string as before. Minted after the
+// walk, so an author still cannot write one; fenced code keeps its own lines.
+function breakPathsAfterSlashes(root: DocumentFragment) {
+  for (const code of root.querySelectorAll("code")) {
+    if (code.closest("pre")) continue
+    const doc = code.ownerDocument
+    const texts: Text[] = []
+    const walker = doc.createTreeWalker(code, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) texts.push(walker.currentNode as Text)
+    for (const text of texts) {
+      const parts = text.data.split(/(?<=\/)(?=[^/])/)
+      if (parts.length < 2) continue
+      text.replaceWith(...parts.flatMap((part, i) => (i ? [doc.createElement("wbr"), part] : [part])))
+    }
+  }
 }
 
 function walk(node: ParentNode, ctx: WalkContext) {
@@ -520,9 +541,16 @@ function walk(node: ParentNode, ctx: WalkContext) {
           // handler opens in Frizz's own reader drawer instead. The markup is identical either way (one
           // `data-local-path` button); only the title says which of the two the click will do, because
           // the routing decision belongs to the click handler and not to every producer of a path.
+          //
+          // A SPAN with the button role, not a `<button>`: the HTML rendering rules lay a `<button>` out
+          // as an inline-block whatever its `display`, with its text centered, so a path longer than the
+          // line could not wrap with the sentence. It dropped whole onto lines of its own, centered, and
+          // stranded the punctuation around it (2026-12-06, at phone width). The delegated listener in
+          // lib/local-file-links.ts gives it the keyboard a button would have.
           const readable = target.filePath && isLocalMarkdownFile(target.filePath)
-          const button = document.createElement("button")
-          button.type = "button"
+          const button = document.createElement("span")
+          button.setAttribute("role", "button")
+          button.tabIndex = 0
           button.className = "local-file-action"
           button.title = readable ? `Read ${target.display}` : target.display
           if (target.filePath) {

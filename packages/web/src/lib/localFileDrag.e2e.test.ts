@@ -66,7 +66,7 @@ test("every local file handle drags out as its path and its file", { skip: !base
     const fileUrl = (path: string) => `${origin}/_frizz/local-file?path=${encodeURIComponent(path)}`
     const imageUrl = (path: string) => `${origin}/_frizz/local-image?path=${encodeURIComponent(path)}`
     const cases: { name: string; selector: string; path: string; downloadUrl: string }[] = [
-      { name: "a Markdown file link", selector: '.md-body button[data-local-path="/fixture/report.md"]', path: "/fixture/report.md", downloadUrl: `text/markdown:report.md:${fileUrl("/fixture/report.md")}` },
+      { name: "a Markdown file link", selector: '.md-body .local-file-action[data-local-path="/fixture/report.md"]', path: "/fixture/report.md", downloadUrl: `text/markdown:report.md:${fileUrl("/fixture/report.md")}` },
       { name: "a Markdown link to a picture", selector: '.md-body a[data-local-path="/fixture/shot.png"]', path: "/fixture/shot.png", downloadUrl: `image/png:shot.png:${imageUrl("/fixture/shot.png")}` },
       { name: "a Markdown picture", selector: '.md-body img[data-local-path="/fixture/shot.png"]', path: "/fixture/shot.png", downloadUrl: `image/png:shot.png:${imageUrl("/fixture/shot.png")}` },
       { name: "an inline-code path", selector: 'code[data-local-path="/fixture/src/app.ts"]', path: "/fixture/src/app.ts", downloadUrl: `application/octet-stream:app.ts:${fileUrl("/fixture/src/app.ts")}` },

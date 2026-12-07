@@ -25,6 +25,7 @@ const OWN_ENTER: Record<string, { reads: number; why: string }> = {
   "components/GithubPickerModal.tsx": { reads: 1, why: "activates a row" },
   "components/ChatView.tsx": { reads: 1, why: "activates a queued message's row" },
   "components/RestartOverlay.tsx": { reads: 2, why: "the restart scrim's buttons" },
+  "lib/local-file-links.ts": { reads: 1, why: "activates a markdown file link, a span with the button role" },
 }
 
 test("no text box reads Enter for itself", () => {

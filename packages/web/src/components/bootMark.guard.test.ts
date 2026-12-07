@@ -4,33 +4,100 @@ import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { PHONE_QUERY } from "../lib/breakpoints.ts"
 import { BAR_PX, HEADER_PX } from "../lib/phoneHeader.ts"
-import { PHONE_BOARD_LOADER_SIZE } from "./FrizzLoader.tsx"
-import { FRIZZ_MARK_PATH, FRIZZ_MARK_STROKE, FRIZZ_MARK_VIEWBOX } from "./frizzMarkPath.ts"
+import { CONSOLE_SCOPE } from "../lib/phoneScope.ts"
+import { PHONE_ROWS_PREFIX } from "../lib/sidebarPresence.ts"
+import { ASKS_LANDING, landsOnAsks, phoneTabMemory } from "../lib/phoneTabMemory.ts"
+import { PHONE_BOARD_SKELETON_ROWS } from "./BoardSkeleton.tsx"
+import { FRIZZ_MARK_PATH } from "./frizzMarkPath.ts"
 import { SKELETON_TURNS } from "./ThreadSkeleton.tsx"
 
-// THE BOOT MARK (index.html) is a copy of the phone's first loader, drawn before any script can import
-// the real one: the mark's path, the phone's query and the two sizes are spelled out there by hand. The
-// FrizzLoader that takes over stands in the same place at the same size, so a copy that drifts shows as
-// the mark jumping on every phone load. This keeps the copy equal to the app's own.
+// THE BOOT MARK (index.html) is a copy of the phone's first placeholder, drawn before any script can import
+// the real one: the phone's query, the places and the placeholders' shapes are spelled out there by hand.
+// The placeholder that takes over stands in the same place, so a copy that drifts shows as the bones
+// jumping on every phone load. This keeps the copy equal to the app's own.
 const html = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
 const mobileBoard = readFileSync(fileURLToPath(new URL("./MobileBoard.tsx", import.meta.url)), "utf8")
 
-test("the boot mark draws the loader's own mark", () => {
-  assert.ok(html.includes(`viewBox="${FRIZZ_MARK_VIEWBOX}"`), "the boot mark's viewBox is FRIZZ_MARK_VIEWBOX")
-  assert.ok(html.includes(`d="${FRIZZ_MARK_PATH}"`), "the boot mark's path is FRIZZ_MARK_PATH")
-  assert.ok(html.includes(`stroke-width="${FRIZZ_MARK_STROKE}"`), "the boot mark's stroke is FRIZZ_MARK_STROKE")
-})
-
-test("the boot mark asks the shell's own question for a phone, and stands at its loader's size", () => {
+test("the boot mark asks the shell's own question for a phone, and draws no Frizz mark", () => {
   assert.ok(html.includes(`matchMedia("${PHONE_QUERY}")`), `index.html must ask matchMedia("${PHONE_QUERY}")`)
-  assert.ok(html.includes(`const size = ${PHONE_BOARD_LOADER_SIZE}`), "the board's boot mark draws PHONE_BOARD_LOADER_SIZE")
+  // A board and a thread draw their own placeholders before the board, so the page carries no copy of the mark.
+  assert.ok(!html.includes(FRIZZ_MARK_PATH), "index.html draws placeholders, not the Frizz mark")
 })
 
-test("the boot mark's place between the bars is MobileBoard's", () => {
-  // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own, and the 96px lift
-  // is the board loader's `pb-24`.
-  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 flex items-center justify-center pb-24"/)
-  assert.ok(html.includes(`top: calc(${HEADER_PX}px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom)); padding-bottom: 96px`))
+// A BOARD'S ADDRESS draws the list's rows (BoardSkeleton.tsx PhoneBoardSkeleton) between the header and the
+// bar, where MobileBoard's placeholder stands, and that placeholder takes over from them in place.
+test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileBoard's bars", () => {
+  assert.ok(html.includes(`const rows = ${JSON.stringify(PHONE_BOARD_SKELETON_ROWS)}`), "index.html's rows are PHONE_BOARD_SKELETON_ROWS")
+  // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own.
+  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
+  assert.ok(html.includes(`top: calc(${HEADER_PX}px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
+})
+
+// The boot script itself, run against a stub page: what it draws for the lengths the last board stored, on the
+// list the board will open on.
+type Entry = { key?: string; usr?: unknown } | null
+function bootOn(pathname: string, stored: Record<string, string>, entry: Entry = null, session: Storage = memoryStorage()) {
+  const start = html.indexOf("<script>", html.indexOf('<div id="frizz-boot-mark"')) + "<script>".length
+  const script = html.slice(start, html.indexOf("</script>", start))
+  const mark = { innerHTML: "", style: { cssText: "" }, dataset: {} as Record<string, string>, hidden: true, removed: false, remove() { this.removed = true } }
+  const page = {
+    document: { getElementById: () => mark, querySelector: () => ({}) },
+    location: { pathname, search: "" },
+    history: { state: entry },
+    matchMedia: () => ({ matches: true }),
+    localStorage: { getItem: (key: string) => stored[key] ?? null },
+    sessionStorage: session,
+    performance: { now: () => 0 },
+    window: {},
+  }
+  new Function(...Object.keys(page), script)(...Object.values(page))
+  return {
+    rows: mark.innerHTML.split("padding: 11px 16px").length - 1,
+    hairlines: mark.innerHTML.split("margin-left: 46px").length - 1,
+    fades: mark.innerHTML.includes("mask-image"),
+    kind: mark.dataset.kind,
+  }
+}
+
+function memoryStorage(): Storage {
+  const items = new Map<string, string>()
+  return { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) } as Storage
+}
+
+test("a board's boot placeholders are as many as its list drew last time, read from the key the app writes", () => {
+  const full = PHONE_BOARD_SKELETON_ROWS.length
+  const queue = (scope: string) => `${PHONE_ROWS_PREFIX}${scope}:queue`
+  assert.deepEqual(bootOn("/project/acme", {}), { rows: full, hairlines: full - 1, fades: true, kind: "board" }, "a list this browser has not drawn")
+  assert.deepEqual(bootOn("/project/acme", { [queue("acme")]: "0" }), { rows: 0, hairlines: 0, fades: false, kind: "board" }, "an empty list draws no rows")
+  assert.deepEqual(bootOn("/project/acme/status/x", {}).kind, undefined, "a status list draws nothing")
+  assert.deepEqual(bootOn("/project/acme", { [queue("acme")]: "2" }), { rows: 2, hairlines: 1, fades: false, kind: "board" })
+  assert.deepEqual(bootOn("/console", { [queue(CONSOLE_SCOPE)]: "3" }), { rows: 3, hairlines: 2, fades: false, kind: "board" }, "the Console's key is the phone's scope")
+  assert.equal(bootOn("/project/acme", { [queue("other")]: "0" }).rows, full, "another board's length is not this one's")
+  assert.equal(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}acme:snoozed`]: "0" }).rows, full, "another list's length is not the Queue's")
+})
+
+// The list the boot paint reads is the one MobileBoard opens on, decided by lib/phoneTabMemory.ts itself over
+// the same session storage: a copy that drifts draws one list's length over another.
+test("the boot paint reads the length of the list the board opens on", () => {
+  const lists = JSON.parse(mobileBoard.match(/const TABS: readonly Tab\[\] = (\[[^\]]*\])/)![1]) as string[]
+  assert.deepEqual(JSON.parse(html.match(/const lists = (\[[^\]]*\])/)![1]), lists, "index.html's lists are MobileBoard's tabs")
+  // Each list stores a different length, so the rows drawn name the list read.
+  const stored = Object.fromEntries(lists.map((list, i) => [`${PHONE_ROWS_PREFIX}acme:${list}`, String(i + 1)]))
+  const cases: [name: string, remembered: [entryKey: string, list: string][], entry: Entry][] = [
+    ["nothing remembered", [], null],
+    ["the entry's own list", [["k1", "running"]], { key: "k1" }],
+    ["the entry's own list over an asks landing", [["k1", "running"]], { key: "k1", usr: ASKS_LANDING }],
+    ["a row that showed asks lands on the Queue", [["k0", "done"]], { key: "k2", usr: ASKS_LANDING }],
+    ["the last list this browser tab showed", [["k0", "snoozed"]], { key: "k3" }],
+    ["the first entry of a page, keyed \"default\"", [["default", "done"], ["k0", "running"]], null],
+  ]
+  for (const [name, remembered, entry] of cases) {
+    const session = memoryStorage()
+    const writer = phoneTabMemory(lists, lists, () => session)
+    for (const [key, list] of remembered) writer.remember(key, list)
+    const opens = phoneTabMemory(lists, lists, () => session).initial(entry?.key ?? "default", landsOnAsks(entry?.usr) ? "queue" : null) ?? "queue"
+    assert.equal(bootOn("/project/acme", stored, entry, session).rows, lists.indexOf(opens) + 1, `${name}: reads ${opens}`)
+  }
 })
 
 // A THREAD'S ADDRESS draws the thread's placeholders instead (ThreadSkeleton.tsx), and the first ThreadSkeleton

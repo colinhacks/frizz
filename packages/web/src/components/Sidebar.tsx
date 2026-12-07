@@ -13,7 +13,7 @@ import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
-import { limitResumeWhen, limitWindowName, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
+import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { BoxSpinner, STATUS_BOX } from "./BoxSpinner.tsx"
 import { ChildOpRow } from "./ChildOpRow.tsx"
@@ -38,6 +38,8 @@ import { setPinned, useOptimisticallyPinned } from "../lib/optimisticPin.ts"
 import { dispatchMatchIds, unlandedDispatches, usePendingDispatches, type PendingDispatchEntry } from "../lib/pendingDispatch.ts"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
+import { projectSlug } from "../lib/base-path.ts"
+import { writeRailHeight } from "../lib/sidebarPresence.ts"
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
@@ -154,6 +156,11 @@ export function Sidebar() {
   const { running, rested } = useMemo(() => partitionActive(activeThreads), [activeThreads])
   // THE PANE: the marked row is the thread on screen.
   const { railRef, activeId } = usePaneMarker()
+  // The rail's height, for the placeholder the next load draws before the board (BoardSkeleton.tsx
+  // SidebarSkeleton), so the column it centers is as tall as this one. Stored only when it changed.
+  useEffect(() => {
+    if (railRef.current) writeRailHeight(projectSlug(), railRef.current.scrollHeight)
+  })
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — see StartingRow.
   // The board's ids are only gathered while one is pending.
   const pending = usePendingDispatches(useProjectScope())
@@ -1630,7 +1637,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     const resume = when ? `continuing automatically ${when}` : "won't resume by itself — Retry to continue"
     return {
       node: stoppedMark,
-      tip: `Paused by the ${p?.backend === "codex" ? "Codex" : "Claude"} ${limitWindowName(p?.window)} — ${resume}`,
+      tip: `${limitPauseLabel(p)} — ${resume}`,
     }
   }
   if (kind === "network") {

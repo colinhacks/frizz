@@ -38,11 +38,11 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     // headless shell has no viewer and says so; stand in for the browser that does.
     await page.evaluateOnNewDocument(() => Object.defineProperty(Navigator.prototype, "pdfViewerEnabled", { configurable: true, get: () => true }))
     await page.goto(`${baseUrl}/local-file-opener-fixture.html`, { waitUntil: "domcontentloaded" })
-    await page.waitForSelector('button[data-local-path="/fixture/report.md"]')
+    await page.waitForSelector('.local-file-action[data-local-path="/fixture/report.md"]')
     const rendered = await page.$eval(".md-body", (node) => {
       const img = node.querySelector("img")
       return {
-        buttons: [...node.querySelectorAll("button")].map((b) => b.getAttribute("data-local-path")),
+        buttons: [...node.querySelectorAll(".local-file-action")].map((b) => b.getAttribute("data-local-path")),
         // The failure this whole page exists to catch is an anchor SURVIVING: a local path left as an
         // href is a same-origin URL, and one click leaves Frizz for a 404. The one anchor here is the
         // HTML page's, and its href is the route that serves the page, never the path itself.
@@ -99,15 +99,15 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     // Frizz renders ITSELF, and a PDF a document it shows in the browser's viewer — both must push the
     // reader drawer and never reach the desktop opener — while any other local file must still be
     // handed to the opener and open no drawer.
-    await page.click('button[data-local-path="/fixture/report.md"]')
-    await page.click('button[data-local-path="/fixture/contract.pdf"]')
+    await page.click('.local-file-action[data-local-path="/fixture/report.md"]')
+    await page.click('.local-file-action[data-local-path="/fixture/contract.pdf"]')
     // And the rebased one routes by the SAME rule — the click handler never learns which syntax the
     // author used, only that the path it holds ends in `.md`.
-    await page.click('button[data-local-path="/fixture/.frizz/threads/6d56ea2f/HANDOFF.md"]')
+    await page.click('.local-file-action[data-local-path="/fixture/.frizz/threads/6d56ea2f/HANDOFF.md"]')
     // And the editor-scheme pair routes by the same rule: the click handler never learns the author
     // wrote a `cursor://`/`vscode://` destination, only the path it named.
-    await page.click('button[data-local-path="/fixture/plan.md"]')
-    await page.click('button[data-local-path="/fixture/trace.json"]')
+    await page.click('.local-file-action[data-local-path="/fixture/plan.md"]')
+    await page.click('.local-file-action[data-local-path="/fixture/trace.json"]')
     // A linked HTML page is the browser's to follow: a new tab on the served page, never the desktop
     // opener, which handed it to whichever browser the OS calls the default.
     const pageTab = (browser: import("puppeteer").Browser) => browser.waitForTarget((t) => t.url().endsWith("/_frizz/local-file?path=%2Ffixture%2Foptions.html"), { timeout: 10_000 })
@@ -116,11 +116,11 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     await (await (await desktopTab).page())?.close()
     // And the Windows set routes by the same rule, in both separators: `.md` to Frizz's own reader,
     // anything else to the opener. The click handler reads an extension, never a platform.
-    await page.click('button[data-local-path="D:/fixture/win-report.md"]')
-    await page.click('button[data-local-path="D:\\\\fixture\\\\win-trace.json"]')
-    await page.click('button[data-local-path="/D:/fixture/win-plan.md"]')
+    await page.click('.local-file-action[data-local-path="D:/fixture/win-report.md"]')
+    await page.click('.local-file-action[data-local-path="D:\\\\fixture\\\\win-trace.json"]')
+    await page.click('.local-file-action[data-local-path="/D:/fixture/win-plan.md"]')
     // And the dot-directory path reaches the reader with its separator intact.
-    await page.click('button[data-local-path="D:\\\\fixture\\\\.frizz\\\\threads\\\\8e51437e\\\\build-gap.md"]')
+    await page.click('.local-file-action[data-local-path="D:\\\\fixture\\\\.frizz\\\\threads\\\\8e51437e\\\\build-gap.md"]')
     const routed = await page.evaluate(() => ({
       opened: (window as unknown as { __localFileFixtureOpened?: string[] }).__localFileFixtureOpened ?? [],
       drawers: (window as unknown as { __localFileFixtureDrawers: () => unknown[] }).__localFileFixtureDrawers(),
@@ -180,7 +180,7 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
     await page.click('a[data-local-path="/fixture/options.html"]')
     await (await (await wideTab).page())?.close()
     // The control: proves the split is live, so the page's route is the HTML rule and not a narrow window.
-    await page.click('button[data-local-path="/fixture/trace.json"]')
+    await page.click('.local-file-action[data-local-path="/fixture/trace.json"]')
     await page.waitForFunction(() => (window as unknown as SplitWindow).__localFileFixturePanels().length > 0)
     const wide = await page.evaluate(() => ({
       opened: (window as unknown as SplitWindow).__localFileFixtureOpened ?? [],
@@ -203,6 +203,47 @@ test("Markdown local image syntax uses the gated image proxy and local files rem
       opened: (window as unknown as { __localFileFixtureOpened?: string[] }).__localFileFixtureOpened ?? [],
       drawers: (window as unknown as { __localFileFixtureDrawers: () => unknown[] }).__localFileFixtureDrawers(),
     })), { opened: [], drawers: [] })
+
+    // A file link too long for a phone's line wraps WITH its sentence. It was a `<button>`, which the
+    // browser lays out as one unbreakable, centered box whatever its `display`: the path dropped onto
+    // lines of its own and left its parentheses stranded. So: inline, starting on the item's first line
+    // and continuing onto the next. And code in the uppercase heading keeps its case.
+    const wrap = await phone.$eval('[data-case="wrap"]', (root) => {
+      const first = root.querySelector("li")!
+      const link = first.querySelector<HTMLElement>(".local-file-action")!
+      const firstLine = document.createRange()
+      firstLine.selectNodeContents(first)
+      return {
+        displays: [...root.querySelectorAll(".local-file-action")].map((n) => getComputedStyle(n).display),
+        lines: link.getClientRects().length,
+        startsOnFirstLine: Math.abs(link.getClientRects()[0].top - firstLine.getClientRects()[0].top) < 2,
+        headingCode: getComputedStyle(root.querySelector("h4 code")!).textTransform,
+        // A path breaks after a `/`, so `(zod/runtime/emit/const.ts:106,` starts on the line it follows
+        // instead of moving down whole and leaving `nodeToDsl` alone on its line.
+        pathFillsLine: (() => {
+          const second = root.querySelectorAll("li")[1]
+          const before = second.querySelector(":scope > code")!.getBoundingClientRect().top
+          return Math.abs(second.querySelector(".local-file-action")!.getClientRects()[0].top - before) < 2
+        })(),
+        pathText: root.querySelectorAll("li")[1].querySelector(".local-file-action")!.textContent,
+      }
+    })
+    assert.deepEqual(wrap, {
+      displays: ["inline", "inline", "inline", "inline"],
+      lines: 2,
+      startsOnFirstLine: true,
+      headingCode: "none",
+      pathFillsLine: true,
+      pathText: "zod/runtime/emit/const.ts:106, 146–156",
+    })
+
+    // It is a span with the button role, so the keyboard reaches it and Enter opens it as a click does.
+    await page.focus('[data-case="wrap"] .local-file-action[data-local-path="/fixture/code-red.md"]')
+    await page.keyboard.press("Enter")
+    assert.ok(await page.evaluate(() => {
+      const w = window as unknown as { __localFileFixtureDrawers: () => { path?: string }[]; __localFileFixturePanels: () => string[] }
+      return w.__localFileFixtureDrawers().some((d) => d.path === "/fixture/code-red.md") || w.__localFileFixturePanels().includes("/fixture/code-red.md")
+    }), "Enter on a focused file link opens it")
 
     assert.deepEqual(pageErrors, [])
   } finally {
