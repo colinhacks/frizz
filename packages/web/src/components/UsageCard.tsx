@@ -338,7 +338,9 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   const span = columns.length + 2
   // The address, one column per window, the tick: shared by the heading and every row through subgrid, so each
   // reading lines up under its label and a long address truncates at the first reading's column.
-  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length}, minmax(3.25em, max-content)) 0.75em` }
+  // Each reading column is as wide as its widest entry, no wider: a fixed minimum took the width from the address
+  // column, and at 320px a phone truncated addresses that fit beside one reading.
+  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length}, max-content) 0.75em` }
   const all = { gridColumn: `span ${span}` }
   return (
     <div data-helper-accounts={list.helper} className={`mt-2.5 grid gap-x-1.5 border-t border-border pt-2 ${scale.row}`} style={grid}>
