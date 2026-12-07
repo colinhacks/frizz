@@ -63,3 +63,8 @@ test("a rest above a compaction divider is dropped; the one above the human's ne
 test("nothing but rest dividers collapses to nothing", () => {
   assert.deepEqual(kept([rest("r1"), rest("r2")]), [])
 })
+
+test("a rest above a fork's line is dropped — the line closes the turn it was forked after", () => {
+  const into = msg({ sourceId: "frizz-fork:into:f1", kind: "event", text: "" })
+  assert.deepEqual(kept([prose(), rest(), into, human()]), ["a", "frizz-fork:into:f1", "u"])
+})

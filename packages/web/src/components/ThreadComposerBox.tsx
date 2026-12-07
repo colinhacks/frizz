@@ -33,6 +33,14 @@ import { QueuedRunContext } from "../lib/threadContexts.ts"
 import { useThreadSurfaceBox } from "./ThreadSurface.tsx"
 import { PhoneCommentsLine, useTranscriptComments } from "./TranscriptComments.tsx"
 import { buildMessageWithComments } from "../lib/transcriptComments.ts"
+import { offersFork } from "../lib/forkDividers.ts"
+import { openStartedThread, screenNow } from "../lib/openStartedThread.ts"
+import { parseThreadCommand, withThreadCommands } from "../lib/threadCommands.ts"
+import { askAside } from "../lib/aside.ts"
+import { registerForkBox } from "../lib/forkBox.ts"
+import { focusInTap } from "../lib/focusInTap.ts"
+import { Popover, PopoverAnchor } from "./ui/Popover.tsx"
+import { AsideAnswer } from "./lazySurfaces.tsx"
 
 // THE prompt box for a registered thread — the single block every "steer this thread" surface renders.
 // The <Composer> leaf was already shared; the ~14 lines AROUND it were not, and the queue card's copy had
@@ -180,7 +188,9 @@ function LocalThreadComposerBox({
   const controls = useThreadComposerControls(slug)
   const followUp = useEagerFollowUp(slug)
   const [signInFor, setSignInFor] = useState<AccountBackend | null>(null)
-  const slashSuggest = useMemo(() => () => fetchThreadSkills(slug), [slug])
+  // `/fork` and `/btw` (lib/threadCommands) head the list on a Claude thread, which is the one that has them.
+  const forkable = thread ? offersFork(thread as ThreadView) : false
+  const slashSuggest = useMemo(() => (forkable ? () => fetchThreadSkills(slug).then(withThreadCommands) : () => fetchThreadSkills(slug)), [slug, forkable])
   const [logoutFor, setLogoutFor] = useState<AccountBackend | null>(null)
 
   // The ⌘I roster and its tokens. DELETING A TOKEN IS THE REMOVAL GESTURE: whenever the draft or
@@ -228,6 +238,19 @@ function LocalThreadComposerBox({
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
 
   function send(interrupt = false) {
+    // `/fork` and `/btw` (lib/threadCommands) take the words after them, with the comments under them,
+    // somewhere other than this turn, before anything staged is taken: the answers on the cards and the
+    // ticks on the to-do list answer THIS thread, so they stay for its next send.
+    const command = forkable ? parseThreadCommand(message) : null
+    if (command) {
+      if (!command.text && !(transcriptComments?.comments.length)) {
+        showToast(command.name === "fork" ? "Type the fork's first message after /fork" : "Type the question after /btw")
+        return
+      }
+      if (command.name === "fork") sendAsFork(command.text)
+      else askAsideNow(command.text)
+      return
+    }
     const text = message.trim()
     // The answers staged on the cards ride this send, on the desktop box only: the phone bar's answers
     // go through its own sheet (PhoneQuestionCards), which this bar never registered a send for.
@@ -321,15 +344,98 @@ function LocalThreadComposerBox({
     surfaceExit?.sent?.()
   }
 
+  // A send from OUTSIDE the box waits for an upload, as Enter and ↑ inside it do (Composer `canSend`): sent
+  // mid-upload, the words would leave without the path, and the file would land in an emptied box.
+  const uploadingRef = useRef(false)
+  const onUploadingChange = (uploading: boolean) => { uploadingRef.current = uploading }
+
+  // FORK and ASK ASIDE (2026-12-04, colinhacks/frizz#216): words sent once somewhere other than this thread's
+  // turn, by `/fork` and `/btw` (lib/threadCommands): to a new thread that starts as a copy of this
+  // conversation up to its latest finished turn (server router.ts forkThread), or as a read-only question
+  // about it (lib/aside.ts). Composed as a send is, from the words, the pending comments under them and the
+  // ⌘I context, and put back if the call fails. Claude threads only (offersFork), since both are a fork of
+  // its Claude session.
+  function compose(words: string): { text: string; putBack: () => void } {
+    const draft = message
+    const comments = transcriptComments?.take() ?? []
+    const context = takeContextItems(slug)
+    const withComments = buildMessageWithComments(words, comments)
+    const text = withComments ? buildMessageWithContext(withComments, context, projectDir) : ""
+    const putBack = () => {
+      mergeIntoDraft(key, draft)
+      restoreContextItems(slug, context)
+      if (comments.length) transcriptComments?.restore(comments)
+    }
+    return { text, putBack }
+  }
+  function sendAsFork(words: string) {
+    const composed = compose(words)
+    clearMessage()
+    const screen = screenNow()
+    showToast("Forking…", { spinner: true, sticky: true })
+    rpc.forkThread({ slug, prompt: composed.text }).then(
+      (made) => {
+        if (openStartedThread(made.slug, screen)) store.toast = null
+        else showToast("Fork started", { link: { label: "Open fork", slug: made.slug } })
+      },
+      (error: Error) => {
+        composed.putBack()
+        showToast(`Fork failed: ${error.message.slice(0, 120)}`)
+      },
+    )
+  }
+  function askAsideNow(words: string) {
+    const composed = compose(words)
+    clearMessage()
+    // On a phone the keyboard goes down, so the answer has the screen above the bar to itself.
+    if (phoneBar && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    void askAside(slug, composed.text, { putBack: composed.putBack })
+  }
+  // THE HEADER'S FORK (HeaderActions, and the phone's actions sheet) acts on this box: words in it are the
+  // fork's first message and go now; an empty box starts `/fork ` for them, with the caret after it, focused
+  // in the click or tap that asked (lib/focusInTap.ts). A `/fork` already typed is the same Fork: its words
+  // go, or with none yet the caret goes after it.
+  const boxRef = useRef<HTMLDivElement>(null)
+  const typedCommand = parseThreadCommand(message)
+  const typedFork = typedCommand?.name === "fork" ? typedCommand : null
+  const forkWords = typedFork ? typedFork.text : message.trim()
+  const forkEmpty = !forkWords && pendingComments === 0
+  const forkRef = useRef<{ fork: () => void; empty: () => boolean }>({ fork: () => {}, empty: () => true })
+  forkRef.current = {
+    empty: () => forkEmpty,
+    fork: () => {
+      // Mid-upload the words would leave without the file's path, as a send from outside the box would.
+      if (!forkEmpty && uploadingRef.current) return showToast("An attachment is still uploading — fork once it lands")
+      if (!forkEmpty) return sendAsFork(forkWords)
+      focusInTap(() => boxRef.current?.querySelector("textarea"), { commit: () => { if (!typedFork) setMessage("/fork ") }, caretAtEnd: true })
+    },
+  }
+  useEffect(() => (forkable ? registerForkBox(slug, { fork: () => forkRef.current.fork(), empty: () => forkRef.current.empty() }) : undefined), [slug, forkable])
+  // The aside on screen, when it is this thread's: over this box, on whichever surface draws it.
+  const aside = snap.aside?.slug === slug && !(snap.asideRails[slug] > 0) ? snap.aside : null
+  const asidePanel = aside ? (
+    <AsideAnswer
+      slug={slug}
+      question={aside.question}
+      id={aside.id}
+      onClose={() => { store.aside = null }}
+      onAdd={(text) => {
+        mergeIntoDraft(key, text)
+        store.aside = null
+        // The words are in the box to be edited and sent; on a phone, focusing would raise the keyboard unasked.
+        if (!phoneBar) boxRef.current?.querySelector("textarea")?.focus({ preventScroll: true })
+      }}
+    />
+  ) : null
+  const closeAsideOnEscape = (open: boolean) => {
+    if (!open) store.aside = null
+  }
+
   // Register this box as its surface's send, so Enter in a question card's own text box is this same
   // send, typed words included. Through a ref: `send`
   // closes over the current draft and staged answers, and is a new function every render.
   const sendRef = useRef(send)
   sendRef.current = send
-  // A send from OUTSIDE the box waits for an upload, as Enter and ↑ inside it do (Composer `canSend`): sent
-  // mid-upload, the words would leave without the path, and the file would land in an emptied box.
-  const uploadingRef = useRef(false)
-  const onUploadingChange = (uploading: boolean) => { uploadingRef.current = uploading }
   const composerHandle = phoneBar ? undefined : scope?.composer
   const replyHandle = scope?.reply
   useEffect(() => {
@@ -354,81 +460,97 @@ function LocalThreadComposerBox({
 
   if (phoneBar) {
     return (
-      <div data-thread-composer-box={SURFACE} data-thread-action-bar="" data-phone-thread-bar="">
-        {/* The phone draws no line of counts (ChatView), so the comments get one of their own: the pending
-            count, and on a touch screen the Comment button for a selected passage (TranscriptComments). */}
-        <PhoneCommentsLine />
-        <Composer
-          contextTokens={contextTokens}
-          id={id}
-          surface={SURFACE}
-          value={message}
-          onChange={setMessage}
-          draftKey={key}
-          onSubmit={() => send()}
-          onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
-          slashSuggest={slashSuggest}
-          // An external session keeps its own sentence (it says what sending does); otherwise the verb
-          // is the thread's state: steering a turn in flight, or replying to one at rest.
-          placeholder={thread?.foreign ? placeholder : turnRunning ? (steerable ? "Steer…" : "Queue…") : "Reply…"}
-          busy={controls.busy}
-          fileDrop={fileDrop}
-          onUploadingChange={onUploadingChange}
-          phone={{
-            layout: "bar",
-            tools: controls.phoneTools,
-            // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
-            // the toolbar falls back to its dimmed send.
-            idlePrimary: restVerb === "done" && thread
-              ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
-              : barSnooze && thread
-                ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
-                : undefined,
-            override: phoneBarOverride,
-            onLongPressSend: canInterrupt ? () => send(true) : undefined,
-          }}
-        />
-        {controls.status}
-        <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
-        <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
-      </div>
+      <Popover open={aside !== null} onOpenChange={closeAsideOnEscape}>
+        <div data-thread-composer-box={SURFACE} data-thread-action-bar="" data-phone-thread-bar="">
+          {/* The phone draws no line of counts (ChatView), so the comments get one of their own: the pending
+              count, and on a touch screen the Comment button for a selected passage (TranscriptComments). */}
+          <PhoneCommentsLine />
+          <PopoverAnchor asChild>
+            <div ref={boxRef}>
+              <Composer
+                contextTokens={contextTokens}
+                id={id}
+                surface={SURFACE}
+                value={message}
+                onChange={setMessage}
+                draftKey={key}
+                onSubmit={() => send()}
+                onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
+                slashSuggest={slashSuggest}
+                // An external session keeps its own sentence (it says what sending does); otherwise the verb
+                // is the thread's state: steering a turn in flight, or replying to one at rest.
+                placeholder={thread?.foreign ? placeholder : turnRunning ? (steerable ? "Steer…" : "Queue…") : "Reply…"}
+                busy={controls.busy}
+                fileDrop={fileDrop}
+                onUploadingChange={onUploadingChange}
+                phone={{
+                  layout: "bar",
+                  tools: controls.phoneTools,
+                  // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
+                  // the toolbar falls back to its dimmed send.
+                  idlePrimary: restVerb === "done" && thread
+                    ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+                    : barSnooze && thread
+                      ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
+                      : undefined,
+                  override: phoneBarOverride,
+                  onLongPressSend: canInterrupt ? () => send(true) : undefined,
+                  armed: pendingComments > 0,
+                }}
+              />
+            </div>
+          </PopoverAnchor>
+          {asidePanel}
+          {controls.status}
+          <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
+          <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
+        </div>
+      </Popover>
     )
   }
 
   return (
     // `data-thread-action-bar` stays the footer's stable anchor (fixtures/QA scripts measure the
     // prompt-box inset from it); `data-thread-composer-box` addresses the block.
-    <div data-thread-composer-box={SURFACE} data-thread-action-bar="" className={className}>
-      {above}
-      <Composer
-        contextTokens={contextTokens}
-        id={id}
-        surface={SURFACE}
-        value={message}
-        onChange={setMessage}
-        draftKey={key}
-        onSubmit={() => send()}
-        onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
-        onEmptyEnter={onEmptyEnter}
-        slashSuggest={slashSuggest}
-        placeholder={placeholder}
-        // NOT `|| followUp.pending`. The send is already committed locally (draft cleared, bubble
-        // appended), so gating the textarea on
-        // its round-trip only made the box go dead — and, because the browser blurs a disabled element,
-        // cost the caret — for the ~½s the injection takes. What remains is a genuine backend
-        // fence: a permission/profile change owning the runtime.
-        busy={controls.busy}
-        footer={controls.footer}
-        railLead={goal}
-        fileDrop={fileDrop}
-        onUploadingChange={onUploadingChange}
-        // An external session keeps the ↑: sending there takes the session over, and there is no turn
-        // of Frizz's to steer or queue behind until it has.
-        send={thread?.foreign ? undefined : { mode, onMode: setSendMode, running: behind, staged, steerable }}
-      />
-      {controls.status}
-      <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
-      <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
-    </div>
+    <Popover open={aside !== null} onOpenChange={closeAsideOnEscape}>
+      <div data-thread-composer-box={SURFACE} data-thread-action-bar="" className={className}>
+        {above}
+        {/* The anchor of the aside's answer (AsideAnswer), which opens over the box itself, not its padding. */}
+        <PopoverAnchor asChild>
+          <div ref={boxRef}>
+            <Composer
+              contextTokens={contextTokens}
+              id={id}
+              surface={SURFACE}
+              value={message}
+              onChange={setMessage}
+              draftKey={key}
+              onSubmit={() => send()}
+              onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
+              onEmptyEnter={onEmptyEnter}
+              slashSuggest={slashSuggest}
+              placeholder={placeholder}
+              // NOT `|| followUp.pending`. The send is already committed locally (draft cleared, bubble
+              // appended), so gating the textarea on
+              // its round-trip only made the box go dead — and, because the browser blurs a disabled element,
+              // cost the caret — for the ~½s the injection takes. What remains is a genuine backend
+              // fence: a permission/profile change owning the runtime.
+              busy={controls.busy}
+              footer={controls.footer}
+              railLead={goal}
+              fileDrop={fileDrop}
+              onUploadingChange={onUploadingChange}
+              // An external session keeps the ↑: sending there takes the session over, and there is no turn
+              // of Frizz's to steer or queue behind until it has.
+              send={thread?.foreign ? undefined : { mode, onMode: setSendMode, running: behind, staged, steerable }}
+            />
+          </div>
+        </PopoverAnchor>
+        {asidePanel}
+        {controls.status}
+        <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
+        <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
+      </div>
+    </Popover>
   )
 }

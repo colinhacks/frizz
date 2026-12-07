@@ -29,7 +29,10 @@
 import { insideFence } from "./code-fences.ts"
 import { questionFenceBlocks } from "./question-fence.ts"
 
-const SIGNAL_FENCE = /^(`{3,})(done|awaiting)[ \t]*\r?\n([\s\S]*?)\r?\n\1`*[ \t]*$/gm
+// The body and its newline are one LAZY optional group, so a fence with nothing in it closes on the very next
+// line. Required, it made an empty fence skip its own closer and run on to a later code block's, taking the
+// prose between (Pullfrog, on colinhacks/frizz#216).
+const SIGNAL_FENCE = /^(`{3,})(done|awaiting)[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??\1`*[ \t]*$/gm
 
 export interface SignalFenceBlock {
   kind: "done" | "awaiting"
@@ -51,7 +54,7 @@ export function signalFenceBlocks(text: string): SignalFenceBlock[] {
       re.lastIndex = m.index + 1
       continue
     }
-    out.push({ kind: m[2] as "done" | "awaiting", raw: m[3], start: m.index, end: m.index + m[0].length })
+    out.push({ kind: m[2] as "done" | "awaiting", raw: m[3] ?? "", start: m.index, end: m.index + m[0].length })
   }
   return out
 }

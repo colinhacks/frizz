@@ -95,6 +95,8 @@ import type { QueueOpsKind } from "../lib/queueOpsCounts.ts"
 import { SHELL_WATCHED_NOTE, shellWatched, threadOps } from "../lib/threadOps.ts"
 import { MobileThreadHeader } from "./MobileThreadHeader.tsx"
 import { HeaderActions } from "./HeaderActions.tsx"
+import { ForkDivider } from "./ForkDivider.tsx"
+import { forkDividerOf } from "../lib/forkDividers.ts"
 import { ThreadLifecycleActions, StateButton } from "./ThreadLifecycle.tsx"
 import { ThreadHeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { ThreadTitle } from "./ThreadTitle.tsx"
@@ -1229,8 +1231,10 @@ function VirtualizedThreadTranscript({
     // Nor the done card Mark as done rides on (ThreadTranscript doneIdx): it is the sign-off the fold keeps
     // already, except where a thread ended on an empty ```done after a sign-off of another kind, and then
     // the card that files the thread away is the one the reader needs in view. Nor a message that shows
-    // the human a picture: a worker only ever does that on purpose (lib/messagePictures).
-    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex)
+    // the human a picture: a worker only ever does that on purpose (lib/messagePictures). Nor a fork's
+    // line (lib/forkDividers): it is Frizz's, not the worker's work, and it is the only place the original
+    // says where it was forked, which a fold drew as a bare "Click to expand" (2026-12-04).
+    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex) || forkDividerOf(messageRows[i].message) !== undefined
     // Which runs of rows each range hides, first: a shut fold's LEAD (the worker's first words) is drawn as
     // its words alone, its tool calls counted on the hairline under it, so the lead's row has to know.
     const shut = new Map<number, { end: number; key: string; range: FoldRange; to: number }>()
@@ -5012,6 +5016,8 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
+  const fork = forkDividerOf(m)
+  if (fork) return <ForkDivider target={fork} sourceId={m.sourceId} />
   if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />
   // A model-reasoning summary (Codex, and every ACP agent's coalesced turn block) — quiet punctuation
   // like an event line, but CLICKABLE to expand the full reasoning. Rendered before the role branches
