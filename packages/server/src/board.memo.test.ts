@@ -192,8 +192,9 @@ test("golden: a warm, memoized board is the cold derivation at every step — da
       }
       if (i % 5 === 0) f.storage.upsertThreadLink({ id: `lnk_${i}`, slug, kind: "link", label: `Report ${i}`, target: `https://example.com/${i}`, createdAtMs: T0 + 7_000 })
     }
-    // An archived thread whose transcript ends on a session-limit fault: its auto-resume promise goes
-    // stale with the clock, nothing else.
+    // An archived thread whose transcript ends on a session-limit fault. Its card promises no auto-resume
+    // (the scheduler never resumes an archived thread, 2026-12-06), but a row with a limit fault stays out
+    // of the memo: whether the card is drawn at all depends on a takeover link stored on ANOTHER row.
     f.thread("limited", [prompt(1), limitHit(4)], { rested_at: at(4) })
     // An archived thread holding a snooze instant (the storage permits it): visible until the instant.
     f.thread("parked-archived", [prompt(1), reply(3, "parked")], { rested_at: at(3), snoozed_until: iso(T0 + 10 * 60_000) })
@@ -233,7 +234,7 @@ test("golden: a warm, memoized board is the cold derivation at every step — da
     await assertGolden(f, "first build", keyframe, { rebuild: true })
     assert.ok(keyframe.threads.some((t) => t.id === FOREIGN), "the fixture really has a foreign thread")
     assert.ok(keyframe.threads.find((t) => t.id === "legacy")?.archived, "the legacy row really is archived through its file")
-    assert.ok(keyframe.threads.find((t) => t.id === "limited")?.limitPause?.autoResume, "the limit pause really is promised")
+    assert.equal(keyframe.threads.find((t) => t.id === "limited")?.limitPause?.autoResume, false, "the archived limit pause really is drawn, without a promise")
     f.events.length = 0
     const snapshot = JSON.parse(JSON.stringify(keyframe)) as BoardSnapshot
 
@@ -305,7 +306,7 @@ test("golden: a warm, memoized board is the cold derivation at every step — da
       const seconds = f.clock.ms / 1000
       utimesSync(join(f.logDir, `${FOREIGN}.jsonl`), seconds, seconds)
     })
-    assert.equal(late.threads.find((t) => t.id === "limited")?.limitPause?.autoResume, false, "the fixture really crossed the staleness line")
+    assert.equal(late.threads.find((t) => t.id === "limited")?.limitPause?.autoResume, false, "the archived limit pause still promises nothing past the staleness line")
 
     // ---- a full rebuild re-reads the legacy files -----------------------------------------------------
     await step("the legacy file reopened, then a rebuild", () => writeFileSync(join(f.dir, ".frizz", "legacy.md"), "---\nstatus: active\n---\n\nreopened\n"), { rebuild: true })

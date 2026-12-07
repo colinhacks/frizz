@@ -25,6 +25,8 @@ import {
   type QuestionAnswer,
   SteerThreadInput,
   SteerThreadResult,
+  TakeoverThreadInput,
+  TakeoverThreadResult,
   SpawnThreadInput,
   SpawnThreadResult,
   SpawnChildInput,
@@ -245,7 +247,7 @@ import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./ru
 import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
-import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle } from "./board.ts"
+import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -261,6 +263,7 @@ import {
   readLatestThreadTranscriptPageWithFiles,
   readLatestThreadFiles,
   readClaudeTranscriptOpening,
+  readWholeThreadTranscript,
   transcriptFoldCaughtUp,
   readTranscriptFile,
   readCodexTranscriptFile,
@@ -274,11 +277,13 @@ import { openableFileRoots } from "./project.ts"
 import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } from "./worktree-changes.ts"
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
+import { buildHandoffDigest, readClaudeCompactionSummary } from "./handoff-digest.ts"
+import { limitStopLine, takeoverOrientation } from "./takeover.ts"
 import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSearchRefusal, listItems, hydrateIssue, hydratePr, renderGithubPrompt, effectiveTemplate, DEFAULT_GITHUB_PROMPT } from "./github.ts"
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -298,7 +303,7 @@ import { threadProfileOptions, validateThreadProfile } from "./backend/thread-pr
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
-import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
+import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -1219,12 +1224,31 @@ export function createRouter(ctx: AppContext) {
     ctx.board.refresh()
   }
 
+  /** The thread carrying `row`'s work now. A thread another one TOOK OVER (`frizzctl takeover`) is Done,
+   *  and a message to it (from a thread it spawned, or one it was waiting on) would reopen it and run its
+   *  stuck harness beside the thread doing its work, so the message goes to the thread that took it over,
+   *  along a chain of takeovers while each link is still Done. The reply names that thread, so the sender
+   *  learns where the work went. The human reopening it from the board is a different act. */
+  function continuationOf(row: SessionRow, storage: Pick<Storage, "threadContinuations" | "getSession"> = ctx.storage): SessionRow {
+    const seen = new Set([row.slug])
+    let current = row
+    while (current.state === "archived" || current.archived === 1) {
+      const into = storage.threadContinuations(current.slug).into[0]
+      const next = into && !seen.has(into.slug) ? storage.getSession(into.slug) : undefined
+      if (!next) break
+      seen.add(next.slug)
+      current = next
+    }
+    return current
+  }
+
   // THE RECEIVING HALF OF `frizzctl steer`: one `<thread-message>` into a thread of THIS project. The
   // sender is the caller's to have verified — this project's own `steerThread` for a sender here, the
   // sending project's for one elsewhere, which reaches this through `ctx.threadInbox` below.
   async function receiveThreadMessage(sent: Parameters<ThreadInbox>[0]): Promise<SteerThreadResult> {
-    const target = threadNamed(ctx.storage, sent.to)
-    if (!target) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
+    const named = threadNamed(ctx.storage, sent.to)
+    if (!named) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
+    const target = continuationOf(named)
     const delivery: SteerThreadResult["delivery"] =
       target.state === "archived" || target.archived === 1 ? "reopened"
       : ctx.tailer.get(target.slug)?.turn === "in-flight" ? "running"
@@ -2054,7 +2078,8 @@ export function createRouter(ctx: AppContext) {
     for (const q of ctx.storage.undeliveredSettlements()) {
       if (q.thread_slug !== slug || q.state !== "dismissed" || q.delivery_id) continue
       const spec = parseQuestionSpec(q.spec)
-      if (spec) out.push({ id: q.id, dismissal: { question: spec.question, ...(q.handle ? { handle: q.handle } : {}) } })
+      const name = wakeQuestionName(q)
+      if (spec) out.push({ id: q.id, dismissal: { question: spec.question, ...(name ? { handle: name } : {}) } })
     }
     return out
   }
@@ -2305,6 +2330,47 @@ export function createRouter(ctx: AppContext) {
   // It WAITS while a running sub-agent or an open question or armed wait still holds the thread: each
   // wakes the worker, which rests again. A background shell does not hold it, as it does not hold
   // `done`: the archive stops it with the worker, as confirming the button's dialog does.
+  // The threads, source and caller, of every takeoverThread call still running (see there).
+  const takeoversInFlight = new Set<string>()
+  function handoffWriteFailed(source: SessionRow, err: unknown): string {
+    return `You have taken over «${threadTitleOf(source)}»: its work is yours now. But Frizz could not write the handoff (${err instanceof Error ? err.message : String(err)}). Run the same \`frizzctl takeover ${source.slug}\` again: it moves nothing a second time, and writes the handoff and this reply again`
+  }
+  // The handoff's text and the reply, from the transfer as it committed. Shared by the takeover and by
+  // the same caller asking again (takeoverThread), so the two read the same.
+  function finishTakeover(
+    source: SessionRow,
+    caller: SessionRow,
+    tele: SessionTelemetry | undefined,
+    whole: ReturnType<typeof readWholeThreadTranscript>,
+    handoff: ScratchFileHandle,
+    moves: TakeoverMoves,
+  ): TakeoverThreadResult {
+    const stopped = limitStopLine(tele?.limitFault)
+    const sourceView = { slug: source.slug, title: threadTitleOf(source), backend: source.backend ?? "claude", model: source.model ?? tele?.model ?? null }
+    try {
+      handoff.write(buildHandoffDigest({
+        source: { ...sourceView, ...(whole.path ? { transcriptPath: whole.path } : {}), ...(stopped ? { stopped } : {}) },
+        // Its own "Continued in" divider is the takeover itself, not history to hand over.
+        messages: whole.messages.filter((m) => !m.continuation),
+        ...(whole.backend === "claude" && whole.path ? { compactionSummary: readClaudeCompactionSummary(whole.path) } : {}),
+        renamedQuestions: moves.renamedQuestions,
+      }).text)
+    } catch (err) {
+      throw new RpcRefusal(handoffWriteFailed(source, err))
+    }
+    return {
+      slug: source.slug,
+      title: sourceView.title,
+      handoffPath: handoff.path,
+      orientation: takeoverOrientation({
+        source: { ...sourceView, scratchDir: scratchDirRelPath(source.session_id, ctx.project.dir) },
+        callerBackend: caller.backend ?? "claude",
+        handoffPath: handoff.path,
+        moves,
+        ...(stopped ? { stopped } : {}),
+      }),
+    }
+  }
   const selfArchiveSlugs = new Set<string>()
   const selfArchiving = new Set<string>()
   let selfArchiveSweep: ReturnType<typeof setInterval> | null = null
@@ -3805,9 +3871,13 @@ export function createRouter(ctx: AppContext) {
         // delivery, so a reply quick enough to land while this call is still returning finds the row to end.
         const sentAtMs = Date.now()
         if (!target) {
-          const local = threadNamed(ctx.storage, input.to)
+          const named = threadNamed(ctx.storage, input.to)
+          // A thread taken over is answered by the one that took it (continuationOf), and the wait is on that one.
+          const local = named && continuationOf(named)
           if (input.from === (local?.slug ?? input.to)) {
-            throw new RpcRefusal("That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
+            throw new RpcRefusal(named && local && named.slug !== local.slug
+              ? `«${threadTitleOf(named)}» was taken over by this thread, so its work is already yours and nothing was sent`
+              : "That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
           }
           const toProject = projectSlugOf(ctx.project.id)
           if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject, toSlug: local.slug, sentAtMs })
@@ -3820,7 +3890,9 @@ export function createRouter(ctx: AppContext) {
         }
         const from = { slug: sender.slug, title: threadTitleOf(sender), project: projectSlugOf(ctx.project.id) }
         const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
-        const remoteRow = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+        const remoteNamed = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+        // The wait is on the thread that will receive it and answer: a taken-over one's successor there.
+        const remoteRow = remoteNamed && remote?.storage ? continuationOf(remoteNamed, remote.storage) : undefined
         const toSlug = remoteRow?.slug ?? threadFenceKey(input.to)
         ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug, sentAtMs })
         const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) }).catch((err: unknown) => {
@@ -3828,6 +3900,161 @@ export function createRouter(ctx: AppContext) {
           throw err
         })
         return { ...receipt, project: target.project }
+      }),
+    }),
+
+    // ONE THREAD TAKING OVER ANOTHER — `frizzctl takeover` (plans: "Continue in another agent"). A thread
+    // runs on one harness for life, so when that harness's account is out the work moves to a NEW thread
+    // on another harness, which the human starts from the prompt box and tells to take the old one over.
+    // That worker calls this, and Frizz moves the old thread's state to it:
+    //
+    //   1. the HANDOFF DIGEST (handoff-digest.ts), built from Frizz's own projection of the source's
+    //      transcript with no model, written to the caller's scratch directory as handoff.md;
+    //   2. the source goes to DONE through the same act as the Done button (completeThreadAsDone), which
+    //      also ends its limit pause: an archived thread is never auto-resumed (scheduler, limit resume);
+    //   3. its LIVE REGISTRATIONS move onto the caller in one transaction (storage takeOverThread): armed
+    //      timers and PR/issue/run watches, monitors and checks, open questions, registered worktrees,
+    //      saved links, child threads, its goal, title and pin — everything that would otherwise wake a
+    //      thread that can no longer run;
+    //   4. a LINK both ways (`continued_from_slug`), drawn as a divider in each transcript.
+    //
+    // REFUSED while the source is mid-turn or may have background work alive (mayHaveLiveBackgroundWork,
+    // the gate the model step-down uses): a shell or a sub-agent lives inside the source's own runtime and
+    // cannot cross harnesses, and the archive would stop it. Refused too for a source another thread
+    // already continued, for a caller that already continues one, and for the caller itself.
+    // Within ONE project: the two threads share a checkout, which is what makes a text handoff enough.
+    takeoverThread: mutation({
+      input: TakeoverThreadInput,
+      output: TakeoverThreadResult,
+      handler: ({ input }) => audit("takeoverThread", {
+        project: thisProject,
+        thread: input.source,
+        detail: { into: input.from },
+      }, async (): Promise<TakeoverThreadResult> => {
+        const caller = ctx.storage.getSession(input.from)
+        if (!caller) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+        // A link naming a project names THAT project's thread. Another project's, under a slug this one
+        // also has, must not take over this one's namesake.
+        if (input.project) {
+          const id = findProjectBySegment(input.project)?.id ?? input.project
+          if (id !== ctx.project.id) {
+            throw new RpcRefusal(`that link names a thread of project \`${input.project}\`, and a takeover only moves a thread within its own project: the two share a checkout. Nothing was taken over. Start the new thread on that thread's project`)
+          }
+        }
+        const source = threadNamed(ctx.storage, input.source)
+        if (!source) {
+          const { matches } = findBoardThreads(input.source, await searchableBoards(), { limit: 5 })
+          const here = matches.filter((m) => m.project.slug === projectSlugOf(ctx.project.id))
+          if (here.length) {
+            const named = here.map((m) => `\`${m.slug}\` «${m.title}» (${m.band})`)
+            throw new RpcRefusal(`no thread here has the slug \`${input.source}\`, so nothing was taken over. Threads whose name matches it: ${named.join("; ")}. Pass the slug of the one the human means`)
+          }
+          if (matches.length) {
+            throw new RpcRefusal(`\`${input.source}\` is not a thread of this project, and a takeover only moves a thread within its own project: the two share a checkout. Start the new thread on that thread's project`)
+          }
+          throw new RpcRefusal(`no thread has the slug \`${input.source}\`, so nothing was taken over. \`frizzctl threads --find <words>\` finds a thread by its name`)
+        }
+        if (source.slug === caller.slug) throw new RpcRefusal("That is your own thread. `frizzctl takeover` moves ANOTHER thread's work onto yours")
+        // ONE TAKEOVER AT A TIME PER THREAD. Everything below awaits (the transcript fold, the stop), so two
+        // calls naming one source would both pass the checks that follow and both commit. The reservation is
+        // taken synchronously, before the first await, and held until this call ends either way; storage
+        // takeOverThread asks again inside its transaction.
+        const busy = [source.slug, caller.slug].find((slug) => takeoversInFlight.has(slug))
+        if (busy) throw new RpcRefusal(`«${threadTitleOf(busy === source.slug ? source : caller)}» is already part of a takeover in progress, so nothing was moved. Run this again once it has finished`)
+        const already = ctx.storage.threadContinuations(source.slug).into[0]
+        // THE SAME CALLER ASKING AGAIN. The transfer committed but its handoff was not written (a full disk,
+        // say): nothing moves a second time, and the handoff and reply are rebuilt from what the transfer
+        // stored (continuedMoves), its rename map included, so they name everything as the first call did.
+        // Only for the SAME source thread: a receipt names the session it took over, and a thread that
+        // reused the slug after that one was forgotten is not it (the normal checks below answer for it).
+        const receipt = already?.slug === caller.slug ? ctx.storage.continuedMoves(caller.slug) : undefined
+        const committed = receipt?.source?.sessionId === source.session_id ? receipt : undefined
+        if (already && committed) {
+          takeoversInFlight.add(source.slug)
+          takeoversInFlight.add(caller.slug)
+          try {
+            await transcriptFoldCaughtUp(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+            const whole = readWholeThreadTranscript(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+            if (!whole.found || !whole.messages.some((m) => m.kind !== "event")) {
+              throw new RpcRefusal(`You already took over «${threadTitleOf(source)}», but Frizz cannot read its transcript${whole.path ? ` (\`${whole.path}\`)` : ""} to write the handoff again. Its work is already yours: \`frizzctl activity\` lists it`)
+            }
+            let handoff: ScratchFileHandle
+            try {
+              handoff = openScratchFile(ctx.project.dir, caller.session_id, "handoff.md")
+            } catch (err) {
+              throw new RpcRefusal(handoffWriteFailed(source, err))
+            }
+            return finishTakeover(source, caller, ctx.tailer.get(source.slug), whole, handoff, committed)
+          } finally {
+            takeoversInFlight.delete(source.slug)
+            takeoversInFlight.delete(caller.slug)
+          }
+        }
+        if (already) throw new RpcRefusal(`«${threadTitleOf(source)}» was already taken over by «${already.title}» (\`${already.slug}\`), so nothing was moved`)
+        const continues = ctx.storage.threadContinuations(caller.slug).from
+        if (continues) throw new RpcRefusal(`This thread already continues «${continues.title}» (\`${continues.slug}\`), and one thread takes over one other`)
+        const archived = source.state === "archived" || source.archived === 1
+        const tele = ctx.tailer.get(source.slug)
+        // ASKED OF AN ARCHIVED SOURCE TOO. Mark as done stops the runtime, but the state-only archive
+        // (setThreadState) does not, so an archived row can still have a worker mid-turn or a shell running.
+        // Only an archived source whose state Frizz cannot read yet is let through: nothing says it runs.
+        if (tele?.turn === "in-flight") {
+          throw new RpcRefusal(`«${threadTitleOf(source)}» is mid-turn, so nothing was taken over. A thread is taken over only once it has stopped, so the two never do the same work at once`)
+        }
+        if ((tele || !archived) && mayHaveLiveBackgroundWork(tele)) {
+          throw new RpcRefusal(tele
+            ? `«${threadTitleOf(source)}» still has a background shell or sub-agent running, so nothing was taken over: those live inside its own runtime and cannot move to yours. Ask the human to let it finish or stop it, then run this again`
+            : `Frizz cannot read «${threadTitleOf(source)}»'s state yet, so it cannot rule out background work still running in it, and nothing was taken over. Run this again in a moment`)
+        }
+        takeoversInFlight.add(source.slug)
+        takeoversInFlight.add(caller.slug)
+        try {
+          await transcriptFoldCaughtUp(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+          const whole = readWholeThreadTranscript(ctx.project, ctx.storage, source.slug, ctx.backendFor)
+          // NOTHING TO HAND OVER, NOTHING MOVED. A handoff with no transcript would leave the new worker
+          // without the task it was told to continue, after the source was already archived and emptied.
+          if (!whole.found || !whole.messages.some((m) => m.kind !== "event")) {
+            throw new RpcRefusal(`Frizz cannot read «${threadTitleOf(source)}»'s transcript${whole.path ? ` (\`${whole.path}\`)` : ""}, so there is no history to hand over and nothing was taken over. Its thread is untouched`)
+          }
+          // THE HANDOFF'S NAME IS TAKEN NOW, its folder checked, before anything changes: a scratch directory
+          // Frizz cannot write to refuses the takeover with both threads untouched. Its TEXT is written once
+          // the transfer has committed, because part of it is the transfer's own answer: the ids it gave the
+          // questions and answers it moved (storage takeOverThread), which an answer landing during the stop
+          // below can change. One map, read from the committed transfer, for the handoff, the reply and the wakes.
+          let handoff: ScratchFileHandle
+          try {
+            handoff = openScratchFile(ctx.project.dir, caller.session_id, "handoff.md")
+          } catch (err) {
+            throw new RpcRefusal(`Frizz could not write the handoff into this thread's scratch directory (${err instanceof Error ? err.message : String(err)}), so nothing was taken over`)
+          }
+          let moves: TakeoverMoves
+          try {
+            // Stop whatever runtime the source still has. Mark as done does it for an open source; an archived
+            // one is only stopped, since it is already done and its transcript already says so.
+            // NEVER CUT A TURN OFF. The checks above read the source before the transcript fold was awaited,
+            // and a wake, an answer or a limit resume can start a turn in that window (a big transcript's
+            // fold takes seconds). The stop asks the source's FRESH state instead of confirming a kill for
+            // it, so a turn or a background op that started meanwhile refuses the takeover, nothing moved.
+            const done = archived
+              ? await completeRegisteredThread(ctx.storage, source, false, cachedLivenessTerminator, ctx.tailer.get(source.slug), ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge)
+              : await completeThreadAsDone(source, false)
+            if (done.needsConfirmation) {
+              throw new RpcRefusal(`«${threadTitleOf(source)}» started working again while the takeover was being prepared, so nothing was taken over. A thread is taken over only once it has stopped, so the two never do the same work at once. Run this again once it has`)
+            }
+            moves = ctx.storage.takeOverThread({ from: source.slug, to: caller.slug, atMs: Date.now() })
+          } catch (err) {
+            handoff.discard()
+            throw err
+          }
+          // A persistent monitor's process is this server's and keeps running; the scheduler reads its new
+          // owner off the row on its next pass. Everything else is read off its row at the moment it fires.
+          ctx.transcriptChange?.emit([source.slug, caller.slug])
+          ctx.board.refresh()
+          return finishTakeover(source, caller, ctx.tailer.get(source.slug) ?? tele, whole, handoff, moves)
+        } finally {
+          takeoversInFlight.delete(source.slug)
+          takeoversInFlight.delete(caller.slug)
+        }
       }),
     }),
 

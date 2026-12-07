@@ -6361,6 +6361,30 @@ export const SteerThreadResult = z.object({
 }).strict()
 export type SteerThreadResult = z.infer<typeof SteerThreadResult>
 
+// One worker TAKING OVER another thread of its project — `frizzctl takeover`, for a thread stuck on a
+// usage limit that the human has asked a thread on another harness to continue. `from` is the calling
+// worker's own slug, read from its env and never from the model; `source` is the thread to take over, by
+// slug or any link naming it. The server writes the handoff digest into the caller's scratch directory,
+// moves the source's live registrations onto the caller, archives the source and links the two.
+export const TakeoverThreadInput = z.object({
+  from: ThreadSlug,
+  // NOT ThreadSlug, for the reason SteerThreadInput.to is not: a name is answered with the threads it matches.
+  source: z.string().trim().min(1).max(200),
+  // The project a link named (`/project/<slug>/thread/…`, or a keyed `<project>:<slug>`), passed so the
+  // server can refuse one that is not its own rather than take over its own thread of the same slug.
+  project: z.string().trim().min(1).max(200).optional(),
+}).strict()
+export type TakeoverThreadInput = z.infer<typeof TakeoverThreadInput>
+export const TakeoverThreadResult = z.object({
+  slug: ThreadSlug,
+  title: z.string(),
+  // The digest, as an absolute path.
+  handoffPath: z.string(),
+  // What the worker reads back: what it now owns, where things are, how the source stopped.
+  orientation: z.string(),
+}).strict()
+export type TakeoverThreadResult = z.infer<typeof TakeoverThreadResult>
+
 // One worker starting a new thread — `frizzctl spawn-thread`, on its own board or with `--project` on
 // another's. It is its own route, not `dispatch`, because a spawn needs what only the server knows: that
 // `from` is a real thread here and what it runs as (the new thread starts no looser), where the
@@ -8635,6 +8659,11 @@ export const TranscriptMessage = z.object({
   // client draws the right glyph (AlarmClock vs Check) without sniffing the label text. Additive +
   // optional: an older client draws an iconless divider carrying `text`.
   humanInteraction: z.enum(["snooze", "done"]).optional(),
+  // A takeover link (`frizzctl takeover`, server router takeoverThread) on a `boundary: "human"` divider:
+  // "Continued in «Y»" on the thread that was taken over, "Continued from «X»" on the one that took it
+  // over. The client draws the title as a link to that thread. Additive + optional: an older client draws
+  // the plain divider carrying `text`.
+  continuation: z.object({ direction: z.enum(["from", "in"]), slug: z.string(), title: z.string() }).optional(),
   // Block-ordered content for an assistant turn (see TranscriptPart). Defaults to [] so a pre-restart
   // server (which ships only text/tools) parses; the client renders `parts` when non-empty and falls
   // back to the legacy tools-then-text layout when it's empty. `text`/`tools` stay populated for that

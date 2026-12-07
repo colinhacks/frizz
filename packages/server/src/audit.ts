@@ -169,6 +169,8 @@ export type AuditAction =
   | "followUp"
   | "subAgentSteer"
   | "steerThread"
+  /** A thread took over another (`frizzctl takeover`). `thread` is the source; `detail.into` the caller. */
+  | "takeoverThread"
   | "spawnThread"
   | "spawnChild"
   | "forkThread"
