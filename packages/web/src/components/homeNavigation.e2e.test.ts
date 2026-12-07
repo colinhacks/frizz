@@ -124,6 +124,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
     const other = await open()
     await other.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
     await other.waitForFunction(() => location.pathname === "/console", { timeout: 15_000 })
+    // Closed, or the test's own page stays a background tab, where a waitForFunction never polls again.
+    await other.close()
     const offer = await open()
     await offer.goto(`${baseUrl}/?add=${encodeURIComponent(addDir!)}`, { waitUntil: "networkidle2" })
     await offer.waitForFunction(() => document.querySelector('[role="dialog"]')?.textContent?.includes("Add this folder as a project?"), { timeout: 15_000 })
