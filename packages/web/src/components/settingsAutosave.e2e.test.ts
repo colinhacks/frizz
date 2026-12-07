@@ -12,6 +12,20 @@ const baseUrl = process.env.FRIZZ_SETTINGS_AUTOSAVE_E2E_URL
 
 type Write = { at: number; body: Record<string, unknown>; ok: boolean }
 
+// "Project sidebar" is a select over two machine settings since 2026-12-04 (SettingsDrawer.tsx): Labeled and
+// Icons keep the rail on in that style, and Off turns it off. The fixture starts it Off.
+const RAIL_SELECT = '[data-setting="project-rail"] button[aria-label="Project sidebar"]'
+
+/** Open the row's menu and pick one of its options, with the real pointer: Radix opens it on pointerdown. */
+async function pickRail(page: import("puppeteer").Page, label: "Labeled" | "Icons" | "Off") {
+  await page.click(RAIL_SELECT)
+  await page.waitForFunction((want) => [...document.querySelectorAll('[role="menuitemradio"]')].some((el) => el.textContent?.trim() === want), { timeout: 5000 }, label)
+  await page.evaluate((want) => {
+    [...document.querySelectorAll('[role="menuitemradio"]')].find((el) => el.textContent?.trim() === want)!.setAttribute("data-pick", "")
+  }, label)
+  await page.click('[role="menuitemradio"][data-pick]')
+}
+
 async function launch(query = "") {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
@@ -20,16 +34,21 @@ async function launch(query = "") {
   const errors: string[] = []
   page.on("console", (m) => { if (m.type() === "error" && !/404|favicon/i.test(m.text())) errors.push(m.text()) })
   page.on("pageerror", (e) => errors.push(String(e)))
-  await page.goto(`${baseUrl}/settings-formatting-fixture.html${query}`, { waitUntil: "networkidle0" })
-  // The rows that write server settings wait, disabled, for the draft; this one is live once it lands.
-  await page.waitForSelector('[data-setting="project-rail"] [role="switch"]:not([disabled])')
+  try {
+    await page.goto(`${baseUrl}/settings-formatting-fixture.html${query}`, { waitUntil: "networkidle0" })
+    // The rows that write server settings wait, disabled, for the draft; this one is live once it lands.
+    await page.waitForSelector(`${RAIL_SELECT}:not([disabled])`)
+  } catch (error) {
+    await browser.close()
+    throw error
+  }
   return { browser, page, errors }
 }
 
 const readWrites = (page: import("puppeteer").Page) =>
   page.evaluate(() => (window as unknown as { __settingsWrites: Write[] }).__settingsWrites.map((w) => ({ ...w })))
 
-test("the drawer offers no Save or Cancel — a toggle writes on the click", { skip: !baseUrl, timeout: 60_000 }, async () => {
+test("the drawer offers no Save or Cancel — a pick writes on the click", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { browser, page, errors } = await launch()
   try {
     const buttons = await page.evaluate(() =>
@@ -37,15 +56,15 @@ test("the drawer offers no Save or Cancel — a toggle writes on the click", { s
     )
     assert.ok(!buttons.some((label) => /^(Save|Saving…|Cancel)$/.test(label)), `no Save/Cancel button: ${buttons.join("|")}`)
 
-    // Project sidebar: On. One discrete intent, so it must be on the wire without a debounce to wait out.
-    await page.evaluate(() => {
-      document.querySelector<HTMLElement>('[data-setting="project-rail"] [role="switch"]')!.click()
-    })
+    // Project sidebar: Icons. One discrete intent, so it must be on the wire without a debounce to wait out,
+    // and it carries both settings the choice is made of: the rail on, in the squares' style.
+    await pickRail(page, "Icons")
     await page.waitForFunction(() => (window as unknown as { __settingsWrites: Write[] }).__settingsWrites.length === 1, { timeout: 2000 })
 
     const writes = await readWrites(page)
     assert.equal(writes.length, 1, "exactly one write for one click")
     assert.equal(writes[0]!.body.projectRail, true)
+    assert.equal(writes[0]!.body.projectRailStyle, "icons")
     // The whole object goes over, not a patch — anything dropped here is a setting silently reset.
     assert.equal(writes[0]!.body.permissionMode, "auto")
     assert.equal(writes[0]!.body.notifications, true)
@@ -65,9 +84,7 @@ test("the drawer offers no Save or Cancel — a toggle writes on the click", { s
 test("a replayable refusal is replayed until it lands, and says so meanwhile", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { browser, page, errors } = await launch("?retryableFailures=1")
   try {
-    await page.evaluate(() => {
-      document.querySelector<HTMLElement>('[data-setting="project-rail"] [role="switch"]')!.click()
-    })
+    await pickRail(page, "Icons")
     await page.waitForFunction(() => (window as unknown as { __settingsWrites: Write[] }).__settingsWrites.length === 1, { timeout: 2000 })
     // While the retry is pending the header owns up to it rather than implying the change was stored.
     assert.match(await page.evaluate(() => document.querySelector("header")!.textContent ?? ""), /Couldn't save/)
@@ -77,6 +94,7 @@ test("a replayable refusal is replayed until it lands, and says so meanwhile", {
     assert.equal(writes[0]!.ok, false, "the first attempt was refused")
     assert.equal(writes[1]!.ok, true, "the replay landed")
     assert.equal(writes[1]!.body.projectRail, true, "the replay carries the same value, not a reverted one")
+    assert.equal(writes[1]!.body.projectRailStyle, "icons", "and the same style")
     await page.waitForFunction(() => /Saved/.test(document.querySelector("header")?.textContent ?? ""), { timeout: 2000 })
     assert.deepEqual(errors, [])
   } finally {

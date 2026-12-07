@@ -31,6 +31,14 @@ import {
   SpawnThreadResult,
   SpawnChildInput,
   SpawnChildResult,
+  ForkThreadInput,
+  AskAsideInput,
+  AskAsideResult,
+  AsideRunInput,
+  AsideRunView,
+  ThreadAsidesInput,
+  ThreadAsidesResult,
+  ForkThreadResult,
   childThreadFooter,
   type ThreadMessageSender,
   PermissionMode,
@@ -142,8 +150,11 @@ import {
   ThreadSlug,
   isDirectSubAgent,
   DirectoryPickResult,
+  type FolderInside,
   FolderListing,
   FolderRow,
+  ProjectAddResult,
+  ProjectPickResult,
   ThreadLocation,
   parseAwaitingDurationRaw,
   AWAITING_FOR_MAX_MS,
@@ -230,7 +241,7 @@ import { type AppContext, type ThreadInbox, type ThreadPermission, type ThreadSp
 import { rearmSecretsIn, secretFilePath, serveSecret } from "./secret-files.ts"
 import { monitorEndedLabel, monitorOutputPath, monitorStatusOf } from "./command-watch.ts"
 import { listAcpAgents, resolveAcpAgent } from "./backend/acp-agents.ts"
-import { hasLaunchPrefix } from "./backend/launch-prefix.ts"
+import { hasLaunchPrefix, launchPrefixArgv } from "./backend/launch-prefix.ts"
 import { withDefaultAgentProfile } from "./dispatch-preferences.ts"
 import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./runtime-deferral.ts"
 import { runtimeDownloadChips } from "./boot-view.ts"
@@ -272,7 +283,7 @@ import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSear
 import { githubAppInstallGapFor } from "./github-app-install.ts"
 import { createGithubHovercardService } from "./github-hovercard.ts"
 import { cancelGithubSignIn, clearGithubCredential, githubAppClientId, githubCredentialStatus, githubSignInState, startGithubSignIn } from "./github-credential.ts"
-import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
+import { resolveLegacyThreadFile, openScratchFile, type ScratchFileHandle, scratchDirRelPath, claudeContractOptions, claudeWorkerSystemPrompt, coldResumePermission, forkOrientation, forkTitle, permissionIsTighter, spawnedThreadPermission } from "./dispatch.ts"
 import { readCodexModels } from "./backend/codex-models.ts"
 import { sharedChangelogReader } from "./changelog.ts"
 import { peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
@@ -292,12 +303,14 @@ import { threadProfileOptions, validateThreadProfile } from "./backend/thread-pr
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
-import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
+import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
-import { projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { claudeLastTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
+import { asides, type AsideProgress } from "./aside.ts"
+import { resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { projectTranscriptImageSizes } from "./image-size.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
@@ -305,17 +318,49 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
 import { homedir } from "node:os"
-import { chosenProjectRoot, ensureProjectIdFile, existingProjectId, isHomeDirectory, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
+import { containingProject, ensureProjectIdFile, isHomeDirectory, ownProjectId, projectFrizzDir, writeProjectIdFile } from "./project-root.ts"
 import { resolveProjectLabel } from "./project-identity.ts"
 import { registerProject, seedProjectId } from "./project-registry.ts"
 import { detectProjectIcon, projectIconChoices } from "./project-icon.ts"
 import { pickDirectory, pickImageFile, warmDirectoryPicker, warmImagePicker } from "./directory-picker.ts"
-import { listFolder, suggestFolders } from "./folder-browse.ts"
+import { listFolder, readablePath, suggestFolders } from "./folder-browse.ts"
 import Database from "./sqlite.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { leaveRelocationLink, stampRelocation } from "./project-relocation.ts"
 
 const SlugInput = z.object({ slug: ThreadSlug }).strict()
+
+/** How many asides a thread keeps (storage.ts thread_aside); the oldest go as new ones come. */
+const ASIDE_KEEP = 50
+/** An aside the table says is unfinished that this process is not answering: a restart lost it. */
+function unfinishedLost(id: string, status: string): boolean {
+  return (status === "waiting" || status === "running") && !asides.isLive(id)
+}
+/** How many of a thread's asides its rail lists (threadAsides). */
+const ASIDE_LIST = 10
+/** An aside as the page reads it: one being answered, or one its thread keeps. */
+function asideView(row: ThreadAsideRow): AsideRunView {
+  const lost = unfinishedLost(row.id, row.status)
+  const steps = (() => {
+    try {
+      const list: unknown = JSON.parse(row.steps)
+      return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []
+    } catch {
+      return []
+    }
+  })()
+  const ahead = row.status === "waiting" ? asides.ahead(row.id) : undefined
+  return {
+    id: row.id,
+    question: row.question,
+    at: new Date(row.asked_at).toISOString(),
+    status: lost ? "failed" : row.status,
+    answer: row.answer,
+    steps,
+    ...(lost ? { error: "Lost when Frizz restarted. Ask again." } : row.error ? { error: row.error } : {}),
+    ...(ahead !== undefined ? { ahead } : {}),
+  }
+}
 
 /** A watch on something Frizz's own GitHub sign-in cannot read. When a missing GitHub App install explains
  *  it, the refusal hands the worker that step for the human instead of the generic checklist, which left
@@ -823,14 +868,6 @@ export async function stopAndForgetRegisteredRuntime(
 // (thread files) or a worker daemon's bridge (agents), then rebuild the board so a fresh snapshot fans
 // out on SSE.
 /**
- * Register a folder as a project: the one implementation behind both the picker and a typed path.
- *
- * Almost everything it does is what the CLI already does on every launch — mint or adopt
- * `.frizz/.id`, write the index — and it dispatches nothing, which is what makes it a strictly
- * smaller authority than running `frizz` in that directory. The one deliberate divergence is the
- * root: an explicit choice resolves through chosenProjectRoot, not the launcher's cwd walk-up.
- */
-/**
  * A registry entry as the grid and the rail see it.
  *
  * One mapper for all four routes that return a card (`projectsList`, `projectAdd`, `projectPick`, and
@@ -866,7 +903,8 @@ function projectCard(entry: RegistryEntry, stale: boolean, home = homedir(), git
   }
 }
 
-export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
+/** The folder an add names, absolute, or a sentence saying why it names none. */
+function folderToAdd(input: string, home: string): string {
   const typed = input.trim()
   if (!typed) throw new Error("Enter a folder path.")
   // `~` is what a person types; it is not a path any filesystem call understands.
@@ -879,16 +917,28 @@ export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
     throw new Error(`No folder at ${absolute}`)
   }
   if (!stats.isDirectory()) throw new Error(`That is a file, not a folder: ${absolute}`)
-  // A folder INSIDE a checkout still adds the checkout, but an explicitly chosen folder is otherwise
-  // the project itself — an adopted plain-directory ancestor does not capture it (chosenProjectRoot).
-  const root = chosenProjectRoot(absolute, home)
+  return absolute
+}
+
+/**
+ * Register EXACTLY the folder given as a project: the one implementation behind the picker, the folder
+ * browser and a typed path, once the ask about a containing project (folderInside) has been answered.
+ *
+ * Almost everything it does is what the CLI already does on every launch — mint or adopt
+ * `.frizz/.id`, write the index — and it dispatches nothing, which is what makes it a strictly
+ * smaller authority than running `frizz` in that directory. The one deliberate divergence is the
+ * root: the folder chosen is the project, never the launcher's cwd walk-up to an ancestor.
+ */
+export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
+  const root = folderToAdd(input, home)
   // The home directory is a project only through here, chosen by name, and keeps its Frizz folder out of
   // `~/.frizz` (project-root.ts projectFrizzDir). A launch never adopts it (launch-routing.ts).
   // SEEDED, exactly as the launcher seeds it: an established repository whose id lives only in
   // `git config frizz.id` keeps that id, and a folder whose `.frizz/` was deleted keeps the id the
   // registry has for it (seedProjectId), so adding it from the grid finds its existing board instead
-  // of minting a fresh one and orphaning every thread on it.
-  const id = ensureProjectIdFile(root, home, seedProjectId(root, home, existingProjectId(root, home)))
+  // of minting a fresh one and orphaning every thread on it. Only the checkout's top level reads the
+  // Git id (ownProjectId): a folder inside it registered before the add asked would otherwise take it.
+  const id = ensureProjectIdFile(root, home, seedProjectId(root, home, ownProjectId(root, home)))
   const remoteOwner = resolveProjectLabel(root)?.split("/")[0]
   let registered = registerProject({ dir: root, id, remoteOwner }, home)
   if (registered.action === "duplicate") {
@@ -898,6 +948,43 @@ export function addProjectAtPath(input: string, home = homedir()): ProjectCard {
   }
   if (!registered.entry) throw new Error("Could not register that folder.")
   return projectCard(registered.entry, false, home)
+}
+
+/**
+ * The ask an add answers with instead of registering anything, when the folder named sits inside another
+ * project (project-root.ts containingProject): which project, and what makes it one. Undefined when it
+ * does not, and for a path that names no folder, which the add itself refuses, on the record.
+ */
+function folderInside(input: string, home = homedir()): FolderInside | undefined {
+  let folder: string
+  try {
+    folder = folderToAdd(input, home)
+  } catch {
+    return undefined
+  }
+  // Compared as the disk spells them, so `/tmp/x` finds the project registered as `/private/tmp/x`, and a
+  // project registered at a symlink finds its folder, as the folder browser's listing matches them.
+  const real = (path: string) => {
+    try {
+      return (realpathSync.native ?? realpathSync)(path)
+    } catch {
+      return path
+    }
+  }
+  const projects = listProjects(home)
+  // A folder that is a project already opens as itself, as the browser's "Open" says it will, even inside a
+  // checkout: it was registered before the add asked about one.
+  const chosen = real(folder)
+  if (projects.some((entry) => real(entry.path) === chosen)) return undefined
+  const inside = containingProject(folder, home)
+  if (!inside) return undefined
+  const root = real(inside.root)
+  const project = projects.find((entry) => real(entry.path) === root)
+  return {
+    kind: "inside",
+    folder: { path: folder, name: basename(folder), addable: !inside.whole },
+    container: { path: root, display: readablePath(root, real(home)), name: basename(root), marker: inside.marker, project: project?.slug ?? null },
+  }
 }
 
 /** The audit fields for a project the add or the pick registered: the card names the real root. */
@@ -1030,6 +1117,8 @@ export function createRouter(ctx: AppContext) {
   // puts words in front of one records who asked — through this, so each records the same way. This
   // project is the one whose board answered; an add or a remove names the project it acted on instead.
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
+  // Fork names chosen but not yet on a row (forkThread).
+  const forkTitlesInFlight = new Set<string>()
   // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
   // project its board was opened with, so the list runs no `git` per project.
   const projectCards = (): ProjectCard[] => {
@@ -2592,6 +2681,7 @@ export function createRouter(ctx: AppContext) {
     syncQuestionFences(ctx.storage, {
       slug,
       spawnedAt: row.spawned_at,
+      inheritedUntil: row.fork_cut_at ?? undefined,
       sightings: ctx.tailer.get(slug)?.questionSightings,
       autonomousGoal: autonomousGoal(row),
       childOf: childOfRow(ctx.storage, row),
@@ -4036,6 +4126,118 @@ export function createRouter(ctx: AppContext) {
           return { slug: made.slug, sessionId: made.sessionId }
         }, (result: SpawnChildResult) => ({ detail: "refused" in result ? { refused: result.refused } : { spawned: result.slug } }))
       },
+    }),
+
+    // FORK A THREAD (2026-12-04): a new thread whose Claude session starts as a copy of this one's
+    // conversation, cut after its latest finished turn — a turn still running is not copied, as an aside
+    // does not read one. The original is not touched: not its session, its transcript or its registrations. The fork runs on the same harness in the same checkout, in
+    // the mode the original is in now (as a child on the same harness does), on the model and effort
+    // the human picked or else the original's.
+    forkThread: mutation({
+      input: ForkThreadInput,
+      output: ForkThreadResult,
+      handler: ({ input }) => audit("forkThread", {
+        project: thisProject,
+        thread: input.slug,
+        detail: { prompt: textDigest(input.prompt), model: input.model ?? null, effort: input.effort ?? null },
+      }, async (): Promise<ForkThreadResult> => {
+        const source = ctx.storage.getSession(input.slug)
+        if (!source) throw new RpcRefusal(`no thread ${input.slug} in this project`)
+        if ((source.backend ?? "claude") !== "claude") throw new RpcRefusal("only a Claude thread can be forked for now")
+        const transcriptId = source.transcript_id ?? source.session_id
+        const end = claudeLastTurnEnd(ctx.project, transcriptId)
+        if (!end) throw new RpcRefusal("there's nothing to fork until the thread's first turn finishes")
+        const mode = PermissionMode.safeParse(source.permission_pending ?? source.permission_mode)
+        const { slug: _slug, ...rest } = input
+        // ITS OWN NAME FROM THE START: the copied session keeps writing the ORIGINAL's ai-title records
+        // (measured 2026-12-04), and an unlocked dispatch title yields to the ai-title (resolveSessionTitle),
+        // so the fork read exactly like its original for good. Recorded as the thread's agent title, it
+        // outranks that inherited ai-title, while the worker's `frizzctl title` and a human rename still
+        // replace it.
+        // A name two forks started at once could both pick is held until the first one's row has it.
+        const title = input.title ?? forkTitle(threadTitleOf(source), [...ctx.storage.allSessions().map(threadTitleOf), ...forkTitlesInFlight])
+        forkTitlesInFlight.add(title)
+        try {
+          const made = await ctx.dispatcher.dispatch(
+            {
+              ...rest,
+              title,
+              ...(input.model ?? source.model ? { model: input.model ?? source.model ?? undefined } : {}),
+              ...(input.effort ?? source.effort ? { effort: (input.effort ?? source.effort ?? undefined) as ForkThreadInput["effort"] } : {}),
+            },
+            {
+              backend: "claude",
+              ...(mode.success ? { permissionMode: mode.data } : {}),
+              fork: { fromSlug: source.slug, fromSessionId: transcriptId, at: end.uuid, atRest: end.rest, cutAt: end.at, orientation: forkOrientation({ slug: source.slug, title: threadTitleOf(source) }) },
+            },
+          )
+          if (ctx.storage.setAgentTitle(made.slug, title)) ctx.board.refresh()
+          return { slug: made.slug, sessionId: made.sessionId }
+        } finally {
+          forkTitlesInFlight.delete(title)
+        }
+      }, (result: ForkThreadResult) => ({ detail: { forked: result.slug } })),
+    }),
+
+    // ASK ASIDE (aside.ts): a read-only, unsaved answer about this thread's conversation up to its last
+    // finished turn. The mutation keeps the aside in the thread's aside table and hands it to the server's
+    // one runner, which answers a few at a time and queues the rest; the page polls `asideRun`.
+    askAside: mutation({
+      input: AskAsideInput,
+      output: AskAsideResult,
+      handler: ({ input }) => audit("askAside", {
+        project: thisProject,
+        thread: input.slug,
+        detail: { question: textDigest(input.question) },
+      }, async (): Promise<AskAsideResult> => {
+        const row = ctx.storage.getSession(input.slug)
+        if (!row) throw new RpcRefusal(`no thread ${input.slug} in this project`)
+        if ((row.backend ?? "claude") !== "claude") throw new RpcRefusal("Ask aside is only available on Claude threads")
+        const transcriptId = row.transcript_id ?? row.session_id
+        const end = claudeLastTurnEnd(ctx.project, transcriptId)
+        if (!end) throw new RpcRefusal("there's nothing to ask about until the thread's first turn finishes")
+        const refused = asides.refusal(ctx.project.id, input.slug)
+        if (refused) throw new RpcRefusal(refused)
+        // The project's Claude launch prefix, as a thread's worker gets it (claude-agent-broker-bridge.ts): an
+        // aside a thread could run under its secret injector or sandbox must not run outside them.
+        let launchPrefix: string[]
+        try {
+          launchPrefix = launchPrefixArgv(ctx.getSettings(), "claude", { cwd: ctx.project.dir })
+        } catch (error) {
+          throw new RpcRefusal(error instanceof Error ? error.message : String(error))
+        }
+        const id = randomUUID()
+        ctx.storage.addThreadAside({ id, slug: input.slug, question: input.question, askedAtMs: Date.now() }, ASIDE_KEEP)
+        asides.start({
+          id,
+          slug: input.slug,
+          projectId: ctx.project.id,
+          transcriptId,
+          at: end.uuid,
+          cwd: ctx.project.dir,
+          executable: resolveClaudeExecutableAbsolute(ctx.claudeBin ?? "claude"),
+          ...(launchPrefix.length ? { launchPrefix } : {}),
+          question: input.question,
+          ...(row.model ? { model: row.model } : {}),
+          onChange: (p: AsideProgress) => void ctx.storage.updateThreadAside(id, { status: p.status, answer: p.answer, steps: JSON.stringify(p.steps), error: p.error ?? null }),
+        })
+        return { id, seenUntil: end.at }
+      }),
+    }),
+    asideRun: query({
+      input: AsideRunInput,
+      output: AsideRunView,
+      handler: async ({ input }) => {
+        const row = ctx.storage.getThreadAside(input.id)
+        if (!row || row.thread_slug !== input.slug) throw new RpcRefusal("This aside is no longer available. Ask again.")
+        return asideView(row)
+      },
+    }),
+    // A thread's asides, newest first, for the rail beside it (web FocusRail), which polls while one runs.
+    threadAsides: query({
+      input: ThreadAsidesInput,
+      output: ThreadAsidesResult,
+      handler: async ({ input }) => ({ asides: ctx.storage.listThreadAsides(input.slug, ASIDE_LIST).map(asideView) }),
     }),
 
     // The × on a FAILED send's bubble, and the second half of its Edit (the client has already put the
@@ -6712,7 +6914,8 @@ export function createRouter(ctx: AppContext) {
     }),
 
     /**
-     * Open the machine's own folder picker, and add whatever comes back.
+     * Open the machine's own folder picker, and add whatever comes back — unless it sits inside another
+     * project, when nothing is added and the ask comes back instead (folderInside).
      *
      * The SERVER opens it. That is not a shortcut: the browser's File System Access API deliberately
      * withholds the absolute path, and a project IS a path (see directory-picker.ts). One round trip
@@ -6720,7 +6923,7 @@ export function createRouter(ctx: AppContext) {
      */
     projectPick: mutation({
       input: z.object({}),
-      output: DirectoryPickResult,
+      output: ProjectPickResult,
       handler: async () => {
         const elsewhere = pickerOnAnotherScreen("folder")
         if (elsewhere) return elsewhere
@@ -6729,6 +6932,8 @@ export function createRouter(ctx: AppContext) {
         // the next panel is built while this one's board loads. One that is never asked for dies idle.
         if (picked.kind !== "unavailable") warmDirectoryPicker()
         if (picked.kind !== "picked") return picked
+        const inside = folderInside(picked.path)
+        if (inside) return inside
         const project = await audit(
           "projectPick",
           { project: { id: null, dir: picked.path }, detail: { path: picked.path } },
@@ -6768,17 +6973,24 @@ export function createRouter(ctx: AppContext) {
     }),
 
     /**
-     * Register a directory as a project, from the grid's phantom card.
+     * Register a directory as a project: the add dialog's folder browser, a typed path, and either
+     * choice of the ask below.
      *
      * The same authority as running `frizz` in that directory, and strictly less: this registers and
-     * resolves an id, it dispatches nothing. The root comes from chosenProjectRoot — a folder inside
-     * a checkout adds the checkout, but an adopted plain-directory ancestor never captures the pick.
+     * resolves an id, it dispatches nothing. A folder inside another project registers nothing and
+     * answers with the ask (folderInside), which changed nothing and so is not audited; `exact` is the
+     * answer "this folder, not that one", and registers it as it is.
      */
     projectAdd: mutation({
-      input: z.object({ path: z.string().min(1) }),
-      output: ProjectCard,
-      handler: async ({ input }) =>
-        audit("projectAdd", { project: { id: null, dir: input.path }, detail: { path: input.path } }, () => addProjectAtPath(input.path), addedProject),
+      input: z.object({ path: z.string().min(1), exact: z.boolean().optional() }),
+      output: ProjectAddResult,
+      handler: async ({ input }) => {
+        // `exact` answers the ask with the folder itself, which a Git work tree's folder cannot be: it gets the ask again.
+        const inside = folderInside(input.path)
+        if (inside && !(input.exact && inside.folder.addable)) return inside
+        const project = await audit("projectAdd", { project: { id: null, dir: input.path }, detail: { path: input.path } }, () => addProjectAtPath(input.path), addedProject)
+        return { kind: "added" as const, project }
+      },
     }),
 
     /**

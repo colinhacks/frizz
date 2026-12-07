@@ -96,6 +96,8 @@ import type { QueueOpsKind } from "../lib/queueOpsCounts.ts"
 import { SHELL_WATCHED_NOTE, shellWatched, threadOps } from "../lib/threadOps.ts"
 import { MobileThreadHeader } from "./MobileThreadHeader.tsx"
 import { HeaderActions } from "./HeaderActions.tsx"
+import { ForkDivider } from "./ForkDivider.tsx"
+import { forkDividerOf } from "../lib/forkDividers.ts"
 import { ThreadLifecycleActions, StateButton } from "./ThreadLifecycle.tsx"
 import { ThreadHeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { ThreadTitle } from "./ThreadTitle.tsx"
@@ -159,7 +161,7 @@ import { answerSteps } from "../lib/answerSheet.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
 // Answer types moved to lib/questionBlocks.ts (shared by the thread view and the answering
@@ -214,12 +216,10 @@ function useChildDrillSlug(): string | null {
 // prompt box until 2026-10-05; its verbs and the context reading moved into ThreadHeader, and the Goal
 // into the prompt box's rail.)
 /** What the one-thread pane hands the thread view it hosts: where acting on the thread takes
- *  the human, whether the header offers full screen, whether the rail stands beside it (full screen or in
- *  the three columns, unless the human put it away), and whether the thread was in the queue when it was
- *  opened, which draws it as its card does. */
+ *  the human, whether the rail stands beside it (full screen or in the three columns, unless the human put
+ *  it away), and whether the thread was in the queue when it was opened, which draws it as its card does. */
 export interface ThreadPaneHooks {
   exit: SurfaceExit
-  expand: boolean
   railBeside?: boolean
   queueWindow?: boolean
 }
@@ -418,7 +418,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // and a thread at rest decides where it opens once, on the first copy it has (lib/openLanding, lib/
   // transcriptScrollMemory). On the old copy, a message typed in another tab opened on the steer before it,
   // and what arrived under a reader who left on the tail was not there to open on. So that read is waited
-  // for, the pane blank as on a first open, for at most TRANSCRIPT_CATCH_UP_MS.
+  // for, the transcript's placeholder drawn as on a first open, for at most TRANSCRIPT_CATCH_UP_MS.
   const movedAt = Date.parse(boardThread?.lastActivityAt ?? "")
   const caughtUp = useCaughtUpTranscript(slug, opensAtRest(thread) && q.data !== undefined && q.isFetching && movedAt > q.dataUpdatedAt)
   const empty = emptyTranscriptState({ pending: q.isPending, failed: q.isError, expired: !!q.data?.expired }, { running, adoptable: canAdoptThread(thread) })
@@ -491,7 +491,7 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
         className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-3 outline-none [overflow-anchor:none] focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60"
       >
       {count > 0 ? (
-        !caughtUp ? null : <VirtualizedThreadTranscript
+        !caughtUp ? <TranscriptSkeleton /> : <VirtualizedThreadTranscript
           // One transcript per thread, as the pane has it (PaneThread is keyed by slug): the phone's full-
           // screen page keeps this view mounted when a link takes it to another thread, and a transcript
           // carried across read where it opens, its folds and its hold from the thread before.
@@ -515,36 +515,34 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           windowStart={windowStart}
           sentAt={steerStamp}
         />
+      ) : empty === "loading" ? (
+        // THE FIRST READ: the conversation's first turns as placeholders where they will land, between the
+        // header and the prompt box this thread already draws for real (ThreadSkeleton.tsx).
+        <TranscriptSkeleton />
       ) : (
       <>
-      {empty !== "loading" && (
-        <>
-          <InteractionStack
-            thread={thread}
-            className="px-6 pt-5"
-            autoFocusFirst
-          />
-          {/* A REGISTERED question sits with the pending interactions rather than in the transcript: both are
-              things the human still owes an answer to, and neither may scroll out of reach. Held back while
-              the transcript is still loading (`empty === "loading"`), or opening a thread from the sidebar
-              renders only those bottom-of-chat cards at the top of an empty pane — over the centered loader —
-              and then unmounts and shifts the whole conversation when the messages arrive. */}
-          <RegisteredQuestionStack thread={thread} inFlight={inFlightAnswers} className="px-6 pt-5" />
-          {q.transportFallback && (
-            <TranscriptSyncFallbackBanner fallback={q.transportFallback} isFetching={q.isFetching} onRefresh={() => void q.refetch()} onRetryLive={q.retryLiveUpdates} className="mx-6 mt-3" />
-          )}
-        </>
-      )}
+        <InteractionStack
+          thread={thread}
+          className="px-6 pt-5"
+          autoFocusFirst
+        />
+        {/* A REGISTERED question sits with the pending interactions rather than in the transcript: both are
+            things the human still owes an answer to, and neither may scroll out of reach. Not drawn while
+            the transcript is still loading (the placeholder above stands there instead), or opening a thread
+            from the sidebar renders only those bottom-of-chat cards at the top of an empty pane — over the
+            placeholder — and then unmounts and shifts the whole conversation when the messages arrive. */}
+        <RegisteredQuestionStack thread={thread} inFlight={inFlightAnswers} className="px-6 pt-5" />
+        {q.transportFallback && (
+          <TranscriptSyncFallbackBanner fallback={q.transportFallback} isFetching={q.isFetching} onRefresh={() => void q.refetch()} onRetryLive={q.retryLiveUpdates} className="mx-6 mt-3" />
+        )}
       {/* AN EMPTY TRANSCRIPT, the one thing this branch draws: VirtualizedThreadTranscript draws every
           message the thread has, and it needs at least one to hang its rows on. The thread view drew the
           whole transcript a second way here until 2026-10-14, a non-virtualized column no production
           surface reached once the drawer and the full-screen page both virtualized. */}
       <div className="flex min-h-full flex-col px-6 py-5">
         <div className="flex-1 flex items-center justify-center text-sm text-muted">
-          {/* Which of the six, and why in that order: lib/emptyTranscript.ts. */}
-          {empty === "loading" ? (
-            <ColumnCenteredThreadLoader />
-          ) : empty === "failed" ? (
+          {/* Which of the six, and why in that order: lib/emptyTranscript.ts. "loading" draws the placeholder above. */}
+          {empty === "failed" ? (
             <TranscriptReadFailed error={q.error} retry={() => q.refetch()} />
           ) : empty === "starting" ? (
             <span className="flex items-center gap-2"><Dots /> Session starting…</span>
@@ -740,40 +738,6 @@ export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, 
   )
 }
 /**
- * The transcript's loader, held on the CENTER OF THE THREAD'S COLUMN rather than of the transcript between
- * the header and the prompt box. Every loader before it on a cold landing (the board's, the thread chunk's,
- * the route's) stands at the column's center, because the header and the prompt box are not drawn yet; this
- * one mounts with both around it, and centered on the space between them it stood 8px (phone) to 31px
- * (desktop pane) higher, so the mark jumped as the thread arrived. Measured off the column, not off the
- * header's and footer's heights, which differ by surface and by width.
- */
-function ColumnCenteredThreadLoader() {
-  const ref = useRef<HTMLDivElement>(null)
-  const [offset, setOffset] = useState(0)
-  useLayoutEffect(() => {
-    const own = ref.current
-    // The loader's untransformed center is its parent's, a flex box that centers it.
-    const area = own?.parentElement
-    const column = own?.closest<HTMLElement>("[data-thread-surface]")
-    if (!own || !area || !column) return
-    const measure = () => {
-      const c = column.getBoundingClientRect()
-      const a = area.getBoundingClientRect()
-      setOffset(c.top + c.height / 2 - (a.top + a.height / 2))
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(column)
-    observer.observe(area)
-    return () => observer.disconnect()
-  }, [])
-  return (
-    <div ref={ref} style={offset ? { transform: `translateY(${offset}px)` } : undefined}>
-      <ThreadLoader />
-    </div>
-  )
-}
-/**
  * The transcript's read failed and there is nothing to draw: say that, and why. When the server answers
  * again the transcript arrives by itself, pushed on the socket; Retry is for a read that failed with the
  * server up. It reads "Retrying…" only for a retry the reader asked for, so the hook's own background
@@ -859,7 +823,7 @@ type VirtualThreadRow =
   | ({ kind: "message"; restGap: string | null } & VirtualTranscriptMessageRow)
   // THE WORK BETWEEN THE WORKER'S FIRST WORDS AND ITS SIGN-OFF, as one elision hairline — see
   // lib/stretchFolds. It expands one way, into the rows it stood for.
-  | { key: string; kind: "fold"; rounds: number; calls: number; gap: number }
+  | { key: string; kind: "fold"; rounds: number; messages: number; calls: number; gap: number }
   | { key: "runtime-status"; kind: "runtime-status" }
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
@@ -1268,8 +1232,10 @@ function VirtualizedThreadTranscript({
     // Nor the done card Mark as done rides on (ThreadTranscript doneIdx): it is the sign-off the fold keeps
     // already, except where a thread ended on an empty ```done after a sign-off of another kind, and then
     // the card that files the thread away is the one the reader needs in view. Nor a message that shows
-    // the human a picture: a worker only ever does that on purpose (lib/messagePictures).
-    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex)
+    // the human a picture: a worker only ever does that on purpose (lib/messagePictures). Nor a fork's
+    // line (lib/forkDividers): it is Frizz's, not the worker's work, and it is the only place the original
+    // says where it was forked, which a fold drew as a bare "Click to expand" (2026-12-04).
+    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex) || forkDividerOf(messageRows[i].message) !== undefined
     // Which runs of rows each range hides, first: a shut fold's LEAD (the worker's first words) is drawn as
     // its words alone, its tool calls counted on the hairline under it, so the lead's row has to know.
     const shut = new Map<number, { end: number; key: string; range: FoldRange; to: number }>()
@@ -2876,7 +2842,7 @@ function VirtualizedThreadTranscript({
               </div>
             ) : row.kind === "fold" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
-                <StretchFold rounds={row.rounds} calls={row.calls} onExpand={() => openFold(row.key)} />
+                <StretchFold rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={() => openFold(row.key)} />
               </div>
             ) : row.kind === "runtime-status" ? (
               <div className="px-6">
@@ -3018,11 +2984,15 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
             thread={thread}
             // The /full page is the one surface with a fullscreen to LEAVE, and it leaves through the
             // same slot it was entered by.
-            collapse={showReturnToQueue}
-            // The fullscreen door, before Retry — only where there
-            // is a drawer to leave, since the /full page is already there. The drawer mounted its own
-            // after the whole strip until 2026-10-09, so the icon sat on the other side of Retry here.
-            expand={Boolean(onClose) || pane?.expand === true}
+            //
+            // NOT IN THE PANE, either way (maintainer 2026-12-04: "the full screen icon's a little useless").
+            // There full screen is the sidebar hidden, which the line beside the thread (ThreadPane.tsx
+            // PaneEdgeToggle) and ⌘\ already do, and a door here swapped ⤢ for ⤡ as the layout changed.
+            collapse={showReturnToQueue && !pane}
+            // The fullscreen door, before Retry — only where there is a drawer to leave, since the /full
+            // page is already there. The drawer mounted its own after the whole strip until 2026-10-09, so
+            // the icon sat on the other side of Retry here.
+            expand={Boolean(onClose)}
             onDoc={hasDoc ? () => pushDrawer("doc", thread.id) : undefined}
             onDone={() => markComplete.mutate(undefined, { onSuccess: onStatusApplied ?? pane?.exit.dismiss })}
             doneBusy={markComplete.isPending}
@@ -3523,28 +3493,32 @@ function prettyToolName(name: string): string {
 // The fold (lib/stretchFolds): the work between the worker's first words and its sign-off, as ONE elision
 // hairline, which is what the queue card drew there until the one-thread pane replaced it (maintainer
 // 2026-11-12, choosing it back over a meta-label row: "I kind of like the old hairline approach"). Its
-// words are the card's: the rounds the worker went round (each begun by a wake) and the tool calls folded,
-// then the hint. It expands ONE WAY and unmounts, as the card's did, so it carries no disclosure state.
-function StretchFold({ rounds, calls, onExpand }: { rounds: number; calls: number; onExpand: () => void }) {
-  const roundsLabel = rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : ""
-  const callsLabel = calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : ""
+// words are the card's: the rounds the worker went round (each begun by a wake), the messages other threads
+// sent in, and the tool calls folded, then the hint. It expands ONE WAY and unmounts, as the card's did, so
+// it carries no disclosure state.
+function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; messages: number; calls: number; onExpand: () => void }) {
+  const labels = [
+    rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : "",
+    messages > 0 ? `${messages} incoming message${messages === 1 ? "" : "s"}` : "",
+    calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : "",
+  ].filter(Boolean)
   return (
     <WakeDivider
       icon={FoldGlyph}
       marker="stretch-fold"
       onClick={onExpand}
-      ariaLabel={`Expand ${[roundsLabel, callsLabel].filter(Boolean).join(" and ") || "the work"} before the sign-off`}
+      ariaLabel={`Expand ${labels.join(" and ") || "the work"} before the sign-off`}
     >
-      {roundsLabel || callsLabel ? (
+      {labels.length > 0 ? (
         <>
-          <span className="shrink-0 tabular-nums">{roundsLabel || callsLabel}</span>
-          {roundsLabel && callsLabel && (
-            <>
-              {/* Wide only, as the card's was: on a phone's row the rounds are the count this line is for. */}
-              <span aria-hidden="true" className={`shrink-0 opacity-50 ${WAKE_DIVIDER_WIDE_ONLY}`}>·</span>
-              <span className={`shrink-0 tabular-nums ${WAKE_DIVIDER_WIDE_ONLY}`}>{callsLabel}</span>
-            </>
-          )}
+          {labels.map((label, i) => (
+            <Fragment key={label}>
+              {/* Wide only past the first, as the card's was: on a phone's row the first count is the one
+                  this line is for. */}
+              {i > 0 && <span aria-hidden="true" className={`shrink-0 opacity-50 ${WAKE_DIVIDER_WIDE_ONLY}`}>·</span>}
+              <span className={`shrink-0 tabular-nums ${i > 0 ? WAKE_DIVIDER_WIDE_ONLY : ""}`}>{label}</span>
+            </Fragment>
+          ))}
           <DividerHint />
         </>
       ) : (
@@ -5043,6 +5017,8 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
   // An event line (a sub-agent completion) is transcript PUNCTUATION — a quiet full-width line, not a
   // bubble or a tool band. Rendered before the role branches (its role field is nominal).
   if (m.providerError) return <ThreadProviderErrorCard error={m.providerError} />
+  const fork = forkDividerOf(m)
+  if (fork) return <ForkDivider target={fork} sourceId={m.sourceId} />
   // A takeover's link to the other thread (`frizzctl takeover`): a divider whose title opens that thread.
   if (m.kind === "event" && m.continuation) return <ContinuationLine continuation={m.continuation} sourceId={m.sourceId} at={m.at} />
   if (m.kind === "event") return <EventLine text={m.text} boundary={m.boundary} humanInteraction={m.humanInteraction} sourceId={m.sourceId} at={m.at} />

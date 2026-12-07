@@ -4,7 +4,7 @@ import { useLocation } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
-import { COLUMNS_QUERY } from "./breakpoints.ts"
+import { COLUMNS_QUERY, SPLIT_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { isGridAddress } from "./router.ts"
@@ -23,19 +23,28 @@ import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
  */
 const MIRROR_KEY = "frizz-project-rail"
 
-function readMirror(): boolean {
+/** How the rail draws while it is on (Settings.projectRailStyle). */
+export type ProjectRailStyle = "labeled" | "icons"
+
+/**
+ * The mirror holds `hidden`, `icons` or `labeled`, so the first paint has the rail's WIDTH right too, not
+ * only whether it is there: 57px against 224px is the same layout shift the mirror exists to prevent.
+ * `shown` is what it held before the rail had a style (until 2026-12-04), and reads as the default style.
+ */
+function readMirror(): { on: boolean; style: ProjectRailStyle } {
   try {
-    return localStorage.getItem(MIRROR_KEY) !== "hidden"
+    const value = localStorage.getItem(MIRROR_KEY)
+    return { on: value !== "hidden", style: value === "icons" ? "icons" : "labeled" }
   } catch {
-    return true
+    return { on: true, style: "labeled" }
   }
 }
 
-function writeMirror(shown: boolean) {
+function writeMirror(on: boolean, style: ProjectRailStyle) {
   try {
-    localStorage.setItem(MIRROR_KEY, shown ? "shown" : "hidden")
+    localStorage.setItem(MIRROR_KEY, on ? style : "hidden")
   } catch {
-    // storage unavailable — the next load falls back to shown, the server default
+    // storage unavailable — the next load falls back to the server default, a labeled rail
   }
 }
 
@@ -63,19 +72,42 @@ function writeMirror(shown: boolean) {
  * settings.ts), so the previous project's answer is the right placeholder, not merely a tolerable one.
  */
 export function useProjectRailVisible(): boolean {
+  return useProjectRailSetting().on
+}
+
+/** Whether the rail is on, and how it draws: the server's answer, or the mirror's until it arrives. */
+function useProjectRailSetting(): { on: boolean; style: ProjectRailStyle } {
   useLocation()
   const settings = useQuery({
     queryKey: ["settingsGet"],
     queryFn: () => rpc.settingsGet(),
     placeholderData: keepPreviousData,
   })
-  const fromServer = settings.data?.projectRail
+  const on = settings.data?.projectRail
+  const style = settings.data?.projectRailStyle
   // The drawer's save lands in this same cache entry (`setQueryData(["settingsGet"], saved)`), so
   // this re-runs on a flip as well as on a load — the mirror tracks every answer, not just the first.
   useEffect(() => {
-    if (fromServer !== undefined) writeMirror(fromServer === true)
-  }, [fromServer])
-  return fromServer === undefined ? readMirror() : fromServer === true
+    if (on !== undefined) writeMirror(on === true, style ?? "labeled")
+  }, [on, style])
+  return on === undefined ? readMirror() : { on: on === true, style: style ?? "labeled" }
+}
+
+/** The rail's chosen style (Settings.projectRailStyle), for RootLayout's inset. */
+export function useProjectRailStyle(): ProjectRailStyle {
+  return useProjectRailSetting().style
+}
+
+/**
+ * Is the rail drawing LABELED right now: chosen, and the window at the `split` band (1200px) or wider?
+ * Below it a labeled rail draws as icons, because 224px beside the board's sidebar and thread is what a
+ * narrow window cannot spare. The inset (ProjectRail.tsx railInsetClass) switches at the same band in CSS,
+ * so the column and the space reserved for it change together.
+ */
+export function useProjectRailLabeled(): boolean {
+  const style = useProjectRailStyle()
+  const wide = useMediaQuery(SPLIT_QUERY)
+  return style === "labeled" && wide
 }
 
 /**

@@ -242,6 +242,15 @@ export interface SessionRow {
   // release lands as is stamped at the rest, after any steps or question that rest handed over; this is
   // what lets the fold's reader put the human's words back at the instant they were written.
   held_releases?: string | null
+  // FORKS (2026-12-04). The thread this one was forked from, and the rest it was forked at: that thread's
+  // rest-divider sourceId (`claude:<id>:<offset>#rest`), which names one turn's end in a transcript that
+  // only ever grows. Its session starts as a copy of that conversation up to there; nothing else carries
+  // over. A fork is not a child: it reports to the human. NULL on every other thread.
+  forked_from_slug?: string | null
+  forked_at?: string | null
+  // The instant that turn ended (its record's timestamp). The copied history keeps its own timestamps, so
+  // everything at or before this is the original's, not the fork's: questions, sub-agents, shells.
+  fork_cut_at?: string | null
   // A TAKEOVER (`frizzctl takeover`, router takeoverThread): the thread this one continued, on another
   // harness, and the instant it did. Both NULL on every thread that took nothing over. Read the other way
   // round too — the rows naming a slug here are the threads that continued it (threadContinuations). A
@@ -567,6 +576,19 @@ export interface ThreadHumanTodoRow {
   item_id: string
   done_at: number | null
   reported_at: number | null
+}
+
+/** An aside asked about a thread (aside.ts), kept while its answer is read, and after a restart says it was lost. */
+export interface ThreadAsideRow {
+  id: string
+  thread_slug: string
+  question: string
+  status: "waiting" | "running" | "done" | "failed"
+  answer: string
+  /** JSON array of one-line steps. */
+  steps: string
+  error: string | null
+  asked_at: number
 }
 
 export interface ThreadLinkRow {
@@ -1039,6 +1061,12 @@ export interface Storage {
   /** How the script ended, and its process group forgotten. Not guarded on `armed`: an exit after a drop
    *  is still how it ended. */
   recordMonitorExit(id: string, run: CommandWatchRunRecord): boolean
+  /** Keep a new aside, and drop the thread's oldest past `keep`. */
+  addThreadAside(aside: { id: string; slug: string; question: string; askedAtMs: number }, keep: number): void
+  updateThreadAside(id: string, progress: { status: ThreadAsideRow["status"]; answer: string; steps: string; error: string | null }): boolean
+  getThreadAside(id: string): ThreadAsideRow | undefined
+  /** A thread's newest asides, newest first. */
+  listThreadAsides(slug: string, limit: number): ThreadAsideRow[]
   // A label is a stable slot: re-registering it updates the destination without moving the row.
   upsertThreadLink(link: { id: string; slug: string; kind: "link" | "file"; label: string; target: string; createdAtMs: number }): ThreadLinkRow
   listThreadLinks(slug: string): ThreadLinkRow[]
@@ -1258,6 +1286,8 @@ export interface Storage {
   setWorkerSurface(slug: string, surface: "cli"): void
   /** Link a child thread to the thread that spawned it — see SessionRow.parent_slug. */
   setParentSlug(slug: string, parentSlug: string): void
+  /** Record where a forked thread came from — see SessionRow.forked_from_slug. */
+  setForkedFrom(slug: string, fromSlug: string, at: string, cutAt: string): void
   /** A takeover's links, both ways — see SessionRow.continued_from_slug. `from` is the thread this one
    *  continued; `into` the threads that continued this one (one in practice; takeoverThread refuses a second). */
   threadContinuations(slug: string): ThreadContinuations
@@ -1412,6 +1442,10 @@ export const STORAGE_SCHEMA = `
       held_releases TEXT,
       -- SessionRow.leave_pinned_at. Also in the ALTER list below.
       leave_pinned_at TEXT,
+      -- FORKS (SessionRow.forked_from_slug / forked_at). Also in the ALTER list below.
+      forked_from_slug TEXT,
+      forked_at TEXT,
+      fork_cut_at TEXT,
       -- SessionRow.continued_from_slug / continued_at (a takeover). Both in the ALTER list below.
       continued_from_slug TEXT,
       continued_at TEXT,
@@ -1610,6 +1644,22 @@ export const STORAGE_SCHEMA = `
       created_at  INTEGER NOT NULL,
       UNIQUE (project_id, thread_slug, label)
     );
+    -- Asides asked about a thread (2026-12-04, aside.ts): a question answered from an unsaved, read-only
+    -- copy of its conversation. Kept so a page polling one reads it from any server process, and one a
+    -- restart cut off reads as lost; the router keeps a thread's newest ASIDE_KEEP and drops older ones.
+    CREATE TABLE IF NOT EXISTS thread_aside (
+      id          TEXT PRIMARY KEY,
+      project_id  TEXT NOT NULL,
+      thread_slug TEXT NOT NULL,
+      question    TEXT NOT NULL,
+      status      TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'done', 'failed')),
+      answer      TEXT NOT NULL DEFAULT '',
+      steps       TEXT NOT NULL DEFAULT '[]',
+      error       TEXT,
+      asked_at    INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS thread_aside_slug
+      ON thread_aside(project_id, thread_slug, asked_at);
     -- Checkouts a thread registered as its own (2026-11-14, worktree-changes.ts). Like a saved link, no
     -- liveness and no expiry: the rail diffs each one on read, and one removed from disk says so there.
     CREATE TABLE IF NOT EXISTS thread_worktree (
@@ -1772,6 +1822,7 @@ export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
   "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
+  "thread_aside",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -1781,7 +1832,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -2502,6 +2553,24 @@ export function createStorage(source: string | Database, projectId: string): Sto
   )
   const dropThreadLinkStmt = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ? AND id = ?")
   const delThreadLinks = scope.prepare("DELETE FROM thread_link WHERE project_id = @project_id AND thread_slug = ?")
+  const addThreadAsideStmt = scope.prepare<{ id: string; slug: string; question: string; askedAtMs: number }>(`
+    INSERT INTO thread_aside (project_id, id, thread_slug, question, status, asked_at)
+    VALUES (@project_id, @id, @slug, @question, 'waiting', @askedAtMs)
+  `)
+  const pruneThreadAsidesStmt = scope.prepare<[string, string, number]>(`
+    DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? AND id IN (
+      SELECT id FROM thread_aside WHERE project_id = @project_id AND thread_slug = ?
+      ORDER BY asked_at DESC, rowid DESC LIMIT -1 OFFSET ?
+    )
+  `)
+  const updateThreadAsideStmt = scope.prepare<[string, string, string, string | null, string]>(
+    "UPDATE thread_aside SET status = ?, answer = ?, steps = ?, error = ? WHERE project_id = @project_id AND id = ?",
+  )
+  const getThreadAsideStmt = scope.prepare<[string], ThreadAsideRow>("SELECT * FROM thread_aside WHERE project_id = @project_id AND id = ?")
+  const listThreadAsidesStmt = scope.prepare<[string, number], ThreadAsideRow>(
+    "SELECT * FROM thread_aside WHERE project_id = @project_id AND thread_slug = ? ORDER BY asked_at DESC, rowid DESC LIMIT ?",
+  )
+  const delThreadAsides = scope.prepare("DELETE FROM thread_aside WHERE project_id = @project_id AND thread_slug = ?")
   const findThreadWorktreeStmt = scope.prepare<[string, string], ThreadWorktreeRow>(
     "SELECT * FROM thread_worktree WHERE project_id = @project_id AND thread_slug = ? AND path = ?",
   )
@@ -2771,6 +2840,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delCommandWatches.run(existing.slug)
     delThreadWatches.run(existing.slug)
     delThreadLinks.run(existing.slug)
+    delThreadAsides.run(existing.slug)
     delThreadWorktrees.run(existing.slug)
     delHumanTodos.run(existing.slug)
     delHumanInteractions.run(existing.slug)
@@ -2816,6 +2886,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const acpAgentStmt = scope.prepare("UPDATE session SET acp_agent = ? WHERE project_id = @project_id AND slug = ?")
   const workerSurfaceStmt = scope.prepare("UPDATE session SET worker_surface = ? WHERE project_id = @project_id AND slug = ?")
   const parentSlugStmt = scope.prepare("UPDATE session SET parent_slug = ? WHERE project_id = @project_id AND slug = ?")
+  const forkedFromStmt = scope.prepare("UPDATE session SET forked_from_slug = ?, forked_at = ?, fork_cut_at = ? WHERE project_id = @project_id AND slug = ?")
   const childReportedStmt = scope.prepare("UPDATE session SET child_reported_at = ? WHERE project_id = @project_id AND slug = ?")
   // ---- A TAKEOVER (router takeoverThread) ----
   const continuedFromStmt = scope.prepare<[string], { slug: string; title: string | null; continued_from_slug: string; continued_at: string | null }>(
@@ -3243,6 +3314,9 @@ export function createStorage(source: string | Database, projectId: string): Sto
     acp_agent: row.acp_agent ?? null,
     worker_surface: row.worker_surface ?? null,
     parent_slug: row.parent_slug ?? null,
+    forked_from_slug: row.forked_from_slug ?? null,
+    forked_at: row.forked_at ?? null,
+    fork_cut_at: row.fork_cut_at ?? null,
     child_reported_at: row.child_reported_at ?? null,
     held_releases: row.held_releases ?? null,
     continued_from_slug: row.continued_from_slug ?? null,
@@ -3693,6 +3767,13 @@ export function createStorage(source: string | Database, projectId: string): Sto
     recordMonitorExit: (id, run) =>
       recordMonitorExitStmt.run(run.atMs, run.outcome, run.exitCode, run.output, id).changes === 1,
     upsertThreadLink: (link) => upsertThreadLinkStmt.get(link)!,
+    addThreadAside: (aside, keep) => {
+      addThreadAsideStmt.run(aside)
+      pruneThreadAsidesStmt.run(aside.slug, aside.slug, keep)
+    },
+    updateThreadAside: (id, p) => updateThreadAsideStmt.run(p.status, p.answer, p.steps, p.error, id).changes > 0,
+    getThreadAside: (id) => getThreadAsideStmt.get(id),
+    listThreadAsides: (slug, limit) => listThreadAsidesStmt.all(slug, limit),
     listThreadLinks: (slug) => threadLinksBySlugStmt.all(slug),
     threadLinksBySlug: () => registryBySlug("thread_link", () => groupBySlug(threadLinksStmt.all()), sameRows),
     dropThreadLink: (slug, id) => dropThreadLinkStmt.run(slug, id).changes === 1,
@@ -3821,6 +3902,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     setAcpAgent: (slug, agentId) => void acpAgentStmt.run(agentId, slug),
     setWorkerSurface: (slug, surface) => void workerSurfaceStmt.run(surface, slug),
     setParentSlug: (slug, parentSlug) => void parentSlugStmt.run(parentSlug, slug),
+    setForkedFrom: (slug, fromSlug, at, cutAt) => void forkedFromStmt.run(fromSlug, at, cutAt, slug),
     threadContinuations: (slug) => {
       const titled = (s: string, title: string | null | undefined) => title?.trim() || s
       const own = continuedFromStmt.get(slug)

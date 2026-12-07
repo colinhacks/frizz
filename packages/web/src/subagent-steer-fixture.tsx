@@ -14,10 +14,23 @@ import "./styles.css"
 // only by what the SERVER answered are driven here, off the same mocked RPC shape the real drawer
 // consumes, and the one state the stack CAN reach is verified against the stack itself.
 //
-// ?state=steerable | rich | note-codex | note-tmux | note-nested | settled | stopped | failed | stale
+// ?state=steerable | rich | note-codex | note-tmux | note-nested | settled | stopped | failed | stale | loading
+// (loading: the transcript read never answers, so the drawer holds its placeholder under the real header)
 
 const SLUG = "steer-fixture"
 const STATE = new URLSearchParams(location.search).get("state") ?? "rich"
+// `&shells=1`: the child has two background commands still running, which the drawer lifts out of the
+// transcript into rows beside its steer box (transcriptBackgroundShells).
+const SHELLS = new URLSearchParams(location.search).has("shells")
+const shellTool = (desc: string, shellId: string) => ({ name: "Bash", desc, detail: desc, status: "pending", backgroundState: "background", shellId })
+const shellMessage = {
+  sourceId: "c9",
+  role: "assistant",
+  at: new Date(Date.now() - 480_000).toISOString(),
+  text: "",
+  tools: [shellTool("Boot a stack from current main for before shots", "bg-1"), shellTool("Boot a stack from the branch for after shots", "bg-2")],
+  parts: [],
+}
 
 const nativeFetch = window.fetch.bind(window)
 const rpcResult = (result: unknown) =>
@@ -95,8 +108,9 @@ function headerFacts(state: string) {
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input.toString(), window.location.origin)
   if (url.pathname === "/_frizz/rpc/subAgentTranscript") {
+    if (STATE === "loading") return new Promise<Response>(() => {})
     const settledByStop = stoppedHere ? { state: "done", steerable: false, steerNote: null, stoppable: false, stopNote: null } : {}
-    return rpcResult({ messages: childMessages, ...(RESPONSES[STATE] ?? RESPONSES.rich), ...settledByStop, ...headerFacts(STATE) })
+    return rpcResult({ messages: SHELLS ? [...childMessages, shellMessage] : childMessages, ...(RESPONSES[STATE] ?? RESPONSES.rich), ...settledByStop, ...headerFacts(STATE) })
   }
   if (url.pathname === "/_frizz/rpc/subAgentSteer") return rpcResult({ delivered: true })
   if (url.pathname === "/_frizz/rpc/subAgentStop") {
@@ -173,7 +187,7 @@ createRoot(document.getElementById("root")!).render(
     <main className="min-h-screen bg-bg p-8 text-fg">
       <h1 className="text-[13px] font-medium">Sub-agent drawer — regular transcript tail + controls</h1>
       <p className="mt-1 text-[11.5px] text-muted-70">
-        state=<code>{STATE}</code> · append <code>?state=</code>steerable | rich | note-codex | note-tmux | note-nested | settled | stale
+        state=<code>{STATE}</code> · append <code>?state=</code>steerable | rich | note-codex | note-tmux | note-nested | settled | stale | loading
       </p>
       <button
         type="button"

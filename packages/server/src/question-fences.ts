@@ -226,6 +226,9 @@ interface QuestionFenceSyncInput {
   /** Where this pass's faults are recorded for the board (QuestionFaultBook). Every production caller
    *  passes its context's one book. */
   faultBook?: QuestionFaultBook
+  /** FORKS: the instant the copied conversation ends (SessionRow.fork_cut_at). A fence at or before it was
+   *  the original thread's question, already asked there, and is never this thread's. */
+  inheritedUntil?: string
 }
 
 // A THREAD NOTHING HAS HAPPENED ON ANSWERS AS IT DID LAST TIME. The scheduler runs this pass over every thread with
@@ -274,9 +277,11 @@ function readQuestionFences(storage: QuestionFenceStorage, input: QuestionFenceS
       "carrying `status: needs_input`. Frizz hands that handoff to the parent, which answers you or takes it to the human. " +
       "Only a `kind: secret` question still reaches the human directly"
     : undefined
+  const inheritedUntilMs = input.inheritedUntil ? Date.parse(input.inheritedUntil) : Number.NEGATIVE_INFINITY
   for (const sighting of input.sightings) {
     const atMs = Date.parse(sighting.at)
     if (!Number.isFinite(atMs) || atMs < REGISTER_FROM_MS) continue
+    if (atMs <= inheritedUntilMs) continue
     const at = sighting.at
     // THE ROWS AS THIS MESSAGE SAW THEM: an id resolves to the newest question asked under it at or before
     // this instant, never one asked under it since (see the header). Rebuilt per message from `rows`, which
@@ -768,6 +773,7 @@ export function createQuestionRegistrar(deps: {
           sync = syncQuestionFences(deps.storage, {
             slug: row.slug,
             spawnedAt: row.spawned_at,
+            inheritedUntil: row.fork_cut_at ?? undefined,
             sightings,
             autonomousGoal: autonomousGoalOf(row),
             childOf: deps.storage.getSession ? childOfRow({ getSession: deps.storage.getSession }, row) : undefined,

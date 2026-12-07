@@ -61,9 +61,35 @@ test("the sub-agent drawer shows native follow-up arrivals and exact Frizz-autho
         assert.ok(Math.abs(panel.right - panel.viewport) <= 1, `${font} ${viewport.label} sheet ends at ${panel.right}px in a ${panel.viewport}px viewport`)
         const overflow = await page.$eval("[data-transcript-column]", (column) => column.scrollWidth - column.clientWidth)
         assert.ok(overflow <= 1, `${font} drawer transcript overflows its ${viewport.label} column by ${overflow}px`)
+        // Below the phone breakpoint the steer box is the thread's phone bar, not the desktop box: a 16px
+        // field iOS does not zoom into, and the profile in the phone chip's sentence case.
+        const box = await page.$eval("[data-subagent-steer]", (steer) => ({
+          bar: steer.querySelector('[data-phone-composer="bar"]') !== null,
+          fieldPx: parseFloat(getComputedStyle(steer.querySelector("textarea")!).fontSize),
+        }))
+        assert.equal(box.bar, viewport.label === "narrow", `${font} ${viewport.label}: phone bar drawn`)
+        if (viewport.label === "narrow") assert.ok(box.fieldPx >= 16, `${font} narrow: steer field is ${box.fieldPx}px, which iOS zooms into`)
         if (screenshotBase) await page.screenshot({ path: `${screenshotBase}-${font}-${viewport.label}.png` })
       }
     }
+    // The phone bar's Send delivers what was typed, to the child this drawer opened (the loop ends narrow).
+    const typed = "Skip the storage path for now."
+    // The fixture answers RPCs inside the page's own `fetch`, so nothing reaches the network: record the call there.
+    await page.evaluate(() => {
+      const answer = window.fetch
+      window.fetch = (input, init) => {
+        if (String(input instanceof Request ? input.url : input).endsWith("/rpc/subAgentSteer")) {
+          (window as unknown as { __steer?: string }).__steer = String(init?.body ?? "")
+        }
+        return answer(input, init)
+      }
+    })
+    await page.click("[data-subagent-steer] textarea")
+    await page.keyboard.type(typed)
+    await page.click("[data-subagent-steer] [data-phone-send]")
+    const body = await page.waitForFunction(() => (window as unknown as { __steer?: string }).__steer, { timeout: 5000 })
+    const sent = JSON.parse(String(await body.jsonValue())) as { slug?: string; id?: string; message?: string }
+    assert.deepEqual({ slug: sent.slug, id: sent.id, message: sent.message }, { slug: "steer-fixture", id: "toolu_child_01", message: typed })
     assert.deepEqual(errors, [], `browser console/page errors: ${errors.join("\n")}`)
   } finally {
     await browser.close()

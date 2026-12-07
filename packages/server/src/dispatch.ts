@@ -471,7 +471,7 @@ export function scratchpadHookScript(): string | undefined {
 // travels at SYSTEM level, so it survives compaction and re-applies on resume; this composes the
 // visible-message half. It is the first of the places a worker is told its scratch directory's path,
 // and for Claude the only one at dispatch besides the SessionStart hooks (claudeWorkerSystemPrompt).
-export function composePrompt(sessionId: string, prompt: string, kind: BackendKind = "claude", projectDir?: string): string {
+export function composePrompt(sessionId: string, prompt: string, kind: BackendKind = "claude", projectDir?: string, preface?: string): string {
   // The sub-agent clause is the ONE thing that differs between backends here: Claude's children are
   // dispatched with a prompt this worker writes, so it must be told to name the directory in it; codex's
   // native children inherit the conversation and already have it.
@@ -487,7 +487,31 @@ export function composePrompt(sessionId: string, prompt: string, kind: BackendKi
   // (DISPATCH_TASK_BANNER_MARKER), so the first chat bubble shows the operator's words alone.
   const handoff =
     "\n\nEverything above the banner below is frizz system orientation. Everything below it is the human operator's own prompt, verbatim — that, and nothing else, is your task."
-  return `${scratch}${handoff}\n\n\n${DISPATCH_TASK_BANNER_MARKER}${prompt}`
+  return `${preface ? `${preface}\n\n` : ""}${scratch}${handoff}\n\n\n${DISPATCH_TASK_BANNER_MARKER}${prompt}`
+}
+
+// What a FORKED thread is told above its banner (2026-12-04). Its conversation so far is another
+// thread's, full of that thread's watches, timers, questions and frizzctl calls, and nothing but this
+// says they are not its own: without it a worker parks on names that belong to its original.
+export function forkOrientation(from: { slug: string; title: string }): string {
+  return `This thread is a FORK. Everything above this message was copied from the thread "${from.title}" (\`${from.slug}\`), which carries on by itself. What that thread registered stayed with it: its watches, timers, shells, sub-agents, questions, goal, to-do steps, saved links and scratch directory. This thread owns none of them, and every \`frizzctl\` call above acted for that thread, not this one. This thread's own work starts with the task below, in the same checkout as the original.`
+}
+
+// A fork's own name (2026-12-04): its original's, numbered so a thread forked many times gives each fork a
+// name of its own ("X (fork)", "X (fork 2)", …, rather than a hundred "X (fork)"s), and a fork of a fork
+// is numbered in the same series instead of growing "X (fork) (fork)". `taken` is every title in the
+// project, archived threads included, so a number is never reused.
+export function forkTitle(originalTitle: string, taken: Iterable<string>): string {
+  const base = originalTitle.replace(/ \(fork(?: \d+)?\)$/, "")
+  const prefix = `${base} (fork`
+  let highest = 0
+  for (const title of taken) {
+    if (!title.startsWith(prefix) || !title.endsWith(")")) continue
+    const rest = title.slice(prefix.length, -1)
+    const n = rest === "" ? 1 : /^ \d+$/.test(rest) ? Number(rest) : 0
+    highest = Math.max(highest, n)
+  }
+  return highest === 0 ? `${base} (fork)` : `${base} (fork ${highest + 1})`
 }
 
 // The appended SYSTEM prompt a broker Claude worker runs under: the worker contract and the project's
@@ -1112,6 +1136,11 @@ export interface DispatchOptions {
   /** The new thread's first session id, and so its slug, minted by a caller that must write it into
    *  the prompt before dispatching (the GitHub batch's THREAD tag). Absent, dispatch mints one. */
   sessionId?: string
+  /** FORKS: start this Claude thread as a copy of another's conversation (forkThread in router.ts).
+   *  `fromSessionId` is the source's session, `at` the chain uuid of the turn to cut after, `atRest` that
+   *  turn's rest-divider sourceId as the source's transcript names it (recorded on the row), and
+   *  `orientation` the note above the banner that tells the worker what it inherited. */
+  fork?: { fromSlug: string; fromSessionId: string; at: string; atRest: string; cutAt: string; orientation: string }
 }
 
 export interface Dispatcher {
@@ -1309,7 +1338,8 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
         // agent_session_id).
         const scratchRel = writeScratchDir(deps.project.dir, sessionId)
 
-        const prompt = composePrompt(sessionId, input.prompt, kind, deps.project.dir)
+        if (opts?.fork && kind !== "claude") throw new Error("Only a Claude thread can be forked.")
+        const prompt = composePrompt(sessionId, input.prompt, kind, deps.project.dir, opts?.fork?.orientation)
 
         // Codex app-server transport: a PERSISTED JSON-RPC session + the prompt as its first turn. No
         // terminal and no rollout discovery — the bridge returns the codex session id, which the tailer
@@ -1581,6 +1611,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
               appendSystemPrompt,
               model,
               effort,
+              ...(opts?.fork ? { fork: { from: opts.fork.fromSessionId, at: opts.fork.at } } : {}),
             })
             deps.storage.upsertSession({
               slug,
@@ -1613,6 +1644,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             deps.storage.setClaudeRuntime(slug, "broker")
             deps.storage.setWorkerSurface(slug, "cli")
             if (opts?.parentSlug) deps.storage.setParentSlug(slug, opts.parentSlug)
+            if (opts?.fork) deps.storage.setForkedFrom(slug, opts.fork.fromSlug, opts.fork.atRest, opts.fork.cutAt)
             void deps.board.rebuild().catch(() => {})
             return { slug, sessionId }
           } catch (err) {

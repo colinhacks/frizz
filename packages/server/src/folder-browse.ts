@@ -3,7 +3,7 @@ import { open, readdir, realpath, stat } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import type { FolderListing, FolderRow } from "@frizz/shared"
-import { chosenProjectRoot, REPO_MARKERS } from "./project-root.ts"
+import { containingProject, REPO_MARKERS } from "./project-root.ts"
 
 /**
  * BROWSING TO A PROJECT FROM A DEVICE WITH NO FOLDER PICKER. A phone, or a page on another computer, cannot
@@ -114,17 +114,29 @@ export async function listFolder(input: string | undefined, projects: KnownProje
     return { name, path: child, display: readablePath(child, home), where, repo: await isRepo(child), project: project(child) }
   }))
   const parent = dirname(path)
-  // What "Add" registers from here: the checkout a folder sits in, as projectAdd resolves it.
-  const adds = chosenProjectRoot(path, home)
   return {
     path,
     display: where,
     parent: parent === path ? null : parent,
     parentDisplay: parent === path ? null : readablePath(parent, home),
-    adds: { path: adds, name: adds === home ? "~" : basename(adds), project: project(adds) },
+    adds: addsFrom(path, home, project),
     rows,
     truncated: folders.length > MAX_ROWS,
   }
+}
+
+/**
+ * What the footer's add registers, so its label names it. The folder itself, and one inside a manifest's folder
+ * is asked about when added (router projectAdd). But a folder inside a Git work tree is never added on its
+ * own (containingProject `whole`): its only answer is the checkout, so the footer names the checkout, as
+ * "Add web" over an ask that can only add `repo` promised what it could not do. A folder that is a project
+ * already is itself.
+ */
+function addsFrom(path: string, home: string, project: (path: string) => string | null): FolderListing["adds"] {
+  const own = { path, name: path === home ? "~" : basename(path), project: project(path) }
+  if (own.project) return own
+  const inside = containingProject(path, home)
+  return inside?.whole ? { path: inside.root, name: basename(inside.root), project: project(inside.root) } : own
 }
 
 // ---- Suggestions: the folders someone is likely here to add ----

@@ -30,8 +30,8 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // AFTER this click, so a click-time clear removed the very sheet the transition slides.
 export function ExpandThreadLink({ slug, size = 14, className, label = "Open fullscreen" }: { slug: string; size?: number; className?: string; label?: string }) {
   const href = standaloneThreadHref(slug)
-  // ⌘\ folds the PANE's thread (ThreadPane.tsx), so the door names it only when this is that thread: in the
-  // pane's header, or on its own row in the sidebar. A drawer's door, or another row's, would be promising
+  // ⌘\ folds the PANE's thread (ThreadPane.tsx), so the door names it only when this is that thread: on its
+  // own row in the sidebar (the pane's header has no door). A drawer's door, or another row's, would be promising
   // a chord that folds something else. Read at render, not subscribed: the pane's header remounts per
   // thread, and a row's hint catching up a render late costs nothing a hover will not fix.
   const keys = useShortcutContext()

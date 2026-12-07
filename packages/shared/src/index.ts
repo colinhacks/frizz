@@ -4921,6 +4921,11 @@ export const ThreadView = z.object({
    *  any band, the queue, a count or a badge — and is drawn under its parent instead, unless it stands at a
    *  gate only the human can settle (drawnUnderParent). */
   parentSlug: z.string().optional(),
+  /** FORKS (2026-12-04): this thread started as a copy of another's conversation. `slug` is that thread,
+   *  present only while it still exists; `at` is the rest divider (its sourceId in THAT thread's
+   *  transcript) it was forked after; `cutAt` is when that turn ended, so every message of this thread at
+   *  or before it is the inherited copy. */
+  forkedFrom: z.object({ slug: z.string().optional(), at: z.string(), cutAt: z.string() }).strict().optional(),
   /** This child's rest is one that would have put it in the human's queue, so its handoff goes to its
    *  PARENT instead (board.ts deriveChildHandoff; the scheduler delivers it once per rest). A permission
    *  prompt, a secret request and a usage-limit stop are not handoffs: they still queue for the human. */
@@ -5852,6 +5857,10 @@ export const QuotaWindow = z.object({
   // The window's span ("5h", "weekly"), when `key` is not that span itself. The gauge finds a
   // provider's 5h window by it.
   span: z.string().optional(),
+  // When this window alone was read (unix milliseconds), when it was read later than the rest of its
+  // reading: a session's report names only some windows (server/backend/claude-quota.ts), and the
+  // others keep the reading's `readAt`.
+  readAt: z.number().optional(),
 })
 export type QuotaWindow = z.infer<typeof QuotaWindow>
 
@@ -5864,6 +5873,9 @@ export const HelperAccount = z.object({
   label: z.string(),
   state: z.enum(["ok", "spent", "reserved", "needs-login", "error"]),
   detail: z.string().optional(), // why the state is what it is, in the helper's words
+  // The account's sign-in email, so Frizz can file its own reading of the provider under this account
+  // (server/quota.ts). Without it, a `label` that is an email address stands in.
+  email: z.string().optional(),
   windows: z.array(QuotaWindow),
 })
 export type HelperAccount = z.infer<typeof HelperAccount>
@@ -5872,6 +5884,7 @@ export const AccountList = z.object({
   helper: z.string(), // the helper's own name, from its `describe` answer
   active: z.string().optional(), // the id of the account the provider's CLI is signed in as
   accounts: z.array(HelperAccount),
+  readAt: z.number().optional(), // when Frizz received this answer, unix milliseconds
 })
 export type AccountList = z.infer<typeof AccountList>
 
@@ -5881,6 +5894,11 @@ export const ProviderQuota = z.object({
   status: z.enum(["ok", "unavailable"]),
   planType: z.string().optional(), // "pro" / "max" / etc. when the source reports it
   windows: z.array(QuotaWindow),
+  // Whose windows these are and when they were read, when the reader could tell: the sign-in email the
+  // credential belonged to across the whole read, and the read's time in unix milliseconds. An account
+  // helper's list is merged against them (server/quota.ts), so a reading lands only on its own account.
+  account: z.string().optional(),
+  readAt: z.number().optional(),
   detail: z.string().optional(), // why unavailable, or an extra note
   // Recovery evidence from a LIVE Codex read only. Rollout quota has no account identity or freshness
   // guarantee and must never wake a failed thread. accountKey is a hash, not a credential/account id.
@@ -6047,6 +6065,16 @@ export const Settings = z.object({
    * Machine-level: which chrome you want is a property of the person, not the repo.
    */
   projectRail: z.boolean(),
+  /**
+   * How the project rail draws while it is on. `labeled`, the default since 2026-12-04, is a dashboard's
+   * sidebar: each project a row with a small icon and its name, and the Console, the add button, the
+   * updater and Settings rows of the same kind (maintainer: "I almost feel like this should be the
+   * default"). `icons` is the column of 40px squares it was before, Discord's and Slack's rail. Below the
+   * `split` band (1200px) a labeled rail draws as icons, so a narrow window keeps its room for the board.
+   *
+   * Machine-level, like `projectRail`.
+   */
+  projectRailStyle: z.enum(["labeled", "icons"]),
   /**
    * CHILD THREADS, an experiment (2026-11-04). On, a worker may run `frizzctl spawn-child`: a new thread
    * in this project, on either harness, linked to the thread that spawned it. Its rests that would
@@ -6388,6 +6416,59 @@ export const SpawnChildResult = z.union([
   z.object({ refused: z.string() }).strict(),
 ])
 export type SpawnChildResult = z.infer<typeof SpawnChildResult>
+
+// FORK A THREAD (2026-12-04): a new thread whose session starts as a copy of this one's conversation, up
+// to and including its latest finished turn. Claude threads only. The original is untouched; the fork
+// inherits none of its registrations. `prompt` is the fork's first message: what the human typed into the
+// thread's prompt box and sent as a fork (the Send menu's "Send as fork").
+export const ForkThreadInput = DispatchInput.pick({ title: true, prompt: true, model: true, effort: true }).extend({
+  slug: ThreadSlug,
+}).strict()
+export type ForkThreadInput = z.infer<typeof ForkThreadInput>
+export const ForkThreadResult = z.object({ slug: ThreadSlug, sessionId: z.string() }).strict()
+export type ForkThreadResult = z.infer<typeof ForkThreadResult>
+
+// ASK ASIDE (2026-12-04): a question about a thread that must not change it, sent from the thread's prompt
+// box (the Send menu's "Ask aside"). The server answers it from a read-only, unsaved copy of the thread's
+// conversation up to its last finished turn (aside.ts), and the page polls the aside (`asideRun`) until it
+// ends. Nothing reaches the thread unless the human sends it. The server answers a few at a time across
+// the whole server, and queues the rest.
+export const AskAsideInput = z.object({
+  slug: ThreadSlug,
+  question: z.string().trim().min(1).max(8000),
+}).strict()
+export type AskAsideInput = z.infer<typeof AskAsideInput>
+export const AskAsideResult = z.object({
+  id: z.string(),
+  // When the turn the aside reads up to ended.
+  seenUntil: z.string(),
+}).strict()
+export type AskAsideResult = z.infer<typeof AskAsideResult>
+export const AsideStatus = z.enum(["waiting", "running", "done", "failed"])
+export type AsideStatus = z.infer<typeof AsideStatus>
+// The thread is named too, so the Console can route the read to its project (web api/rpc.ts routeCall).
+export const AsideRunInput = z.object({ slug: ThreadSlug, id: z.string().min(1).max(100) }).strict()
+export type AsideRunInput = z.infer<typeof AsideRunInput>
+export const AsideRunView = z.object({
+  id: z.string(),
+  question: z.string(),
+  // When it was asked (ISO).
+  at: z.string(),
+  status: AsideStatus,
+  // The answer so far: the newest words the aside has written, and its final reply once it is done.
+  answer: z.string(),
+  // What it read on the way, one short line each ("Read src/app.ts").
+  steps: z.array(z.string()),
+  error: z.string().optional(),
+  // While it waits: how many asides are ahead of it.
+  ahead: z.number().int().nonnegative().optional(),
+}).strict()
+export type AsideRunView = z.infer<typeof AsideRunView>
+// A thread's asides, newest first, for the rail that lists them (web FocusRail).
+export const ThreadAsidesInput = z.object({ slug: ThreadSlug }).strict()
+export type ThreadAsidesInput = z.infer<typeof ThreadAsidesInput>
+export const ThreadAsidesResult = z.object({ asides: z.array(AsideRunView) }).strict()
+export type ThreadAsidesResult = z.infer<typeof ThreadAsidesResult>
 
 // Dismiss a FAILED send — the × on its bubble, or the second half of Edit (the text goes back into the
 // prompt box first). Only a failed entry can go: every other ledger state belongs to its transport.
@@ -9063,13 +9144,48 @@ export const FolderListing = z.object({
   /** Null at the filesystem's root. */
   parent: z.string().nullable(),
   parentDisplay: z.string().nullable(),
-  /** What adding this folder registers: the checkout it sits in, or the folder itself (chosenProjectRoot). */
+  /** What adding this folder registers: the folder itself. One inside another project is asked about first (FolderInside). */
   adds: z.object({ path: z.string(), name: z.string(), project: z.string().nullable() }),
   rows: z.array(FolderRow),
   /** More subfolders than a listing carries; the rest are found by asking again with a `match`. */
   truncated: z.boolean(),
 })
 export type FolderListing = z.infer<typeof FolderListing>
+
+/**
+ * A folder someone chose to add sits inside another project (server project-root.ts containingProject), so
+ * nothing was registered: the add asks which one they mean rather than silently opening the container.
+ */
+export const FolderInside = z.object({
+  kind: z.literal("inside"),
+  /**
+   * The folder that was chosen. `addable` is false inside a Git work tree, which Frizz only ever opens
+   * whole, so the container is the one answer offered.
+   */
+  folder: z.object({ path: z.string(), name: z.string(), addable: z.boolean() }),
+  container: z.object({
+    path: z.string(),
+    /** `path` as a person reads it: `~/code`. */
+    display: z.string(),
+    name: z.string(),
+    /** What makes it a project: `.git`, `.jj`, `.hg`, `.svn`, or a manifest's file name (`package.json`). */
+    marker: z.string(),
+    /** Its slug when it is already a project, so the choice reads "Open" rather than "Add". */
+    project: z.string().nullable(),
+  }),
+})
+export type FolderInside = z.infer<typeof FolderInside>
+
+/** What adding a folder by path did: registered it, or asked first because it sits inside another project. */
+export const ProjectAddResult = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("added"), project: ProjectCard }),
+  FolderInside,
+])
+export type ProjectAddResult = z.infer<typeof ProjectAddResult>
+
+/** What the native folder picker did: DirectoryPickResult's answers, or the same ask as the add's. */
+export const ProjectPickResult = z.discriminatedUnion("kind", [...DirectoryPickResult.options, FolderInside])
+export type ProjectPickResult = z.infer<typeof ProjectPickResult>
 
 /** Where a thread slug actually lives, for a link that no longer says which project it belongs to. */
 export const ThreadLocation = z.object({ projectSlug: z.string(), projectName: z.string() })

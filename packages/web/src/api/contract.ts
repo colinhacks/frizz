@@ -78,6 +78,14 @@ import type {
   SpawnThreadResult,
   SpawnChildInput,
   SpawnChildResult,
+  ForkThreadInput,
+  ForkThreadResult,
+  AskAsideInput,
+  AskAsideResult,
+  AsideRunInput,
+  AsideRunView,
+  ThreadAsidesInput,
+  ThreadAsidesResult,
   SetOwnThreadTitleResult,
   GetOwnThreadRecurringPromptInput,
   OwnThreadRecurringPromptResult,
@@ -143,6 +151,8 @@ import type {
   ThreadLocation,
   DirectoryPickResult,
   FolderListing,
+  ProjectAddResult,
+  ProjectPickResult,
   FolderRow,
   AddOwnPrWatchInput,
   AddOwnCommandWatchInput,
@@ -342,6 +352,10 @@ export interface Api {
   // Declared here for the drift gate alone — the browser starts a thread with `dispatch`.
   spawnThread(input: SpawnThreadInput): Promise<SpawnThreadResult>
   spawnChild(input: SpawnChildInput): Promise<SpawnChildResult>
+  forkThread(input: ForkThreadInput): Promise<ForkThreadResult>
+  askAside(input: AskAsideInput): Promise<AskAsideResult>
+  asideRun(input: AsideRunInput): Promise<AsideRunView>
+  threadAsides(input: ThreadAsidesInput): Promise<ThreadAsidesResult>
   // THE PR WATCHER REGISTRY, called by `frizzctl watch-pr` rather than by this client. Declared here
   // for the same reason as its neighbours: rpc-contract.ts proves the two procedure NAME SETS are equal,
   // so an RPC the client cannot name is one nothing checks the shape of. No browser call site uses these.
@@ -473,10 +487,12 @@ export interface Api {
   // there and strictly less: it resolves an id and writes the index, and dispatches nothing.
   // Opens the machine NATIVE folder picker, server-side, and adds what comes back. The browser API
   // withholds absolute paths on purpose, and a project is a path — so the picker cannot live here.
-  projectPick(input: Record<never, never>): Promise<DirectoryPickResult>
+  // A folder inside another project adds nothing and comes back as the ask (`inside`).
+  projectPick(input: Record<never, never>): Promise<ProjectPickResult>
   // Builds that picker ahead of the click, so the click only has to show it (macOS; `false` elsewhere).
   projectPickWarm(input: Record<never, never>): Promise<{ warming: boolean }>
-  projectAdd(input: { path: string }): Promise<ProjectCard>
+  // `exact` adds the folder as it is, the ask's answer; without it a folder inside another project is asked about.
+  projectAdd(input: { path: string; exact?: boolean }): Promise<ProjectAddResult>
   // Where no picker opens, the add dialog browses instead: a folder's subfolders (home when no path),
   // and the repositories worth offering first. Names only; full control, as the add is.
   projectFolders(input: { path?: string; match?: string }): Promise<FolderListing>
@@ -605,6 +621,10 @@ export const PROCEDURES = {
   takeoverThread: "mutation",
   spawnThread: "mutation",
   spawnChild: "mutation",
+  forkThread: "mutation",
+  askAside: "mutation",
+  asideRun: "query",
+  threadAsides: "query",
   addOwnPrWatch: "mutation",
   dropOwnPrWatch: "mutation",
   listOwnPrWatches: "mutation",

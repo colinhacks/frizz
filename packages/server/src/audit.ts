@@ -173,6 +173,8 @@ export type AuditAction =
   | "takeoverThread"
   | "spawnThread"
   | "spawnChild"
+  | "forkThread"
+  | "askAside"
   | "answerQuestions"
   | "interactionResolve"
   | "commandWatchArm"

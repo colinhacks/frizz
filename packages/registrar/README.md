@@ -10,9 +10,11 @@ reachable. Protect that property above anything else here.
 
 ## How a name is owned
 
-A name belongs to whoever holds an Ed25519 private key, kept at `identity.key` under Frizz's state root (`~/.frizz/` on an install that has that directory, the platform's state directory otherwise) on the
-claiming machine. Every claim is signed; the signature covers the public key, so a request cannot be
-re-attributed by swapping it. Ownership moves between machines the way an SSH key does: copy the file.
+A name belongs to whoever holds its two private keys, Ed25519 at `identity.key` and the seed of an ML-DSA-65 key at `identity-pq.key`, under Frizz's state root (`~/.frizz/` on an install that has that directory, the platform's state directory otherwise) on the
+claiming machine. Every claim is signed by both; the signatures cover both public keys, so a request cannot be
+re-attributed by swapping either. Ownership moves between machines the way an SSH key does: copy the files.
+
+**Binding the ML-DSA key (2026-12-04).** A name claimed before then has an Ed25519 key only. The first hybrid claim its key signs before `ED25519_ONLY_CUTOFF_MS` (2026-12-18) binds the ML-DSA key to it; from then on a claim without that key is refused (`post-quantum-required`). Another ML-DSA key under the same Ed25519 key, or a first one after the cutoff, is treated as another owner: a custom name goes to whoever its GitHub account proves to be, and a random name is refused (`pq-key-mismatch`, `post-quantum-too-late`). After the cutoff no claim is taken without both signatures. `GET /claim/<name>` says whether a name is bound (`postQuantum`). [`claim-handler.ts`](src/claim-handler.ts) has the rules.
 
 **Claiming a custom name also needs a GitHub account, and that is the only thing standing between this and a squatter.** The CLI sends the user token of Frizz's own GitHub sign-in (the Frizz Agent Console App the board already holds for its GitHub reads, read-only by its permissions) with the first claim. The registrar spends it on `api.github.com/user`, keeps the numeric id and drops the token, which it never stores or logs. The name must be the account's own username, in any case (`Ada-Lovelace` claims `ada-lovelace`), so one account has one name, and an account younger than 30 days cannot claim. Nothing afterwards touches GitHub — the keypair alone renews the lease, so a name keeps working whether or not GitHub does. Set `REQUIRE_GITHUB=0` to lift the gate on a test deployment; never on the one anybody can reach.
 

@@ -1545,6 +1545,7 @@ test("Claude Code's request records (2.1.300+) draw nothing", () => {
   // (`api-request-blob`). A blob's `message` is `{ role: "user", content: [{ type: "text" }] }` — a human
   // turn's shape — so a reader keyed on that role rather than the record's `type` would draw the model's
   // whole context as messages nobody sent. Shapes as 2.1.301 writes them; the text is placeholder.
+  // 2.1.337 adds `api-request-route`, which names the provider and credential a request went out on.
   const turn = [
     userRec("2026-07-01T00:00:00.000Z"),
     bashRec("2026-07-01T00:00:02.000Z", "m1"),
@@ -1556,8 +1557,9 @@ test("Claude Code's request records (2.1.300+) draw nothing", () => {
     JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h-user", message: { role: "user", content: [{ type: "text", text: "CONTEXT NOBODY TYPED" }] } }),
     JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h-sys", message: { role: "system", content: [{ type: "text", text: "SYSTEM BLOB" }], output_config: { effort: "high" } } }),
     JSON.stringify({ type: "api-request", sessionId: "s", id: "r1", timestamp: "2026-07-01T00:00:01.000Z", version: "2.1.301", querySource: "sdk", shapeHash: "h-shape", params: { model: "claude-haiku-5-5" }, keep: 0, tail: ["h-user"], requestDigest: "d1" }),
+    JSON.stringify({ type: "api-request-route", provider: "anthropic", credential: "login", sessionId: "s" }),
   ]
-  const withRequests = parseTranscript([turn[0], ...requests, turn[1], turn[2], requests[1], requests[3], turn[3]].join("\n"))
+  const withRequests = parseTranscript([turn[0], ...requests, turn[1], turn[2], requests[1], requests[3], requests[4], turn[3]].join("\n"))
   // `sourceId` is a record's byte offset, so the extra lines move it; everything drawn must not move.
   const drawn = (messages: TranscriptMessage[]) => messages.map(({ sourceId: _offset, ...m }) => m)
   assert.deepEqual(drawn(withRequests), drawn(parseTranscript(turn.join("\n"))), "the request records change nothing the transcript draws")
@@ -3550,6 +3552,33 @@ test("a completion re-delivered ACROSS a rest draws the wake that explains the r
   const restIdx = kinds.indexOf("rest")
   assert.equal(msgs[restIdx + 1].text, "Background task «Running the site gate» finished")
   assert.equal(msgs[restIdx + 2].text, "Gate is green.")
+})
+
+// A request-log COPY of a delivered notification is not a delivery. Claude Code 2.1.300+ logs each
+// request's messages as `api-request-blob` records, and a new process (a resume, or a fork's first turn)
+// logs the whole history again, old notices included. Read as a carrier after a rest, an old shell's
+// "stopped" notice drew its divider a second time: every fork of a thread that had one showed it under
+// the fork's first message (2026-12-03).
+test("a request record copying an old completion after a rest draws nothing", () => {
+  const launch = JSON.stringify({
+    type: "assistant",
+    timestamp: "2026-07-01T00:00:00.000Z",
+    message: { id: "m1", content: [{ type: "tool_use", id: "bash-3", name: "Bash", input: { command: "sleep 5400", description: "Waiting on the build", run_in_background: true } }] },
+  })
+  const stopped = taskNotification("bash-3", "stopped", "2026-07-01T00:00:05.000Z")
+  const rested = JSON.stringify({
+    type: "assistant",
+    timestamp: "2026-07-01T00:00:09.000Z",
+    message: { id: "m2", content: [{ type: "text", text: "It stopped." }], stop_reason: "end_turn" },
+  })
+  const notice = JSON.parse(stopped).content
+  const blob = JSON.stringify({ type: "api-request-blob", sessionId: "s", hash: "h-notice", message: { role: "user", content: [{ type: "text", text: notice }] } })
+  const next = JSON.stringify({ type: "user", timestamp: "2026-07-01T00:01:00.000Z", message: { role: "user", content: "Try again." } })
+  const wakes = (lines: string[]) => parseTranscript(lines.join("\n")).filter((m) => m.boundary === "wake").length
+  assert.equal(wakes([launch, stopped, rested, blob, next]), 1, "the copy draws no second divider")
+  // Negative control: the same notice on a carrier after the rest IS a re-delivery, and draws one.
+  const userCarrier = JSON.stringify({ type: "user", timestamp: "2026-07-01T00:00:10.000Z", message: { role: "user", content: [{ type: "text", text: notice }] } })
+  assert.equal(wakes([launch, stopped, rested, userCarrier, next]), 2)
 })
 
 // …and the de-dup it replaces still holds WITHIN one turn, or every coalesced double-carrier delivery

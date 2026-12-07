@@ -5,6 +5,8 @@ import { readMachineConfig } from "./machine-config.ts"
 import { inheritWorkerEnvironment } from "./backend/worker-env.ts"
 import type { LimitFault } from "./backend/types.ts"
 import { log as frizzLog } from "./logging.ts"
+import { forgetClaudeQuota } from "./backend/claude-quota.ts"
+import { forgetCodexQuota } from "./backend/codex-quota.ts"
 
 // THE ACCOUNT HELPER — how Frizz works with an operator's own account manager without knowing which one.
 //
@@ -24,10 +26,14 @@ import { log as frizzLog } from "./logging.ts"
 //   → {"op":"describe","protocol":1}
 //   ← {"protocol":1,"name":"…","providers":["claude","codex"],"ops":["accounts","handover"]}
 //   → {"op":"accounts","protocol":1,"provider":"claude"}
-//   ← {"active":"<id>","accounts":[{"id":"<id>","label":"…","state":"ok","windows":[…]}]}
+//   ← {"active":"<id>","accounts":[{"id":"<id>","label":"…","email":"…","state":"ok","windows":[…]}]}
 //   → {"op":"handover","protocol":1,"provider":"claude","reason":{"kind":"limit","window":"weekly","at":"…"}}
 //   ← {"outcome":"switched","active":{"id":"<id>","label":"…"}}
 //    | {"outcome":"none","refusals":[{"id":"<id>","label":"…","reason":"…"}]}
+//
+// An account's `email` is optional and is the one thing Frizz matches on: it is how Frizz's own reading of
+// the provider, taken for whichever account the CLI was signed in as, finds that account's row
+// (quota.ts). A `label` that is an email address stands in when there is none.
 //
 // ONE INSTANCE PER SERVER, NOT PER PROJECT. Every project's scheduler sees the same limit hit on the same
 // account, and two handovers for one wall would skip an account. So the handover state — the call in
@@ -200,8 +206,9 @@ export interface AccountHelperDeps {
   run?: RunHelper
   now?: () => number
   log?: (message: string) => void
-  /** Told about each switch, so a scheduler can look at its limited threads now rather than next tick. */
-  onSwitch?: (provider: HelperProvider, change: AccountSwitch) => void
+  /** Told about each switch, so a scheduler can look at its limited threads now rather than next tick.
+   *  A promise it returns is awaited, inside the handover `idle()` waits on. */
+  onSwitch?: (provider: HelperProvider, change: AccountSwitch) => unknown
 }
 
 export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper {
@@ -274,7 +281,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
         const serves = await serving(provider, "accounts")
         if (serves) {
           const parsed = AccountsAnswer.safeParse(await call(serves.config, { op: "accounts", provider }))
-          if (parsed.success) value = AccountList.parse({ helper: serves.info.name, ...parsed.data })
+          if (parsed.success) value = AccountList.parse({ helper: serves.info.name, ...parsed.data, readAt: now() })
           else log(`accounts ${provider}: the answer does not match the protocol`)
         }
       } catch (error) {
@@ -337,7 +344,7 @@ export function createAccountHelper(deps: AccountHelperDeps = {}): AccountHelper
       refused.delete(provider)
       lists.delete(provider)
       log(`handover ${provider}: switched to ${change.active.label} after a ${fault.window} limit at ${fault.at}`)
-      deps.onSwitch?.(provider, change)
+      await deps.onSwitch?.(provider, change)
     })()
       .catch((error) => {
         log(`handover ${provider}: ${message(error)}`)
@@ -375,7 +382,15 @@ export function accountHelper(home: string): AccountHelper {
   if (!helper) {
     helper = createAccountHelper({
       home,
-      onSwitch: (provider, change) => { for (const listener of switchListeners.get(home) ?? []) listener(provider, change) },
+      onSwitch: async (provider, change) => {
+        // The gauge's cached reading is the account this switch left, and the helper may have signed the
+        // new one in through the credential alone, before anything the reading is stamped or keyed with
+        // moved (forgetClaudeQuota says why). Dropped before the listeners, because the scheduler they
+        // kick reads the quota at once.
+        if (provider === "claude") await forgetClaudeQuota()
+        else forgetCodexQuota()
+        for (const listener of switchListeners.get(home) ?? []) listener(provider, change)
+      },
     })
     shared.set(home, helper)
   }

@@ -1,7 +1,12 @@
 import { Suspense, lazy, useState, type ComponentType, type ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { store } from "../store.ts"
-import { ThreadLoader } from "./FrizzLoader.tsx"
+import { prefs } from "../lib/prefs.ts"
+import { useIsMobile } from "../lib/mobile.ts"
+import { FULL_THREAD_COLUMN_CLASS, layoutVars, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
+import { exitFullscreen } from "./CollapseThreadLink.tsx"
+import { FrizzLoader } from "./FrizzLoader.tsx"
+import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
 import { lazyModule } from "../lib/lazyModule.ts"
 
 // THE THREAD'S SURFACES LOAD AFTER THE BOARD, not with it.
@@ -19,8 +24,8 @@ import { lazyModule } from "../lib/lazyModule.ts"
 //   · a page whose first paint IS a thread — a `?thread=` link, a full-screen page — fetches it at boot
 //     (main.tsx), beside the board read rather than after it;
 //   · only a thread opened before the chunk lands draws a fallback, and it is the loading state that
-//     surface already draws while its thread resolves: the thread's loader (FrizzLoader.tsx ThreadLoader),
-//     which the next loader on that surface takes over from without starting again.
+//     surface already draws while its thread resolves: the thread's placeholders (ThreadSkeleton.tsx),
+//     which the next wait on that surface takes over from without starting again.
 //
 // Which branch a mount takes is decided ONCE per mount. Swapping a Suspense-wrapped lazy element for the
 // resolved component on a later render would be a different element type at the same position, and would
@@ -54,7 +59,7 @@ export function preloadThreadSurfaces(): void {
   else setTimeout(run, 200)
 }
 
-function lazySurface<K extends keyof Surfaces>(name: K, fallback: () => ReactNode): Surfaces[K] {
+function lazySurface<K extends keyof Surfaces>(name: K, fallback: (props: Record<string, unknown>) => ReactNode): Surfaces[K] {
   type Props = Record<string, unknown>
   const load = () => lazy(async () => ({ default: (await loadThreadSurfaces())[name] as unknown as ComponentType<Props> }))
   function Surface(props: Props) {
@@ -66,28 +71,34 @@ function lazySurface<K extends keyof Surfaces>(name: K, fallback: () => ReactNod
       const Component = loaded![name] as unknown as ComponentType<Props>
       return <Component {...props} />
     }
-    return <Suspense fallback={fallback()}><Lazy {...props} /></Suspense>
+    return <Suspense fallback={fallback(props)}><Lazy {...props} /></Suspense>
   }
   Surface.displayName = `Lazy(${String(name)})`
   return Surface as unknown as Surfaces[K]
 }
 
-/** What ThreadPane and ThreadSheet draw while a thread's chunk is on its way: the thread's loader (FrizzLoader.tsx). */
-function SurfaceSpinner() {
-  return <div className="flex flex-1 items-center justify-center"><ThreadLoader /></div>
-}
-
-/** What the full-screen thread page draws while its chunk is on its way: the thread's loader, on the page's
- *  center, so the route's and the transcript's loaders take over from it at the same size (FrizzLoader.tsx). */
-function StandalonePageLoader() {
+/** What the full-screen thread page draws while its chunk is on its way: the thread's placeholders in the
+ *  page's own column (StandaloneThreadPage), at its width and in its place beside the rail's, so the route's
+ *  and the transcript's waits take over from it where it stands. The rail is not drawn until its thread is. */
+function StandalonePageSkeleton({ slug }: { slug: string }) {
+  const phone = useIsMobile()
+  const threadPx = THREAD_WIDTH_PX[useSnapshot(prefs).threadWidth]
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 flex h-screen items-center justify-center">
-      <ThreadLoader />
+    <div className="h-dvh overflow-clip bg-bg">
+      <div className="flex h-full w-full justify-center split:justify-start" style={layoutVars(threadPx)}>
+        <div className="hidden w-[var(--full-gutter)] shrink-0 split:block" aria-hidden="true" />
+        <div className={FULL_THREAD_COLUMN_CLASS}>
+          <ThreadSkeleton onClose={phone ? () => exitFullscreen(slug) : undefined} />
+        </div>
+        <div className="hidden w-[var(--full-pane)] shrink-0 split:block" aria-hidden="true" />
+      </div>
     </div>
   )
 }
 
-export const ThreadView = lazySurface("ThreadView", () => <SurfaceSpinner />)
+// A thread's view while its chunk is on its way: its placeholders, with the drawer's or the phone's way out
+// drawn for real (ThreadSkeleton.tsx).
+export const ThreadView = lazySurface("ThreadView", (props) => <ThreadSkeleton onClose={props.onClose as (() => void) | undefined} />)
 // The sheets are overlays: until the chunk is in, nothing is drawn, and the sheet opens when it lands.
 export const SubAgentSheet = lazySurface("SubAgentSheet", () => null)
 export const ThreadDrawer = lazySurface("ThreadDrawer", () => null)
@@ -98,13 +109,15 @@ export const TimerSheet = lazySurface("TimerSheet", () => null)
 export const SidePane = lazySurface("SidePane", () => null)
 // The full-screen page. main.tsx fetches the chunk at boot on its URL, so this is drawn only while the
 // chunk is still on its way.
-export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", () => <StandalonePageLoader />)
+export const StandaloneThreadPage = lazySurface("StandaloneThreadPage", (props) => <StandalonePageSkeleton slug={props.slug as string} />)
 // A local Markdown file's reader, and the phone's ⋯ sheet: overlays, like the sheets above.
 export const MarkdownDrawer = lazySurface("MarkdownDrawer", () => null)
 export const ChangelogDrawer = lazySurface("ChangelogDrawer", () => null)
 // The same list inside the phone Settings sheet, as a page of it.
-export const ChangelogView = lazySurface("ChangelogView", () => <SurfaceSpinner />)
+export const ChangelogView = lazySurface("ChangelogView", () => <div className="flex flex-1 items-center justify-center"><FrizzLoader label="Loading changelog" size={40} /></div>)
 export const ThreadActionsSheet = lazySurface("ThreadActionsSheet", () => null)
+// Ask aside's answer over the prompt box (ThreadComposerBox): nothing is drawn until the panel lands.
+export const AsideAnswer = lazySurface("AsideAnswer", () => null)
 
 const LazyLightboxHost = lazySurface("LightboxHost", () => null)
 /** The image viewer's host (PageHosts): nothing at all until a picture is opened, then the viewer, from

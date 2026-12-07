@@ -30,9 +30,15 @@ export const OWNER_HEADER = "x-frizz-relay-owner"
 export const ISSUED_HEADER = "x-frizz-relay-issued"
 export const CLAIMED_AT_HEADER = "x-frizz-relay-claimed-at"
 
-/** A short, stable tag of a key: enough that two keys never share one, and valid inside an ETag. */
-export function keyTagOf(pubkey: string): string {
-  return pubkey.slice(0, 16)
+/**
+ * A short, stable tag of a key: enough that two keys never share one, and valid inside an ETag. `owner` is
+ * the relay's owner id (worker.ts relayOwnerId): the Ed25519 key, then `.` and the ML-DSA key's fingerprint
+ * once one is bound. The tag is taken from the ML-DSA half when there is one, so a name that stays on one
+ * Ed25519 key but moves to another ML-DSA key (a GitHub take-back) still never revalidates the old copies.
+ */
+export function keyTagOf(owner: string): string {
+  const dot = owner.indexOf(".")
+  return (dot === -1 ? owner : owner.slice(dot + 1)).slice(0, 16)
 }
 
 const CONDITIONAL_BY_DATE = new Set(["if-modified-since", "if-unmodified-since", "if-range"])
