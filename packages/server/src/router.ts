@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
+import { createSessionHistory, searchHistory, type SessionHistory } from "./session-history.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
   BoardSnapshot,
@@ -10,6 +11,10 @@ import {
   BoardDeltasInput,
   BoardDoneInput,
   BoardDonePage,
+  SessionSearchInput,
+  SessionSearchResult,
+  OpenSessionInput,
+  OpenSessionResult,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -1104,6 +1109,9 @@ function mergeSubAgentSteers(messages: TranscriptMessage[], steers: SubAgentStee
   return merged
 }
 
+/** How long `openSession` waits for the tailer to read a session it kept before calling the open failed. */
+const OPEN_SESSION_WAIT_MS = 10_000
+
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1119,6 +1127,31 @@ export function createRouter(ctx: AppContext) {
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
   // Fork names chosen but not yet on a row (forkThread).
   const forkTitlesInFlight = new Set<string>()
+
+  // Whether a session just kept from history reaches the board: polled, since the tailer reads it on its
+  // own next tick. A transcript of many MB takes a few ticks to read.
+  async function settlesAtRest(id: string, timeoutMs = OPEN_SESSION_WAIT_MS): Promise<boolean> {
+    const until = Date.now() + timeoutMs
+    for (;;) {
+      if (ctx.tailer.foreignIds().includes(id) && ctx.tailer.get(id)) {
+        return ctx.tailer.foreignReadable ? ctx.tailer.foreignReadable(id) : ctx.tailer.get(id)?.turn === "idle"
+      }
+      if (Date.now() >= until) return false
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+
+  // EVERY OUTSIDE SESSION OF THIS PROJECT, WHATEVER ITS AGE (session-history.ts): what the palette's
+  // `searchSessions` searches and `openSession` opens. The tailer says where they live and which ids a row
+  // owns, so the listing applies the scans' own exclusions; one without those hooks has no history.
+  // Made on first use, which keeps its file readings for the server's life.
+  let history: SessionHistory | undefined
+  const sessionHistory = (): SessionHistory | undefined => {
+    const tailer = ctx.tailer
+    if (!tailer?.historySources || !tailer.ownedIds) return undefined
+    history ??= createSessionHistory({ sources: () => tailer.historySources!(), ownedIds: () => tailer.ownedIds!() })
+    return history
+  }
   // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
   // project its board was opened with, so the list runs no `git` per project.
   const projectCards = (): ProjectCard[] => {
@@ -1161,6 +1194,17 @@ export function createRouter(ctx: AppContext) {
     if (slug !== sessionId) return false
     if (ctx.storage.getSession(slug)) return false
     if (!ctx.tailer.foreignIds().includes(slug)) return false
+    // …and free to take over: its turn is finished, or nothing holds it any more (tailer.ts
+    // foreignAdoptable). Being on the board is not enough, because an old session the board lists can be
+    // a terminal waiting on a question it asked an hour ago. The refusal THROWS, before anything is written
+    // or sent, so the sender reads why instead of the ownership guard's "This thread was replaced", and the
+    // composer gets the words back.
+    const adoptable = ctx.tailer.foreignAdoptable
+      ? ctx.tailer.foreignAdoptable(slug)
+      : ctx.tailer.foreignReadable
+        ? ctx.tailer.foreignReadable(slug)
+        : ctx.tailer.get(slug)?.turn === "idle"
+    if (!adoptable) throw new Error("That session is still running in its terminal")
     const tele = ctx.tailer.get(slug)
     await ctx.dispatcher.adoptSession({
       sessionId: slug,
@@ -3269,6 +3313,59 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         const board = await ctx.board.snapshot()
         return input.query !== undefined ? doneMatching(board, input.query, input.limit, input.before) : doneAfter(board, input.before, input.limit)
+      },
+    }),
+
+    // The OUTSIDE sessions the board does not show — older than its day, or past its cap — whose title
+    // holds every word of the query: the command palette's "Older sessions". Newest first, paged.
+    searchSessions: query({
+      input: SessionSearchInput,
+      output: SessionSearchResult,
+      handler: async ({ input }) => {
+        const listing = sessionHistory()
+        if (!listing) return { sessions: [] }
+        const page = searchHistory(await listing.list(), input.query, input.limit, input.before, new Set(ctx.tailer.foreignIds()))
+        return {
+          sessions: page.sessions.map((s) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })),
+          ...(page.next ? { next: page.next } : {}),
+        }
+      },
+    }),
+
+    // Put one of those sessions on the board, whatever its age, as the read-only outside thread a fresh one
+    // is; a message to it then adopts it exactly as it adopts a fresh one (promoteExternalSession). Only an
+    // id the history ITSELF lists for this project is taken, for the same reason that adoption only takes
+    // a session the tailer lists: a caller cannot name an arbitrary uuid onto the board.
+    openSession: mutation({
+      input: OpenSessionInput,
+      output: OpenSessionResult,
+      handler: async ({ input }) => {
+        if (ctx.tailer.foreignIds().includes(input.id)) return { slug: input.id }
+        const listing = sessionHistory()
+        const found = listing && (await listing.list()).find((s) => s.id === input.id)
+        if (!found || !ThreadSlug.safeParse(found.id).success) throw new Error("No outside session of this project has that id")
+        const tailer = ctx.tailer
+        if (!tailer.keepForeign) throw new Error("This server cannot open older sessions")
+        // A session a live Claude Code process holds is still running, whatever its transcript's age says:
+        // refused before it is kept, so the board's kept set is not touched at all.
+        if (found.backend === "claude" && tailer.heldByLiveProcess?.(found.id)) throw new Error("That session is still running in its terminal")
+        tailer.keepForeign({
+          id: found.id,
+          path: found.path,
+          backend: found.backend,
+          // Codex's own name lives in a sidecar the fold cannot see, so it rides with the entry, as the scan
+          // hands it over. Claude names itself inside the transcript, which the fold reads.
+          ...(found.backend === "codex" && !found.titleAuto ? { title: found.title } : {}),
+        })
+        // Answer once the tailer has read it and it is at rest, which is when the board lists it. One that is
+        // still working in its terminal (it changed within the hour and its turn is open), or that the tailer
+        // cannot read, is let go again, so the search offers it for another try, and the caller is told.
+        if (await settlesAtRest(found.id)) {
+          tailer.confirmKept?.(found.id)
+          return { slug: found.id }
+        }
+        tailer.dropKept?.(found.id)
+        throw new Error("That session is still running in its terminal")
       },
     }),
 

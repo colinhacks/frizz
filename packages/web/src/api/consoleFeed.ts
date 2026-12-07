@@ -16,6 +16,7 @@ import { writeTranscriptPush } from "./transcript-push.ts"
 import { cachedMessages, expandBoardDelta, TranscriptTails, WS_PATCH_QUERY } from "./wirePatch.ts"
 import { navigate } from "../lib/navigation.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
+import { setSessionSource } from "../lib/sessionHistory.ts"
 
 // THE CONSOLE'S LIVE FEED — every open project's board, as one.
 //
@@ -242,6 +243,13 @@ class ProjectFeed {
         const board = store.board ?? staged
         if (board) holdProjectThreads(board, project, threads)
       },
+      key: (slug) => threadKey(project, slug),
+    })
+    // Its older outside sessions, for the palette's search (lib/sessionHistory.ts). `openSession` answers
+    // with the slug keyed, as every Console call through `rpcFor` does (api/rpc.ts rekeyOutput).
+    setSessionSource(project, {
+      searchSessions: (input) => rpcFor(project).searchSessions(input),
+      openSession: (input) => rpcFor(project).openSession(input),
       key: (slug) => threadKey(project, slug),
     })
   }

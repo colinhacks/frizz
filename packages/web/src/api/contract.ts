@@ -28,6 +28,10 @@ import type {
   BoardState,
   BoardDeltasInput,
   BoardDoneInput,
+  SessionSearchInput,
+  SessionSearchResult,
+  OpenSessionInput,
+  OpenSessionResult,
   BoardDonePage,
   BoardThreadsInput,
   BoardThreadsResult,
@@ -243,6 +247,10 @@ export interface Api {
   boardDone(input: BoardDoneInput): Promise<BoardDonePage>
   // Threads by slug, whatever the board read held: a route or a link to a Done thread it left out.
   boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
+  // The outside sessions the board does not show, by title: the palette's older sessions.
+  searchSessions(input: SessionSearchInput): Promise<SessionSearchResult>
+  // Put one of them on the board; `slug` is the thread it is drawn as.
+  openSession(input: OpenSessionInput): Promise<OpenSessionResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
   threadTranscript(input: { slug: string }): Promise<TranscriptPage>
   // The latest page's file groups alone: the Focus Rail's refresh when the socket keeps the messages current.
@@ -569,6 +577,8 @@ export const PROCEDURES = {
   boardDeltas: "query",
   boardDone: "query",
   boardThreads: "query",
+  searchSessions: "query",
+  openSession: "mutation",
   threadBody: "query",
   threadTranscript: "query",
   threadFiles: "query",

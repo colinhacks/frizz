@@ -1790,9 +1790,15 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
   // glyph says "at rest" and the popover says what it thinks it is waiting for, which is the one thing
   // the rail cannot show and the operator most wants on hover (maintainer 2026-08-16).
   return {
-    node: <StatusBox>{ellipsisGlyph}</StatusBox>,
+    node: atRestMark(),
     tip: popover(t, "At rest"),
   }
+}
+
+/** The plain at-rest mark: what an outside session wears on the rail, and what the command palette draws
+ *  beside an older one it has not opened yet (CommandPalette "Older sessions"). */
+export function atRestMark(): ReactElement {
+  return <StatusBox>{ellipsisGlyph}</StatusBox>
 }
 
 // THE shared rounded-rect checkbox — the ONE outer shape every status glyph sits in. Its size and the
