@@ -328,6 +328,9 @@ export interface ForkBrokerOptions {
   effort?: string
   /** Resume the on-disk session instead of starting fresh (dead-daemon follow-up cold start). */
   resume?: boolean
+  /** Start the session as a FORK of another (a forked thread's first start; never a resume): the
+   *  session at `from`, cut after the chain entry `at` when given. See ClaudeSessionSelection. */
+  fork?: { from: string; at?: string }
   /** The frizz worker environment (plugin + MCP + per-thread frizz vars) — see ClaudeBrokerConfig. */
   pluginDir?: string
   mcpServers?: WorkerMcpServers
@@ -356,6 +359,7 @@ export function forkBroker(options: ForkBrokerOptions): Promise<BrokerRecord> {
     diagnosticLogPath: claudeBrokerDiagnosticLogPath(options.stateDir, options.sessionId),
     appendSystemPrompt: options.appendSystemPrompt, model: options.model, effort: options.effort,
     resume: options.resume,
+    ...(options.fork ? { fork: options.fork } : {}),
     pluginDir: options.pluginDir, mcpServers: options.mcpServers, allowedTools: options.allowedTools,
     workerEnv: options.workerEnv,
     ...(launchPrefix.length > 0 ? { launchPrefix } : {}),

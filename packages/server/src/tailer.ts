@@ -32,7 +32,7 @@ import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeD
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
 import { defaultCodexHome, readCodexThreadNames, scanForeignRollouts } from "./backend/codex.ts"
 import {
-  isModelFacingCarrier, reportKind, blockTaskIds, parseReportBlock, relayedTaskIds,
+  isModelFacingCarrier, isNotificationCarrier, reportKind, blockTaskIds, parseReportBlock, relayedTaskIds,
   MAX_TRACKED_REPORTS, type QueuedReport,
 } from "./completion-relay.ts"
 import {
@@ -1182,6 +1182,14 @@ const FIRST_USER_TEXT_MAX = 400
 // lastUserAt, lastFence, lastAssistantHasQuestion, sawRecords); adds the tailer's own byte cursor
 // (`offset`/`partial`) plus Claude-only tracking the neutral shape doesn't carry.
 export interface TailState extends FoldState {
+  // A FORK's copied conversation (2026-12-04, router.ts forkThread): until the fold passes the instant
+  // the copy ends (SessionRow.fork_cut_at), every record it reads is its original's. Claude still reads
+  // them as the conversation, and the transcript shows them folded, but what they started belongs to the
+  // original: the first record past the cut drops it (dropForkInheritance), and this is cleared then.
+  forkCopyUntilMs?: number
+  // Set once this fold has dropped the copy's work: a cached fork fold without it was made before the
+  // cut existed, carries its original's work, and is replayed from the start instead (hydrateFromCache).
+  forkCutCrossed?: boolean
   slug: string
   sessionId: string
   nativeSessionId: string
@@ -1426,6 +1434,37 @@ function heldTypedAt(s: Pick<FoldState, "restFromAt" | "restFromRecord">, row: P
   if (heldAt === undefined || heldAt >= Date.parse(s.restFromAt)) return s.restFromAt
   const before = Date.parse(s.restFromRecord.before ?? "")
   return Number.isFinite(before) && before > heldAt ? s.restFromRecord.before : new Date(heldAt).toISOString()
+}
+
+// The record's own instant, read without parsing the record: only a fork's copy is ever asked.
+const RECORD_TIMESTAMP = /"timestamp":"([^"]+)"/
+
+/** When a fork's fold reaches its first record after the cut, drop what the copy started (TailState.forkCopyUntilMs). */
+export function crossForkCut(state: TailState, line: string): void {
+  const at = Date.parse(RECORD_TIMESTAMP.exec(line)?.[1] ?? "")
+  if (!Number.isFinite(at) || at <= state.forkCopyUntilMs!) return
+  dropForkInheritance(state)
+}
+
+// What a fork must not show as its own: its original's shells, sub-agents and monitors (running or
+// retired), the reports they queued, the to-do steps handed to the human and the native ask the
+// original was frozen on. Questions are cut separately, by time (question-fences.ts inheritedUntil).
+function dropForkInheritance(state: TailState): void {
+  state.forkCopyUntilMs = undefined
+  state.forkCutCrossed = true
+  state.subAgents.clear()
+  state.retiredSubAgents.clear()
+  state.queuedReports.clear()
+  state.deliveredReports.clear()
+  state.ownedToolUseIds.clear()
+  state.retiredShells.clear()
+  state.humanSteps = undefined
+  // The copy's last fence too: the fork's first message would otherwise settle its `steps:` onto the
+  // fork's list as owed (settleHumanSteps).
+  state.lastFence = undefined
+  state.handoffAt = undefined
+  state.stepsDoneAt = undefined
+  state.pendingAsk = undefined
 }
 
 // A fresh, unread tail cursor for a session (exported for tick + tests).
@@ -2656,6 +2695,7 @@ function reviveRestarted(state: TailState, runtime: readonly ClaudeRuntimeTask[]
 // retires nothing — usually because nothing is live to move, and, when a `SendMessage` resume landed
 // between the two copies, because `foldedTerminals` recognises the second copy (see TailState).
 function notificationText(rec: Record): string | undefined {
+  if (!isNotificationCarrier(rec.type)) return undefined
   if (typeof rec.content === "string") return rec.content
   if (typeof rec.attachment?.prompt === "string") return rec.attachment.prompt
   const c = rec.message?.content
@@ -2776,7 +2816,7 @@ function trackCompletions(state: TailState, rec: Record): void {
 // joins them by `taskId` when it asks. The root transcript also carries the queue-operations of a
 // SUB-AGENT's own Monitors, which this thread never shows; they cost a slot and are evicted first.
 function collectMonitorEvents(state: TailState, rec: Record): void {
-  if (rec.type !== "queue-operation" && rec.type !== "user" && rec.type !== "attachment") return
+  if (!isNotificationCarrier(rec.type)) return
   const raw = notificationText(rec)
   if (!raw || !raw.includes("<event>")) return
   const carrier = rec.type === "queue-operation" ? `queue:${typeof rec.operation === "string" ? rec.operation : ""}` : rec.type
@@ -5862,6 +5902,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     if (!current || !fenceMatches(entry, current)) return false
     const decoded = decodeTailState(entry.state)
     if (!decoded) return false
+    // A FORK folded by a build before its cut was applied holds its original's work (TailState.forkCutCrossed).
+    if (row?.fork_cut_at && decoded.forkCutCrossed !== true) return false
     if (decoded.offset !== entry.offset || typeof decoded.partial !== "string") return false
     // Lifecycle collections must survive the round trip with their native collection types; a plain
     // object here crashes the incremental fold on the first completion after restart.
@@ -6021,6 +6063,7 @@ export function createTailer(deps: TailerDeps): Tailer {
             // it: they were never folded and never read again, the offset sat at the end of the file
             // as if they had been, and that state was then written to the tail cache. Nothing said so.
             try {
+              if (state.forkCopyUntilMs !== undefined) crossForkCut(state, line)
               backend.foldLine(state, line)
             } catch (error) {
               lineFault(state, "fold", viewAt + start, error)
@@ -6555,6 +6598,13 @@ export function createTailer(deps: TailerDeps): Tailer {
         // PROVEN to still carry the prefix that produced it. On a miss the state stays fresh and the
         // prime below folds from 0 — the historical path, unchanged.
         hydrateFromCache(state, row, nativeId)
+        // A FORK read from its first byte reads its original's copy first (TailState.forkCopyUntilMs). A
+        // state the cache resumed past its start has crossed the cut already, or it would drop the fork's
+        // own work at its next record.
+        if (row.fork_cut_at && state.offset === 0) {
+          const cut = Date.parse(row.fork_cut_at)
+          if (Number.isFinite(cut)) state.forkCopyUntilMs = cut
+        }
         // AND AGAIN, after the cache. There are TWO ways a retired op comes back and the durable set
         // has to beat both: the fold re-reading its dispatch record (handled inside trackDispatches)
         // and the tail CACHE, which serialises `subAgents` wholesale and restores it without folding

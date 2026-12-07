@@ -166,6 +166,7 @@ function rekeyOutput(name: string, result: unknown, project: string): unknown {
   const key = (slug: unknown) => (typeof slug === "string" && !splitThreadKey(slug) ? threadKey(project, slug) : slug)
   switch (name) {
     case "dispatch":
+    case "forkThread":
     case "adoptThread":
     case "repairThread": {
       const r = result as { slug?: unknown }
