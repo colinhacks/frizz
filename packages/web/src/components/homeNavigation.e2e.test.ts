@@ -366,9 +366,12 @@ test("with the rail on, a bare / opens the last board; the house, a reload of it
     // The rail turned off from another client: this browser's mirror still says it is on (its style, not
     // `hidden`), and the server's answer, not the mirror, decides. A bare `/` is the grid, though a board is
     // remembered.
+    // The page leaves before the change, as a returning browser was closed: an open one hears it and updates
+    // the mirror, and the forward would never be tested against a stale one.
     await page.goto(`${baseUrl}/project/${launching.slug}`, { waitUntil: "networkidle2" })
+    assert.notEqual(await page.evaluate(() => localStorage.getItem("frizz-project-rail")), "hidden", "the mirror says the rail is on")
+    await page.goto("about:blank")
     await api.mutate("settingsSet", { ...settings, projectRail: false })
-    assert.notEqual(await page.evaluate(() => localStorage.getItem("frizz-project-rail")), "hidden", "the mirror is stale")
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle2" })
     await onGrid(page)
     assert.equal(await at(page), "/", "with the rail off a bare / is the grid, whatever the mirror said")
