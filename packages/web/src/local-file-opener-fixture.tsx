@@ -106,5 +106,21 @@ createRoot(document.getElementById("root")!).render(
     <div className="mt-4">
       <DiffBlock edits={[{ file: "/fixture/notes.md", old: "a\n", new: "b\n" }]} />
     </div>
+    {/* A local-file link too long for its line, the way a worker cites code at phone width. It must
+        wrap like the prose around it: it was a `<button>`, which a browser always lays out as one
+        unbreakable, centered box, so the path dropped whole onto its own centered lines and left its
+        parentheses stranded. The heading's code must keep its case under the uppercase `h4`. */}
+    <div
+      className="md-body mt-6"
+      data-case="wrap"
+      dangerouslySetInnerHTML={{
+        __html: mdToHtml([
+          "#### Already in Rust (`packages/engine/crates/typescript-zod` + `crates/typescript-validator`)",
+          "",
+          "- [`packages/engine/crates/typescript-zod/src/lib.rs`](/fixture/engine/crates/typescript-zod/src/lib.rs) (lines 1–28, 130–337) and its sibling modules already build the AST.",
+          "- JavaScript fills only that hole through `nodeToDsl` ([`zod/runtime/emit/const.ts:106, 146–156`](/fixture/zod/runtime/emit/const.ts)). Two rare shapes stay in TypeScript ([`code-red.md:200`](/fixture/code-red.md), [`crates/typescript-zod/src/lib.rs:57, 299–309`](/fixture/engine/crates/typescript-zod/src/lib.rs)):",
+        ].join("\n"), { baseDir: BASE_DIR, homeDir: HOME_DIR }),
+      }}
+    />
   </main>,
 )
