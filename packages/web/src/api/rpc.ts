@@ -41,6 +41,25 @@ function markUnreachable<E>(error: E): E {
   return error
 }
 
+/**
+ * A write the board never answered. It may have landed or not, so the message says so rather than calling it
+ * failed: an update restart drops every request in flight and the relay answers a 504 for each, and a push
+ * reported as failed had in fact gone through (2026-12-07). The caller that can check, checks
+ * (GitPush.tsx re-reads the branch); every other one at least says what is known.
+ */
+export const LOST_ANSWER_MESSAGE = "Lost contact with Frizz before it answered, so it may have gone through."
+
+/**
+ * What answered instead of the board, when it said so in one short plain-text line: the relay's `The board did
+ * not answer: the board disconnected` (packages/relay worker.ts `unavailable`), which named the cause and
+ * was thrown away. An HTML error page from a proxy is left out.
+ */
+function plainReason(res: Response, body: string): string | null {
+  if (!(res.headers.get("content-type") ?? "").startsWith("text/plain")) return null
+  const line = body.trim().split("\n")[0]?.trim() ?? ""
+  return line && line.length <= 200 ? line : null
+}
+
 function markRetryable(error: Error): Error {
   Object.defineProperty(error, "retryableRpc", { value: true, enumerable: false })
   return error
@@ -76,8 +95,12 @@ export async function parseRpcResponse(res: Response, name: string): Promise<unk
     if (res.status === 403) {
       throw new Error(`RPC ${name} was refused (403) — the page's origin does not match the server it is talking to. Reload from the URL frizz is actually serving.`)
     }
-    const error = new Error(`RPC ${name} returned a non-JSON response (HTTP ${res.status})`)
-    throw res.status === 502 || res.status === 503 || res.status === 504 ? markUnreachable(error) : error
+    const reason = plainReason(res, body)
+    const status = `HTTP ${res.status}${reason ? `: ${reason}` : ""}`
+    const unreachable = res.status === 502 || res.status === 503 || res.status === 504
+    const mutation = (PROCEDURES as Record<string, ProcType | undefined>)[name] === "mutation"
+    const error = new Error(unreachable && mutation ? `${LOST_ANSWER_MESSAGE} (${status})` : `RPC ${name} returned a non-JSON response (${status})`)
+    throw unreachable ? markUnreachable(error) : error
   }
   if (!res.ok) {
     const error = new Error(typeof json.error === "string" ? json.error : `RPC ${name} failed`)
@@ -213,9 +236,14 @@ export function queryPriority(name: string): RequestPriority {
   return CARD_READS.has(name) ? "low" : "auto"
 }
 
-/** A fetch that got no answer at all, the network gone under it, unless the caller aborted it. */
-const unanswered = (opts?: RpcCallOpts) => (error: unknown): never => {
-  throw opts?.signal?.aborted || !(error instanceof TypeError) ? error : markUnreachable(error)
+/**
+ * A fetch that got no answer at all, the network gone under it, unless the caller aborted it. A write says it
+ * may have landed (LOST_ANSWER_MESSAGE): the browser's own words, "Failed to fetch" or "Load failed", read as a
+ * refusal.
+ */
+const unanswered = (type: ProcType, opts?: RpcCallOpts) => (error: unknown): never => {
+  if (opts?.signal?.aborted || !(error instanceof TypeError)) throw error
+  throw markUnreachable(type === "mutation" ? new Error(LOST_ANSWER_MESSAGE, { cause: error }) : error)
 }
 
 async function call(name: string, type: ProcType, rawInput?: unknown, opts?: RpcCallOpts, project?: string): Promise<unknown> {
@@ -234,7 +262,7 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     const url = new URL(`${base}/rpc/${name}`, location.origin)
     if (input !== undefined) url.searchParams.set("input", JSON.stringify(input))
     // RPC_CALL_HEADER: the board's word that it asked, which a LAN board needs from a read (shared/routes.ts).
-    const res = await fetch(url.toString(), { headers: { [RPC_CALL_HEADER]: "1" }, signal: opts?.signal, priority: queryPriority(name) }).catch(unanswered(opts))
+    const res = await fetch(url.toString(), { headers: { [RPC_CALL_HEADER]: "1" }, signal: opts?.signal, priority: queryPriority(name) }).catch(unanswered(type, opts))
     noteServerBootId(res.headers.get("x-frizz-boot")) // notice a server restart on any RPC roundtrip
     return finish(await parseRpcResponse(res, name))
   }
@@ -243,7 +271,7 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input ?? {}),
     signal: opts?.signal,
-  }).catch(unanswered(opts))
+  }).catch(unanswered(type, opts))
   noteServerBootId(res.headers.get("x-frizz-boot"))
   return finish(await parseRpcResponse(res, name))
 }
