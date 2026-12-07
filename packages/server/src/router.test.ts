@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, utimesSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { Hono } from "hono"
@@ -2230,6 +2230,126 @@ test("projectAdd: a folder every account can write to is an ordinary project", (
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+/**
+ * The router's `projectAdd` on a sandbox HOME: the handler reaches the registry through homedir(), and
+ * the tests in a file run one at a time, so HOME is swapped for the test and put back after it.
+ */
+function addHarness(t: { after: (fn: () => void) => void }) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "frizz-add-ask-")))
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  process.env.HOME = home
+  process.env.USERPROFILE = home
+  const h = harness()
+  t.after(() => {
+    process.env.HOME = previous.HOME
+    process.env.USERPROFILE = previous.USERPROFILE
+    h.storage.close()
+    rmSync(h.dir, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  })
+  const add = (input: { path: string; exact?: boolean }) => h.router.projectAdd.handler({ input })
+  return { home, add }
+}
+
+// ~/code held a stray empty `package.json`, so adding a brand-new
+// empty folder in it silently opened the existing `code` project. Now the add asks first, and the ask
+// registers nothing.
+test("projectAdd: a folder inside a folder holding a manifest asks first, and registers nothing", async (t) => {
+  const { home, add } = addHarness(t)
+  const code = join(home, "code")
+  const picked = join(code, "new-app")
+  mkdirSync(picked, { recursive: true })
+  writeFileSync(join(code, "package.json"), "")
+  assert.deepEqual(await add({ path: picked }), {
+    kind: "inside",
+    folder: { path: picked, name: "new-app", addable: true },
+    container: { path: code, display: "~/code", name: "code", marker: "package.json", project: null },
+  })
+  assert.deepEqual(listProjects(home), [], "the ask changed nothing")
+  assert.equal(existsSync(join(code, ".frizz")), false)
+  assert.equal(existsSync(join(picked, ".frizz")), false)
+
+  // "Add new-app": exactly that folder.
+  const exact = await add({ path: picked, exact: true })
+  assert.equal(exact.kind, "added")
+  assert.equal(exact.kind === "added" && exact.project.path, picked)
+  assert.deepEqual(listProjects(home).map((entry) => entry.path), [picked])
+
+  // "Add code": the container, which itself sits inside nothing.
+  const container = await add({ path: code })
+  assert.equal(container.kind === "added" && container.project.path, code)
+  assert.deepEqual(listProjects(home).map((entry) => entry.path).sort(), [code, picked].sort())
+})
+
+// A Git work tree is only ever opened whole: a launch anywhere in it opens its top level, and
+// `git config --local frizz.id` answers from every folder in it. So the ask offers the checkout alone, and
+// `exact` cannot register a folder in it: a checkout whose id predates `.frizz/.id` would hand that id to
+// the folder, and its board would move there.
+test("projectAdd: inside a Git checkout the ask offers only the checkout, an already-added one by its slug", async (t) => {
+  const { home, add } = addHarness(t)
+  const repo = join(home, "repo")
+  const web = join(repo, "packages", "web")
+  const legacy = "6f0b0a52-3c1e-4a8e-9a43-0c5f5d2f1b7e"
+  mkdirSync(web, { recursive: true })
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo })
+  execFileSync("git", ["config", "--local", "frizz.id", legacy], { cwd: repo })
+  const first = await add({ path: "~/repo/packages/web" })
+  assert.deepEqual(first, {
+    kind: "inside",
+    folder: { path: web, name: "web", addable: false },
+    container: { path: repo, display: "~/repo", name: "repo", marker: ".git", project: null },
+  })
+  assert.deepEqual(await add({ path: web, exact: true }), first, "exact cannot add a folder of a checkout")
+  assert.deepEqual(listProjects(home), [])
+  assert.equal(existsSync(join(web, ".frizz")), false)
+
+  const added = await add({ path: repo })
+  assert.equal(added.kind === "added" && added.project.id, legacy, "the checkout keeps the id it already had")
+  const again = await add({ path: web, exact: true })
+  assert.equal(again.kind === "inside" && again.container.project, added.kind === "added" ? added.project.slug : "unreachable")
+  assert.deepEqual(listProjects(home).map((entry) => entry.path), [repo], "and its board stays where it is")
+})
+
+// Before the add asked, a folder of a checkout could be registered on its own (one holding its own manifest
+// was). The folder browser offers to open it, so the add opens it as itself, with its own id, and the
+// checkout's board stays where it is.
+test("projectAdd: a folder of a checkout that is a project already opens as itself", async (t) => {
+  const { home, add } = addHarness(t)
+  const repo = join(home, "repo")
+  const web = join(repo, "packages", "web")
+  const legacy = "6f0b0a52-3c1e-4a8e-9a43-0c5f5d2f1b7e"
+  const own = "3b8f2a1c-9d47-4e6b-8c15-2f7a9e0d4b63"
+  mkdirSync(web, { recursive: true })
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: repo })
+  execFileSync("git", ["config", "--local", "frizz.id", legacy], { cwd: repo })
+  await add({ path: repo })
+  registerProject({ dir: web, id: own }, home)
+  const opened = await add({ path: web })
+  assert.equal(opened.kind === "added" && opened.project.id, own, "its own id, never the checkout's")
+  assert.deepEqual(listProjects(home).map((entry) => `${entry.path} ${entry.id}`).sort(), [`${repo} ${legacy}`, `${web} ${own}`].sort())
+
+  // Renamed, with a symlink left where it was registered and its `.frizz/` deleted: the listing still finds
+  // the project, and so does the add, which keeps the board the registry remembers.
+  const renamed = join(repo, "packages", "web-app")
+  renameSync(web, renamed)
+  symlinkSync(renamed, web)
+  rmSync(join(renamed, ".frizz"), { recursive: true, force: true })
+  const reopened = await add({ path: renamed })
+  assert.equal(reopened.kind === "added" && reopened.project.id, own)
+})
+
+// The kirby bug (2026-09-02) through the route: an adopted plain directory is no checkout, so a folder in
+// it is added as itself with no ask.
+test("projectAdd: a folder inside an adopted plain directory is added as itself", async (t) => {
+  const { home, add } = addHarness(t)
+  const umbrella = join(home, "Documents")
+  const picked = join(umbrella, "projects", "kirby")
+  mkdirSync(picked, { recursive: true })
+  writeProjectIdFile(umbrella, "88abce4f-16e9-42b3-899d-2576382b2ff3")
+  const result = await add({ path: picked })
+  assert.equal(result.kind === "added" && result.project.path, picked)
 })
 
 // ── The interrupt's collateral: background sub-agents ─────────────────────────────────────────────

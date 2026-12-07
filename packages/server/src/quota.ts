@@ -151,15 +151,14 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   if (owner.id === active) return { ...quota, windows: quota.windows.map((w) => taking(w, merged.find((m) => m.key === w.key))), helperAccounts }
 
   // The gauge's reading is another account's: it was taken before a switch the cache has not caught up
-  // with. It has its own row now, and the gauge shows the account in use, from that account's own row.
+  // with. It has its own row now, and the gauge shows the account in use, from that account's own row
+  // alone: a window, a number or a reset that row does not carry is missing, never the old reading's
+  // (Pullfrog on #241: a's weekly drawn when b's row had only a 5h, a's reset under b's number).
   const inUse = accounts.find((a) => a.id === active)
-  const windows = inUse ? quota.windows.flatMap((w) => {
-    const own = inUse.windows.find((m) => m.key === w.key)
-    return own ? [taking(w, own)] : []
-  }) : []
-  if (windows.length === 0) return { ...quota, helperAccounts }
+  if (!inUse) return { ...quota, helperAccounts }
+  if (inUse.windows.length === 0) return { status: "unavailable", windows: [], helperAccounts }
   const { account: _account, readAt: _readAt, ...rest } = quota
-  return { ...rest, windows, helperAccounts }
+  return { ...rest, windows: inUse.windows, helperAccounts }
 }
 
 /** `dest` carrying `source`'s number and reset, under its own key and label. */
@@ -179,7 +178,7 @@ function newestOf(rows: QuotaWindow[], rowsAt: number | undefined, gauge: QuotaW
     if (row.resetsAt !== undefined && read.resetsAt !== undefined && Math.abs(row.resetsAt - read.resetsAt) > SAME_RESET_S) {
       return row.resetsAt > read.resetsAt ? row : read
     }
-    return (gaugeAt ?? 0) >= (rowsAt ?? 0) ? read : row
+    return (read.readAt ?? gaugeAt ?? 0) >= (rowsAt ?? 0) ? read : row
   }
   const byKey = new Map(gauge.map((w) => [w.key, w]))
   const out = rows.map((row) => {

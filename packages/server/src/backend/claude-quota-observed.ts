@@ -32,8 +32,9 @@ import type { QuotaWindow } from "@frizz/shared"
 // session reports is the per-model weekly breakdown, which only the endpoint names.
 //
 // The broker daemon is the process that sees the stream, and it outlives the Frizz server, so IT writes
-// the reading — one small file beside the endpoint's cache, keyed by the same config directory — and
-// the server only reads it. No frame, no protocol change, and nothing lost while no server is attached.
+// the reading — one small file beside the endpoint's cache, keyed by the same config directory and
+// account — and the server only reads it. No frame, no protocol change, and nothing lost while no
+// server is attached.
 
 /** `rateLimitType` / a `unifiedWindows` key → the identity parseClaudeUsage gives that same limit. */
 const WINDOW_IDENTITY: Record<string, readonly [key: string, label: string]> = {
@@ -114,9 +115,22 @@ export function windowsFromRateLimitInfo(info: unknown): QuotaWindow[] {
   return [...windows.values()]
 }
 
-export function observedQuotaPath(cacheDir: string, configDir: string): string {
-  const profile = createHash("sha256").update(configDir).digest("hex").slice(0, 12)
-  return join(cacheDir, `claude-observed-${profile}.json`)
+/**
+ * The name one account's session reports are filed under: the config directory, and the account signed
+ * in there (readClaudeAccountEmail). Keyed by the directory alone until 2026-12-05, a session still
+ * running under the previous account went on overlaying that account's numbers on the new one's reading
+ * after an account switch, for as long as the session ran. (The endpoint's own reading is stamped with
+ * its account instead: claude-quota.ts, forAccount.) A machine with no account record (an environment
+ * token, a token broker) keeps the directory-only name it always had. The directory-only files a switch
+ * leaves behind are not migrated or removed: nothing reads them, and they are a few hundred bytes.
+ */
+export function claudeQuotaProfile(configDir: string, account?: string): string {
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex").slice(0, 12)
+  return account ? `${hash(configDir)}-${hash(account)}` : hash(configDir)
+}
+
+export function observedQuotaPath(cacheDir: string, configDir: string, account?: string): string {
+  return join(cacheDir, `claude-observed-${claudeQuotaProfile(configDir, account)}.json`)
 }
 
 function live(window: ObservedWindow, now: number): boolean {
@@ -136,10 +150,10 @@ export function currentQuotaLabel(label: string): string {
 }
 
 /** What sessions last reported, minus every window that has since reset or gone stale. Never throws. */
-export async function readObservedClaudeQuota(cacheDir: string, configDir: string, now = Date.now()): Promise<ObservedClaudeQuota | undefined> {
+export async function readObservedClaudeQuota(cacheDir: string, configDir: string, now = Date.now(), account?: string): Promise<ObservedClaudeQuota | undefined> {
   let parsed: unknown
   try {
-    parsed = JSON.parse(await readFile(observedQuotaPath(cacheDir, configDir), "utf8"))
+    parsed = JSON.parse(await readFile(observedQuotaPath(cacheDir, configDir, account), "utf8"))
   } catch {
     return undefined
   }
@@ -174,19 +188,19 @@ export function resetObservedClaudeQuotaThrottle(): void {
  */
 export async function recordObservedClaudeQuota(
   info: unknown,
-  where: { cacheDir: string; configDir: string; now?: number },
+  where: { cacheDir: string; configDir: string; account?: string; now?: number },
 ): Promise<boolean> {
   try {
     const now = where.now ?? Date.now()
     const reported = windowsFromRateLimitInfo(info)
     if (reported.length === 0) return false
-    const path = observedQuotaPath(where.cacheDir, where.configDir)
+    const path = observedQuotaPath(where.cacheDir, where.configDir, where.account)
     const signature = JSON.stringify(reported)
     const last = lastWritten.get(path)
     if (last && last.signature === signature && now - last.at < REWRITE_INTERVAL_MS) return false
     // A frame that names only the binding window must not erase the others a fuller frame left, so
     // the record is merged per window; each keeps the instant it was itself reported.
-    const standing = await readObservedClaudeQuota(where.cacheDir, where.configDir, now)
+    const standing = await readObservedClaudeQuota(where.cacheDir, where.configDir, now, where.account)
     const windows = new Map<string, ObservedWindow>((standing?.windows ?? []).map((w) => [w.key, w]))
     for (const window of reported) windows.set(window.key, { ...window, at: now })
     await mkdir(where.cacheDir, { recursive: true, mode: 0o700 })

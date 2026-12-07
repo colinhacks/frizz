@@ -376,6 +376,11 @@ export function queryCodexRateLimits(
 //     switch), so signing in is never something a deadline makes you wait out.
 //   • Callers that arrive while a read is running join it rather than starting their own.
 //
+// The reading and the running read both belong to the credential they were taken under, and serve no
+// other. The account helper rotates auth.json under a running server, and a reading keyed by the home
+// alone went on describing the previous account under the new one's name for up to the whole TTL.
+// auth.json is a few hundred bytes, so asking who is signed in on every poll costs nothing.
+//
 // `force` is the popover's explicit recheck: it skips the memo and the backoff, never the credential
 // check. Keyed by codexHome so distinct homes (tests) never collide; process-wide on purpose — there
 // is one server per machine, and the account is the machine's.
@@ -384,19 +389,39 @@ const LIVE_BACKOFF_BASE_MS = 60_000
 const LIVE_BACKOFF_MAX_MS = 30 * 60_000
 
 interface CodexQuotaState {
-  memo?: { at: number; quota: ProviderQuota; credential?: string }
-  inFlight?: Promise<ProviderQuota>
+  memo?: { at: number; quota: ProviderQuota; credential: string }
+  inFlight?: { read: Promise<ProviderQuota>; credential: string }
   /** What the live read was last asked with; a different one means a different account to ask about. */
   credential?: string
   /** Consecutive live reads that produced nothing, and the instant (ms) before which none is retried. */
   failures: number
   retryAt: number
+  /** Bumped by forgetCodexQuota. A read started under an earlier one writes neither memo nor backoff. */
+  generation: number
 }
 const states = new Map<string, CodexQuotaState>()
 
 /** Test seam: forget every reading and every backoff so a test can observe a fresh read. */
 export function resetCodexQuotaMemo(): void {
   states.clear()
+}
+
+/**
+ * Forget the reading for this home, and any read running for it, so the next poll asks live. The
+ * account helper calls this when it hands Codex to another account (account-helper.ts): the credential
+ * check in readCodexQuota tells the accounts apart once auth.json says so, and this covers a switch
+ * the file does not show yet. The backoff stays with the credential.
+ *
+ * A read already running asked about the old account, and a token-only auth.json gives the two the same
+ * credential key, so nothing else would stop its late answer from replacing the new account's (Pullfrog
+ * on #241). The generation fences it: its caller gets the answer, the state does not.
+ */
+export function forgetCodexQuota(codexHome = defaultCodexHome()): void {
+  const state = states.get(codexHome)
+  if (!state) return
+  state.memo = undefined
+  state.inFlight = undefined
+  state.generation++
 }
 
 const SIGNED_OUT = "signed-out"
@@ -425,24 +450,27 @@ export async function readCodexQuota(
 ): Promise<ProviderQuota> {
   const now = (options.now ?? Date.now)()
   let state = states.get(codexHome)
-  if (!state) states.set(codexHome, (state = { failures: 0, retryAt: 0 }))
-  // A memo taken under another sign-in is the old account's reading, so a switch is read at once.
-  if (!options.force && state.memo && now - state.memo.at < TTL_MS && state.memo.credential === safeCredential(codexHome)) return state.memo.quota
-  if (state.inFlight) return state.inFlight
+  if (!state) states.set(codexHome, (state = { failures: 0, retryAt: 0, generation: 0 }))
+  // A memo or a running read taken under another sign-in is the old account's, so a switch is read at once.
+  const credential = safeCredential(codexHome)
+  if (!options.force && state.memo?.credential === credential && now - state.memo.at < TTL_MS) return state.memo.quota
+  if (state.inFlight?.credential === credential) return state.inFlight.read
   const held = state
-  held.inFlight = refreshCodexQuota(held, codexHome, codexBin, now, options.force === true).finally(() => {
-    held.inFlight = undefined
-  })
-  return held.inFlight
+  const inFlight = {
+    credential,
+    read: refreshCodexQuota(held, codexHome, codexBin, now, options.force === true, credential).finally(() => {
+      // A read for another account may have replaced this one meanwhile; that one is still running.
+      if (held.inFlight === inFlight) held.inFlight = undefined
+    }),
+  }
+  held.inFlight = inFlight
+  return inFlight.read
 }
 
-async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, codexBin: string, now: number, force: boolean): Promise<ProviderQuota> {
-  let credential: string
-  try {
-    credential = codexCredential(codexHome)
-  } catch {
-    credential = "unknown:"
-  }
+async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, codexBin: string, now: number, force: boolean, credential: string): Promise<ProviderQuota> {
+  const generation = state.generation
+  // Still this read's to record: no switch to another credential, and no forget, since it started.
+  const ours = () => state.credential === credential && state.generation === generation
   if (credential !== state.credential) {
     state.credential = credential
     state.failures = 0
@@ -458,12 +486,16 @@ async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, code
     } catch {
       quota = undefined
     }
-    if (quota) {
-      state.failures = 0
-      state.retryAt = 0
-    } else {
-      state.failures++
-      state.retryAt = now + Math.min(LIVE_BACKOFF_BASE_MS * 2 ** (state.failures - 1), LIVE_BACKOFF_MAX_MS)
+    // An account switch while this read ran started a read of its own, with its own backoff; this
+    // read's outcome is no evidence about that account.
+    if (ours()) {
+      if (quota) {
+        state.failures = 0
+        state.retryAt = 0
+      } else {
+        state.failures++
+        state.retryAt = now + Math.min(LIVE_BACKOFF_BASE_MS * 2 ** (state.failures - 1), LIVE_BACKOFF_MAX_MS)
+      }
     }
   }
   // The tail can only ever describe the account that last ran a turn, so label it: after an account
@@ -475,6 +507,7 @@ async function refreshCodexQuota(state: CodexQuotaState, codexHome: string, code
         ? { ...fallback, detail: "From the last local session — sign-in state unconfirmed" }
         : fallback
   }
-  state.memo = { at: now, quota, credential }
+  // Likewise its reading: the caller that asked under the old credential gets it, the memo does not.
+  if (ours()) state.memo = { at: now, quota, credential }
   return quota
 }

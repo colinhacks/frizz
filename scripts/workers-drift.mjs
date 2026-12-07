@@ -363,6 +363,13 @@ export async function checkAccount({ cf, baseline = BASELINE, accountId = ACCOUN
         warn(`${label}: skipped because CLOUDFLARE_READ_TOKEN lacks permission (${error.message}); rotate with scripts/cloudflare-tokens.mjs --only=drift`)
         return undefined
       }
+      // Page Rules answers an account-owned token with HTTP 400 code 1011, whatever it holds, and this token
+      // is account-owned on purpose (cloudflare-tokens.mjs). Read as a failure, it turned every run red from
+      // 2026-12-02 and hid every other alarm here, so it is skipped with a warning like a missing permission.
+      if (/\bHTTP 400 \(1011\b/.test(String(error?.message ?? ""))) {
+        warn(`${label}: skipped because Cloudflare refuses account-owned tokens there (${error.message})`)
+        return undefined
+      }
       throw error
     }
   }

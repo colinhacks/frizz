@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import assert from "node:assert/strict"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -43,14 +44,37 @@ test("a listing holds a folder's subfolders by name, marks repos and projects, a
   }
 })
 
-test("inside a checkout, adding registers the checkout, and says so", async () => {
+// What the footer's add names is the folder on screen. One inside a folder that is a project only by a
+// marker Git does not answer for (a `.git` Git cannot read, a manifest, jj) is asked about when it is added
+// (router projectAdd), never swapped for the container here, where nothing would say why.
+test("adding names the folder shown, inside a checkout too", async () => {
   const { home, folder, done } = sandbox()
   try {
     const app = folder("code/app", { repo: true })
     folder("code/app/packages/web")
+    const packages = join(app, "packages")
     const listing = await listFolder("~/code/app/packages", [{ path: app, slug: "app" }], home)
-    assert.deepEqual(listing.adds, { path: app, name: "app", project: "app" })
+    assert.deepEqual(listing.adds, { path: packages, name: "packages", project: null })
+    assert.deepEqual((await listFolder("~/code/app", [{ path: app, slug: "app" }], home)).adds, { path: app, name: "app", project: "app" })
     assert.deepEqual((await listFolder("~", [], home)).adds, { path: home, name: "~", project: null })
+  } finally {
+    done()
+  }
+})
+
+// Inside a real Git work tree a folder is never added on its own (containingProject `whole`), so the footer
+// names the checkout the add will register, not a folder the ask cannot add. A folder registered there
+// already is itself.
+test("inside a Git work tree, adding names the checkout", async () => {
+  const { home, done } = sandbox()
+  try {
+    const repo = join(home, "repo")
+    const web = join(repo, "packages", "web")
+    mkdirSync(web, { recursive: true })
+    execFileSync("git", ["init", "-q", repo])
+    assert.deepEqual((await listFolder("~/repo/packages/web", [], home)).adds, { path: repo, name: "repo", project: null })
+    assert.deepEqual((await listFolder("~/repo/packages/web", [{ path: repo, slug: "repo" }], home)).adds, { path: repo, name: "repo", project: "repo" })
+    assert.deepEqual((await listFolder("~/repo/packages/web", [{ path: web, slug: "web" }], home)).adds, { path: web, name: "web", project: "web" })
   } finally {
     done()
   }

@@ -11,13 +11,14 @@ import { loaderClockFor, type LoaderClock } from "../lib/loaderClock.ts"
 //
 // ONE LOADER FOR ALL OF FRIZZ (2026-12-01). The phone board said "Loading…" in muted text and a thread
 // opened on a 20px ring or a 10px one beside "Loading…": three spinners and a line of copy for the same
-// wait. Each is this mark now, at a size for where it stands: BOARD_LOADER_SIZE for a whole board,
-// THREAD_LOADER_SIZE (ThreadLoader) for a thread's column, and the same for any other sheet (SheetLoader):
-// a document, a file, a sub-agent's transcript, the changelog. Those said "Loading…" or drew the old ring
-// until 2026-12-04.
+// wait. Each is this mark now, at a size for where it stands: BOARD_LOADER_SIZE for a whole board, and
+// SHEET_LOADER_SIZE for a sheet (SheetLoader): a document, a file, the changelog. Those said "Loading…" or
+// drew the old ring until 2026-12-04.
+// A THREAD'S COLUMN DRAWS NO MARK (2026-12-04): its waits draw the thread's own parts as placeholders where
+// they will land (ThreadSkeleton.tsx), under the same clock and the same delay as this mark's.
 export const BOARD_LOADER_SIZE = 96
 export const PHONE_BOARD_LOADER_SIZE = 64
-export const THREAD_LOADER_SIZE = 40
+export const SHEET_LOADER_SIZE = 40
 /** What a screen reader hears while each kind of wait lasts; each also names that wait's clock (lib/loaderClock.ts). */
 export const PROJECT_LOADER_LABEL = "Loading project"
 export const THREAD_LOADER_LABEL = "Loading thread"
@@ -50,24 +51,25 @@ export function FrizzLoader({ label, size = BOARD_LOADER_SIZE }: { label: string
 }
 
 /**
- * THE BOOT MARK (index.html): the mark the page draws before any script runs, on a phone, where its first
- * loader will stand. It is put on the shared clock as a loader that has been on screen for a whole cycle,
- * so the FrizzLoader that takes over starts fully shown and at the pen's place in its stroke: the boot mark
- * is drawn at full opacity from its first frame, and its pen started when it did. main.tsx calls this
- * before the first render; with no boot mark on the page it does nothing.
+ * THE BOOT MARK (index.html): what the page draws before any script runs, on a phone, where its first
+ * loader will stand: the mark between the bars on a board, the thread's placeholders on a thread's address
+ * (ThreadSkeleton.tsx). It is put on the shared clock as a loader that has been on screen for a whole cycle,
+ * so what takes over starts fully shown (and the mark at the pen's place in its stroke): the boot mark is
+ * drawn at full opacity from its first frame, and its pen started when it did. main.tsx calls this before
+ * the first render; with no boot mark on the page it does nothing.
  */
 export function adoptBootMark(): void {
   const at = (window as { frizzBootMarkAt?: unknown }).frizzBootMarkAt
   if (typeof at !== "number" || !document.getElementById(BOOT_MARK_ID)) return
-  // On the clock of the loader that takes over: index.html drew the thread's size on a thread's address.
-  bootClock = loaderClockFor(document.getElementById(BOOT_MARK_ID)!.dataset.size === String(THREAD_LOADER_SIZE) ? THREAD_LOADER_LABEL : PROJECT_LOADER_LABEL)
+  // On the clock of what takes over: index.html drew the thread's placeholders on a thread's address.
+  bootClock = loaderClockFor(document.getElementById(BOOT_MARK_ID)!.dataset.kind === "thread" ? THREAD_LOADER_LABEL : PROJECT_LOADER_LABEL)
   bootClock.enter(at - LOADER_CYCLE_MS)
   // A page whose first render draws no loader (a route that forwards, an error page) takes it off itself.
   window.setTimeout(releaseBootMark, BOOT_MARK_MAX_MS)
 }
 
-/** Takes the boot mark off the page, once: the first FrizzLoader's mount, or adoptBootMark's deadline. */
-function releaseBootMark(): void {
+/** Takes the boot mark off the page, once: the first FrizzLoader's or ThreadSkeleton's mount, or adoptBootMark's deadline. */
+export function releaseBootMark(): void {
   const mark = document.getElementById(BOOT_MARK_ID)
   if (!mark) return
   mark.remove()
@@ -81,16 +83,11 @@ const BOOT_MARK_ID = "frizz-boot-mark"
 /** Long past the first render of any page that draws a loader: the entry has run by the time this counts. */
 const BOOT_MARK_MAX_MS = 3000
 
-/** A thread's column while its route or transcript is on its way: the pane, the drawer and the full-screen page. */
-export function ThreadLoader() {
-  return <FrizzLoader label={THREAD_LOADER_LABEL} size={THREAD_LOADER_SIZE} />
-}
-
-/** Any other sheet's body while what it shows is on its way, centered on the space it fills. */
+/** A sheet's body while what it shows is on its way, centered on the space it fills. */
 export function SheetLoader({ label }: { label: string }) {
   return (
     <div data-sheet-loading className="flex h-full items-center justify-center">
-      <FrizzLoader label={label} size={THREAD_LOADER_SIZE} />
+      <FrizzLoader label={label} size={SHEET_LOADER_SIZE} />
     </div>
   )
 }

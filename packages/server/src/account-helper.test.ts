@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { ProviderQuota } from "@frizz/shared"
-import { createAccountHelper, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { ACCOUNT_HELPER_CONFIG_KEY, accountHelper, createAccountHelper, onAccountSwitch, runHelperCommand, type AccountHelperConfig } from "./account-helper.ts"
+import { frizzRoots, resetFrizzRoots } from "./frizz-paths.ts"
+import { writeMachineConfig } from "./machine-config.ts"
 import { withHelperAccounts } from "./quota.ts"
 
 // A REAL helper process: a node script that answers from a JSON file the test writes, and appends every
@@ -206,6 +209,24 @@ test("right after a switch, the old account's reading lands on the old account a
   assert.equal(card.snapshot.claude.account, undefined)
 })
 
+// The gauge after a switch is the account in use, from its own row alone: no window, number or reset of
+// the old account's reading fills in what the new account's row does not carry.
+test("right after a switch, the gauge is the new account's own windows, and nothing of the old one's", async () => {
+  // b reports no reset for its weekly: the gauge says none, rather than a's.
+  const sameKey = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), { ...TWO_ACCOUNTS, active: "b" })
+  assert.equal(sameKey.gaugeRead(), 10)
+  assert.equal(sameKey.snapshot.claude.windows.find((w) => w.key === "weekly")?.resetsAt, undefined)
+  // b reports only a window a's reading does not have: the gauge shows it, not a's weekly.
+  const onlyFive = { ...TWO_ACCOUNTS, active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, { ...TWO_ACCOUNTS.accounts[1]!, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] }] }
+  const otherKey = await cardFor({ ...gaugeOf("a@example.com", 100, NOW_MS - 60_000), windows: [{ key: "weekly", label: "Weekly", usedPercent: 100, resetsAt: RESET }] }, onlyFive)
+  assert.deepEqual(otherKey.snapshot.claude.windows.map((w) => [w.key, w.usedPercent]), [["5h", 40]])
+  // b's row reads nothing at all: the gauge has no reading, never a's.
+  const empty = { ...TWO_ACCOUNTS, active: "b", accounts: [TWO_ACCOUNTS.accounts[0]!, { ...TWO_ACCOUNTS.accounts[1]!, windows: [] }] }
+  const none = await cardFor(gaugeOf("a@example.com", 100, NOW_MS - 60_000), empty)
+  assert.deepEqual(none.snapshot.claude.windows, [])
+  assert.equal(none.snapshot.claude.status, "unavailable")
+})
+
 test("a reading that names no account changes no row, and the sign-in that moved last says which account is in use", async () => {
   const untagged = await cardFor(gaugeOf(undefined, 100, NOW_MS), TWO_ACCOUNTS)
   assert.equal(untagged.row("a"), 86)
@@ -310,6 +331,45 @@ test("a helper that fails at a handover is a refusal, not a switch", async () =>
     assert.equal(helper.switchedSince("claude", FAULT), undefined)
     assert.equal(helper.requestHandover("claude", FAULT), false)
   } finally {
+    f.done()
+  }
+})
+
+// The server's own helper ages out the gauge's cached reading when it switches, before the scheduler
+// it kicks reads the quota: the new account may be signed in through the credential alone, which
+// leaves `.claude.json`'s email, and so the reading's stamp, where it was (claude-quota.ts).
+test("the server's helper ages out the provider's cached quota reading when it switches", async () => {
+  const f = fixture({ describe: DESCRIBE, "handover:claude": { outcome: "switched", active: { id: "b", label: "b@example.com" } } })
+  const root = mkdtempSync(join(tmpdir(), "frizz-account-helper-home-"))
+  const names = ["HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR"] as const
+  const saved = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+  try {
+    // The cache root, the machine config and the config dir are all the fixture's.
+    process.env.HOME = root
+    process.env.XDG_CACHE_HOME = join(root, "cache")
+    process.env.XDG_DATA_HOME = join(root, "data")
+    process.env.CLAUDE_CONFIG_DIR = join(root, "claude")
+    resetFrizzRoots()
+    const cacheDir = join(frizzRoots().cache, "quota-cache")
+    mkdirSync(cacheDir, { recursive: true })
+    const record = join(cacheDir, `claude-${createHash("sha256").update(process.env.CLAUDE_CONFIG_DIR).digest("hex").slice(0, 12)}.json`)
+    const at = Date.now()
+    writeFileSync(record, JSON.stringify({ at, account: "a@example.com", quota: { status: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 100 }] } }))
+    writeMachineConfig(root, ACCOUNT_HELPER_CONFIG_KEY, f.config)
+    const heard: string[] = []
+    const stop = onAccountSwitch(root, (provider) => heard.push(`${provider}:${(JSON.parse(readFileSync(record, "utf8")) as { at: number }).at < at - 86_400_000}`))
+    const helper = accountHelper(root)
+    assert.equal(helper.requestHandover("claude", FAULT), true)
+    await helper.idle()
+    stop()
+    assert.deepEqual(heard, ["claude:true"], "the reading is aged out before anyone hears of the switch")
+  } finally {
+    for (const name of names) {
+      if (saved[name] === undefined) delete process.env[name]
+      else process.env[name] = saved[name]
+    }
+    resetFrizzRoots()
+    rmSync(root, { recursive: true, force: true })
     f.done()
   }
 })
