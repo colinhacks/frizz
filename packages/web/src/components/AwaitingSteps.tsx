@@ -259,7 +259,7 @@ function TickFrame({ thread, onReplied, onReplyFailed, children }: {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!staged || !shouldSubmitStagedEnter(boxKey(event))) return
     const target = event.target as Element
-    if (target.closest("a") || target.closest("button[aria-expanded]")) return
+    if (target.closest("a, [role=button]") || target.closest("button[aria-expanded]")) return
     if (target.closest("button[role=checkbox]")?.getAttribute("aria-checked") === "false") return
     event.preventDefault()
     event.stopPropagation()
@@ -357,7 +357,7 @@ function useSendAlone(thread: TodoThread, onReplied?: () => void, onReplyFailed?
  *  tap that ends a text selection. Whether a finger made it is the press's to say (lib/touch useFingerTap). */
 function isRowTap(event: MouseEvent<HTMLElement>): boolean {
   const target = event.target as Element
-  if (target.closest("a, button, input, .frizz-todo-body")) return false
+  if (target.closest("a, button, [role=button], input, .frizz-todo-body")) return false
   const selection = window.getSelection()
   return !selection || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode)
 }

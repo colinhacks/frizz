@@ -280,6 +280,10 @@ export function useLongPress(onLongPress: () => void, { onDrag }: { onDrag?: (st
     onPointerCancel: cancel,
     onPointerLeave: cancel,
     onClickCapture: (e: React.MouseEvent) => {
+      // A click ends the press, whatever became of its pointerup. iOS Safari can deliver a tap's click with
+      // the pointerup late or lost, and the armed timer then opened the row's sheet 350ms after the tap had
+      // already opened the row (the phone Send button's double send, colinhacks/frizz#253).
+      cancel()
       if (!fired.current) return
       fired.current = false
       e.preventDefault()

@@ -76,7 +76,7 @@ export function SessionMessageLine({ peer, text, queued, sourceId, at }: { peer:
   }, [open])
   // The row's own handler: the title is a link and the chevron handles itself.
   const onRowClick = (e: MouseEvent) => {
-    if ((e.target as Element).closest("a, button")) return
+    if ((e.target as Element).closest("a, button, [role=button]")) return
     toggle()
   }
   // Keep the reader's text selection where it was, as every transcript toggle does.
