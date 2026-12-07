@@ -63,6 +63,16 @@ if (usingDefaults) {
 }
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-"));
+// The run's own temp folder, handed to every process it starts as TMPDIR and removed when it ends.
+// Tests make their throwaway folders under os.tmpdir() and most never remove them, and the code they
+// boot leaves its sockets and logs there too: about 1,550 entries and 260 MB a run on macOS
+// (measured 2026-12-07), so a checkout whose agents run the suite all day collected ~129,000 of
+// them (24 GB) in three days. One folder per run catches all of it, whoever made it, at once.
+// On macOS it goes in /tmp, not under the per-user /var/folders/…/T/: a socket path there is capped
+// at 104 bytes, the code under test puts sockets straight in TMPDIR (backend/ipc-path.ts), and a
+// folder one level down /var/folders pushed stale-socket-sweep.test.ts's socket past the cap.
+// From /tmp every path is ~27 bytes shorter than it was, not longer.
+const runTmp = fs.mkdtempSync(path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), "frizz-tmp-"));
 const ledgerPath = path.join(scratch, "emitted.jsonl");
 const receivedPath = path.join(scratch, "received.json");
 fs.writeFileSync(ledgerPath, "");
@@ -93,9 +103,31 @@ const runner = spawn(
     // Tests make throwaway repos and commit in them, so the developer's own git config (a global
     // commit.gpgsign above all) must not reach them: CI has none, and a signer that cannot sign
     // unattended failed every such test on a contributor's Mac (colinhacks/frizz#148).
-    env: { FRIZZ_RUNTIMES: "path", ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1", FRIZZ_TEST_LEDGER: ledgerPath },
+    // TMP and TEMP are where os.tmpdir() looks on Windows, and after TMPDIR elsewhere.
+    env: {
+      FRIZZ_RUNTIMES: "path",
+      ...process.env,
+      GIT_CONFIG_GLOBAL: os.devNull,
+      GIT_CONFIG_NOSYSTEM: "1",
+      FRIZZ_TEST_LEDGER: ledgerPath,
+      TMPDIR: runTmp,
+      TMP: runTmp,
+      TEMP: runTmp,
+    },
   },
 );
+
+// A run stopped part way (Ctrl-C, or a command timeout killing it) would otherwise end here at once and
+// leave both folders behind. Pass the signal on instead: the runner stops its files and exits, and
+// the exit handler below removes the folders as it does for a finished run, then exits as the
+// signal would have (130 for Ctrl-C), so whatever stopped the run still reads it as stopped.
+let stoppedBy = null;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    stoppedBy ??= signal;
+    runner.kill(signal);
+  });
+}
 
 runner.on("error", (err) => {
   console.error(`test runner failed to start: ${err.message}`);
@@ -108,7 +140,9 @@ runner.on("exit", (code, signal) => {
     problems = checkRun(code === 0);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
+    fs.rmSync(runTmp, { recursive: true, force: true });
   }
+  if (stoppedBy) process.exit(128 + os.constants.signals[stoppedBy]);
 
   // Each of these already failed its file and said why where the file's output is. Said once more
   // at the end, because that is where a run of six hundred files is read.

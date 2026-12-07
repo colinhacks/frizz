@@ -3,7 +3,7 @@
 // own, and one real end-to-end run proving a file's own tally and the parent's reporter agree.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -193,6 +193,64 @@ test("a file that starts more tests after its hooks have run is left to finish t
   assert.equal(run.status, 0, run.output);
   assert.doesNotMatch(run.output, /did not exit|did not finish/);
   assert.match(run.output, /ℹ pass 2\b/);
+});
+
+// Tests make throwaway folders in the temp folder and most never remove them; the code they boot
+// leaves sockets and logs there too. The runner gives each run a temp folder of its own and removes
+// it at the end, so none of that outlives the run, finished or stopped part way.
+const TEMP_LITTERING = [
+  'import test from "node:test";',
+  'import fs from "node:fs";',
+  'import os from "node:os";',
+  'import path from "node:path";',
+  'test("leaves a folder and a file in the temp folder", async () => {',
+  '  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-litter-"));',
+  '  fs.writeFileSync(path.join(os.tmpdir(), "frizz-litter.sock"), "");',
+  '  fs.writeFileSync(process.env.FIXTURE_SAW, dir);',
+  '  if (process.env.FIXTURE_HANG) await new Promise((resolve) => setTimeout(resolve, 60_000));',
+  "});",
+];
+
+test("whatever a run's files leave in the temp folder is gone when the run ends", () => {
+  const saw = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-saw-")), "dir");
+  try {
+    const run = guardedRun(TEMP_LITTERING, { FIXTURE_SAW: saw });
+    assert.equal(run.status, 0, run.output);
+    const dir = fs.readFileSync(saw, "utf8");
+    const runTmp = path.dirname(dir);
+    assert.match(path.basename(runTmp), /^frizz-tmp-/, `the file saw the run's own temp folder, not the machine's: ${dir}`);
+    assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed with everything in it`);
+  } finally {
+    fs.rmSync(path.dirname(saw), { recursive: true, force: true });
+  }
+});
+
+test("a run stopped part way still removes its temp folder, and exits as stopped", async () => {
+  const saw = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-saw-")), "dir");
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-stop-"));
+  try {
+    const fixture = path.join(scratch, "fixture.test.mjs");
+    fs.writeFileSync(fixture, TEMP_LITTERING.join("\n"));
+    const env = { ...process.env, FIXTURE_SAW: saw, FIXTURE_HANG: "1" };
+    delete env.NODE_TEST_CONTEXT;
+    delete env.FRIZZ_TEST_LEDGER;
+    delete env.FRIZZ_TEST_GUARD_NO_BLOCKING;
+    const child = spawn(process.execPath, [path.join(here, "run-tests.mjs"), fixture], { cwd: root, env, stdio: "ignore" });
+    const exited = new Promise((resolve) => child.on("exit", (code, signal) => resolve({ code, signal })));
+    const deadline = Date.now() + 60_000;
+    while (!fs.existsSync(saw) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.ok(fs.existsSync(saw), "the fixture started and made its folder");
+    const runTmp = path.dirname(fs.readFileSync(saw, "utf8"));
+    assert.equal(fs.existsSync(runTmp), true);
+
+    child.kill("SIGINT");
+    const { code } = await exited;
+    assert.equal(code, 130, "the run exits as Ctrl-C would have ended it");
+    assert.equal(fs.existsSync(runTmp), false, `${runTmp} was removed`);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+    fs.rmSync(path.dirname(saw), { recursive: true, force: true });
+  }
 });
 
 test("end to end, a real run's own tally matches what the parent received", () => {
