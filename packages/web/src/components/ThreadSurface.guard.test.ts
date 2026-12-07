@@ -200,7 +200,7 @@ test("the board draws its placeholders while it loads, and no Frizz mark", () =>
   assert.match(sources.get("App.tsx")!, /<FirstTaskSkeleton \/>/, "App draws the first-task screen's placeholder")
   assert.match(sources.get("App.tsx")!, /<SidebarSkeleton\b/, "App draws the sidebar's placeholder")
   assert.match(sources.get("App.tsx")!, /<StatusListSkeleton\b/, "App draws a status list's placeholder")
-  assert.match(sources.get("components/MobileBoard.tsx")!, /<PhoneBoardSkeleton \/>/, "the phone board draws its rows' placeholder")
+  assert.match(sources.get("components/MobileBoard.tsx")!, /<PhoneBoardSkeleton\b/, "the phone board draws its rows' placeholder")
   for (const file of ["App.tsx", "components/MobileBoard.tsx", "components/AddProjectDialog.tsx"]) {
     assert.doesNotMatch(sources.get(file)!, /<FrizzLoader\b/, `${file} draws placeholders, not the Frizz mark`)
   }

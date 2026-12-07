@@ -133,14 +133,18 @@ export const PHONE_BOARD_SKELETON_ROWS: readonly (readonly [title: string, line:
 
 /**
  * The phone board's list before the board: MobileBoard's rows (ThreadRow there), each its status glyph,
- * its 15.5px title with the rest time at the right and its 13.5px second line, under the same hairlines,
- * fading out toward the bar so a tall screen never ends on a cut row.
+ * its 15.5px title with the rest time at the right and its 13.5px second line, under the same hairlines.
+ * As many rows as the list drew the last time this board was up (lib/sidebarPresence.ts readPhoneRows), so
+ * an empty Queue draws none; a full screen of them, fading out toward the bar so a tall screen never ends on
+ * a cut row, for a board this browser has not drawn or a list that ran past them.
  */
-export function PhoneBoardSkeleton() {
+export function PhoneBoardSkeleton({ rows }: { rows: number | null }) {
   const reveal = useSkeletonReveal(PROJECT_LOADER_LABEL)
+  const shown = PHONE_BOARD_SKELETON_ROWS.slice(0, rows ?? undefined)
+  const fades = shown.length === PHONE_BOARD_SKELETON_ROWS.length
   return (
-    <div role="status" aria-label={PROJECT_LOADER_LABEL} data-board-skeleton className="skeleton-reveal [mask-image:linear-gradient(to_bottom,black_55%,transparent)]" style={reveal}>
-      {PHONE_BOARD_SKELETON_ROWS.map(([title, line], i) => (
+    <div role="status" aria-label={PROJECT_LOADER_LABEL} data-board-skeleton className={`skeleton-reveal ${fades ? "[mask-image:linear-gradient(to_bottom,black_55%,transparent)]" : ""}`} style={reveal}>
+      {shown.map(([title, line], i) => (
         <div key={i}>
           <div className="flex items-start gap-3 px-4 py-[11px]">
             <span className="flex h-[21px] w-[18px] shrink-0 items-center justify-center"><Bone className="size-[15px] rounded-[4px]" /></span>
@@ -154,7 +158,7 @@ export function PhoneBoardSkeleton() {
               <span className="flex h-[19px] items-center"><Bone className="h-2.5 rounded-full" style={{ width: line }} /></span>
             </span>
           </div>
-          {i === PHONE_BOARD_SKELETON_ROWS.length - 1 ? null : <div className="ml-[46px] h-px bg-border/70" />}
+          {i === shown.length - 1 ? null : <div className="ml-[46px] h-px bg-border/70" />}
         </div>
       ))}
     </div>

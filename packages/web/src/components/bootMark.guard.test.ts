@@ -4,6 +4,8 @@ import test from "node:test"
 import { fileURLToPath } from "node:url"
 import { PHONE_QUERY } from "../lib/breakpoints.ts"
 import { BAR_PX, HEADER_PX } from "../lib/phoneHeader.ts"
+import { CONSOLE_SCOPE } from "../lib/phoneScope.ts"
+import { PHONE_ROWS_PREFIX } from "../lib/sidebarPresence.ts"
 import { PHONE_BOARD_SKELETON_ROWS } from "./BoardSkeleton.tsx"
 import { FRIZZ_MARK_PATH } from "./frizzMarkPath.ts"
 import { SKELETON_TURNS } from "./ThreadSkeleton.tsx"
@@ -26,8 +28,40 @@ test("the boot mark asks the shell's own question for a phone, and draws no Friz
 test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileBoard's bars", () => {
   assert.ok(html.includes(`const rows = ${JSON.stringify(PHONE_BOARD_SKELETON_ROWS)}`), "index.html's rows are PHONE_BOARD_SKELETON_ROWS")
   // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own.
-  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton \/>/)
+  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
   assert.ok(html.includes(`top: calc(${HEADER_PX}px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
+})
+
+// The boot script itself, run against a stub page: what it draws for the length the last board stored.
+function bootOn(pathname: string, stored: Record<string, string>) {
+  const start = html.indexOf("<script>", html.indexOf('<div id="frizz-boot-mark"')) + "<script>".length
+  const script = html.slice(start, html.indexOf("</script>", start))
+  const mark = { innerHTML: "", style: { cssText: "" }, dataset: {} as Record<string, string>, hidden: true, removed: false, remove() { this.removed = true } }
+  const page = {
+    document: { getElementById: () => mark, querySelector: () => ({}) },
+    location: { pathname, search: "" },
+    matchMedia: () => ({ matches: true }),
+    localStorage: { getItem: (key: string) => stored[key] ?? null },
+    performance: { now: () => 0 },
+    window: {},
+  }
+  new Function(...Object.keys(page), script)(...Object.values(page))
+  return {
+    rows: mark.innerHTML.split("padding: 11px 16px").length - 1,
+    hairlines: mark.innerHTML.split("margin-left: 46px").length - 1,
+    fades: mark.innerHTML.includes("mask-image"),
+    kind: mark.dataset.kind,
+  }
+}
+
+test("a board's boot placeholders are as many as its list drew last time, read from the key the app writes", () => {
+  const full = PHONE_BOARD_SKELETON_ROWS.length
+  assert.deepEqual(bootOn("/project/acme", {}), { rows: full, hairlines: full - 1, fades: true, kind: "board" }, "a board this browser has not drawn")
+  assert.deepEqual(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}acme`]: "0" }), { rows: 0, hairlines: 0, fades: false, kind: "board" }, "an empty list draws no rows")
+  assert.deepEqual(bootOn("/project/acme/status/x", {}).kind, undefined, "a status list draws nothing")
+  assert.deepEqual(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}acme`]: "2" }), { rows: 2, hairlines: 1, fades: false, kind: "board" })
+  assert.deepEqual(bootOn("/console", { [`${PHONE_ROWS_PREFIX}${CONSOLE_SCOPE}`]: "3" }), { rows: 3, hairlines: 2, fades: false, kind: "board" }, "the Console's key is the phone's scope")
+  assert.deepEqual(bootOn("/project/acme", { [`${PHONE_ROWS_PREFIX}other`]: "0" }).rows, full, "another board's length is not this one's")
 })
 
 // A THREAD'S ADDRESS draws the thread's placeholders instead (ThreadSkeleton.tsx), and the first ThreadSkeleton
