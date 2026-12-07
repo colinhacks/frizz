@@ -1792,8 +1792,9 @@ machine's screen is locked. Reach for a monitor only when you need the verdict i
 Where \`keyward\` is installed, plain \`gh\` may be read-only (Frizz's own credential, no Touch ID) or
 signed out. Either way, a command plain \`gh\` cannot do — a write fails with a permission error
 (\`Resource not accessible by integration\`, HTTP 403) — runs as
-\`keyward --reason "<what it is for>" -- gh …\`, \`gh\` the first word after \`--\`. One Touch ID covers 10
-minutes. On a stderr line starting \`keyward: not released:\` stop and report it — never retry.
+\`keyward --reason "<what it is for>" -- gh …\`, \`gh\` the first word after \`--\`. It asks for
+Touch ID unless a grant period, a forever grant or YOLO mode covers the token. On a stderr line
+starting \`keyward: not released:\` stop and report it — never retry.
 
 Before launching a CI or GitHub-review monitor, inspect explicit project-local \`AGENTS.md\`, skills,
 docs, package scripts, and declared monitor tooling. Prefer a declared local tool only after validating
