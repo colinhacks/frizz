@@ -11,6 +11,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { reconcile } from "./test-guard/reconcile.mjs";
+import { pidsWithEnv } from "./test-guard/run-processes.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
@@ -325,6 +326,38 @@ for (const { name, launch, stop } of HELPER_CASES) {
     }
   });
 }
+
+test("a process is the run's by its environment, not by an argument that spells the same thing", { skip: process.platform === "win32" }, async () => {
+  // Non-ASCII on purpose: where /tmp cannot be written, the run's folder is under os.tmpdir(), which
+  // can be any path, and it must still be recognized. The second process only names the same
+  // TMPDIR as an argument, as a log filter could, and must not be taken for the run's.
+  const value = path.join(os.tmpdir(), `frizz-env-café-${process.pid}`);
+  const idle = ["-e", "setInterval(() => {}, 1000)"];
+  const viaEnv = spawn(process.execPath, idle, { env: { ...process.env, TMPDIR: value }, stdio: "ignore" });
+  const viaArg = spawn(process.execPath, [...idle, `TMPDIR=${value}`], { stdio: "ignore" });
+  try {
+    const shows = (pid, text) => {
+      try {
+        return execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(text);
+      } catch {
+        return false;
+      }
+    };
+    const deadline = Date.now() + 10_000;
+    let pids = [];
+    while (Date.now() < deadline) {
+      pids = pidsWithEnv("TMPDIR", value);
+      if (pids.includes(viaEnv.pid) && shows(viaArg.pid, `TMPDIR=${value}`)) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(pids.includes(viaEnv.pid), "the process whose environment holds it is found");
+    assert.ok(shows(viaArg.pid, `TMPDIR=${value}`), "the other one is running with the argument");
+    assert.ok(!pidsWithEnv("TMPDIR", value).includes(viaArg.pid), "an argument is not an environment");
+  } finally {
+    viaEnv.kill("SIGKILL");
+    viaArg.kill("SIGKILL");
+  }
+});
 
 test("a runner that never starts still removes the run's folders", () => {
   // No nub on PATH: the spawn fails, and the folders made before it must go all the same.

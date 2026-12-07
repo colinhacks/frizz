@@ -52,9 +52,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Pids whose environment holds exactly `NAME=value`, among the processes this user can read. */
 export function pidsWithEnv(name, value) {
-  const entry = `${name}=${value}`;
   const pids = [];
   if (process.platform === "linux") {
+    // Compared as bytes, NUL to NUL: node writes a child's environment as UTF-8, so decoding it any
+    // other way would miss a path with a non-ASCII character in it.
+    const entry = Buffer.from(`\0${name}=${value}\0`);
     let names = [];
     try {
       names = fs.readdirSync("/proc").filter((dir) => /^\d+$/.test(dir));
@@ -63,28 +65,47 @@ export function pidsWithEnv(name, value) {
     }
     for (const dir of names) {
       try {
-        if (fs.readFileSync(`/proc/${dir}/environ`, "latin1").split("\0").includes(entry)) pids.push(Number(dir));
+        if (Buffer.concat([Buffer.from("\0"), fs.readFileSync(`/proc/${dir}/environ`), Buffer.from("\0")]).includes(entry)) pids.push(Number(dir));
       } catch {
         // Another user's process, or gone.
       }
     }
     return pids;
   }
-  let out = "";
-  try {
-    out = execFileSync("ps", ["-A", "-E", "-ww", "-o", "pid=", "-o", "command="], {
+  // macOS: `ps -E` prints each process's arguments and then its environment, in one column. The same
+  // listing without -E gives the arguments alone, so what follows them is the environment, and an
+  // argument that merely spells out `NAME=value` is not taken for it. A UTF-8 locale, because under C
+  // ps escapes every non-ASCII byte.
+  const list = (args) =>
+    execFileSync("ps", ["-A", "-ww", ...args, "-o", "pid=", "-o", "command="], {
       encoding: "utf8",
-      env: PS_ENV,
+      env: { ...process.env, LC_ALL: "en_US.UTF-8" },
       maxBuffer: 256 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
     });
+  const byPid = (out) => {
+    const lines = new Map();
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+) (.*)$/.exec(line);
+      if (match) lines.set(Number(match[1]), match[2]);
+    }
+    return lines;
+  };
+  let argsOnly;
+  let withEnv;
+  try {
+    argsOnly = byPid(list([]));
+    withEnv = byPid(list(["-E"]));
   } catch {
     return pids;
   }
-  // The environment follows the arguments, one space-separated word each, so the entry is a whole word.
-  for (const line of out.split("\n")) {
-    const match = /^\s*(\d+)\s(.*)$/.exec(line);
-    if (match && ` ${match[2]} `.includes(` ${entry} `)) pids.push(Number(match[1]));
+  const entry = ` ${name}=${value} `;
+  for (const [pid, line] of withEnv) {
+    const args = argsOnly.get(pid);
+    // A process that changed between the two listings is left to the next look.
+    if (args === undefined || !line.startsWith(args)) continue;
+    // One space-separated word per variable, so the entry is a whole word.
+    if (`${line.slice(args.length)} `.includes(entry)) pids.push(pid);
   }
   return pids;
 }
