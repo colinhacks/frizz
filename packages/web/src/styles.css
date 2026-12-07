@@ -1526,14 +1526,11 @@ a[href] {
   text-decoration: line-through;
   text-decoration-thickness: from-font;
 }
-/* A WATCHED PR, SHELL OR SUB-AGENT ON A RESTING CARD, UNDER A FINGER (ChildOpRow's `data-wait-row`). Each
-   row is a link over its whole width, and at the pointer's 20px pitch five pull requests were five targets
-   in 104px (2026-11-19). 32px each on a touch screen. */
-@media (pointer: coarse) {
-  [data-wait-row] {
-    padding-block: 6px;
-  }
-}
+/* NO FINGER PADDING ON AN AWAITING CARD'S ROWS (`data-wait-row`). From 2026-11-19 a touch screen gave each
+   row 6px above and below, a 32px pitch where the desktop draws 20, and a card listing sub-agents read
+   loose on a phone (maintainer 2026-12-07: "There's way too much margin between each row … desktop is more
+   compact than on mobile"). The rows sit edge to edge, so no hit area can grow without taking a neighbor's;
+   they keep the desktop's pitch on every screen. */
 
 /* ── The human's to-do list (AwaitingSteps.tsx, 2026-11-09) ───────────────────────────────────────
    THE BOX SITS ON THE FIRST LINE'S CAP BAND, computed by the browser rather than fitted. An empty block's
