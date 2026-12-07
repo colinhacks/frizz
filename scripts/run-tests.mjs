@@ -69,11 +69,11 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-test-guard-"));
 // boot leaves its sockets and logs there too: about 1,550 entries and 260 MB a run on macOS
 // (measured 2026-12-07), so a checkout whose agents run the suite all day collected ~129,000 of
 // them (24 GB) in three days. One folder per run catches all of it, whoever made it, at once.
-// On macOS it goes in /tmp, not under the per-user /var/folders/…/T/: a socket path there is capped
-// at 104 bytes, the code under test puts sockets straight in TMPDIR (backend/ipc-path.ts), and a
-// folder one level down /var/folders pushed stale-socket-sweep.test.ts's socket past the cap.
-// From /tmp every path is ~27 bytes shorter than it was, not longer.
-const runTmp = fs.mkdtempSync(path.join(process.platform === "darwin" ? "/tmp" : os.tmpdir(), "frizz-tmp-"));
+// It goes in /tmp, whatever TMPDIR says. A socket path is capped at 104 bytes on macOS and 108 on
+// Linux, and the code under test puts sockets straight in TMPDIR (backend/ipc-path.ts): one level
+// down the per-user /var/folders/…/T/, or down a 58-byte TMPDIR on Linux, pushed
+// stale-socket-sweep.test.ts's socket past the cap. From /tmp the paths are shorter than before.
+const runTmp = makeRunTmp();
 const ledgerPath = path.join(scratch, "emitted.jsonl");
 const receivedPath = path.join(scratch, "received.json");
 fs.writeFileSync(ledgerPath, "");
@@ -193,6 +193,19 @@ runner.on("exit", async (code, signal) => {
   }
   process.exit(code ?? 1);
 });
+
+// /tmp keeps socket paths short (see above); os.tmpdir() is the fallback where there is no /tmp,
+// and the only choice on Windows, which has no socket paths to keep short.
+function makeRunTmp() {
+  if (process.platform !== "win32") {
+    try {
+      return fs.mkdtempSync("/tmp/frizz-tmp-");
+    } catch {
+      // No writable /tmp.
+    }
+  }
+  return fs.mkdtempSync(path.join(os.tmpdir(), "frizz-tmp-"));
+}
 
 // Reads both tallies off disk and hands them to the shared checker.
 function checkRun(runnerSaidGreen) {
