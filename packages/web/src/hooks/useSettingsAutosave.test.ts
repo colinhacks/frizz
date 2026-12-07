@@ -3,7 +3,7 @@ import test from "node:test"
 import { QueryClient } from "@tanstack/react-query"
 import type { Settings } from "@frizz/shared"
 import { projectScopedQueryKeyHash } from "../lib/queryKeyScope.ts"
-import { mayReplaySave, SaveSequence, settingsQuery, writeSettings } from "./useSettingsAutosave.tsx"
+import { mayReplaySave, SaveSequence, settingsQuery, writeSettings, writeTarget } from "./useSettingsAutosave.tsx"
 import { parseRpcResponse } from "../api/rpc.ts"
 
 // WHOSE SETTINGS A SURFACE EDITS. The agent settings behind the prompt box's gear (permissions, the
@@ -92,4 +92,18 @@ test("a save supersedes only an earlier save of its own project", () => {
   assert.equal(sequence.isNewest("billing", billing), false, "a newer billing save supersedes it")
   const page = sequence.begin(undefined)
   assert.equal(sequence.isNewest(undefined, page), true, "the page's own project is a project too")
+})
+
+// A write for "this page's" project is fixed to that project when it is queued: a retry that fires after the
+// page moved to another project posted one project's whole settings to the other (Pullfrog on colinhacks/frizz#254).
+test("a write goes to the project it was queued on, whatever page is open when it is sent", async () => {
+  await onPage("/project/billing", async () => {
+    assert.equal(writeTarget(undefined), "billing", "the page's project")
+    assert.equal(writeTarget("docs-site"), "docs-site", "a scope wins")
+  })
+  await onPage("/console", async () => assert.equal(writeTarget(undefined), null, "the Console's own"))
+  await onPage("/project/docs-site", async (sent) => {
+    await writeSettings({ project: undefined, settings: { permissionMode: "auto" } as Settings, where: "billing" })
+    assert.deepEqual(sent.map((s) => `${s.method} ${s.path}`), ["POST /_frizz/billing/rpc/settingsSet"])
+  })
 })

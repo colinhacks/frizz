@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type Settings } from "@frizz/shared"
 import { isRetryableRpcError, rpcFor } from "../api/rpc.ts"
+import { projectSlug } from "../lib/base-path.ts"
 import { scopedKey, useProjectScope } from "../lib/projectScope.tsx"
 
 // Every settings control WRITES AS YOU TOUCH IT — there is no Save button and no Cancel. A picker or a
@@ -30,7 +31,23 @@ export const SETTINGS_WRITE_KEY = ["settingsSet"] as const
 // gear otherwise showed and rewrote the launching project's permission while the thread it was about to
 // start ran under another. With no scope — a project's own page, the Settings drawer — it is the page's
 // project, as it always was, under the same bare key.
-export type SettingsWrite = { project: string | undefined; settings: Settings }
+export type SettingsWrite = {
+  project: string | undefined
+  settings: Settings
+  /**
+   * The project the write is FOR, fixed when it was queued: the scope's, else the page's, else null for the
+   * Console's own (the launching project). `project` undefined means "this page's", which a retry that fires
+   * after the page moved to another project would read as that one, and post one project's whole settings to
+   * another (Pullfrog on colinhacks/frizz#254). Absent: `project` as it stands.
+   */
+  where?: string | null
+}
+
+/** Where a write queued now for `project` goes (`SettingsWrite.where`). */
+export const writeTarget = (project: string | undefined): string | null => project ?? projectSlug() ?? null
+
+/** A write for the Console's own project whose page has since left the Console: nothing can route it there. */
+const lostItsPage = (next: SettingsWrite) => next.where === null && projectSlug() !== undefined
 
 /**
  * Whether a failed save is sent again. Only a failure the RPC layer certifies as side-effect-free, a few
@@ -73,9 +90,19 @@ export function settingsQuery(project: string | undefined) {
 }
 
 /** One settings write, to the project it was queued for. */
-export function writeSettings({ project, settings }: SettingsWrite): Promise<Settings> {
-  return rpcFor(project).settingsSet(settings)
+export function writeSettings({ project, settings, where }: SettingsWrite): Promise<Settings> {
+  return rpcFor(where === undefined ? project : (where ?? undefined)).settingsSet(settings)
 }
+
+/**
+ * Every settings write on the page, one after another, whichever surface made it. Each payload is a whole
+ * Settings object, so two writes for a project that land out of order leave the older one stored; a chain per
+ * surface let a closed drawer's retry, still in flight, land after the reopened drawer's newer save
+ * (Pullfrog on colinhacks/frizz#254).
+ */
+let writes: Promise<unknown> = Promise.resolve()
+/** What a write skipped at its turn resolves to: a newer one for its project was queued meanwhile. */
+const SKIPPED = Symbol("skipped")
 
 // The write side of every settings surface — the drawer and the in-context popovers alike. Three
 // invariants, all silent when broken:
@@ -97,7 +124,6 @@ export function useSettingsAutosave() {
   const [state, setState] = useState<SaveState>("idle")
   const pending = useRef<SettingsWrite | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  const chain = useRef<Promise<unknown>>(Promise.resolve())
   const inflight = useRef(0)
   const linger = useRef<number | undefined>(undefined)
   // How often each project's failed save was sent again, keyed by `projectKey`. Per project, because the
@@ -115,19 +141,26 @@ export function useSettingsAutosave() {
   const queryClient = useQueryClient()
 
   const send = useCallback((next: SettingsWrite) => {
-    const key = projectKey(next.project)
-    const mine = saveSequence.begin(next.project)
-    // A newer value for the same project, debouncing or already chained, supersedes this payload entirely,
-    // so replaying the stale one would undo the newer edit.
-    const superseded = () => !saveSequence.isNewest(next.project, mine) || (pending.current !== null && projectKey(pending.current.project) === key)
+    // Counted under the project the write is for, so the page's own project and a scope naming it are one.
+    const target = (write: SettingsWrite) => (write.where === undefined ? write.project : (write.where ?? undefined))
+    const key = projectKey(target(next))
+    const mine = saveSequence.begin(target(next))
+    // A newer value for the same project, debouncing or already sent, supersedes this payload entirely, so
+    // sending or replaying the stale one would undo the newer edit.
+    const superseded = () => !saveSequence.isNewest(target(next), mine) || (pending.current !== null && projectKey(target(pending.current)) === key)
     inflight.current += 1
     setState("saving")
-    chain.current = chain.current
-      .then(() => writeRef.current.mutateAsync(next))
+    const chained = writes.then<Settings | typeof SKIPPED>(() => (superseded() || lostItsPage(next) ? SKIPPED : writeRef.current.mutateAsync(next)))
+    writes = chained.catch(() => {})
+    void chained
       .then((saved) => {
-        // Publish the server's validated copy rather than racing queued writes with a refetch.
-        queryClient.setQueryData(settingsQuery(next.project).queryKey, saved)
         inflight.current -= 1
+        if (saved === SKIPPED) return
+        // Publish the server's validated copy rather than racing queued writes with a refetch. A write for
+        // "this page's" project lands in the bare cache entry only while the page is still that project.
+        if (next.project !== undefined || next.where === undefined || (projectSlug() ?? null) === next.where) {
+          queryClient.setQueryData(settingsQuery(next.project).queryKey, saved)
+        }
         retries.current.delete(key)
         if (inflight.current > 0 || pending.current) return
         setState("saved")
@@ -145,7 +178,7 @@ export function useSettingsAutosave() {
         // refusal arrived still saves the edit), and checks again before it sends: a newer save from any
         // surface, a reopened drawer's included, wins.
         window.setTimeout(() => {
-          if (!superseded()) sendRef.current(next)
+          if (!superseded() && !lostItsPage(next)) sendRef.current(next)
         }, RETRY_DELAY_MS)
       })
   }, [])
@@ -163,8 +196,8 @@ export function useSettingsAutosave() {
   const queue = useCallback(
     (settings: Settings, debounce = false) => {
       if (pending.current && pending.current.project !== project) flush()
-      pending.current = { project, settings }
-      retries.current.delete(projectKey(project))
+      pending.current = { project, settings, where: writeTarget(project) }
+      retries.current.delete(projectKey(writeTarget(project) ?? undefined))
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined
       if (!debounce) return flush()
