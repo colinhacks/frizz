@@ -3,7 +3,7 @@ import { open, readdir, realpath, stat } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import type { FolderListing, FolderRow } from "@frizz/shared"
-import { chosenProjectRoot, REPO_MARKERS } from "./project-root.ts"
+import { REPO_MARKERS } from "./project-root.ts"
 
 /**
  * BROWSING TO A PROJECT FROM A DEVICE WITH NO FOLDER PICKER. A phone, or a page on another computer, cannot
@@ -114,14 +114,13 @@ export async function listFolder(input: string | undefined, projects: KnownProje
     return { name, path: child, display: readablePath(child, home), where, repo: await isRepo(child), project: project(child) }
   }))
   const parent = dirname(path)
-  // What "Add" registers from here: the checkout a folder sits in, as projectAdd resolves it.
-  const adds = chosenProjectRoot(path, home)
   return {
     path,
     display: where,
     parent: parent === path ? null : parent,
     parentDisplay: parent === path ? null : readablePath(parent, home),
-    adds: { path: adds, name: adds === home ? "~" : basename(adds), project: project(adds) },
+    // The folder itself. One inside another project is asked about when added (router projectAdd).
+    adds: { path, name: path === home ? "~" : basename(path), project: project(path) },
     rows,
     truncated: folders.length > MAX_ROWS,
   }

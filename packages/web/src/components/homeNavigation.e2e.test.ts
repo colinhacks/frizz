@@ -88,7 +88,7 @@ test("no switcher: the grid links to the Console once there are two projects, an
     assert.ok(Math.abs(centre) < 1, `the icons stand in the middle of the page (off by ${centre})`)
 
     // ADD ANOTHER PROJECT: the Console lists open projects, and All projects opens /console.
-    added = (await api.mutate("projectAdd", { path: addDir })) as Project
+    added = ((await api.mutate("projectAdd", { path: addDir })) as { project: Project }).project
     // The Console lists the projects the server has opened, and a test stack opens one on its first read.
     await createRpcClient(`${baseUrl}/`, added.id).query("board")
     await page.reload({ waitUntil: "networkidle2" })

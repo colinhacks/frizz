@@ -9057,13 +9057,48 @@ export const FolderListing = z.object({
   /** Null at the filesystem's root. */
   parent: z.string().nullable(),
   parentDisplay: z.string().nullable(),
-  /** What adding this folder registers: the checkout it sits in, or the folder itself (chosenProjectRoot). */
+  /** What adding this folder registers: the folder itself. One inside another project is asked about first (FolderInside). */
   adds: z.object({ path: z.string(), name: z.string(), project: z.string().nullable() }),
   rows: z.array(FolderRow),
   /** More subfolders than a listing carries; the rest are found by asking again with a `match`. */
   truncated: z.boolean(),
 })
 export type FolderListing = z.infer<typeof FolderListing>
+
+/**
+ * A folder someone chose to add sits inside another project (server project-root.ts containingProject), so
+ * nothing was registered: the add asks which one they mean rather than silently opening the container.
+ */
+export const FolderInside = z.object({
+  kind: z.literal("inside"),
+  /**
+   * The folder that was chosen. `addable` is false inside a Git work tree, which Frizz only ever opens
+   * whole, so the container is the one answer offered.
+   */
+  folder: z.object({ path: z.string(), name: z.string(), addable: z.boolean() }),
+  container: z.object({
+    path: z.string(),
+    /** `path` as a person reads it: `~/code`. */
+    display: z.string(),
+    name: z.string(),
+    /** What makes it a project: `.git`, `.jj`, `.hg`, `.svn`, or a manifest's file name (`package.json`). */
+    marker: z.string(),
+    /** Its slug when it is already a project, so the choice reads "Open" rather than "Add". */
+    project: z.string().nullable(),
+  }),
+})
+export type FolderInside = z.infer<typeof FolderInside>
+
+/** What adding a folder by path did: registered it, or asked first because it sits inside another project. */
+export const ProjectAddResult = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("added"), project: ProjectCard }),
+  FolderInside,
+])
+export type ProjectAddResult = z.infer<typeof ProjectAddResult>
+
+/** What the native folder picker did: DirectoryPickResult's answers, or the same ask as the add's. */
+export const ProjectPickResult = z.discriminatedUnion("kind", [...DirectoryPickResult.options, FolderInside])
+export type ProjectPickResult = z.infer<typeof ProjectPickResult>
 
 /** Where a thread slug actually lives, for a link that no longer says which project it belongs to. */
 export const ThreadLocation = z.object({ projectSlug: z.string(), projectName: z.string() })

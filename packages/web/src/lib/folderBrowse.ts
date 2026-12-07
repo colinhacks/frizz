@@ -68,3 +68,21 @@ export function folderSubmit({
   if (name || !shown || placeholder || !addsAProject(shown)) return null
   return { kind: "add", path: shown.adds.path }
 }
+
+const CHECKOUTS: Record<string, string> = {
+  ".git": "is a Git repository",
+  ".jj": "is a Jujutsu repository",
+  ".hg": "is a Mercurial repository",
+  ".svn": "is a Subversion checkout",
+}
+
+/**
+ * WHY A FOLDER COUNTS AS ONE PROJECT, for the ask an add answers with when the folder chosen sits inside it
+ * (server project-root.ts containingProject): "is a Git repository", or "has a" and the manifest's file name,
+ * which the dialog sets in the mono it uses for paths. Saying what was found is the point: a stray empty
+ * `package.json` made a whole folder of projects one project, and nothing on screen said so.
+ */
+export function insideReason(marker: string): { text: string; file: string | null } {
+  const checkout = CHECKOUTS[marker]
+  return checkout ? { text: checkout, file: null } : { text: "has a", file: marker }
+}
