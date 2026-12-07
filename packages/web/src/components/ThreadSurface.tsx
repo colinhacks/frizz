@@ -193,6 +193,9 @@ export interface ThreadTranscript {
   /** The one message before the cut whose fence is NOT stale: the `needs_input` handoff the board is holding
    *  the thread in the queue for (ThreadView.heldHandoff, lib/fenceBlocks heldHandoffIndex), or -1. */
   heldIdx: number
+  /** …and, while the thread runs, the last rest's message whose fence names work still running, or -1
+   *  (lib/fenceBlocks liveRestIndex): spared from the cut as the held handoff is, so its card stays. */
+  liveRestIdx: number
   /** The resting card at the tail states the last message's wait, so that message's fence draws nothing. */
   restingShown: boolean
   /** The earlier messages, since the human last came in, whose ```awaiting card the resting card restates
@@ -344,14 +347,14 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
   const lastAgentIdx = useMemo(() => lastAssistantIndex(messages), [messages])
   // While the thread runs, every fence settles, except the last rest's while the work it named still runs
-  // (lib/fenceBlocks liveRestIndex): its card stays where it was, the same card, with no Snooze.
+  // (lib/fenceBlocks liveRestIndex): spared as the held handoff is, its card stays where it was, the same
+  // card with no Snooze, and a fence the running turn writes stays settled until that turn rests.
   const children = useChildThreads(thread?.id ?? "")
   const liveRestIdx = useMemo(() => (running ? liveRestIndex(messages, thread, children) : -1), [running, messages, thread, children])
-  const awaitingCut = running ? (liveRestIdx >= 0 ? liveRestIdx : messages.length) : lastAgentIdx
+  const awaitingCut = running ? messages.length : lastAgentIdx
   // A handoff the board is holding the thread in the queue for stays drawn above the quiet park that
   // could not take it back (lib/fenceBlocks heldHandoffIndex); every other fence before the cut settles.
-  // Looked for below the running cut it always had, so a live rest cannot uncover an older handoff.
-  const heldIdx = useMemo(() => (thread?.heldHandoff ? heldHandoffIndex(messages, running ? messages.length : awaitingCut) : -1), [thread?.heldHandoff, messages, running, awaitingCut])
+  const heldIdx = useMemo(() => (thread?.heldHandoff ? heldHandoffIndex(messages, awaitingCut) : -1), [thread?.heldHandoff, messages, awaitingCut])
   // THE RESTING CARD STATES A FENCE ONLY WHILE IT TAKES THE SLOT (lib/restatedFences restOf): the ladder's
   // own answer, so under a snooze, a fault or a frozen ask every fence keeps a card of its own.
   const rest = useMemo(() => restOf(thread, running), [thread, running])
@@ -387,10 +390,11 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       lastAgentIdx,
       awaitingCut,
       heldIdx,
+      liveRestIdx,
       restingShown,
       restated,
       restingHandoff,
-      hidesAwaiting: (index) => [awaitingCut >= 0 && index < awaitingCut && index !== heldIdx, (index === lastAgentIdx && restingShown) || restated.has(index)] as const,
+      hidesAwaiting: (index) => [awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx, (index === lastAgentIdx && restingShown) || restated.has(index)] as const,
       doneIdx,
       stepsDone,
       openQuestions,
@@ -404,7 +408,7 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       answeringForMessage,
       opsThread,
     }),
-    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
+    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, liveRestIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
   )
 
   // The surface is the zone and its prompt box the intake (lib/fileDrop). Files given while no box is

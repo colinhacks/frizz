@@ -8,7 +8,7 @@
 // actions live in a stable footer), `awaiting` = a compact parked human/timer handoff. Distinct
 // from ```question blocks (their own machinery in questionBlocks.ts) — those never match here.
 
-import { fenceWaitsOnHuman, isDirectSubAgent, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type ThreadView, type TranscriptMessage } from "@frizz/shared"
+import { fenceWaitsOnHuman, isDirectSubAgent, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, type AwaitingHint, type ThreadView, type ThreadWatchView, type TranscriptMessage } from "@frizz/shared"
 import { awaitingProseBlock } from "./awaitingPresentation.ts"
 import { childThreadState } from "./childThreads.ts"
 
@@ -128,6 +128,13 @@ export function liveRestIndex(
   if (!thread) return -1
   let rest = -1
   for (let i = messages.length - 1; i >= 0 && rest < 0; i--) if (messages[i].kind === "event" && messages[i].boundary === "rest") rest = i
+  // AN ACP TRANSCRIPT MARKS NO REST (server backend/acp-transcript.ts closes the turn and writes nothing, and
+  // OpenCode and Antigravity project through it), so the turn now running began at the newest user record —
+  // the reply, or the wake — and the rest is the agent's last word before it. Only with no marker anywhere:
+  // where markers exist, a wake landing mid-turn is not the turn's start.
+  if (rest < 0 && !messages.some((m) => m.kind === "event" && m.boundary === "rest")) {
+    for (let i = messages.length - 1; i >= 0 && rest < 0; i--) if (messages[i].role === "user") rest = i
+  }
   for (let i = rest - 1; i >= 0; i--) {
     const m = messages[i]
     if (m.kind === "event") continue
@@ -158,7 +165,7 @@ function hintNamesLiveWork(hint: AwaitingHint, thread: LiveWorkThread, children:
     }
     case "run": {
       const key = runRefKey(value)
-      return !!key && armed.some((watch) => watch.kind === "github" && watch.subject === "run" && runMatches(runRefKey(watch.target), key))
+      return !!key && armed.some((watch) => watch.kind === "github" && watch.subject === "run" && runWatchKeys(watch).some((watchKey) => runMatches(watchKey, key)))
     }
     case "timer":
     case "command":
@@ -189,8 +196,20 @@ function runRefKey(value: string): string | undefined {
   return commit ? commit[1].toLowerCase() : undefined
 }
 
-// A commit-form entry names the commit however the worker abbreviated it (awaiting.ts itemIsLive).
-function runMatches(watch: string | undefined, entry: string): boolean {
-  if (!watch) return false
-  return watch === entry || (entry.includes("@") && watch.includes("@") && watch.startsWith(entry))
+// What a run watch answers to: its target, and once a commit-form watch has found its run (the board's
+// target turns from `owner/repo@<7 chars>` to the run's own), that run's commit too, as the server's live
+// set keeps both (awaiting.ts runWatchLiveKeys).
+function runWatchKeys(watch: Pick<ThreadWatchView, "target" | "run">): string[] {
+  const target = runRefKey(watch.target)
+  if (!target) return []
+  const repo = /^([^/\s@]+\/[^/\s@]+)/.exec(target)?.[1]
+  const head = watch.run?.head && repo ? runRefKey(`${repo}@${watch.run.head}`) : undefined
+  return head && head !== target ? [target, head] : [target]
+}
+
+// A commit is named however it was abbreviated, on either side: the fence may hold the full sha against the
+// board's seven characters before binding, or an abbreviation against the run's full head after it
+// (awaiting.ts itemIsLive matches by prefix).
+function runMatches(watch: string, entry: string): boolean {
+  return watch === entry || (entry.includes("@") && watch.includes("@") && (watch.startsWith(entry) || entry.startsWith(watch)))
 }

@@ -44,7 +44,7 @@ test("a fence the resting card states never reaches the card either", () => {
   const chat = source
   const shell = readFileSync(new URL("./ThreadSurface.tsx", import.meta.url), "utf8")
   // One message before the cut keeps its fence: the handoff the board holds the thread in the queue for.
-  assert.match(shell, /hidesAwaiting: \(index\) => \[awaitingCut >= 0 && index < awaitingCut && index !== heldIdx, \(index === lastAgentIdx && restingShown\) \|\| restated\.has\(index\)\] as const/)
+  assert.match(shell, /hidesAwaiting: \(index\) => \[awaitingCut >= 0 && index < awaitingCut && index !== heldIdx && index !== liveRestIdx, \(index === lastAgentIdx && restingShown\) \|\| restated\.has\(index\)\] as const/)
   assert.match(chat, /const \[staleAwaiting, restingCardShown\] = t\.hidesAwaiting\(index\)/, "ThreadMessage takes both reasons from the surface")
   assert.equal(chat.match(/restingCardShown=\{/g)?.length, 1, "ThreadMessage is the only site that passes it")
   // …and the emptiness walk agrees, or a fence-only last message keeps its spacer and its rest divider.
@@ -55,7 +55,7 @@ test("a fence the resting card states never reaches the card either", () => {
   // ones on their own (2026-12-02: with a snooze in the slot, a title-only re-rest folds into the sign-off's card).
   assert.match(helper, /\(restingCardShown && entry\.messageIndex === awaitingCut\) \|\| restated\.has\(entry\.messageIndex\)\) stated\.add\(entry\.message\)/, "…and marks the last message, and the ones it restates, as stated")
   assert.match(helper, /messageRendersNothing\(message, stale\.has\(message\), stated\.has\(message\)\)/, "…as its own reason, not one more stale member")
-  assert.equal(chat.match(/rendersNothingIn\([a-zA-Z]+, awaitingCut, restingShown, heldIdx, restated\)/g)?.length, 2, "every rendersNothingIn call passes it, the held handoff and the restated fences")
+  assert.equal(chat.match(/rendersNothingIn\([a-zA-Z]+, awaitingCut, restingShown, heldIdx, restated, liveRestIdx\)/g)?.length, 2, "every rendersNothingIn call passes it, the held handoff, the restated fences and the live rest")
 })
 
 // THE TAIL MOUNTS WITH THE TRANSCRIPT, NOT BEFORE IT. The board lands first, so the queue card (the
@@ -216,8 +216,11 @@ test("every transcript surface cuts staleness at the same index", () => {
   // the work it NAMED still runs (lib/fenceBlocks liveRestIndex). A reply, or a sub-agent returning while its
   // siblings run on, starts a turn, and the card was the only place a phone showed that work: three running
   // rows vanished on every send until the worker rested again. It stays in place, above the reply, not at the
-  // tail, so nothing new is drawn above the spinner; it settles the moment its named work is over.
-  assert.equal(shell.match(/const awaitingCut = running \? \(liveRestIdx >= 0 \? liveRestIdx : messages\.length\) : lastAgentIdx/g)?.length, 1, "the cut sits past every message while running, but for a rest whose work still runs")
+  // tail, so nothing new is drawn above the spinner; it settles the moment its named work is over. It is
+  // SPARED from the cut as the held handoff is, not a lower cut, so a fence the running turn writes stays
+  // settled until that turn rests (Pullfrog on colinhacks/frizz#252: a lower cut drew two live cards).
+  assert.equal(shell.match(/const awaitingCut = running \? messages\.length : lastAgentIdx/g)?.length, 1, "the cut sits past every message while running")
+  assert.match(helper, /entry\.messageIndex !== liveRestIdx\) stale\.add/, "…sparing the live rest alone, so a fence the running turn writes stays settled")
   assert.match(shell, /const liveRestIdx = useMemo\(\(\) => \(running \? liveRestIndex\(messages, thread, children\) : -1\)/, "…which only the work it named decides")
   assert.doesNotMatch(source, /const awaitingCut = /, "no surface computes a cut of its own")
   assert.equal(source.match(/\{ [^}]*awaitingCut, restingShown, [^}]*\} = transcript\n/g)?.length, 1, "the thread view reads it from the surface")

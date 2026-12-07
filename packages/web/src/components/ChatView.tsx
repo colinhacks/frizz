@@ -1121,7 +1121,7 @@ function VirtualizedThreadTranscript({
   // `messages` here is the presentation list, which shares its indices with
   // the list the model was built over.
   const transcript = useThreadTranscript()
-  const { thread, running, lastAgentIdx, awaitingCut, restingShown, restated, heldIdx, doneIdx, paired, inFlightAnswers, settledPlacement, openQuestions } = transcript
+  const { thread, running, lastAgentIdx, awaitingCut, restingShown, restated, heldIdx, liveRestIdx, doneIdx, paired, inFlightAnswers, settledPlacement, openQuestions } = transcript
   // A marker in a message above the window has no message to render in, so its card goes back to its
   // anchor group.
   const placement = useMemo(() => placedFrom(transcript.placement, windowStart), [transcript.placement, windowStart])
@@ -1138,12 +1138,12 @@ function VirtualizedThreadTranscript({
   // draws — with the resting card as the third reason a fence draws nothing (rendersNothingIn).
   const activityMessages = useMemo(() => {
     const entries = running ? historicalToolActivityMessages(coalescedActivityMessages) : coalescedActivityMessages
-    return withoutRedundantRestDividers(entries, rendersNothingIn(entries, awaitingCut, restingShown, heldIdx, restated))
-  }, [coalescedActivityMessages, running, awaitingCut, restingShown, heldIdx, restated])
+    return withoutRedundantRestDividers(entries, rendersNothingIn(entries, awaitingCut, restingShown, heldIdx, restated, liveRestIdx))
+  }, [coalescedActivityMessages, running, awaitingCut, restingShown, heldIdx, restated, liveRestIdx])
   const messageRows = useMemo(() => {
     const rows = buildVirtualTranscriptMessageRows(
       activityMessages.map((entry) => entry.message),
-      rendersNothingIn(activityMessages, awaitingCut, restingShown, heldIdx, restated),
+      rendersNothingIn(activityMessages, awaitingCut, restingShown, heldIdx, restated, liveRestIdx),
       messageGap,
     )
     // A rest the human came back to after a long wait draws as the instant they came back (restGapOf).
@@ -1153,7 +1153,7 @@ function VirtualizedThreadTranscript({
       messageIndex: activityMessages[row.messageIndex].messageIndex,
       restGap: restGapOf(row.message, rows[i + 1]?.message),
     }))
-  }, [activityMessages, awaitingCut, restingShown, heldIdx, restated])
+  }, [activityMessages, awaitingCut, restingShown, heldIdx, restated, liveRestIdx])
   // The slot at the end, off the surface's one model (useRuntimeTail). Its ROW exists
   // whenever the slot draws anything — a rung, or the policy-denial card a rest with no rung still owes.
   const runtimeTail = useRuntimeTail(transcript, coalescedActivityMessages, activityMessages, steerSince)
@@ -3220,10 +3220,11 @@ export function rendersNothingIn<T extends { message: ChatMessage; messageIndex:
   restingCardShown = false,
   heldIdx = -1,
   restated: ReadonlySet<number> = NONE_RESTATED,
+  liveRestIdx = -1,
 ): (message: ChatMessage) => boolean {
   const stale = new WeakSet<ChatMessage>()
   const stated = new WeakSet<ChatMessage>()
-  if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx) stale.add(entry.message)
+  if (awaitingCut >= 0) for (const entry of entries) if (entry.messageIndex < awaitingCut && entry.messageIndex !== heldIdx && entry.messageIndex !== liveRestIdx) stale.add(entry.message)
   if (awaitingCut >= 0) for (const entry of entries) if ((restingCardShown && entry.messageIndex === awaitingCut) || restated.has(entry.messageIndex)) stated.add(entry.message)
   return (message) => messageRendersNothing(message, stale.has(message), stated.has(message))
 }
