@@ -129,7 +129,7 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // ONE frame for every image the chat renders — border, inset mat, centered picture. See its module
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
-import { framedImageBox, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
+import { framedImageProps, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
 import { SnoozeCard } from "./SnoozeCard.tsx"
@@ -3954,7 +3954,7 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                   data-local-path={outputImage}
                   data-local-project={project}
                   data-local-image="true"
-                  style={framedImageBox(outputImage)}
+                  {...framedImageProps(outputImage)}
                   onLoad={onLoad}
                   onError={() => setBroken(true)}
                   className={`cursor-zoom-in ${FRAMED_IMAGE}`}
@@ -5476,16 +5476,15 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
     >
       <img
         ref={frameRef}
-        // At the frame's width (lib/pictureWidth.ts), and not before it is known. Never `loading="lazy"`
-        // while its box comes from the picture itself: one arriving as the reader scrolls up grows its row
-        // under them (see LightboxGallery's `lazy`).
+        // At the frame's width (lib/pictureWidth.ts), and not before it is known. Its box, and whether it
+        // waits until it is scrolled to, come from lib/imageSizes framedImageProps.
         src={width === undefined ? undefined : localImageUrl(path, { project, width })}
         decoding="async"
         alt={altText ?? base}
         data-local-path={path}
         data-local-project={project}
         data-local-image="true"
-        style={framedImageBox(path)}
+        {...framedImageProps(path)}
         onLoad={onLoad}
         onError={() => setBroken(true)}
         className={`cursor-zoom-in ${FRAMED_IMAGE}`}

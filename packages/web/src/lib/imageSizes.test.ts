@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { knownImageSize, learnImageSizes, learnLoadedImageSize } from "./imageSizes.ts"
+import { framedImageProps, knownImageSize, learnImageSizes, learnLoadedImageSize } from "./imageSizes.ts"
 import { localImageUrl } from "./markdownTargets.ts"
 
 // Every picture that learns its size on load goes through learnLoadedImageSize: a gallery tile, a composer
@@ -44,4 +44,18 @@ test("a shrunken copy whose shape disagrees corrects the shape at the file's kno
   learnImageSizes({ [path]: [2880, 1800] })
   assert.equal(learnLoadedImageSize(path, 480, 480, localImageUrl(path, { width: 480 })), true)
   assert.deepEqual(knownImageSize(path), [2880, 2880])
+})
+
+// Markdown pictures, BlockImage and a tool's output picture all take their box and `loading` from here, so
+// a picture can wait until it is scrolled to only while its box is held: one that grows its row on arrival
+// would move the text under a reader scrolling up.
+test("a framed picture is lazy exactly when its box is reserved", () => {
+  assert.deepEqual(framedImageProps("/tmp/framed-unknown.png"), { loading: "eager" })
+  assert.deepEqual(framedImageProps(undefined), { loading: "eager" })
+  learnImageSizes({ "/tmp/framed-portrait.png": [600, 1800] })
+  assert.deepEqual(framedImageProps("/tmp/framed-portrait.png"), {
+    loading: "lazy",
+    // Capped at the frame's 420px height by its width, so the box before it loads is the box after.
+    style: { width: "min(100%, 600px, 140.00px)", aspectRatio: "600 / 1800" },
+  })
 })

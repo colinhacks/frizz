@@ -273,8 +273,12 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
           it on the header's title to keep the hover popover scannable. */}
       {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
-      {signedIn !== "signed-out" && quota?.status === "ok" && quota.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
-        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined)} scale={scale} />
+      {/* Not gated on the gauge: after a switch to an account with no reading yet the gauge is empty, and the
+          list is still where the in-use mark and the other accounts' states are read, compared on the window
+          the gauge would pick from the readings of the accounts whose rows show a percentage (a spent
+          account's window would leave every other row a dash). */}
+      {signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
+        <AccountsBlock list={quota.helperAccounts} window={quota.windows.find((w) => w.key === reading) ?? gaugeWindow(quota.windows, undefined) ?? gaugeWindow(quota.helperAccounts.accounts.filter((a) => a.state === "ok").flatMap((a) => a.windows), undefined)} scale={scale} />
       ) : null}
     </div>
   )
@@ -296,21 +300,21 @@ const ACCOUNT_STATE_WORDS: Record<Exclude<HelperAccount["state"], "ok">, string>
  * reason for an account it cannot use rides the address's title.
  */
 function AccountsBlock({ list, window, scale }: { list: AccountList; window: QuotaWindow | undefined; scale: Scale }) {
-  if (!window) return null
+  // With no window to compare on, the rows show each account's state and no percentage.
   return (
     <div data-helper-accounts={list.helper} className="mt-2.5 border-t border-border pt-2">
       {/* Small capitals on the heading alone: the window's label is a duration reading, and `5h` in small
           capitals renders "5H", off the house grammar. */}
       <div className={`mb-1 flex items-baseline justify-between gap-3 font-medium text-muted ${scale.row}`}>
         <span className="petite-caps">Accounts</span>
-        <span>{window.label}</span>
+        {window && <span>{window.label}</span>}
       </div>
       <ul className={`m-0 flex list-none flex-col p-0 ${scale.gap === "gap-1.5" ? "gap-1" : "gap-1.5"}`}>
         {list.accounts.map((account) => {
           const active = account.id === list.active
           // Only the window named in the heading: an account that does not report it shows a dash, never
           // another window's percent under this window's name.
-          const read = account.windows.find((w) => w.key === window.key)
+          const read = window && account.windows.find((w) => w.key === window.key)
           const left = read ? clampPct(100 - read.usedPercent) : undefined
           const tone = left === undefined ? "" : left <= 8 ? "text-danger" : left <= HEALTHY_MIN ? "text-accent" : "text-fg/80"
           return (
@@ -330,7 +334,7 @@ function AccountsBlock({ list, window, scale }: { list: AccountList; window: Quo
               </span>
               <span className="shrink-0 tabular-nums">
                 {account.state === "ok"
-                  ? left !== undefined ? <span className={tone}>{left}%</span> : <span className="text-muted" title={`No ${window.label} reading for this account`}>—</span>
+                  ? left !== undefined ? <span className={tone}>{left}%</span> : <span className="text-muted" title={window ? `No ${window.label} reading for this account` : "No reading yet"}>—</span>
                   : <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state]}</span>}
               </span>
             </li>
