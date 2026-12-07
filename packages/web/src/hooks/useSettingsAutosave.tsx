@@ -46,6 +46,32 @@ export type SettingsWrite = {
 /** Where a write queued now for `project` goes (`SettingsWrite.where`). */
 export const writeTarget = (project: string | undefined): string | null => project ?? projectSlug() ?? null
 
+/** The key a project's saves are counted under: `undefined` is this page's own project. */
+const projectKey = (project: string | undefined) => project ?? ""
+
+/**
+ * Which save is each project's newest. A save to one project supersedes nothing of another's. One for the
+ * whole page, not per surface: a refused save keeps its retry after its drawer closes, and a reopened
+ * drawer's newer save must still win over it (Pullfrog on colinhacks/frizz#254). The Console's own saves and
+ * the launching project's named page count as two projects here: telling them apart would take a board read
+ * for the launching project's slug, to cover a retry that lands within two seconds of a save on the other.
+ */
+export class SaveSequence {
+  private readonly newest = new Map<string, number>()
+  private sent = 0
+  /** Number a save as its project's newest. */
+  begin(project: string | undefined): number {
+    const id = ++this.sent
+    this.newest.set(projectKey(project), id)
+    return id
+  }
+  isNewest(project: string | undefined, id: number): boolean {
+    return this.newest.get(projectKey(project)) === id
+  }
+}
+
+const saveSequence = new SaveSequence()
+
 /**
  * Whether a failed save is sent again. Only a failure the RPC layer certifies as side-effect-free, a few
  * times, and never once a newer save was queued after it: every payload is a whole Settings object, so the
@@ -53,74 +79,6 @@ export const writeTarget = (project: string | undefined): string | null => proje
  * only one still debouncing: toggling a switch on and off while Frizz was unreachable stored the first value
  * (Pullfrog on colinhacks/frizz#254).
  */
-/** The key a project's saves are counted under: `undefined` is this page's own project. */
-const projectKey = (project: string | undefined) => project ?? ""
-
-/**
- * Which save is each project's newest. A save to one project supersedes nothing of another's. One for the
- * whole page, not per surface: a refused save keeps its retry after its drawer closes, and a reopened
- * drawer's newer save must still win over it (Pullfrog on colinhacks/frizz#254).
- */
-export class SaveSequence {
-  private readonly newest = new Map<string, number>()
-  private sent = 0
-  private launcher: string | undefined
-  /**
-   * The launching project's slug, once known. Its saves come two ways, the Console's bare routes (`undefined`)
-   * and its own page's named ones, and they are one project: a Console retry overwrote a newer save made on
-   * the launching project's page (Pullfrog on colinhacks/frizz#254). A bare save numbered before it was known
-   * carries over, so ids stay comparable.
-   */
-  setLauncher(slug: string): void {
-    if (this.launcher !== undefined) return
-    this.launcher = slug
-    const bare = this.newest.get("")
-    if (bare !== undefined) this.newest.set(slug, Math.max(bare, this.newest.get(slug) ?? 0))
-    this.newest.delete("")
-  }
-  private key(project: string | undefined): string {
-    const key = projectKey(project)
-    return key === "" && this.launcher !== undefined ? this.launcher : key
-  }
-  /** Number a save as its project's newest. */
-  begin(project: string | undefined): number {
-    const id = ++this.sent
-    this.newest.set(this.key(project), id)
-    return id
-  }
-  isNewest(project: string | undefined, id: number): boolean {
-    return this.newest.get(this.key(project)) === id
-  }
-  same(a: string | undefined, b: string | undefined): boolean {
-    return this.key(a) === this.key(b)
-  }
-}
-
-const saveSequence = new SaveSequence()
-
-/**
- * Learn the launching project's slug the first time a Console write needs it: its bare board names it
- * (BoardSnapshot.projectSlug), and nothing else on the Console does. Once per page once it names one. Resolves
- * whether a Console retry may go ahead: the slug is known, or the board names none, so no named page of the
- * launching project can have saved after it; a failed lookup, and one that named none, are asked again by
- * the next caller (Pullfrog on colinhacks/frizz#254: a cached slugless answer stopped every later retry).
- */
-let launcherLookup: Promise<boolean> | null = null
-function learnLauncher(): Promise<boolean> {
-  launcherLookup ??= launchingRpc.board().then(
-    (board) => {
-      if (board.projectSlug) saveSequence.setLauncher(board.projectSlug)
-      else launcherLookup = null
-      return true
-    },
-    () => {
-      launcherLookup = null
-      return false
-    },
-  )
-  return launcherLookup
-}
-
 export function mayReplaySave(error: unknown, { superseded, retries }: { superseded: boolean; retries: number }): boolean {
   return !superseded && isRetryableRpcError(error) && retries < MAX_RETRIES
 }
@@ -190,7 +148,7 @@ export function useSettingsAutosave() {
     const mine = saveSequence.begin(target(next))
     // A newer value for the same project, debouncing or already sent, supersedes this payload entirely, so
     // sending or replaying the stale one would undo the newer edit.
-    const superseded = () => !saveSequence.isNewest(target(next), mine) || (pending.current !== null && saveSequence.same(target(pending.current), target(next)))
+    const superseded = () => !saveSequence.isNewest(target(next), mine) || (pending.current !== null && projectKey(target(pending.current)) === key)
     inflight.current += 1
     setState("saving")
     const chained = writes.then<Settings | typeof SKIPPED>(() => (superseded() ? SKIPPED : writeRef.current.mutateAsync(next)))
@@ -217,19 +175,12 @@ export function useSettingsAutosave() {
         // putting this one in `pending` would drop it. It outlives the surface (a drawer closed before the
         // refusal arrived still saves the edit), and checks again before it sends: a newer save from any
         // surface, a reopened drawer's included, wins.
-        const replay = () => {
-          const tries = retries.current.get(key) ?? 0
-          if (!mayReplaySave(error, { superseded: superseded(), retries: tries })) return
-          retries.current.set(key, tries + 1)
-          window.setTimeout(async () => {
-            // A Console write cannot tell whether the launching project's own page saved after it until it
-            // knows which project that is, so it waits for that, and tries again later while the lookup
-            // fails too: replayed blind, it overwrote the newer save (Pullfrog on colinhacks/frizz#254).
-            if (next.where === null && !(await learnLauncher())) return replay()
-            if (!superseded()) sendRef.current(next)
-          }, RETRY_DELAY_MS)
-        }
-        replay()
+        const tries = retries.current.get(key) ?? 0
+        if (!mayReplaySave(error, { superseded: superseded(), retries: tries })) return
+        retries.current.set(key, tries + 1)
+        window.setTimeout(() => {
+          if (!superseded()) sendRef.current(next)
+        }, RETRY_DELAY_MS)
       })
   }, [])
   sendRef.current = send
@@ -247,7 +198,6 @@ export function useSettingsAutosave() {
     (settings: Settings, debounce = false) => {
       if (pending.current && pending.current.project !== project) flush()
       pending.current = { project, settings, where: writeTarget(project) }
-      if (pending.current.where === null) void learnLauncher()
       retries.current.delete(projectKey(writeTarget(project) ?? undefined))
       if (timer.current !== undefined) window.clearTimeout(timer.current)
       timer.current = undefined

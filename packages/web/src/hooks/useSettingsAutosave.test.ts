@@ -112,20 +112,3 @@ test("a write goes to the project it was queued on, whatever page is open when i
     assert.deepEqual(sent.map((s) => `${s.method} ${s.path}`), ["POST /_frizz/rpc/settingsSet"])
   })
 })
-
-// The launching project's saves come from the Console's bare routes and from its own named page, and they are one
-// project: a Console retry overwrote a newer save made on the launching project's page (Pullfrog on colinhacks/frizz#254).
-test("once the launching project is known, its Console saves and its own page's saves supersede each other", () => {
-  const sequence = new SaveSequence()
-  const consoleSave = sequence.begin(undefined)
-  sequence.setLauncher("frizz")
-  assert.equal(sequence.isNewest(undefined, consoleSave), true, "a save numbered before it was known carries over")
-  const named = sequence.begin("frizz")
-  assert.equal(sequence.isNewest(undefined, consoleSave), false, "the launching project's page saved after it")
-  assert.equal(sequence.isNewest("frizz", named), true)
-  assert.equal(sequence.same(undefined, "frizz"), true)
-  assert.equal(sequence.same(undefined, "docs-site"), false)
-  const later = sequence.begin(undefined)
-  assert.equal(sequence.isNewest("frizz", named), false, "and the other way round")
-  assert.equal(sequence.isNewest(undefined, later), true)
-})
