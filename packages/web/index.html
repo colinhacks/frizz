@@ -183,7 +183,7 @@
         const path = location.pathname
         const board = path === "/console" || path.startsWith("/console/") || path.startsWith("/project/") || path.startsWith("/thread/")
         const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches
-        // The mark is drawn by the app's stylesheet (styles.css § The page loader). The dev server injects
+        // The bones are drawn by the app's stylesheet (styles.css § Placeholders). The dev server injects
         // its styles from script, so a dev page has none yet and draws nothing here.
         const styled = !!document.querySelector('link[rel="stylesheet"][href^="/assets/"]')
         if (!board || !phone || !styled || /\/status\//.test(path)) return mark.remove()

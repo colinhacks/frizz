@@ -34,7 +34,7 @@ import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
-import { FrizzLoaderExit } from "./FrizzLoader.tsx"
+import { SkeletonExit } from "./Skeleton.tsx"
 import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
 import { readPhoneRows, writePhoneRows } from "../lib/sidebarPresence.ts"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
@@ -1219,13 +1219,13 @@ export function MobileBoard() {
           header and the bar like the aurora, so it overlays the list rather than standing in it, and fades out
           over the rows arriving under it. It drew the Frizz mark at 64px here until 2026-12-04. Not on a
           thread's address, which draws the thread's placeholders over the whole board instead (below). */}
-      <FrizzLoaderExit
+      <SkeletonExit
         show={boardLoading && parkedThread === null}
         className="pointer-events-none fixed inset-x-0 overflow-hidden"
         style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
         <PhoneBoardSkeleton rows={placeholderRows} />
-      </FrizzLoaderExit>
+      </SkeletonExit>
 
       <button
         {...fabPress}
@@ -1268,9 +1268,9 @@ export function MobileBoard() {
           and the thread is not placed until the board is. Its ← leaves the link for the board, since it covers
           the board's own way out. */}
       {landingOnThread && (
-        <FrizzLoaderExit show={parkedThread !== null} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
+        <SkeletonExit show={parkedThread !== null} className={`fixed inset-0 ${Z_CHROME} flex flex-col bg-panel pt-[env(safe-area-inset-top)]`}>
           <ThreadSkeleton phone onClose={() => spaNavigate(queueDestination("/"), { replace: true })} />
-        </FrizzLoaderExit>
+        </SkeletonExit>
       )}
       <SheetPresence>{attachSheet ? <PhoneNewThreadSheet onClose={() => setAttachSheet(false)} /> : null}</SheetPresence>
       <SheetPresence>{actionsFor ? <ThreadActionsSheet slug={actionsFor} onClose={() => setActionsFor(null)} /> : null}</SheetPresence>

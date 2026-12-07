@@ -1,10 +1,11 @@
-import { useLayoutEffect, useState, type CSSProperties } from "react"
+import { useEffect, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react"
 import { loaderClockFor, type LoaderClock } from "../lib/loaderClock.ts"
 
 // WHAT EVERY PLACEHOLDER SHARES (2026-12-04): the bone, its breath, the fade that keeps a fast load from
-// drawing any of it, and the hand-over from the bones index.html drew before any script ran. A surface's
-// placeholder (ThreadSkeleton.tsx, BoardSkeleton.tsx) draws its own parts out of these, in the places its
-// real parts will land; the policy is in AGENTS.md § Loading states.
+// drawing any of it, the fade out once what it waited for lands, and the hand-over from the bones index.html
+// drew before any script ran. A surface's placeholder (ThreadSkeleton.tsx, BoardSkeleton.tsx,
+// SheetSkeleton.tsx) draws its own parts out of these, in the places its real parts will land; the policy is
+// in AGENTS.md § Loading states.
 
 /** What a screen reader hears while each kind of wait lasts; each also names that wait's clock (lib/loaderClock.ts). */
 export const PROJECT_LOADER_LABEL = "Loading project"
@@ -37,10 +38,47 @@ export function useSkeletonReveal(label: string): CSSProperties {
 const PULSE_MS = 1600
 
 /** One placeholder shape. Every bone breathes in step with every other, whenever it mounted: its phase is
- *  read off the page's own clock, so a part that arrives later never pulses against the ones beside it. */
+ *  read off the page's own clock, so a part that arrives later never pulses against the ones beside it. A
+ *  span drawn as a block, so it can stand inside a heading or a paragraph (SheetSkeleton.tsx), where a div
+ *  cannot. */
 export function Bone({ className, style }: { className: string; style?: CSSProperties }) {
   const [phase] = useState(() => -(performance.now() % PULSE_MS))
-  return <div aria-hidden className={`skeleton-bone ${className}`} style={{ ...style, animationDelay: `${phase}ms` }} />
+  return <span aria-hidden className={`skeleton-bone block ${className}`} style={{ ...style, animationDelay: `${phase}ms` }} />
+}
+
+/** How long a placeholder takes to fade out once what it waited for has landed. Matches styles.css `.skeleton-exit`. */
+const SKELETON_EXIT_MS = 160
+
+/**
+ * A placeholder that FADES OUT rather than vanishing: `children` stays drawn for SKELETON_EXIT_MS after
+ * `show` goes false, under a wrapper that fades it from wherever its own fade-in had got to. A board that
+ * lands just after the placeholder's delay catches it barely visible, so nothing pops either way, and
+ * nothing holds the content back for a minimum display time. The wrapper takes `className` for its
+ * placement; draw it where it overlays the content (absolute or fixed), so the lingering placeholder never
+ * pushes anything.
+ */
+export function SkeletonExit({ show, className, style, children }: {
+  show: boolean
+  className?: string
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  const [mounted, setMounted] = useState(show)
+  useEffect(() => {
+    if (show) {
+      setMounted(true)
+      return
+    }
+    const timer = setTimeout(() => setMounted(false), SKELETON_EXIT_MS)
+    return () => clearTimeout(timer)
+  }, [show])
+  if (!show && !mounted) return null
+  return (
+    // Leaving, it is no longer a status: what it waited for has landed, and a screen reader hears that instead.
+    <div data-skeleton-exit={show ? undefined : "leaving"} aria-hidden={show ? undefined : true} className={`skeleton-exit ${className ?? ""}`} style={style}>
+      {children}
+    </div>
+  )
 }
 
 /**
