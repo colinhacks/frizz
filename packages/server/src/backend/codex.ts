@@ -836,7 +836,7 @@ function safeReaddir(dir: string) {
   }
 }
 
-function allRolloutsByMtime(codexHome: string, cap = 4096): { path: string; mtimeMs: number }[] {
+export function allRolloutsByMtime(codexHome: string, cap = 4096): { path: string; mtimeMs: number }[] {
   const out: { path: string; mtimeMs: number }[] = []
   collectRollouts(sessionsDir(codexHome), out, { n: cap })
   // Filesystems commonly give concurrent rollouts the same coarse mtime. Keep ordering deterministic
@@ -950,7 +950,7 @@ export function readCodexThreadNames(codexHome = defaultCodexHome()): Map<string
 //     the 621 files in a 30-day window on this machine. Each would otherwise list as its own session.
 //   • THE PROJECT. `cwd` is compared against BOTH the project dir and its realpath: a rollout records
 //     the cwd the process actually had, which on macOS is `/private/tmp/x` where frizz holds `/tmp/x`.
-const FOREIGN_ROLLOUT_HEAD_BYTES = 256 * 1024 // line 1 inlines `base_instructions`; 16KB truncates it
+export const FOREIGN_ROLLOUT_HEAD_BYTES = 256 * 1024 // line 1 inlines `base_instructions`; 16KB truncates it
 export interface ForeignRolloutScan {
   cwds: readonly string[] // the project dir and any alias of it (realpath); a rollout matching ANY belongs here
   nowMs: number
@@ -968,20 +968,26 @@ export function scanForeignRollouts(scan: ForeignRolloutScan, codexHome = defaul
     if (scan.nowMs - r.mtimeMs > scan.freshMs) continue
     const id = rolloutIdOf(r.path)
     if (!id || scan.exclude.has(id)) continue
-    const meta = readSessionMeta(r.path)
-    if (!meta || !meta.cwd || !wanted.has(meta.cwd)) continue
-    // A child rollout is not a session anybody opened; it is a tool call with a transcript.
-    if (meta.threadSource === "subagent" || meta.parentThreadId) continue
-    // A rollout Frizz's own app-server wrote is never a terminal's, even once the row that names it is
-    // gone (a project deleted with its threads, then added again): `exclude` only covers live rows.
-    if (meta.originator === FRIZZ_CODEX_CLIENT_NAME) continue
+    if (!isOperatorRollout(readSessionMeta(r.path), wanted)) continue
     out.push({ id, path: r.path })
   }
   return out
 }
 
+/** Whether a rollout's `session_meta` (see parseSessionMeta) is a session the operator opened in one of
+ *  `cwds`: the filters the foreign scan applies after freshness, shared with the whole-history listing
+ *  (session-history.ts) so the two can never disagree about what counts as an outside session. */
+export function isOperatorRollout(meta: RolloutSessionMeta | undefined, cwds: ReadonlySet<string>): boolean {
+  if (!meta || !meta.cwd || !cwds.has(meta.cwd)) return false
+  // A child rollout is not a session anybody opened; it is a tool call with a transcript.
+  if (meta.threadSource === "subagent" || meta.parentThreadId) return false
+  // A rollout Frizz's own app-server wrote is never a terminal's, even once the row that names it is
+  // gone (a project deleted with its threads, then added again): `exclude` only covers live rows.
+  return meta.originator !== FRIZZ_CODEX_CLIENT_NAME
+}
+
 /** The session uuid a rollout filename ends with (`rollout-<ISO8601>-<uuid>.jsonl`), or undefined. */
-function rolloutIdOf(path: string): string | undefined {
+export function rolloutIdOf(path: string): string | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1)
   // The ISO timestamp between the prefix and the id contains hyphens too, so anchor on the TAIL: a
   // canonical uuid is the last 36 characters before `.jsonl`.
@@ -990,14 +996,12 @@ function rolloutIdOf(path: string): string | undefined {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tail) ? tail.toLowerCase() : undefined
 }
 
-/** Line 1's `session_meta` payload, reduced to the four fields the foreign scan reads. */
-function readSessionMeta(path: string): { cwd?: string; threadSource?: string; parentThreadId?: string; originator?: string } | undefined {
-  let fd: number | undefined
+/** The four fields of a rollout's `session_meta` the foreign scan reads. */
+export interface RolloutSessionMeta { cwd?: string; threadSource?: string; parentThreadId?: string; originator?: string }
+
+/** Line 1 of a rollout as its `session_meta`, or undefined when it is not one (or not whole JSON). */
+export function parseSessionMeta(line: string): RolloutSessionMeta | undefined {
   try {
-    fd = openSync(path, "r")
-    const buf = Buffer.allocUnsafe(FOREIGN_ROLLOUT_HEAD_BYTES)
-    const n = readSync(fd, buf, 0, FOREIGN_ROLLOUT_HEAD_BYTES, 0)
-    const line = buf.toString("utf8", 0, n).split("\n", 1)[0]
     const record = JSON.parse(line) as { type?: string; payload?: Record<string, unknown> }
     if (record.type !== "session_meta" || !record.payload) return undefined
     const p = record.payload
@@ -1007,6 +1011,19 @@ function readSessionMeta(path: string): { cwd?: string; threadSource?: string; p
       parentThreadId: typeof p.parent_thread_id === "string" ? p.parent_thread_id : undefined,
       originator: typeof p.originator === "string" ? p.originator : undefined,
     }
+  } catch {
+    return undefined
+  }
+}
+
+/** Line 1's `session_meta` payload, reduced to the four fields the foreign scan reads. */
+function readSessionMeta(path: string): RolloutSessionMeta | undefined {
+  let fd: number | undefined
+  try {
+    fd = openSync(path, "r")
+    const buf = Buffer.allocUnsafe(FOREIGN_ROLLOUT_HEAD_BYTES)
+    const n = readSync(fd, buf, 0, FOREIGN_ROLLOUT_HEAD_BYTES, 0)
+    return parseSessionMeta(buf.toString("utf8", 0, n).split("\n", 1)[0])
   } catch {
     return undefined
   } finally {

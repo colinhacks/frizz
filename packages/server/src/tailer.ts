@@ -31,6 +31,7 @@ import { claudeBrokerRecordPath, readBrokerRecord } from "./backend/claude-broke
 import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
 import { defaultCodexHome, readCodexThreadNames, scanForeignRollouts } from "./backend/codex.ts"
+import type { SessionHistorySources } from "./session-history.ts"
 import {
   isModelFacingCarrier, isNotificationCarrier, reportKind, blockTaskIds, parseReportBlock, relayedTaskIds,
   MAX_TRACKED_REPORTS, type QueuedReport,
@@ -819,6 +820,11 @@ export const FOREIGN_FRESH_MS = 24 * 60 * 60_000
 // Cap on concurrently-surfaced foreign threads (most-recent by mtime) — defensive against a log dir
 // holding thousands of historical sessions.
 const FOREIGN_MAX = 20
+// Cap on outside sessions kept on the board past the freshness window because the operator opened
+// them (Tailer.keepForeign). The oldest opened drops first.
+const FOREIGN_KEPT_MAX = 20
+/** One foreign session the tailer surfaces: its transcript, the agent that writes it, and its harness name. */
+export interface ForeignEntry { id: string; path: string; backend: "claude" | "codex"; title?: string }
 // Foreign discovery is a readdir + per-file stat; too costly per 1s tick, so scan at most every 5th
 // tick (~5s) plus the very first tick. Between scans the last fresh set is reused verbatim.
 const FOREIGN_SCAN_EVERY = 5
@@ -3751,6 +3757,17 @@ export interface Tailer {
   // and, more than cosmetically, because a codex session carries NO title record, so the row's name has
   // to fall back rather than wait for an `aiTitle` that is never coming.
   foreignBackend?(id: string): "claude" | "codex" | undefined
+  // Every id a registry row owns, plus the forgotten ones: what foreign discovery never surfaces. The
+  // whole-history listing (session-history.ts) applies the same exclusion. Optional like its neighbours.
+  ownedIds?(): ReadonlySet<string>
+  // Where this project's outside sessions live, for the whole-history listing (session-history.ts).
+  historySources?(): SessionHistorySources
+  // Surface an outside session older than the freshness window, outside the cap: one the operator
+  // opened from the command palette (router.ts openSession). Kept most recent first, at most
+  // FOREIGN_KEPT_MAX, in memory only, and dropped once a registry row owns its id. The caller passes
+  // only an entry the history listing itself found, which is what makes it un-forgeable. Asks for a
+  // scan on the next tick and nudges one.
+  keepForeign?(entry: ForeignEntry): void
   // Drill-in drawer lookup: a tracked or retained sub-agent's transcript path + state, or undefined if
   // unknown (never dispatched, or aged out of the retained ring). The router maps undefined → "gone".
   // `outputFormat` tells the reader which schema the file is: absent = Claude JSONL, "codex" = the
@@ -5490,7 +5507,12 @@ export function createTailer(deps: TailerDeps): Tailer {
   // file that ages out of the fresh set keeps its cached tail here but stops being reported.
   const foreignStates = new Map<string, TailState>()
   // The current fresh foreign set (mtime-desc, capped), refreshed on scan ticks and reused between.
-  let foreignFresh: { id: string; path: string; backend: "claude" | "codex"; title?: string }[] = []
+  let foreignFresh: ForeignEntry[] = []
+  // Outside sessions the operator opened from history (keepForeign), most recently opened first. They
+  // join every scan's result whatever their age, until a row owns them.
+  let foreignKept: ForeignEntry[] = []
+  // keepForeign asked for the foreign set to be read on the next whole tick, whatever its count says.
+  let foreignScanRequested = false
   let foreignScanTick = 0
   let timer: NodeJS.Timeout | null = null
   let stopped = false
@@ -6880,7 +6902,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     // dirty), then tail every fresh one (reusing the cached set between scans). Never on a narrow tick:
     // no event names a foreign thread, and counting nudges here put the scan on the event rate.
     if (!only) {
-      if (opts.scan || foreignScanTick % FOREIGN_SCAN_EVERY === 0) {
+      if (opts.scan || foreignScanRequested || foreignScanTick % FOREIGN_SCAN_EVERY === 0) {
+        foreignScanRequested = false
         // BOTH agents' terminals, tagged with the backend that has to FOLD each one — a rollout put
         // through the Claude parser yields a silent empty thread, not an error. Claude first so that if
         // the two ever exceed the cap together it is the codex tail that is dropped: Claude's scan is the
@@ -6889,6 +6912,14 @@ export function createTailer(deps: TailerDeps): Tailer {
           ...scanForeign(nowMs).map((f) => ({ ...f, backend: "claude" as const })),
           ...scanForeignCodex(nowMs).map((f) => ({ ...f, backend: "codex" as const })),
         ].slice(0, FOREIGN_MAX)
+        // Then the sessions opened from history, whatever their age and past the cap: each is something
+        // the operator asked for by name. One a row now owns (adopted by a message, or forgotten) leaves.
+        if (foreignKept.length) {
+          const owned = registeredIds()
+          foreignKept = foreignKept.filter((k) => !owned.has(k.id))
+          const listed = new Set(next.map((f) => f.id))
+          for (const k of foreignKept) if (!listed.has(k.id)) next.push(k)
+        }
         if (!sameForeign(next, foreignFresh)) dirty = true
         foreignFresh = next
       }
@@ -7348,6 +7379,24 @@ export function createTailer(deps: TailerDeps): Tailer {
     // as the last scan's result — recomputed at most every FOREIGN_SCAN_EVERY ticks.
     foreignIds: () => foreignFresh.map((f) => f.id),
     foreignBackend: (id) => foreignFresh.find((f) => f.id === id)?.backend,
+    ownedIds: () => registeredIds(),
+    historySources: () => {
+      const cwds = new Set<string>()
+      if (deps.project.dir) {
+        cwds.add(deps.project.dir)
+        try {
+          cwds.add(realpathSync(deps.project.dir))
+        } catch {
+          // an unreadable project dir simply contributes no alias
+        }
+      }
+      return { logDir, cwds: [...cwds], codexHome: deps.codexHome ?? defaultCodexHome() }
+    },
+    keepForeign(entry) {
+      foreignKept = [entry, ...foreignKept.filter((k) => k.id !== entry.id)].slice(0, FOREIGN_KEPT_MAX)
+      foreignScanRequested = true
+      nudge()
+    },
     subAgent: subAgentLookup,
     subAgentContextWindow,
     subAgentByTaskId,

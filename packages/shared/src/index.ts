@@ -5830,6 +5830,52 @@ export const BoardDonePage = z.object({
 })
 export type BoardDonePage = z.infer<typeof BoardDonePage>
 
+/** Whether `text` holds every whitespace-separated word of `query`, ignoring case, in any order: how the
+ *  command palette's search matches an older session by its title (`searchSessions`). An empty query matches. */
+export function matchesEveryWord(text: string, query: string): boolean {
+  const hay = text.toLowerCase()
+  return query.toLowerCase().split(/\s+/).every((word) => !word || hay.includes(word))
+}
+
+/** Where a page of `searchSessions` stopped: the last session's mtime (ms) and id, newest first. */
+export const SessionSearchCursor = z.object({ at: z.number(), id: z.string().min(1).max(200) })
+export type SessionSearchCursor = z.infer<typeof SessionSearchCursor>
+
+/** `searchSessions`: the project's OUTSIDE sessions (the operator's own Claude or Codex terminal sessions,
+ *  which the board shows read-only for a day) that the board does not show, whatever their age, whose
+ *  title holds every word of `query` (matchesEveryWord), newest first, strictly after `before`. */
+export const SessionSearchInput = z.object({
+  query: z.string().trim().min(1).max(200),
+  limit: z.number().int().min(1).max(100),
+  before: SessionSearchCursor.optional(),
+}).strict()
+export type SessionSearchInput = z.infer<typeof SessionSearchInput>
+export const OlderSession = z.object({
+  /** The session id, which is also the thread id it gets once opened. */
+  id: z.string(),
+  backend: z.enum(["claude", "codex"]),
+  /** The board's title rule for an outside session (board.ts foreignThreadView). */
+  title: z.string(),
+  /** True when the title is not the harness's own name, as a ThreadView's `titleAuto`. */
+  titleAuto: z.boolean(),
+  /** ISO time the transcript last changed. */
+  modifiedAt: z.string(),
+})
+export type OlderSession = z.infer<typeof OlderSession>
+export const SessionSearchResult = z.object({
+  sessions: z.array(OlderSession),
+  /** Where the next page starts; absent at the end. */
+  next: SessionSearchCursor.optional(),
+})
+export type SessionSearchResult = z.infer<typeof SessionSearchResult>
+
+/** `openSession`: put one outside session the history found on the board, whatever its age. `slug` is the
+ *  thread it is drawn as (its session id). */
+export const OpenSessionInput = z.object({ id: z.string().min(1).max(200) }).strict()
+export type OpenSessionInput = z.infer<typeof OpenSessionInput>
+export const OpenSessionResult = z.object({ slug: z.string() })
+export type OpenSessionResult = z.infer<typeof OpenSessionResult>
+
 /** `boardThreads`: threads by slug, whatever window the page's board holds — each with the threads it is
  *  a child of, so a thread opened by its address can name its parent. A slug the board has not is left out. */
 export const BoardThreadsInput = z.object({ slugs: z.array(z.string().min(1).max(300)).min(1).max(100) }).strict()

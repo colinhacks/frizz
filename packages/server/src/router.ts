@@ -3,6 +3,7 @@ import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
+import { createSessionHistory, searchHistory } from "./session-history.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
   BoardSnapshot,
@@ -10,6 +11,10 @@ import {
   BoardDeltasInput,
   BoardDoneInput,
   BoardDonePage,
+  SessionSearchInput,
+  SessionSearchResult,
+  OpenSessionInput,
+  OpenSessionResult,
   BoardThreadsInput,
   BoardThreadsResult,
   BoardDeltasResult,
@@ -1114,6 +1119,13 @@ export function createRouter(ctx: AppContext) {
   const thisProject = { id: ctx.project.id, dir: ctx.project.dir }
   // Fork names chosen but not yet on a row (forkThread).
   const forkTitlesInFlight = new Set<string>()
+
+  // EVERY OUTSIDE SESSION OF THIS PROJECT, WHATEVER ITS AGE (session-history.ts): what the palette's
+  // `searchSessions` searches and `openSession` opens. The tailer says where they live and which ids a row
+  // owns, so the listing applies the scans' own exclusions; one without those hooks has no history.
+  const sessionHistory = ctx.tailer.historySources && ctx.tailer.ownedIds
+    ? createSessionHistory({ sources: () => ctx.tailer.historySources!(), ownedIds: () => ctx.tailer.ownedIds!() })
+    : undefined
   // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
   // project its board was opened with, so the list runs no `git` per project.
   const projectCards = (): ProjectCard[] => {
@@ -3203,6 +3215,44 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => {
         const board = await ctx.board.snapshot()
         return input.query !== undefined ? doneMatching(board, input.query, input.limit, input.before) : doneAfter(board, input.before, input.limit)
+      },
+    }),
+
+    // The OUTSIDE sessions the board does not show — older than its day, or past its cap — whose title
+    // holds every word of the query: the command palette's "Older sessions". Newest first, paged.
+    searchSessions: query({
+      input: SessionSearchInput,
+      output: SessionSearchResult,
+      handler: async ({ input }) => {
+        if (!sessionHistory) return { sessions: [] }
+        const page = searchHistory(await sessionHistory.list(), input.query, input.limit, input.before, new Set(ctx.tailer.foreignIds()))
+        return {
+          sessions: page.sessions.map((s) => ({ id: s.id, backend: s.backend, title: s.title, titleAuto: s.titleAuto, modifiedAt: new Date(s.modifiedMs).toISOString() })),
+          ...(page.next ? { next: page.next } : {}),
+        }
+      },
+    }),
+
+    // Put one of those sessions on the board, whatever its age, as the read-only outside thread a fresh one
+    // is; a message to it then adopts it exactly as it adopts a fresh one (promoteExternalSession). Only an
+    // id the history ITSELF lists for this project is taken, for the same reason that adoption only takes
+    // a session the tailer lists: a caller cannot name an arbitrary uuid onto the board.
+    openSession: mutation({
+      input: OpenSessionInput,
+      output: OpenSessionResult,
+      handler: async ({ input }) => {
+        if (ctx.tailer.foreignIds().includes(input.id)) return { slug: input.id }
+        const found = sessionHistory && (await sessionHistory.list()).find((s) => s.id === input.id)
+        if (!found || !ThreadSlug.safeParse(found.id).success) throw new Error("No outside session of this project has that id")
+        ctx.tailer.keepForeign?.({
+          id: found.id,
+          path: found.path,
+          backend: found.backend,
+          // Codex's own name lives in a sidecar the fold cannot see, so it rides with the entry, as the scan
+          // hands it over. Claude names itself inside the transcript, which the fold reads.
+          ...(found.backend === "codex" && !found.titleAuto ? { title: found.title } : {}),
+        })
+        return { slug: found.id }
       },
     }),
 
