@@ -50,6 +50,7 @@ import {
 import { askAside } from "../lib/aside.ts"
 import { offersFork } from "../lib/forkDividers.ts"
 import { useThreadSnapshot } from "../hooks.ts"
+import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 
 // INLINE COMMENTS, DRAWN. lib/transcriptComments.ts says what a comment is and what a send carries; this
 // draws them on a thread's surface: the Comment button over a selection in an agent message, the highlight
@@ -1037,8 +1038,7 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.style.height = "0px"
-    el.style.height = `${Math.min(el.scrollHeight, touch ? 160 : 220)}px`
+    fitTextareaHeight(el, (collapsed) => Math.min(collapsed.scrollHeight, touch ? 160 : 220))
   }, [value, touch])
   // A new comment takes the caret; one shown because the pointer came by does not take it from the prompt box.
   useEffect(() => {

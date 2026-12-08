@@ -15,6 +15,7 @@ import { VSpace } from "./components/rhythm.tsx"
 import { BoxSpinner, STATUS_BOX } from "./components/BoxSpinner.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { HEADER_ICON_CLASS } from "./lib/headerIcon.ts"
+import { fitTextareaHeight } from "./lib/textareaHeight.ts"
 import "./styles.css"
 
 // MOCKUP SHEET — INLINE COMMENTS ON THE TRANSCRIPT: select a passage, leave a comment on it, and it
@@ -65,8 +66,7 @@ function CommentEditor({ initial, editing, focus, onSave, onCancel }: { initial:
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.style.height = "0px"
-    el.style.height = `${el.scrollHeight}px`
+    fitTextareaHeight(el, (collapsed) => collapsed.scrollHeight)
   }, [value])
   useEffect(() => {
     if (focus) ref.current?.focus({ preventScroll: true })
