@@ -54,7 +54,8 @@ export async function readAntigravityManifest(fetchImpl: typeof globalThis.fetch
   const raw = await response.json() as Partial<Record<keyof AntigravityManifest, unknown>>
   const { version, url, sha512 } = raw
   if (typeof version !== "string" || !/^\d+(\.\d+){1,3}$/u.test(version)) throw new Error("Antigravity's release manifest names no version Frizz reads")
-  if (typeof url !== "string" || !url.startsWith("https://")) throw new Error("Antigravity's release manifest names no https download")
+  // https, or a loopback server of a verification's own (ANTIGRAVITY_MANIFEST_ENV). The sha512 guards either.
+  if (typeof url !== "string" || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:/])/u.test(url)) throw new Error("Antigravity's release manifest names no https download")
   if (typeof sha512 !== "string" || !/^[0-9a-f]{128}$/iu.test(sha512)) throw new Error("Antigravity's release manifest carries no sha512")
   return { version, url, sha512: sha512.toLowerCase() }
 }
