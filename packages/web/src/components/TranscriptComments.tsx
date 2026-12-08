@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { smoothScrollIntoView } from "../lib/smoothScroll.ts"
 import { createPortal } from "react-dom"
 import { ChevronDown, ChevronRight, ChevronUp, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
 import type { TranscriptEdit } from "@frizz/shared"
@@ -669,7 +670,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         frame = 0
         if ("id" in reveal) {
           const range = ranges.current.get(reveal.id)
-          if (range) return elementOf(range.startContainer)?.scrollIntoView({ block: "center", behavior: "smooth" })
+          if (range) return smoothScrollIntoView(elementOf(range.startContainer), { block: "center" })
         } else {
           // No edit before the send holds the rows (an earlier page not loaded): nothing to look for.
           if (!reveal.edit) return
@@ -679,7 +680,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
             lit = rows
             for (const row of rows) row.setAttribute("data-comment-flash", "")
             unlight = setTimeout(() => lit.forEach((row) => row.removeAttribute("data-comment-flash")), FLASH_MS)
-            return rows[0].scrollIntoView({ block: "center", behavior: "smooth" })
+            return smoothScrollIntoView(rows[0], { block: "center" })
           }
         }
         if (++tries < 30) frame = requestAnimationFrame(look)
@@ -703,7 +704,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
       }
       if (range) setFlash(range)
     }
-    elementOf(range?.startContainer ?? null)?.scrollIntoView({ block: "center", behavior: "smooth" })
+    smoothScrollIntoView(elementOf(range?.startContainer ?? null), { block: "center" })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one scroll per request, keyed by its seq
   }, [reveal?.seq])
   useEffect(() => {

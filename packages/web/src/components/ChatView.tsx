@@ -155,6 +155,7 @@ import {
 import { fetchEarlierPage } from "../lib/loadEarlier.ts"
 import { TRANSCRIPT_TOP_EVENT } from "../lib/transcriptTop.ts"
 import { applyHeldCorrectionsUnlessReaderScrolls, isIOSWebKit } from "../lib/iosWebKit.ts"
+import { markSmoothScroll, smoothScrollInFlight } from "../lib/smoothScroll.ts"
 import { buildVirtualTranscriptMessageRows, earlierLoadGate, initialTranscriptOffset, NO_READER_SCROLL, nextReaderScroll, nextTailFollow, readerMovement, TAIL_FOLLOW_PX, tailFollowBand, tailHold, type ReaderScroll, type VirtualTranscriptMessageRow } from "../lib/virtualTranscript.ts"
 import { withoutRedundantRestDividers } from "../lib/restDividers.ts"
 import { answerSteps } from "../lib/answerSheet.ts"
@@ -1811,8 +1812,11 @@ function VirtualizedThreadTranscript({
   // thread at rest (logs/open-jumps.jsonl, 2026-12-04 to 12-08: 267px, 392px, 534px), and a headless open of
   // a copy of one did it twice in its first 2.2s (472px, then 267px). Safari drops a write only while a
   // flick glides, so a correction is held back only while the reader's finger or its glide moves the scroll,
-  // and otherwise is written in the frame that asked for it, which is what the library's own flush writes.
-  useLayoutEffect(() => applyHeldCorrectionsUnlessReaderScrolls(virtualizer, readerTouchScrolling), [readerTouchScrolling, virtualizer])
+  // or while a smooth jump the page asked for (to a question, to a comment) is on its way, which an instant
+  // write would cut short (lib/smoothScroll). Otherwise it is written in the frame that asked for it, which is
+  // what the library's own flush writes.
+  const holdCorrections = useCallback(() => readerTouchScrolling() || smoothScrollInFlight(transcriptRef.current), [readerTouchScrolling, transcriptRef])
+  useLayoutEffect(() => applyHeldCorrectionsUnlessReaderScrolls(virtualizer, holdCorrections), [holdCorrections, virtualizer])
   // The library's own test for saving a correction up (virtual-core's `applyScrollAdjustment`): any scroll in
   // flight, the page's own included, a finger down, or one lifted under 150ms ago.
   const iosHoldsCorrections = useCallback(
@@ -2748,6 +2752,8 @@ function VirtualizedThreadTranscript({
     if (mounted) {
       releaseClaim(claimRef.current)
       const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      // A smooth jump holds the corrections that would cut it short (lib/smoothScroll).
+      if (!reduced) markSmoothScroll(scroller)
       scroller.scrollTo({ top: targetTopFor(mounted), behavior: reduced ? "instant" : "smooth" })
       flashQuestionCard(mounted)
       if (reduced) syncTailFollow()

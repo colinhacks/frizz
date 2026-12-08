@@ -16,7 +16,7 @@ function virtualizer() {
     observeElementRect: () => undefined,
     observeElementOffset: () => undefined,
   })
-  const library = instance as unknown as { _iosDeferredAdjustment: number; _scrollToOffset: unknown; getMaxScrollOffset: unknown }
+  const library = instance as unknown as { _iosDeferredAdjustment: number; _scrollToOffset: unknown; getMaxScrollOffset: unknown; getVirtualDistanceFromEnd: () => number }
   return { instance, library, writes }
 }
 
@@ -25,6 +25,7 @@ test("virtual-core still keeps the members the hook relies on", () => {
   assert.equal(library._iosDeferredAdjustment, 0)
   assert.equal(typeof library._scrollToOffset, "function")
   assert.equal(typeof library.getMaxScrollOffset, "function")
+  assert.equal(typeof library.getVirtualDistanceFromEnd, "function")
 })
 
 test("a correction held back while nothing but the page scrolls is written at once", () => {
@@ -49,12 +50,28 @@ test("a correction held back under the reader's finger or glide waits for the li
   assert.deepEqual(writes, [210])
 })
 
-test("a pull up at the very bottom is dropped, as the library's flush drops it", () => {
+test("a pull up at the very bottom is dropped once its batch has measured, as the library's flush drops it", async () => {
   const { library, writes } = virtualizer()
+  library.getVirtualDistanceFromEnd = () => 0
   applyHeldCorrectionsUnlessReaderScrolls(library, () => false)
   library._iosDeferredAdjustment += -40
+  await Promise.resolve()
   assert.deepEqual(writes, [])
   assert.equal(library._iosDeferredAdjustment, 0)
+})
+
+// A row above shrinking and a row on screen growing in one batch: the pull is judged against the bottom the
+// batch leaves, which the DOM does not show yet.
+test("a pull up at the old bottom is written once its batch has made room for it", async () => {
+  const { library, writes } = virtualizer()
+  let fromEnd = 0
+  library.getVirtualDistanceFromEnd = () => fromEnd
+  applyHeldCorrectionsUnlessReaderScrolls(library, () => false)
+  library._iosDeferredAdjustment += -40
+  fromEnd = 60
+  assert.deepEqual(writes, [])
+  await Promise.resolve()
+  assert.deepEqual(writes, [-40])
 })
 
 test("hooking twice changes nothing", () => {
