@@ -1718,7 +1718,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
       // queue server-side, so its card — the only surface that renders a question — is gone until the
       // wake. The mark can no longer say [?] (it would advertise a card nobody can open), so the tooltip
       // is where the unanswered ask stays legible until then.
-      return { node: parkMark, tip: popover(t, hasOpenAsk(t) ?`${parked}\nA question is unanswered behind this park` : parked) }
+      return { node: parkMark, tip: popover(t, hasOpenAsk(t) ? `${parked}\nA question is unanswered behind this park` : parked) }
     }
     // A usage-limit park is NOT in this family any more (2026-08-31): a limit kill queues as a failed
     // thread and wears the yellow "limit" mark above. What still reaches this arm with a limitPause set
