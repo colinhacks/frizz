@@ -16,7 +16,7 @@ import {
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
 import { effortLabel } from "../lib/options.ts"
-import { notInstalledSummary, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
+import type { NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -544,14 +544,12 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
         className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover"
       >
         <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted">
-          {/* Wraps rather than truncates: cut at a phone's width, the line lost its "and 7 more". */}
-          <span className="min-w-0 flex-1 py-2.5">{notInstalledSummary(agents)}</span>
+          <span className="min-w-0 flex-1 truncate">Not installed</span>
           <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
         </span>
       </button>
       {open && (
-        <ul aria-label="Supported agents not installed here" className="pb-2">
-          <li className="px-[18px] pb-1 text-[13px] leading-[18px] text-muted">Install one and it joins this menu</li>
+        <ul aria-label="Not installed" className="pb-2">
           {agents.map((agent) => {
             const body = (
               <>

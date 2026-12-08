@@ -2,8 +2,8 @@ import { ANTIGRAVITY_INSTALL_URL, type AcpAgent } from "@frizz/shared"
 
 // The agents Frizz can run that this machine has not installed. The model menu lists only what is on the
 // server's PATH (dispatchProfileGroups), so without this nobody learns that Antigravity, Gemini CLI or
-// Copilot CLI would work here until they read the README. The menu names them in one quiet line at its
-// foot, each linked to its install page, and drops one the moment its command turns up on PATH.
+// Copilot CLI would work here until they read the README. The menu names them under one quiet "Not installed"
+// row at its foot, each linked to its install page, and drops one the moment its command turns up on PATH.
 
 export interface NotInstalledAgent {
   id: string
@@ -28,11 +28,3 @@ export function notInstalledAgents(acpAgents: readonly AcpAgent[], antigravityIn
   ]
 }
 
-/** The line's text: "Also supported: Antigravity", "… Antigravity and OpenCode", "… Antigravity, OpenCode and 7 more". */
-export function notInstalledSummary(agents: readonly NotInstalledAgent[]): string {
-  const [first, second] = agents
-  if (!first) return ""
-  if (!second) return `Also supported: ${first.label}`
-  if (agents.length === 2) return `Also supported: ${first.label} and ${second.label}`
-  return `Also supported: ${first.label}, ${second.label} and ${agents.length - 2} more`
-}
