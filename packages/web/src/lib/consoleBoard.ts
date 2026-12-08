@@ -1,3 +1,5 @@
+import { useLayoutEffect } from "react"
+import { useLocation, useNavigate } from "react-router"
 import { proxy, useSnapshot } from "valtio"
 import type { ThreadView } from "@frizz/shared"
 import { activeBandThread, boardQueuedThread } from "@frizz/shared"
@@ -7,6 +9,9 @@ import { CONSOLE_BAND_SCOPE, readBandFolds, setBandFolded, type FoldingBand } fr
 import type { PendingDispatchEntry } from "./pendingDispatch.ts"
 import { partitionBoard } from "./boardPartition.ts"
 import { keyProject } from "./threadKey.ts"
+import { isConsolePath } from "./base-path.ts"
+import { useIsMobile } from "./mobile.ts"
+import { withQueryParam } from "./queryParam.ts"
 
 // THE CONSOLE'S BANDS AND ITS TWO GROUPINGS.
 //
@@ -48,6 +53,27 @@ function readGroup(): ConsoleGroup {
   }
 }
 
+// THE GROUPING IS IN THE CONSOLE'S ADDRESS, `group=status` or `group=project` (maintainer 2026-12-08, after
+// the project rail's show/hide moved into the URL: yes to the grouping as well), so a reload, Back and a
+// copied link open the Console grouped as it was being read. Always written, whichever it is: a link copied
+// to another browser must not open on that browser's own last pick. The last one picked in this browser is
+// still remembered, and is what an address with no grouping (a plain `/console`) opens on. On a desktop
+// only: a phone's Console has no grouping to show.
+
+/** The query parameter that names the Console's grouping. */
+export const GROUP_PARAM = "group"
+
+/** The grouping an address's query names, or null. */
+export function groupParam(search: string): ConsoleGroup | null {
+  const value = new URLSearchParams(search).get(GROUP_PARAM)
+  return value === "status" || value === "project" ? value : null
+}
+
+/** The grouping a Console page opens on: the address's, or the last one picked in this browser. */
+export function groupOnArrival(search: string, remembered: ConsoleGroup): ConsoleGroup {
+  return groupParam(search) ?? remembered
+}
+
 /** "By status"'s bands that fold: Snoozed and Done. */
 export type ConsoleFoldedBand = "snoozed" | "done"
 
@@ -66,7 +92,7 @@ function rememberedShown(): Record<ConsoleFoldedBand, number> {
 }
 
 const state = proxy({
-  group: typeof window === "undefined" ? ("project" as ConsoleGroup) : readGroup(),
+  group: typeof window === "undefined" ? ("project" as ConsoleGroup) : groupOnArrival(isConsolePath(location.pathname) ? location.search : "", readGroup()),
   /** Projects whose running rows are expanded past RUNNING_CAP. This visit's, not remembered. */
   expanded: {} as Record<string, boolean>,
   /** How many rows each folded band shows; 0 is collapsed, the default. Open or not is remembered. */
@@ -77,6 +103,7 @@ export function useConsoleGroup(): ConsoleGroup {
   return useSnapshot(state).group
 }
 
+/** Pick a grouping: shown now, written into the address (useConsoleGroupAddress), and remembered. */
 export function setConsoleGroup(group: ConsoleGroup): void {
   state.group = group
   try {
@@ -84,6 +111,29 @@ export function setConsoleGroup(group: ConsoleGroup): void {
   } catch {
     // Not remembered, but it holds for this page.
   }
+}
+
+/**
+ * Keep the Console's grouping and its address agreeing: read on arrival, written whenever the two differ (a
+ * pick, or a move whose link did not name it). ConsoleRoute (routes.tsx) calls it. Layout effects, so the
+ * sidebar is grouped as the address says before anything paints.
+ */
+export function useConsoleGroupAddress(): void {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const phone = useIsMobile()
+  const group = useSnapshot(state, { sync: true }).group
+  useLayoutEffect(() => {
+    if (!phone) state.group = groupOnArrival(location.search, readGroup())
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only an arrival is read here; a pick is the next effect's
+  }, [location.key])
+  useLayoutEffect(() => {
+    if (phone || groupParam(location.search) === state.group) return
+    navigate(
+      { pathname: location.pathname, search: withQueryParam(location.search, GROUP_PARAM, state.group), hash: location.hash },
+      { replace: true, state: location.state },
+    )
+  }, [location, phone, group, navigate])
 }
 
 export function useRunningExpanded(project: string): boolean {

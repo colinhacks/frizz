@@ -19,6 +19,7 @@ import { RAIL_WIDTH_QUERY, useProjectRailAddress, useProjectRailOnPage, useProje
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
+import { useConsoleGroupAddress } from "./lib/consoleBoard.ts"
 import { useIsMobile } from "./lib/mobile.ts"
 import { useMediaQuery } from "./lib/mediaQuery.ts"
 import { opensLastBoard, phoneHome, projectsPageFrom, projectsPageState, rememberedPhoneScope } from "./lib/phoneScope.ts"
@@ -347,6 +348,8 @@ function ConsoleRoute() {
   // Which projects the feed connects to: the server's open ones, in rail order (lib/consoleProjects.ts).
   useConsoleFeedProjects()
   useRouteToStore()
+  // Grouped by project or by status, the Console says which in its address (lib/consoleBoard.ts).
+  useConsoleGroupAddress()
   // Arriving here by any door makes the Console the home that is kept — the grid's Console link, a
   // bookmark, a link — so a bare `/` comes back to it. The houses do not: they always go to the grid
   // (lib/homeView.ts).

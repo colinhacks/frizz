@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ThreadView } from "@frizz/shared"
-import { consoleCardOrder, consoleDone, consolePinPlacements, consoleSnoozed, projectBlocks } from "./consoleBoard.ts"
+import { consoleCardOrder, consoleDone, consolePinPlacements, consoleSnoozed, groupOnArrival, groupParam, projectBlocks } from "./consoleBoard.ts"
+import { withQueryParam } from "./queryParam.ts"
 
 const t = (id: string): ThreadView => ({ id }) as ThreadView
 const pinned = (id: string, pinnedAt: string, over: Partial<ThreadView> = {}): ThreadView =>
@@ -150,4 +151,22 @@ test("Done is the same list across deltas that leave every finished thread alone
   const next = [...settled, session("a~open", { lastAssistantAt: "2026-10-02T00:00:00.000Z" })]
   assert.equal(consoleDone(next), done)
   assert.deepEqual(done.map((x) => x.id), ["b~2", "a~1"])
+})
+
+// THE GROUPING IS IN THE CONSOLE'S ADDRESS (2026-12-08): the address's wins, and a plain `/console` opens on
+// the last one picked in this browser.
+test("the Console's grouping is read from its address, and a plain address opens on the remembered one", () => {
+  assert.equal(groupParam("?group=status"), "status")
+  assert.equal(groupParam("?thread=a~b&group=project"), "project")
+  assert.equal(groupParam("?group=sideways"), null)
+  assert.equal(groupOnArrival("?group=status", "project"), "status")
+  assert.equal(groupOnArrival("?thread=a~b", "status"), "status")
+  assert.equal(groupOnArrival("", "project"), "project")
+})
+
+test("writing it keeps the rest of the query as it is spelled", () => {
+  assert.equal(withQueryParam("?thread=billing~retry", "group", "status"), "?thread=billing~retry&group=status", "a Console key keeps its ~")
+  assert.equal(withQueryParam("?group=status&projects=hidden", "group", "project"), "?projects=hidden&group=project")
+  assert.equal(withQueryParam("?group=status", "group", null), "")
+  assert.equal(withQueryParam("", "group", "project"), "?group=project")
 })

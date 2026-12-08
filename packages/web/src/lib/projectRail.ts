@@ -10,6 +10,7 @@ import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { isGridAddress } from "./router.ts"
 import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
+import { withQueryParam } from "./queryParam.ts"
 
 /**
  * The last answer the server gave, so the FIRST paint can be the right one.
@@ -103,14 +104,9 @@ export function projectsParam(search: string): ProjectRailChoice | null {
   return value === "shown" || value === "hidden" ? value : null
 }
 
-/**
- * `search` stating `choice` ("default": no parameter), every other part kept as it is spelled. Not through
- * URLSearchParams' serializer, which writes a Console key's `~` as `%7E` (lib/router.ts withThreadParam).
- */
+/** `search` stating `choice` ("default": no parameter), every other part kept as it is spelled. */
 export function withProjectsParam(search: string, choice: ProjectRailChoice): string {
-  const kept = search.replace(/^\?/, "").split("&").filter((part) => part !== "" && part.split("=")[0] !== PROJECTS_PARAM)
-  if (choice !== "default") kept.push(`${PROJECTS_PARAM}=${choice}`)
-  return kept.length > 0 ? `?${kept.join("&")}` : ""
+  return withQueryParam(search, PROJECTS_PARAM, choice === "default" ? null : choice)
 }
 
 /** Is the rail shown under `choice`, with the setting on or off? */

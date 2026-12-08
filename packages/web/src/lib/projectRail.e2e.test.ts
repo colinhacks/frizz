@@ -366,7 +366,8 @@ test("the rail's knob hides it on this page through its address, not the setting
     await page.click('[data-project-rail-toggle="shown"]')
     await railIs(false)
     await page.waitForFunction(() => new URLSearchParams(location.search).get("projects") === "hidden", { timeout: 5_000 })
-    await page.click('[data-status-row] button[aria-label="Settings"]')
+    // With the rail hidden, the gear is the status row's (useProjectRailShowing).
+    await (await page.waitForSelector('[data-status-row] button[aria-label="Settings"]', { timeout: 10_000 }))!.click()
     await page.waitForFunction(() => {
       const panel = document.querySelector<HTMLElement>("[data-settings-panel]")
       return panel !== null && panel.getAnimations().length === 0 && getComputedStyle(panel).opacity === "1" && Math.abs(panel.getBoundingClientRect().right - innerWidth) < 0.5
@@ -382,5 +383,71 @@ test("the rail's knob hides it on this page through its address, not the setting
   } finally {
     await browser.close()
     await set({ projectRail: current.projectRail, projectRailStyle: current.projectRailStyle })
+  }
+})
+
+// THE CONSOLE'S GROUPING IS IN ITS ADDRESS TOO (maintainer 2026-12-08), always written, so a reload, Back and
+// a link opened in another browser keep it; a plain `/console` opens on the last one picked in this browser.
+test("the Console's grouping is in its address, and a plain /console opens on the last one picked", {
+  skip: !baseUrl,
+  timeout: 180_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 })
+    const group = () => page.evaluate(() => new URLSearchParams(location.search).get("group"))
+    const chip = '[data-console-sidebar] [data-rail-view-chip="group"]'
+    const pick = async (to: "status" | "project") => {
+      await page.click(chip)
+      await page.waitForSelector(`[data-rail-view-option="${to}"]`)
+      await page.click(`[data-rail-view-option="${to}"]`)
+      await page.waitForFunction((to) => new URLSearchParams(location.search).get("group") === to, { timeout: 5_000 }, to)
+    }
+
+    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
+    await page.evaluate(() => localStorage.setItem("frizz:console-group", "project"))
+    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
+    await page.waitForSelector(chip, { timeout: 15_000 })
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("group") === "project", { timeout: 5_000 })
+
+    // A thread first, so Back has an entry from before the pick.
+    await page.waitForSelector("[data-sidebar-row-link]", { timeout: 15_000 })
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-sidebar-row-link]")!.click())
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("thread") !== null, { timeout: 10_000 })
+    await pick("status")
+    const picked = await page.evaluate(() => location.pathname + location.search)
+    assert.ok(picked.includes("thread="), "the thread stays open")
+    await page.waitForSelector('[data-band-header="snoozed"]', { timeout: 5_000 })
+
+    await page.reload({ waitUntil: "networkidle2" })
+    await page.waitForSelector('[data-band-header="snoozed"]', { timeout: 15_000 })
+    assert.equal(await group(), "status", "a reload keeps it")
+
+    await page.goBack()
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("thread") === null, { timeout: 10_000 })
+    await page.waitForFunction(() => document.querySelector('[data-band-header="snoozed"]') === null, { timeout: 5_000 })
+    assert.equal(await group(), "project", "Back is the grouping that entry had")
+
+    // A link opened in a browser that remembers the other grouping opens on the link's.
+    const fresh = await browser.createBrowserContext()
+    const other = await fresh.newPage()
+    await other.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 })
+    await other.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
+    await other.evaluate(() => localStorage.setItem("frizz:console-group", "project"))
+    await other.goto(`${baseUrl}${picked}`, { waitUntil: "networkidle2" })
+    await other.waitForSelector('[data-band-header="snoozed"]', { timeout: 15_000 })
+    await fresh.close()
+
+    // A plain /console opens on the last one picked here.
+    await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("group") === "status", { timeout: 10_000 })
+    await pick("project")
+    assert.deepEqual(errors, [], "no page errors")
+  } finally {
+    await browser.close()
   }
 })
