@@ -440,9 +440,11 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
      * The relay reads who owns a name from a copy that can lag the registrar, and it closes the board when
      * that copy names a key other than the one the board proved. On 2026-12-08 the first launch that
      * bound a machine's ML-DSA key was closed with 4003 twenty seconds after connecting, and the phone
-     * could not reach the board until the launcher was restarted, by hand, 13 minutes later. A renewal is
-     * the registrar's own answer: refused means another key really holds the name, and the board stops.
-     * Reconnecting cannot let anything in that the relay would not: it checks every handshake itself.
+     * could not reach the board until the launcher was restarted, by hand, 13 minutes later (the relay's
+     * side of it: Board.fetch in packages/relay/src/worker.ts). A renewal is the registrar's own answer:
+     * refused means another key really holds the name, and the board stops. A registrar that cannot answer
+     * refuses nothing, so the board reconnects. Reconnecting cannot let anything in that the relay would
+     * not: it checks every handshake itself.
      */
     const giveUpUnlessStillOwned = (message: string) => {
       if (retryHandle !== undefined) {
