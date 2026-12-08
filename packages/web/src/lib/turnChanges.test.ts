@@ -4,7 +4,7 @@ import type { TranscriptEdit, TranscriptToolCall } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages, editedFileCount } from "./toolActivity.ts"
 import { inTranscriptOrder, messageEditKeys, messageEdits, sentCommentEdit, type TranscriptComment } from "./transcriptComments.ts"
-import { leadOffset, leadProse, turnChanges } from "./turnChanges.ts"
+import { leadOffset, leadProse, turnChanges, turnFileCards } from "./turnChanges.ts"
 
 const edit = (file: string, old: string, next: string): TranscriptEdit => ({ file, old, new: next })
 const editCall = (e: TranscriptEdit, over: Partial<TranscriptToolCall> = {}): TranscriptToolCall => ({ name: "Edit", detail: e.file, edit: e, status: "completed", ...over })
@@ -176,4 +176,18 @@ test("the prose an edit stands after is what its message draws as prose: not an 
   assert.ok(blocks.every((md) => !md.includes("shot.png")), JSON.stringify(blocks))
   assert.deepEqual(blocks.map((md) => md.trim()), ["Shot first.", "Then the fix.", "And a second part."])
   assert.equal(leadOffset(lead, (md) => md.trim().length), "Shot first.".length + "Then the fix.".length + "And a second part.".length)
+})
+
+test("a file a multi-file patch wrote and a later Edit wrote again draws the patch beside its merged card", () => {
+  // Pullfrog on #263: the merged card alone hid the patch's change to src/b.ts.
+  const patch = call("Edit", { detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], input: "*** Begin Patch\n*** Update File: src/a.ts\n…" })
+  const later = editCall(edit("src/b.ts", "x", "y"))
+  const [{ files }] = changes([human("h1"), tools("t0", [patch, later]), say("s1", "Patched both, then fixed b.", true)])
+  const b = files.find((f) => f.file === "src/b.ts")!
+  assert.deepEqual(turnFileCards(b), [{ kind: "call", tool: patch }, { kind: "edits" }])
+  // A file with edits and nothing else is its merged card alone; a file with no edit, its last call.
+  const a = files.find((f) => f.file === "src/a.ts")!
+  assert.deepEqual(turnFileCards(a), [{ kind: "call", tool: patch }])
+  const plain = changes([human("h1"), tools("t0", [later, editCall(edit("src/b.ts", "y", "z"))]), say("s1", "Done.", true)])[0].files[0]
+  assert.deepEqual(turnFileCards(plain), [{ kind: "edits" }])
 })

@@ -167,3 +167,29 @@ export function leadProse(lead: readonly string[]): string[] {
 export function leadOffset(lead: readonly string[], measure: (md: string) => number): number {
   return leadProse(lead).reduce((n, md) => n + measure(md), 0)
 }
+
+/** What a file's entry in the list draws, in the order the turn wrote it: its edits as ONE merged card,
+ *  standing where the first of them was written, and beside it each call that wrote the file with no diff of
+ *  its own to merge (a multi-file patch the server could not rebuild, named here by `files`), each once. A
+ *  file with no edit at all draws only its last call, as the run's card for it reads. Until 2026-12-08 a
+ *  file with any edit drew the merged card alone, so a two-file patch followed by an Edit to its second file
+ *  hid the patch's change to that file (Pullfrog on colinhacks/frizz#263). */
+export type TurnFileCard<T extends TurnTool = TurnTool> = { kind: "edits" } | { kind: "call"; tool: T }
+
+export function turnFileCards<T extends TurnTool>(file: TurnFile<T>): TurnFileCard<T>[] {
+  if (file.edits.length === 0) return file.tools.length ? [{ kind: "call", tool: file.tools[file.tools.length - 1] }] : []
+  const out: TurnFileCard<T>[] = []
+  const seen = new Set<T>()
+  let merged = false
+  for (const tool of file.tools) {
+    if (tool.edit || tool.edits?.length) {
+      if (!merged) out.push({ kind: "edits" })
+      merged = true
+    } else if (!seen.has(tool)) {
+      seen.add(tool)
+      out.push({ kind: "call", tool })
+    }
+  }
+  if (!merged) out.unshift({ kind: "edits" })
+  return out
+}

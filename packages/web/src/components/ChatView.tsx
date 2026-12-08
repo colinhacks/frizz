@@ -70,7 +70,7 @@ import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
-import { leadOffset, turnChanges, type TurnChanges } from "../lib/turnChanges.ts"
+import { leadOffset, turnChanges, turnFileCards, type TurnChanges } from "../lib/turnChanges.ts"
 import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
 import { showsPicture } from "../lib/messagePictures.ts"
 import { landingOffset, landingRows, opensAtRest } from "../lib/openLanding.ts"
@@ -3691,7 +3691,8 @@ function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onTogg
 // shut, as every Edit card does, so the open row reads as a list of files with their +/− counts. A file whose
 // calls left no diff to draw (a patch the server could not read back as one file's diff) draws its last call
 // as the run drew it, under the file's own name: one multi-file patch is several entries here, each headed
-// by its file and each opening onto the whole patch, so the list holds every file the count does.
+// by its file and each opening onto the whole patch, so the list holds every file the count does. A file the
+// turn wrote both ways draws both, the merged card and the patch beside it (lib/turnChanges turnFileCards).
 //
 // Its cards' lines take comments as the cards in the messages do (EditsCommentScope): each edit names its own
 // message. A pending comment opens the row (useOpensForDiffComments) only on an edit whose card in its message
@@ -3727,11 +3728,11 @@ function TurnChangesDisclosure({ turn, drawn, expanded, setExpanded }: {
   expanded: boolean
   setExpanded: Dispatch<SetStateAction<boolean>>
 }) {
-  const files = useMemo<CollapsedTool[]>(() => turn.files.map((file) => (
-    file.edits.length > 0
+  const files = useMemo<CollapsedTool[]>(() => turn.files.flatMap((file) => turnFileCards(file).map((card) => (
+    card.kind === "edits"
       ? { name: "Edit", detail: file.file, edits: file.edits.map((scoped) => scoped.edit), count: 1 }
-      : { ...collapseTools([file.tools[file.tools.length - 1]])[0], detail: file.file }
-  )), [turn])
+      : { ...collapseTools([card.tool])[0], detail: file.file }
+  ))), [turn])
   const unseen = useMemo(() => turn.files.flatMap((file) => file.edits.filter((scoped) => !scoped.sourceId || !drawn.has(scoped.sourceId)).map((scoped) => scoped.edit)), [turn, drawn])
   useOpensForDiffComments(unseen, () => setExpanded(true))
   const n = turn.files.length
