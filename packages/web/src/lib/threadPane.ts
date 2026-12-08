@@ -3,7 +3,7 @@ import { flushSync } from "react-dom"
 import { proxy } from "valtio"
 import { closeDrawersById, openThread, paneEnabled, showInPane, store } from "../store.ts"
 import { nextAfterDone } from "../groups.ts"
-import { SPLIT_QUERY, WIDE_QUERY } from "./breakpoints.ts"
+import { SPLIT_QUERY, WIDE_MIN_PX, WIDE_QUERY } from "./breakpoints.ts"
 import { prefersReducedMotion } from "./sheet.ts"
 import { createListeners } from "./listeners.ts"
 
@@ -194,32 +194,58 @@ export function sendAndNext(canSend: boolean, submit: () => void): void {
 // AT 1360PX AND WIDER THE PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300,
 // the thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away
 // to show the rail. Narrower, the sidebar and the rail cannot both stand beside a thread, and only full
-// screen brings the rail back. The width is the ladder's `wide` band in lib/breakpoints.ts, asked below
-// as its WIDE_QUERY.
+// screen brings the rail back. The width is the ladder's `wide` band in lib/breakpoints.ts, measured on the
+// page beside the project rail (below).
 
 // The thread's MINIMUM in the three columns, at every Thread width setting: the cap the setting raises is
 // lib/fullLayout.ts THREAD_WIDTH_PX, and a wider cap moves this line nowhere (ThreadPane.tsx PaneLayout).
 export const PANE_THREAD_PX = 720
 export const PANE_SIDEBAR_MAX_PX = 480
 
-// One MediaQueryList for every caller, as lib/mobile.ts keeps for the phone breakpoint.
-let wideMedia: MediaQueryList | null = null
+// THE 1360 IS THE PAGE'S WIDTH BESIDE THE PROJECT RAIL, NOT THE WINDOW'S (2026-12-07). The pane lives in the
+// page RootLayout insets by the rail (`data-page-root`, ProjectRail.tsx railInsetClass), and it asked the
+// window: at 1360 beside the labeled rail's 224px the pane had 1136px, the three columns opened anyway, and
+// the sidebar sat at its 300 while the thread fell to 496 (measured from 1360 to 1580; maintainer: "there's
+// a window there where the … thread sidebar gets a little too narrow"). So the line is read off the page
+// root's own content box, which follows every way the inset changes (the rail turned on or off, its style,
+// a band, the route) with no second copy of when the rail takes how much. One observer for every caller.
+let pageObserver: ResizeObserver | null = null
+let observedRoot: HTMLElement | null = null
+let pageWide: boolean | null = null
 const wideListeners = createListeners()
+
+function measurePageWide(): boolean {
+  if (typeof window === "undefined") return false
+  const root = document.querySelector<HTMLElement>("[data-page-root]")
+  if (!root) return !!window.matchMedia?.(WIDE_QUERY).matches
+  const style = getComputedStyle(root)
+  return root.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= WIDE_MIN_PX
+}
+
 function subscribeWide(callback: () => void): () => void {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {}
-  if (!wideMedia) {
-    wideMedia = window.matchMedia(WIDE_QUERY)
-    wideMedia.addEventListener("change", wideListeners.notify)
+  if (typeof window === "undefined" || typeof ResizeObserver !== "function") return () => {}
+  // A page root this observer no longer sees (RootLayout remounted, as a hot reload does) is watched afresh.
+  const root = document.querySelector<HTMLElement>("[data-page-root]")
+  if (root && root !== observedRoot) {
+    pageObserver?.disconnect()
+    observedRoot = root
+    pageObserver = new ResizeObserver(() => {
+      const next = measurePageWide()
+      if (next === pageWide) return
+      pageWide = next
+      wideListeners.notify()
+    })
+    pageObserver.observe(root)
+    pageWide = measurePageWide()
   }
   return wideListeners.subscribe(callback)
 }
 
 export function isPaneWide(): boolean {
-  if (wideMedia) return wideMedia.matches
-  return typeof window !== "undefined" && !!window.matchMedia?.(WIDE_QUERY).matches
+  return pageWide ?? measurePageWide()
 }
 
-/** Is the window wide enough for the three columns? Live: a resize across the line re-renders. */
+/** Is the page beside the project rail wide enough for the three columns? Live: a resize across the line, or the rail taking or giving back its width, re-renders. */
 export function usePaneWide(): boolean {
   return useSyncExternalStore(subscribeWide, isPaneWide, () => false)
 }

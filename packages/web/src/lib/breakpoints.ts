@@ -5,9 +5,13 @@
 //   stacked  < 800px                            `max-columns:`   the sidebar stacks above the workpane; no rail
 //   columns  ≥ 800px                            `columns:`       the sidebar and the workpane side by side
 //   split    ≥ 1200px                           `split:`         /full in two columns; files open beside it
-//   wide     ≥ 1360px                           `wide:`          the board's pane in three columns
+//   wide     ≥ 1360px                           `wide:`          a labeled project rail shows its names; the
+//                                                                    board's pane in three columns, measured on the
+//                                                                    page beside the rail
 //
-// No class uses `wide:` yet: the pane asks in TypeScript (usePaneWide, lib/threadPane.ts).
+// The window's `wide:` is the labeled rail's (ProjectRail.tsx railInsetClass, lib/projectRail.ts
+// useProjectRailLabeled). The pane's three columns ask the same 1360 of the page beside the rail instead, in
+// TypeScript (usePaneWide, lib/threadPane.ts), so they open at 1360 with no rail and at 1584 beside a labeled one.
 //
 // One more width is not a band of the page but a sheet's own: from `header-row` (640px) up, a drawer's
 // header holds its title and its controls on one row (lib/threadHeaderLayout.ts).
@@ -93,7 +97,8 @@ export const SPLIT_QUERY = `(width >= ${SPLIT_MIN_PX}px)`
 /**
  * WHERE THE BOARD'S PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300, the
  * thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away to
- * show the rail. lib/threadPane.ts has what happens on either side of it.
+ * show the rail. The pane measures it on the page beside the project rail, not the window (lib/threadPane.ts
+ * has what happens on either side of it). The window's 1360 is where a labeled project rail shows its names.
  */
 export const WIDE_MIN_PX = 1360
 /** `wide:` as a query, spelled as Tailwind compiles it; the guard test compiles `wide:` and compares. */

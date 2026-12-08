@@ -1,4 +1,6 @@
-import { House, Settings as SettingsIcon } from "lucide-react"
+import { House, PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon } from "lucide-react"
+import { useQueryClient } from "@tanstack/react-query"
+import type { Settings } from "@frizz/shared"
 import { Link } from "react-router"
 import { store } from "../store.ts"
 import { useBoard } from "../hooks.ts"
@@ -13,7 +15,8 @@ import { ProjectCrumb } from "./ProjectCrumb.tsx"
 import { useSlugInView } from "./ProjectActions.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
-import { useProjectRailShowing } from "../lib/projectRail.ts"
+import { useProjectRailCanStand, useProjectRailShowing, useProjectRailVisible } from "../lib/projectRail.ts"
+import { settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
 import { shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 
@@ -110,7 +113,11 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
       // never moves with the setting.
       className="mb-2.5 flex h-6 min-w-0 items-center gap-3 text-[12px]"
     >
-      {onConsole ? <HomeLink /> : <Breadcrumb />}
+      {/* The show/hide button leads, a gap of the right end's 12px of ink before the house. */}
+      <div className="flex min-w-0 items-center gap-3">
+        <ProjectRailToggle />
+        {onConsole ? <HomeLink /> : <Breadcrumb />}
+      </div>
       {/* THE ICONS, right-justified, with settings in the corner. Each is shrink-0, so the crumb gives way
           before any of them does. */}
       <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -204,5 +211,50 @@ function HomeLink() {
     <Link to={PROJECTS_HREF} title="Projects" aria-label="Projects" className={STATUS_ROW_ACTION}>
       <House size={STATUS_ROW_ICON} aria-hidden="true" />
     </Link>
+  )
+}
+
+/**
+ * SHOW OR HIDE THE PROJECT SIDEBAR (maintainer 2026-12-07: "We should probably add some way to hide the
+ * project sidebar"). The row's first mark wherever the rail could stand (lib/projectRail.ts
+ * useProjectRailCanStand: 800px and up, never a phone, never the grid), whether the rail is on or off, so it
+ * never moves or goes: its icon says which way a click goes. It flips the machine setting Settings' "Project
+ * sidebar" sets, and Off keeps the style for when the rail comes back.
+ *
+ * It writes the latest settings the cache holds, read at the click, never a draft held since the row mounted:
+ * every save is a WHOLE Settings object, and a draft seeded an hour ago would put back everything changed in
+ * Settings since. The rail reads the same cache entry, so it is written first and the rail goes on the click,
+ * not a round trip later.
+ */
+/** This page's settings entry: what the rail reads (lib/projectRail.ts) and what a save here lands in. */
+const SETTINGS_KEY = settingsQuery(undefined).queryKey
+
+function ProjectRailToggle() {
+  const canStand = useProjectRailCanStand()
+  const shown = useProjectRailVisible()
+  const queryClient = useQueryClient()
+  // The row is never inside a <ProjectScope> (on the Console it stands outside the prompt box's), so its
+  // saves and the entry below are this page's, the same `["settingsGet"]` the rail reads.
+  const { queue } = useSettingsAutosave()
+  if (!canStand) return null
+  const label = shown ? "Hide project sidebar" : "Show project sidebar"
+  const Icon = shown ? PanelLeftClose : PanelLeftOpen
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      data-project-rail-toggle={shown ? "shown" : "hidden"}
+      className={STATUS_ROW_ACTION}
+      onClick={() => {
+        const current = queryClient.getQueryData<Settings>(SETTINGS_KEY)
+        if (!current) return
+        const next = { ...current, projectRail: !shown }
+        queryClient.setQueryData<Settings>(SETTINGS_KEY, next)
+        queue(next)
+      }}
+    >
+      <Icon size={STATUS_ROW_ICON} aria-hidden="true" />
+    </button>
   )
 }

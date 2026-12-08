@@ -4,7 +4,7 @@ import { useLocation } from "react-router"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
-import { COLUMNS_QUERY, SPLIT_QUERY } from "./breakpoints.ts"
+import { COLUMNS_QUERY, WIDE_QUERY } from "./breakpoints.ts"
 import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { isGridAddress } from "./router.ts"
@@ -123,14 +123,20 @@ export function useProjectRailStyle(): ProjectRailStyle {
 }
 
 /**
- * Is the rail drawing LABELED right now: chosen, and the window at the `split` band (1200px) or wider?
+ * Is the rail drawing LABELED right now: chosen, and the window at the `wide` band (1360px) or wider?
  * Below it a labeled rail draws as icons, because 224px beside the board's sidebar and thread is what a
  * narrow window cannot spare. The inset (ProjectRail.tsx railInsetClass) switches at the same band in CSS,
  * so the column and the space reserved for it change together.
+ *
+ * It was the `split` band (1200px) until 2026-12-07, and widening the window across 1200 made the board's
+ * sidebar NARROWER, 403px to 272px, as the rail took 167px more than its squares had (maintainer: "as you
+ * switch between … iPad width to … desktop width there's a window where the … thread sidebar gets a
+ * little too narrow"). At 1360 the sidebar beside it is 416px, and grows from there. The three columns
+ * then open where the page beside the rail reaches 1360 (lib/threadPane.ts isPaneWide), 1584px.
  */
 export function useProjectRailLabeled(): boolean {
   const style = useProjectRailStyle()
-  const wide = useMediaQuery(SPLIT_QUERY)
+  const wide = useMediaQuery(WIDE_QUERY)
   return style === "labeled" && wide
 }
 
@@ -184,10 +190,21 @@ export function useProjectRailOnPage(): boolean {
  * clicked the house (pullfrog on #102, 2026-11-30). Asking the route unmounts the foot on those pages.
  */
 export function useProjectRailShowing(): boolean {
-  const onPage = useProjectRailOnPage()
+  const on = useProjectRailVisible()
+  const canStand = useProjectRailCanStand()
+  return on && canStand
+}
+
+/**
+ * Could the rail stand HERE if it were on: a desktop window at the `columns` band or wider, on a page that
+ * draws it. `useProjectRailShowing` is this and the setting; the status row's show/hide button
+ * (StatusRow.tsx ProjectRailToggle) is drawn wherever this is true, so it is there whether the rail is on or off.
+ */
+export function useProjectRailCanStand(): boolean {
   const phone = useIsMobile()
   const wide = useMediaQuery(RAIL_WIDTH_QUERY)
-  return onPage && !phone && wide
+  const { pathname, search } = useLocation()
+  return !phone && wide && routeShowsRail(pathname, search, phone)
 }
 
 /**

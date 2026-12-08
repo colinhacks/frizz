@@ -27,13 +27,13 @@ const SUPERVISOR = { protocol: 1, state: "ready", updateRestart: true, version: 
 const REFUSED = "npm ERR! 404 frizz-server@0.16.0 is not in this registry"
 
 // THE RAIL HAS TWO STYLES since 2026-12-04 (Settings.projectRailStyle): `icons`, the 57px column of 40px squares,
-// and `labeled`, a 224px column of 32px rows, the default. A labeled rail draws as icons below the `split` band
+// and `labeled`, a 224px column of 32px rows, the default. A labeled rail draws as icons below the `wide` band
 // (lib/projectRail.ts useProjectRailLabeled), so a test of what both share runs each style, and expects squares
-// from a labeled rail under 1200px.
+// from a labeled rail under 1360px.
 type RailStyle = "icons" | "labeled"
 const STYLES: RailStyle[] = ["icons", "labeled"]
-const SPLIT = 1200
-const drawsLabeled = (style: RailStyle, width: number) => style === "labeled" && width >= SPLIT
+const LABELED_FROM = 1360
+const drawsLabeled = (style: RailStyle, width: number) => style === "labeled" && width >= LABELED_FROM
 /** The rail's reload button in either style: `rail` on the squares' column, `sidebar` as a labeled row. */
 const RAIL_RELOAD = ':is([data-restart-frizz="rail"], [data-restart-frizz="sidebar"]) button'
 
@@ -406,9 +406,9 @@ test("a click just under the head's hairline goes to the row drawn there, howeve
 // ONE CONTROL IN TWO PLACES: crossing 800px swaps the rail's copy of the update control for the row's, and
 // the click and its failure belong to neither copy (RestartFrizzButton.tsx updateSession), so a failure card
 // on screen moves with the control instead of vanishing with the copy that raised it. A labeled rail also
-// crosses 1200px, where its row turns into a square (lib/projectRail.ts useProjectRailLabeled), and the card
+// crosses 1360px, where its row turns into a square (lib/projectRail.ts useProjectRailLabeled), and the card
 // follows that too.
-test("a failure card moves with the update control across 800px, and a labeled rail's across 1200px, both ways", { skip: !boardUrl, timeout: 600_000 }, async () => {
+test("a failure card moves with the update control across 800px, and a labeled rail's across 1360px, both ways", { skip: !boardUrl, timeout: 600_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${boardUrl}/`)

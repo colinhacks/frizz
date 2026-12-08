@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
 import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
-import { CountBadge } from "./CountBadge.tsx"
+import { CountBadge, countBadgeWidth } from "./CountBadge.tsx"
+import { pauseWhileOffscreen } from "../lib/offscreenPause.ts"
 import { isGridAddress } from "../lib/router.ts"
 import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
@@ -86,8 +87,8 @@ export const RAIL_WIDTH_CLASS = "w-[57px]"
 /** The labeled rail's width (Settings.projectRailStyle): a 20px icon and a project's name, Linear's and Vercel's sidebar. */
 export const LABELED_RAIL_WIDTH_CLASS = "w-[224px]"
 const RAIL_INSET_CLASS = "[--rail-inset:57px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
-/** A labeled rail draws as icons below the `split` band (lib/projectRail.ts useProjectRailLabeled), so its inset switches there too. */
-const LABELED_RAIL_INSET_CLASS = "[--rail-inset:57px] split:[--rail-inset:224px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
+/** A labeled rail draws as icons below the `wide` band (lib/projectRail.ts useProjectRailLabeled), so its inset switches there too. */
+const LABELED_RAIL_INSET_CLASS = "[--rail-inset:57px] wide:[--rail-inset:224px] max-columns:[--rail-inset:0px] phone:[--rail-inset:0px] pl-[var(--rail-inset)]"
 /** The space RootLayout reserves for the rail in this style. */
 export function railInsetClass(style: ProjectRailStyle): string {
   return style === "labeled" ? LABELED_RAIL_INSET_CLASS : RAIL_INSET_CLASS
@@ -357,25 +358,90 @@ export function projectSquareLabel(project: ProjectCard, queued: number, running
   return project.stale ? `${project.name} — directory is missing` : inPlay ? `${project.name} — ${inPlay}` : project.name
 }
 
+/** The rail badge's height: CountBadge's `rail` size, and the place a ring laps when nothing is queued. */
+const BADGE_PX = 16
+
 /**
- * A queue count on the rail's bottom-right corner of a project's square: CountBadge at the rail's size.
+ * A project's queue count, and a spinner lapping it while the project has threads in flight: at the end of a
+ * labeled row, in the line, or (`corner`) on a square's bottom-right corner. CountBadge at the rail's size.
  *
- * The cut-out is a WHOLE 1px. It was `border-[1.5px]`, and Chrome floors a fractional border to whole
- * CSS pixels at every scale (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px
- * where the numbers said 13. 1px is what Chrome was already drawing, so nothing moved there; it makes
- * every browser draw the same.
+ * On a square the badge wears a 1px cut-out in the page's colour, so it reads as sitting ON the icon. A WHOLE
+ * 1px: it was `border-[1.5px]`, and Chrome floors a fractional border to whole CSS pixels at every scale
+ * (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px where the numbers said 13. A
+ * labeled row's badge sits on the row's own fill and needs none.
+ *
+ * The count is the queue alone (see RailLink). With nothing queued and something running, the ring laps an
+ * empty place the badge's size, so a project that is only working says so in either style.
  */
-function QueueBadge({ count, className }: { count: number; className?: string }) {
+function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
+  if (!queued && !running) return null
+  const width = queued ? countBadgeWidth(queued, "rail") : BADGE_PX
   return (
-    <CountBadge
-      count={count}
-      size="rail"
-      label={`${count} in the queue`}
-      data-rail-queue-count={count}
-      // With no placement it sits at the end of a labeled row, in the line, rather than on a square's corner,
-      // lowered with the row's icon onto the label's cap band (railControls.ts SIDEBAR_ICON_SLOT).
-      className={className === undefined ? "pointer-events-none translate-y-[0.375px]" : `pointer-events-none absolute border border-bg ${className}`}
-    />
+    <span
+      data-rail-running={running || undefined}
+      // With no corner it sits in the line, lowered with the row's icon onto the label's cap band
+      // (railControls.ts SIDEBAR_ICON_SLOT). Either way the wrapper is the badge's size, so the ring is placed
+      // from the badge's own box.
+      className={`pointer-events-none flex shrink-0 ${corner ? "absolute -bottom-[5px] right-[3px]" : "relative translate-y-[0.375px]"}`}
+      style={{ width, height: BADGE_PX }}
+    >
+      {running ? <RunningRing width={width} moat={corner} hollow={!queued} /> : null}
+      {queued ? (
+        <CountBadge
+          count={queued}
+          size="rail"
+          label={`${queued} in the queue`}
+          data-rail-queue-count={queued}
+          className={corner ? "relative border border-bg" : "relative"}
+        />
+      ) : null}
+    </span>
+  )
+}
+
+/**
+ * THE SPINNER LAPPING A PROJECT'S BADGE while the project has threads in flight (maintainer 2026-12-07: "add a
+ * spinner on the badges in the project sidebar when it has running agents. Same one that we were using on
+ * the … project icon style sidebar"). It is the ring from colinhacks/frizz#41, on the squares from 2026-09-24
+ * until 2026-10-11, when it went with the running count it lapped: BoxSpinner's faint outline and travelling
+ * segment at its 1.1s lap (`.frizz-box-spinner-lap`, paused off screen), in the badge's own accent so ring
+ * and disc read as one object, 1.25px wide and 1.5px off the badge's face.
+ *
+ * AN SVG ON A WHOLE-PIXEL BOX, drawn inside at fractional coordinates. #41's first ring was an <svg> inset by
+ * half a stroke, and it painted 0.375px off the badge because Chrome snaps an SVG root's BOX; what is drawn
+ * inside it keeps its fractions. Here the box sits 2px or 3px outside the badge, on the badge's own whole
+ * pixels, and only the drawing is fractional: the stroke's centre is 0.875px in, so its outer edge is 0.25px in.
+ *
+ * Its middle is clear, so on a labeled row it sits on whatever fill the row has (hover, the current project).
+ * On a square it sits over the icon's corner, so `moat` fills the ring and the gap inside it with the page's
+ * colour, as #41's did: the faint track reads the same over any icon. There the badge's 1px cut-out is part
+ * of the 1.5px gap, so the box is 2px out; on a row the face is the badge's edge, so it is 3px out.
+ */
+function RunningRing({ width, moat, hollow }: { width: number; moat: boolean; hollow: boolean }) {
+  const inset = moat ? 2 : 3
+  const w = width + 2 * inset
+  const h = BADGE_PX + 2 * inset
+  const ring = { x: 0.875, y: 0.875, width: w - 1.75, height: h - 1.75, rx: (h - 1.75) / 2 }
+  // With no badge in it (`hollow`), a filled moat drew a page-coloured disc on the icon's corner, a hole. Its
+  // ring and the 1.5px gap inside it are a 2.75px band instead, and the icon shows through the middle.
+  const moatShape = hollow
+    ? <rect x="1.625" y="1.625" width={w - 3.25} height={h - 3.25} rx={(h - 3.25) / 2} fill="none" stroke="var(--color-bg)" strokeWidth="2.75" />
+    : <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" />
+  return (
+    <svg
+      ref={pauseWhileOffscreen}
+      aria-hidden
+      data-rail-running-ring
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      className="absolute text-accent-fill"
+      style={{ left: -inset, top: -inset }}
+    >
+      {moat ? moatShape : null}
+      <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
+      <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
+    </svg>
   )
 }
 
@@ -419,7 +485,7 @@ function RailAllProjects({ projects, counts, current, labeled }: {
           <>
             <span className={SIDEBAR_ICON_SLOT}><AllProjectsFolder projects={projects} counts={counts} size={ROW_SQUARE} /></span>
             <span className="min-w-0 flex-1 truncate">{CONSOLE_LABEL}</span>
-            {queued ? <QueueBadge count={queued} /> : null}
+            <RailBadge queued={queued} running={running} />
           </>
         ) : (
           <>
@@ -436,7 +502,7 @@ function RailAllProjects({ projects, counts, current, labeled }: {
             >
               <AllProjectsFolder projects={projects} counts={counts} size={SQUARE} />
             </span>
-            {queued ? <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" /> : null}
+            <RailBadge queued={queued} running={running} corner />
           </>
         )}
       </Link>
@@ -482,6 +548,7 @@ export function RailLink({
 }) {
   const held = !pinned && drag?.fromIndex === index
   const queued = counts?.queued ?? 0
+  const running = counts?.running ?? 0
   // The held square follows the pointer; everything between its old slot and its new one slides one
   // step to open the gap. `shiftFor` owns which is which — see lib/railReorder.ts. A pinned square
   // never moves.
@@ -539,7 +606,7 @@ export function RailLink({
               <ProjectSquare project={project} size={ROW_SQUARE} />
             </span>
             <span className="min-w-0 flex-1 truncate">{project.name}</span>
-            {queued ? <QueueBadge count={queued} /> : null}
+            <RailBadge queued={queued} running={running} />
           </>
         ) : (
           <>
@@ -561,13 +628,14 @@ export function RailLink({
             >
               <ProjectSquare project={project} size={SQUARE} />
             </span>
-            {queued ? (
+            {queued || running ? (
               // THE QUEUE BADGE — how many threads in this project are waiting on the human, and nothing
               // else. From 2026-09-24 the number was the queue PLUS the threads in flight, with a spinner
               // lapping the badge while any were (issue #41); the maintainer took both back out on
               // 2026-10-11 ("showing just the number of threads in the queue is probably more useful for
-              // what the average person needs"). Work in flight is named in the square's tooltip instead, and
-              // so is how much of the queue asks something. Badging the asks alone was tried and declined on
+              // what the average person needs"), and asked for the spinner back on 2026-12-07 (RunningRing),
+              // the count staying the queue's. How much is running, and how much of the queue asks
+              // something, is the square's tooltip. Badging the asks alone was tried and declined on
               // 2026-12-02 (colinhacks/frizz#174): finished handoffs are queue too, and the badge is what sends
               // the human to read and mark them done.
               //
@@ -579,7 +647,7 @@ export function RailLink({
               // centred in it), so `right-[3px]` puts the badge 5px past the square's right edge and
               // `-bottom-[5px]` 5px past its bottom — into the 8px gap, clear of the next square, and
               // inside the band's bottom padding for the last one.
-              <QueueBadge count={queued} className="-bottom-[5px] right-[3px]" />
+              <RailBadge queued={queued} running={running} corner />
             ) : null}
           </>
         )}
