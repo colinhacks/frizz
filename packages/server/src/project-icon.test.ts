@@ -875,6 +875,30 @@ test("the app target's icon setting outranks the project-level one Xcode falls b
   assert.equal(picked(xcodegen), join("ios", "App", "Production.icon"), "the target's Release setting wins")
 })
 
+test("a target's Debug-only icon never outranks the Release icon it inherits from the project", (t) => {
+  // A target's `Development` for Debug beat the project's `AppIcon` for Release (pullfrog, colinhacks/frizz#266).
+  const files = { ...bundleFiles("ios/App/AppIcon.icon", "#111111"), ...bundleFiles("ios/App/Development.icon", "#333333") }
+  const debugOnly = pbxproj("AppIcon", "Development").replace(/(DDDDDDDDDDDDDDDDDDDDDDDD \/\* )Release( \*\/ = \{[\s\S]*?name = )Release;/u, "$1Debug$2Debug;")
+  assert.match(debugOnly, /name = Debug;/u)
+  assert.equal(picked(iconComposerApp(t, { "ios/App.xcodeproj/project.pbxproj": debugOnly, ...files })), join("ios", "App", "AppIcon.icon"))
+
+  const xcodegen = project(t, "gen-debug", {
+    "ios/project.yml": [
+      "settings:",
+      "  base:",
+      "    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon",
+      "targets:",
+      "  App:",
+      "    settings:",
+      "      configs:",
+      "        Debug:",
+      "          ASSETCATALOG_COMPILER_APPICON_NAME: Development",
+    ].join("\n"),
+    ...files,
+  })
+  assert.equal(picked(xcodegen), join("ios", "App", "AppIcon.icon"), "the project's base setting is Release's")
+})
+
 test("an Icon Composer bundle whose only layer is not an image draws nothing, and gives way", (t) => {
   // Counting a corrupt `.svg` as drawn let a background alone outrank a working sibling (pullfrog, colinhacks/frizz#266).
   const root = iconComposerApp(t, {

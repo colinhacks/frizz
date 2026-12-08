@@ -562,21 +562,45 @@ interface IconDeclaration {
   name: string
   /** A target's own setting overrides the project-level one Xcode falls back to. */
   level: "target" | "project"
-  /** Set in the Release configuration, the one an app ships with. */
-  release: boolean
+  /**
+   * The build configuration it is set for: `release`, the one an app ships with; `all`, a setting no
+   * configuration narrows (XcodeGen's `base`); `debug`; or `other`, a configuration with its own name.
+   */
+  configuration: "release" | "all" | "debug" | "other"
 }
 
+/** The order Release resolves a name in: a target's own setting before the project's it inherits. */
+const ICON_DECLARATION_TIERS: [IconDeclaration["level"], IconDeclaration["configuration"][]][] = [
+  ["target", ["release"]],
+  ["target", ["all"]],
+  ["project", ["release"]],
+  ["project", ["all"]],
+  // Nothing set for Release: a named configuration is likelier the shipping one than Debug.
+  ["target", ["other"]],
+  ["project", ["other"]],
+  ["target", ["debug"]],
+  ["project", ["debug"]],
+]
+
 /**
- * The icon names that take effect, by Xcode's precedence: a target's setting over the project's, and
- * within that, Release's. A project-level `AppIcon` beside a target's `Production` would otherwise tie
- * the two and hand the square to the shorter path (pullfrog, colinhacks/frizz#266). Empty when nothing
- * declares a name, and then the scan keeps its `AppIcon` convention.
+ * The icon names the shipping build takes, by Xcode's precedence: Release's value, from the target if
+ * it sets one and otherwise from the project it inherits. A project-level `AppIcon` beside a target's
+ * `Production` would otherwise tie the two and hand the square to the shorter path, and a target's
+ * Debug-only `Development` must not outrank the `AppIcon` its Release inherits (pullfrog,
+ * colinhacks/frizz#266). Empty when nothing declares a name, and then the scan keeps its `AppIcon`
+ * convention.
  */
 function effectiveIconNames(declarations: IconDeclaration[]): Set<string> {
-  const targets = declarations.filter((declaration) => declaration.level === "target")
-  const tier = targets.length > 0 ? targets : declarations
-  const release = tier.filter((declaration) => declaration.release)
-  return new Set((release.length > 0 ? release : tier).map((declaration) => declaration.name))
+  for (const [level, configurations] of ICON_DECLARATION_TIERS) {
+    const tier = declarations.filter((declaration) => declaration.level === level && configurations.includes(declaration.configuration))
+    if (tier.length > 0) return new Set(tier.map((declaration) => declaration.name))
+  }
+  return new Set()
+}
+
+function configurationKind(name: string): IconDeclaration["configuration"] {
+  const lower = name.toLowerCase()
+  return lower === "release" ? "release" : lower === "debug" ? "debug" : "other"
 }
 
 /**
@@ -597,18 +621,18 @@ function pbxprojIconDeclarations(source: string): IconDeclaration[] {
   const CONFIGURATION = /\b([0-9A-Za-z]{16,})\b[^=\n]*=\s*\{\s*isa = XCBuildConfiguration;([\s\S]*?)\n\s*name = "?([^";\n]+)"?;/gu
   for (const [, id, settings, name] of source.matchAll(CONFIGURATION)) {
     for (const match of settings!.matchAll(PBXPROJ_ICON_NAME)) {
-      declarations.push({ name: match[1]!.trim().toLowerCase(), level: projectConfigurations.has(id!) ? "project" : "target", release: name === "Release" })
+      declarations.push({ name: match[1]!.trim().toLowerCase(), level: projectConfigurations.has(id!) ? "project" : "target", configuration: configurationKind(name!) })
     }
   }
   if (declarations.length > 0) return declarations
   // A file whose configurations are not in the shape Xcode writes still names its icon.
-  return [...source.matchAll(PBXPROJ_ICON_NAME)].map((match) => ({ name: match[1]!.trim().toLowerCase(), level: "target" as const, release: false }))
+  return [...source.matchAll(PBXPROJ_ICON_NAME)].map((match) => ({ name: match[1]!.trim().toLowerCase(), level: "target" as const, configuration: "all" as const }))
 }
 
 /**
  * Every icon name an XcodeGen `project.yml` declares: under `targets:` a target's, anywhere else the
- * project's, and Release's when a `Release` key (as `configs:` writes it) encloses it. Read by
- * indentation, which is all YAML's nesting is.
+ * project's. Under `configs:` it is set for the configuration named by the key below it, and anywhere
+ * else (`base:`, or `settings:` itself) for all of them. Read by indentation, which is all YAML's nesting is.
  */
 function xcodegenIconDeclarations(source: string): IconDeclaration[] {
   const declarations: IconDeclaration[] = []
@@ -622,12 +646,19 @@ function xcodegenIconDeclarations(source: string): IconDeclaration[] {
       declarations.push({
         name: match[1]!.trim().toLowerCase(),
         level: enclosing[0]?.indent === 0 && enclosing[0].key === "targets" ? "target" : "project",
-        release: enclosing.some((parent) => parent.key.toLowerCase() === "release"),
+        configuration: xcodegenConfiguration(enclosing.map((parent) => parent.key)),
       })
     }
     enclosing.push({ indent, key: key[2]! })
   }
   return declarations
+}
+
+/** The configuration an XcodeGen setting is under, from the keys enclosing it. */
+function xcodegenConfiguration(keys: string[]): IconDeclaration["configuration"] {
+  const configs = keys.findIndex((key) => key.toLowerCase() === "configs")
+  if (configs >= 0 && keys[configs + 1] !== undefined) return configurationKind(keys[configs + 1]!)
+  return keys.some((key) => key.toLowerCase() === "release") ? "release" : "all"
 }
 
 /**
