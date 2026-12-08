@@ -40,7 +40,7 @@ import { askAside } from "../lib/aside.ts"
 import { registerForkBox } from "../lib/forkBox.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { Popover, PopoverAnchor } from "./ui/Popover.tsx"
-import { AsideAnswer } from "./lazySurfaces.tsx"
+import { AsideAnswer, AsideSheet } from "./lazySurfaces.tsx"
 
 // THE prompt box for a registered thread — the single block every "steer this thread" surface renders.
 // The <Composer> leaf was already shared; the ~14 lines AROUND it were not, and the queue card's copy had
@@ -413,20 +413,20 @@ function LocalThreadComposerBox({
   useEffect(() => (forkable ? registerForkBox(slug, { fork: () => forkRef.current.fork(), empty: () => forkRef.current.empty() }) : undefined), [slug, forkable])
   // The aside on screen, when it is this thread's: over this box, on whichever surface draws it.
   const aside = snap.aside?.slug === slug && !(snap.asideRails[slug] > 0) ? snap.aside : null
-  const asidePanel = aside ? (
-    <AsideAnswer
-      slug={slug}
-      question={aside.question}
-      id={aside.id}
-      onClose={() => { store.aside = null }}
-      onAdd={(text) => {
-        mergeIntoDraft(key, text)
-        store.aside = null
-        // The words are in the box to be edited and sent; on a phone, focusing would raise the keyboard unasked.
-        if (!phoneBar) boxRef.current?.querySelector("textarea")?.focus({ preventScroll: true })
-      }}
-    />
-  ) : null
+  const asideProps = (shown: NonNullable<typeof aside>) => ({
+    slug,
+    question: shown.question,
+    id: shown.id,
+    // Only the aside it was opened for: a newer one asked while this one slides out stays up.
+    onClose: () => { if (store.aside?.id === shown.id && store.aside?.question === shown.question) store.aside = null },
+    onAdd: (text: string) => {
+      mergeIntoDraft(key, text)
+      if (store.aside?.id === shown.id && store.aside?.question === shown.question) store.aside = null
+      // The words are in the box to be edited and sent; on a phone, focusing would raise the keyboard unasked.
+      if (!phoneBar) boxRef.current?.querySelector("textarea")?.focus({ preventScroll: true })
+    },
+  })
+  const asidePanel = aside ? <AsideAnswer {...asideProps(aside)} /> : null
   const closeAsideOnEscape = (open: boolean) => {
     if (!open) store.aside = null
   }
@@ -466,52 +466,51 @@ function LocalThreadComposerBox({
 
   if (phoneBar) {
     return (
-      <Popover open={aside !== null} onOpenChange={closeAsideOnEscape}>
-        <div data-thread-composer-box={SURFACE} data-thread-action-bar="" data-phone-thread-bar="">
-          {/* The phone draws no line of counts (ChatView), so the comments get one of their own: the pending
-              count, and on a touch screen the Comment button for a selected passage (TranscriptComments). */}
-          <PhoneCommentsLine />
-          <PopoverAnchor asChild>
-            <div ref={boxRef}>
-              <Composer
-                contextTokens={contextTokens}
-                id={id}
-                surface={SURFACE}
-                value={message}
-                onChange={setMessage}
-                draftKey={key}
-                onSubmit={() => send()}
-                onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
-                slashSuggest={slashSuggest}
-                // An external session keeps its own sentence (it says what sending does); otherwise the verb
-                // is the thread's state: steering a turn in flight, or replying to one at rest.
-                placeholder={thread?.foreign ? placeholder : turnRunning ? (steerable ? "Steer…" : "Queue…") : "Reply…"}
-                busy={controls.busy}
-                fileDrop={fileDrop}
-                onUploadingChange={onUploadingChange}
-                phone={{
-                  layout: "bar",
-                  tools: controls.phoneTools,
-                  // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
-                  // the toolbar falls back to its dimmed send.
-                  idlePrimary: restVerb === "done" && thread
-                    ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
-                    : barSnooze && thread
-                      ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
-                      : undefined,
-                  override: phoneBarOverride,
-                  onLongPressSend: canInterrupt ? () => send(true) : undefined,
-                  armed: pendingComments > 0,
-                }}
-              />
-            </div>
-          </PopoverAnchor>
-          {asidePanel}
-          {controls.status}
-          <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
-          <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
+      <div data-thread-composer-box={SURFACE} data-thread-action-bar="" data-phone-thread-bar="">
+        {/* The phone draws no line of counts (ChatView), so the comments get one of their own: the pending
+            count, and on a touch screen the Comment button for a selected passage (TranscriptComments). */}
+        <PhoneCommentsLine />
+        <div ref={boxRef}>
+          <Composer
+            contextTokens={contextTokens}
+            id={id}
+            surface={SURFACE}
+            value={message}
+            onChange={setMessage}
+            draftKey={key}
+            onSubmit={() => send()}
+            onInterruptSubmit={canInterrupt ? () => send(true) : undefined}
+            slashSuggest={slashSuggest}
+            // An external session keeps its own sentence (it says what sending does); otherwise the verb
+            // is the thread's state: steering a turn in flight, or replying to one at rest.
+            placeholder={thread?.foreign ? placeholder : turnRunning ? (steerable ? "Steer…" : "Queue…") : "Reply…"}
+            busy={controls.busy}
+            fileDrop={fileDrop}
+            onUploadingChange={onUploadingChange}
+            phone={{
+              layout: "bar",
+              tools: controls.phoneTools,
+              // `null` in the open box's toolbar on a snoozing rest: the Snooze is the resting row's alone, and
+              // the toolbar falls back to its dimmed send.
+              idlePrimary: restVerb === "done" && thread
+                ? (compact) => <PhoneDoneButton thread={thread as ThreadView} compact={compact} />
+                : barSnooze && thread
+                  ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
+                  : undefined,
+              override: phoneBarOverride,
+              onLongPressSend: canInterrupt ? () => send(true) : undefined,
+              armed: pendingComments > 0,
+            }}
+          />
         </div>
-      </Popover>
+        {/* A phone reads the answer in a bottom sheet, not the desktop's panel over the box (AsideAnswer.tsx
+            says why). Keyed on the question, which an aside keeps once the server takes it and hands back its
+            id, so a new one asked while one is up rises fresh and the one on screen does not rise twice. */}
+        <SheetPresence>{aside && <AsideSheet key={aside.question} {...asideProps(aside)} />}</SheetPresence>
+        {controls.status}
+        <SheetPresence>{signInFor && <SignInModal backend={signInFor} onClose={() => setSignInFor(null)} onAuthed={() => setSignInFor(null)} />}</SheetPresence>
+        <SheetPresence>{logoutFor && <LogoutConfirmModal backend={logoutFor} onClose={() => setLogoutFor(null)} />}</SheetPresence>
+      </div>
     )
   }
 
