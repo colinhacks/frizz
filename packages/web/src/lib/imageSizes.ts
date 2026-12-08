@@ -70,13 +70,22 @@ const FRAMED_MAX_HEIGHT = 420
  * The box a FRAMED_IMAGE picture of a known size settles into once loaded — its own pixel width, never
  * wider than the mat nor taller than the cap, at its own aspect — set before it loads, so the frame is
  * already that tall. Undefined when the size is unknown: the picture is laid out on load, as before.
+ *
+ * The width is plain pixels, and FRAMED_IMAGE's `max-w-full` keeps it inside the mat. It was
+ * `min(100%, …px)` until 2026-12-08, which reserved nothing inside the human's own message: that bubble
+ * shrinks to fit what it holds, and while it measures its contents a percentage inside `min()` counts as
+ * zero, so a photo attached from a phone drew 0px wide and 0px tall until its file decoded, then grew its
+ * row by its whole height (228px a photo, logged by an iPhone's open-jump recorder). A `max-width`
+ * percentage is left out of that measuring instead, so the bubble sizes to the picture and the mat then
+ * clamps it, which in a box of definite width is the same `min()` as before.
  */
 export function framedImageBox(path: string | null | undefined): { width: string; aspectRatio: string } | undefined {
   const size = knownImageSize(path)
   if (!size) return undefined
   const [width, height] = size
+  const capped = (FRAMED_MAX_HEIGHT * width) / height
   return {
-    width: `min(100%, ${width}px, ${((FRAMED_MAX_HEIGHT * width) / height).toFixed(2)}px)`,
+    width: width <= capped ? `${width}px` : `${capped.toFixed(2)}px`,
     aspectRatio: `${width} / ${height}`,
   }
 }
