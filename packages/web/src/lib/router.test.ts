@@ -5,6 +5,7 @@ import { holdThreads, markDrawerClosing, openThread, pushDrawer, resolveRoutedTh
 import { forgetDoneHistory, noteBoardKeyframe, setDoneSource } from "./doneHistory.ts"
 import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, primeRoute, queueDestination, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
+import { labelFilter } from "./labelFilter.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
 function at(url: string): Location {
@@ -20,6 +21,8 @@ function resetStore(): void {
   store.board = null
   paneProto.folded = false
   paneProto.artifacts = "default"
+  labelFilter.board = null
+  labelFilter.labels = []
 }
 
 // A board carrying exactly the fields the routing decision reads.
@@ -602,6 +605,68 @@ test("putting the sidebar or the rail away moves the address and replaces the en
       { path: "/project/demo/thread/focus", replace: true },
       { path: "/project/demo/thread/other", replace: false },
     ])
+  } finally {
+    stop()
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
+// "the stuff like the sidebar visibility should be like tracked in the URL" (maintainer 2026-12-08), and the
+// sidebar's label filter is that kind of view state (lib/labelFilter.ts).
+test("the sidebar's label filter is in the address, rides along on its board, and Back reads it from the address", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const writes: Array<{ path: string; replace: boolean }> = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  globals.location = at("/project/demo?thread=focus")
+  const restore = mountPage({ width: 1440 })
+  const stop = startRouter((path, { replace }) => {
+    writes.push({ path, replace })
+    globals.location = at(path)
+  })
+  // The route tree landing on an address: how it came is what the filter reads.
+  const land = (url: string, popped: boolean) => {
+    globals.location = at(url)
+    applyLocation(globals.location.pathname, globals.location.search, popped)
+  }
+  try {
+    store.paneSlug = "focus"
+    await settle()
+    assert.deepEqual(writes, [])
+
+    // Filtering replaces the entry, the comma and a label's space spelled as a link would.
+    labelFilter.labels = ["bug", "needs review"]
+    await settle()
+    assert.deepEqual(writes, [{ path: "/project/demo?thread=focus&labels=bug,needs%20review", replace: true }])
+
+    // A row's link names the thread alone. The filter stays and goes back onto the address.
+    writes.length = 0
+    land("/project/demo?thread=other", false)
+    await settle()
+    assert.deepEqual([...labelFilter.labels], ["bug", "needs review"])
+    assert.deepEqual(writes, [{ path: "/project/demo?thread=other&labels=bug,needs%20review", replace: true }])
+
+    // Back to an entry from before the filter: the address is the board unfiltered, and nothing is written.
+    writes.length = 0
+    land("/project/demo?thread=focus", true)
+    await settle()
+    assert.deepEqual([...labelFilter.labels], [])
+    assert.deepEqual(writes, [])
+
+    // Forward, and a reload of a copied link, read it back.
+    land("/project/demo?thread=other&labels=bug,needs%20review", true)
+    await settle()
+    assert.deepEqual([...labelFilter.labels], ["bug", "needs review"])
+    assert.deepEqual(writes, [])
+
+    // Another board's labels are its own: moving there leaves the filter behind.
+    land("/project/elsewhere", false)
+    await settle()
+    assert.deepEqual([...labelFilter.labels], [])
+    assert.deepEqual(writes, [])
   } finally {
     stop()
     restore()

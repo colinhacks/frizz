@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from "react"
-import { proxy, useSnapshot } from "valtio"
+import { useSnapshot } from "valtio"
 import type { CSSProperties } from "react"
 import type { ThreadView } from "@frizz/shared"
 import { useBoardLabels } from "../hooks.ts"
-import { bandScope } from "./sidebarBands.ts"
+import { labelFilter, orderedLabels } from "./labelFilter.ts"
 
 // THREAD LABELS in the browser (shared thread-labels.ts has what a label is). Two things live here: the
 // color a label wears, and the sidebar's label filter.
@@ -56,52 +56,21 @@ export function useLabelStyle(): (name: string) => CSSProperties {
   return useCallback((name: string) => ({ "--label-h": String(hues.get(name) ?? labelHue(name)) }) as CSSProperties, [hues])
 }
 
-// THE SIDEBAR'S LABEL FILTER: the labels the rail is narrowed to, remembered per project like the band
-// folds (lib/sidebarBands.ts), so each board keeps its own. A thread is shown when it carries ANY of them:
-// picking "bug" and "ui" shows both kinds of work, which is what narrowing a sidebar is for. An empty
-// filter shows everything.
-
-const PREFIX = "frizz.labelFilter.v1:"
-const live = proxy<Record<string, string[]>>({})
-// Read once per scope, so the array a render gets back is the same one every time and the memos keyed on it hold.
-const read = new Map<string, string[]>()
-
-function stored(scope: string): string[] {
-  let labels = read.get(scope)
-  if (!labels) {
-    labels = []
-    try {
-      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(PREFIX + scope)
-      const parsed = raw ? (JSON.parse(raw) as unknown) : []
-      if (Array.isArray(parsed)) labels = parsed.filter((v): v is string => typeof v === "string")
-    } catch {
-      // Unreadable: no filter.
-    }
-    read.set(scope, labels)
-  }
-  return labels
-}
+// THE SIDEBAR'S LABEL FILTER lives in the address (lib/labelFilter.ts): read and set here.
 
 /** The labels this page's rail is filtered to, reactive. */
-export function useLabelFilter(scope: string = bandScope()): readonly string[] {
-  const snap = useSnapshot(live)
-  return snap[scope] ?? stored(scope)
+export function useLabelFilter(): readonly string[] {
+  return useSnapshot(labelFilter).labels
 }
 
-export function setLabelFilter(labels: readonly string[], scope: string = bandScope()): void {
-  const next = [...new Set(labels)].sort((a, b) => a.localeCompare(b))
-  live[scope] = next
-  try {
-    if (next.length === 0) localStorage.removeItem(PREFIX + scope)
-    else localStorage.setItem(PREFIX + scope, JSON.stringify(next))
-  } catch {
-    // Private mode: the filter holds for this page alone.
-  }
+/** Narrow the rail to `labels` (none: every thread). The router writes it into the address. */
+export function setLabelFilter(labels: readonly string[]): void {
+  labelFilter.labels = orderedLabels(labels)
 }
 
-export function toggleLabelFilter(label: string, scope: string = bandScope()): void {
-  const current = live[scope] ?? stored(scope)
-  setLabelFilter(current.includes(label) ? current.filter((l) => l !== label) : [...current, label], scope)
+export function toggleLabelFilter(label: string): void {
+  const current = labelFilter.labels
+  setLabelFilter(current.includes(label) ? current.filter((l) => l !== label) : [...current, label])
 }
 
 /** Whether a thread passes the filter: it carries any of `labels`, or `labels` is empty. */
