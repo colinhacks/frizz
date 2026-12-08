@@ -89,13 +89,33 @@ test("the row goes under the stretch's NEWEST sign-off, and counts what came aft
   assert.deepEqual(summary(woke), [{ start: 0, signOff: 7, files: ["src/resolver.ts:e0,n1", "src/cache.ts:e0", "src/cache.test.ts:f0", "src/index.ts:f1"] }])
 })
 
-test("a call with no diff to draw still counts its file, and keeps the call", () => {
-  const failed = editCall(edit("src/a.ts", "x", "y"), { status: "failed" })
+test("a completed call with no diff to draw still counts its file, and keeps the call", () => {
   const patch = call("Edit", { detail: "src/gone.ts" })
-  const messages = [human("h1"), tools("t0", [failed, patch]), say("s1", "Tried.", true)]
+  const messages = [human("h1"), tools("t0", [patch]), say("s1", "Removed it.", true)]
   const [{ files }] = changes(messages)
-  assert.deepEqual(files.map((f) => ({ file: f.file, edits: f.edits.length, tools: f.tools })), [
-    { file: "src/a.ts", edits: 0, tools: [failed] },
-    { file: "src/gone.ts", edits: 0, tools: [patch] },
+  assert.deepEqual(files.map((f) => ({ file: f.file, edits: f.edits.length, tools: f.tools })), [{ file: "src/gone.ts", edits: 0, tools: [patch] }])
+})
+
+test("a failed or cancelled write lists nothing, unless another write to the same file went through", () => {
+  // Pullfrog on #263: a turn whose only write failed drew "Edited 1 file".
+  const refused = editCall(edit("src/a.ts", "x", "y"), { status: "failed" })
+  assert.deepEqual(summary([human("h1"), tools("t0", [refused]), say("s1", "Could not.", true)]), [])
+  const stopped = editCall(edit("src/b.ts", "x", "y"), { status: "cancelled" })
+  const retried = editCall(edit("src/a.ts", "x", "z"))
+  const messages = [human("h1"), tools("t0", [refused, stopped, retried]), say("s1", "Done on the second try.", true)]
+  const [{ files }] = changes(messages)
+  assert.deepEqual(files.map((f) => ({ file: f.file, edits: f.edits.map((e) => e.edit), tools: f.tools })), [{ file: "src/a.ts", edits: [retried.edit], tools: [retried] }])
+  assert.equal(files.length, editedFileCount(messages.flatMap((m) => m.tools)))
+})
+
+test("a multi-file codex patch lists every file it named, each under its own name", () => {
+  // Pullfrog on #263: the server's `detail` is the first header only, so src/b.ts went missing.
+  const patch = call("Edit", { detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], input: "*** Begin Patch\n*** Update File: src/a.ts\n…" })
+  const messages = [human("h1"), tools("t0", [patch]), say("s1", "Patched both.", true)]
+  const [{ files }] = changes(messages)
+  assert.deepEqual(files.map((f) => ({ file: f.file, tools: f.tools })), [
+    { file: "src/a.ts", tools: [patch] },
+    { file: "src/b.ts", tools: [patch] },
   ])
 })
+

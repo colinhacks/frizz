@@ -3422,6 +3422,9 @@ export interface CollapsedTool extends ListedLive {
   // Set for Edit/Write/MultiEdit entries: the (same-file) edits merged into one diff block. Distinct
   // files never merge; a plain tool call has no edits.
   edits?: TranscriptEdit[]
+  // Every path a multi-file codex apply_patch named (TranscriptToolCall.files), carried so the run's
+  // digest counts each of them (lib/toolActivity editedFilesOf).
+  files?: string[]
   // Set for a multi-line / long Bash call: the raw command, rendered as its own code block. Like
   // edits, a command entry stands alone (never folds into a repeat count).
   command?: string
@@ -3532,10 +3535,10 @@ function collapseTools(tools: TranscriptMessage["tools"]): CollapsedTool[] {
       // A SendUserFile delivery renders as its own SentFilesCard (images inline + caption) — never folds.
       out.push({ name: t.name, detail: t.detail, sentImages: t.sentImages, sentFiles: t.sentFiles, caption: t.caption, status: t.status, durationMs: t.durationMs, count: 1 })
     } else if (t.input || t.output) {
-      out.push({ name: t.name, detail: t.detail, input: t.input, output: t.output, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
+      out.push({ name: t.name, detail: t.detail, files: t.files, input: t.input, output: t.output, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
     } else if (
       last &&
-      !last.edits && !last.command && !last.input && !last.output && !last.read && !last.prompt &&
+      !last.edits && !last.files && !t.files && !last.command && !last.input && !last.output && !last.read && !last.prompt &&
       !last.outputImage && !last.sentImages && !last.sentFiles &&
       last.sendTo === undefined && last.sendBody === undefined &&
       last.name === t.name && last.detail === t.detail &&
@@ -3544,7 +3547,7 @@ function collapseTools(tools: TranscriptMessage["tools"]): CollapsedTool[] {
     ) {
       last.count++
     } else {
-      out.push({ name: t.name, detail: t.detail, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
+      out.push({ name: t.name, detail: t.detail, files: t.files, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
     }
   }
   return out
@@ -3686,8 +3689,9 @@ function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onTogg
 // WHAT ONE SETTLED TURN CHANGED (lib/turnChanges, 2026-12-08): `Edited N files` under the stretch's newest
 // sign-off, opening onto one Edit card per file, every edit the turn made to it in one card. The cards start
 // shut, as every Edit card does, so the open row reads as a list of files with their +/− counts. A file whose
-// calls left no diff to draw (a failed edit, a patch the server could not read back) draws its last call as
-// the run drew it, so the list holds every file the count does.
+// calls left no diff to draw (a patch the server could not read back as one file's diff) draws its last call
+// as the run drew it, under the file's own name: one multi-file patch is several entries here, each headed
+// by its file and each opening onto the whole patch, so the list holds every file the count does.
 //
 // Its cards' lines take comments as the cards in the messages do (EditsCommentScope): each edit names its own
 // message. A pending comment opens the row (useOpensForDiffComments) only on an edit whose card in its message
@@ -3710,7 +3714,7 @@ function TurnChangesDisclosure({ turn, drawn }: { turn: TurnChanges<TranscriptTo
   const files = useMemo<CollapsedTool[]>(() => turn.files.map((file) => (
     file.edits.length > 0
       ? { name: "Edit", detail: file.file, edits: file.edits.map((scoped) => scoped.edit), count: 1 }
-      : collapseTools([file.tools[file.tools.length - 1]])[0]
+      : { ...collapseTools([file.tools[file.tools.length - 1]])[0], detail: file.file }
   )), [turn])
   const unseen = useMemo(() => turn.files.flatMap((file) => file.edits.filter((scoped) => !scoped.sourceId || !drawn.has(scoped.sourceId)).map((scoped) => scoped.edit)), [turn, drawn])
   useOpensForDiffComments(unseen, () => setExpanded(true))

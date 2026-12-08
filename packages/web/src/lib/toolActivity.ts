@@ -743,6 +743,9 @@ export interface FileWritingTool {
   detail?: string
   edit?: { file: string }
   edits?: { file: string }[]
+  /** Every path a multi-file codex apply_patch named (the server's TranscriptToolCall.files). */
+  files?: readonly string[]
+  status?: string
 }
 
 /**
@@ -769,16 +772,25 @@ export function editedFileCount(tools: readonly FileWritingTool[]): number {
 
 /** The files ONE call wrote, by editedFileCount's rule, each named as that count keys it. Its own function
  *  so a turn's list of changed files (lib/turnChanges) groups by the very key the count counts, and the
- *  number on its row is always the number of rows under it (2026-12-08). */
+ *  number on its row is always the number of rows under it (2026-12-08).
+ *
+ *  A call that FAILED or was cancelled wrote nothing, so it names no file: a turn whose one write was refused
+ *  did not edit a file, while another write to that path that did succeed still names it (Pullfrog on #263).
+ *  A call with no status (an older transcript) or a pending one keeps counting, as it did. A multi-file codex
+ *  apply_patch the server could not rebuild as one diff names its paths in `files`; its `detail` is only the
+ *  first of them, the card's header. */
 export function editedFilesOf(tool: FileWritingTool): string[] {
+  if (tool.status === "failed" || tool.status === "cancelled") return []
   const out: string[] = []
-  for (const edit of tool.edits ?? (tool.edit ? [tool.edit] : [])) {
-    const file = edit.file.trim()
+  const add = (raw: string) => {
+    const file = raw.trim()
     if (file && !UNRESOLVED_PLACEHOLDER.test(file) && !out.includes(file)) out.push(file)
   }
+  for (const edit of tool.edits ?? (tool.edit ? [tool.edit] : [])) add(edit.file)
   if (tool.edit || tool.edits?.length) return out
-  const detail = tool.detail?.trim()
-  if (detail && !UNRESOLVED_PLACEHOLDER.test(detail) && FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name))) out.push(detail)
+  if (!FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name))) return out
+  if (tool.files?.length) tool.files.forEach(add)
+  else if (tool.detail) add(tool.detail)
   return out
 }
 

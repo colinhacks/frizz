@@ -12,6 +12,7 @@ import {
   liveToolActivityRun,
   liveToolActivityTail,
   editedFileCount,
+  editedFilesOf,
   settledToolActivityLabel,
   thinkingToolActivityLabel,
   toolActivityLabel,
@@ -685,6 +686,37 @@ test("edited files are counted once per file, whatever shape the write arrived i
   assert.equal(editedFileCount([{ name: "Edit", detail: "src/gone.ts" }, { name: "apply_patch", detail: "src/gone.ts" }]), 1)
   // A `${…}` left in a path is a codex exec-wrapper placeholder the server could not fill, not a file.
   assert.equal(editedFileCount([{ name: "Edit", detail: "${dir}/a.ts", edit: { file: "${dir}/a.ts" } }, { name: "apply_patch", detail: "${p}" }]), 0)
+})
+
+test("a multi-file codex patch counts every file it names, not just its header's", () => {
+  // Pullfrog on #263: `detail` is the first header only, so this read "edited 1 file".
+  const patch = { name: "Edit", detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], status: "completed" }
+  assert.deepEqual(editedFilesOf(patch), ["src/a.ts", "src/b.ts"])
+  assert.equal(editedFileCount([patch, { name: "Edit", detail: "src/b.ts", edit: { file: "src/b.ts" } }]), 2)
+  // `files` names only what a file-writing tool wrote; a generic card carrying one counts nothing.
+  assert.deepEqual(editedFilesOf({ name: "Web search", files: ["x"] }), [])
+})
+
+test("a failed or cancelled write names no file; a pending or status-less one still does", () => {
+  // Pullfrog on #263: a turn whose only write failed read "Edited 1 file".
+  for (const status of ["failed", "cancelled"]) {
+    assert.deepEqual(editedFilesOf({ name: "Edit", detail: "src/a.ts", edit: { file: "src/a.ts" }, status }), [])
+    assert.deepEqual(editedFilesOf({ name: "Edit", detail: "src/a.ts", files: ["src/a.ts", "src/b.ts"], status }), [])
+  }
+  for (const status of ["pending", "completed", undefined]) {
+    assert.deepEqual(editedFilesOf({ name: "Write", detail: "src/a.ts", edit: { file: "src/a.ts" }, status }), ["src/a.ts"])
+  }
+  // A completed write with a path and no diff body (a lone Delete File) still counts.
+  assert.equal(editedFileCount([{ name: "Edit", detail: "src/gone.ts", status: "completed" }]), 1)
+  // The digest counts the file once a write to it succeeded, whatever failed beside it.
+  assert.equal(
+    editedFileCount([
+      { name: "Edit", detail: "src/a.ts", edit: { file: "src/a.ts" }, status: "failed" },
+      { name: "Edit", detail: "src/a.ts", edit: { file: "src/a.ts" }, status: "completed" },
+      { name: "Edit", detail: "src/b.ts", edit: { file: "src/b.ts" }, status: "failed" },
+    ]),
+    1,
+  )
 })
 
 function eventMessage(sourceId: string, text: string, at = "2026-07-30T12:00:01.000Z"): ChatMessage {

@@ -3609,7 +3609,7 @@ function codexToolCall(name: string, input: unknown, callId?: string): Transcrip
   if (patch) {
     const edit = parseApplyPatch(patch)
     if (edit) return { name: "Edit", detail: edit.file, edit, input: capToolInput(patch) }
-    return { name: "Edit", detail: patchSummary(patch), input: capToolInput(patch) }
+    return unparsedPatchCall(patch)
   }
   return {
     name: name && name.trim() ? codexToolLabel(redactToolPayload(name.trim())) : "tool",
@@ -3890,7 +3890,7 @@ function wrappedSingleCall(call: WrappedInvocation, source: string, callId?: str
     if (patch) {
       const edit = parseApplyPatch(patch)
       if (edit) return { name: "Edit", detail: edit.file, edit, input: capToolInput(patch) }
-      return { name: "Edit", detail: patchSummary(patch), input: capToolInput(patch) }
+      return unparsedPatchCall(patch)
     }
   }
 
@@ -4324,6 +4324,26 @@ function parseApplyPatch(patch: string): TranscriptToolCall["edit"] | undefined 
 function patchSummary(patch: string): string {
   const m = patch.match(/^\*\*\* (?:Update|Add|Delete) File: (.+)$/m)
   return m ? m[1].trim() : "apply_patch"
+}
+
+// Every path a V4A patch names, in order and without repeats: each file header, and each `*** Move to:`
+// destination (a rename writes both ends). Read from the FULL patch, before capToolInput trims it, which is
+// why the server and not the browser lists them: a long multi-file patch loses its later headers to the cap.
+function patchFiles(patch: string): string[] {
+  const out: string[] = []
+  for (const m of patch.matchAll(/^\*\*\* (?:(?:Update|Add|Delete) File|Move to): (.+)$/gm)) {
+    const file = m[1].trim()
+    if (file && !out.includes(file)) out.push(file)
+  }
+  return out
+}
+
+// A patch parseApplyPatch could not rebuild as one file's diff (several files, a Delete): the raw patch is
+// the card's body, its first path the header, and `files` names every path when there is more than one, so
+// the digest counts them all rather than the header's one.
+function unparsedPatchCall(patch: string): TranscriptToolCall {
+  const files = patchFiles(patch)
+  return { name: "Edit", detail: patchSummary(patch), ...(files.length > 1 ? { files } : {}), input: capToolInput(patch) }
 }
 
 // Strip the trailing per-dispatch discovery sentinel (`<!-- frizz-session:… -->`) buildSpawn appends to
