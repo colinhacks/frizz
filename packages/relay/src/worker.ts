@@ -430,6 +430,11 @@ export class Board {
     }
   }
 
+  /** The newest claim epoch this object has seen, and the owner it named: see the guard in fetch. */
+  private storedEpoch(): Promise<{ pubkey: string; claimedAt: number } | undefined> {
+    return this.state.storage.get<{ pubkey: string; claimedAt: number }>(OWNER_EPOCH_KEY)
+  }
+
   async fetch(request: Request): Promise<Response> {
     this.restore()
     const url = new URL(request.url)
@@ -442,16 +447,17 @@ export class Board {
     // Guard against stale KV edge caches (up to 60s): once this DO has observed a strictly newer
     // `claimedAt` epoch, refuse any older epoch from another PoP so an evicted key can neither kick the
     // new owner (`4003`) nor re-attach and capture visitor traffic.
-    if (owner && claimedAt !== undefined && Number.isFinite(claimedAt)) {
-      const stored = await this.state.storage.get<{ pubkey: string; claimedAt: number }>(OWNER_EPOCH_KEY)
-      if (stored && claimedAt < stored.claimedAt) {
+    const epoch = owner && claimedAt !== undefined && Number.isFinite(claimedAt) ? claimedAt : undefined
+    if (owner && epoch !== undefined) {
+      const stored = await this.storedEpoch()
+      if (stored && epoch < stored.claimedAt) {
         if (url.pathname === "/_relay/connect" && isUpgrade) {
           return new Response("handshake rejected: stale claim", { status: 401, headers: { "x-content-type-options": "nosniff" } })
         }
         return unavailable(request, 503, RELAY_OWNERSHIP_CHANGED_TEXT, "not-answering")
       }
-      if (!stored || claimedAt > stored.claimedAt || (claimedAt === stored.claimedAt && stored.pubkey !== owner)) {
-        await this.state.storage.put(OWNER_EPOCH_KEY, { pubkey: owner, claimedAt })
+      if (!stored || epoch > stored.claimedAt || (epoch === stored.claimedAt && stored.pubkey !== owner)) {
+        await this.state.storage.put(OWNER_EPOCH_KEY, { pubkey: owner, claimedAt: epoch })
       }
     }
 
@@ -489,7 +495,18 @@ export class Board {
     this.dropBoardUnlessOwner(owner)
     // A board whose socket went a moment ago is nearly always back within a second or two, and a visitor
     // who arrived in that gap waits for it rather than being told it is not running (BOARD_RETURN_GRACE_MS).
-    if (!this.relay.connected) await this.relay.whenConnected()
+    if (!this.relay.connected) {
+      await this.relay.whenConnected()
+      // THE EPOCH AGAIN, AFTER THE WAIT. The guard above weighed this request's claim before it waited, and
+      // the board that dialled in during the wait can have proved a newer one, from a colo that has the
+      // claim already while this request's still caches the one before. The request is the stale one
+      // then, and judged by its owner below it would close the rightful board with 4003: the first launch
+      // that bound a machine's ML-DSA key was closed that way on 2026-12-08 (colinhacks/frizz#259).
+      if (epoch !== undefined) {
+        const stored = await this.storedEpoch()
+        if (stored && epoch < stored.claimedAt) return unavailable(request, 503, RELAY_OWNERSHIP_CHANGED_TEXT, "not-answering")
+      }
+    }
     // AND THE OWNER AGAIN, AFTER THE WAIT. The board that dialled in during it proved a key when it
     // connected, but KV is eventually consistent, so it can be the name's previous key, let back in by a colo
     // still caching the old claim. Sending this visitor's request to it hands it their session cookie.

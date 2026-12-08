@@ -276,6 +276,56 @@ test("a launch renews the lease, and falls back to the cached token when the reg
   }
 });
 
+test("a busy registrar is one that could not answer: a relay name serves on its lease", async () => {
+  // Its 503 carries `registrar-busy` rather than a bare status, and read as a refusal it failed the launch
+  // and stopped a board the relay had closed with 4003 (remote-controller.ts stillOwned).
+  const home = tempHome();
+  const busy = createServer((_req, res) => {
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "registrar-busy", message: "the registrar is busy with other claims — try again in a minute" }));
+  });
+  busy.listen(0, "127.0.0.1");
+  await once(busy, "listening");
+  try {
+    const warnings: string[] = [];
+    const config = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+    const origin = `http://127.0.0.1:${(busy.address() as { port: number }).port}`;
+    assert.equal(await resolveRunToken(config, 9393, home, (m) => warnings.push(m), origin), null);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /could not renew colin\.frizz\.sh with the Frizz registrar \(registrar-busy\); serving it on its current lease/);
+  } finally {
+    busy.close();
+    await once(busy, "close");
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("an abandoned renewal stops reading a registrar that never finishes its answer", async () => {
+  // A registrar that sent its headers and then went quiet held a renewal open forever; the 4003 check
+  // gives up on it after a deadline (relay-connection.ts), and must not leave the read behind.
+  const home = tempHome();
+  const stalled = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"hostname":');
+  });
+  stalled.listen(0, "127.0.0.1");
+  await once(stalled, "listening");
+  try {
+    const warnings: string[] = [];
+    let fresh = 0;
+    const config = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+    const origin = `http://127.0.0.1:${(stalled.address() as { port: number }).port}`;
+    const abandoned = resolveRunToken(config, 9393, home, (m) => warnings.push(m), origin, () => fresh++, AbortSignal.timeout(100));
+    assert.equal(await abandoned, null);
+    assert.equal(fresh, 0);
+    assert.match(warnings[0]!, /\(unreachable\); serving it on its current lease/);
+  } finally {
+    stalled.closeAllConnections();
+    stalled.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a name the key already holds is claimed again without a GitHub token, and GitHub is not asked", async () => {
   const home = tempHome();
   const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });

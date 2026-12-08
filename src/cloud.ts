@@ -501,12 +501,14 @@ export async function resolveRunToken(
   onWarning?: (message: string) => void,
   origin?: string,
   onFreshClaim?: (hostname: string) => void,
+  /** Abandons the renewal, the request and its body alike; an abandoned one reads as an unreachable registrar. */
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!isClaimedConfig(config)) return null;
   const cached = readTunnelToken(home);
   try {
     const identity = await loadOrCreateClaimIdentity(home);
-    const result = await claimName({ name: config.claim!, port, identity, ...(origin ? { origin } : {}) });
+    const result = await claimName({ name: config.claim!, port, identity, ...(origin ? { origin } : {}), ...(signal ? { signal } : {}) });
     // A renewal that found the name gone, swept after a lapse, claims it again: see EstablishOptions.
     if (!result.renewed) onFreshClaim?.(result.hostname);
     // A relay-served name renews its lease here and returns no token — there is no tunnel to run.
@@ -541,9 +543,12 @@ export async function resolveRunToken(
   }
 }
 
-/** The registrar could not answer, as opposed to answering no. */
+/**
+ * The registrar could not answer, as opposed to answering no. `registrar-busy` is its 503 when the claim lock
+ * times out or claims are paused: it says nothing about who holds the name.
+ */
 function registrarFailed(code: string): boolean {
-  return code === "unreachable" || code === "malformed-response" || code === "provisioning-failed" || /^http-5\d\d$/.test(code);
+  return code === "unreachable" || code === "malformed-response" || code === "provisioning-failed" || code === "registrar-busy" || /^http-5\d\d$/.test(code);
 }
 
 /** Where cloudflared's config for this tunnel lives, unless the operator named one. */
@@ -577,12 +582,15 @@ export async function startRelay(
   onStatus?: (message: string) => void,
   /** For what the operator must hear, not only the log: the relay closed this board for a reason. */
   onWarning?: (message: string) => void,
+  /** Whether the registrar still holds the name for this key, asked before a 4003 stops the board: see connectRelay. */
+  stillOwned?: (signal: AbortSignal) => Promise<boolean>,
 ): Promise<CloudTransport> {
   const identity = await loadOrCreateClaimIdentity(home);
   const origin = `https://${config.hostname}`;
   return connectRelay({
     name: config.claim!,
     identity,
+    ...(stillOwned ? { stillOwned } : {}),
     // The board's own hostname IS the relay: one wildcard record puts it in front of every name.
     relayOrigin: origin,
     boardOrigin: `http://127.0.0.1:${port}`,
