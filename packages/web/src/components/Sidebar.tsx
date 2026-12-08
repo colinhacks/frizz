@@ -246,7 +246,8 @@ export function Sidebar() {
         <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "" : "max-columns:overflow-y-visible"}`}>
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
-          <RailViewChips queued={rested.length > 0} labels={{ catalog: labelCatalog, filter: labelFilter }} />
+          {/* The label chip once the board has a label to filter by, or a filter to clear. */}
+          <RailViewChips queued={rested.length > 0} labels={labelCatalog.length > 0 || filtering ? { catalog: labelCatalog, filter: labelFilter } : undefined} />
           {/* PINNED — the human's shelf, at the very top, above the cue (maintainer 2026-09-02). Each row
               carries the same rest-time column as the cue, and the pin itself appears only on hover, as the
               unpin verb (colinhacks/frizz#66: "show the updated times first and only show the pin/unpin on hover?

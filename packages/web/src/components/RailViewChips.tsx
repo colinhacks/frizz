@@ -6,7 +6,6 @@ import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { setLabelFilter, toggleLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
-import { Tooltip } from "./Tooltip.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 
@@ -70,8 +69,8 @@ export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup;
   return (
     <div role="group" aria-label="Arrange the list" data-rail-view-chips className="mb-3 flex min-w-0 shrink-0 items-center gap-1.5 pl-5">
       {group ? <ViewChip kind="group" name="Group" value={group} choices={GROUP_CHOICES} onPick={setConsoleGroup} /> : null}
-      {/* THE LABEL FILTER (lib/threadLabels.ts) goes first on a board, where it is always drawn, so the order
-          chip after it can come and go with the queue without moving it. */}
+      {/* THE LABEL FILTER (lib/threadLabels.ts) goes first, so the order chip after it can come and go with the
+          queue without moving it. */}
       {labels ? <LabelFilterChip catalog={labels.catalog} filter={labels.filter} /> : null}
       {queued ? <ViewChip kind="order" name="Queue order" value={order} choices={ORDER_CHOICES} onPick={(v) => (prefs.queueOrder = v)} /> : null}
     </div>
@@ -81,23 +80,21 @@ export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup;
 /**
  * THE SIDEBAR'S LABEL FILTER: a chip that names the labels the rail is narrowed to, and opens a menu that
  * checks any number of them (a thread shows when it carries any one). Every band narrows with it, Pinned
- * through Done. On a board where no thread carries a label it is drawn grayed, never left out, so the row of
- * chips does not change shape the first time a thread is labeled (AGENTS.md § Controls stay put).
+ * through Done. A board draws it once any thread carries a label (Sidebar.tsx), and a board that has never
+ * used one keeps the rail it had: nothing above the first band (Sidebar.emptyBands.test.ts).
  */
 function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; filter: readonly string[] }) {
   const labelStyle = useLabelStyle()
   // A label the filter still holds after its last thread dropped it stays listed, at 0, so it can be unchecked.
   const listed = [...catalog, ...filter.filter((name) => !catalog.some((l) => l.name === name)).map((name) => ({ name, count: 0 }))]
-  const empty = listed.length === 0
   const shown = filter.slice(0, 2)
   const trigger = (
     <button
       type="button"
-      disabled={empty}
       aria-label={filter.length ? `Labels: ${filter.join(", ")}` : "Filter by label"}
       data-rail-view-chip="labels"
       data-filtered={filter.length > 0 || undefined}
-      className={`${CHIP} disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent data-[filtered]:border-fg/25 data-[filtered]:bg-hover-strong`}
+      className={`${CHIP} data-[filtered]:border-fg/25 data-[filtered]:bg-hover-strong`}
     >
       {/* MEASURED 2026-12-08 (sans, dark and light): lucide's Tag paints nearer its box's edges than the order
           chip's arrows, so it takes no `-mr-[1.5px]` (tag → word 7.0px of ink, as theirs read), and its ink sat
@@ -122,9 +119,6 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
       <ChevronDown aria-hidden size={13} className="-ml-[1.5px] shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />
     </button>
   )
-  if (empty) {
-    return <Tooltip multiline label="No thread here has a label yet. Add one from a thread's header, or with frizzctl label.">{trigger}</Tooltip>
-  }
   return (
     <RadixDropdown.Root modal={false}>
       <RadixDropdown.Trigger asChild>{trigger}</RadixDropdown.Trigger>
@@ -135,6 +129,7 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
           sideOffset={5}
           collisionPadding={8}
           data-label-filter-menu
+          data-scroll-view="one"
           className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] overflow-y-auto rounded-lg p-1.5`}
         >
           {listed.map((label) => {

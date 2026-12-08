@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Check, Plus, Tag } from "lucide-react"
 import { normalizeThreadLabel, sortThreadLabels, threadLabelProblem, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardLabels } from "../hooks.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
+import { createListeners } from "../lib/listeners.ts"
 import { useLabelStyle } from "../lib/threadLabels.ts"
 import { showToast } from "../store.ts"
 import { Tooltip } from "./Tooltip.tsx"
@@ -45,24 +46,21 @@ export function ThreadLabelPills({ thread }: { thread: ThreadView }) {
 // WHAT A CLICK JUST CHANGED, drawn before the board carries it back, so a check lands at the click. Keyed by
 // thread, outside React, so the pills under the title and the picker beside them agree on it.
 const optimistic = new Map<string, Map<string, boolean>>()
-const listeners = new Set<() => void>()
+const changes = createListeners()
+let version = 0
 function noteOptimistic(slug: string, name: string, on: boolean | null): void {
   const forThread = optimistic.get(slug) ?? new Map<string, boolean>()
   if (on === null) forThread.delete(name)
   else forThread.set(name, on)
   if (forThread.size) optimistic.set(slug, forThread)
   else optimistic.delete(slug)
-  for (const listen of listeners) listen()
+  version++
+  changes.notify()
 }
 
 /** The thread's labels with this page's own clicks folded in, until the board catches up with each. */
 function useShownLabels(thread: ThreadView): string[] {
-  const [, bump] = useState(0)
-  useEffect(() => {
-    const listen = () => bump((n) => n + 1)
-    listeners.add(listen)
-    return () => void listeners.delete(listen)
-  }, [])
+  useSyncExternalStore(changes.subscribe, () => version)
   const board = thread.labels ?? []
   const pending = optimistic.get(thread.id)
   // A pending click the board now agrees with is settled: drop it, so a later change from elsewhere shows.
@@ -140,19 +138,19 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
     void edit(thread, typed, !on.includes(typed))
     setQuery("")
   }
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
-      e.preventDefault()
-      commit()
-    }
-  }
   return (
-    <div className="flex flex-col">
+    // A form, so Enter in the one-line box submits it: it adds or creates the label typed.
+    <form
+      className="flex flex-col"
+      onSubmit={(e) => {
+        e.preventDefault()
+        commit()
+      }}
+    >
       <input
         ref={input}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={onKeyDown}
         placeholder="Filter or create a label"
         aria-label="Filter or create a label"
         data-label-picker-input
@@ -160,7 +158,7 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
         autoComplete="off"
         className="mb-1 h-7 w-full rounded-md border border-border/70 bg-transparent px-2 text-[12.5px] text-fg outline-none placeholder:text-muted-60 focus:border-fg/30"
       />
-      <div className="max-h-[260px] overflow-y-auto">
+      <div data-scroll-view="one" className="max-h-[260px] overflow-y-auto">
         {names.map((name) => {
           const checked = on.includes(name)
           return (
@@ -198,6 +196,6 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
           </button>
         ) : null}
       </div>
-    </div>
+    </form>
   )
 }
