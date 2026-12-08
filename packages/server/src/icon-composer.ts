@@ -63,14 +63,18 @@ export function isIconSource(path: string): boolean {
   }
 }
 
-/** A bundle's file, or undefined: a regular file inside the bundle, past any link, under `maxBytes`. */
-function readBundleFile(bundle: string, name: string, maxBytes: number): Buffer | undefined {
+/**
+ * A bundle's file and the real path it was read from, or undefined: a regular file inside the bundle,
+ * past any link, under `maxBytes`. Anything else read about the file reads that real path, never the
+ * name again, which a link swapped in between could point at a FIFO.
+ */
+function readBundleFile(bundle: string, name: string, maxBytes: number): { bytes: Buffer; real: string } | undefined {
   try {
     const real = realpathSync(join(bundle, name))
     if (!real.startsWith(realpathSync(bundle) + sep)) return undefined
     const stat = statSync(real)
     if (!stat.isFile() || stat.size > maxBytes) return undefined
-    return readFileSync(real)
+    return { bytes: readFileSync(real), real }
   } catch {
     return undefined
   }
@@ -91,6 +95,11 @@ function plain(owner: Json, key: string): unknown {
   if (light) return light.value
   if (owner[key] !== undefined) return owner[key]
   return general.find((entry) => entry.appearance === undefined)?.value
+}
+
+/** A finite number. `JSON.parse` reads `1e999` as Infinity, which must never reach an SVG attribute. */
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
 }
 
 function isObject(value: unknown): value is Json {
@@ -118,7 +127,7 @@ export function iconComposerColor(value: unknown): string | undefined {
 
 /** A point given as `{x, y}` fractions of the canvas, or undefined. */
 function fraction(value: unknown): { x: number; y: number } | undefined {
-  if (!isObject(value) || typeof value.x !== "number" || typeof value.y !== "number") return undefined
+  if (!isObject(value) || !finite(value.x) || !finite(value.y)) return undefined
   return { x: value.x, y: value.y }
 }
 
@@ -152,10 +161,10 @@ function fillPaint(fill: unknown, id: string): { defs: string; paint: string } |
  * and scaled by Icon Composer's `position` (`scale`, `translation-in-points`).
  */
 function placement(position: unknown, width: number, height: number): string {
-  const scale = isObject(position) && typeof position.scale === "number" && position.scale > 0 ? position.scale : 1
+  const scale = isObject(position) && finite(position.scale) && position.scale > 0 ? position.scale : 1
   const translation = isObject(position) && Array.isArray(position["translation-in-points"]) ? position["translation-in-points"] : []
-  const dx = typeof translation[0] === "number" ? translation[0] : 0
-  const dy = typeof translation[1] === "number" ? translation[1] : 0
+  const dx = finite(translation[0]) ? translation[0] : 0
+  const dy = finite(translation[1]) ? translation[1] : 0
   return `translate(${CANVAS / 2 + dx} ${CANVAS / 2 + dy}) scale(${scale}) translate(${-width / 2} ${-height / 2})`
 }
 
@@ -177,7 +186,7 @@ const LAYER_TYPES: Record<string, string> = {
 export function iconComposerSvg(bundle: string): Buffer | undefined {
   let manifest: Json
   try {
-    const parsed: unknown = JSON.parse(readBundleFile(bundle, "icon.json", MANIFEST_MAX_BYTES)?.toString("utf8") ?? "")
+    const parsed: unknown = JSON.parse(readBundleFile(bundle, "icon.json", MANIFEST_MAX_BYTES)?.bytes.toString("utf8") ?? "")
     if (!isObject(parsed)) return undefined
     manifest = parsed
   } catch {
@@ -203,9 +212,10 @@ export function iconComposerSvg(bundle: string): Buffer | undefined {
       const name = typeof layer["image-name"] === "string" ? basename(layer["image-name"]) : undefined
       if (!name) return
       const relativePath = join("Assets", name)
-      const bytes = readBundleFile(bundle, relativePath, LAYER_MAX_BYTES)
-      if (!bytes || total + bytes.length > TOTAL_MAX_BYTES) return
-      const dimensions = imageDimensions(join(bundle, relativePath))
+      const file = readBundleFile(bundle, relativePath, LAYER_MAX_BYTES)
+      if (!file || total + file.bytes.length > TOTAL_MAX_BYTES) return
+      const { bytes } = file
+      const dimensions = imageDimensions(file.real)
       const width = dimensions?.width || CANVAS
       const height = dimensions?.height || CANVAS
       const prefix = `g${groupIndex}l${layerIndex}-`
@@ -222,12 +232,12 @@ export function iconComposerSvg(bundle: string): Buffer | undefined {
         filter = ` filter="url(#${prefix}tint)"`
       }
       const opacity = plain(layer, "opacity")
-      const fade = typeof opacity === "number" && opacity >= 0 && opacity < 1 ? ` opacity="${opacity}"` : ""
+      const fade = finite(opacity) && opacity >= 0 && opacity < 1 ? ` opacity="${opacity}"` : ""
       parts.push(`<g transform="${placement(plain(layer, "position"), width, height)}"${filter}${fade}>${artwork}</g>`)
     })
     if (parts.length === 0) return
     const opacity = plain(group, "opacity")
-    const fade = typeof opacity === "number" && opacity >= 0 && opacity < 1 ? ` opacity="${opacity}"` : ""
+    const fade = finite(opacity) && opacity >= 0 && opacity < 1 ? ` opacity="${opacity}"` : ""
     drawn.push(`<g transform="${placement(plain(group, "position"), CANVAS, CANVAS)}"${fade}>${parts.join("")}</g>`)
   })
   if (drawn.length === 0) return undefined

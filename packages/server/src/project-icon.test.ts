@@ -772,6 +772,15 @@ test("the Icon Composer file the Xcode target names is the app's icon, over AppI
   })
   assert.equal(picked(xcodegen), join("ios", "App", "Production.icon"))
 
+  // A declared name that matches no icon here (the target's icon lives where the search does not look)
+  // leaves AppIcon the one, rather than every icon an alternate.
+  const elsewhere = iconComposerApp(t, {
+    "ios/App.xcodeproj/project.pbxproj": "ASSETCATALOG_COMPILER_APPICON_NAME = Elsewhere;",
+    ...bundleFiles("ios/App/Alpha.icon", "#222222"),
+    ...bundleFiles("ios/App/AppIcon.icon", "#111111"),
+  })
+  assert.equal(picked(elsewhere), join("ios", "App", "AppIcon.icon"))
+
   // With no declaration to read, AppIcon is still the one.
   const undeclared = iconComposerApp(t, {
     ...bundleFiles("ios/App/AppIcon.icon", "#111111"),
@@ -792,4 +801,17 @@ test("an Icon Composer layer that links out of its bundle is not drawn, and a bu
   assert.throws(() => readIconBytes(join(root, "ios", "App", "AppIcon.icon")))
   // The bundle outscores a PNG when it draws; drawing nothing, it gives way to the one that does.
   assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+})
+
+test("a malformed Icon Composer file draws no NaN or Infinity", (t) => {
+  const root = project(t, "odd", { "AppIcon.icon/Assets/mark.svg": layer("#abcdef") })
+  // `1e999` is valid JSON, and JSON.parse reads it as Infinity.
+  writeFileSync(join(root, "AppIcon.icon", "icon.json"), `{
+    "fill": { "linear-gradient": ["srgb:1,0,0,1", "srgb:0,0,1,1"], "orientation": { "start": { "x": 1e999, "y": 0 }, "stop": { "x": 0.5, "y": 1 } } },
+    "groups": [{ "opacity": 1e999, "position": { "scale": 1e999, "translation-in-points": [1e999, -1e999] },
+      "layers": [{ "image-name": "mark.svg", "opacity": -1e999 }] }]
+  }`)
+  const drawn = iconComposerSvg(join(root, "AppIcon.icon"))!.toString("utf8")
+  assert.ok(!/NaN|Infinity/u.test(drawn), drawn)
+  assert.equal(drawnLayers(drawn).length, 1)
 })

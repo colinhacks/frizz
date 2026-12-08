@@ -639,12 +639,14 @@ function nativeIcons(root: string): Map<string, NativeIcon> {
   const bases = [root, ...(layout?.hosts ?? []), ...(layout?.members ?? [])]
   const icons = new Map<string, NativeIcon>()
   const apple = appleIconSets(bases)
+  const declaredHere = apple.sets.some((set) => apple.declared.has(basename(set, extname(set)).toLowerCase()))
   for (const set of apple.sets) {
-    // The icon a target declares is the app's; any other is an alternate. With no declaration found,
-    // `AppIcon` is the one Xcode creates and the target points at, and `AppIcon-Beta`, `AppIcon-Dev`
-    // and the like are alternates a build configuration switches to.
+    // The icon a target declares is the app's; any other is an alternate. With no declaration that names
+    // an icon found here (none, or one for an app the search does not reach), `AppIcon` is the one Xcode
+    // creates and the target points at, and `AppIcon-Beta`, `AppIcon-Dev` and the like are alternates a
+    // build configuration switches to.
     const name = basename(set, extname(set)).toLowerCase()
-    const variant = (apple.declared.size > 0 ? apple.declared.has(name) : name === "appicon") ? 0 : 3
+    const variant = (declaredHere ? apple.declared.has(name) : name === "appicon") ? 0 : 3
     // An Icon Composer bundle is ONE icon, the bundle itself: the route draws it into an SVG.
     if (set.endsWith(".icon")) {
       if (!icons.has(set)) icons.set(set, { reason: "the app icon Xcode's Icon Composer made", penalty: variant })
