@@ -14,6 +14,7 @@ import { Z_PALETTE } from "../lib/layers.ts"
 import { ageSpan } from "../lib/activityTime.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
+import { SheetPresence, useDialogPhase } from "../lib/sheetMotion.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { atRestMark, sessionIndicatorFor } from "./Sidebar.tsx"
 import { KeyHint } from "./Tooltip.tsx"
@@ -37,6 +38,9 @@ import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSea
 // IT IS THE KEYBOARD'S WAY EVERYWHERE THE BROWSER KEEPS A CHORD (2026-11-30). In a tab ⌘1–⌘9 switch the
 // browser's tabs and ⌘, opens its settings, so Frizz binds neither there (lib/shortcuts.ts); "Settings" and
 // the Projects group here reach the same places from any window, and name the chord where it works.
+//
+// It comes and goes as every dialog does (lib/sheetMotion useDialogPhase), so it is drawn inside a
+// <SheetPresence>, and each opening is a fresh mount: an empty query, nothing run yet.
 /** How long the palette's query must stand before the server is searched for older Done threads. */
 const PALETTE_SEARCH_PAUSE_MS = 200
 /** How near the list's end its scroll must come before the next page of older matches is read: eight
@@ -53,7 +57,15 @@ export function nearListEnd(list: Pick<HTMLElement, "scrollTop" | "clientHeight"
 }
 
 export function CommandPalette() {
+  const { showPalette } = useSnapshot(store)
+  return <SheetPresence>{showPalette && <PaletteDialog />}</SheetPresence>
+}
+
+function PaletteDialog() {
   const snap = useSnapshot(store)
+  // A launcher: open on the first frame, and gone at once, so it never fades over what a command opened
+  // (lib/sheetMotion useDialogPhase `animated`).
+  const { phase, drawn, onTransitionEnd } = useDialogPhase(true, { animated: false })
   const board = useBoard()
   const boardThreads = useBoardThreads()
   const now = useNowMs()
@@ -79,14 +91,8 @@ export function CommandPalette() {
   // to a thread leaves it on the page.
   const ranCommand = useRef(false)
 
-  // Reset the query each time it opens so a stale filter never hides everything.
-  useEffect(() => {
-    if (!snap.showPalette) return
-    setSearch("")
-    ranCommand.current = false
-  }, [snap.showPalette])
-
-  const threads = useMemo(() => (snap.showPalette ? sortThreads(boardThreads) : []), [snap.showPalette, boardThreads])
+  // Not keyed on whether it is open: while it fades out it still shows what it showed.
+  const threads = useMemo(() => sortThreads(boardThreads), [boardThreads])
 
   // THE BOARD HOLDS ONLY THE NEWEST DONE THREADS (lib/doneHistory.ts), so a search also asks the server
   // for the older ones it matches, a page at a time from the window's edge. They land on the board, where
@@ -140,7 +146,7 @@ export function CommandPalette() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- readMoreAtEnd reads refs only
   }, [snap.showPalette, search])
 
-  if (!snap.showPalette) return null
+  if (!drawn) return null
 
   // "Current thread" = the topmost open thread drawer (there is no nav selection anymore).
   const topSlug = snap.drawers.length ? [...snap.drawers].reverse().find((d) => d.kind === "thread")?.slug : undefined
@@ -175,14 +181,18 @@ export function CommandPalette() {
     <ModalSurface
       label="Command palette"
       returnsFocus={() => !ranCommand.current}
+      leaving={phase === "leaving"}
       // `text-sm`: the app frame's type (App.tsx), which a portal to <body> leaves behind.
-      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center bg-scrim-55 pt-[12vh] text-sm backdrop-blur-[1px] phone:px-3 phone:pt-[calc(env(safe-area-inset-top)+12px)]`}
-      onMouseDown={(e) => e.target === e.currentTarget && close()}
+      className={`fixed inset-0 ${Z_PALETTE} flex items-start justify-center pt-[12vh] text-sm phone:px-3 phone:pt-[calc(env(safe-area-inset-top)+12px)]`}
     >
+      {/* The scrim is a layer of its own, so it and the panel each fade once (ui/Overlay says why). */}
+      <div aria-hidden data-sheet-phase={phase} onMouseDown={close} className="dialog-scrim absolute inset-0 bg-scrim-55 backdrop-blur-[1px]" />
       <PaletteBackEntry onClose={close} />
       <Command
         label="Command palette"
-        className="pop-in w-[560px] max-w-[92vw] phone:w-full phone:max-w-none overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
+        data-sheet-phase={phase}
+        onTransitionEnd={onTransitionEnd}
+        className="dialog-panel relative w-[560px] max-w-[92vw] phone:w-full phone:max-w-none overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50"
         // cmdk defaults to matching the DOM text; we drive matching via each item's `value` instead.
         // An older session's row matches by every word, as the server matched it (OLDER_SESSION).
         filter={(value: string, query: string, keywords?: string[]) =>

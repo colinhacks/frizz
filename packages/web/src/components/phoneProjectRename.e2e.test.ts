@@ -33,11 +33,14 @@ test("a phone renames a project in its sheet, its field focused inside the tap",
     const PAGE = `${SHEET} [data-mobile-project-rename-page]`
     const FIELD = `${PAGE} input[aria-label="Project name"]`
 
-    // From its own board: the title's sheet, then Rename.
+    // From its own board: the title's sheet, its Project settings, then Rename.
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
     await page.click('[data-mobile-tab="queue"]')
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
     await page.click("[data-mobile-board-title]")
+    // A sheet whose menu would be Project settings alone opens on the settings (MobileProjectActionsSheet).
+    await page.waitForSelector(`${SHEET} [data-mobile-project-settings], ${SHEET} [data-mobile-project-settings-page]`, { visible: true })
+    if (await page.$(`${SHEET} [data-mobile-project-settings]`)) await page.click(`${SHEET} [data-mobile-project-settings]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
 
     // THE TAP: the field holds the focus, its text selected, the moment the click handler has returned.
@@ -51,7 +54,7 @@ test("a phone renames a project in its sheet, its field focused inside the tap",
     assert.deepEqual(inTap, { label: "Project name", selected: true, value: "other" })
     assert.equal(await page.$$eval('[role="dialog"]', (d) => d.length), 1, "no dialog rises over the sheet")
 
-    // ‹ goes back to the actions, and the next visit starts from the project's own name again.
+    // ‹ goes back to the settings, and the next visit starts from the project's own name again.
     await page.type(FIELD, "scratch")
     await page.click(`${PAGE} [data-sheet-back]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })

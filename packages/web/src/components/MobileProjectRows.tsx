@@ -293,8 +293,8 @@ interface RowOffset {
 }
 
 /**
- * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its icon, its
- * name, removing it — what the desktop keeps in the project's dropdown. On a row that can move (`onDrag`),
+ * One project's row. A long-press opens the project's sheet (MobileProjectActionsSheet): its repository and
+ * its settings — what the desktop keeps in the project's dropdown. On a row that can move (`onDrag`),
  * carrying on from the hold moves it (useRowReorder).
  */
 function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDrag, offset }: {

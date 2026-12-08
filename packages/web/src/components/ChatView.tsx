@@ -5878,13 +5878,15 @@ export function ProviderFaultCard({
           Sign in
         </button>
       </CardActions>
-      {signIn && (
-        <SignInModal
-          backend={fault.backend}
-          onClose={() => setSignIn(false)}
-          onAuthed={() => setSignIn(false)}
-        />
-      )}
+      <SheetPresence>
+        {signIn && (
+          <SignInModal
+            backend={fault.backend}
+            onClose={() => setSignIn(false)}
+            onAuthed={() => setSignIn(false)}
+          />
+        )}
+      </SheetPresence>
     </TranscriptCard>
   )
 }

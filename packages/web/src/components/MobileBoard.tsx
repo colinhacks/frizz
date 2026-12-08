@@ -1122,7 +1122,7 @@ export function MobileBoard() {
           </Link>
           <div className="min-w-0 flex-1">
             {/* ON A PROJECT'S BOARD THE TITLE IS A BUTTON: the project's sheet (MobileProjectActionsSheet),
-                the phone's counterpart of the desktop crumb's dropdown, and the door to it that is not a
+                the phone's counterpart of the rail's right-click menu, and the door to it that is not a
                 gesture (the Projects page's long-press is the other). The mark is in the button too, so
                 the whole of it is the target. */}
             {currentProject && projectSheet.open ? (

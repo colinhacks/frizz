@@ -207,7 +207,7 @@ function ProjectTile({
               </button>
             </MenuTrigger>
             <MenuContent align="start">
-              <ProjectMenuItems actions={actions} />
+              <ProjectMenuItems items={actions.items} />
             </MenuContent>
           </Menu>
         ) : null}
@@ -393,7 +393,7 @@ function PhantomCard({ hero, add }: { hero?: boolean; add: AddProject }) {
  * (lib/phoneScope.ts), or through an address that says it was asked for: PROJECTS_HREF, the launcher's
  * `?add=`, the server's `?unknown=`. Opened from a board, that board's row wears a check, and picking it goes
  * Back to the board as it was left rather than opening it again on a new entry.
- * A long-press on a row opens the project's sheet: its icon, its name, removing it
+ * A long-press on a row opens the project's sheet: its repository and its settings
  * (MobileProjectActionsSheet.tsx). Adding is the list's first row (MobileProjectRows MobileAddProjectRow),
  * which an empty machine shows alone; it was desktop-only until 2026-11-30, while adding meant a native
  * picker on the computer running Frizz.

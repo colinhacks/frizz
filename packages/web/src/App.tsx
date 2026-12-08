@@ -400,9 +400,9 @@ export function App() {
           standalone `/thread/<slug>` page can mount the identical thing. See DrawerStack.tsx. */}
       <DrawerStack onEscapeAtRest={() => { if (store.paneSlug) setPaneFolded(false) }} />
       {snap.showSettings && <SettingsDrawer offerUpdate />}
-      {/* Held while a phone's page slides away (lib/sheetMotion.tsx). */}
+      {/* Held while they leave: a phone's page slides away, a dialog fades (lib/sheetMotion.tsx). */}
       <SheetPresence>{snap.showNewThread && <NewThreadDialog onClose={() => { store.showNewThread = false }} />}</SheetPresence>
-      {snap.showGithubPicker && <GithubPickerModal onClose={closeGithubPicker} />}
+      <SheetPresence>{snap.showGithubPicker && <GithubPickerModal onClose={closeGithubPicker} />}</SheetPresence>
       <CommandPalette />
       <ShortcutSheet />
     </PageFrame>
