@@ -116,12 +116,20 @@ export function AnchoredLayer({
 export function PortaledScrollLock({ from, className, children }: { from: HTMLElement | null; className?: string; children: ReactNode }) {
   // react-remove-scroll marks <body> while any lock is held, the surface's included.
   const [underLock] = useState(() => typeof document !== "undefined" && document.body.hasAttribute("data-scroll-locked"))
+  const shards = dialogShards(from)
+  // EVERY PORTALED PANEL ALREADY UP IS A SHARD TOO. Only the newest lock decides, so a panel opened over
+  // another one from the same surface froze the one under it: the `/` menu, typed with an aside's answer up,
+  // cancelled every touchmove on that answer (review on colinhacks/frizz#264). The newest lock is always
+  // drawn after the ones under it, so reading them as it renders finds them all, and react-remove-scroll
+  // reads its shards again on every touch.
+  if (shards.length) shards.push(...document.querySelectorAll<HTMLElement>(`[${PORTALED_LOCK_ATTR}]`))
   return (
-    <RemoveScroll enabled={underLock && Boolean(dialogOf(from))} shards={dialogShards(from)} removeScrollBar={false} allowPinchZoom className={className}>
+    <RemoveScroll enabled={underLock && shards.length > 0} shards={shards} removeScrollBar={false} allowPinchZoom className={className} {...{ [PORTALED_LOCK_ATTR]: "" }}>
       {children}
     </RemoveScroll>
   )
 }
+const PORTALED_LOCK_ATTR = "data-portaled-scroll-lock"
 
 // The modal surface a panel opens from: the dialog around its anchor. A panel whose anchor sits OUTSIDE
 // every dialog (the update card at the rail's foot, beside an open drawer) takes no lock: the lock held is
