@@ -512,7 +512,7 @@ function DesktopProfileGridSelector({
           {notInstalled.length > 0 && (
             <>
               <RadixMenu.Separator className="my-1 h-px bg-border" />
-              <NotInstalledRow agents={notInstalled} typography={typography} menuZClass={menuZClass} />
+              <NotInstalledRow agents={notInstalled} typography={typography} />
             </>
           )}
           {upgrade && (
@@ -805,43 +805,44 @@ function InstallLinkRow({ label, install, typography }: {
   )
 }
 
-// The menu's foot: the agents Frizz supports that this machine lacks, as one quiet "Other agents" row whose
-// submenu links each to its install page. Read-only, like the "Other models" row it is drawn after the fashion of, and in a
-// submenu so the grid above never grows by nine rows the operator cannot pick.
-function NotInstalledRow({ agents, typography, menuZClass }: {
+// The menu's foot: the ACP agents Frizz supports that this machine lacks, folded under one quiet "Other
+// agents" heading that opens in place, as a pane of the menu itself (maintainer 2026-12-08: "should be like a
+// whole pane that expands. Not a dropdown"). Each links to its install page beside the command Frizz looks
+// for. Folded by default, so the grid above never grows by rows the operator cannot pick.
+function NotInstalledRow({ agents, typography }: {
   agents: readonly NotInstalledAgent[]
   typography: string
-  menuZClass: string
 }) {
-  const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
-  const item = `flex w-full min-w-0 cursor-pointer select-none items-baseline gap-3 rounded-md px-2 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
+  const [open, setOpen] = useState(false)
+  const item = `flex min-w-0 cursor-pointer select-none items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
   return (
-    // The trigger spans the menu's width so its submenu opens beside the menu, not over the effort grid. Only
-    // the label draws the cell's highlight: a full-width highlighted box read as a slab under the grid.
-    <div data-profile-grid-not-installed="" className="flex w-0 min-w-full py-0.5 pl-[1px]">
-      <RadixMenu.Sub>
-        <RadixMenu.SubTrigger
-          title={agents.map((agent) => agent.label).join(", ")}
-          className="group flex w-full cursor-pointer select-none outline-none"
-        >
-          <span className={`profile-grid-dropdown flex h-6 items-center gap-[3px] rounded border border-transparent px-1 text-left text-muted-65 transition-colors ${typography} group-data-[highlighted]:border-border group-data-[highlighted]:bg-panel-2 group-data-[highlighted]:text-fg group-data-[highlighted]:outline group-data-[highlighted]:outline-1 group-data-[highlighted]:outline-offset-1 group-data-[highlighted]:outline-fg/55 group-data-[state=open]:border-border group-data-[state=open]:bg-panel-2 group-data-[state=open]:text-fg`}>
-            {OTHER_AGENTS_LABEL}
-            <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
-          </span>
-        </RadixMenu.SubTrigger>
-        <RadixMenu.Portal>
-          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className={subContent}>
-            {agents.map((agent) => (
-              <RadixMenu.Item key={agent.id} asChild className={item}>
-                <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>
-                  <span className="min-w-0 flex-1 truncate">{agent.label}</span>
-                  <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
-                </a>
-              </RadixMenu.Item>
-            ))}
-          </RadixMenu.SubContent>
-        </RadixMenu.Portal>
-      </RadixMenu.Sub>
+    <div data-profile-grid-not-installed="">
+      <RadixMenu.Item
+        aria-expanded={open}
+        // Opening the pane keeps the menu open: it is part of the menu, not a choice.
+        onSelect={(event) => {
+          event.preventDefault()
+          setOpen((was) => !was)
+        }}
+        className="flex w-max max-w-full cursor-pointer select-none items-baseline gap-[3px] rounded px-1.5 pb-1 pt-1 text-left font-medium tracking-[0.07em] text-muted-55 outline-none data-[highlighted]:text-fg"
+      >
+        {OTHER_AGENTS_LABEL}
+        {/* On a baseline row the 12px box sits on the baseline, so its ink rode 2px above the petite caps' band
+            (measured dark and light, dsf 4, 2026-12-08); lowered 2.5px it reads on the band. */}
+        <ChevronDown aria-hidden="true" size={12} className={`shrink-0 translate-y-[2.5px] text-fg/55 transition-transform ${open ? "rotate-180" : ""}`} />
+      </RadixMenu.Item>
+      {open && (
+        <RadixMenu.Group aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className="grid grid-cols-2 gap-x-2">
+          {agents.map((agent) => (
+            <RadixMenu.Item key={agent.id} asChild className={item}>
+              <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>
+                <span className="min-w-0 truncate">{agent.label}</span>
+                <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
+              </a>
+            </RadixMenu.Item>
+          ))}
+        </RadixMenu.Group>
+      )}
     </div>
   )
 }
