@@ -49,6 +49,10 @@ A control is drawn in the same place whatever the state, and its state shows in 
 - **The thread pane's header has no full-screen door.** Hiding the sidebar is full screen, and the line between them (`PaneEdgeToggle`) and ⌘\ already do it, so the header's ⤢ and its folded twin ⤡ were a second control that changed shape with the layout. Both were removed 2026-12-04.
 - When a control truly does not apply, gray it out and let its tooltip say why. Remove it only when it never applies on that surface at all.
 
+# A control that changes the URL is a link
+
+Anything you click that takes the page somewhere, a thread or a project above all, is an `<a href>` naming that address, so ⌘-click, middle-click and Open in new tab work on it as on any link (maintainer 2026-12-07, after ⌘-clicking a sidebar row did nothing: *"This needs to be true for every fucking clickable thing that changes the URL"*). Draw it with [`AppLink`](packages/web/src/components/AppLink.tsx), which takes a plain click in place and leaves every other gesture to the browser, or React Router's `<Link>`; a thread's address is `threadLinkHref(slug)`. `navigationLinks.guard.test.ts` fails on an `onClick`, `onSelect` or `onOpen` that opens a thread or navigates from anything else, and names its exemptions, each with the reason no address exists until the click has done its work.
+
 # Web UI completion rule — proportionate, not reflexive
 
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff
