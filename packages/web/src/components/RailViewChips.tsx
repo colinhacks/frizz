@@ -1,11 +1,12 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import type { ReactNode } from "react"
+import type { CSSProperties, ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag } from "lucide-react"
 import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { setLabelFilter, toggleLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
+import { LABEL_ROW, LabelRowCheck, LabelRowDot } from "./ThreadLabels.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 
@@ -87,7 +88,6 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
   const labelStyle = useLabelStyle()
   // A label the filter still holds after its last thread dropped it stays listed, at 0, so it can be unchecked.
   const listed = [...catalog, ...filter.filter((name) => !catalog.some((l) => l.name === name)).map((name) => ({ name, count: 0 }))]
-  const shown = filter.slice(0, 2)
   const trigger = (
     <button
       type="button"
@@ -102,20 +102,7 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
       <span className="flex shrink-0 items-center text-muted-70">
         <Tag size={13} aria-hidden className="-translate-y-[0.75px]" />
       </span>
-      {filter.length === 0 ? (
-        <span className="min-w-0 truncate">Labels</span>
-      ) : (
-        // A dot belongs to its word (3px apart) more than to the next label (7px): measured ink 4.0 / 7.75.
-        <span className="flex min-w-0 items-center gap-[7px]">
-          {shown.map((name) => (
-            <span key={name} className="flex min-w-0 items-center gap-[3px]">
-              <span aria-hidden className="label-dot h-[7px] w-[7px] shrink-0 rounded-full" style={labelStyle(name)} />
-              <span className="min-w-0 truncate">{name}</span>
-            </span>
-          ))}
-          {filter.length > shown.length ? <span className="shrink-0 text-muted-70">+{filter.length - shown.length}</span> : null}
-        </span>
-      )}
+      {filter.length === 0 ? <span className="min-w-0 truncate">Labels</span> : <LabelDotStack names={filter} labelStyle={labelStyle} />}
       <ChevronDown aria-hidden size={13} className="-ml-[1.5px] shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />
     </button>
   )
@@ -142,14 +129,12 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
                 onSelect={(e) => e.preventDefault()}
                 onCheckedChange={() => toggleLabelFilter(label.name)}
                 data-label-filter-option={label.name}
-                className={`flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[12.5px] outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${on ? "text-fg" : "text-fg/80"}`}
+                className={`${LABEL_ROW} ${on ? "text-fg" : "text-fg/80"}`}
               >
-                <span className="flex w-4 shrink-0 items-center justify-center">
-                  <span aria-hidden className="label-dot h-2 w-2 rounded-full" style={labelStyle(label.name)} />
-                </span>
+                <LabelRowCheck checked={on} />
+                <LabelRowDot name={label.name} labelStyle={labelStyle} />
                 <span className="min-w-0 flex-1 truncate">{label.name}</span>
                 <span className="shrink-0 tabular-nums text-[11.5px] text-muted-60">{label.count}</span>
-                <Check aria-hidden size={13} className={on ? "shrink-0 text-fg/70" : "invisible shrink-0"} />
               </RadixDropdown.CheckboxItem>
             )
           })}
@@ -159,9 +144,8 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
               <RadixDropdown.Item
                 onSelect={() => setLabelFilter([])}
                 data-label-filter-clear
-                className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[12.5px] text-fg/80 outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg"
+                className={`${LABEL_ROW} text-fg/80`}
               >
-                <span className="w-4 shrink-0" />
                 <span className="min-w-0 flex-1 truncate">Show every thread</span>
               </RadixDropdown.Item>
             </>
@@ -169,6 +153,50 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
         </RadixDropdown.Content>
       </RadixDropdown.Portal>
     </RadixDropdown.Root>
+  )
+}
+
+/** At most this many dots in the stack; past it, a count. */
+const STACK_MAX = 5
+/** Each dot's diameter, how far right of the last one it starts, and the clear ring cut round the one above it. */
+const STACK_DOT = 8
+const STACK_STEP = 6
+const STACK_GAP = 1
+
+/**
+ * THE CHIP'S FILTERED FACE: the picked labels' dots, overlapping like a byline's avatars (maintainer
+ * 2026-12-08: "show the dots all like semi-overlapping … how it renders when you have like multiple blog post
+ * authors"). The names are in the menu and the chip's label. Each dot is drawn over the one before it, and
+ * that one has a ring cut out of it round the next, by a mask rather than a border in the chip's color, since
+ * the chip's fill is translucent and a painted ring would never match what shows through it.
+ */
+function LabelDotStack({ names, labelStyle }: { names: readonly string[]; labelStyle: (name: string) => CSSProperties }) {
+  const shown = names.slice(0, STACK_MAX)
+  const cut = STACK_DOT / 2 + STACK_GAP
+  const mask = `radial-gradient(circle at calc(50% + ${STACK_STEP}px) 50%, transparent ${cut}px, #000 ${cut + 0.5}px)`
+  return (
+    // MEASURED 2026-12-08 (sans, dark and light): on the chip's `gap-1.5` the stack stands 6.5px of ink from the
+    // tag, as the order chip's arrows from their word, and stood 6.6px from the chevron, where the other chips read
+    // 8.4 word → chevron, so it takes 1.75px more there (8.6). Its ink centers on the chip, 0.25px below the tag's.
+    <span className="mr-[1.75px] flex shrink-0 items-center gap-1" data-label-dot-stack>
+      <span className="flex items-center" style={{ width: STACK_DOT + (shown.length - 1) * STACK_STEP }}>
+        {shown.map((name, i) => (
+          <span
+            key={name}
+            aria-hidden
+            className="label-dot shrink-0 rounded-full"
+            style={{
+              ...labelStyle(name),
+              width: STACK_DOT,
+              height: STACK_DOT,
+              marginLeft: i === 0 ? 0 : STACK_STEP - STACK_DOT,
+              ...(i < shown.length - 1 ? { maskImage: mask, WebkitMaskImage: mask } : null),
+            }}
+          />
+        ))}
+      </span>
+      {names.length > shown.length ? <span className="text-muted-70">+{names.length - shown.length}</span> : null}
+    </span>
   )
 }
 

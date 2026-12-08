@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { Check, Plus, Tag } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react"
+import { Plus, Tag } from "lucide-react"
 import { normalizeThreadLabel, sortThreadLabels, threadLabelProblem, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardLabels } from "../hooks.ts"
@@ -8,6 +8,7 @@ import { createListeners } from "../lib/listeners.ts"
 import { useLabelStyle } from "../lib/threadLabels.ts"
 import { showToast } from "../store.ts"
 import { Tooltip } from "./Tooltip.tsx"
+import { Checkbox } from "./ui/Checkbox.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
 // A THREAD'S LABELS on its own surfaces (shared thread-labels.ts has what a label is): the pills under its
@@ -114,6 +115,25 @@ export function LabelPickerButton({ thread }: { thread: ThreadView }) {
   )
 }
 
+/** A label menu's row, the sidebar filter's (RailViewChips.tsx) and the header picker's: a checkbox, the label's dot, its name. */
+export const LABEL_ROW =
+  "group flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-[12.5px] outline-none hover:bg-panel-2 hover:text-fg data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg focus-visible:bg-panel-2"
+
+// A LABEL ROW'S MARKS, MEASURED 2026-12-08 (sans 12.5px, dark and light, ink-align and ink gaps): centered on
+// the row, the checkbox's ink sat 0.94px below the name's cap band and the dot's 0.38px, so each is lifted that
+// much. On one `gap-2` the dot stood 8.6px of ink from its name and 8.0px from the checkbox, reading as a third
+// thing between them, so it takes 2px back from its name and reads as the name's.
+
+/** A label row's checkbox. */
+export function LabelRowCheck({ checked }: { checked: boolean }) {
+  return <Checkbox checked={checked} className="-translate-y-[0.94px]" />
+}
+
+/** The label's color, between a menu row's checkbox and its name. */
+export function LabelRowDot({ name, labelStyle }: { name: string; labelStyle: (name: string) => CSSProperties }) {
+  return <span aria-hidden className="label-dot -mr-0.5 h-2 w-2 shrink-0 -translate-y-[0.38px] rounded-full" style={labelStyle(name)} />
+}
+
 function LabelPicker({ thread }: { thread: ThreadView }) {
   const catalog = useBoardLabels()
   const labelStyle = useLabelStyle()
@@ -171,13 +191,11 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
               aria-checked={checked}
               data-label-picker-option={name}
               onClick={() => void edit(thread, name, !checked)}
-              className={`flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-[12.5px] outline-none hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2 ${checked ? "text-fg" : "text-fg/80"}`}
+              className={`${LABEL_ROW} ${checked ? "text-fg" : "text-fg/80"}`}
             >
-              <span className="flex w-4 shrink-0 items-center justify-center">
-                <span aria-hidden className="label-dot h-2 w-2 rounded-full" style={labelStyle(name)} />
-              </span>
+              <LabelRowCheck checked={checked} />
+              <LabelRowDot name={name} labelStyle={labelStyle} />
               <span className="min-w-0 flex-1 truncate">{name}</span>
-              <Check aria-hidden size={13} className={checked ? "shrink-0 text-fg/70" : "invisible shrink-0"} />
             </button>
           )
         })}
@@ -186,9 +204,9 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
             type="button"
             data-label-picker-create
             onClick={commit}
-            className="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-[12.5px] text-fg/80 outline-none hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
+            className={`${LABEL_ROW} text-fg/80`}
           >
-            <span className="flex w-4 shrink-0 items-center justify-center text-muted-70">
+            <span className="flex w-[15px] shrink-0 items-center justify-center text-muted-70">
               {/* 0.88px below "Create"'s cap band when centered (measured 2026-12-08). */}
               <Plus aria-hidden size={13} className="-translate-y-[0.75px]" />
             </span>
