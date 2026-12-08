@@ -10,21 +10,20 @@ export interface NotInstalledAgent {
   label: string
   /** What Frizz looks for on PATH. */
   command: string
-  /** The vendor's install page. Absent on an operator's own `settings.acpAgents` entry. */
-  homepage?: string
+  /** The vendor's install page. */
+  homepage: string
 }
 
-/** Antigravity first, then the ACP catalog in its own order. `antigravityInstalled` is undefined until the
- *  server has answered, so Antigravity is never named only to vanish a moment later. */
+/** Antigravity first, then the ACP catalog in its own order, each only with an install page to send someone
+ *  to: an operator's own `settings.acpAgents` entry has none, and neither does an agent whose CLI is gone.
+ *  `antigravityInstalled` is undefined until the server has answered, so Antigravity is never named only to
+ *  vanish a moment later. */
 export function notInstalledAgents(acpAgents: readonly AcpAgent[], antigravityInstalled: boolean | undefined): NotInstalledAgent[] {
   return [
     ...(antigravityInstalled === false ? [{ id: "antigravity", label: "Antigravity", command: "agy", homepage: ANTIGRAVITY_INSTALL_URL }] : []),
-    ...acpAgents.filter((agent) => !agent.available).map((agent) => ({
-      id: agent.id,
-      label: agent.label,
-      command: agent.command,
-      ...(agent.homepage ? { homepage: agent.homepage } : {}),
-    })),
+    ...acpAgents.flatMap((agent) => !agent.available && agent.homepage
+      ? [{ id: agent.id, label: agent.label, command: agent.command, homepage: agent.homepage }]
+      : []),
   ]
 }
 

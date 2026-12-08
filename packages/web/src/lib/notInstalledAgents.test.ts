@@ -9,19 +9,18 @@ const acp: AcpAgent[] = [
   { id: "mine", label: "Mine", command: "mine-acp", available: false },
 ]
 
-test("lists Antigravity, then each ACP agent missing from PATH, and none that is installed", () => {
-  assert.deepEqual(notInstalledAgents(acp, false).map((agent) => agent.id), ["antigravity", "gemini", "mine"])
-  assert.deepEqual(notInstalledAgents(acp, true).map((agent) => agent.id), ["gemini", "mine"])
+test("lists Antigravity, then each ACP agent missing from PATH that has an install page, and none that is installed", () => {
+  assert.deepEqual(notInstalledAgents(acp, false).map((agent) => agent.id), ["antigravity", "gemini"])
+  assert.deepEqual(notInstalledAgents(acp, true).map((agent) => agent.id), ["gemini"])
 })
 
 test("leaves Antigravity out until the server has said whether agy is installed", () => {
-  assert.deepEqual(notInstalledAgents(acp, undefined).map((agent) => agent.id), ["gemini", "mine"])
+  assert.deepEqual(notInstalledAgents(acp, undefined).map((agent) => agent.id), ["gemini"])
 })
 
-test("carries each agent's install page and command, and none for an operator's own entry", () => {
-  const [antigravity, gemini, mine] = notInstalledAgents(acp, false)
+test("carries each agent's install page and command", () => {
+  const [antigravity, gemini] = notInstalledAgents(acp, false)
   assert.equal(antigravity?.command, "agy")
   assert.match(antigravity?.homepage ?? "", /^https:\/\//)
   assert.deepEqual(gemini, { id: "gemini", label: "Gemini CLI", command: "gemini", homepage: "https://geminicli.com" })
-  assert.equal(mine?.homepage, undefined)
 })

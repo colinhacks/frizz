@@ -557,12 +557,9 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
                 <code className="shrink-0 font-mono text-[13px] normal-case tracking-normal text-muted [font-variant-caps:normal]">{agent.command}</code>
               </>
             )
-            const row = "flex min-h-[44px] w-full items-baseline gap-3 px-[18px] py-3 text-[15px] text-fg/90 no-underline"
             return (
               <li key={agent.id}>
-                {agent.homepage
-                  ? <a href={agent.homepage} target="_blank" rel="noopener noreferrer" className={`${row} active:bg-hover`}>{body}</a>
-                  : <div className={row}>{body}</div>}
+                <a href={agent.homepage} target="_blank" rel="noopener noreferrer" className="flex min-h-[44px] w-full items-baseline gap-3 px-[18px] py-3 text-[15px] text-fg/90 no-underline active:bg-hover">{body}</a>
               </li>
             )
           })}

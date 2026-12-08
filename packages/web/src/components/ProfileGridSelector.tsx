@@ -781,7 +781,7 @@ function NotInstalledRow({ agents, typography, menuZClass }: {
   menuZClass: string
 }) {
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
-  const item = `flex w-full min-w-0 cursor-pointer select-none items-baseline gap-3 rounded-md px-2 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[disabled]:cursor-default ${typography}`
+  const item = `flex w-full min-w-0 cursor-pointer select-none items-baseline gap-3 rounded-md px-2 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
   return (
     // The trigger spans the menu's width so its submenu opens beside the menu, not over the effort grid. Only
     // the label draws the cell's highlight: a full-width highlighted box read as a slab under the grid.
@@ -798,25 +798,14 @@ function NotInstalledRow({ agents, typography, menuZClass }: {
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
           <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Not installed" className={subContent}>
-            {agents.map((agent) => {
-              const body = (
-                <>
+            {agents.map((agent) => (
+              <RadixMenu.Item key={agent.id} asChild className={item}>
+                <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs \`${agent.command}\` from PATH`}>
                   <span className="min-w-0 flex-1 truncate">{agent.label}</span>
                   <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
-                </>
-              )
-              return agent.homepage ? (
-                <RadixMenu.Item key={agent.id} asChild className={item}>
-                  <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs \`${agent.command}\` from PATH`}>
-                    {body}
-                  </a>
-                </RadixMenu.Item>
-              ) : (
-                <RadixMenu.Item key={agent.id} disabled className={item} title={`Frizz runs \`${agent.command}\` from PATH`}>
-                  {body}
-                </RadixMenu.Item>
-              )
-            })}
+                </a>
+              </RadixMenu.Item>
+            ))}
           </RadixMenu.SubContent>
         </RadixMenu.Portal>
       </RadixMenu.Sub>
