@@ -50,6 +50,10 @@ export interface ProfileGridGroup {
   /** The provider's account is signed out on this machine, so a thread on it stops at the sign-in. The
    *  group says so beside its name. The models stay listed and can be picked. */
   signedOut?: boolean
+  /** The agent is one the menu always names (Antigravity, OpenCode) but this machine has not installed: the
+   *  group keeps its place, says "Not installed" beside its name, and in place of models links to the
+   *  install page beside the command Frizz looks for on PATH. It has no options to pick. */
+  install?: { command: string; homepage?: string }
   /** Asks for the options. Called when the menu or group's model list is opened, so a provider whose list
    *  costs something to read (OpenCode starts its service to answer) is fetched on demand. */
   onRequestOptions?: () => void

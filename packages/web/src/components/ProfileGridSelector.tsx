@@ -35,6 +35,7 @@ import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
+import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups: "a grade-out version after the model name in the left
@@ -104,6 +105,11 @@ type ProfileGridSelectorProps = {
   // stands alone on a panel's surface (the GitHub picker's settings) rather than in a row of controls.
   // The default transparent trigger with a half-strength border vanished into a popover's fill.
   field?: boolean
+  // The agents Frizz can run that this machine has not installed (lib/notInstalledAgents.ts), named in one
+  // quiet row at the menu's foot. The dispatch surfaces pass it; a live thread cannot change agent.
+  notInstalled?: readonly NotInstalledAgent[]
+  // Called each time the menu (or the phone's sheet) opens.
+  onOpen?: () => void
 }
 
 // ONE selector, two presentations. Below the phone breakpoint the grid popover gives way to a chip and
@@ -132,6 +138,8 @@ function DesktopProfileGridSelector({
   runningModelLabel,
   upgrade,
   field = false,
+  notInstalled = [],
+  onOpen,
 }: ProfileGridSelectorProps) {
   const joined = usePromptControlCell()
   const [open, setOpen] = useState(false)
@@ -246,6 +254,7 @@ function DesktopProfileGridSelector({
         if (next) {
           unregisterOpenRef.current = registerOpenSelect(dismissTopLayer)
           for (const group of groups) if (group.layout !== "dropdown") group.onRequestOptions?.()
+          onOpen?.()
         } else setSettingsGroup(null)
       }}
     >
@@ -305,6 +314,11 @@ function DesktopProfileGridSelector({
                         <span aria-hidden="true">· </span>Not signed in
                       </span>
                     )}
+                    {group.install && (
+                      <span data-profile-grid-group-not-installed className="font-normal">
+                        <span aria-hidden="true">· </span>Not installed
+                      </span>
+                    )}
                   </RadixMenu.Label>
                   {agentSettings && (group.id === "claude" || group.id === "codex") && (
                     <AgentSettingsPopover
@@ -315,7 +329,9 @@ function DesktopProfileGridSelector({
                   )}
                 </div>
               )}
-              {group.layout === "dropdown" ? (
+              {group.install ? (
+                <InstallLinkRow label={group.label} install={group.install} typography={typography} />
+              ) : group.layout === "dropdown" ? (
                 <ProfileGridDropdownRow
                   group={group}
                   value={value}
@@ -492,6 +508,12 @@ function DesktopProfileGridSelector({
           ))}
           {selections.length === 0 && (
             <div className="px-2 py-1.5 text-muted-60">No profiles available</div>
+          )}
+          {notInstalled.length > 0 && (
+            <>
+              <RadixMenu.Separator className="my-1 h-px bg-border" />
+              <NotInstalledRow agents={notInstalled} typography={typography} />
+            </>
           )}
           {upgrade && (
             <>
@@ -752,6 +774,74 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
             </RadixMenu.SubContent>
           </RadixMenu.Portal>
         </RadixMenu.Sub>
+      )}
+    </div>
+  )
+}
+
+// An always-named agent this machine lacks (ProfileGridGroup.install): one muted row under its grayed name,
+// linking to its install page beside the command Frizz looks for, where its models would be.
+function InstallLinkRow({ label, install, typography }: {
+  label: string
+  install: NonNullable<ProfileGridGroup["install"]>
+  typography: string
+}) {
+  // With nowhere to send someone (an operator's own entry), the row names the command alone.
+  const body = (
+    <>
+      {install.homepage && <span className="min-w-0 truncate">Install</span>}
+      <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{install.command}</code>
+    </>
+  )
+  const row = `flex w-max max-w-full min-w-0 select-none items-baseline gap-3 rounded-md px-1.5 py-1 text-left text-muted-65 no-underline outline-none ${typography}`
+  return install.homepage ? (
+    <RadixMenu.Item asChild className={`${row} cursor-pointer data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg`}>
+      <a data-profile-grid-install="" href={install.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${label}. Frizz runs ${install.command} from PATH`}>
+        {body}
+      </a>
+    </RadixMenu.Item>
+  ) : (
+    <div data-profile-grid-install="" className={row} title={`Frizz runs ${install.command} from PATH`}>{body}</div>
+  )
+}
+
+// The menu's foot: the ACP agents Frizz supports that this machine lacks, folded under one quiet "Other
+// agents" heading that opens in place, as a pane of the menu itself (maintainer 2026-12-08: "should be like a
+// whole pane that expands. Not a dropdown"). Each links to its install page beside the command Frizz looks
+// for. Folded by default, so the grid above never grows by rows the operator cannot pick.
+function NotInstalledRow({ agents, typography }: {
+  agents: readonly NotInstalledAgent[]
+  typography: string
+}) {
+  const [open, setOpen] = useState(false)
+  const item = `flex min-w-0 cursor-pointer select-none items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
+  return (
+    <div data-profile-grid-not-installed="">
+      <RadixMenu.Item
+        aria-expanded={open}
+        // Opening the pane keeps the menu open: it is part of the menu, not a choice.
+        onSelect={(event) => {
+          event.preventDefault()
+          setOpen((was) => !was)
+        }}
+        className="flex w-max max-w-full cursor-pointer select-none items-baseline gap-[3px] rounded px-1.5 pb-1 pt-1 text-left font-medium tracking-[0.07em] text-muted-55 outline-none data-[highlighted]:text-fg"
+      >
+        {OTHER_AGENTS_LABEL}
+        {/* On a baseline row the 12px box sits on the baseline, so its ink rode 2px above the petite caps' band
+            (measured dark and light, dsf 4, 2026-12-08); lowered 2.5px it reads on the band. */}
+        <ChevronDown aria-hidden="true" size={12} className={`shrink-0 translate-y-[2.5px] text-fg/55 transition-transform ${open ? "rotate-180" : ""}`} />
+      </RadixMenu.Item>
+      {open && (
+        <RadixMenu.Group aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className="grid grid-cols-2 gap-x-2">
+          {agents.map((agent) => (
+            <RadixMenu.Item key={agent.id} asChild className={item}>
+              <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>
+                <span className="min-w-0 truncate">{agent.label}</span>
+                <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
+              </a>
+            </RadixMenu.Item>
+          ))}
+        </RadixMenu.Group>
       )}
     </div>
   )

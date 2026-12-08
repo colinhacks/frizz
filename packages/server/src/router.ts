@@ -6719,6 +6719,7 @@ export function createRouter(ctx: AppContext) {
         const native = await opencodeNativeAvailable().catch(() => ({ available: false }))
         return listAcpAgents(ctx.getSettings().acpAgents).map((a) => ({
           id: a.id, label: a.label, command: a.command, available: a.bin !== undefined,
+          ...(a.homepage ? { homepage: a.homepage } : {}),
           // OpenCode at or above the minimum runs natively. Below it, it stays an ACP agent here.
           ...(a.id === "opencode" && native.available ? { native: true } : {}),
         }))

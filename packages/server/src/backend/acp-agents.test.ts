@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -34,5 +34,25 @@ test("Block's goose agent is one settings entry away", () => {
     assert.equal(agent?.bin, join(env.PATH!, "goose"))
     assert.deepEqual(agent?.args, ["acp"])
     assert.ok(listAcpAgents(custom, env).some((listed) => listed.id === "goose" && listed.bin))
+  })
+})
+
+test("a cursor-agent that is only Grok's installer link to its own executable lists as Grok alone", () => {
+  // The layout xAI's unified installer leaves: grok and cursor-agent both link to one agent-host.
+  withPath(["agent-host"], (env) => {
+    const dir = env.PATH!
+    symlinkSync(join(dir, "agent-host"), join(dir, "grok"))
+    symlinkSync(join(dir, "agent-host"), join(dir, "cursor-agent"))
+    const found = listAcpAgents(undefined, env).filter((agent) => agent.bin).map((agent) => agent.id)
+    assert.deepEqual(found, ["grok"])
+    // A thread already on Cursor still launches.
+    assert.ok(resolveAcpAgent("cursor", undefined, env)?.bin)
+  })
+})
+
+test("a Cursor CLI of its own stays listed beside Grok", () => {
+  withPath(["cursor-agent", "grok"], (env) => {
+    const found = listAcpAgents(undefined, env).filter((agent) => agent.bin).map((agent) => agent.id)
+    assert.deepEqual(found, ["cursor", "grok"])
   })
 })

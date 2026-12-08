@@ -1,6 +1,6 @@
 import { spawn as spawnProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import type { AntigravityModel, AntigravityModels, PermissionMode, ProviderQuota } from "@frizz/shared"
+import { ANTIGRAVITY_INSTALL_URL, type AntigravityModel, type AntigravityModels, type PermissionMode, type ProviderQuota } from "@frizz/shared"
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import { log } from "../logging.ts"
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
@@ -320,7 +320,7 @@ export class AntigravityBridge {
 
   private requireBin(): string {
     const bin = this.bin()
-    if (!bin) throw new Error(`${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH. Install the Antigravity CLI (https://antigravity.google/docs/cli), sign in by running \`agy\`, and send this again.`)
+    if (!bin) throw new Error(`${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH. Install the Antigravity CLI (${ANTIGRAVITY_INSTALL_URL}), sign in by running \`agy\`, and send this again.`)
     return bin
   }
 
