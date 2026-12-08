@@ -39,7 +39,7 @@ import { messageEditKeys, messageEdits } from "./transcriptComments.ts"
 type EditLike = { file: string; old: string; new: string }
 
 /** A call, as much of it as the list reads: what it wrote, and whether it went through. */
-export type TurnTool<E extends EditLike = EditLike> = FileWritingTool & { edit?: E; status?: string }
+export type TurnTool<E extends EditLike = EditLike> = FileWritingTool & { edit?: E }
 
 /** A message of the transcript's presentation list: its calls, and its parts where it has them. */
 export interface TurnMessage<T extends TurnTool = TurnTool> {
@@ -60,7 +60,8 @@ export interface TurnEdit<E extends EditLike = EditLike> {
 }
 
 /** One file the turn wrote: every edit it made to it, in order, and every call that wrote it (a call with no
- *  edit to draw, a failed one or a patch the server could not read back, still counts it). */
+ *  edit to draw, a patch the server could not read back, still counts it). A failed or cancelled call wrote
+ *  nothing and is not here at all (editedFilesOf). */
 export interface TurnFile<T extends TurnTool = TurnTool> {
   file: string
   edits: TurnEdit<NonNullable<T["edit"]>>[]
@@ -74,8 +75,6 @@ export interface TurnChanges<T extends TurnTool = TurnTool> {
   signOff: number
   files: TurnFile<T>[]
 }
-
-const drawsDiff = (tool: TurnTool) => tool.status !== "failed" && tool.status !== "cancelled"
 
 /**
  * Every settled stretch's changed files, oldest first. `messages` is the transcript's message list, which
@@ -117,7 +116,7 @@ export function turnChanges<T extends TurnTool>(
             if (!at) files.set(file, (at = { file, edits: [], tools: [] }))
             at.tools.push(tool)
             const scope = tool.edit ? keyed.get(tool.edit) : undefined
-            if (tool.edit && scope && drawsDiff(tool)) {
+            if (tool.edit && scope) {
               at.edits.push({ edit: tool.edit as NonNullable<T["edit"]>, sourceId: message.sourceId, key: scope.key, order: scope.order, ...(prose ? {} : { at: 0 }) })
             }
           }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import type { TranscriptEdit, TranscriptToolCall } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages, editedFileCount } from "./toolActivity.ts"
-import { messageEditKeys, messageEdits } from "./transcriptComments.ts"
+import { messageEditKeys, messageEdits, sentCommentEdit } from "./transcriptComments.ts"
 import { turnChanges } from "./turnChanges.ts"
 
 const edit = (file: string, old: string, next: string): TranscriptEdit => ({ file, old, new: next })
@@ -90,12 +90,29 @@ test("the row goes under the stretch's NEWEST sign-off, and counts what came aft
 })
 
 test("a call with no diff to draw still counts its file, and keeps the call", () => {
-  const failed = editCall(edit("src/a.ts", "x", "y"), { status: "failed" })
   const patch = call("Edit", { detail: "src/gone.ts" })
-  const messages = [human("h1"), tools("t0", [failed, patch]), say("s1", "Tried.", true)]
+  const messages = [human("h1"), tools("t0", [patch]), say("s1", "Tried.", true)]
   const [{ files }] = changes(messages)
-  assert.deepEqual(files.map((f) => ({ file: f.file, edits: f.edits.length, tools: f.tools })), [
-    { file: "src/a.ts", edits: 0, tools: [failed] },
-    { file: "src/gone.ts", edits: 0, tools: [patch] },
-  ])
+  assert.deepEqual(files.map((f) => ({ file: f.file, edits: f.edits.length, tools: f.tools })), [{ file: "src/gone.ts", edits: 0, tools: [patch] }])
+})
+
+test("a failed or cancelled call wrote nothing: its file is not listed, and a retry that went through is", () => {
+  const failed = editCall(edit("src/a.ts", "x", "y"), { status: "failed" })
+  const cancelled = editCall(edit("src/b.ts", "x", "y"), { status: "cancelled" })
+  const retried = editCall(edit("src/a.ts", "x ", "y"))
+  assert.deepEqual(changes([human("h1"), tools("t0", [failed, cancelled]), say("s1", "Could not.", true)]), [])
+  const [{ files }] = changes([human("h1"), tools("t0", [failed, cancelled, retried]), say("s1", "Fixed.", true)])
+  assert.deepEqual(files.map((f) => ({ file: f.file, edits: f.edits.map((e) => e.edit), tools: f.tools })), [{ file: "src/a.ts", edits: [retried.edit], tools: [retried] }])
+})
+
+test("a sent comment's location finds the scope its card carries: the run's first message, not the one the edit arrived in", () => {
+  // The cache edit arrived in e1, a tool-only message the transcript draws merged under e0.
+  const sent = [...turn, human("u1", "One note.")]
+  const lines = { quote: "Your edit to src/cache.ts, line 1", lines: [{ sign: "+" as const, text: "/** The cache. */" }] }
+  const [{ files }] = changes(turn)
+  const scoped = files.find((f) => f.file === "src/cache.ts")!.edits[0]
+  assert.deepEqual(sentCommentEdit(coalesceToolActivityMessages(sent).map((e) => e.message), "u1", lines), { sourceId: scoped.sourceId, editKey: scoped.key })
+  assert.equal(scoped.sourceId, "e0")
+  // Read off the raw messages, it names e1, which no card is drawn for.
+  assert.equal(sentCommentEdit(sent, "u1", lines)?.sourceId, "e1")
 })

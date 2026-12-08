@@ -685,6 +685,8 @@ test("edited files are counted once per file, whatever shape the write arrived i
   assert.equal(editedFileCount([{ name: "Edit", detail: "src/gone.ts" }, { name: "apply_patch", detail: "src/gone.ts" }]), 1)
   // A `${…}` left in a path is a codex exec-wrapper placeholder the server could not fill, not a file.
   assert.equal(editedFileCount([{ name: "Edit", detail: "${dir}/a.ts", edit: { file: "${dir}/a.ts" } }, { name: "apply_patch", detail: "${p}" }]), 0)
+  // A failed or cancelled call wrote nothing.
+  assert.equal(editedFileCount([{ name: "Edit", detail: "src/a.ts", edit: { file: "src/a.ts" }, status: "failed" }, { name: "Write", detail: "src/b.ts", edit: { file: "src/b.ts" }, status: "cancelled" }, { name: "Edit", detail: "src/c.ts", status: "failed" }]), 0)
 })
 
 function eventMessage(sourceId: string, text: string, at = "2026-07-30T12:00:01.000Z"): ChatMessage {

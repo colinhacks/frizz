@@ -3686,7 +3686,7 @@ function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onTogg
 // WHAT ONE SETTLED TURN CHANGED (lib/turnChanges, 2026-12-08): `Edited N files` under the stretch's newest
 // sign-off, opening onto one Edit card per file, every edit the turn made to it in one card. The cards start
 // shut, as every Edit card does, so the open row reads as a list of files with their +/− counts. A file whose
-// calls left no diff to draw (a failed edit, a patch the server could not read back) draws its last call as
+// calls left no diff to draw (a patch the server could not read back) draws its last call as
 // the run drew it, so the list holds every file the count does.
 //
 // Its cards' lines take comments as the cards in the messages do (EditsCommentScope): each edit names its own

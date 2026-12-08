@@ -743,6 +743,7 @@ export interface FileWritingTool {
   detail?: string
   edit?: { file: string }
   edits?: { file: string }[]
+  status?: string
 }
 
 /**
@@ -754,6 +755,10 @@ export interface FileWritingTool {
  * apply_patch the server could not reconstruct (a `Delete File`, a multi-file hunk) still arrives named
  * Edit with the file as its `detail`, which is why the name check is the fallback rather than dead code.
  * A Bash `rm`/`mv` is deliberately not inspected — the digest counts file tools, not shell side effects.
+ *
+ * Nor is a call that FAILED or was CANCELLED: it wrote nothing, so "edited" would name a file the run never
+ * changed. Until 2026-12-08 such a call counted (an Edit whose old string was not found, a Write the worker
+ * was refused), which a turn's `Edited N files` row (lib/turnChanges) would have listed as changed.
  *
  * Nor is a Bash WRITE, which is where this parts company with the fullscreen rail's own list: that one
  * does read redirects and in-place editors out of the command text (server/edited-files.ts), because it
@@ -772,6 +777,7 @@ export function editedFileCount(tools: readonly FileWritingTool[]): number {
  *  number on its row is always the number of rows under it (2026-12-08). */
 export function editedFilesOf(tool: FileWritingTool): string[] {
   const out: string[] = []
+  if (tool.status === "failed" || tool.status === "cancelled") return out
   for (const edit of tool.edits ?? (tool.edit ? [tool.edit] : [])) {
     const file = edit.file.trim()
     if (file && !UNRESOLVED_PLACEHOLDER.test(file) && !out.includes(file)) out.push(file)
