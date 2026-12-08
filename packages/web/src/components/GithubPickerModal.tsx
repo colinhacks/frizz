@@ -73,7 +73,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   // below writes it, so choosing here also becomes the composer's next default (one profile, not a
   // picker-local copy that silently diverges). A Codex cache refresh can invalidate the saved pair
   // while the picker is open; the final revalidation below then fails closed rather than downgrading.
-  const { resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, loadError, saveProfile } = useDispatchProfile()
+  const { resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckInstalled, loadError, saveProfile } = useDispatchProfile()
   // A settings write still in flight — the triage prompt just edited in the settings panel, a
   // compaction window picked in the selector — must land before a batch that would read it.
   const savingSettings = useIsMutating({ mutationKey: [...SETTINGS_WRITE_KEY] }) > 0
@@ -432,6 +432,8 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
               <ProfileGridSelector
                 groups={profileGroups}
                 agentSettings
+                notInstalled={notInstalled}
+                onOpen={recheckInstalled}
                 value={resolved ? dispatchProfileValue(resolved) : undefined}
                 onValueChange={(selection) => saveProfile(dispatchProfileUpdate(selection))}
                 placeholder={loadError ? "Profile unavailable" : "Profile loading…"}

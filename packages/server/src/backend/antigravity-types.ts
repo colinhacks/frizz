@@ -1,12 +1,12 @@
 import { z } from "zod"
-import { INTERACTION_PROTOCOL_VERSION, InteractionRequest, NOTES_FIELD_SUFFIX, PermissionMode, antigravityModelId, type InteractionField, type InteractionRequest as InteractionRequestType, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
+import { ANTIGRAVITY_COMMAND, INTERACTION_PROTOCOL_VERSION, InteractionRequest, NOTES_FIELD_SUFFIX, PermissionMode, antigravityModelId, type InteractionField, type InteractionRequest as InteractionRequestType, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
 import type { AcpConfigOption, AcpRequestPermissionParams } from "./acp-types.ts"
 
 // What `agy acp` (Google Antigravity's CLI) says beyond the Agent Client Protocol, and how each piece
 // reads in Frizz's own vocabulary. Every shape here was measured against agy 1.5.12 on 2026-11-20
 // (plans/antigravity-backend.md has the frames); the schemas stay open, because the CLI ships weekly.
 
-export const ANTIGRAVITY_COMMAND = "agy"
+export { ANTIGRAVITY_COMMAND }
 export const ANTIGRAVITY_LABEL = "Antigravity"
 
 type Json = Record<string, unknown>

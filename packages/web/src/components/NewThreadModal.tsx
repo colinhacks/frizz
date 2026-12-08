@@ -54,7 +54,7 @@ const NEW_THREAD_MARKS = <NewThreadAgentMarks />
 // preview — only the layout around them differs.
 function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   // The one durable new-thread profile, shared with the GitHub picker's own selector.
-  const { resolved, codexList, claudeList, acpList, opencodeInstalled, opencodeProfile, firstGroup, signedOut, opencode, acp, antigravity, loadError: profileLoadError, saveProfile } = useDispatchProfile()
+  const { resolved, codexList, claudeList, acpList, opencodeInstalled, opencodeProfile, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckInstalled, loadError: profileLoadError, saveProfile } = useDispatchProfile()
   // A settings write still in flight — a compaction window picked in the model picker a moment ago —
   // must land before a dispatch that would read it.
   const savingSettings = useIsMutating({ mutationKey: [...SETTINGS_WRITE_KEY] }) > 0
@@ -286,6 +286,8 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
             <ProfileGridSelector
               groups={profileGroups}
               agentSettings
+              notInstalled={notInstalled}
+              onOpen={recheckInstalled}
               // OpenCode's model and level, and an ACP agent's model, are chosen inside the menu, from
               // dropdowns under their names (lib/opencodeProfile.ts, lib/acpProfile.ts).
               value={dispatchProfileValue(resolved)}
@@ -317,7 +319,7 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
         </div>
       </div>
     )
-  }, [resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, profileLoadError, saveProfile, agentMarks, permissionMode, isMobile, changePermission])
+  }, [resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckInstalled, profileLoadError, saveProfile, agentMarks, permissionMode, isMobile, changePermission])
 
   const accountModals = (
     <>
