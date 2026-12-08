@@ -33,6 +33,7 @@ import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 // THE ONE-THREAD PANE (see lib/threadPane.ts): the board as a sidebar and one thread at full
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
@@ -440,15 +441,15 @@ function PaneEmpty({ queue }: { queue: readonly ThreadRow[] }) {
         <span className="min-w-0 truncate">{displayTitle(first)}</span>
         <LastActive at={first.lastActivityAt} className="shrink-0 text-muted-70" />
       </div>
-      <button
-        type="button"
+      <AppLink
+        href={threadLinkHref(first.id)}
         data-pane-open-first
-        onClick={openFirstQueued}
+        onNavigate={openFirstQueued}
         className="mt-5 flex h-8 items-center gap-2 rounded-lg bg-fg pl-3 pr-2.5 text-[13px] font-medium text-bg outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-accent"
       >
         Open first item
         <span aria-hidden className="text-[12px] opacity-60">⏎</span>
-      </button>
+      </AppLink>
     </div>
   )
 }

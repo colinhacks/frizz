@@ -239,7 +239,7 @@ test("⌥↑ on the first and ⌥↓ on the last rail square or pinned row leave
       for (const [name, selector, end, key] of ends) {
         const arrow = key === "ArrowUp" ? "⌥↑" : "⌥↓"
         const { page, errors } = await open(browser, `${boardUrl}?thread=${key === "ArrowUp" ? second : first}`, false)
-        await page.waitForSelector("[data-pinned-row] button", { timeout: 10_000 })
+        await page.waitForSelector("[data-pinned-row] [data-sidebar-row-link]", { timeout: 10_000 })
         const read = () => page.evaluate(() => ({
           search: location.search,
           squares: [...document.querySelectorAll('nav[aria-label="Projects"] a[data-rail-reorderable]')].map((a) => a.getAttribute("href")),
@@ -248,7 +248,7 @@ test("⌥↑ on the first and ⌥↓ on the last rail square or pinned row leave
         const before = await read()
         assert.ok(before.squares.length >= 2 && before.rows.length === 2)
         const focused = await page.evaluate((sel, which) => {
-          const all = [...document.querySelectorAll<HTMLElement>(sel)].map((el) => (el.matches("a") ? el : el.querySelector("button")))
+          const all = [...document.querySelectorAll<HTMLElement>(sel)].map((el) => (el.matches("a") ? el : el.querySelector<HTMLElement>("[data-sidebar-row-link]")))
           const target = which === "first" ? all[0] : all[all.length - 1]
           target?.focus()
           return target != null && document.activeElement === target

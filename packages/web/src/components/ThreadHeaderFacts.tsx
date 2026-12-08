@@ -13,6 +13,7 @@ import { GitFork } from "lucide-react"
 import { useThreadSnapshot } from "../hooks.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { openThread } from "../store.ts"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 // A THREAD HEADER'S SECOND LINE: the facts about the thread as a whole, in words — "Last active 2m ago ·
 // ◔ 74% context". The queue card and the thread header (drawer and /full) both render it, so the two
@@ -44,9 +45,9 @@ function ForkedFrom({ slug }: { slug: string }) {
   const title = useShownTitle(original)
   if (!original) return null
   return (
-    <button
-      type="button"
-      onClick={() => openThread(original.id)}
+    <AppLink
+      href={threadLinkHref(original.id)}
+      onNavigate={() => openThread(original.id)}
       onMouseDown={(e) => e.preventDefault()}
       title={`Forked from ${title}`}
       className="flex min-w-0 max-w-[45%] shrink items-center gap-1 rounded-sm outline-none hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
@@ -54,7 +55,7 @@ function ForkedFrom({ slug }: { slug: string }) {
       {/* Centered on the box, the glyph's ink sat 0.44px above the 11px sans cap band (measured 2026-12-03). */}
       <GitFork aria-hidden size={11} className="shrink-0 translate-y-[0.04em]" />
       <span className="min-w-0 truncate">from {title}</span>
-    </button>
+    </AppLink>
   )
 }
 

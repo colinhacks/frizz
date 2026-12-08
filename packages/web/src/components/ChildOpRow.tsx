@@ -25,6 +25,8 @@ import {
   PANEL_ROW_BOX_CLASS,
   PANEL_ROW_MARK_SLOT_CLASS,
 } from "../lib/childOps.ts"
+import { AppLink } from "./AppLink.tsx"
+import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 
 // GITHUB is a PR watcher the worker parked on. It is a child op in every way that matters to this row —
 // something running underneath the thread that will wake it — even though nothing of ours is executing:
@@ -93,6 +95,7 @@ export function ChildOpRow({
   counterTone,
   parentSlug,
   onOpen,
+  href,
   onDismiss,
   title,
   ghRef,
@@ -135,6 +138,10 @@ export function ChildOpRow({
   parentSlug?: string
   // Absent ⇒ a non-interactive row (never a dropped one).
   onOpen?: () => void
+  // The address `onOpen` takes the page to, for a row that opens a THREAD (a child thread): the row is
+  // then a link (AppLink), so ⌘-click opens it in a new tab. A sub-agent's or a shell's drawer has no
+  // address, and its row stays a button.
+  href?: string
   // The dismiss ×, on EVERY density (maintainer 2026-07-30: "the X button to stop a sub-agent should
   // show up everywhere sub-agents are listed"). It used to be an ops-strip-only affordance, which meant
   // the rail and the queue card listed the same live child and offered no way to retire it — you had to
@@ -276,7 +283,22 @@ export function ChildOpRow({
   // shift the whole LINE (on the wrapper, below), keeping the × and the duration in step with the label.
   const identityStyle = rail && nestIndent > 0 ? { paddingLeft: 26 + nestIndent } : undefined
 
-  const row = clickable ? (
+  const row = clickable && href ? (
+    <AppLink
+      href={href}
+      style={identityStyle}
+      onNavigate={onOpen}
+      // On a panel the wrapper takes a press off the link (its readings) for the row, so the link's own
+      // click goes no further and opens the thread once.
+      onClick={panel ? (e) => e.stopPropagation() : undefined}
+      onMouseDown={sheet ? (e) => e.stopPropagation() : undefined}
+      title={rowTitle}
+      aria-label={`${openTitle}: ${label}`}
+      className={rowClass}
+    >
+      {identity}
+    </AppLink>
+  ) : clickable ? (
     <button
       type="button"
       style={identityStyle}
@@ -343,7 +365,8 @@ export function ChildOpRow({
       data-gh-card-side={ghRef && panel ? "left" : undefined}
       // THE WHOLE PANEL ROW IS THE TARGET, its readings included, so the press lands here rather than on
       // the button. A keyboard's Enter on the button arrives here too, as a click that bubbles.
-      onClick={panel && clickable ? onOpen : undefined}
+      // A modified click there has no link under it to open a tab for, so it opens nothing in place either.
+      onClick={panel && clickable ? (e) => { if (!href || isPlainLeftClick(e)) onOpen() } : undefined}
       // As the ops strip's button does below: a panel is portaled, but a press in it still bubbles through
       // React to the card or drawer it was opened from.
       onMouseDown={panel ? (e) => e.stopPropagation() : undefined}

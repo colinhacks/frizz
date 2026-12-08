@@ -138,7 +138,7 @@ test("a pinned row dragged to a new slot stays there, across a reload, without o
     assert.deepEqual(await domOrder(), [b, c, a], "the order survived a reload")
 
     // 3. THE KEYBOARD: Alt+↑ on gamma's focused row moves it to the top, and focus goes with it.
-    await page.focus(`[data-pinned-row="${c}"] button`)
+    await page.focus(`[data-pinned-row="${c}"] [data-sidebar-row-link]`)
     await page.keyboard.down("Alt")
     await page.keyboard.press("ArrowUp")
     await page.keyboard.up("Alt")

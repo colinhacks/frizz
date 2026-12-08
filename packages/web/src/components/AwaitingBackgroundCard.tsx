@@ -55,6 +55,7 @@ import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { LiveSteps, StepsList } from "./AwaitingSteps.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 // Name what the thread is ACTUALLY waiting on. Three real cases, and the sentence has to be true in all
 // of them: "sub-agents" is wrong for a shell-only thread (a launched dev server is not a child whose
@@ -557,6 +558,8 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
   /** Fired when a pointer rests on the row, or the row's control takes focus — the row's chance to
    *  fetch what the click is about to need. Must be idempotent and silent: it runs on a HOVER. */
   onPrewarm?: () => void
+  /** Alone, a web page the row opens in a new tab. With `onOpen`, the in-app address `onOpen` takes the
+   *  page to (a child thread): the row is then a link (AppLink), so ⌘-click opens it in a new tab. */
   href?: string
   /** The `owner/repo#N` key of a GitHub row, stamped as `data-gh-ref` so the app-wide hovercard layer
    *  (GithubHovercards, delegated off the document) opens the PR's card on it exactly as it does on a
@@ -572,7 +575,19 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
   // after the name rather than at the far end of the slack.
   const wrap = oneLine ? `${NAME} truncate` : NAME_WRAP
   const nameClass = tree ? NAME_TREE : dismiss ? `${wrap} min-w-0` : `${wrap} ${NAME_FLOOR}`
-  const open = href
+  const open = href && onOpen
+    ? (
+      <AppLink
+        href={href}
+        onNavigate={onOpen}
+        title={title}
+        onMouseDown={(e) => e.stopPropagation()}
+        className={`${nameClass} ${STRETCH} group-hover:underline group-hover:decoration-fg/40 group-hover:underline-offset-2`}
+      >
+        {name}
+      </AppLink>
+    )
+    : href
     ? (
       <a
         href={href}
@@ -1069,6 +1084,7 @@ export function ChildThreadRow({ child, now }: { child: ThreadView; now: number 
       testId={child.id}
       mark={mark}
       name={title}
+      href={threadLinkHref(child.id)}
       onOpen={() => openThread(child.id)}
       title={`Open child thread — ${state === "running" ? `working for ${elapsed}` : state === "stale" ? CHILD_THREAD_STALE_TITLE : child.needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING_TITLE : CHILD_THREAD_RESTED_TITLE}`}
       status={status}

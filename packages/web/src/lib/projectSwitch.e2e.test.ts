@@ -193,7 +193,7 @@ test("a project switch sends none of the old project's thread slugs to the new p
       if (shape.width === 1440) {
         // The control: b's own thread, opened from its sidebar row, asks b about itself.
         phase = "control"
-        await page.click('[data-sidebar-item="switch-only-b"] button')
+        await page.click('[data-sidebar-item="switch-only-b"] [data-sidebar-row-link]')
         await page.waitForSelector('[data-pane-thread] [data-thread-surface="switch-only-b"]', { timeout: 15_000 })
         const deadline = Date.now() + 10_000
         const own = () => sent.some((r) => r.phase === "control" && r.path.startsWith(`/_frizz/${b.slug}/rpc/`) && r.input.includes("switch-only-b"))

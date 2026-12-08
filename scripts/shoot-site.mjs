@@ -119,7 +119,7 @@ const HERO = {
   "f-console": { w: 1440, h: 860, stage: async (page) => {
     await page.goto(`${base}/console`, { waitUntil: "networkidle2" })
     await settle(SIGN_IN_TOAST)
-    await (await byText(page, "[data-pane-sidebar] [data-sidebar-item] button", "Persist the settings store")).click()
+    await (await byText(page, "[data-pane-sidebar] [data-sidebar-item] [data-sidebar-row-link]", "Persist the settings store")).click()
     await need(page, `${PANE} [data-question-option]`)
     await settle(1800)
     await hideLoadEarlier(page)

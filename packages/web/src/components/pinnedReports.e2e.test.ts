@@ -128,7 +128,7 @@ test("a pinned thread queues only its asks, and its report waits on the row unma
     const inPane = (slug: string) => `[data-pane-thread] [data-thread-surface="${slug}"]`
     const noDrawer = async (label: string) => assert.equal(await page.$(".frizz-sheet-panel"), null, label)
     const openRow = async (slug: string) => {
-      await page.click(`[data-sidebar-item="${slug}"] button`)
+      await page.click(`[data-sidebar-item="${slug}"] [data-sidebar-row-link]`)
     }
     const send = async (slug: string, message: string) => {
       const t = await thread(slug)

@@ -383,7 +383,7 @@ try {
     const row = (await page.$(`[data-sidebar-item="${slug}"]`))
     if (!row) throw new Error("no rail row for this thread")
     await row.hover()
-    await (await row.$("button")).click()
+    await (await row.$("[data-sidebar-row-link]")).click()
     if (action === "rail-full") {
       const edge = await page.waitForSelector('[data-pane-edge-toggle="left"]', { timeout: 10_000 })
       await edge.evaluate((el) => el.click())

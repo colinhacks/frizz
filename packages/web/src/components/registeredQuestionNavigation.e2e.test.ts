@@ -86,8 +86,8 @@ test("registered picks survive the pane folding, the full-screen page, project s
     // A switch, or Escape from the full-screen page, can land on a bare board, whose pane is empty until a thread is opened: its sidebar row.
     const openInPane = async () => {
       if (await page.$(`[data-pane-thread] [data-thread-surface='${slug}']`)) return
-      await page.waitForSelector(`[data-sidebar-item='${slug}'] button`, { timeout: 15_000 })
-      await page.click(`[data-sidebar-item='${slug}'] button`)
+      await page.waitForSelector(`[data-sidebar-item='${slug}'] [data-sidebar-row-link]`, { timeout: 15_000 })
+      await page.click(`[data-sidebar-item='${slug}'] [data-sidebar-row-link]`)
       await page.waitForSelector(`[data-pane-thread] [data-thread-surface='${slug}'] [data-question-option]`, { timeout: 15_000 })
     }
     await check()

@@ -30,6 +30,9 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
+import { threadLinkHref } from "./AppLink.tsx"
+import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
+import { queueDestination } from "../lib/router.ts"
 
 // Cmd+K palette: fuzzy-jump to any thread (matching title + slug, displaying title + status mark + age),
 // to any project, plus the common actions. cmdk owns the filtering; we set each item's `value` to the
@@ -234,7 +237,7 @@ function PaletteDialog() {
               <ActionIcon><Plus size={14} className="phone:-translate-y-[0.5px]" /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">New thread</span>
             </Item>
-            <Item value="queue todos inbox pending" onSelect={() => run(() => { closeDrawersById(store.drawers.map((d) => d.id)); store.view = "todos" })}>
+            <Item value="queue todos inbox pending" href={queueDestination("/")} onSelect={() => run(() => { closeDrawersById(store.drawers.map((d) => d.id)); store.view = "todos" })}>
               <ActionIcon><Inbox size={14} /></ActionIcon>
               <span className="min-w-0 flex-1 truncate">Queue</span>
             </Item>
@@ -292,6 +295,7 @@ function PaletteDialog() {
                 <Item
                   key={project.id}
                   value={`project ${project.name} ${project.slug}`}
+                  href={projectHref(project.slug)}
                   onSelect={() => run(() => { if (project.slug !== currentProject) navigate(projectHref(project.slug)) })}
                   data-palette-project={project.slug}
                   current={project.slug === currentProject}
@@ -313,6 +317,7 @@ function PaletteDialog() {
                 <Item
                   key={t.id}
                   value={`${displayTitle(t)} ${t.id}`}
+                  href={threadLinkHref(t.id)}
                   onSelect={() => run(() => jump(t.id))}
                   dimmed={t.state === "archived"}
                   data-palette-thread={t.id}
@@ -399,9 +404,13 @@ function PaletteBackEntry({ onClose }: { onClose: () => void }) {
   return null
 }
 
+// The row's own box: the item's when it is a plain action, the link's when the item is a link (Item).
+const ITEM_BODY = "flex items-center gap-2.5 px-2"
+
 function Item({
   value,
   onSelect,
+  href,
   children,
   current,
   dimmed,
@@ -410,6 +419,9 @@ function Item({
 }: {
   value: string
   onSelect: () => void
+  /** Where `onSelect` takes the page, for an item that opens a thread or a project: the row is then a
+   *  link, so ⌘-click or a middle click opens it in a new tab and leaves the palette as it was. */
+  href?: string
   children: React.ReactNode
   current?: boolean
   dimmed?: boolean
@@ -426,11 +438,26 @@ function Item({
       aria-current={current ? "page" : undefined}
       {...data}
       // A finger's 44px on a phone, at the phone's list type.
-      className={`group flex h-8 cursor-pointer select-none items-center gap-2.5 rounded-md px-2 text-[13px] leading-[18px] transition-colors phone:h-11 phone:text-[15px] phone:leading-5 data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
-        dimmed ? "text-muted" : "text-fg/90"
-      }`}
+      className={`group flex h-8 cursor-pointer select-none items-center rounded-md text-[13px] leading-[18px] transition-colors phone:h-11 phone:text-[15px] phone:leading-5 data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
+        href ? "" : ITEM_BODY
+      } ${dimmed ? "text-muted" : "text-fg/90"}`}
     >
-      {children}
+      {href ? (
+        // The link fills the row, so the whole row is a link. A plain click goes on up to the item, whose
+        // onSelect is the palette's (and the keyboard's) way in; any other click is the browser's alone.
+        <a
+          href={href}
+          tabIndex={-1}
+          draggable={false}
+          onClick={(event) => {
+            if (isPlainLeftClick(event)) event.preventDefault()
+            else event.stopPropagation()
+          }}
+          className={`h-full min-w-0 flex-1 ${ITEM_BODY}`}
+        >
+          {children}
+        </a>
+      ) : children}
     </Command.Item>
   )
 }

@@ -63,6 +63,7 @@ import { useShownTitle } from "../lib/pendingRename.ts"
 import { CountBadge } from "./CountBadge.tsx"
 import { loadMoreDone, useDoneList, type DoneList } from "../lib/doneHistory.ts"
 import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 // THE PHONE'S BOARD — a header, ONE list, a bar at the bottom (Queue · Running · Snoozed · Done), and a +.
 //
@@ -375,12 +376,13 @@ function MobileThreadRow({
         // is whether the row goes, so a swipe that was refused slides back instead of off.
         onDone={() => markDoneFromList(t)}
       >
-      <button
+      <AppLink
         data-mobile-thread-row={leaving ? undefined : t.id}
         data-mobile-row-leaving={leaving ? t.id : undefined}
         data-mobile-row-list={list}
         {...press}
-        onClick={() => openThread(t.id)}
+        href={threadLinkHref(t.id)}
+        onNavigate={() => openThread(t.id)}
         // No callout, no text selection: a hold on a row is the actions gesture, not a copy.
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" }}
         className="flex w-full items-start gap-3 px-4 py-[11px] text-left active:bg-hover"
@@ -420,7 +422,7 @@ function MobileThreadRow({
             </span>
           ) : null}
         </span>
-      </button>
+      </AppLink>
       </SwipeRow>
       {last ? null : <div className="ml-[46px] h-px bg-border/70" />}
     </div>

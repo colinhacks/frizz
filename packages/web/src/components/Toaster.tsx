@@ -5,6 +5,7 @@ import { store, pushDrawer, toastLifeMs } from "../store.ts"
 import { Z_TOAST } from "../lib/layers.ts"
 import { bottomCovered, subscribeBottomCovered } from "../lib/queueDockInset.ts"
 import { TopLayer } from "./ui/TopLayer.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 // Minimal toast (no dep): rises in at the BOTTOM RIGHT, holds, then sinks back down and fades.
 // Each showToast bumps the id, which re-arms the timer so a repeat message (the same failure twice
@@ -65,15 +66,17 @@ export function Toaster() {
           {toast.spinner && <Loader2 size={13} className="animate-spin text-muted" />}
           {toast.text}
           {toast.link && (
-            <button
-              onClick={() => {
+            <AppLink
+              href={threadLinkHref(toast.link.slug)}
+              onNavigate={() => {
                 pushDrawer("thread", toast.link!.slug)
                 store.toast = null
               }}
-              className={`pointer-events-auto ${TOAST_BUTTON}`}
+              // A link is inline, where a button centres its own label: the phone's taller pill needs it said.
+              className={`pointer-events-auto inline-flex items-center ${TOAST_BUTTON}`}
             >
               {toast.link.label}
-            </button>
+            </AppLink>
           )}
           {/* The toast's own verb (the phone's "Undo" after Done). Same pill as the link above, and the
               same rule: only this button takes pointer events, never the strip. */}

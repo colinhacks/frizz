@@ -44,9 +44,10 @@ import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shiftFor, type RowSlot } from "../lib/railReorder.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { openThreadFocused, useInPaneSidebar } from "../lib/threadPane.ts"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
-import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
+import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
 // THE LEFT SIDEBAR — the thread list as a FLOATING column (no border, no fill: it floats in the
 // page's whitespace the way the old ToC nav did). App centers the sidebar + workpane as a PAIR with
@@ -556,7 +557,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
     commit(moveItem(shown, index, to))
     // Focus follows the row, not the slot — otherwise a second press moves whatever landed here.
     requestAnimationFrame(() => {
-      bandRef.current?.querySelectorAll<HTMLElement>(":scope > [data-pinned-row]")[to]?.querySelector("button")?.focus()
+      bandRef.current?.querySelectorAll<HTMLElement>(":scope > [data-pinned-row]")[to]?.querySelector<HTMLElement>("[data-sidebar-row-link]")?.focus()
     })
   }, [shown, commit])
 
@@ -842,11 +843,11 @@ function TitleWithTrailers({ title, children }: { title: string; children: React
   )
 }
 
-// The row's clickable body: the button that opens its thread, or the same box as a plain div while the
-// row's title editor is open (ThreadRow).
-function RowBox({ editing, children, ...button }: { editing: boolean; children: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  if (editing) return <div className={button.className}>{children}</div>
-  return <button {...button}>{children}</button>
+// The row's clickable body: the link that opens its thread (AppLink, so ⌘-click opens it in a new tab), or
+// the same box as a plain div while the row's title editor is open (ThreadRow).
+function RowBox({ editing, children, ...link }: { editing: boolean; children: ReactNode } & ComponentProps<typeof AppLink>) {
+  if (editing) return <div className={link.className}>{children}</div>
+  return <AppLink {...link}>{children}</AppLink>
 }
 
 // THE RAIL ROW'S TITLE EDITOR. The text box stands exactly where the title was drawn and wraps where
@@ -1012,8 +1013,10 @@ export const ThreadRow = memo(function ThreadRow({
           on every click into the text. */}
       <RowBox
         editing={editing}
-        // The board's pane shows it (store openThread → pushDrawer), queued or not.
-        onClick={() => openThreadFocused(t.id)}
+        // The board's pane shows it (store openThread → pushDrawer), queued or not. A real link, so the
+        // browser's own gestures (⌘-click, middle-click, Open in new tab) open it in a tab of its own.
+        href={threadLinkHref(t.id)}
+        onNavigate={() => openThreadFocused(t.id)}
         onDoubleClick={(e) => {
           if (!rename.canRename) return
           e.preventDefault()
@@ -1030,6 +1033,7 @@ export const ThreadRow = memo(function ThreadRow({
           if (queryClient && e.pointerType === "mouse" && e.button === 0) void warmTranscript(queryClient, t.id)
         }}
         aria-current={active ? "location" : undefined}
+        data-sidebar-row-link=""
         className="min-w-0 flex-1 flex items-start gap-2 pb-1 pl-5 pr-1.5 pt-1 text-left"
       >
         {showsQueueDot && <span className="sr-only">In the queue. </span>}

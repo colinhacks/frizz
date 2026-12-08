@@ -7,6 +7,7 @@ import { sortThreads, displayTitle, orderDone } from "../groups.ts"
 import { loadMoreDone, useDoneList, useDoneTotal } from "../lib/doneHistory.ts"
 import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 import { Bone, PROJECT_LOADER_LABEL, useSkeletonReveal } from "./Skeleton.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 const STATUS_LABEL: Record<string, string> = {
   planning: "Being designed",
@@ -100,15 +101,16 @@ export function StatusListView({ status }: { status: string }) {
       <div key={status} ref={scroller} data-status-list={status} className="flex-1 min-h-0 overflow-y-auto py-1.5">
         {threads.length === 0 && !paging && <p className="px-4 py-6 text-sm text-muted">No threads.</p>}
         {threads.map((t) => (
-          <button
+          <AppLink
             key={t.id}
             data-status-list-row={t.id}
-            className={`${ROW_CLASS} hover:bg-panel-2/60`}
-            onClick={() => pushDrawer("thread", t.id)}
+            className={`${ROW_CLASS} block hover:bg-panel-2/60`}
+            href={threadLinkHref(t.id)}
+            onNavigate={() => pushDrawer("thread", t.id)}
           >
             <div className="leading-snug">{displayTitle(t)}</div>
             {t.statusText && <div className="text-[11px] text-muted mt-0.5">{t.statusText}</div>}
-          </button>
+          </AppLink>
         ))}
         {paging ? (
           <div ref={foot} data-status-list-more aria-busy={done.loading || undefined}>

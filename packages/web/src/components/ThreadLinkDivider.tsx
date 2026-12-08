@@ -5,7 +5,7 @@
 // The LEAD STAYS on a narrow row. A divider's lead usually names its kind, which its icon already says,
 // so it is the first part to go (WAKE_DIVIDER_WIDE_ONLY); here it is the meaning — which way the work
 // went — and the title alone can read as the thread's OWN name, since a takeover moves the title with the
-// work. The whole row is the button, and the other thread's title is read live, as the sidebar shows it.
+// work. The whole row is the link, and the other thread's title is read live, as the sidebar shows it.
 import type { LucideIcon } from "lucide-react"
 import { useThreadSnapshot } from "../hooks.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
@@ -13,6 +13,7 @@ import { keyProject, threadKey } from "../lib/threadKey.ts"
 import { openThread } from "../store.ts"
 import { useThreadTranscript } from "./ThreadSurface.tsx"
 import { DividerQuotedTitle, WakeDivider } from "./WakeDivider.tsx"
+import { threadLinkHref } from "./AppLink.tsx"
 
 export function ThreadLinkDivider({ icon, marker, lead, slug, fallbackTitle, goneLabel, sourceId, at }: {
   icon: LucideIcon
@@ -39,6 +40,6 @@ export function ThreadLinkDivider({ icon, marker, lead, slug, fallbackTitle, gon
   const text = title ? <DividerQuotedTitle lead={lead} title={title} leadStays /> : <span className="min-w-0 truncate">{label}</span>
   // The clickable form names no single message (WakeDivider), so only the link-less line carries one.
   return title
-    ? <WakeDivider icon={icon} marker={marker} at={at} ariaLabel={`${label}. Open it`} onClick={() => openThread(other?.id ?? key)}>{text}</WakeDivider>
+    ? <WakeDivider icon={icon} marker={marker} at={at} ariaLabel={`${label}. Open it`} href={threadLinkHref(other?.id ?? key)} onClick={() => openThread(other?.id ?? key)}>{text}</WakeDivider>
     : <WakeDivider icon={icon} marker={marker} at={at} ariaLabel={label} sourceId={sourceId}>{text}</WakeDivider>
 }

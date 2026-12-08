@@ -123,7 +123,7 @@ function RowSquare({ project, trim }: { project: ProjectCard; trim: number }) {
 function useInkGaps(root: React.RefObject<HTMLDivElement | null>): string {
   const [text, setText] = useState("")
   useLayoutEffect(() => {
-    const row = root.current?.querySelector<HTMLElement>("[data-sidebar-item] > button")
+    const row = root.current?.querySelector<HTMLElement>("[data-sidebar-item] > [data-sidebar-row-link]")
     if (!row) return
     const square = row.children[0]!.firstElementChild!.getBoundingClientRect()
     const slot = row.children[1] as HTMLElement

@@ -19,6 +19,7 @@ import type { LucideIcon } from "lucide-react"
 import { compactAge } from "../lib/activityTime.ts"
 import { messageStamp } from "../lib/messageTime.ts"
 import { useNowMs } from "../lib/liveClock.ts"
+import { AppLink } from "./AppLink.tsx"
 
 // An INTERACTIVE divider — one whose whole row is the affordance, like the queue card's collapsed
 // intermediate run — renders its root as a `<button>` instead of a `<div>`, and it carries no
@@ -35,9 +36,11 @@ import { useNowMs } from "../lib/liveClock.ts"
 // intermediate run — has no single instant and passes none.
 // `trailing` — a control drawn AFTER the age, the one thing allowed past it: the disclosure chevron of a
 // line whose title is a link, so the row cannot be the button (SessionMessageLine).
+// `href` — the address `onClick` takes the page to, for a divider that OPENS another thread
+// (ThreadLinkDivider): the row is then a link (AppLink), so ⌘-click opens that thread in a new tab.
 type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: string; marker?: string; at?: string; trailing?: ReactNode } & (
-  | { onClick: () => void; sourceId?: never; ariaExpanded?: boolean; ariaControls?: string }
-  | { onClick?: never; sourceId?: string; ariaExpanded?: never; ariaControls?: never }
+  | { onClick: () => void; href?: string; sourceId?: never; ariaExpanded?: boolean; ariaControls?: string }
+  | { onClick?: never; href?: never; sourceId?: string; ariaExpanded?: never; ariaControls?: never }
 )
 
 // `icon` is a prop rather than something each caller renders into `children`, so the glyph's size, its
@@ -45,7 +48,7 @@ type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: st
 // dividers wear one now (maintainer 2026-07-31, on the GitHub one: "I like it so much that I think we
 // should include a similar icon for the other hairline dividers"), and five hand-rolled copies of a
 // sub-pixel optical correction is exactly how a family drifts apart.
-export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, trailing, onClick, ariaExpanded, ariaControls }: WakeDividerProps) {
+export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, trailing, onClick, href, ariaExpanded, ariaControls }: WakeDividerProps) {
   // The chrome itself, identical in both roots. The `group-hover/wake:` variants are inert on the inert
   // form unless a caller's wrapper names that group, and are what makes the clickable form respond as
   // ONE row — its hairlines brighten with its label, so the affordance is the whole rule rather than the
@@ -57,6 +60,23 @@ export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, t
       <span aria-hidden="true" className={WAKE_DIVIDER_RULE} />
     </>
   )
+  // A finger's row where it is a control: 32px tall, in the same place (the margin gives up what the
+  // padding takes), where its one line of 12px type made an 18px target.
+  const control = "group/wake @container/wake my-1 flex w-full items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:-my-0.5 pointer-coarse:py-1.5"
+  if (onClick && href) {
+    return (
+      <AppLink
+        href={href}
+        onNavigate={onClick}
+        data-wake-divider={marker}
+        onMouseDown={(e) => e.preventDefault()}
+        aria-label={ariaLabel}
+        className={control}
+      >
+        {chrome}
+      </AppLink>
+    )
+  }
   if (onClick) {
     return (
       <button
@@ -69,9 +89,7 @@ export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, t
         aria-label={ariaLabel}
         aria-expanded={ariaExpanded}
         aria-controls={ariaControls}
-        // A finger's row where it is a button: 32px tall, in the same place (the margin gives up what the
-        // padding takes), where its one line of 12px type made an 18px target.
-        className="group/wake @container/wake my-1 flex w-full items-center gap-3 rounded-sm text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:-my-0.5 pointer-coarse:py-1.5"
+        className={control}
       >
         {chrome}
       </button>

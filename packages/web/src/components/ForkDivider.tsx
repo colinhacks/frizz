@@ -13,6 +13,7 @@ import { relativeAge } from "../lib/activityTime.ts"
 import { openThread } from "../store.ts"
 import { DividerHint, WakeDivider } from "./WakeDivider.tsx"
 import { ThreadLinkDivider } from "./ThreadLinkDivider.tsx"
+import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
 export function ForkDivider({ target, sourceId }: { target: ForkDividerTarget; sourceId?: string }) {
   if (target.direction === "into" && target.slugs.length > 1) return <ForkList slugs={target.slugs} sourceId={sourceId} />
@@ -63,14 +64,14 @@ function ForkListRow({ slug }: { slug: string }) {
   if (!fork) return null
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => openThread(fork.id)}
+      <AppLink
+        href={threadLinkHref(fork.id)}
+        onNavigate={() => openThread(fork.id)}
         className="flex w-full min-w-0 items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-[13px] outline-none hover:bg-panel-2 focus-visible:bg-panel-2 phone:py-2"
       >
         <span className="min-w-0 flex-1 truncate text-fg/85">{title}</span>
         <span className="shrink-0 text-[11.5px] text-muted-60">{relativeAge(fork.spawnedAt) ?? ""}</span>
-      </button>
+      </AppLink>
     </li>
   )
 }

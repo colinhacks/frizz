@@ -4,6 +4,7 @@ import { CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITL
 import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
 import { openThread } from "../store.ts"
 import { ChildOpRow, type ChildOpDensity } from "./ChildOpRow.tsx"
+import { threadLinkHref } from "./AppLink.tsx"
 
 // A THREAD'S CHILD THREADS, as rows under it — the rail's indented rows (Sidebar SubAgentRows, "rail")
 // and the "child threads" panel over its prompt box (QueueOpsSummary, "card"), both drawn by the one
@@ -40,6 +41,7 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
             counter={child.needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING : undefined}
             counterTitle={waiting ? CHILD_THREAD_WAITING_TITLE : undefined}
             parentSlug={parent}
+            href={threadLinkHref(child.id)}
             onOpen={() => openThread(child.id)}
             title={`Open child thread: ${title}`}
           />
