@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
+import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, diffBoard, parseBoardWatchCursor } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
 import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
@@ -972,6 +973,11 @@ function armedCommandWatchIdsOf(storage: Storage, slug: string): ReadonlySet<str
   return new Set(storage.listCommandWatches(slug, { armedOnly: true }).map((w) => w.id))
 }
 
+/** This thread's ARMED board watch ids (`frizzctl watch-board`) — what a `boards:` entry is checked against. */
+function armedBoardWatchIdsOf(storage: Storage, slug: string): ReadonlySet<string> {
+  return new Set(storage.listBoardWatches(slug, { armedOnly: true }).map((w) => w.id))
+}
+
 /** The same set as the nudge and the corrections print it: the id, and the command as its label. */
 function commandWatchOps(storage: Storage, slug: string): { id: string; label: string }[] {
   return storage.listCommandWatches(slug, { armedOnly: true })
@@ -1623,6 +1629,10 @@ export interface SchedulerDeps {
   // same delivery `frizzctl steer` makes, so it wakes a resting parent, reaches a running one at its next
   // tool boundary and reopens an archived one. Resolves once the message is handed to the runtime.
   deliverToThread?: (sent: { from: ThreadMessageSender; to: string; message: string }) => Promise<unknown>
+  // BOARD WATCHES (SOURCE 19): a board's thread views and how to name it — the watcher's own project's for
+  // `null`, else another open project's by id; undefined when that project is not open here (its watch waits).
+  // Absent ⇒ no board watch is evaluated, though expiry still settles and wakes.
+  boardOf?: (projectId: string | null) => Promise<{ slug: string; name: string; own: boolean; threads: readonly ThreadView[] } | undefined>
   // Deterministic hard-crash fault injection. Throwing here escapes tick without compensating writes,
   // exactly like process death at the named durability boundary. Never configured in production.
   crashPoint?: (point: SchedulerCrashPoint, delivery: WakeDelivery) => void
@@ -3275,6 +3285,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // CHILD THREADS, and the threads it steered and has not heard back from (awaitedThreads).
         awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => deps.tailer.get(slug)), deps.storage.listThreadSteers(row.slug), nowMs, answerable),
         registeredRunWatchesOf(deps.storage, row.slug),
+        armedBoardWatchIdsOf(deps.storage, row.slug),
       )
       // A command watch's settled rows, by id: one that PASSED has already woken the thread, the way a
       // fired timer has, and one that expired or was cancelled is a wait that is over for another reason.
@@ -3587,6 +3598,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           ? "NOT REGISTERED — register it with `frizzctl watch-run add` first, then name it here"
           : i.kind === "command"
           ? "NOT REGISTERED — register it with `frizzctl monitor add` first, then name the id it gives you here"
+          : i.kind === "board"
+          ? "NOT ARMED — register it with `frizzctl watch-board add` first (or again, if it expired or you dropped it), then name the `bdw_…` id it gives you here"
           : i.kind === "thread"
           ? (children.get(row.slug)?.some((c) => c.slug === threadFenceKey(i.value))
             ? "ALREADY REPORTED — that child's latest handoff was delivered to you; read it, and steer the child if it needs more"
@@ -6320,6 +6333,49 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
+  // ---- SOURCE 19: THE WORKER'S BOARD WATCHES ----------------------------------------------------------
+  // `frizzctl watch-board` (2026-12-07): wake a thread when a thread on a board comes to rest in the human's
+  // queue, or hands the human a new question or step (board-watch.ts). REPEATING with a cursor, like a PR
+  // watcher; one wake per pass carries every change it found, and the outbox merges the passes that land
+  // while the watcher is busy into the one delivery its next rest takes. Expiry settles the row and wakes
+  // the thread once. An archived watcher is skipped without moving its cursor, so a reopened one hears what
+  // happened meanwhile.
+  async function evalBoardWatches(nowMs: number): Promise<void> {
+    const armed = deps.storage.armedBoardWatches()
+    if (!armed.length) return
+    const boards = new Map<string | null, Awaited<ReturnType<NonNullable<SchedulerDeps["boardOf"]>>>>()
+    for (const w of armed) {
+      const row = deps.storage.getSession(w.thread_slug)
+      if (w.expires_at <= nowMs) {
+        const board = boards.get(w.board) ?? (await deps.boardOf?.(w.board))
+        if (threadIsLive(row)) {
+          enqueueCommandWatchWake(row, `board-watch-expired:${w.id}`, boardWatchExpiredWakeMessage({ id: w.id, board: board ? `\`${board.slug}\`` : "watched" }), `board watch ${w.id} expired`, nowMs)
+        }
+        deps.storage.expireBoardWatch(w.id, nowMs)
+        log(`waker: settled ${w.thread_slug} — board watch ${w.id} expired`)
+        continue
+      }
+      if (!threadIsLive(row) || !deps.boardOf) continue
+      if (!boards.has(w.board)) boards.set(w.board, await deps.boardOf(w.board))
+      const board = boards.get(w.board)
+      if (!board) continue
+      const { changes, cursor } = diffBoard(board.threads, parseBoardWatchCursor(w.cursor), { watcher: w.thread_slug, nowMs, settleMs: w.settle_ms })
+      const next = JSON.stringify(cursor)
+      if (changes.length) {
+        // The pass's own id: what it reports, so a crash before the cursor lands re-sends the same wake once.
+        const key = createHash("sha256").update(JSON.stringify(changes.map((c) => [c.slug, c.rested?.at, c.questions.map((q) => q.id), c.steps]))).digest("hex").slice(0, 16)
+        enqueueCommandWatchWake(
+          row,
+          `board-watch:${w.id}:${key}`,
+          boardWatchWakeMessage({ id: w.id, board: `\`${board.slug}\``, ...(board.own ? {} : { project: board.slug }), changes, nowMs }),
+          `board watch ${w.id}: ${changes.map((c) => c.slug).join(", ")}`,
+          nowMs,
+        )
+      }
+      if (next !== (w.cursor ?? "")) deps.storage.setBoardWatchCursor(w.id, next)
+    }
+  }
+
   async function runTick(): Promise<void> {
     try {
       await evalLimits(now())
@@ -6399,6 +6455,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     } catch (err) {
       if (err instanceof InjectedSchedulerCrash) throw err
       log(`waker: pr-watch registry pass failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      await evalBoardWatches(now())
+    } catch (err) {
+      if (err instanceof InjectedSchedulerCrash) throw err
+      log(`waker: board-watch pass failed: ${err instanceof Error ? err.message : String(err)}`)
     }
     try {
       evalQuestionAnswers(now())

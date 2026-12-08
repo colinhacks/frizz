@@ -225,6 +225,7 @@ const WAIT_CLAUSE_WORDS: Record<AwaitingItemKind, "ref" | "monitor" | readonly [
   thread: ["thread", "threads"],
   timer: ["timer", "timers"],
   command: "monitor",
+  board: ["board watch", "board watches"],
 }
 const COUNTED_KINDS = Object.entries(WAIT_CLAUSE_WORDS).flatMap(([kind, words]) =>
   typeof words === "string" ? [] : [[kind as AwaitingItemKind, words[0], words[1]] as const],

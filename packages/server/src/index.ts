@@ -754,6 +754,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       // after the context this entry is read from already exists.
       threadInbox: openCtx.threadInbox,
       threadSpawner: openCtx.threadSpawner,
+      threadReader: openCtx.threadReader,
     }))
   /**
    * Take one project apart while the rest keep serving — the resource half of deleting a project.

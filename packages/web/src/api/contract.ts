@@ -106,6 +106,14 @@ import type {
   ListThreadsResult,
   FindThreadsInput,
   FindThreadsResult,
+  ReadThreadInput,
+  ThreadReading,
+  AddOwnBoardWatchInput,
+  AddOwnBoardWatchResult,
+  DropOwnBoardWatchInput,
+  DropOwnBoardWatchResult,
+  ListOwnBoardWatchesInput,
+  OwnBoardWatchesResult,
   OwnThreadTimersResult,
   SetThreadPinnedInput,
   ReorderPinnedThreadsInput,
@@ -422,6 +430,12 @@ export interface Api {
   listThreads(input: ListThreadsInput): Promise<ListThreadsResult>
   // `frizzctl threads --find` — a worker's search of every board by a thread's name.
   findThreads(input: FindThreadsInput): Promise<FindThreadsResult>
+  // `frizzctl thread`: one thread read whole, for an orchestrator thread (server thread-reading.ts).
+  readThread(input: ReadThreadInput): Promise<ThreadReading>
+  // `frizzctl watch-board`: a worker's wait on a board (server board-watch.ts).
+  addOwnBoardWatch(input: AddOwnBoardWatchInput): Promise<AddOwnBoardWatchResult>
+  dropOwnBoardWatch(input: DropOwnBoardWatchInput): Promise<DropOwnBoardWatchResult>
+  listOwnBoardWatches(input: ListOwnBoardWatchesInput): Promise<OwnBoardWatchesResult>
   // Event-snooze the awaiting-background card: hide it until the thread's own background work returns
   // (the parent comes to a NEW rest). No deadline and no scheduler — the board re-surfaces it the moment
   // rested_at advances. `sessionId` binds the click to the session the tab was looking at.
@@ -664,6 +678,10 @@ export const PROCEDURES = {
   listOwnThreadActivity: "mutation",
   listThreads: "mutation",
   findThreads: "mutation",
+  readThread: "mutation",
+  addOwnBoardWatch: "mutation",
+  dropOwnBoardWatch: "mutation",
+  listOwnBoardWatches: "mutation",
   snoozeAwaitingBackground: "mutation",
   setHumanTodo: "mutation",
   forgetThread: "mutation",

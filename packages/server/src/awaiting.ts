@@ -113,10 +113,12 @@ export interface LiveActivity {
   /** Registered WORKFLOW RUN watchers on this thread, as `runWatchLiveKeys` spells them. Optional like
    *  `issues`: absent reads as "none registered", which makes a `runs:` entry unaccounted. */
   runs?: ReadonlySet<string>
+  /** Armed BOARD WATCH ids on this thread (`bdw_…`, `frizzctl watch-board`). Optional like `issues`. */
+  boards?: ReadonlySet<string>
 }
 
 const LIVE_SET: Record<AwaitingItemKind, keyof LiveActivity> = {
-  shell: "shells", agent: "agents", timer: "timers", pr: "prs", issue: "issues", run: "runs", command: "commands", thread: "threads",
+  shell: "shells", agent: "agents", timer: "timers", pr: "prs", issue: "issues", run: "runs", command: "commands", thread: "threads", board: "boards",
 }
 
 /** One shell or sub-agent as the fold reports it — the handles it answers to and whether it still runs. */
@@ -149,6 +151,7 @@ export function liveActivityOf(
   idlePrs?: ReadonlySet<string>,
   liveChildThreads: ReadonlySet<string> = new Set(),
   registeredRunWatches: ReadonlySet<string> = new Set(),
+  armedBoardWatches: ReadonlySet<string> = new Set(),
 ): LiveActivity {
   const shells = new Set<string>()
   for (const sh of tele?.bgShells ?? []) {
@@ -160,7 +163,7 @@ export function liveActivityOf(
     if (a.state !== "running") continue
     for (const h of [a.taskId, a.id, a.label]) if (h) agents.add(h)
   }
-  return { shells, agents, timers: armedTimerIds, prs: registeredPrWatches, issues: registeredIssueWatches, commands: armedCommandWatches, threads: liveChildThreads, runs: registeredRunWatches, ...(idlePrs ? { idlePrs } : {}) }
+  return { shells, agents, timers: armedTimerIds, prs: registeredPrWatches, issues: registeredIssueWatches, commands: armedCommandWatches, threads: liveChildThreads, runs: registeredRunWatches, boards: armedBoardWatches, ...(idlePrs ? { idlePrs } : {}) }
 }
 
 /** The items this fence names that frizz CANNOT account for — dead, unknown, or another thread's.
@@ -419,6 +422,9 @@ export function parkForMaxMs(park: AwaitingPark): number {
   // it — a park on an npm version stuck in review would be bumped daily for a wait that is healthy. A
   // park mixing it with PRs or issues takes the week too, the shorter of the two.
   if (park.items.every((i) => i.kind === "command" || i.kind === "pr" || i.kind === "issue")) return COMMAND_WATCH_FOR_MAX_MS
+  // A BOARD WATCH alone takes the PR's ceiling (2026-12-07): it waits on other threads coming to rest,
+  // which is everything an orchestrator does, and a daily bump on a healthy watch is a wake for nothing.
+  if (park.items.every((i) => i.kind === "board" || i.kind === "pr" || i.kind === "issue")) return PR_WATCH_FOR_MAX_MS
   return AWAITING_FOR_MAX_MS
 }
 

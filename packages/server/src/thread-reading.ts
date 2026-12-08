@@ -1,0 +1,99 @@
+import {
+  boardQueuedThread,
+  displayTitle,
+  drawnUnderParent,
+  humanTypedMessagesIn,
+  isDirectSubAgent,
+  queuedThread,
+  type ThreadReading,
+  type ThreadReadingMessage,
+  type ThreadView,
+  type TranscriptMessage,
+} from "@frizz/shared"
+import { threadListing } from "./thread-listing.ts"
+
+// `frizzctl thread` — ONE thread as another thread reads it (2026-12-07, for an orchestrator thread that
+// reads threads as they come to rest and steers the ones whose question has a clear answer). Pure: the
+// router hands it the board's view of the thread and the projected transcript, so the reading is the same
+// for every backend and is pinned here without a server.
+//
+// WHO "THE HUMAN" IS is the transcript's own answer, never the `user` role: a Frizz wake, a steer from
+// another thread and a sub-agent's report all arrive as user records. humanTypedMessagesIn is the rule the
+// board's rest clock already reads (ThreadView.lastHumanAt), so "since the human last typed" here and on
+// the board mean the same instant.
+
+/** The longest one quoted message may be. A sign-off is a whole handoff, and an orchestrator judges a card
+ *  by all of it, so this is generous; it bounds a runaway message, not an ordinary one. */
+export const READING_TEXT_MAX = 24_000
+/** The most sign-offs since the human last typed that a reading quotes, newest kept. A babysitting thread
+ *  can rest dozens of times on one instruction; its newest sign-offs carry where it stands. */
+export const READING_SIGNOFFS_MAX = 8
+
+function quoted(text: string, at: string | undefined): ThreadReadingMessage {
+  const trimmed = text.trim()
+  const cut = trimmed.length - READING_TEXT_MAX
+  return { ...(at ? { at } : {}), text: cut > 0 ? trimmed.slice(0, READING_TEXT_MAX) : trimmed, ...(cut > 0 ? { cut } : {}) }
+}
+
+/** The human's last typed message in `messages` and its index, or undefined when they typed nothing in it. */
+export function lastHumanMessage(messages: readonly TranscriptMessage[]): { index: number; message: ThreadReadingMessage } | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!
+    if (m.role !== "user" || m.kind || m.queued || m.peerFrom || m.agentInstruction || m.sessionPeer) continue
+    const typed = humanTypedMessagesIn(m.text)
+    if (typed.length) return { index: i, message: quoted(typed.join("\n\n"), m.at) }
+  }
+  return undefined
+}
+
+/** The thread's sign-offs after `from`, oldest first, the newest READING_SIGNOFFS_MAX of them. */
+export function signOffsAfter(messages: readonly TranscriptMessage[], from: number): { signOffs: ThreadReadingMessage[]; omitted: number } {
+  const all = messages.slice(from + 1).filter((m) => m.role === "assistant" && m.signOff === true && m.text.trim())
+  const kept = all.slice(-READING_SIGNOFFS_MAX)
+  return { signOffs: kept.map((m) => quoted(m.text, m.at)), omitted: all.length - kept.length }
+}
+
+/** A thread as `frizzctl thread` reads it. `board` is the rest of its board, for its open child threads;
+ *  `messages` its projected transcript, or undefined with `unavailable` saying why. */
+export function threadReading(
+  view: ThreadView,
+  project: ThreadReading["project"],
+  opts: { nowMs: number; board: readonly ThreadView[]; messages?: readonly TranscriptMessage[]; unavailable?: string },
+): ThreadReading | undefined {
+  const children = opts.board.filter((t) => t.parentSlug === view.id && drawnUnderParent(t) && t.state !== "archived")
+  const thread = threadListing(view, opts.nowMs, children)
+  if (!thread) return undefined
+  const human = opts.messages ? lastHumanMessage(opts.messages) : undefined
+  const since = opts.messages ? signOffsAfter(opts.messages, human?.index ?? -1) : { signOffs: [], omitted: 0 }
+  return {
+    project,
+    thread,
+    queue: {
+      queued: queuedThread(view),
+      card: boardQueuedThread(view),
+      plainReport: view.plainReport === true,
+      ...(view.waitStatus ? { waitStatus: view.waitStatus } : {}),
+    },
+    registrations: {
+      subAgents: (view.subAgents ?? []).filter((a) => isDirectSubAgent(a) && a.state === "running")
+        .map((a) => ({ ...(a.id ? { id: a.id } : {}), label: a.label, since: a.startedAt })),
+      shells: (view.bgShells ?? []).filter((s) => s.state === "running")
+        .map((s) => ({ ...(s.id ? { id: s.id } : {}), label: s.label, since: s.startedAt })),
+      watches: (view.watches ?? []).filter((w) => w.state === "armed").map((w) => ({ id: w.id, kind: w.kind, target: w.target })),
+      children: children.map((c) => ({ slug: c.id, title: displayTitle(c), runtime: c.runtime })),
+      links: (view.links ?? []).map((l) => ({ id: l.id, label: l.label, target: l.target })),
+    },
+    questions: (view.questions ?? []).map((q) => ({
+      id: q.id,
+      ...(q.handle ? { handle: q.handle } : {}),
+      spec: q.spec,
+      askedAt: q.askedAt,
+      standing: q.standing !== false,
+    })),
+    steps: (view.humanTodos ?? []).map((s) => ({ text: s.text, ...(s.body ? { body: s.body } : {}), done: s.done })),
+    ...(human ? { lastHuman: human.message } : {}),
+    signOffs: since.signOffs,
+    signOffsOmitted: since.omitted,
+    ...(opts.unavailable ? { transcriptUnavailable: opts.unavailable } : {}),
+  }
+}

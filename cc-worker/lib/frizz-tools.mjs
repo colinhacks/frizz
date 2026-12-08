@@ -588,13 +588,13 @@ const UNWATCH = {
     "it blocks `done` until it is withdrawn.\n\n" +
     "You do NOT need this when the work simply finishes: frizz settles the row itself and wakes you. " +
     "`frizzctl activity` prints the id of everything you hold. A `watch-pr` / `watch-issue` / `watch-run` id " +
-    "(`prw_…` / `isw_…` / `rnw_…`), a `timer` id (`tmr_…`) or a `monitor` id (`cmw_…`) is withdrawn here too.",
+    "(`prw_…` / `isw_…` / `rnw_…`), a `timer` id (`tmr_…`), a `monitor` id (`cmw_…`) or a `watch-board` id (`bdw_…`) is withdrawn here too.",
   inputSchema: {
     type: "object",
     properties: {
       id: {
         type: "string",
-        description: "The watch id `frizzctl watch` printed (or that `frizzctl activity` lists), or a PR, issue, timer or command-watch id. Only your own thread's.",
+        description: "The watch id `frizzctl watch` printed (or that `frizzctl activity` lists), or a PR, issue, timer, monitor or board-watch id. Only your own thread's.",
       },
     },
     required: ["id"],
@@ -1253,7 +1253,106 @@ const TAKEOVER = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER]
+// ONE THREAD, READ WHOLE (2026-12-07). `threads` says where each thread sits; an ORCHESTRATOR thread, which
+// reads threads as they come to rest and steers the ones whose open question has a clear answer, needs the
+// card itself, the sign-off and what the human last asked. Until this it read Frizz's database and each
+// backend's transcript file by hand. packages/server/src/thread-reading.ts is the readout.
+const THREAD = {
+  name: "thread",
+  description:
+    "READ ANOTHER THREAD WHOLE — on your own project's board or any other this Frizz serves — the way the " +
+    "human's queue reads it:\n\n" +
+    "  where it sits   its band (rested, active, snoozed, done) and runtime, whether it is pinned, and whether " +
+    "its rest draws a card in the human's queue (a pinned thread's plain report waits on its pinned row " +
+    "instead).\n" +
+    "  what it holds   its running sub-agents and shells, its armed watches, timers and monitors, its child " +
+    "threads and saved links, by the ids its own fences name them by.\n" +
+    "  its questions   every open question card in full: the question, each option with its description, " +
+    "`detail` and recommendation, the context, the `when:` follow-ups, when it was asked, and whether the " +
+    "human has typed past it (`standing: false` — still answerable, no longer what the thread waits on).\n" +
+    "  its steps       the `steps:` it handed the human, each box as the human left it.\n" +
+    "  the human       the last message the human typed to it, and when. Frizz's own wakes, a steer from " +
+    "another thread and a sub-agent's report are not the human, and are never quoted here.\n" +
+    "  its sign-offs   every message it rested on for the human since then, oldest first (the newest 8 when " +
+    "there are more), each in full up to 24,000 characters.\n\n" +
+    "The same reading for every backend. Use it to judge a card against what the human asked before you " +
+    "`frizzctl steer` the thread; answering a card, archiving a thread or marking it done stay the human's " +
+    "acts, and nothing here does them. It only reads: nothing is changed, and the thread is not woken.\n\n" +
+    "`--json` prints the whole reading — every field, ISO timestamps, each question's spec as the fence " +
+    "registered it — for `jq`.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      slug: {
+        type: "string",
+        description:
+          "The thread: its slug, its session id, or any link naming it (`[title](/thread/<slug>)`, a board " +
+          "URL). A link to another project's thread names that project too. `frizzctl threads --find <words>` " +
+          "finds a slug by name.",
+      },
+      project: {
+        type: "string",
+        description: "Another project's board: its slug, as its board URL shows it, or any link into it. Omitted ⇒ your own project, or the one a link names.",
+      },
+      json: { type: "boolean", description: "Print the reading as JSON instead of text." },
+    },
+    required: ["slug"],
+  },
+}
+
+// A WAIT ON A BOARD (2026-12-07): wake when a thread there comes to rest in the human's queue, or hands the
+// human a new question or step. For an ORCHESTRATOR thread, which polled `frizzctl threads --json` from a
+// monitor before this. packages/server/src/board-watch.ts is the diff; the scheduler's SOURCE 19 runs it.
+const WATCH_BOARD = {
+  name: "watch_board",
+  description:
+    "WAKE WHEN A BOARD CHANGES FOR THE HUMAN — your own project's board, or any other this Frizz serves. You " +
+    "are woken when a thread there:\n\n" +
+    "  - comes to rest in the human's QUEUE (a rest that draws a card: a question, steps, a report, a " +
+    "done, a failure — not a pinned thread's plain report, which waits on its pinned row instead);\n" +
+    "  - registers a new QUESTION card, even mid-turn;\n" +
+    "  - hands the human new `steps:`.\n\n" +
+    "Each wake names every thread that changed and how, with the first line of its newest message; read one " +
+    "whole with `frizzctl thread <slug>`. Changes that land while you are busy arrive together at your next " +
+    "rest. Your own thread is never reported, nor a child thread (its rests go to its parent).\n\n" +
+    "IT REPORTS WHAT CHANGES AFTER YOU REGISTER IT. What is already waiting is no news to it: read that with " +
+    "`frizzctl threads` (the `rested` band is the queue) and `frizzctl thread`.\n\n" +
+    "`--settle` is how long a change must stand before it is news (default 2m; `0` reports at once). Frizz " +
+    "itself often answers a rest within a minute (a sign-off reminder, a correction), and the human may act " +
+    "on a card within minutes; a rest that moves on inside the window never wakes you. Choose it for how " +
+    "fresh your eyes need to be: `10m` leaves the human time to act first.\n\n" +
+    "`--for` IS REQUIRED, a DURATION up to `30d`; when it runs out you are woken once to re-decide. " +
+    "Registering is idempotent per board: asking again returns the same id. Rest on it in an ```awaiting " +
+    "fence as `boards: [bdw_…]` with `status: watching`. `list` reads back what is armed; `drop` (or " +
+    "`frizzctl unwatch <id>`) ends one. Watching reads and wakes; it never answers a card or archives a " +
+    "thread, which stay the human's acts.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["add", "list", "drop"],
+        description: "`add` registers a watch on a board (idempotent per board); `drop` withdraws one by id; `list` reads back the armed ones.",
+      },
+      project: {
+        type: "string",
+        description: "For `add`: another project's board — its slug, as its board URL shows it, or any link into it. Omitted ⇒ your own project's board.",
+      },
+      settle: {
+        type: "string",
+        description: "For `add`: how long a change must stand before it wakes you, as a DURATION (`2m`, `10m`; `0` for at once). Default 2m, max 24h.",
+      },
+      for: {
+        type: "string",
+        description: "Required for `add`. How long to keep watching, as a DURATION — `1d`, `7d`, `30d` (max 30d). When it runs out you are woken to re-decide.",
+      },
+      id: { type: "string", description: "Required for `drop`. The `bdw_…` id `add` printed (or that `list` and `frizzctl activity` show)." },
+    },
+    required: ["action"],
+  },
+}
+
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1281,6 +1380,8 @@ const HANDLERS = {
   [WATCH_COMMAND.name]: watchCommand,
   [MONITOR.name]: monitor,
   [THREADS.name]: threads,
+  [THREAD.name]: thread,
+  [WATCH_BOARD.name]: watchBoard,
   [MODELS.name]: models,
 }
 
@@ -1491,6 +1592,164 @@ function foundReport(found, { caller, nowMs }) {
     "Message one with `frizzctl steer <slug>`, adding `--project <slug>` for a thread on another project. `--json` prints every field."
 }
 
+/** The `thread` handler: one thread read whole, from the project that holds it (router readThread).
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function thread(args) {
+  const raw = typeof args.slug === "string" ? args.slug.trim() : ""
+  if (!raw) throw new Error("`slug` is required — the thread's slug or session id, or a link naming it (`frizzctl threads --find <words>` finds one)")
+  const linkedThread = THREAD_LINK.exec(raw)
+  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
+  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
+  const slug = keyed ? keyed[2] : linkedSlug
+  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
+  const rawProject = typeof args.project === "string" ? args.project.trim() : ""
+  const named = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : ""
+  if (named && linked && decodeURIComponent(linked) !== named) {
+    throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
+  }
+  const project = named || (linked ? decodeURIComponent(linked) : "")
+  const reading = (await callRpc("readThread", { slug, ...(project ? { project } : {}) }))?.result
+  if (!reading?.thread || !reading.queue) throw new Error(`readThread returned no reading: ${JSON.stringify(reading)?.slice(0, 300)}`)
+  if (args.json === true) return JSON.stringify(reading, null, 2)
+  return threadReport(reading, Date.now())
+}
+
+/** Indent every line of `text`. @param {string} text @param {string} pad */
+const indented = (text, pad) => text.split("\n").map((l) => (l ? pad + l : l)).join("\n")
+
+/** One question's spec as text: the question, its options (recommended marked), their follow-ups, its context.
+ * @param {any} q @param {string} pad @returns {string[]} */
+function questionLines(q, pad) {
+  const flags = [q.kind, q.danger ? "danger" : "", q.secret ? "secret" : ""].filter(Boolean).join(", ")
+  const out = [`${pad}${q.question}  (${flags})`]
+  for (const o of q.options ?? []) {
+    out.push(`${pad}  - ${o.label}${o.recommended ? "  [recommended]" : ""}`)
+    if (o.description) out.push(indented(o.description, `${pad}      `))
+    for (const f of o.followUps ?? []) {
+      out.push(`${pad}      if picked, asks:`)
+      out.push(...questionLines(f, `${pad}        `))
+    }
+  }
+  if (q.prefill) out.push(`${pad}  starting text:`, indented(q.prefill, `${pad}    `))
+  if (q.context) out.push(`${pad}  context:`, indented(q.context, `${pad}    `))
+  return out
+}
+
+/** The text reading: where it sits, what it holds, its cards and steps, the human's message, its sign-offs.
+ * @param {any} r @param {number} nowMs */
+function threadReport(r, nowMs) {
+  const t = r.thread
+  const ago = (/** @type {string|undefined} */ iso) => {
+    const a = agoLabel(iso, nowMs)
+    return a ? `${a} ago` : "at an unknown time"
+  }
+  const own = r.project.id === projectSegment()
+  const where = own ? "" : ` on project \`${r.project.slug}\``
+  const queue = r.queue.card
+    ? "In the human's queue: its rest draws a card there."
+    : r.queue.queued
+      ? "Waiting on the human, but drawing no card: it is pinned, and its rest is a plain report that waits on the pinned row."
+      : r.queue.waitStatus === "working"
+        ? "Out of the queue: resting on work of its own that is still running."
+        : r.queue.waitStatus === "watching"
+          ? "Out of the queue: parked on something outside the thread."
+          : "Not in the human's queue."
+  const lines = [
+    `«${t.title}» (\`${t.slug}\`)${where} — ${t.band}, runtime ${t.runtime}${t.backend ? `, ${t.backend}${t.model ? ` ${t.model}` : ""}` : ""}${t.pinned ? ", pinned" : ""}.`,
+    queue,
+  ]
+  const facts = threadFacts(t, nowMs)
+  if (facts) lines.push(facts)
+
+  const reg = r.registrations
+  const held = [
+    ...reg.subAgents.map((/** @type {any} */ a) => `  sub-agent ${a.id ?? "(no id)"}  ${a.label}  (since ${a.since})`),
+    ...reg.shells.map((/** @type {any} */ x) => `  shell ${x.id ?? "(no id)"}  ${x.label}  (since ${x.since})`),
+    ...reg.watches.map((/** @type {any} */ w) => `  ${w.kind} watch ${w.id}  ${w.target}`),
+    ...reg.children.map((/** @type {any} */ c) => `  child thread ${c.slug}  ${c.title}  (${c.runtime})`),
+    ...reg.links.map((/** @type {any} */ l) => `  link ${l.id}  ${l.label}: ${l.target}`),
+  ]
+  lines.push("", held.length ? `What it holds:\n${held.join("\n")}` : "It holds nothing: no sub-agents, shells, watches, child threads or links.")
+
+  if (r.questions.length) {
+    lines.push("", `${plural(r.questions.length, "open question")}:`)
+    for (const q of r.questions) {
+      lines.push("", `  ${q.handle ?? q.id}  asked ${ago(q.askedAt)}${q.standing ? "" : " — the human has typed past it"}`)
+      lines.push(...questionLines(q.spec, "    "))
+    }
+  } else lines.push("", "No open questions.")
+
+  if (r.steps.length) {
+    const open = r.steps.filter((/** @type {any} */ s) => !s.done).length
+    lines.push("", `Steps handed to the human (${open} of ${r.steps.length} still open):`)
+    for (const step of r.steps) {
+      lines.push(`  [${step.done ? "x" : " "}] ${step.text}`)
+      if (step.body) lines.push(indented(step.body, "      "))
+    }
+  }
+
+  if (r.transcriptUnavailable) lines.push("", `Its transcript could not be read: ${r.transcriptUnavailable}`)
+  if (r.lastHuman) {
+    lines.push("", `The human last typed to it ${ago(r.lastHuman.at)}:`, indented(r.lastHuman.text, "  > "))
+    if (r.lastHuman.cut) lines.push(`  [… ${r.lastHuman.cut} more characters]`)
+  } else if (!r.transcriptUnavailable) lines.push("", "The human has typed nothing to it: it is working from its first prompt alone.")
+
+  const since = r.lastHuman ? "since then" : "so far"
+  if (r.signOffs.length) {
+    const more = r.signOffsOmitted ? ` (the newest ${r.signOffs.length}; ${r.signOffsOmitted} earlier left out)` : ""
+    lines.push("", `${plural(r.signOffs.length + r.signOffsOmitted, "sign-off")} ${since}${more}, oldest first:`)
+    for (const m of r.signOffs) {
+      lines.push("", `--- signed off ${ago(m.at)} ---`, m.text)
+      if (m.cut) lines.push(`[… ${m.cut} more characters]`)
+    }
+  } else if (!r.transcriptUnavailable) lines.push("", `No sign-off ${since}.`)
+
+  lines.push("", `Message it with \`frizzctl steer ${t.slug}${own ? "" : ` --project ${r.project.slug}`}\`. \`--json\` prints every field.`)
+  return lines.join("\n")
+}
+
+/** The armed board watches, as `watch-board` prints them after every action. @param {any} result */
+function armedBoardWatchList(result) {
+  const watches = Array.isArray(result?.watches) ? result.watches : []
+  if (!watches.length) return "No board watches are armed on this thread."
+  return `Armed board watches:\n${watches.map((/** @type {any} */ w) => `  ${w.id}  the ${w.board.slug} board  (settle ${w.settle}, until ${w.expiresAt})`).join("\n")}`
+}
+
+/** The `watch-board` handler: add, list or drop this thread's waits on a board.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function watchBoard(args) {
+  const slug = threadSlug()
+  const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : ""
+  if (action === "list") return armedBoardWatchList((await callRpc("listOwnBoardWatches", { slug }))?.result)
+  if (action === "drop") {
+    const id = typeof args.id === "string" ? args.id.trim() : ""
+    if (!id) throw new Error("`drop` takes the `bdw_…` id — `frizzctl watch-board list` prints them")
+    const result = (await callRpc("dropOwnBoardWatch", { slug, id }))?.result
+    const head = result?.dropped ? `Board watch ${id} dropped. It will not wake you.` : `No ARMED board watch ${id} on this thread — it already expired, or the id is not one of yours.`
+    return `${head}\n\n${armedBoardWatchList(result)}`
+  }
+  if (action !== "add") throw new Error("`action` is one of add, list, drop")
+  const forRaw = typeof args.for === "string" ? args.for.trim() : ""
+  if (!forRaw) throw new Error("`--for` is required — how long to watch, as a duration like `7d` (max 30d)")
+  const rawProject = typeof args.project === "string" ? args.project.trim() : ""
+  const project = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : ""
+  const settle = typeof args.settle === "string" && args.settle.trim() ? args.settle.trim() : undefined
+  const result = (await callRpc("addOwnBoardWatch", { slug, for: forRaw, ...(project ? { project } : {}), ...(settle ? { settle } : {}) }))?.result
+  if (!result?.id) throw new Error(`addOwnBoardWatch returned no watch: ${JSON.stringify(result)?.slice(0, 300)}`)
+  const w = (result.watches ?? []).find((/** @type {any} */ x) => x.id === result.id)
+  const where = w ? `the ${w.board.slug} board` : "the board"
+  const clamped = result.clamped
+    ? ` (${[result.clamped.for ? `\`--for ${result.clamped.for}\` was capped at 30d` : "", result.clamped.settle ? `\`--settle ${result.clamped.settle}\` was capped at 24h` : ""].filter(Boolean).join("; ")})`
+    : ""
+  const head = result.alreadyArmed
+    ? `A watch on ${where} was already armed: ${result.id}, unchanged (settle ${w?.settle}, until ${w?.expiresAt}). Drop it first to change either.`
+    : `Watching ${where} as ${result.id}: settle ${w?.settle}, until ${w?.expiresAt}${clamped}. What is waiting there now is not news to it; \`frizzctl threads${w && project ? ` ${w.board.slug}` : ""}\` lists that.`
+  return (
+    `${head}\n\nRest on it with \`boards: [${result.id}]\` and \`status: watching\` in your \`\`\`awaiting fence. Each wake names the ` +
+    `threads that changed; read one with \`frizzctl thread <slug>${project ? ` --project ${w?.board.slug ?? project}` : ""}\`.\n\n${armedBoardWatchList(result)}`
+  )
+}
+
 /** @param {Record<string, unknown>} args @returns {Promise<string>} */
 async function link(args) {
   const label = typeof args.label === "string" ? args.label.trim() : ""
@@ -1674,9 +1933,9 @@ async function activity() {
   // keys are PLURAL sequences, so an id printed on its own line is no longer something a worker can copy
   // into a fence — it has to see the shape. This command is where the contract sends a worker that has lost
   // an id, so printing the retired one-line-per-item form would teach the very grammar frizz refuses.
-  const byKind = { shell: [], agent: [], timer: [], pr: [], issue: [], run: [], command: [], thread: [] }
+  const byKind = { shell: [], agent: [], timer: [], pr: [], issue: [], run: [], command: [], thread: [], board: [] }
   for (const i of items) if (byKind[i.kind] && i.id) byKind[i.kind].push(i.id)
-  const block = Object.entries({ shells: byKind.shell, agents: byKind.agent, timers: byKind.timer, prs: byKind.pr, issues: byKind.issue, runs: byKind.run, commands: byKind.command, threads: byKind.thread })
+  const block = Object.entries({ shells: byKind.shell, agents: byKind.agent, timers: byKind.timer, prs: byKind.pr, issues: byKind.issue, runs: byKind.run, commands: byKind.command, threads: byKind.thread, boards: byKind.board })
     .filter(([, ids]) => ids.length > 0)
     .map(([key, ids]) => `  ${key}: [${ids.join(", ")}]`)
   // The template guesses `status:` from the kinds — a shell or a sub-agent is usually work that finishes
@@ -2754,6 +3013,11 @@ async function unwatch(args) {
       : `No ARMED monitor ${id} on this thread — it already ended, expired or was cancelled, or the id is not one of yours.`
     return `${head}\n\n${armedCommandWatchList(dropped)}`
   }
+  if (id.startsWith("bdw_")) {
+    const dropped = (await callRpc("dropOwnBoardWatch", { slug, id }))?.result
+    const head = dropped?.dropped ? `Board watch ${id} dropped. It will not wake you.` : `No ARMED board watch ${id} on this thread — it already expired, or the id is not one of yours.`
+    return `${head}\n\n${armedBoardWatchList(dropped)}`
+  }
   if (id.startsWith("tmr_")) {
     const cancelled = (await callRpc("cancelOwnThreadTimer", { slug, id }))?.result
     const head = cancelled?.cancelled
@@ -3337,6 +3601,14 @@ const CLI = {
       "frizzctl watch-run drop rnw_ab12cd34ef56",
     ],
   },
+  watch_board: {
+    group: "Waiting",
+    summary: "Wake when a thread on a board comes to rest in the human's queue, or hands them a new card",
+    positional: ["action"],
+    alias: { remove: "drop", rm: "drop", cancel: "drop" },
+    then: { drop: ["id"] },
+    examples: ["frizzctl watch-board add --settle 10m --for 7d", "frizzctl watch-board add --project reylo --for 30d", "frizzctl watch-board list", "frizzctl watch-board drop bdw_ab12cd34ef56"],
+  },
   monitor: {
     group: "Waiting",
     summary: "Wake when a command the server re-runs exits 0, or with --persistent on every line a script prints",
@@ -3415,6 +3687,12 @@ const CLI = {
     summary: "Reload the project's MCP servers into this thread after editing their config",
     positional: ["action"],
     examples: ["frizzctl mcp reload"],
+  },
+  thread: {
+    group: "Other threads",
+    summary: "Read another thread whole: its open cards, its steps, the human's last message, its sign-offs since",
+    positional: ["slug"],
+    examples: ["frizzctl thread 48999e3d-cec2-4147-a534-3f82d446ee37", "frizzctl thread retry-flaky-upload --project nub", "frizzctl thread 48999e3d --json | jq '.questions[].spec'"],
   },
   threads: {
     group: "Other threads",

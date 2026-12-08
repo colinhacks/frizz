@@ -13,7 +13,7 @@ import { AskedQuestionSchema, BoardDiffer, catchUpDeltas, activeBandThreadAt, do
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
-import type { Storage, SessionRow, PrWatchRow, ThreadTimerRow, ThreadWatchRow, ThreadLinkRow, CommandWatchRow, ThreadHumanTodoRow } from "./storage.ts"
+import type { Storage, SessionRow, PrWatchRow, ThreadTimerRow, ThreadWatchRow, ThreadLinkRow, CommandWatchRow, BoardWatchRow, ThreadHumanTodoRow } from "./storage.ts"
 import { humanTodoView } from "./human-todos.ts"
 import { monitorStatusOf } from "./command-watch.ts"
 import { threadLinkView } from "./thread-links.ts"
@@ -708,6 +708,13 @@ const COMMAND_WATCH_ID_PREFIX = "cmw_"
 function isCommandWatchId(id: string): boolean {
   return id.startsWith(COMMAND_WATCH_ID_PREFIX)
 }
+/** BOARD WATCHES ride the same set (2026-12-07, `frizzctl watch-board`), for the same reason: the scheduler
+ *  fires them with no process of the thread's behind them. Split back by this prefix where a `boards:` line
+ *  must name one. */
+const BOARD_WATCH_ID_PREFIX = "bdw_"
+function isBoardWatchId(id: string): boolean {
+  return id.startsWith(BOARD_WATCH_ID_PREFIX)
+}
 
 /** Is the fence parked on a TIMER — or a COMMAND WATCH — that is actually armed? The declaration alone
  *  is not the wait — a `timers:` line naming a fired or cancelled row describes a wake that will never
@@ -725,8 +732,9 @@ export function hasParkedTimerWatch(
   if (tele?.lastFence?.kind !== "awaiting") return armedTimerIds.size > 0
   return tele.lastFence.hints.some((hint) => {
     const id = hint.value.trim()
-    if (hint.kind === "timer") return !isCommandWatchId(id) && armedTimerIds.has(id)
+    if (hint.kind === "timer") return !isCommandWatchId(id) && !isBoardWatchId(id) && armedTimerIds.has(id)
     if (hint.kind === "command") return isCommandWatchId(id) && armedTimerIds.has(id)
+    if (hint.kind === "board") return isBoardWatchId(id) && armedTimerIds.has(id)
     return false
   })
 }
@@ -768,6 +776,7 @@ const FENCE_PARK_LIMB: Record<AwaitingItemKind, (tele: SessionTelemetry | undefi
   // back to reading its machinery at the human — "a timer   for 2h". A monitor rides the timers' set.
   timer: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),
   command: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),
+  board: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),
   // A CHILD THREAD still out, or a steered thread still owed its reply (2026-12-03): the card rows each.
   thread: (tele, r) => parkedOnLiveThread(tele, r.liveChildren),
 }
@@ -1589,13 +1598,15 @@ function quietParkLive(
   return liveActivityOf(
     tele,
     registeredPrWatches,
-    new Set([...armedTimerIds].filter((id) => !isCommandWatchId(id))),
+    new Set([...armedTimerIds].filter((id) => !isCommandWatchId(id) && !isBoardWatchId(id))),
     registeredPrWatches,
     new Set([...armedTimerIds].filter(isCommandWatchId)),
     idlePrsOf(github, Date.parse(tele?.lastAssistantAt ?? "")),
     liveChildren,
     // …and for `runs:` (2026-11-27), whose keys ride the same set (runWatchKeys).
     registeredPrWatches,
+    // …and `boards:`, whose ids ride the timers' set like a monitor's (isBoardWatchId).
+    new Set([...armedTimerIds].filter(isBoardWatchId)),
   )
 }
 
@@ -2114,6 +2125,7 @@ interface ThreadRegistries {
   prWatches: ReadonlyMap<string, readonly PrWatchRow[]>
   timers: ReadonlyMap<string, readonly ThreadTimerRow[]>
   commandWatches: ReadonlyMap<string, readonly CommandWatchRow[]>
+  boardWatches: ReadonlyMap<string, readonly BoardWatchRow[]>
   questions: ReadonlyMap<string, readonly ThreadQuestionRow[]>
   watches: ReadonlyMap<string, readonly ThreadWatchRow[]>
   done: ReadonlyMap<string, { readonly body: string; readonly doneAt: number }>
@@ -2126,6 +2138,7 @@ function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): Th
     prWatches: storage.armedPrWatchesBySlug(),
     timers: storage.armedThreadTimersBySlug(),
     commandWatches: storage.armedCommandWatchesBySlug(),
+    boardWatches: storage.armedBoardWatchesBySlug(),
     questions: storage.threadQuestionsBySlug(),
     watches: storage.armedThreadWatchesBySlug(),
     done: storage.threadDoneBySlug(),
@@ -2140,6 +2153,7 @@ function readThreadRegistries(storage: Storage, previous?: ThreadRegistries): Th
     previous.prWatches === next.prWatches &&
     previous.timers === next.timers &&
     previous.commandWatches === next.commandWatches &&
+    previous.boardWatches === next.boardWatches &&
     previous.questions === next.questions &&
     previous.watches === next.watches &&
     previous.done === next.done &&
@@ -2312,7 +2326,8 @@ function sessionThreadView(
   // …and its ARMED COMMAND WATCHES (`frizzctl monitor`), in the same set: see isCommandWatchId for
   // why one set serves both, and where it is split back by kind.
   const armedCommandWatches = registries.commandWatches.get(row.slug) ?? []
-  const armedTimerIds = new Set([...armedTimers.map((t) => t.id), ...armedCommandWatches.map((w) => w.id)])
+  const armedBoardWatches = registries.boardWatches.get(row.slug) ?? []
+  const armedTimerIds = new Set([...armedTimers.map((t) => t.id), ...armedCommandWatches.map((w) => w.id), ...armedBoardWatches.map((w) => w.id)])
   // This thread's ARMED WATCHES on its own running work — the `thread_watch` rows `frizzctl watch`
   // creates. Same per-thread lookup as the two registries above, and the same ms→ISO mapping as the
   // worker's own read-back (router.armedOwnWatchViews), so the row, the strip and the tool cannot

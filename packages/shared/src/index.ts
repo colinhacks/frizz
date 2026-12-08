@@ -702,7 +702,7 @@ export function parseAskUserQuestionAnswers(result: unknown, questions: readonly
 //   prose bodies       narrowed to `reason:` so the fence is machine-checkable — then given back in full
 //                      below the `---` delimiter, where prose cannot be mistaken for structure.
 export const AwaitingHint = z.object({
-  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "for", "title", "status", "needs_input", "step", "question"]),
+  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "board", "for", "title", "status", "needs_input", "step", "question"]),
   value: z.string(),
   /** A step's Markdown body, drawn under its title (splitAwaitingFrontmatter). No other kind has one. */
   body: z.string().optional(),
@@ -817,6 +817,9 @@ export const AWAITING_FENCE_KEY_OF: Record<AwaitingItemKind, string> = {
   // `threads:` (2026-11-04, CHILD THREADS) names a child thread this thread started with `frizzctl
   // spawn-child`, by its slug, or (2026-12-01) a thread it steered and is waiting to hear back from.
   thread: "threads",
+  // `boards:` (2026-12-07) names a board watch registered with `frizzctl watch-board`, by its `bdw_…` id.
+  // Checked like a monitor: the row must be armed on THIS thread.
+  board: "boards",
 }
 
 /** Every fence key a ONE-LINE fence line can carry: each item kind's sequence, the retired `commands:`
@@ -1330,7 +1333,7 @@ export function awaitingNeedsInput(hints: readonly AwaitingHint[] | undefined): 
   return needsInput
 }
 
-export const AWAITING_ITEM_KINDS = ["shell", "agent", "timer", "pr", "issue", "run", "command", "thread"] as const
+export const AWAITING_ITEM_KINDS = ["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "board"] as const
 export type AwaitingItemKind = (typeof AWAITING_ITEM_KINDS)[number]
 export function isAwaitingItemKind(kind: string): kind is AwaitingItemKind {
   return (AWAITING_ITEM_KINDS as readonly string[]).includes(kind)
@@ -6790,7 +6793,7 @@ export type OwnThreadTimersResult = z.infer<typeof OwnThreadTimersResult>
 // compaction, a long turn, a wake it did not expect) cannot write a correct fence at all. This is how it
 // gets them back, and it is the same list the sign-off nudge prints, so the two can never disagree.
 export const ThreadActivityItem = z.object({
-  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "run", "command", "thread"]),
+  kind: z.enum(["shell", "agent", "timer", "pr", "issue", "run", "command", "thread", "board"]),
   /** The string a `<kind>:` fence line must carry. For a shell that is the runtime task id the worker
    *  was shown; for a PR, `owner/repo#N`; for a timer, its `tmr_…` row id. */
   id: z.string(),
@@ -6943,6 +6946,131 @@ export const FindThreadsResult = z.object({
   projects: z.number().int(),
 }).strict()
 export type FindThreadsResult = z.infer<typeof FindThreadsResult>
+
+// ── `frizzctl thread`: ONE thread, read the way the human's queue reads it ─────────────────────────
+//
+// An ORCHESTRATOR thread (2026-12-07) reads other threads as they come to rest and steers the ones whose
+// question has a clear answer. `frizzctl threads` gave it a title, a band and a first line, so it read
+// Frizz's database and each backend's transcript file by hand to see the card itself, the sign-off and what
+// the human had last asked. This is that reading from the server, which already holds it in one shape for
+// every backend: the board's view of the thread and its projected transcript.
+
+export const ReadThreadInput = z.object({
+  /** The thread: its slug, or its session id. */
+  slug: z.string().trim().min(1).max(256),
+  /** Another project's board — its slug, id or registered name. Omitted ⇒ the one the call lands on. */
+  project: z.string().trim().min(1).optional(),
+}).strict()
+export type ReadThreadInput = z.infer<typeof ReadThreadInput>
+
+/** A sign-off, or the human's message, as the reading quotes it. `text` is capped; `cut` says by how much. */
+export const ThreadReadingMessage = z.object({
+  at: z.string().optional(),
+  text: z.string(),
+  cut: z.number().int().optional(),
+}).strict()
+export type ThreadReadingMessage = z.infer<typeof ThreadReadingMessage>
+
+export const ThreadReadingQuestion = z.object({
+  /** Frizz's id for the row. */
+  id: z.string(),
+  /** The worker's own id, from its ```question fence. */
+  handle: z.string().optional(),
+  spec: AskedQuestionSchema,
+  askedAt: z.string(),
+  /** It stands at the thread's current rest: asked or referenced since the human last typed. `false` is a
+   *  question the human has typed past: still answerable where it was asked, no longer what the thread
+   *  waits on. */
+  standing: z.boolean(),
+}).strict()
+export type ThreadReadingQuestion = z.infer<typeof ThreadReadingQuestion>
+
+export const ThreadReading = z.object({
+  project: z.object({ slug: z.string(), id: z.string(), name: z.string() }).strict(),
+  /** The row `frizzctl threads` lists for it: band, runtime, title, pin, what it waits on. */
+  thread: ThreadListing,
+  /** Where its rest sits for the human. `queued`: it waits on the human (the board's `needsYou`). `card`:
+   *  that wait draws a card in their queue, which a pinned thread's plain report does not (it waits on the
+   *  pinned row instead). `plainReport`: the rest asks for nothing (no question, no steps, no failure). */
+  queue: z.object({
+    queued: z.boolean(),
+    card: z.boolean(),
+    plainReport: z.boolean(),
+    /** A rest out of the queue: `working` (its own work runs) or `watching` (it waits outside the thread). */
+    waitStatus: z.enum(["working", "watching"]).optional(),
+  }).strict(),
+  /** What it has out, by the ids its own fences name them by. */
+  registrations: z.object({
+    subAgents: z.array(z.object({ id: z.string().optional(), label: z.string(), since: z.string() }).strict()),
+    shells: z.array(z.object({ id: z.string().optional(), label: z.string(), since: z.string() }).strict()),
+    watches: z.array(z.object({ id: z.string(), kind: z.string(), target: z.string() }).strict()),
+    children: z.array(z.object({ slug: z.string(), title: z.string(), runtime: RuntimeState }).strict()),
+    links: z.array(z.object({ id: z.string(), label: z.string(), target: z.string() }).strict()),
+  }).strict(),
+  /** Every open question, with the card's whole spec. */
+  questions: z.array(ThreadReadingQuestion),
+  /** Its `steps:` list for the human, each box as the human last left it. */
+  steps: z.array(z.object({ text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
+  /** The last message the human typed to it (Frizz's wakes, other threads and sub-agents are not the human). */
+  lastHuman: ThreadReadingMessage.optional(),
+  /** Its sign-offs since then, oldest first: the messages it rested on for the human. */
+  signOffs: z.array(ThreadReadingMessage),
+  /** Sign-offs since then left out of `signOffs`, which keeps the newest. */
+  signOffsOmitted: z.number().int(),
+  /** Why the transcript half is missing, when it is. */
+  transcriptUnavailable: z.string().optional(),
+}).strict()
+export type ThreadReading = z.infer<typeof ThreadReading>
+
+// ── `frizzctl watch-board`: a thread's wait on a BOARD (2026-12-07, server board-watch.ts) ────────────
+/** A board watch's `--for` ceiling. Longer than a monitor's week: an orchestrator watches its board for as
+ *  long as it runs, and re-arming costs it a wake each time; a month bounds a watch nobody remembers. */
+export const BOARD_WATCH_FOR_MAX_MS = 30 * 24 * 60 * 60_000
+/** `--settle` when none is given, and its ceiling. */
+export const BOARD_WATCH_SETTLE_DEFAULT_MS = 2 * 60_000
+export const BOARD_WATCH_SETTLE_MAX_MS = 24 * 60 * 60_000
+/** Board watches one thread may hold. One per board is the use; a few allow an orchestrator over several. */
+export const BOARD_WATCH_MAX_ARMED = 8
+
+export const BoardWatchView = z.object({
+  id: z.string(),
+  board: z.object({ slug: z.string(), name: z.string() }).strict(),
+  /** How long a change stands before it is reported, as a duration (`2m`). */
+  settle: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+}).strict()
+export type BoardWatchView = z.infer<typeof BoardWatchView>
+
+export const AddOwnBoardWatchInput = z.object({
+  slug: ThreadSlug,
+  /** Another open project's board — its slug, id or registered name. Omitted ⇒ the watcher's own. */
+  project: z.string().trim().min(1).optional(),
+  /** A DURATION (`10m`; parseAwaitingDurationRaw). Default BOARD_WATCH_SETTLE_DEFAULT_MS, clamped and reported. */
+  settle: z.string().trim().min(1).max(16).optional(),
+  /** A DURATION, required. Clamped to BOARD_WATCH_FOR_MAX_MS and reported. */
+  for: z.string().trim().min(1).max(16),
+}).strict()
+export type AddOwnBoardWatchInput = z.infer<typeof AddOwnBoardWatchInput>
+
+export const AddOwnBoardWatchResult = z.object({
+  id: z.string(),
+  /** A watch on this board was already armed, and this is it, its settle and expiry unchanged. */
+  alreadyArmed: z.boolean(),
+  /** What was asked and clamped: the raw `settle` / `for` the worker gave. */
+  clamped: z.object({ settle: z.string().optional(), for: z.string().optional() }).strict().optional(),
+  watches: z.array(BoardWatchView),
+}).strict()
+export type AddOwnBoardWatchResult = z.infer<typeof AddOwnBoardWatchResult>
+
+export const DropOwnBoardWatchInput = z.object({ slug: ThreadSlug, id: z.string().trim().min(1).max(64) }).strict()
+export type DropOwnBoardWatchInput = z.infer<typeof DropOwnBoardWatchInput>
+export const DropOwnBoardWatchResult = z.object({ dropped: z.boolean(), watches: z.array(BoardWatchView) }).strict()
+export type DropOwnBoardWatchResult = z.infer<typeof DropOwnBoardWatchResult>
+export const ListOwnBoardWatchesInput = z.object({ slug: ThreadSlug }).strict()
+export type ListOwnBoardWatchesInput = z.infer<typeof ListOwnBoardWatchesInput>
+export const OwnBoardWatchesResult = z.object({ watches: z.array(BoardWatchView) }).strict()
+export type OwnBoardWatchesResult = z.infer<typeof OwnBoardWatchesResult>
 
 export const SetOwnThreadTimerResult = z.object({
   id: z.string(),

@@ -10,6 +10,7 @@ import {
   type Settings,
   type SteerThreadResult,
   type ThreadMessageSender,
+  type ThreadReading,
   type TranscriptMessage,
   acpModelIdFromModel,
   opencodeModelRef,
@@ -172,6 +173,9 @@ export type ThreadInbox = (sent: { from: ThreadMessageSender; to: string; messag
  *  --project`). The spawner is already verified by its own project's router, which also wrote the
  *  footer naming it into `input.prompt`; `from` is recorded with the dispatch, and `spawner` is what
  *  binds the new thread's permission mode. */
+/** One thread of this project, read for another thread (router `readThread`, `frizzctl thread`); undefined when
+ *  the project has no thread by that slug or session id. */
+export type ThreadReader = (slug: string) => Promise<ThreadReading | undefined>
 export type ThreadSpawner = (spawn: { from: ThreadMessageSender; input: DispatchInput; spawner?: ThreadPermission }) => Promise<{ slug: string; sessionId: string }>
 
 export interface AppContext {
@@ -266,7 +270,7 @@ export interface AppContext {
    * project nobody has opened has no honest count, and this deliberately does not activate one to get
    * it. Absent under a test context or a one-project server, which read as "only this project".
    */
-  activeTenants?: () => ReadonlyArray<{ project: Project; board: BoardManager; storage?: Storage; threadInbox?: ThreadInbox; threadSpawner?: ThreadSpawner }>
+  activeTenants?: () => ReadonlyArray<{ project: Project; board: BoardManager; storage?: Storage; threadInbox?: ThreadInbox; threadSpawner?: ThreadSpawner; threadReader?: ThreadReader }>
   /**
    * The RECEIVING half of `frizzctl steer` for this project's threads — how a worker in ANOTHER project
    * delivers into one of them (router `steerThread`, which reaches it through activeTenants). Bound by
@@ -281,6 +285,12 @@ export interface AppContext {
    * audited here, and absent until this project's router is built.
    */
   threadSpawner?: ThreadSpawner
+  /**
+   * READING one of this project's threads for a thread on ANY project (router `readThread`, `frizzctl
+   * thread`), which reaches it through activeTenants. Bound by createRouter beside threadInbox, because the
+   * reading is this project's own board view and transcript; absent until this project's router is built.
+   */
+  threadReader?: ThreadReader
   /**
    * Open a registered project this process has not opened yet, the way a request addressed to it would
    * (index.ts `routeToTenant`); resolves whether it is open now. For `frizzctl spawn-thread --project`,
@@ -1306,6 +1316,16 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // and the steer path that carries them to its parent.
     boardThreads: async () => (await board.snapshot()).threads,
     lastAssistantText: (slug) => readLastAssistantText(project, storage, slug, backendFor),
+    // BOARD WATCHES (scheduler SOURCE 19): this board, or another open project's, as its cached snapshot.
+    boardOf: async (projectId) => {
+      const own = projectId === null || projectId === project.id
+      const open = own ? { project, board } : opts.activeTenants?.().find((t) => t.project.id === projectId)
+      if (!open) return undefined
+      const threads = await open.board.snapshot().then((snap) => snap.threads, () => undefined)
+      if (!threads) return undefined
+      const entry = findProjectById(open.project.id)
+      return { slug: entry?.slug ?? open.project.id, name: open.project.name, own, threads }
+    },
     deliverToThread: async (sent) => {
       const inbox = builtContext.current?.threadInbox
       if (!inbox) throw new Error("the router has not bound this project's thread inbox yet")

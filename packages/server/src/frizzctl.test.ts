@@ -38,6 +38,18 @@ function plausible(procedure: string, body: any): unknown {
     case "listOwnWorktrees": return { worktrees: [] }
     case "listThreads": return { project: { slug: "frizz", id: "proj-1", name: "frizz" }, threads: [], counts: { rested: 0, active: 0, snoozed: 0, done: 0 } }
     case "findThreads": return { query: body.query, matches: [], total: 0, projects: 1 }
+    case "readThread": return {
+      project: { slug: body.project ?? "frizz", id: "proj-1", name: "frizz" },
+      thread: { slug: body.slug, title: "Fix the resolver", band: "rested", runtime: "turn-idle", questions: 1, subAgents: 0, shells: 0, watches: [] },
+      queue: { queued: true, card: true, plainReport: false },
+      registrations: { subAgents: [], shells: [], watches: [], children: [], links: [] },
+      questions: [{ id: "qst_1", handle: "merge-it", askedAt: "2026-12-07T11:00:00.000Z", standing: true, spec: { question: "Merge it?", kind: "choice", options: [{ label: "Merge it", description: "CI is green", recommended: true }, { label: "Close it" }] } }],
+      steps: [], lastHuman: { at: "2026-12-07T10:00:00.000Z", text: "Fix the resolver." },
+      signOffs: [{ at: "2026-12-07T11:00:00.000Z", text: "**Needs you** — merge it?" }], signOffsOmitted: 0,
+    }
+    case "addOwnBoardWatch": return { id: "bdw_1", alreadyArmed: false, watches: [{ id: "bdw_1", board: { slug: body.project ?? "frizz", name: "frizz" }, settle: body.settle ?? "2m", createdAt: "2026-12-07T12:00:00.000Z", expiresAt: "2026-12-14T12:00:00.000Z" }] }
+    case "dropOwnBoardWatch": return { dropped: true, watches: [] }
+    case "listOwnBoardWatches": return { watches: [] }
     case "setOwnThreadTitle": return { accepted: true, title: body.title }
     case "takeoverThread": return { slug: body.source, title: "Fix the resolver", handoffPath: "/tmp/handoff.md", orientation: `You have taken over «Fix the resolver» (\`${body.source}\`).` }
     case "mcpReload": return { backend: "claude", agent: "Claude Code", supported: true, thread: { added: [], removed: [], changed: [], unchanged: 0, errors: {}, unapproved: [] }, others: { reloaded: 0, stale: 0, failed: 0 }, servers: [] }

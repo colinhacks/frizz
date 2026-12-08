@@ -515,6 +515,26 @@ export interface PrWatchRow {
   cursor: string | null
 }
 
+/** One row of `board_watch` (2026-12-07, `frizzctl watch-board`): a thread's wait on a BOARD — its own
+ *  project's or another one this Frizz has open — waking it when a thread there comes to rest in the human's
+ *  queue or hands them a new question or step. REPEATING, like a PR watcher, so it carries a cursor of what
+ *  it has already reported; only its own `for` running out (`expired`) or the worker (`dropped`) ends it. */
+export interface BoardWatchRow {
+  id: string
+  thread_slug: string
+  /** The watched board's project id, or null for the watcher's own. */
+  board: string | null
+  /** How long a change must stand before it is reported, so a rest Frizz itself answers at once (a sign-off
+   *  reminder, a correction) or the human acts on within the window never wakes the watcher. */
+  settle_ms: number
+  state: "armed" | "dropped" | "expired"
+  created_at: number
+  expires_at: number
+  settled_at: number | null
+  /** JSON, the scheduler's (board-watch.ts BoardWatchCursor): what each thread was last reported as. */
+  cursor: string | null
+}
+
 /** One row of `command_watch` — a shell command the SERVER re-runs on this thread's behalf until it
  *  exits 0 (2026-10-11, `frizzctl monitor`).
  *
@@ -1051,6 +1071,21 @@ export interface Storage {
   dropCommandWatch(slug: string, id: string, settledAtMs: number): boolean
   /** Terminal: the command passed, ran out of time, or Frizz may no longer run it. Guarded on `armed`. */
   settleCommandWatch(id: string, state: "passed" | "expired" | "cancelled", settledAtMs: number): boolean
+  // ---- BOARD WATCHES (`frizzctl watch-board`, 2026-12-07; scheduler SOURCE 19) ---------------------------
+  armBoardWatch(watch: { id: string; slug: string; board: string | null; settleMs: number; createdAtMs: number; expiresAtMs: number; cursor: string }): BoardWatchRow
+  /** A thread's board watches, oldest first; `armedOnly` is what the worker reads back. */
+  listBoardWatches(slug: string, opts?: { armedOnly?: boolean }): BoardWatchRow[]
+  getBoardWatch(id: string): BoardWatchRow | undefined
+  /** Every thread's ARMED board watches at once, keyed by slug — the board's read (see groupBySlug). */
+  armedBoardWatchesBySlug(): ReadonlyMap<string, readonly BoardWatchRow[]>
+  /** Every armed board watch across all threads — the scheduler's one read per tick. */
+  armedBoardWatches(): BoardWatchRow[]
+  /** Persist what has been reported. Guarded on `armed`, so a cursor written after a drop cannot revive it. */
+  setBoardWatchCursor(id: string, cursor: string): boolean
+  /** The worker's own withdrawal. Scoped to the slug, so one thread can never drop another's. */
+  dropBoardWatch(slug: string, id: string, settledAtMs: number): boolean
+  /** Its `for` ran out. Guarded on `armed`. */
+  expireBoardWatch(id: string, settledAtMs: number): boolean
   // ---- MONITORS (`frizzctl monitor add --persistent`, 2026-11-02) — command_watch rows of kind 'monitor' ------------
   armMonitor(monitor: { id: string; slug: string; command: string; description?: string | null; createdAtMs: number; expiresAtMs: number }): CommandWatchRow
   /** A monitor's script was started (again): counts the start and records the group it leads. */
@@ -1633,6 +1668,26 @@ export const STORAGE_SCHEMA = `
       ON command_watch(project_id, state, expires_at);
     CREATE INDEX IF NOT EXISTS command_watch_slug
       ON command_watch(project_id, thread_slug, state, created_at);
+    -- A worker's registered BOARD WATCHES (2026-12-07, \`frizzctl watch-board\`): a wait on a board, its own
+    -- project's (board NULL) or another open one's (its project id), that wakes the thread when a thread there
+    -- comes to rest in the human's queue or hands them a new question or step. Repeating, with a cursor of what
+    -- was reported; expires_at is REQUIRED, chosen by the worker.
+    CREATE TABLE IF NOT EXISTS board_watch (
+      id           TEXT PRIMARY KEY,
+      project_id   TEXT NOT NULL,
+      thread_slug  TEXT NOT NULL,
+      board        TEXT,
+      settle_ms    INTEGER NOT NULL,
+      state        TEXT NOT NULL CHECK (state IN ('armed', 'dropped', 'expired')),
+      created_at   INTEGER NOT NULL,
+      expires_at   INTEGER NOT NULL,
+      settled_at   INTEGER,
+      cursor       TEXT
+    );
+    CREATE INDEX IF NOT EXISTS board_watch_armed
+      ON board_watch(project_id, state, expires_at);
+    CREATE INDEX IF NOT EXISTS board_watch_slug
+      ON board_watch(project_id, thread_slug, state, created_at);
     -- Saved destinations have no liveness or expiry. The label is a stable slot within one thread.
     CREATE TABLE IF NOT EXISTS thread_link (
       id          TEXT PRIMARY KEY,
@@ -1822,7 +1877,7 @@ export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
   "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
-  "thread_aside",
+  "thread_aside", "board_watch",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -2516,6 +2571,33 @@ export function createStorage(source: string | Database, projectId: string): Sto
     WHERE project_id = @project_id AND id = ? AND state = 'armed'
   `)
   const delCommandWatches = scope.prepare("DELETE FROM command_watch WHERE project_id = @project_id AND thread_slug = ?")
+  const armBoardWatchStmt = scope.prepare<{
+    id: string; slug: string; board: string | null; settleMs: number; createdAtMs: number; expiresAtMs: number; cursor: string
+  }, BoardWatchRow>(`
+    INSERT INTO board_watch (project_id, id, thread_slug, board, settle_ms, state, created_at, expires_at, settled_at, cursor)
+    VALUES (@project_id, @id, @slug, @board, @settleMs, 'armed', @createdAtMs, @expiresAtMs, NULL, @cursor)
+    RETURNING *
+  `)
+  const boardWatchesBySlugStmt = scope.prepare<[string], BoardWatchRow>(
+    "SELECT * FROM board_watch WHERE project_id = @project_id AND thread_slug = ? ORDER BY created_at, id",
+  )
+  const armedBoardWatchesBySlugStmt = scope.prepare<[string], BoardWatchRow>(
+    "SELECT * FROM board_watch WHERE project_id = @project_id AND thread_slug = ? AND state = 'armed' ORDER BY created_at, id",
+  )
+  const boardWatchByIdStmt = scope.prepare<[string], BoardWatchRow>("SELECT * FROM board_watch WHERE project_id = @project_id AND id = ?")
+  const armedBoardWatchesStmt = scope.prepare<[], BoardWatchRow>(
+    "SELECT * FROM board_watch WHERE project_id = @project_id AND state = 'armed' ORDER BY created_at, id",
+  )
+  const boardWatchCursorStmt = scope.prepare("UPDATE board_watch SET cursor = ? WHERE project_id = @project_id AND id = ? AND state = 'armed'")
+  const dropBoardWatchStmt = scope.prepare(`
+    UPDATE board_watch SET state = 'dropped', settled_at = ?
+    WHERE project_id = @project_id AND id = ? AND thread_slug = ? AND state = 'armed'
+  `)
+  const expireBoardWatchStmt = scope.prepare(`
+    UPDATE board_watch SET state = 'expired', settled_at = ?
+    WHERE project_id = @project_id AND id = ? AND state = 'armed'
+  `)
+  const delBoardWatches = scope.prepare("DELETE FROM board_watch WHERE project_id = @project_id AND thread_slug = ?")
   const armMonitorStmt = scope.prepare<{
     id: string; slug: string; command: string; description: string | null; createdAtMs: number; expiresAtMs: number
   }, CommandWatchRow>(`
@@ -2841,6 +2923,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     // Its command watches too — and here the cost of leaving one is not a poll but a SHELL COMMAND the
     // server would keep running for a thread nobody can be woken for.
     delCommandWatches.run(existing.slug)
+    delBoardWatches.run(existing.slug)
     delThreadWatches.run(existing.slug)
     delThreadLinks.run(existing.slug)
     delThreadAsides.run(existing.slug)
@@ -3760,6 +3843,14 @@ export function createStorage(source: string | Database, projectId: string): Sto
       recordCommandWatchRunStmt.run(run.atMs, run.outcome, run.exitCode, run.output, id).changes === 1,
     dropCommandWatch: (slug, id, settledAtMs) => dropCommandWatchStmt.run(settledAtMs, id, slug).changes === 1,
     settleCommandWatch: (id, state, settledAtMs) => settleCommandWatchStmt.run(state, settledAtMs, id).changes === 1,
+    armBoardWatch: (watch) => armBoardWatchStmt.get({ ...watch })!,
+    listBoardWatches: (slug, opts) => (opts?.armedOnly ? armedBoardWatchesBySlugStmt : boardWatchesBySlugStmt).all(slug),
+    getBoardWatch: (id) => boardWatchByIdStmt.get(id),
+    armedBoardWatches: () => armedBoardWatchesStmt.all(),
+    armedBoardWatchesBySlug: () => registryBySlug("board_watch", () => groupBySlug(armedBoardWatchesStmt.all()), sameRows),
+    setBoardWatchCursor: (id, cursor) => boardWatchCursorStmt.run(cursor, id).changes === 1,
+    dropBoardWatch: (slug, id, settledAtMs) => dropBoardWatchStmt.run(settledAtMs, id, slug).changes === 1,
+    expireBoardWatch: (id, settledAtMs) => expireBoardWatchStmt.run(settledAtMs, id).changes === 1,
     armMonitor: (monitor) =>
       armMonitorStmt.get({
         id: monitor.id,
