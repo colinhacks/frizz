@@ -78,15 +78,19 @@ function readBundleFile(bundle: string, name: string, maxBytes: number): Buffer 
 
 /**
  * A property's value for the default (light) appearance. Icon Composer writes a plain key when one
- * value holds everywhere, and `<key>-specializations` when it differs by appearance or platform; the
- * entry naming no appearance is the light one.
+ * value holds everywhere, and `<key>-specializations` when it differs by appearance or platform.
+ *
+ * An entry for `light` overrides the base key, which is the fallback for every appearance: a real
+ * manifest sets a layer's `hidden` to false and its light entry to true, so the base value alone draws
+ * a layer the light icon hides. Platform-specific (`idiom`) entries are not this tile's and are skipped.
  */
 function plain(owner: Json, key: string): unknown {
+  const specializations = Array.isArray(owner[`${key}-specializations`]) ? (owner[`${key}-specializations`] as unknown[]) : []
+  const general = specializations.filter((entry): entry is Json => isObject(entry) && entry.idiom === undefined && "value" in entry)
+  const light = general.find((entry) => entry.appearance === "light")
+  if (light) return light.value
   if (owner[key] !== undefined) return owner[key]
-  const specializations = owner[`${key}-specializations`]
-  if (!Array.isArray(specializations)) return undefined
-  const light = specializations.find((entry) => isObject(entry) && entry.appearance === undefined && entry.idiom === undefined)
-  return isObject(light) ? light.value : undefined
+  return general.find((entry) => entry.appearance === undefined)?.value
 }
 
 function isObject(value: unknown): value is Json {
@@ -156,25 +160,17 @@ function placement(position: unknown, width: number, height: number): string {
 }
 
 /**
- * A layer's SVG made safe to sit beside the others in one document: its prolog dropped, and every id it
- * defines (and every reference to one) prefixed, so two layers' `#a` gradients cannot collide.
+ * The media type each layer is embedded as. Every layer, an SVG one included, goes in as its own
+ * `data:` image rather than inline markup: an inline SVG's `<style>` matches elements across the whole
+ * composed document (two layers' `.cls-1` rules repainted each other) and its ids collide with the
+ * other layers', where an image is a document of its own. The icon route's CSP still draws them.
  */
-function embeddableSvg(source: string, prefix: string, width: number, height: number): string | undefined {
-  const start = source.search(/<svg\b/iu)
-  if (start < 0) return undefined
-  let body = source.slice(start).replace(/<!--[\s\S]*?-->/gu, "")
-  body = body
-    .replace(/\bid\s*=\s*(["'])([^"']+)\1/gu, (_, quote: string, id: string) => `id=${quote}${prefix}${id}${quote}`)
-    .replace(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/gu, (_, quote: string, id: string) => `url(${quote}#${prefix}${id}${quote})`)
-    .replace(/\b((?:xlink:)?href)\s*=\s*(["'])#([^"']+)\2/gu, (_, attribute: string, quote: string, id: string) =>
-      `${attribute}=${quote}#${prefix}${id}${quote}`)
-  // A layer with only a viewBox would fill whatever viewport it lands in; pin it to its own size.
-  const tag = /^<svg\b[^>]*>/iu.exec(body)?.[0]
-  if (!tag) return undefined
-  let opening = tag
-  if (!/\swidth\s*=/iu.test(opening)) opening = opening.replace(/^<svg\b/iu, `<svg width="${width}"`)
-  if (!/\sheight\s*=/iu.test(opening)) opening = opening.replace(/^<svg\b/iu, `<svg height="${height}"`)
-  return opening + body.slice(tag.length)
+const LAYER_TYPES: Record<string, string> = {
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
 }
 
 /** The SVG drawn from an Icon Composer bundle, or undefined when it holds nothing drawable. */
@@ -213,15 +209,9 @@ export function iconComposerSvg(bundle: string): Buffer | undefined {
       const width = dimensions?.width || CANVAS
       const height = dimensions?.height || CANVAS
       const prefix = `g${groupIndex}l${layerIndex}-`
-      let artwork: string | undefined
-      const extension = extname(name).toLowerCase()
-      if (extension === ".svg") {
-        artwork = embeddableSvg(bytes.toString("utf8"), prefix, width, height)
-      } else if (extension === ".png" || extension === ".jpg" || extension === ".jpeg" || extension === ".webp") {
-        const type = extension === ".png" ? "png" : extension === ".webp" ? "webp" : "jpeg"
-        artwork = `<image width="${width}" height="${height}" href="data:image/${type};base64,${bytes.toString("base64")}"/>`
-      }
-      if (!artwork) return
+      const type = LAYER_TYPES[extname(name).toLowerCase()]
+      if (!type) return
+      const artwork = `<image width="${width}" height="${height}" href="data:${type};base64,${bytes.toString("base64")}"/>`
       total += bytes.length
       layerCount++
       // A layer FILL recolors its artwork: the artwork's shape, painted in that color.

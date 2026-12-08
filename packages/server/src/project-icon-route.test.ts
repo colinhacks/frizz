@@ -150,7 +150,7 @@ test("an Icon Composer bundle is served as the SVG drawn from it, versioned by t
   assert.equal(response.status, 200)
   assert.equal(response.headers.get("content-type"), "image/svg+xml")
   const body = Buffer.from(await response.arrayBuffer())
-  assert.match(body.toString(), /fill="rgba\(255,0,0,1\)".*<circle r="9" fill="#00f"\/>/su)
+  assert.match(body.toString(), /fill="rgba\(255,0,0,1\)".*href="data:image\/svg\+xml;base64,/su)
   assert.equal(readRegistry().projects.find((project) => project.id === A)?.iconHash, iconContentHash(body))
 })
 

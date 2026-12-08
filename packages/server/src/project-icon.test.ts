@@ -680,7 +680,15 @@ test("a FIFO where a manifest or Contents.json should be never hangs the scan", 
 const ICON_COMPOSER_MANIFEST = JSON.stringify({
   fill: { "linear-gradient": ["srgb:0.20000,0.40000,0.80000,1.00000", "srgb:0.10000,0.20000,0.40000,1.00000"] },
   groups: [
-    { layers: [{ "image-name": "needle.svg" }, { "image-name": "dial.svg" }, { "image-name": "draft.svg", hidden: true }] },
+    {
+      layers: [
+        { "image-name": "needle.svg" },
+        { "image-name": "dial.svg" },
+        { "image-name": "draft.svg", hidden: true },
+        // The shape a real manifest writes: shown by default, hidden in the light appearance.
+        { "image-name": "glare.svg", hidden: false, "hidden-specializations": [{ appearance: "light", value: true }, { appearance: "dark", value: false }] },
+      ],
+    },
     { layers: [{ "image-name": "star.svg" }] },
   ],
   "supported-platforms": { squares: ["iOS"] },
@@ -688,6 +696,25 @@ const ICON_COMPOSER_MANIFEST = JSON.stringify({
 
 const layer = (fill: string) =>
   `<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="a"><stop stop-color="${fill}"/></linearGradient></defs><rect fill="url(#a)" width="10" height="10"/></svg>`
+
+/** Each layer the drawn icon embeds, decoded, back to front. */
+function drawnLayers(drawn: string): string[] {
+  return [...drawn.matchAll(/href="data:image\/svg\+xml;base64,([^"]+)"/gu)].map((match) => Buffer.from(match[1]!, "base64").toString("utf8"))
+}
+
+/** An Xcode app at `ios/App/` holding the given Icon Composer bundles, each with one layer. */
+function iconComposerApp(t: TestContext, files: Record<string, Buffer | string>): string {
+  return project(t, "app", { "ios/App.xcodeproj/project.pbxproj": "", ...files })
+}
+
+const oneLayer = (color: string) => ({
+  "icon.json": JSON.stringify({ groups: [{ layers: [{ "image-name": "mark.svg" }] }] }),
+  "Assets/mark.svg": layer(color),
+})
+
+function bundleFiles(at: string, color: string): Record<string, string> {
+  return Object.fromEntries(Object.entries(oneLayer(color)).map(([name, body]) => [`${at}/${name}`, body]))
+}
 
 test("an Xcode 26 app's Icon Composer bundle is its icon, drawn from its layers", (t) => {
   // Measured wrong on 2026-12-08 on a real iOS app: its only icon was `ios/<App>/AppIcon.icon/`, its
@@ -701,6 +728,7 @@ test("an Xcode 26 app's Icon Composer bundle is its icon, drawn from its layers"
     "ios/Compass/AppIcon.icon/Assets/dial.svg": layer("#eeeeee"),
     "ios/Compass/AppIcon.icon/Assets/star.svg": layer("#ffcc00"),
     "ios/Compass/AppIcon.icon/Assets/draft.svg": layer("#ff0000"),
+    "ios/Compass/AppIcon.icon/Assets/glare.svg": layer("#00ff00"),
   })
   assert.equal(picked(root), join("ios", "Compass", "AppIcon.icon"))
   assert.equal(detectProjectIcon(root)?.reason, "scalable, the app icon Xcode's Icon Composer made, in ios/Compass")
@@ -709,24 +737,59 @@ test("an Xcode 26 app's Icon Composer bundle is its icon, drawn from its layers"
   const drawn = readIconBytes(detectProjectIcon(root)!.path).toString("utf8")
   assert.match(drawn, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]* viewBox="0 0 1024 1024">/u)
   assert.match(drawn, /stop-color="rgba\(51,102,204,1\)"/u, "the background is the bundle's gradient")
-  // Back to front: the star's group, then the dial under its needle.
-  const order = ["#ffcc00", "#eeeeee", "#cc3333"].map((color) => drawn.indexOf(color))
-  assert.ok(order.every((at) => at > 0) && order[0]! < order[1]! && order[1]! < order[2]!, `drawn in the wrong order: ${order}`)
-  assert.ok(!drawn.includes("#ff0000"), "a hidden layer is not drawn")
-  assert.ok(!drawn.includes("<?xml"), "each layer's prolog is dropped")
-  // Three layers each define `#a`; each keeps its own.
-  assert.equal(new Set([...drawn.matchAll(/id="([^"]+)"/gu)].map((match) => match[1])).size, [...drawn.matchAll(/id="/gu)].length)
+  // Back to front: the star's group, then the dial under its needle. The hidden layer and the one the
+  // light appearance hides are not drawn.
+  assert.deepEqual(drawnLayers(drawn).map((svg) => /stop-color="([^"]+)"/u.exec(svg)?.[1]), ["#ffcc00", "#eeeeee", "#cc3333"])
 })
 
-test("an Icon Composer layer that links out of its bundle is not drawn, and a bundle with nothing drawable is no icon", (t) => {
-  const root = project(t, "linked", {
-    "ios/App.xcodeproj/project.pbxproj": "",
+test("each Icon Composer layer is its own image, so one layer's styles and ids cannot repaint another", (t) => {
+  // Inline, two layers' `.cls-1` rules matched each other's shapes (pullfrog, colinhacks/frizz#266).
+  const styled = (color: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><style>.cls-1{fill:${color}}</style><rect id="a" class="cls-1" width="512" height="1024"/></svg>`
+  const root = iconComposerApp(t, {
+    "ios/App/AppIcon.icon/icon.json": JSON.stringify({ groups: [{ layers: [{ "image-name": "front.svg" }, { "image-name": "back.svg" }] }] }),
+    "ios/App/AppIcon.icon/Assets/front.svg": styled("#0000ff"),
+    "ios/App/AppIcon.icon/Assets/back.svg": styled("#ff0000"),
+  })
+  const drawn = readIconBytes(join(root, "ios", "App", "AppIcon.icon")).toString("utf8")
+  assert.ok(!drawn.includes("<style") && !drawn.includes("cls-1"), "no layer's markup is inline in the composed document")
+  assert.deepEqual(drawnLayers(drawn), [styled("#ff0000"), styled("#0000ff")])
+})
+
+test("the Icon Composer file the Xcode target names is the app's icon, over AppIcon beside it", (t) => {
+  // Apple selects among several `.icon` files by the target's App Icon setting (pullfrog, colinhacks/frizz#266).
+  const pbxproj = iconComposerApp(t, {
+    "ios/App.xcodeproj/project.pbxproj": "buildSettings = {\n\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = Production;\n\t\t\t};",
+    ...bundleFiles("ios/App/AppIcon.icon", "#111111"),
+    ...bundleFiles("ios/App/Production.icon", "#222222"),
+  })
+  assert.equal(picked(pbxproj), join("ios", "App", "Production.icon"))
+
+  const xcodegen = project(t, "gen", {
+    "ios/project.yml": "targets:\n  App:\n    settings:\n      base:\n        ASSETCATALOG_COMPILER_APPICON_NAME: \"Production\"\n",
+    ...bundleFiles("ios/App/AppIcon.icon", "#111111"),
+    ...bundleFiles("ios/App/Production.icon", "#222222"),
+  })
+  assert.equal(picked(xcodegen), join("ios", "App", "Production.icon"))
+
+  // With no declaration to read, AppIcon is still the one.
+  const undeclared = iconComposerApp(t, {
+    ...bundleFiles("ios/App/AppIcon.icon", "#111111"),
+    ...bundleFiles("ios/App/Production.icon", "#222222"),
+  })
+  assert.equal(picked(undeclared), join("ios", "App", "AppIcon.icon"))
+})
+
+test("an Icon Composer layer that links out of its bundle is not drawn, and a bundle that draws nothing is no icon", (t) => {
+  const root = iconComposerApp(t, {
     "ios/App/AppIcon.icon/icon.json": JSON.stringify({ groups: [{ layers: [{ "image-name": "secret.svg" }, { "image-name": "../../../../outside.svg" }] }] }),
+    "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
     "outside.svg": layer("#123456"),
   })
   mkdirSync(join(root, "ios", "App", "AppIcon.icon", "Assets"))
   symlinkSync(join(root, "outside.svg"), join(root, "ios", "App", "AppIcon.icon", "Assets", "secret.svg"))
   assert.equal(iconComposerSvg(join(root, "ios", "App", "AppIcon.icon")), undefined)
-  // Listed as a candidate, the bundle draws nothing, so the picker offers nothing from it.
   assert.throws(() => readIconBytes(join(root, "ios", "App", "AppIcon.icon")))
+  // The bundle outscores a PNG when it draws; drawing nothing, it gives way to the one that does.
+  assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
 })
