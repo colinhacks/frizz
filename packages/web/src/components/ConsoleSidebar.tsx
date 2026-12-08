@@ -40,6 +40,7 @@ import { useInPaneSidebar } from "../lib/threadPane.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
+import { QuestionsRow } from "./QuestionsRow.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { PinnedBand, SectionHeader, StartingRow, SubAgentRows, ThreadRow, usePaneMarker } from "./Sidebar.tsx"
 import { StatusRow } from "./StatusRow.tsx"
@@ -182,6 +183,10 @@ export function ConsoleSidebar() {
             7px back. */}
         <div ref={railRef} data-sidebar-rail data-scroll-view={group} className={`-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 ${inPane ? "" : "max-columns:mr-0 max-columns:overflow-y-visible"}`}>
           <RailViewChips group={group} queued={queueRows.length > 0} />
+          {/* Every project's questions, as on a project's board (QuestionsRow.tsx). */}
+          <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>
+            <QuestionsRow followed={!nothingOpen || blocks.length > 0 || snoozed.length > 0 || doneTotal > 0} />
+          </div>
           {/* The rows keep the column's measure, out of the scrollbar's gutter (above). */}
           <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>
             {/* PINNED — every pinned thread across every project, in any state, ordered by its pin instant

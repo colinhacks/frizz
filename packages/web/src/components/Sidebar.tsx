@@ -45,6 +45,7 @@ import { clampToSlots, edgeScrollVelocity, heldStep, moveItem, nearestSlot, shif
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { openThreadFocused, useInPaneSidebar } from "../lib/threadPane.ts"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
+import { QuestionsRow } from "./QuestionsRow.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
@@ -228,6 +229,9 @@ export function Sidebar() {
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           <RailViewChips queued={rested.length > 0} />
+          {/* THE QUESTIONS VIEW'S DOOR, the list's first row (QuestionsRow.tsx); it rules itself off from
+              whatever follows, so the bands below keep their own rules as if it were not there. */}
+          <QuestionsRow followed={sections.pinned.length > 0 || openCount > 0 || heldThreads.length > 0 || doneTotal > 0 || externalSessions.length > 0} />
           {/* PINNED — the human's shelf, at the very top, above the cue (maintainer 2026-09-02). Each row
               carries the same rest-time column as the cue, and the pin itself appears only on hover, as the
               unpin verb (colinhacks/frizz#66: "show the updated times first and only show the pin/unpin on hover?
