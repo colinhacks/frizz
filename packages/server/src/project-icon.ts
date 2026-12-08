@@ -6,6 +6,7 @@ import { imageDimensions, MEASURABLE_IMAGE_EXTENSIONS, svgDeclaresColour, type I
 import { projectStateDir } from "./frizz-paths.ts"
 import { iconContentHash, readRegistry, recordProjectIconHash, resolveProjectIcon } from "./project-registry.ts"
 import { projectIconRendition, RENDITION_VERSION } from "./icon-renditions.ts"
+import { isIconComposerBundle, isIconSource, readIconBytes } from "./icon-composer.ts"
 
 // FINDING A PROJECT'S OWN ICON, in the project.
 //
@@ -31,7 +32,8 @@ import { projectIconRendition, RENDITION_VERSION } from "./icon-renditions.ts"
 //     project's icon home and lifts everything in it, which is how the larger sibling wins.
 //
 // A NATIVE app is the exception to "a handful of conventional places": its icon is declared, not
-// dropped in a folder — an Xcode asset catalog's `.appiconset`, or Android's launcher mipmaps — and
+// dropped in a folder — an Xcode asset catalog's `.appiconset`, Xcode 26's Icon Composer `.icon`
+// bundle (drawn into one picture by icon-composer.ts), or Android's launcher mipmaps — and
 // it sits in a directory named after the app. `nativeIcons` finds those by reading the project's own
 // structure (an `.xcodeproj` beside its source, an `android/` module) instead of walking for them.
 //
@@ -364,6 +366,7 @@ function sizeScore(dimensions: ImageDimensions): number {
 
 const FORMAT_SCORES: Record<string, number> = {
   ".svg": 12, // scales, and is what a designer handed the project
+  ".icon": 12, // an Icon Composer bundle, served as the SVG drawn from its layers
   ".png": 10, // transparency, universally decodable
   ".webp": 8,
   ".ico": 4, // a container of small images, and the only one browsers demand
@@ -462,7 +465,13 @@ function listEntries(directory: string): { directories: string[]; files: string[
 }
 
 /**
- * Every `.appiconset` an Xcode project in this tree declares, found WITHOUT walking it.
+ * Every `.appiconset` an Xcode project in this tree declares, and every Icon Composer `.icon` bundle
+ * beside its source, found WITHOUT walking it.
+ *
+ * Xcode 26 keeps an app's icon as `<App>/AppIcon.icon/` (Icon Composer's layers and `icon.json`)
+ * instead of a set in the asset catalog. An app made that way can have nothing else: its
+ * `Assets.xcassets` holds no `.appiconset` at all, so the scan found nothing until 2026-12-08. The bundle sits in the same app
+ * directory the catalog would, so the same listing finds it.
  *
  * An asset catalog sits in the app's own source directory, whose name is the app's: `ios/App/`
  * (rateful), `ios/Runner/` (Flutter), `ios/<Name>/` (React Native), `ios/App/App/` (Capacitor),
@@ -506,6 +515,7 @@ function appleIconSets(bases: string[]): string[] {
       || entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())
     if (appleRoot || xcodeProject || directories.some((name) => name.endsWith(".xcassets"))) listed++
     for (const name of directories) {
+      if (name.endsWith(".icon") && isIconComposerBundle(join(directory, name))) sets.add(join(directory, name))
       if (!name.endsWith(".xcassets")) continue
       for (const set of listEntries(join(directory, name)).directories) {
         if (set.endsWith(".appiconset")) sets.add(join(directory, name, set))
@@ -513,7 +523,7 @@ function appleIconSets(bases: string[]): string[] {
     }
     if (!(appleRoot || xcodeProject) || depth >= 2) return
     for (const name of directories) {
-      if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj)$/u.test(name)) continue
+      if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj|icon)$/u.test(name)) continue
       visit(join(directory, name), depth + 1, false)
     }
   }
@@ -607,7 +617,12 @@ function nativeIcons(root: string): Map<string, NativeIcon> {
   for (const set of appleIconSets(bases)) {
     // `AppIcon` is the set Xcode creates and the target points at; `AppIcon-Beta`, `AppIcon-Dev` and
     // the like are alternates a build configuration switches to.
-    const variant = basename(set, ".appiconset").toLowerCase() === "appicon" ? 0 : 3
+    const variant = basename(set, extname(set)).toLowerCase() === "appicon" ? 0 : 3
+    // An Icon Composer bundle is ONE icon, the bundle itself: the route draws it into an SVG.
+    if (set.endsWith(".icon")) {
+      if (!icons.has(set)) icons.set(set, { reason: "the app icon Xcode's Icon Composer made", penalty: variant })
+      continue
+    }
     for (const path of appIconSetImages(set)) {
       if (!icons.has(path) && !isStarterIcon(path)) icons.set(path, { reason: "the app icon in its Xcode asset catalog", penalty: variant })
     }
@@ -814,7 +829,8 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
   const iconHomes = new Set<string>()
   const measured = new Map<string, ImageDimensions | undefined>()
   const measure = (path: string) => {
-    if (!measured.has(path)) measured.set(path, imageDimensions(path))
+    // An Icon Composer bundle is drawn on its 1024pt canvas, as an SVG.
+    if (!measured.has(path)) measured.set(path, path.endsWith(".icon") && isIconComposerBundle(path) ? { width: 1024, height: 1024, scalable: true } : imageDimensions(path))
     return measured.get(path)
   }
   let realRoot = root
@@ -1010,7 +1026,7 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
   for (const candidate of projectIconCandidates(root)) {
     let body: Buffer
     try {
-      body = readFileSync(candidate.path)
+      body = readIconBytes(candidate.path)
     } catch {
       continue
     }
@@ -1051,8 +1067,8 @@ export function resolveProjectIconChoiceResponse(
     const real = realpathSync(found.path)
     const root = realpathSync(entry.path)
     const contentType = iconMediaType(real)
-    if (!contentType || !real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
-    const body = readFileSync(real)
+    if (!contentType || !real.startsWith(root + sep) || !isIconSource(real)) return { status: 404 }
+    const body = readIconBytes(real)
     const hash = iconContentHash(body)
     // A tile's own size, as the square asks for its icon's: a 512px logo drawn in a 36px tile.
     const rendition = options.size ? projectIconRendition(id, body, hash, options.size, { home, keep: false }) : undefined
@@ -1071,6 +1087,8 @@ const MEDIA_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  // An Icon Composer bundle, served as the SVG icon-composer.ts draws from it.
+  ".icon": "image/svg+xml",
 }
 
 /** The content type to serve a detected or uploaded icon as, or undefined if we would not serve it. */
@@ -1130,7 +1148,7 @@ export function resolveProjectIconResponse(
   let real: string
   try {
     real = realpathSync(path)
-    if (!statSync(real).isFile()) return { status: 404 }
+    if (!isIconSource(real)) return { status: 404 }
   } catch {
     return { status: 404 }
   }
@@ -1145,7 +1163,7 @@ export function resolveProjectIconResponse(
 
   let body: Buffer
   try {
-    body = readFileSync(real)
+    body = readIconBytes(real)
   } catch {
     return { status: 404 }
   }

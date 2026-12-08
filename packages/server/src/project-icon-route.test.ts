@@ -140,6 +140,20 @@ test("an SVG is served whole, compressed for a client that accepts it", async (t
   assert.equal(brotliDecompressSync(Buffer.from(await response.arrayBuffer())).toString(), svg)
 })
 
+test("an Icon Composer bundle is served as the SVG drawn from it, versioned by those bytes", async (t) => {
+  const { dir } = sandbox(t)
+  mkdirSync(join(dir, "ios", "App.xcodeproj"), { recursive: true })
+  mkdirSync(join(dir, "ios", "App", "AppIcon.icon", "Assets"), { recursive: true })
+  writeFileSync(join(dir, "ios", "App", "AppIcon.icon", "icon.json"), JSON.stringify({ fill: { solid: "srgb:1,0,0,1" }, groups: [{ layers: [{ "image-name": "mark.svg" }] }] }))
+  writeFileSync(join(dir, "ios", "App", "AppIcon.icon", "Assets", "mark.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><circle r="9" fill="#00f"/></svg>`)
+  const response = await app()("&s=96")
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get("content-type"), "image/svg+xml")
+  const body = Buffer.from(await response.arrayBuffer())
+  assert.match(body.toString(), /fill="rgba\(255,0,0,1\)".*<circle r="9" fill="#00f"\/>/su)
+  assert.equal(readRegistry().projects.find((project) => project.id === A)?.iconHash, iconContentHash(body))
+})
+
 test("a new icon replaces the old one's renditions rather than piling up beside them", async (t) => {
   const { home, dir } = sandbox(t)
   writeFileSync(join(dir, "logo.png"), logo(256, 1))
