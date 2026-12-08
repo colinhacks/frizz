@@ -1,6 +1,6 @@
 {
   "name": "frizz",
-  "version": "0.13.32",
+  "version": "0.13.33",
   "private": false,
   "packageManager": "pnpm@10.34.9",
   "description": "A local web UI for running many coding agents at once",
