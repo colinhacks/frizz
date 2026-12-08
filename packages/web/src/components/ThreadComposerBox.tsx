@@ -418,7 +418,6 @@ function LocalThreadComposerBox({
       slug={slug}
       question={aside.question}
       id={aside.id}
-      anchor={boxRef}
       onClose={() => { store.aside = null }}
       onAdd={(text) => {
         mergeIntoDraft(key, text)

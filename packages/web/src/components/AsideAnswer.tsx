@@ -9,23 +9,19 @@
 // goes on Escape, its ×, or Add to prompt. Its Radix root and anchor are the prompt box's
 // (ThreadComposerBox), so this is only the panel. It renders Markdown, so it is part of the thread-surfaces
 // chunk (threadSurfaces.ts), loaded through lazySurfaces.tsx the first time an aside is asked.
-import type { RefObject } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Loader2, X } from "lucide-react"
 import { rpc } from "../api/rpc.ts"
 import { PopoverContent } from "./ui/Popover.tsx"
-import { PortaledScrollLock } from "./ui/AnchoredLayer.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { asideHeading, asideStatusLine, asideTranscript, asideUnfinished } from "../lib/aside.ts"
 
 const POLL_MS = 1000
 
-export function AsideAnswer({ slug, question, id, anchor, onAdd, onClose }: {
+export function AsideAnswer({ slug, question, id, onAdd, onClose }: {
   slug: string
   question: string
-  /** The prompt box it opens over, which says which surface's scroll lock it is under. */
-  anchor: RefObject<HTMLElement | null>
   /** The aside, once the server has taken it. */
   id?: string
   /** Add to prompt: the question and answer as one block, for the draft. */
@@ -66,9 +62,6 @@ export function AsideAnswer({ slug, question, id, anchor, onAdd, onClose }: {
       }}
       className="flex min-h-0 flex-col text-[12.5px] phone:text-[14px]"
     >
-      {/* Portaled out of the phone's thread drawer, a modal layer whose scroll lock cancelled every touchmove
-          here, so a long answer could not be read past its first screen (2026-12-08). */}
-      <PortaledScrollLock from={anchor.current} className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-start gap-2 border-b border-border py-2.5 pl-3 pr-1.5">
         <p className="m-0 line-clamp-2 min-w-0 flex-1 font-medium leading-snug text-fg" data-aside-question="">{asideHeading(question)}</p>
         {/* Centered on the question's FIRST line (its 1.375em line box), however many lines it takes: the
@@ -116,7 +109,6 @@ export function AsideAnswer({ slug, question, id, anchor, onAdd, onClose }: {
           </button>
         </div>
       ) : null}
-      </PortaledScrollLock>
     </PopoverContent>
   )
 }

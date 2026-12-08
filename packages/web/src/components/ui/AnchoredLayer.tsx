@@ -1,8 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { RemoveScroll } from "react-remove-scroll"
 import { Z_POPOVER } from "../../lib/layers.ts"
 import { panelWidthOn } from "../../lib/overlaySurface.ts"
+import { PortaledScrollLock } from "./PortaledScrollLock.tsx"
 
 // A PANEL PLACED BY HAND off the element it is rendered inside, and PORTALED to <body> — for what the
 // Radix primitives do not fit: a typeahead the textarea keeps driving (Composer's skills menu), a panel
@@ -30,14 +30,9 @@ import { panelWidthOn } from "../../lib/overlaySurface.ts"
 // counts a press here as inside the drawer, since it follows the React tree, not the DOM; its focus
 // trap follows the DOM, so a panel that must hold focus (an input) is a Radix popover instead.
 //
-// IT TAKES THE SCROLL LOCK while one is held. A phone's full-screen surfaces (the new-thread page, a
-// drawer) are modal, and their react-remove-scroll lock cancels every touchmove and wheel outside the
-// lock's own element: a portaled panel is outside it, so the `/` menu's list could not be scrolled at all
-// on a phone (every touchmove cancelled, measured 2026-12-06). Holding a lock of its own while it is up,
-// it becomes the deciding one, which lets the panel scroll and still stops the page behind it. With no
-// lock held (a desktop pane), or an anchor outside every dialog, the panel takes none.
-// The surface it opens from is a SHARD of that lock, so what scrolled in the surface still does — a long
-// draft in the phone's prompt, with the `/` menu up over it (review on colinhacks/frizz#251).
+// IT TAKES THE SCROLL LOCK while a modal surface holds one, with the surface as its shard (ui/PortaledScrollLock):
+// opened from a phone's new-thread page or drawer, a portaled panel is outside that surface's lock, which
+// cancelled every touchmove on the `/` menu's list (2026-12-06). The marker is the element it opens from.
 
 export type AnchorRect = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 export type LayerSize = { width: number; height: number }
@@ -98,41 +93,12 @@ export function AnchoredLayer({
       {reading &&
         createPortal(
           <div ref={layer} className={`pointer-events-auto fixed ${zClass}`} style={place(reading.anchor, reading.size, reading.viewport)}>
-            <PortaledScrollLock from={marker.current}>{children}</PortaledScrollLock>
+            <PortaledScrollLock from={() => marker.current}>{children}</PortaledScrollLock>
           </div>,
           document.body,
         )}
     </>
   )
-}
-
-/**
- * The scroll lock a panel PORTALED out of a modal surface takes while that surface holds one (see IT TAKES
- * THE SCROLL LOCK above), with the surface as its shard. `from` is any element inside the surface the panel
- * opens from: its anchor, or the marker above. Also for a Radix popover's content (AsideAnswer), which is
- * portaled the same way and meets the same lock: wrap what scrolls, and it renders a plain div that takes
- * `className`.
- */
-export function PortaledScrollLock({ from, className, children }: { from: HTMLElement | null; className?: string; children: ReactNode }) {
-  // react-remove-scroll marks <body> while any lock is held, the surface's included.
-  const [underLock] = useState(() => typeof document !== "undefined" && document.body.hasAttribute("data-scroll-locked"))
-  return (
-    <RemoveScroll enabled={underLock && Boolean(dialogOf(from))} shards={dialogShards(from)} removeScrollBar={false} allowPinchZoom className={className}>
-      {children}
-    </RemoveScroll>
-  )
-}
-
-// The modal surface a panel opens from: the dialog around its anchor. A panel whose anchor sits OUTSIDE
-// every dialog (the update card at the rail's foot, beside an open drawer) takes no lock: the lock held is
-// some dialog's, which its anchor was never part of, and a lock of the panel's own that shards only the
-// anchor would stop that dialog scrolling for as long as the card stays up.
-function dialogOf(marker: HTMLElement | null): HTMLElement | null {
-  return marker?.closest<HTMLElement>("[role='dialog']") ?? null
-}
-function dialogShards(marker: HTMLElement | null): HTMLElement[] {
-  const dialog = dialogOf(marker)
-  return dialog ? [dialog] : []
 }
 
 // A row is a name and a one-line description, which truncates, so the menu reads at any of these. The
