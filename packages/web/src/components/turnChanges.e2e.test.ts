@@ -92,6 +92,8 @@ test("a settled turn's changed files: one row, one card per file, and a comment 
     // The row and the sign-off above it, at the column's width.
     const shot = async (name: string, extra = 0) => {
       if (!shots) return
+      // The chevron turns on a transition: shot halfway, it reads as a glyph out of place.
+      await new Promise((r) => setTimeout(r, 400))
       const r = await box(page, row)
       const column = await box(page, `${surface} [data-virtualized-transcript]`)
       const top = Math.max(0, r.y - 150)
