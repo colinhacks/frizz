@@ -577,12 +577,15 @@ export async function startRelay(
   onStatus?: (message: string) => void,
   /** For what the operator must hear, not only the log: the relay closed this board for a reason. */
   onWarning?: (message: string) => void,
+  /** Whether the registrar still holds the name for this key, asked before a 4003 stops the board: see connectRelay. */
+  stillOwned?: () => Promise<boolean>,
 ): Promise<CloudTransport> {
   const identity = await loadOrCreateClaimIdentity(home);
   const origin = `https://${config.hostname}`;
   return connectRelay({
     name: config.claim!,
     identity,
+    ...(stillOwned ? { stillOwned } : {}),
     // The board's own hostname IS the relay: one wildcard record puts it in front of every name.
     relayOrigin: origin,
     boardOrigin: `http://127.0.0.1:${port}`,

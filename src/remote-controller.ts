@@ -121,10 +121,21 @@ export function createRemoteController(options: RemoteControllerOptions): Remote
           options.say(message);
         }, undefined, forgetSessions);
       }
-      transport = await startRelay(next, await options.host.relayListener(), home, (message) => options.log.info("relay", message), (message) => {
+      const warn = (message: string) => {
         options.log.warn("relay", message);
         options.say(message);
-      });
+      };
+      // A renewal is the registrar's answer to "is this name still ours?": it throws only when the
+      // registrar refuses the name, and a registrar that cannot answer leaves the lease as it was.
+      const stillOwned = async () => {
+        try {
+          await resolveRunToken(next, options.port, home, warn, undefined, forgetSessions);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      transport = await startRelay(next, await options.host.relayListener(), home, (message) => options.log.info("relay", message), warn, stillOwned);
       keepLease(next);
       options.log.info("relay", `serving ${next.hostname} through the Frizz relay, ${next.relayAccess ?? "full"} access`);
       return;

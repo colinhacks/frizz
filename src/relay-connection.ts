@@ -32,6 +32,12 @@ export interface RelayConnectionOptions {
    * the name now belongs to another key, or another connection with this key took it over.
    */
   onStatus?: (status: "connected" | "disconnected" | "retrying" | "displaced", detail?: string) => void;
+  /**
+   * Asked before a 4003 ("this name now belongs to another key") ends the connection for good: does the
+   * registrar still hold the name for this machine's key? It owns that answer, and the relay's copy of it
+   * can be out of date. True reconnects; false, or a throw, stops as before. Without it, a 4003 stops.
+   */
+  stillOwned?: () => Promise<boolean>;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -425,27 +431,54 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       return null;
     };
 
+    /**
+     * A 4003 stops the board for good, unless the registrar still holds the name for this key.
+     *
+     * The relay reads who owns a name from a copy that can lag the registrar, and it closes the board when
+     * that copy names a key other than the one the board proved. On 2026-12-08 the first launch that
+     * bound a machine's ML-DSA key was closed with 4003 twenty seconds after connecting, and the phone
+     * could not reach the board until the launcher was restarted, by hand, 13 minutes later. A renewal is
+     * the registrar's own answer: refused means another key really holds the name, and the board stops.
+     * Reconnecting cannot let anything in that the relay would not: it checks every handshake itself.
+     */
+    const giveUpUnlessStillOwned = (message: string) => {
+      if (retryHandle !== undefined) {
+        clearTimer(retryHandle);
+        retryHandle = undefined;
+      }
+      const stop = () => {
+        stopped = true;
+        options.onStatus?.("displaced", message);
+        try {
+          socket?.close();
+        } catch {
+          // Already gone.
+        }
+        socket = null;
+      };
+      if (!options.stillOwned) return stop();
+      void options.stillOwned().catch(() => false).then((owned) => {
+        if (stopped) return;
+        if (!owned) return stop();
+        scheduleRetry("the relay said this name belongs to another key, but the Frizz registrar still holds it for this machine's key");
+      });
+    };
+
     const dropped = (event?: { code?: number; reason?: unknown }) => {
       const displaced = displacementFor(event);
       if (socket !== next) {
         // If `error` tore down the socket right before `close` delivered the real code/reason,
-        // still report displacement and halt retries on a terminal 4003 ownership loss.
+        // still report displacement, and a terminal 4003 ownership loss still gets its check.
         if (displaced && !reportedDisplaced) {
           reportedDisplaced = true;
-          options.onStatus?.("displaced", displaced.message);
-          if (displaced.terminal) {
-            stopped = true;
-            if (retryHandle !== undefined) {
-              clearTimer(retryHandle);
-              retryHandle = undefined;
-            }
-          }
+          if (displaced.terminal) giveUpUnlessStillOwned(displaced.message);
+          else options.onStatus?.("displaced", displaced.message);
         }
         return;
       }
       // The relay names why it closed a board that is still current (packages/relay/src/worker.ts), and
       // both reasons are news: nothing else tells the operator their board stopped serving its name.
-      if (displaced && !reportedDisplaced) {
+      if (displaced && !reportedDisplaced && !displaced.terminal) {
         reportedDisplaced = true;
         options.onStatus?.("displaced", displaced.message);
       }
@@ -459,7 +492,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       cancelRequests();
       options.onStatus?.("disconnected");
       if (displaced?.terminal) {
-        stopped = true;
+        reportedDisplaced = true;
+        giveUpUnlessStillOwned(displaced.message);
         return;
       }
       scheduleRetry("the relay connection closed");
