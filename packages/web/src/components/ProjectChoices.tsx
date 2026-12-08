@@ -175,8 +175,13 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
   // WHAT THE PROJECT WEARS. A list kept from the last key (useIconChoices) names what it wore then: after an
   // upload, the old pick, ticked, with "Your image" hidden and a tap on the old pick ignored as a choice of
   // what is already worn (Pullfrog on colinhacks/frizz#269). Until the new key's read lands, the card says:
-  // a custom icon this list cannot place is an upload, and no custom icon is the scan's pick, the first row.
-  const current = icon.choices.isPlaceholderData ? (project.iconIsCustom ? null : (data?.choices[0]?.path ?? null)) : (data?.current ?? null)
+  // a custom icon is the row whose bytes it wears (`iconVersion` and a choice's `version` are both the
+  // file's content hash), or with none, an upload; no custom icon is the scan's pick, the first row.
+  const current = !icon.choices.isPlaceholderData
+    ? (data?.current ?? null)
+    : project.iconIsCustom
+      ? (data?.choices.find((choice) => choice.version === project.iconVersion)?.path ?? null)
+      : (data?.choices[0]?.path ?? null)
   const pending = icon.use.isPending ? icon.use.variables : icon.clear.isPending ? "" : undefined
   // The project wears an upload, which is none of the scan's: it keeps a row of its own at the top while it does.
   const uploaded = project.iconIsCustom === true && current == null
