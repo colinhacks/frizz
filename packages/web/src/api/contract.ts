@@ -116,6 +116,8 @@ import type {
   OwnBoardWatchesResult,
   OwnThreadTimersResult,
   SetThreadPinnedInput,
+  EditThreadLabelsInput,
+  EditThreadLabelsResult,
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
@@ -343,6 +345,7 @@ export interface Api {
   setThreadSnooze(input: SetThreadSnoozeInput): Promise<void>
   // Pin/unpin the thread out of the rail's band system (the pinned band at the top of the rail).
   setThreadPinned(input: SetThreadPinnedInput): Promise<void>
+  editThreadLabels(input: EditThreadLabelsInput): Promise<EditThreadLabelsResult>
   // The pinned band's new order after a drag, top first.
   reorderPinnedThreads(input: ReorderPinnedThreadsInput): Promise<void>
   // One project's share of a drag in All projects' pinned band: its moved threads' new instants.
@@ -636,6 +639,7 @@ export const PROCEDURES = {
   completeThread: "mutation",
   setThreadSnooze: "mutation",
   setThreadPinned: "mutation",
+  editThreadLabels: "mutation",
   reorderPinnedThreads: "mutation",
   placePinnedThreads: "mutation",
   setThreadRecurringPrompt: "mutation",

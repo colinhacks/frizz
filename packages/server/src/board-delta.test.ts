@@ -164,6 +164,7 @@ test("round-trip: a change to ANY board-level field reaches a page through a del
     doneCount: [3, 4],
     // Never on the server's own board (board-window.ts sets it on a page's copy), but a field all the same.
     olderDone: [{ before: { at: 1, id: "x" }, count: 2 }, { before: { at: 2, id: "y" }, count: 3 }],
+    labels: [[{ name: "bug", count: 1 }], [{ name: "bug", count: 2 }, { name: "ui", count: 1 }]],
   }
   const boardLevel = Object.keys(BoardSnapshotSchema.shape).filter((key) => key !== "threads").sort()
   assert.deepEqual(Object.keys(changes).sort(), boardLevel, "every board-level field of BoardSnapshot is in the table")

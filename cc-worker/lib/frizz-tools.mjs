@@ -1177,9 +1177,40 @@ const THREADS = {
           "Words from a thread's name (`releaser`, `resolver cache`): list the threads they match on EVERY " +
           "project and in every band, Done included, instead of one board. Not combined with `project` or `all`.",
       },
+      label: {
+        type: "string",
+        description: "Only the threads carrying this label (`frizzctl label` attaches them). `--all` still decides whether Done is listed.",
+      },
       json: { type: "boolean", description: "Print the listing as JSON instead of text." },
     },
     required: [],
+  },
+}
+
+// THREAD LABELS (2026-12-08): names filed on a thread, as GitHub files labels on an issue, so the human can
+// narrow the sidebar to one kind of work. The server folds every name (packages/shared/src/thread-labels.ts).
+const LABEL = {
+  name: "label",
+  description:
+    "LABEL A THREAD, as GitHub labels an issue: `bug`, `release`, `docs`, a product name. The human filters the " +
+    "sidebar by label, so a label files the thread where they will look for it. Labels are plain names: there is " +
+    "no list to create one in first, so the first thread to carry a name creates it, and its color follows from " +
+    "the name.\n\n" +
+    "THIS THREAD BY DEFAULT; `--thread` names another thread of this project (its slug, or a link to it). Label " +
+    "when the human asks you to, or when the project's instructions say which labels its threads carry. Reuse a " +
+    "label the board already has (`frizzctl label list` prints them) rather than coining a near-duplicate.\n\n" +
+    "Names are folded to lower case with their spaces collapsed, at most 32 characters and no commas. Several " +
+    "names at once are several words (`frizzctl label add bug ui`), or one comma-separated `--labels`; quote a " +
+    "name with a space in it.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["add", "remove", "list"], description: "`add` or `remove` names on the thread; `list` prints its labels and every label on the board." },
+      labels: { type: "string", description: "The label names, comma-separated (`bug,needs repro`). Bare words after the action fill this too." },
+      thread: { type: "string", description: "Another thread of this project, by slug or link. Omitted ⇒ this thread." },
+    },
+    required: ["action"],
+    additionalProperties: false,
   },
 }
 
@@ -1352,7 +1383,7 @@ const WATCH_BOARD = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, LABEL, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1369,6 +1400,7 @@ const HANDLERS = {
   [SECRET.name]: secret,
   [DONE.name]: done,
   [TITLE.name]: title,
+  [LABEL.name]: label,
   [UNWATCH.name]: unwatch,
   [ACTIVITY.name]: activity,
   [LINK.name]: link,
@@ -1463,12 +1495,14 @@ async function threads(args) {
   const find = typeof args.find === "string" ? args.find.trim() : ""
   if (find) {
     if (project || args.all === true) throw new Error("`--find` already searches every project and every band, Done included; drop `--project` and `--all`")
+    if (typeof args.label === "string" && args.label.trim()) throw new Error("`--label` lists one board; drop `--find`")
     const found = (await callRpc("findThreads", { query: find }))?.result
     if (!Array.isArray(found?.matches)) throw new Error(`findThreads returned no matches: ${JSON.stringify(found)?.slice(0, 300)}`)
     if (args.json === true) return JSON.stringify(found, null, 2)
     return foundReport(found, { caller: process.env.FRIZZ_THREAD_SLUG || process.env.FRIZZ_THREAD || "", nowMs: Date.now() })
   }
-  const result = (await callRpc("listThreads", { ...(project ? { project } : {}), ...(args.all === true ? { all: true } : {}) }))?.result
+  const labelFilter = typeof args.label === "string" ? args.label.trim() : ""
+  const result = (await callRpc("listThreads", { ...(project ? { project } : {}), ...(args.all === true ? { all: true } : {}), ...(labelFilter ? { label: labelFilter } : {}) }))?.result
   if (!result?.project || !Array.isArray(result.threads) || !result.counts) {
     throw new Error(`listThreads returned no listing: ${JSON.stringify(result)?.slice(0, 300)}`)
   }
@@ -1477,7 +1511,36 @@ async function threads(args) {
   // sees it. Optional — a shell with no thread can list a board too, and simply has no row to mark.
   const own = !project || result.project.id === projectSegment()
   const caller = own ? process.env.FRIZZ_THREAD_SLUG || process.env.FRIZZ_THREAD || "" : ""
-  return threadsReport(result, { caller, all: args.all === true, nowMs: Date.now() })
+  return threadsReport(result, { caller, all: args.all === true, nowMs: Date.now(), label: labelFilter })
+}
+
+/** The `label` handler: add or remove names on a thread, or list them (router editThreadLabels, listThreads).
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function label(args) {
+  const said = typeof args.action === "string" ? args.action.trim().toLowerCase() : ""
+  const action = /** @type {Record<string, string>} */ ({ rm: "remove", drop: "remove", ls: "list" })[said] ?? said
+  if (!["add", "remove", "list"].includes(action)) throw new Error("`action` is `add`, `remove` or `list`")
+  const raw = typeof args.thread === "string" ? args.thread.trim() : ""
+  const linkedThread = raw ? THREAD_LINK.exec(raw) : null
+  const slug = raw ? decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw) : threadSlug()
+  const names = typeof args.labels === "string" ? args.labels.split(",").map((n) => n.trim()).filter(Boolean) : []
+  if (action === "list") {
+    if (names.length) throw new Error("`list` takes no label names")
+    const listing = (await callRpc("listThreads", { all: true }))?.result
+    if (!Array.isArray(listing?.threads)) throw new Error(`listThreads returned no listing: ${JSON.stringify(listing)?.slice(0, 300)}`)
+    const counts = new Map()
+    for (const t of listing.threads) for (const name of t.labels ?? []) counts.set(name, (counts.get(name) ?? 0) + 1)
+    const target = listing.threads.find((/** @type {any} */ t) => t.slug === slug)
+    const own = target?.labels?.length ? target.labels.join(", ") : "none"
+    const board = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    const boardLines = board.length ? board.map(([name, n]) => `  ${name}  (${plural(n, "thread")})`).join("\n") : "  none yet"
+    return `${raw ? `«${target?.title ?? slug}»` : "This thread"} carries: ${own}.\n\nLabels on the board, Done included:\n${boardLines}`
+  }
+  if (!names.length) throw new Error(`\`${action}\` needs at least one label name: \`frizzctl label ${action} bug\``)
+  const result = (await callRpc("editThreadLabels", { slug, ...(action === "add" ? { add: names } : { remove: names }) }))?.result
+  if (!result?.slug || !Array.isArray(result.labels)) throw new Error(`editThreadLabels returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
+  const whose = raw ? `«${result.title}» (\`${result.slug}\`)` : "This thread"
+  return `${whose} now carries: ${result.labels.length ? result.labels.join(", ") : "no labels"}.`
 }
 
 const BAND_HEADINGS = {
@@ -1540,12 +1603,13 @@ function threadFacts(t, nowMs) {
 
 /** The text readout: a count line, then one block per band, one thread per two or three lines.
  * @param {any} result @param {{ caller: string, all: boolean, nowMs: number }} opts */
-function threadsReport(result, { caller, all, nowMs }) {
+function threadsReport(result, { caller, all, nowMs, label = "" }) {
   const { counts } = result
   const open = counts.rested + counts.active + counts.snoozed
   const tally = [`${counts.rested} rested`, `${counts.active} active`, `${counts.snoozed} snoozed`].join(", ")
   const doneNote = all ? `${counts.done} done` : `${counts.done} done, not listed (\`--all\` lists them)`
-  const head = `${result.project.name} (\`${result.project.slug}\`) — ${plural(open, "open thread")} (${tally}); ${doneNote}.`
+  const labeled = label ? ` labeled \`${label}\`` : ""
+  const head = `${result.project.name} (\`${result.project.slug}\`) — ${plural(open, `open thread${labeled}`, `open threads${labeled}`)} (${tally}); ${doneNote}.`
   if (result.threads.length === 0) return `${head}\n\nNothing to list.`
   const blocks = []
   for (const band of ["rested", "active", "snoozed", "done"]) {
@@ -1556,6 +1620,7 @@ function threadsReport(result, { caller, all, nowMs }) {
       const out = [`  ${t.slug}  ${t.title}${mark ? `  (${mark})` : ""}`]
       const facts = threadFacts(t, nowMs)
       if (facts) out.push(`    ${facts}`)
+      if (t.labels?.length) out.push(`    labels: ${t.labels.join(", ")}`)
       if (t.lastLine) out.push(`    > ${t.lastLine.replace(/\s+/g, " ").slice(0, 160)}`)
       return out.join("\n")
     })
@@ -3517,7 +3582,9 @@ async function addPersistentWatch(slug, command, forValue, description) {
  *   wrap       — the one array argument a bare JSON array, or a single item, is taken to be.
  *   words      — the one string flag whose value runs on over the bare words after it, up to the next
  *                flag, so a phrase needs no quotes (`frizzctl threads --find cache thread`).
- *   retired    — the text a retired command prints instead of running: its refusal, and its `--help`.
+ *   rest       — the last positional, which takes the bare words past it too, comma-joined, so a list
+ *                needs no commas (`frizzctl label add bug ui`).
+ *   retired   — the text a retired command prints instead of running: its refusal, and its `--help`.
  *   examples   — real invocations, shown under the command's own help.
  *
  * `group` only orders the top-level listing.
@@ -3658,6 +3725,15 @@ const CLI = {
     positional: ["title"],
     examples: ['frizzctl title "Fix queue focus"'],
   },
+  label: {
+    group: "This thread",
+    summary: "Add or remove labels on this thread or another one, or list the board's labels",
+    positional: ["action"],
+    alias: { rm: "remove", drop: "remove", ls: "list" },
+    then: { add: ["labels"], remove: ["labels"] },
+    rest: "labels",
+    examples: ["frizzctl label add bug", 'frizzctl label add release "needs repro"', "frizzctl label remove bug --thread fix-the-resolver-cache", "frizzctl label list"],
+  },
   link: {
     group: "This thread",
     summary: "Save a link or a file on this thread for the human",
@@ -3700,7 +3776,7 @@ const CLI = {
     summary: "List a project's threads, or find one by name on every project: slug, title and where it sits",
     positional: ["project"],
     words: "find",
-    examples: ["frizzctl threads", "frizzctl threads nub", "frizzctl threads --all --json", "frizzctl threads --find releaser"],
+    examples: ["frizzctl threads", "frizzctl threads nub", "frizzctl threads --all --json", "frizzctl threads --find releaser", "frizzctl threads --label bug --all"],
   },
   takeover: {
     group: "Other threads",

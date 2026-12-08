@@ -3,6 +3,7 @@ import { z } from "zod"
 import { InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug } from "./interactions.ts"
 import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
 import { ThreadSlug } from "./thread-slug.ts"
+import { BoardLabel } from "./thread-labels.ts"
 import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
 
 export * from "./attachments.ts"
@@ -4931,6 +4932,9 @@ export const ThreadView = z.object({
   // The human answered "Leave pinned" to Mark as done's pin question once, so Done on this thread keeps
   // its pin without asking again (absent = ask).
   leavePinned: z.literal(true).optional(),
+  // The thread's LABELS (thread-labels.ts), alphabetical, each folded to its one spelling. Absent = none.
+  // Written by the header's label picker and `frizzctl label`, never inferred.
+  labels: z.array(z.string()).optional(),
   /** CHILD THREADS (Settings.childThreads): the thread that spawned this one with `frizzctl spawn-child`.
    *  Present only while that thread still exists. A child is never a row of its own on the board — not in
    *  any band, the queue, a count or a badge — and is drawn under its parent instead, unless it stands at a
@@ -5824,6 +5828,10 @@ export const BoardSnapshot = z.object({
   // rest with `boardDone({ before })` as its Done list is scrolled. `count` is how many were left out.
   // A thread that names a left-out one (a link, a route) is read with `boardThreads`. Absent: nothing was.
   olderDone: z.object({ before: DoneCursor, count: z.number().int().min(0) }).optional(),
+  // EVERY LABEL a thread of this project carries, with its count (thread-labels.ts boardLabelCatalog),
+  // counted on the server's whole board like `doneCount`, so the sidebar's label filter offers a label whose
+  // only threads are Done ones this page has not read yet. Optional so a pre-restart server keeps working.
+  labels: z.array(BoardLabel).optional(),
 })
 export type BoardSnapshot = z.infer<typeof BoardSnapshot>
 
@@ -6872,6 +6880,8 @@ export const ThreadListing = z.object({
   model: z.string().optional(),
   /** The human pinned it to the top of this board's sidebar. */
   pinned: z.literal(true).optional(),
+  /** Its labels (thread-labels.ts), alphabetical. */
+  labels: z.array(z.string()).optional(),
   /** The caption of the tool call in flight, while a turn is running ("Running the focused tests"). */
   doing: z.string().optional(),
   /** The first line of its newest message — the verdict line of a handoff. Capped. */
@@ -6912,6 +6922,8 @@ export const ListThreadsInput = z.object({
   project: z.string().trim().min(1).optional(),
   /** Include the Done band (archived threads), which on a long-lived board is nearly every thread. */
   all: z.boolean().optional(),
+  /** Only the threads carrying this label (folded as thread-labels.ts folds it). `all` still decides Done. */
+  label: z.string().trim().min(1).optional(),
 }).strict()
 export type ListThreadsInput = z.infer<typeof ListThreadsInput>
 
@@ -8584,6 +8596,7 @@ export type BoardDeltasResult = z.infer<typeof BoardDeltasResult>
 // Pure delta engine + client apply/decision helpers (kept in a sibling module, re-exported here so
 // `@frizz/shared` stays the single entry point).
 export * from "./boot-view.ts"
+export * from "./thread-labels.ts"
 export * from "./claim.ts"
 export * from "./claude-editions.ts"
 export * from "./code-fences.ts"

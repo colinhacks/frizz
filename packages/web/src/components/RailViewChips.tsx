@@ -1,9 +1,12 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import type { ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3 } from "lucide-react"
+import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag } from "lucide-react"
+import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
+import { labelStyle, setLabelFilter, toggleLabelFilter } from "../lib/threadLabels.ts"
+import { Tooltip } from "./Tooltip.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 
@@ -61,14 +64,111 @@ const GROUP_CHOICES: Choice<ConsoleGroup>[] = [
  * Pinned, Snoozed and Done each keep their own order, groups.ts), so with no queue it is a control with
  * nothing under it, and it goes. The Console's grouping chip stays: it also picks which bands are drawn.
  */
-export function RailViewChips({ group, queued }: { group?: ConsoleGroup; queued: boolean }) {
+export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup; queued: boolean; labels?: { catalog: readonly BoardLabel[]; filter: readonly string[] } }) {
   const order = useSnapshot(prefs).queueOrder
-  if (!group && !queued) return null
+  if (!group && !queued && !labels) return null
   return (
     <div role="group" aria-label="Arrange the list" data-rail-view-chips className="mb-3 flex min-w-0 shrink-0 items-center gap-1.5 pl-5">
       {group ? <ViewChip kind="group" name="Group" value={group} choices={GROUP_CHOICES} onPick={setConsoleGroup} /> : null}
+      {/* THE LABEL FILTER (lib/threadLabels.ts) goes first on a board, where it is always drawn, so the order
+          chip after it can come and go with the queue without moving it. */}
+      {labels ? <LabelFilterChip catalog={labels.catalog} filter={labels.filter} /> : null}
       {queued ? <ViewChip kind="order" name="Queue order" value={order} choices={ORDER_CHOICES} onPick={(v) => (prefs.queueOrder = v)} /> : null}
     </div>
+  )
+}
+
+/**
+ * THE SIDEBAR'S LABEL FILTER: a chip that names the labels the rail is narrowed to, and opens a menu that
+ * checks any number of them (a thread shows when it carries any one). Every band narrows with it, Pinned
+ * through Done. On a board where no thread carries a label it is drawn grayed, never left out, so the row of
+ * chips does not change shape the first time a thread is labeled (AGENTS.md § Controls stay put).
+ */
+function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; filter: readonly string[] }) {
+  // A label the filter still holds after its last thread dropped it stays listed, at 0, so it can be unchecked.
+  const listed = [...catalog, ...filter.filter((name) => !catalog.some((l) => l.name === name)).map((name) => ({ name, count: 0 }))]
+  const empty = listed.length === 0
+  const shown = filter.slice(0, 2)
+  const trigger = (
+    <button
+      type="button"
+      disabled={empty}
+      aria-label={filter.length ? `Labels: ${filter.join(", ")}` : "Filter by label"}
+      data-rail-view-chip="labels"
+      data-filtered={filter.length > 0 || undefined}
+      className={`${CHIP} disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent data-[filtered]:border-fg/25 data-[filtered]:bg-hover-strong`}
+    >
+      <span className="-mr-[1.5px] flex shrink-0 items-center text-muted-70">
+        <Tag size={13} aria-hidden />
+      </span>
+      {filter.length === 0 ? (
+        <span className="min-w-0 truncate">Labels</span>
+      ) : (
+        <span className="flex min-w-0 items-center gap-1.5">
+          {shown.map((name) => (
+            <span key={name} className="flex min-w-0 items-center gap-1">
+              <span aria-hidden className="label-dot h-[7px] w-[7px] shrink-0 rounded-full" style={labelStyle(name)} />
+              <span className="min-w-0 truncate">{name}</span>
+            </span>
+          ))}
+          {filter.length > shown.length ? <span className="shrink-0 text-muted-70">+{filter.length - shown.length}</span> : null}
+        </span>
+      )}
+      <ChevronDown aria-hidden size={13} className="-ml-[1.5px] shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />
+    </button>
+  )
+  if (empty) {
+    return <Tooltip multiline label="No thread here has a label yet. Add one from a thread's header, or with frizzctl label.">{trigger}</Tooltip>
+  }
+  return (
+    <RadixDropdown.Root modal={false}>
+      <RadixDropdown.Trigger asChild>{trigger}</RadixDropdown.Trigger>
+      <RadixDropdown.Portal>
+        <RadixDropdown.Content
+          align="start"
+          side="bottom"
+          sideOffset={5}
+          collisionPadding={8}
+          data-label-filter-menu
+          className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] overflow-y-auto rounded-lg p-1.5`}
+        >
+          {listed.map((label) => {
+            const on = filter.includes(label.name)
+            return (
+              <RadixDropdown.CheckboxItem
+                key={label.name}
+                checked={on}
+                // Several labels are picked in one visit, so a pick leaves the menu open.
+                onSelect={(e) => e.preventDefault()}
+                onCheckedChange={() => toggleLabelFilter(label.name)}
+                data-label-filter-option={label.name}
+                className={`flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[12.5px] outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${on ? "text-fg" : "text-fg/80"}`}
+              >
+                <span className="flex w-4 shrink-0 items-center justify-center">
+                  <span aria-hidden className="label-dot h-2 w-2 rounded-full" style={labelStyle(label.name)} />
+                </span>
+                <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                <span className="shrink-0 tabular-nums text-[11.5px] text-muted-60">{label.count}</span>
+                <Check aria-hidden size={13} className={on ? "shrink-0 text-fg/70" : "invisible shrink-0"} />
+              </RadixDropdown.CheckboxItem>
+            )
+          })}
+          {filter.length > 0 ? (
+            <>
+              <RadixDropdown.Separator className="mx-1 my-1.5 h-px bg-border/60" />
+              <RadixDropdown.Item
+                onSelect={() => setLabelFilter([])}
+                data-label-filter-clear
+                className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[12.5px] text-fg/80 outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg"
+              >
+                <span className="w-4 shrink-0" />
+                <span className="min-w-0 flex-1 truncate">Show every thread</span>
+              </RadixDropdown.Item>
+            </>
+          ) : null}
+        </RadixDropdown.Content>
+      </RadixDropdown.Portal>
+    </RadixDropdown.Root>
   )
 }
 

@@ -103,6 +103,12 @@ import {
   TIMER_MAX_ARMED,
   type ThreadTimerView,
   SetThreadPinnedInput,
+  EditThreadLabelsInput,
+  EditThreadLabelsResult,
+  THREAD_LABELS_PER_THREAD,
+  normalizeThreadLabel,
+  sortThreadLabels,
+  threadLabelProblem,
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
@@ -265,7 +271,7 @@ import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./ru
 import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
-import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
+import { appServerTurnStalled, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -5138,6 +5144,33 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // THREAD LABELS (shared thread-labels.ts): add and remove names on one thread. The header's label picker
+    // and `frizzctl label` both call this, so a worker labels its own thread or another one of this project
+    // through the same gate as the human. Every name is folded to its one spelling first, and a name that
+    // folds to nothing refuses the whole edit rather than dropping silently: the caller typed it on purpose.
+    // No archived refusal and no session guard, like the pin: a label is about the WORK, so a Done thread
+    // keeps and takes labels, and a re-dispatch keeps them.
+    editThreadLabels: mutation({
+      input: EditThreadLabelsInput,
+      output: EditThreadLabelsResult,
+      handler: async ({ input }) => {
+        const row = ctx.storage.getSession(input.slug)
+        if (!row) throw new RpcRefusal(`thread ${input.slug} is not a thread of this project`)
+        const fold = (names: readonly string[] | undefined): string[] => (names ?? []).map((raw) => {
+          const label = normalizeThreadLabel(raw)
+          if (!label) throw new RpcRefusal(threadLabelProblem(raw))
+          return label
+        })
+        const add = fold(input.add)
+        const remove = new Set(fold(input.remove))
+        const labels = sortThreadLabels([...(parseLabels(row.labels) ?? []), ...add].filter((label) => !remove.has(label)))
+        if (labels.length > THREAD_LABELS_PER_THREAD) throw new RpcRefusal(`a thread can carry at most ${THREAD_LABELS_PER_THREAD} labels`)
+        ctx.storage.setLabels(input.slug, labels)
+        ctx.board.refresh()
+        return { slug: input.slug, title: row.title?.trim() || input.slug, labels }
+      },
+    }),
+
     // A drag in the pinned band: the band's new order, top first. Storage re-deals the pin instants the
     // band is sorted by (storage.ts reorderPinned), so the order survives a reload and reaches every tab
     // and the phone board through the same board refresh a pin does.
@@ -5439,7 +5472,7 @@ export function createRouter(ctx: AppContext) {
         const open = input.project ? openProjectNamed(input.project, "its threads cannot be listed from here") : undefined
         const project = open?.project ?? ctx.project
         const { threads } = await (open?.board ?? ctx.board).snapshot()
-        return listBoardThreads(threads, projectRef(project), { all: input.all })
+        return listBoardThreads(threads, projectRef(project), { all: input.all, label: input.label })
       },
     }),
 

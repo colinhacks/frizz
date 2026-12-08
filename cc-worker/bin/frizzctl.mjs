@@ -261,6 +261,12 @@ function parseArgs(tool, argv) {
   /** @type {Record<string, unknown>} */
   const fromBare = {}
   for (const [n, tok] of bare.entries()) {
+    // A command whose last slot takes several values (`label add bug ui`) runs the extra words on into it,
+    // comma-joined, the way its own flag spells a list.
+    if (n >= slots.length && spec.rest && slots.at(-1) === spec.rest && spec.rest in fromBare) {
+      fromBare[spec.rest] = `${fromBare[spec.rest]},${tok}`
+      continue
+    }
     if (n >= slots.length) {
       throw new UsageError(
         slots.length === 0

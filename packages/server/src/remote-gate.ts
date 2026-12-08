@@ -102,6 +102,8 @@ export const REMOTE_ACCESS = {
   threadSeen: "allow",
   snoozeAwaitingBackground: "allow",
   setThreadPinned: "allow",
+  // A thread's labels, the human's filing like the pin. `frizzctl label` calls it too, from this machine.
+  editThreadLabels: "allow",
   reorderPinnedThreads: "allow",
   placePinnedThreads: "allow",
   // Puts an outside session on the board to be read, as a fresh one already is. Starts and sends nothing:

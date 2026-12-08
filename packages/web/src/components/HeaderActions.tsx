@@ -12,6 +12,7 @@ import { ExpandThreadLink } from "./ExpandThreadLink.tsx"
 import { CollapseThreadLink } from "./CollapseThreadLink.tsx"
 import { offersFork } from "../lib/forkDividers.ts"
 import { forkFromBox } from "../lib/forkBox.ts"
+import { LabelPickerButton } from "./ThreadLabels.tsx"
 
 // The retry message + follow-up now live in lib/retrySession so the sidebar's hover-revealed Retry
 // shares this exact recovery path. Re-exported for existing importers.
@@ -76,6 +77,10 @@ export function HeaderActions({
           verb you reach for about the worker rather than about the thread. */}
       <RestartWorkerButton thread={thread} />
       {onDoc && <IconBtn label="Frizz document" icon={FileText} size={14} onClick={onDoc} />}
+      {/* LABELS (ThreadLabels.tsx): filing, like the pin, so it sits with the navigation rather than the
+          lifecycle verbs. Every thread Frizz runs has one, whatever its state; a foreign session has no row
+          to file a label on. */}
+      {isSession && thread.foreign !== true && <LabelPickerButton thread={thread} />}
       {/* THE FULLSCREEN DOOR, one slot, both directions — a real anchor that navigates IN PLACE on a
           plain click and leaves ⌘/middle/right-click to the browser. It replaced the ↗ "Open in new
           tab" arrow on 2026-08-28; the queue card and the drawer both mount the expand half here.

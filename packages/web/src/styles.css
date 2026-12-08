@@ -3218,3 +3218,14 @@ html[data-vt-door="expand"]::view-transition-old(thread-chat) {
 @media (prefers-reduced-motion: reduce) {
   .restart-card-in { animation-name: frizz-restart-fade; }
 }
+
+/* THREAD LABELS (lib/threadLabels.ts): the element carries its label's hue as `--label-h`; the theme
+   carries the rest (theme.css `--frizz-label-*`). A dot is the label's color at full strength; a pill is a
+   thin wash of it behind words set in a lighter (dark theme) or darker (light theme) tone of the same hue. */
+.label-dot {
+  background: oklch(var(--frizz-label-dot-l) 0.15 var(--label-h));
+}
+.label-pill {
+  background: oklch(var(--frizz-label-dot-l) 0.15 var(--label-h) / var(--frizz-label-fill-a));
+  color: oklch(var(--frizz-label-ink-l) var(--frizz-label-ink-c) var(--label-h));
+}

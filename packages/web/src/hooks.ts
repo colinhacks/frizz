@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { subscribe, useSnapshot } from "valtio"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import type { BoardSnapshot, InteractionRecord, ThreadView, TranscriptMessage } from "@frizz/shared"
+import type { BoardLabel, BoardSnapshot, InteractionRecord, ThreadView, TranscriptMessage } from "@frizz/shared"
 import { boardQueuedThread } from "@frizz/shared"
 import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./store.ts"
 import { queued } from "./groups.ts"
@@ -64,6 +64,13 @@ export function useProjectDir(): string | undefined {
 export function useHomeDir(): string | undefined {
   return useSnapshot(store).board?.homeDir
 }
+
+// Every label a thread of this board carries, with its count (BoardSnapshot.labels): the sidebar's label
+// filter and the thread header's label picker list these. Narrow for useProjectDir's reason.
+export function useBoardLabels(): readonly BoardLabel[] {
+  return (useSnapshot(store).board?.labels as BoardLabel[] | undefined) ?? NO_LABELS
+}
+const NO_LABELS: readonly BoardLabel[] = []
 
 export function asThreads(threads: readonly unknown[]): ThreadView[] {
   return threads as ThreadView[]

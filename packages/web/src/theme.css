@@ -129,6 +129,12 @@
   --frizz-user-bubble: #d5d7da;
   --frizz-user-bubble-fg: #0d0e10;
   --frizz-live: #4ac97e;
+  /* THREAD LABELS (web lib/threadLabels.ts): each label's hue is its name's; the theme sets how bright its
+     dot is, how strong a pill's fill, and how light its words. */
+  --frizz-label-dot-l: 0.72;
+  --frizz-label-fill-a: 0.17;
+  --frizz-label-ink-l: 0.84;
+  --frizz-label-ink-c: 0.09;
   --frizz-watch: #b47feb;
   --frizz-idle: #6b7280;
   --frizz-shell: #4a9eff;
@@ -350,6 +356,10 @@
   --frizz-user-bubble: #f4f4f4;
   --frizz-user-bubble-fg: #292929;
   --frizz-live: #1a7f37;
+  --frizz-label-dot-l: 0.64;
+  --frizz-label-fill-a: 0.14;
+  --frizz-label-ink-l: 0.42;
+  --frizz-label-ink-c: 0.12;
   --frizz-watch: #8250df;
   --frizz-idle: #6e7781;
   --frizz-shell: #0969da;
@@ -537,6 +547,10 @@
     --frizz-user-bubble: #f4f4f4;
     --frizz-user-bubble-fg: #292929;
     --frizz-live: #1a7f37;
+    --frizz-label-dot-l: 0.64;
+    --frizz-label-fill-a: 0.14;
+    --frizz-label-ink-l: 0.42;
+    --frizz-label-ink-c: 0.12;
     --frizz-watch: #8250df;
     --frizz-idle: #6e7781;
     --frizz-shell: #0969da;
