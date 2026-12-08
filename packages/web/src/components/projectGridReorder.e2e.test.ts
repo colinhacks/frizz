@@ -157,7 +157,9 @@ test("a rail drop lands in one frame, in the slot it was held over: the squares 
       await api.mutate("projectsReorder", { ids: original.map((p) => p.id) })
       await api.mutate("settingsSet", { ...settings, projectRail: true, projectRailStyle: style })
       const page = await browser.newPage()
-      await page.setViewport({ width: 1280, height: 800 })
+      // A labeled rail shows its names from the window's `wide` band, 1360px (lib/projectRail.ts
+      // useProjectRailLabeled); narrower it draws as squares.
+      await page.setViewport({ width: 1440, height: 800 })
       await page.goto(`${baseUrl}/project/${original[0]!.slug}`, { waitUntil: "networkidle2" })
       const rail = `nav[aria-label="Projects"][data-rail-style="${style}"] .frizz-rail-scroll a[data-rail-reorderable]`
       await page.waitForSelector(rail, { timeout: 20_000 })
