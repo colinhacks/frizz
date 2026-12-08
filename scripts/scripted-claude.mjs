@@ -36,6 +36,9 @@
 //   editagain=1    the first turn goes on after its edits: a line of prose, then the `replyedit` follow-up to
 //                  `src/resolver.ts` as a second run of tool calls in the same turn — so one turn edits a file
 //                  in two runs, from two messages (a turn's changed files, ChatView TurnChangesRow)
+//   againone=1     with `editagain`, that line of prose and the follow-up are ONE message (one message id, as
+//                  a model's text-then-tool_use is), so the follow-up's card stands after prose in its own
+//                  message (DiffAnchor.at)
 //   replyedit=1    the agent's follow-up in every later turn: one more `Edit`, to the lines the first edit
 //                  changed (`src/resolver.ts`, 39-44), where `lookup(key)` becomes `load(key)` and every other
 //                  row stays. A sent comment on the first edit's kept rows, or on its `}`, reads the same as
@@ -161,7 +164,7 @@ function write(record) {
 const now = () => new Date().toISOString()
 
 // ---- the script ----
-const defaults = { edit: 0, editagain: 0, replyedit: 0, startms: 0, agents: 0, shells: 0, replyagents: 0, replyshells: 0, agentms: 4000, agentsteps: 2, agenttext: 1, narrate: 0, shellms: 4000, notifyparas: 1, notifythink: 1000, ending: "done", paras: 3, tools: 0, toolms: 1500, thinking: 0, think: 1500, thinkms: 2000, replythinking: 0, gapms: 0, reply: "done", replyparas: 2, replytools: 0, replythink: 1500, disklag: 15, resultlag: 30 }
+const defaults = { edit: 0, editagain: 0, againone: 0, replyedit: 0, startms: 0, agents: 0, shells: 0, replyagents: 0, replyshells: 0, agentms: 4000, agentsteps: 2, agenttext: 1, narrate: 0, shellms: 4000, notifyparas: 1, notifythink: 1000, ending: "done", paras: 3, tools: 0, toolms: 1500, thinking: 0, think: 1500, thinkms: 2000, replythinking: 0, gapms: 0, reply: "done", replyparas: 2, replytools: 0, replythink: 1500, disklag: 15, resultlag: 30 }
 let config = null
 function parseScript(text) {
   const token = /\[script([^\]]*)\]/.exec(text)?.[1] ?? ""
@@ -275,20 +278,20 @@ function structuredPatch(file, at, before, after) {
 // `replyedit=1`: the follow-up to the first edit, on the same lines.
 const RESOLVER_FOLLOW_UP = RESOLVER_AFTER.map((line) => line.replace("hit ?? lookup(key)", "hit ?? load(key)"))
 const REPLY_EDITS = [{ name: "Edit", file: "src/resolver.ts", at: 39, size: 60, before: RESOLVER_AFTER, after: RESOLVER_FOLLOW_UP, keepFile: true }]
-async function runEdits(n, s, specs = EDITS, tag = "e") {
+async function runEdits(n, s, specs = EDITS, tag = "e", messageId) {
   for (let i = 0; i < Math.min(n, specs.length); i++) {
     const spec = specs[i]
     const id = `toolu_scripted_${turnNumber}_${tag}${i}`
     const filePath = join(cwd, spec.file)
     if (spec.name === "MultiEdit") {
-      await assistantRecord(`msg_scripted_${turnNumber}_${tag}${i}`, { type: "tool_use", id, name: "MultiEdit", input: { file_path: filePath, edits: spec.edits } }, "tool_use", s)
+      await assistantRecord(messageId ?? `msg_scripted_${turnNumber}_${tag}${i}`, { type: "tool_use", id, name: "MultiEdit", input: { file_path: filePath, edits: spec.edits } }, "tool_use", s)
       toolResult(id, `Applied ${spec.edits.length} edits to ${filePath}`, { filePath, edits: spec.edits, originalFileContents: null, structuredPatch: [], userModified: false })
       continue
     }
     const file = fillerFile(spec.size, spec.at, spec.before)
     const oldString = spec.before.join("\n")
     const newString = spec.after.join("\n")
-    await assistantRecord(`msg_scripted_${turnNumber}_${tag}${i}`, { type: "tool_use", id, name: "Edit", input: { file_path: filePath, old_string: oldString, new_string: newString, replace_all: false } }, "tool_use", s)
+    await assistantRecord(messageId ?? `msg_scripted_${turnNumber}_${tag}${i}`, { type: "tool_use", id, name: "Edit", input: { file_path: filePath, old_string: oldString, new_string: newString, replace_all: false } }, "tool_use", s)
     toolResult(id, `The file ${filePath} has been updated successfully.`, {
       filePath,
       oldString,
@@ -496,7 +499,7 @@ async function runTurn(kind) {
   if (first && s.edit) await runEdits(s.edit, s)
   if (first && s.editagain) {
     await assistantRecord(`msg_scripted_${turnNumber}_again`, { type: "text", text: "One more change to the resolver: load the project on a miss." }, null, s)
-    await runEdits(1, s, REPLY_EDITS, "r")
+    await runEdits(1, s, REPLY_EDITS, "r", s.againone ? `msg_scripted_${turnNumber}_again` : undefined)
   }
   if (!first && !notify && s.replyedit) await runEdits(s.replyedit, s, REPLY_EDITS)
   const messageId = `msg_scripted_${turnNumber}`

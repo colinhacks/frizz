@@ -30,12 +30,25 @@
 // message has: its message's `sourceId`, its key and its place among that message's edits. A comment
 // written here is the record a comment written on the original card is.
 //
+// That record also says where in its message the edit stands, `DiffAnchor.at`: how much of the message's
+// prose comes before it, which places the comment among the passage comments on that message. The card in
+// the message reads it off the page (lib/transcriptComments proseBefore). Here the message may not be drawn
+// at all, so each edit carries the words its message draws before it (`lead`), and the row measures them as
+// the page sets them (leadOffset, with ChatView's useProseLength), giving the number the original card gives
+// (Pullfrog on #263: with prose, an edit, then prose, a comment written here sorted after one on the closing
+// prose, and one written on the card before it). It counts the prose the message draws as prose; the text of
+// a card drawn before the edit in that message (a signal fence, a question, an open tool card) is not counted,
+// and the card in the message counts the part of it that is open at the time, so there the two can differ.
+//
 // Pure: the transcript draws the row (ChatView TurnChangesRow).
 
 import { stretchBounds, type FoldMsg } from "./stretchFolds.ts"
 import { stretchSignOffs } from "./signOffs.ts"
 import { editedFilesOf, type FileWritingTool } from "./toolActivity.ts"
 import { messageEditKeys, messageEdits } from "./transcriptComments.ts"
+import { splitFenceBlocks } from "./fenceBlocks.ts"
+import { splitMessageQuestions } from "./questionBlocks.ts"
+import { splitProseAttachments } from "./imagePaths.ts"
 
 type EditLike = { file: string; old: string; new: string }
 
@@ -50,14 +63,16 @@ export interface TurnMessage<T extends TurnTool = TurnTool> {
 }
 
 /** One edit of the turn, with the scope its own card's comments carry (TranscriptComments DiffCommentScope):
- *  its message, its key there and its place among that message's edits. `at` is set only where it is
- *  known without the page: 0 when nothing in its message draws prose before it (DiffAnchor.at). */
+ *  its message, its key there and its place among that message's edits. Where it stands in its message's
+ *  prose (DiffAnchor.at) is `at: 0` when nothing in the message draws words before it, and otherwise `lead`,
+ *  the text of the parts before it, for leadOffset to measure on the page. */
 export interface TurnEdit<E extends EditLike = EditLike> {
   edit: E
   sourceId?: string
   key: string
   order: number
   at?: number
+  lead?: string[]
 }
 
 /** One file the turn wrote: every edit it made to it, in order, and every call that wrote it (a call with no
@@ -106,10 +121,10 @@ export function turnChanges<T extends TurnTool>(
       // The parts in the order the message draws them, as messageEdits walks them; a message with no parts
       // draws its tool band first (ChatView ThreadMessage's legacy branch), so nothing comes before it.
       const runs = message.parts?.length ? message.parts : [{ kind: "tools", tools: message.tools }]
-      let prose = false
+      const lead: string[] = []
       for (const part of runs) {
         if (part.kind !== "tools") {
-          if (part.text?.trim()) prose = true
+          if (part.text?.trim()) lead.push(part.text)
           continue
         }
         for (const tool of part.tools ?? []) {
@@ -119,7 +134,7 @@ export function turnChanges<T extends TurnTool>(
             at.tools.push(tool)
             const scope = tool.edit ? keyed.get(tool.edit) : undefined
             if (tool.edit && scope) {
-              at.edits.push({ edit: tool.edit as NonNullable<T["edit"]>, sourceId: message.sourceId, key: scope.key, order: scope.order, ...(prose ? {} : { at: 0 }) })
+              at.edits.push({ edit: tool.edit as NonNullable<T["edit"]>, sourceId: message.sourceId, key: scope.key, order: scope.order, ...(lead.length ? { lead: [...lead] } : { at: 0 }) })
             }
           }
         }
@@ -128,4 +143,27 @@ export function turnChanges<T extends TurnTool>(
     if (files.size > 0) out.push({ start, signOff, files: [...files.values()] })
   })
   return out
+}
+
+/** The markdown blocks a message draws as prose (ChatView ProseHtml) out of the text parts before an edit
+ *  (`TurnEdit.lead`), by the splitters its renderText runs: a signal fence, a question fence and an
+ *  attachment line are cards, not prose. */
+export function leadProse(lead: readonly string[]): string[] {
+  const out: string[] = []
+  for (const text of lead) {
+    for (const block of splitFenceBlocks(text)) {
+      if (block.kind !== "prose") continue
+      for (const segment of splitMessageQuestions(block.text, true)) {
+        if (segment.kind !== "prose") continue
+        for (const part of splitProseAttachments(segment.text)) if (part.kind === "md") out.push(part.text)
+      }
+    }
+  }
+  return out
+}
+
+/** `DiffAnchor.at` for an edit drawn outside its message: the prose before it, each block measured as the
+ *  page sets it (`measure`, the length of the comment text a block's `.md-body` holds). */
+export function leadOffset(lead: readonly string[], measure: (md: string) => number): number {
+  return leadProse(lead).reduce((n, md) => n + measure(md), 0)
 }

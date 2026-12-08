@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type Dispatch, type SetStateAction, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
@@ -11,7 +11,7 @@ import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShel
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
 import { stripFrontmatter } from "../lib/markdown.ts"
-import { useMarkdownHtml, useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
+import { useMarkdownHtml, useInlineMarkdownHtml, useProseLength } from "../lib/useMarkdown.ts"
 import { splitComposerValue, splitProseAttachments } from "../lib/imagePaths.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
 import { useFramedPictureWidth } from "../lib/pictureWidth.ts"
@@ -70,7 +70,7 @@ import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
-import { turnChanges, type TurnChanges } from "../lib/turnChanges.ts"
+import { leadOffset, turnChanges, type TurnChanges } from "../lib/turnChanges.ts"
 import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
 import { showsPicture } from "../lib/messagePictures.ts"
 import { landingOffset, landingRows, opensAtRest } from "../lib/openLanding.ts"
@@ -3701,16 +3701,32 @@ function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onTogg
 // commented edit twice. Where the reader opens both copies anyway, the comment card stands at one of them,
 // the one last worked in (TranscriptComments DIFF_COPY_ATTR), and the rows tint in both.
 function TurnChangesRow({ turn, drawn }: { turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string> }) {
-  const edits = useMemo(() => turn.files.flatMap((file) => file.edits), [turn])
+  const [expanded, setExpanded] = useState(false)
+  // Each edit's place in its message's prose (DiffAnchor.at), measured as the page sets that prose, so a
+  // comment written here is ordered among the message's comments exactly as one on the card in it is. Only
+  // while the row is open, the one time its cards are drawn to write on: a long transcript has a row under
+  // every settled turn, and measuring is a markdown render per block.
+  const measure = useProseLength()
+  const edits = useMemo(() => {
+    const scoped = turn.files.flatMap((file) => file.edits)
+    if (!expanded) return scoped
+    const lengths = new Map<string, number>()
+    const length = (md: string) => lengths.get(md) ?? lengths.set(md, measure(md)).get(md)!
+    return scoped.map((edit) => (edit.lead ? { ...edit, at: leadOffset(edit.lead, length) } : edit))
+  }, [turn, expanded, measure])
   return (
     <EditsCommentScope edits={edits}>
-      <TurnChangesDisclosure turn={turn} drawn={drawn} />
+      <TurnChangesDisclosure turn={turn} drawn={drawn} expanded={expanded} setExpanded={setExpanded} />
     </EditsCommentScope>
   )
 }
 
-function TurnChangesDisclosure({ turn, drawn }: { turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string> }) {
-  const [expanded, setExpanded] = useState(false)
+function TurnChangesDisclosure({ turn, drawn, expanded, setExpanded }: {
+  turn: TurnChanges<TranscriptToolCall>
+  drawn: ReadonlySet<string>
+  expanded: boolean
+  setExpanded: Dispatch<SetStateAction<boolean>>
+}) {
   const files = useMemo<CollapsedTool[]>(() => turn.files.map((file) => (
     file.edits.length > 0
       ? { name: "Edit", detail: file.file, edits: file.edits.map((scoped) => scoped.edit), count: 1 }

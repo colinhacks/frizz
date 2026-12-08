@@ -23,9 +23,9 @@ type Api = { query: (name: string, input?: unknown) => Promise<unknown>; mutate:
 type Box = { x: number; y: number; width: number; height: number }
 type Stored = { id: string; sourceId: string; start: number; end: number; quote: string; text: string; diff?: { editKey: string; file: string; order?: number; at?: number; lines: unknown[] } }
 
-async function editingThread(api: Api): Promise<{ slug: string; boardUrl: string }> {
+async function editingThread(api: Api, knobs = ""): Promise<{ slug: string; boardUrl: string }> {
   await api.waitForHealth()
-  const { slug } = await api.mutate("dispatch", { prompt: "[script ending=done paras=2 edit=2 editagain=1 think=200 replythink=200 replyparas=1] Cache the resolver", backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
+  const { slug } = await api.mutate("dispatch", { prompt: `[script ending=done paras=2 edit=2 editagain=1 think=200 replythink=200 replyparas=1${knobs}] Cache the resolver`, backend: "claude", model: "haiku", effort: "low" }) as { slug: string }
   for (let i = 0; i < 160; i++) {
     const board = await api.query("board") as { projectSlug: string; threads: { id: string; runtime: string }[] }
     if (board.threads.find((t) => t.id === slug)?.runtime === "turn-idle") return { slug, boardUrl: `${baseUrl}/project/${board.projectSlug}` }
@@ -189,6 +189,71 @@ test("a settled turn's changed files: one row, one card per file, and a comment 
     assert.deepEqual(errors, [])
   } catch (error) {
     // What the page showed when it failed, for whoever reads the run.
+    if (shots) for (const [i, p] of (await browser.pages()).entries()) await p.screenshot({ path: `${shots}/turn-changes-failed-${process.pid}-${i}.png` }).catch(() => {})
+    throw error
+  } finally {
+    await browser.close()
+  }
+})
+
+test("an edit after prose in its message: a comment in the list stands where one on its card does", { skip: !baseUrl, timeout: 300_000 }, async () => {
+  // Pullfrog on #263. `againone=1` makes the line of prose and the follow-up edit one message, so the edit's
+  // card stands after prose in its own message. The card in the message measures that prose on the page
+  // (DiffAnchor.at); the list measures it from the words (lib/turnChanges leadOffset). Before, the list wrote
+  // no `at`, and its comment was sent after every comment on the message's prose.
+  const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
+  const api = createRpcClient(`${baseUrl}/`) as Api
+  const { slug, boardUrl } = await editingThread(api, " againone=1")
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page: Page = await browser.newPage()
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 2 })
+    const errors: string[] = []
+    await preparePage(page, errors)
+    const surface = `[data-thread-surface="${slug}"]`
+    const row = `${surface} [data-turn-changes]`
+    await page.goto(`${boardUrl}?thread=${slug}`, { waitUntil: "networkidle2" })
+    await page.waitForSelector(row, { timeout: 30_000 })
+    await page.click(`${row} > button`)
+    await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .frizz-diff`).length === 2, { timeout: 5000 }, row)
+    await page.click(`${row} .frizz-diff-header button[aria-expanded="false"]`)
+    await page.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-diff-edit]`).length === 2, { timeout: 5000 }, row)
+    const [, again] = await groups(page, row)
+    const [againKey, againMsg] = again.split("@")
+    // The list's copy is told where its edit stands, from the words before it.
+    assert.ok(Number(await page.$eval(`${row} [data-diff-edit="${againKey}"]`, (el) => el.getAttribute("data-diff-at"))) > 0, "the list's copy knows the prose before it")
+
+    const inList = `${row} [data-diff-edit="${againKey}"] [data-diff-row="4"] [data-diff-gutter]`
+    await inView(page, inList)
+    await page.click(inList)
+    await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    await page.keyboard.type("Say why a miss loads.")
+    await page.keyboard.press("Enter")
+    await page.waitForSelector("[data-comment-editor]", { hidden: true, timeout: 5000 })
+
+    // The card in its message opens itself for the pending comment; the same line, commented there.
+    const original = `${surface} [data-diff-edit="${againKey}"][data-diff-msg="${againMsg}"]:not([data-turn-changes] *)`
+    await page.waitForSelector(`${original} [data-diff-row="4"][data-comment]`, { timeout: 5000 })
+    const onOriginal = `${original} [data-diff-row="4"] [data-diff-gutter]`
+    await inView(page, onOriginal)
+    await page.click(onOriginal)
+    await page.waitForSelector("[data-comment-editor] textarea", { visible: true, timeout: 5000 })
+    await page.keyboard.type("The same line, from its own card.")
+    await page.keyboard.press("Enter")
+    let both: Stored[] = []
+    for (let i = 0; i < 50 && both.length < 2; i++) {
+      both = await stored(page)
+      if (both.length < 2) await new Promise((r) => setTimeout(r, 100))
+    }
+    assert.equal(both.length, 2)
+    const strip = ({ id: _id, text: _text, ...rest }: Stored) => rest
+    const fromCard = strip(both.find((c) => c.text.includes("own card"))!)
+    const fromList = strip(both.find((c) => c.text.includes("miss loads"))!)
+    assert.ok((fromCard.diff?.at ?? 0) > 0, `the card measured the prose before it: ${JSON.stringify(fromCard.diff)}`)
+    assert.deepEqual(fromList, fromCard, "the list's comment is the card's record, down to where the edit stands")
+    assert.deepEqual(errors, [])
+  } catch (error) {
     if (shots) for (const [i, p] of (await browser.pages()).entries()) await p.screenshot({ path: `${shots}/turn-changes-failed-${process.pid}-${i}.png` }).catch(() => {})
     throw error
   } finally {

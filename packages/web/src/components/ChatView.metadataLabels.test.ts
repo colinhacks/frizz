@@ -23,7 +23,7 @@ test("minimal tool activity is settled history with no live shimmer or spinner i
   assert.ok(block, "SettledDisclosure must exist")
   assert.match(digest, /settledToolActivityLabel\(total, editedFileCount\(tools\)\)/, "settled batches render the completed summary, including how many files the run edited")
   assert.match(digest, /<SettledDisclosure[\s\S]*"data-tool-activity-state": "settled"/, "every historical disclosure is settled presentation")
-  assert.match(source.match(/function TurnChangesDisclosure[\s\S]*?\n}/)?.[0] ?? "", /<SettledDisclosure/, "a turn's changed files draw the digest's own row")
+  assert.match(source.match(/function TurnChangesDisclosure[\s\S]*?\n}\n/)?.[0] ?? "", /<SettledDisclosure/, "a turn's changed files draw the digest's own row")
   for (const part of [digest, block]) assert.doesNotMatch(part, /shimmer-text/, "the historical disclosure must never own the live shimmer")
   assert.match(block, /className=\{`group flex w-full[^`]*gap-1/, "the disclosure keeps the full row click target and a compact label gap")
   // The focus ring's padding is cancelled in layout, so the digest is the same 20px line as the live
