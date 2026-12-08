@@ -35,7 +35,9 @@ test("a comment on a passage waits as a highlight, survives a reload, and the ne
   const browser = await launchHeadless()
   try {
     const page: Page = await browser.newPage()
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 })
+    // Wide enough for the pane's three columns beside the labeled project rail (on by default): the pane
+    // measures its 1360 on the page beside the rail (lib/threadPane.ts isPaneWide), 1360 + 224.
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 2 })
     await page.evaluateOnNewDocument(() => localStorage.removeItem("frizz.threadPanePrototype.v1"))
     const errors: string[] = []
     page.on("pageerror", (e) => errors.push(String(e)))
@@ -109,7 +111,7 @@ test("a comment on a passage waits as a highlight, survives a reload, and the ne
     assert.match(await page.$eval(`${surface} textarea[data-surface="chatComposer"], ${surface} [data-composer-box] textarea`, (el) => (el as HTMLTextAreaElement).placeholder), /note to send with your comment/)
 
     // Pointing at the passage shows its card: in the margin right of the 720 column, on the passage's line,
-    // over the artifacts rail a 1440 window shows beside it.
+    // over the artifacts rail a 1600 window shows beside it.
     const cardWords = () => page.$eval("[data-comment-popover] textarea", (el) => (el as HTMLTextAreaElement).value)
     await page.mouse.move(first.from.x + 20, first.from.y)
     await page.waitForSelector("[data-comment-popover]", { visible: true, timeout: 5000 })
