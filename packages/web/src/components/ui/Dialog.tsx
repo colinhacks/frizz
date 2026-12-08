@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { ChevronLeft, X } from "lucide-react"
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
 import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../../lib/sheetMotion.tsx"
@@ -58,6 +58,14 @@ export function Dialog({
 }) {
   const { phase, drawn, onTransitionEnd } = useDialogPhase(open)
   const contentRef = useRef<HTMLDivElement>(null)
+  // The panel as an element in state: Radix's portal draws it a pass after the dialog mounts, when an effect
+  // reading `contentRef` has already run and found nothing.
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
+  const panelRef = useCallback((node: HTMLDivElement | null) => {
+    contentRef.current = node
+    setPanel(node)
+  }, [])
+  useKeepTop(panel)
   // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
   const openerRef = useRef<Element | null>(null)
   useEffect(() => {
@@ -70,7 +78,7 @@ export function Dialog({
       <RadixDialog.Portal forceMount>
         <RadixDialog.Overlay data-sheet-phase={phase} className={`dialog-scrim fixed inset-0 ${Z_DIALOG} bg-scrim-55 backdrop-blur-[1px]`} />
         <RadixDialog.Content
-          ref={contentRef}
+          ref={panelRef}
           data-sheet-phase={phase}
           onTransitionEnd={onTransitionEnd}
           aria-modal="true"
@@ -100,7 +108,7 @@ export function Dialog({
             event.stopPropagation()
             button.click()
           }}
-          className={`dialog-panel fixed left-1/2 top-1/2 ${Z_DIALOG} flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
+          className={`dialog-panel fixed left-1/2 top-[var(--dialog-top,50%)] ${Z_DIALOG} flex -translate-x-1/2 translate-y-[var(--dialog-lift,-50%)] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
         >
           {/* The × is the dialog's one way to answer nothing: no footer carries a Cancel beside it (maintainer
               2026-11-24, held by lib/dialogFooter.guard.test.ts). So under a finger its 23px box takes a 44px
@@ -133,4 +141,58 @@ export function Dialog({
       </RadixDialog.Portal>
     </RadixDialog.Root>
   )
+}
+
+/** The gap kept between a dialog that has grown and the window's top and bottom edges. */
+const EDGE_PX = 16
+
+/**
+ * THE DIALOG'S TOP STAYS WHERE IT OPENED, and a change of height moves only its foot. It opens centered, as
+ * always; centered for good, every change of height moved its top by half the change, so its title, its ‹
+ * and its × jumped under the pointer: a settings panel paging from its list (182px) to the icon's list
+ * (346px) rose 82px, and a row that loaded late moved it again (ProjectActions.tsx). The top moves only for a
+ * dialog grown past the window's foot, by as much as keeps it inside, and a window resized centers it anew.
+ *
+ * Through `--dialog-top` and `--dialog-lift`, which the panel's centering reads with 50% and -50% as their
+ * fallbacks, so a caller that places its dialog itself (`phone:top-… phone:translate-y-0`) still wins, and
+ * the first frame, laid out before this runs, is the centered one. A ResizeObserver reports after layout and
+ * before paint, so the new top is drawn in the same frame as the new height.
+ */
+function useKeepTop(panel: HTMLDivElement | null) {
+  useLayoutEffect(() => {
+    if (!panel) return
+    let anchor: number | undefined
+    const place = () => {
+      // Layout height, before the entry's scale: the rect would read 2% short while it rises.
+      const height = panel.offsetHeight
+      const viewport = window.innerHeight
+      anchor ??= (viewport - height) / 2
+      const top = Math.max(EDGE_PX, Math.min(anchor, viewport - height - EDGE_PX))
+      // A dialog taller than the window stays centered, as it was.
+      if (height > viewport - 2 * EDGE_PX) {
+        panel.style.removeProperty("--dialog-top")
+        panel.style.removeProperty("--dialog-lift")
+        return
+      }
+      panel.style.setProperty("--dialog-top", `${top}px`)
+      panel.style.setProperty("--dialog-lift", "0px")
+    }
+    // Only for a window whose height changed: a `resize` that moves nothing would re-center a dialog that has
+    // grown, and jump it the way this exists to stop.
+    let viewportAt = window.innerHeight
+    const recenter = () => {
+      if (window.innerHeight === viewportAt) return
+      viewportAt = window.innerHeight
+      anchor = undefined
+      place()
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(panel)
+    window.addEventListener("resize", recenter)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", recenter)
+    }
+  }, [panel])
 }

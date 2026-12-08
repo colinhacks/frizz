@@ -41,7 +41,7 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 import { isGridAddress } from "../lib/router.ts"
 import { projectsPageState } from "../lib/phoneScope.ts"
 import { useIsMobile } from "../lib/mobile.ts"
-import { IconChoiceList, NameChoiceList, folderName, useIconChoices } from "./ProjectChoices.tsx"
+import { IconChoiceList, NameChoiceList, folderName, useIconChoices, useWarmIconChoices } from "./ProjectChoices.tsx"
 import { showToast } from "../store.ts"
 import { homeDirOf, shortPath } from "./MobileProjectRows.tsx"
 import { ProjectSquare, useProjectIconChange } from "./ProjectRail.tsx"
@@ -426,6 +426,7 @@ function ProjectSettingsDialog({
   // The card as the list now has it, not as the menu was opened on: the icon's rows tick what the project
   // wears, and the list's square and name follow a choice made a page in.
   const live = useProjectsList().data?.find((p) => p.id === project.id) ?? project
+  useWarmIconChoices(live)
   const [page, setPage] = useState<"settings" | ProjectSettingsPage>("settings")
   const nameField = useRef<HTMLInputElement>(null)
   const rename = useRenameProject(live, (updated) => {
@@ -462,7 +463,7 @@ function ProjectSettingsDialog({
       title={page === "icon" ? `Icon for ${live.name}` : page === "rename" ? `Rename ${live.name}` : page === "remove" ? `Remove ${live.name}?` : `${live.name} settings`}
       onBack={page === "settings" ? undefined : back}
       scrollKey={page}
-      className={`w-[440px] max-w-[92vw] ${PHONE_DIALOG}`}
+      className={`w-[440px] max-w-[92vw] max-h-[82vh] phone:max-h-none ${PHONE_DIALOG}`}
       footer={
         page === "rename" ? (
           <button

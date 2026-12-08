@@ -27,7 +27,7 @@ import {
 } from "./ProjectActions.tsx"
 import { Switch } from "./ui/Switch.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { IconChoiceList, NameChoiceList, useIconChoices } from "./ProjectChoices.tsx"
+import { IconChoiceList, NameChoiceList, useIconChoices, useWarmIconChoices } from "./ProjectChoices.tsx"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 
 // THE PHONE'S PROJECT SHEET — a project's way out to its repository and its settings (ProjectActions.tsx),
@@ -161,6 +161,8 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
 }) {
   // Its own history entry, so a phone's Back closes the sheet before it leaves the page (lib/backDismiss).
   const dismiss = useBackDismiss(onClose)
+  // The icon's list is read as the sheet opens, so its page opens on its rows (ProjectChoices.tsx).
+  useWarmIconChoices(project)
   useEffect(() => {
     registerClose(dismiss)
     return () => registerClose(null)

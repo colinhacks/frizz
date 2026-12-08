@@ -11,9 +11,9 @@
 // The two differ in one place on purpose: an icon is worn the moment its row is tapped, and a name is only
 // put in the field. A rename moves the project's address (RenameAddress says where to), so it keeps its
 // button; a picture is swapped back in one tap on the same list.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Check, Folder, Github, ImagePlus, Loader2 } from "lucide-react"
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { formatBytes } from "../lib/machineReadings.ts"
@@ -21,25 +21,84 @@ import { showToast } from "../store.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { useDevicePixelRatio } from "../lib/devicePixelRatio.ts"
 
+type IconChoices = Awaited<ReturnType<typeof rpc.projectIconChoices>>
+
+/**
+ * The list's query, keyed on what the project wears so a choice made anywhere (another tab, an upload) reads
+ * the list afresh.
+ */
+function iconChoicesQuery(project: Pick<ProjectCard, "id" | "iconVersion" | "iconIsCustom">) {
+  return {
+    queryKey: ["projectIconChoices", project.id, project.iconVersion ?? "", project.iconIsCustom ?? false],
+    queryFn: () => rpc.projectIconChoices({ id: project.id }),
+  }
+}
+
+/**
+ * Read the list as the settings open, not as the icon's page mounts: the page then opens on its rows rather
+ * than on "Looking in the project…", which a moment later grew into the list and moved the dialog under the
+ * pointer. Into the key the page reads, so the page joins the read in flight.
+ */
+export function useWarmIconChoices(project: ProjectCard) {
+  const queryClient = useQueryClient()
+  const tilePx = useTilePx()
+  useEffect(() => {
+    if (project.builtin) return
+    void queryClient.fetchQuery(iconChoicesQuery(project)).then(
+      // And each tile's picture, so the page's squares are drawn with it rather than filled a beat later.
+      (data) => { for (const choice of data.choices) new Image().src = choiceSrc(project.id, choice, tilePx) },
+      () => {},
+    )
+  }, [queryClient, project.id, project.builtin, tilePx])
+}
+
 /** The scan's images for this project, and which it wears. Home is never scanned, so it has none. */
 export function useIconChoices(project: ProjectCard) {
   const queryClient = useQueryClient()
-  const queryKey = ["projectIconChoices", project.id, project.iconVersion ?? "", project.iconIsCustom ?? false]
-  const choices = useQuery({ queryKey, queryFn: () => rpc.projectIconChoices({ id: project.id }) })
+  // THE LIST STAYS UP THROUGH A CHOICE. Wearing an icon moves the key (a new `iconVersion`), and a new key
+  // with nothing kept drew "Looking in the project…" for a frame, with "Your image" above it, before the same
+  // rows came back: the dialog shrank and grew around the row just clicked. The last list stands in until the
+  // new key's read lands.
+  const choices = useQuery({ ...iconChoicesQuery(project), placeholderData: keepPreviousData })
   const report = (cause: unknown) => showToast(cause instanceof Error ? cause.message : String(cause), { duration: 7000 })
-  const settle = (updated: ProjectCard) => {
+  const settle = (updated: ProjectCard, current: string | null) => {
+    // The new key starts with the rows already drawn and the tick on what is now worn (projectIconUse: the
+    // path picked; projectIconClear: the scan's pick, the first row), so the tick moves with the square
+    // rather than a round trip later. The mount still reads it from the server, which has the last word.
+    const shown = choices.data
+    if (shown) queryClient.setQueryData<IconChoices>(iconChoicesQuery(updated).queryKey, { ...shown, current })
     queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
     void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
   }
-  const use = useMutation({ mutationFn: (path: string) => rpc.projectIconUse({ id: project.id, path }), onSuccess: settle, onError: report })
+  const use = useMutation({
+    mutationFn: (path: string) => rpc.projectIconUse({ id: project.id, path }),
+    onSuccess: (updated, path) => settle(updated, path),
+    onError: report,
+  })
   // Back to what Frizz draws by itself: the scan's pick, or with nothing found, the monogram (Home: its glyph).
-  const clear = useMutation({ mutationFn: () => rpc.projectIconClear({ id: project.id }), onSuccess: settle, onError: report })
+  const clear = useMutation({
+    mutationFn: () => rpc.projectIconClear({ id: project.id }),
+    onSuccess: (updated) => settle(updated, choices.data?.choices[0]?.path ?? null),
+    onError: report,
+  })
   return { choices, use, clear }
 }
 
 /** A tile in the list: the picture, or the glyph of a row that is not one, on the same square. */
 /** The tile's largest size, `phone:size-9`. */
 const TILE_PX = 36
+
+/**
+ * A tile's picture at the tile's size in device pixels (36px, the phone's; the desktop's 32 shrinks it a
+ * little), as the square asks for its icon (ProjectSquare): a scan's pick is routinely a 512px logo.
+ */
+function useTilePx() {
+  return Math.round(TILE_PX * useDevicePixelRatio())
+}
+
+function choiceSrc(projectId: string, choice: IconChoices["choices"][number], tilePx: number) {
+  return `/_frizz/project-icon?id=${encodeURIComponent(projectId)}&choice=${encodeURIComponent(choice.path)}&v=${choice.version}&s=${tilePx}`
+}
 
 function Tile({ children, dashed }: { children: ReactNode; dashed?: boolean }) {
   return (
@@ -113,9 +172,7 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
   const pending = icon.use.isPending ? icon.use.variables : icon.clear.isPending ? "" : undefined
   // The project wears an upload, which is none of the scan's: it keeps a row of its own at the top while it does.
   const uploaded = project.iconIsCustom === true && data?.current == null
-  // A tile's picture at the tile's size in device pixels (36px, the phone's; the desktop's 32 shrinks it a
-  // little), as the square asks for its icon (ProjectSquare): a scan's pick is routinely a 512px logo.
-  const tilePx = Math.round(TILE_PX * useDevicePixelRatio())
+  const tilePx = useTilePx()
   return (
     <div className="flex flex-col" data-project-icon-choices="">
       {uploaded ? (
@@ -131,7 +188,7 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
             visual={
               <Tile>
                 <img
-                  src={`/_frizz/project-icon?id=${encodeURIComponent(project.id)}&choice=${encodeURIComponent(choice.path)}&v=${choice.version}&s=${tilePx}`}
+                  src={choiceSrc(project.id, choice, tilePx)}
                   alt=""
                   className="size-full object-contain"
                 />
