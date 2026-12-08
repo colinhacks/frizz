@@ -35,7 +35,7 @@ import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
-import type { NotInstalledAgent } from "../lib/notInstalledAgents.ts"
+import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups: "a grade-out version after the model name in the left
@@ -314,6 +314,11 @@ function DesktopProfileGridSelector({
                         <span aria-hidden="true">· </span>Not signed in
                       </span>
                     )}
+                    {group.install && (
+                      <span data-profile-grid-group-not-installed className="font-normal">
+                        <span aria-hidden="true">· </span>Not installed
+                      </span>
+                    )}
                   </RadixMenu.Label>
                   {agentSettings && (group.id === "claude" || group.id === "codex") && (
                     <AgentSettingsPopover
@@ -324,7 +329,9 @@ function DesktopProfileGridSelector({
                   )}
                 </div>
               )}
-              {group.layout === "dropdown" ? (
+              {group.install ? (
+                <InstallLinkRow label={group.label} install={group.install} typography={typography} />
+              ) : group.layout === "dropdown" ? (
                 <ProfileGridDropdownRow
                   group={group}
                   value={value}
@@ -772,7 +779,32 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
   )
 }
 
-// The menu's foot: the agents Frizz supports that this machine lacks, as one quiet "Not installed" row whose
+// An always-named agent this machine lacks (ProfileGridGroup.install): one muted row under its grayed name,
+// linking to its install page beside the command Frizz looks for, where its models would be.
+function InstallLinkRow({ label, install, typography }: {
+  label: string
+  install: NonNullable<ProfileGridGroup["install"]>
+  typography: string
+}) {
+  const body = (
+    <>
+      <span className="min-w-0 truncate">Install</span>
+      <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{install.command}</code>
+    </>
+  )
+  const row = `flex w-max max-w-full min-w-0 select-none items-baseline gap-3 rounded-md px-1.5 py-1 text-left text-muted-65 no-underline outline-none ${typography}`
+  return install.homepage ? (
+    <RadixMenu.Item asChild className={`${row} cursor-pointer data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg`}>
+      <a data-profile-grid-install="" href={install.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${label}. Frizz runs ${install.command} from PATH`}>
+        {body}
+      </a>
+    </RadixMenu.Item>
+  ) : (
+    <div data-profile-grid-install="" className={row} title={`Frizz runs ${install.command} from PATH`}>{body}</div>
+  )
+}
+
+// The menu's foot: the agents Frizz supports that this machine lacks, as one quiet "Other agents" row whose
 // submenu links each to its install page. Read-only, like the "Other models" row it is drawn after the fashion of, and in a
 // submenu so the grid above never grows by nine rows the operator cannot pick.
 function NotInstalledRow({ agents, typography, menuZClass }: {
@@ -792,12 +824,12 @@ function NotInstalledRow({ agents, typography, menuZClass }: {
           className="group flex w-full cursor-pointer select-none outline-none"
         >
           <span className={`profile-grid-dropdown flex h-6 items-center gap-[3px] rounded border border-transparent px-1 text-left text-muted-65 transition-colors ${typography} group-data-[highlighted]:border-border group-data-[highlighted]:bg-panel-2 group-data-[highlighted]:text-fg group-data-[highlighted]:outline group-data-[highlighted]:outline-1 group-data-[highlighted]:outline-offset-1 group-data-[highlighted]:outline-fg/55 group-data-[state=open]:border-border group-data-[state=open]:bg-panel-2 group-data-[state=open]:text-fg`}>
-            Not installed
+            {OTHER_AGENTS_LABEL}
             <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
           </span>
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
-          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Not installed" className={subContent}>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className={subContent}>
             {agents.map((agent) => (
               <RadixMenu.Item key={agent.id} asChild className={item}>
                 <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>

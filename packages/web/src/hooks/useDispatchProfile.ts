@@ -49,11 +49,11 @@ export function useDispatchProfile(): {
   // The same for each ACP agent's group: its listed models, read only once that agent is chosen or its
   // list is opened (hooks/useAcpAgentModels.ts), and the saved slug.
   acp: AcpAgentModelLists & { saved?: string }
-  // The same for Antigravity's group, which the menu has only when `agy` is installed: its listed models,
+  // The same for Antigravity's group, which the menu always names (grayed with its install link when `agy` is missing): its listed models,
   // read only once Antigravity is chosen or its list is opened (hooks/useAntigravityModels.ts), and the
   // saved profile.
-  antigravity: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean }
-  // The agents Frizz can run that are not on the server's PATH, which the model menu names at its foot.
+  antigravity: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean; answered: boolean }
+  // The ACP agents Frizz can run that are not on the server's PATH, which the model menu names at its foot.
   notInstalled: readonly NotInstalledAgent[]
   // Asks the server again which agents are on its PATH, for a model menu that has just opened: both reads stay
   // cached while the prompt box is mounted, so a CLI installed since would otherwise stay "Not installed".
@@ -137,11 +137,12 @@ export function useDispatchProfile(): {
   const antigravitySavedEffort = antigravityChosen ? resolved.effort : undefined
   const antigravity = useMemo(() => ({
     installed: antigravityInstalled.installed,
+    answered: antigravityInstalled.answered,
     models: antigravityModels.models,
     loading: antigravityModels.loading,
     ...(antigravitySavedModel !== undefined ? { saved: { model: antigravitySavedModel, effort: antigravitySavedEffort } } : {}),
     onRequestOptions: antigravityModels.request,
-  }), [antigravityInstalled.installed, antigravityModels.models, antigravityModels.loading, antigravityModels.request, antigravitySavedModel, antigravitySavedEffort])
+  }), [antigravityInstalled.installed, antigravityInstalled.answered, antigravityModels.models, antigravityModels.loading, antigravityModels.request, antigravitySavedModel, antigravitySavedEffort])
 
   const acpAgentIds = useMemo(() => acpList.filter((agent) => agent.available && !agent.native).map((agent) => agent.id), [acpList])
   const acpModels = useAcpAgentModels(project, acpAgentIds, resolved?.backend === "acp" ? resolved.acpAgentId : undefined)
@@ -155,8 +156,7 @@ export function useDispatchProfile(): {
     [claudeSignedOut, codexSignedOut],
   )
 
-  const antigravityAnswer = antigravityInstalled.answered ? antigravityInstalled.installed : undefined
-  const notInstalled = useMemo(() => notInstalledAgents(acpList, antigravityAnswer), [acpList, antigravityAnswer])
+  const notInstalled = useMemo(() => notInstalledAgents(acpList), [acpList])
   const recheckInstalled = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: scopedKey(["acpAgents"], project) })
     void queryClient.invalidateQueries({ queryKey: scopedKey(["antigravityInstalled"], project) })

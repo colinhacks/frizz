@@ -16,7 +16,7 @@ import {
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
 import { effortLabel } from "../lib/options.ts"
-import type { NotInstalledAgent } from "../lib/notInstalledAgents.ts"
+import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -430,6 +430,25 @@ export function MobileModelSheet({
                   <GroupMarks group={group} />
                 </div>
               )
+              // An always-named agent this machine lacks: its install link where its models would be
+              // (ProfileGridSelector InstallLinkRow).
+              if (group.install) {
+                const body = (
+                  <>
+                    <span className="min-w-0 flex-1 truncate">Install</span>
+                    <code className="shrink-0 font-mono text-[13px] normal-case tracking-normal text-muted [font-variant-caps:normal]">{group.install.command}</code>
+                  </>
+                )
+                const installRow = "flex min-h-[48px] w-full items-baseline gap-3 px-[18px] py-3 text-[15.5px] text-muted no-underline"
+                return (
+                  <div key={group.id} className={gi > 0 ? "border-t border-border" : ""}>
+                    {heading}
+                    {group.install.homepage
+                      ? <a data-mobile-model-install={group.id} href={group.install.homepage} target="_blank" rel="noopener noreferrer" className={`${installRow} active:bg-hover`}>{body}</a>
+                      : <div data-mobile-model-install={group.id} className={installRow}>{body}</div>}
+                  </div>
+                )
+              }
               if (group.layout === "dropdown") {
                 // The desktop trigger's model: the checked one when this group holds it, else the group's
                 // configured model (ProfileGridDropdownRow).
@@ -544,12 +563,12 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
         className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover"
       >
         <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted">
-          <span className="min-w-0 flex-1 truncate">Not installed</span>
+          <span className="min-w-0 flex-1 truncate">{OTHER_AGENTS_LABEL}</span>
           <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
         </span>
       </button>
       {open && (
-        <ul aria-label="Not installed" className="pb-2">
+        <ul aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className="pb-2">
           {agents.map((agent) => {
             const body = (
               <>
@@ -576,6 +595,7 @@ function GroupMarks({ group }: { group: ProfileGridGroup }) {
     <>
       {group.experimental && <ExperimentalChip className="shrink-0" />}
       {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
+      {group.install && <span data-mobile-model-group-not-installed className="shrink-0 text-[12.5px] font-normal text-muted">Not installed</span>}
     </>
   )
 }

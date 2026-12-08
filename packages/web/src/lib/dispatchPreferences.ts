@@ -2,6 +2,8 @@ import {
   acpAgentIdFromModel,
   acpModelIdFromModel,
   acpModelSlug,
+  ANTIGRAVITY_COMMAND,
+  ANTIGRAVITY_INSTALL_URL,
   ANTIGRAVITY_MODEL_PREFIX,
   OPENCODE_MODEL_PREFIX,
   opencodeModelSlug,
@@ -108,16 +110,33 @@ export function dispatchProfileGroups(
   signedOut: readonly string[] = [],
   // Each ACP agent's listed models (hooks/useAcpAgentModels.ts) and the saved slug, for its dropdown group.
   acp?: AcpAgentModelLists & { saved?: string },
-  // Antigravity's listed models and the saved profile, for its dropdown group (lib/antigravityProfile.ts).
-  // The group is there only when `agy` is installed.
-  antigravity?: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean },
+  // Antigravity's listed models and the saved profile, for its group (lib/antigravityProfile.ts). `answered`
+  // is whether the server has said if `agy` is installed: until it has, or when the read failed, the group is
+  // left out rather than offered for install.
+  antigravity?: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean; answered?: boolean },
 ): ProfileGridGroup[] {
-  // Only the agents actually on the server's PATH get a row: the catalogue lists eight, and a grid of
-  // "not installed" rows would bury the two the operator has. A SAVED agent that has since gone
-  // missing surfaces through resolveDispatchPreferences's `modelAvailable`, not through a row here.
+  // Antigravity and OpenCode are always named, installed or not, each in its own place (maintainer
+  // 2026-12-08: "at least antigravity and opencode should always show up … they're big"); missing, the group
+  // is grayed with its install link (`install`). The ACP long tail gets a row only when it is on the server's
+  // PATH: the catalogue lists eight, and a grid of "not installed" rows would bury the two the operator has.
+  // Those the menu names under one "Other agents" row at its foot instead (lib/notInstalledAgents.ts). A
+  // SAVED agent that has since gone missing surfaces through resolveDispatchPreferences's `modelAvailable`.
   //
   // An agent marked `native` runs on Frizz's own backend for it here, so it has that row instead.
   const opencodeNative = acpAgents.some((agent) => agent.native && agent.available)
+  // Missing from PATH, OpenCode keeps its place. Present but below the native minimum, it is an ACP group
+  // below (catalogue order puts it first there), so it has no slot here.
+  const opencodeMissing = acpAgents.find((agent) => agent.id === "opencode" && !agent.available)
+  const antigravityGroup = antigravity?.installed
+    ? antigravityProfileGroup(antigravity)
+    : antigravity?.answered
+      ? missingAgentGroup("antigravity", "Antigravity", { command: ANTIGRAVITY_COMMAND, homepage: ANTIGRAVITY_INSTALL_URL })
+      : undefined
+  const opencodeGroup = opencodeNative
+    ? opencodeProfileGroup(opencode ?? {})
+    : opencodeMissing
+      ? missingAgentGroup("opencode", "OpenCode", { command: opencodeMissing.command, ...(opencodeMissing.homepage ? { homepage: opencodeMissing.homepage } : {}) })
+      : undefined
   // Each agent is a group of its own under its own name, holding a model dropdown (lib/acpProfile.ts).
   const acpGroups = acpAgents.filter((agent) => agent.available && !agent.native).map((agent) => acpProfileGroup({
     agent,
@@ -142,11 +161,16 @@ export function dispatchProfileGroups(
       })),
     },
     codexProfileGroupFromModels({ models: codexModels, signedOut: signedOut.includes("codex") }),
-    ...(antigravity?.installed ? [antigravityProfileGroup(antigravity)] : []),
-    ...(opencodeNative ? [opencodeProfileGroup(opencode ?? {})] : []),
+    ...(antigravityGroup ? [antigravityGroup] : []),
+    ...(opencodeGroup ? [opencodeGroup] : []),
     ...acpGroups,
   ]
   return firstGroup ? [...groups.filter((group) => group.id === firstGroup), ...groups.filter((group) => group.id !== firstGroup)] : groups
+}
+
+// An always-named agent this machine lacks: its name, grayed, and its install link in place of models.
+function missingAgentGroup(id: string, label: string, install: NonNullable<ProfileGridGroup["install"]>): ProfileGridGroup {
+  return { id, label, experimental: true, options: [], install }
 }
 
 export function resolveDispatchPreferences(

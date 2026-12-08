@@ -229,3 +229,28 @@ test("a provider whose account is signed out is marked, and its models stay list
   // Only the two providers Frizz reads an account for can be marked.
   assert.deepEqual(dispatchProfileGroups(models, [], [], undefined, undefined, ["claude", "codex", "acp"]).filter((group) => group.signedOut).map((group) => group.id), ["claude", "codex"])
 })
+
+test("Antigravity and OpenCode keep their places when missing, with nothing to pick and their install pages", () => {
+  const missingOpencode = { id: "opencode", label: "OpenCode", command: "opencode", available: false, homepage: "https://opencode.ai" }
+  const gemini = { id: "gemini", label: "Gemini CLI", command: "gemini", available: false }
+  const groups = dispatchProfileGroups(models, [missingOpencode, gemini], [], undefined, undefined, [], undefined, { installed: false, answered: true })
+  assert.deepEqual(groups.map((group) => group.id), ["claude", "codex", "antigravity", "opencode"])
+  for (const id of ["antigravity", "opencode"]) {
+    const group = groups.find((candidate) => candidate.id === id)!
+    assert.equal(group.options.length, 0)
+    assert.match(group.install?.homepage ?? "", /^https:\/\//)
+  }
+  assert.equal(groups.find((group) => group.id === "antigravity")?.install?.command, "agy")
+  assert.equal(groups.find((group) => group.id === "opencode")?.install?.command, "opencode")
+})
+
+test("Antigravity is left out until the server has answered whether agy is installed", () => {
+  assert.deepEqual(dispatchProfileGroups(models, [], [], undefined, undefined, [], undefined, { installed: false }).map((group) => group.id), ["claude", "codex"])
+})
+
+test("an installed OpenCode below the native minimum is its ACP group, with no missing slot beside it", () => {
+  const acpOpencode = { id: "opencode", label: "OpenCode", command: "opencode", available: true }
+  const groups = dispatchProfileGroups(models, [acpOpencode])
+  assert.deepEqual(groups.map((group) => group.id), ["claude", "codex", "acp:opencode"])
+  assert.equal(groups.some((group) => group.install), false)
+})
