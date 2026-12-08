@@ -213,7 +213,11 @@ function PaletteDialog() {
           {phone ? (
             // THE PHONE'S WAY OUT. Back closes the palette too (PaletteBackEntry), but an iPhone's home-screen
             // app has no Back, and the open list leaves no scrim to tap. The ← every phone layer leaves by
-            // (MobileThreadHeader), in the glass's place, so the field keeps its edge.
+            // (MobileThreadHeader), in the glass's place and at the palette's own scale: 18px, not the
+            // header's 21px, whose ink crowded the placeholder to 9px. Its 44px target reaches past the glass's
+            // 16px box on both sides, and the margins hand that room back, so its ink starts on the rows' icon
+            // rail and the field stays on their label rail. Half a pixel down centers its ink on the 16px
+            // placeholder's cap band (ink-align.mjs at 390px, 2026-12-07: -0.50px before, dark and light).
             <button
               type="button"
               aria-label="Back"
@@ -222,9 +226,9 @@ function PaletteDialog() {
                 e.stopPropagation()
                 close()
               }}
-              className="-ml-3 flex size-11 shrink-0 items-center justify-center rounded-full text-fg/85 outline-none active:bg-hover"
+              className="-ml-[13px] -mr-[15px] flex size-11 shrink-0 items-center justify-center rounded-full text-fg/90 outline-none active:bg-hover focus-visible:bg-hover"
             >
-              <ArrowLeft size={20} strokeWidth={2} />
+              <ArrowLeft size={18} strokeWidth={2} className="translate-y-[0.5px]" />
             </button>
           ) : (
             // Half a pixel down onto the 14px input placeholder's cap band (measured 2026-12-01 with ink-align.mjs:
