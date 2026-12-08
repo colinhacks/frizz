@@ -4,7 +4,7 @@ import { normalizeThreadLabel, sortThreadLabels, threadLabelProblem, type Thread
 import { rpc } from "../api/rpc.ts"
 import { useBoardLabels } from "../hooks.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
-import { labelStyle } from "../lib/threadLabels.ts"
+import { useLabelStyle } from "../lib/threadLabels.ts"
 import { showToast } from "../store.ts"
 import { Tooltip } from "./Tooltip.tsx"
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
@@ -16,6 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/Popover.tsx"
 
 /** One label as a pill: its name on a wash of its color. */
 export function LabelPill({ name }: { name: string }) {
+  const labelStyle = useLabelStyle()
   return (
     <span
       data-label-pill={name}
@@ -32,6 +33,9 @@ export function ThreadLabelPills({ thread }: { thread: ThreadView }) {
   const labels = useShownLabels(thread)
   if (labels.length === 0) return null
   return (
+    // Centered on the facts line as it is: a pill's word sits within 0.4px of the baseline of the words beside
+    // it, and its box 0.6px above their cap band (measured 2026-12-08, sans 11px, both themes). A 1px lift
+    // put the word 1.4px high.
     <span data-thread-labels className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
       {labels.map((name) => <LabelPill key={name} name={name} />)}
     </span>
@@ -112,6 +116,7 @@ export function LabelPickerButton({ thread }: { thread: ThreadView }) {
 
 function LabelPicker({ thread }: { thread: ThreadView }) {
   const catalog = useBoardLabels()
+  const labelStyle = useLabelStyle()
   const on = useShownLabels(thread)
   const [query, setQuery] = useState("")
   const input = useRef<HTMLInputElement>(null)
@@ -184,7 +189,8 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
             className="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left text-[12.5px] text-fg/80 outline-none hover:bg-panel-2 hover:text-fg focus-visible:bg-panel-2"
           >
             <span className="flex w-4 shrink-0 items-center justify-center text-muted-70">
-              <Plus aria-hidden size={13} />
+              {/* 0.88px below "Create"'s cap band when centered (measured 2026-12-08). */}
+              <Plus aria-hidden size={13} className="-translate-y-[0.75px]" />
             </span>
             <span className="min-w-0 flex-1 truncate">
               Create <span className="label-pill ml-0.5 rounded-full px-[6px] py-[1px] text-[11px] font-medium" style={labelStyle(typed)}>{typed}</span>

@@ -1,7 +1,8 @@
-import { useMemo } from "react"
+import { useCallback, useMemo } from "react"
 import { proxy, useSnapshot } from "valtio"
 import type { CSSProperties } from "react"
 import type { ThreadView } from "@frizz/shared"
+import { useBoardLabels } from "../hooks.ts"
 import { bandScope } from "./sidebarBands.ts"
 
 // THREAD LABELS in the browser (shared thread-labels.ts has what a label is). Two things live here: the
@@ -29,9 +30,30 @@ export function labelHue(name: string): number {
   return HUES[hash(name) % HUES.length]!
 }
 
-/** The style that hands a `.label-dot` or `.label-pill` its hue. */
-export function labelStyle(name: string): CSSProperties {
-  return { "--label-h": String(labelHue(name)) } as CSSProperties
+/**
+ * Every label on a board with a hue of its own: its name's, unless a name before it (alphabetically) already
+ * holds that one, when it takes the next free hue in HUES' order. Ten hues hashed blind gave two of seven
+ * labels the same amber on the first board shot. Past ten labels hues repeat, as they must.
+ */
+export function boardLabelHues(names: readonly string[]): Map<string, number> {
+  const hues = new Map<string, number>()
+  const taken = new Set<number>()
+  for (const name of [...new Set(names)].sort((a, b) => a.localeCompare(b))) {
+    const start = hash(name) % HUES.length
+    let pick = start
+    for (let step = 0; step < HUES.length && taken.has(pick); step++) pick = (start + step + 1) % HUES.length
+    taken.add(pick)
+    if (taken.size === HUES.length) taken.clear()
+    hues.set(name, HUES[pick]!)
+  }
+  return hues
+}
+
+/** The style that hands a `.label-dot` or `.label-pill` its hue: the board's, or the name's alone for a label the board does not list yet. */
+export function useLabelStyle(): (name: string) => CSSProperties {
+  const catalog = useBoardLabels()
+  const hues = useMemo(() => boardLabelHues(catalog.map((l) => l.name)), [catalog])
+  return useCallback((name: string) => ({ "--label-h": String(hues.get(name) ?? labelHue(name)) }) as CSSProperties, [hues])
 }
 
 // THE SIDEBAR'S LABEL FILTER: the labels the rail is narrowed to, remembered per project like the band

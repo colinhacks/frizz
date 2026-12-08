@@ -5,7 +5,7 @@ import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, 
 import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
-import { labelStyle, setLabelFilter, toggleLabelFilter } from "../lib/threadLabels.ts"
+import { setLabelFilter, toggleLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
 import { Tooltip } from "./Tooltip.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
@@ -85,6 +85,7 @@ export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup;
  * chips does not change shape the first time a thread is labeled (AGENTS.md § Controls stay put).
  */
 function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; filter: readonly string[] }) {
+  const labelStyle = useLabelStyle()
   // A label the filter still holds after its last thread dropped it stays listed, at 0, so it can be unchecked.
   const listed = [...catalog, ...filter.filter((name) => !catalog.some((l) => l.name === name)).map((name) => ({ name, count: 0 }))]
   const empty = listed.length === 0
@@ -98,15 +99,19 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
       data-filtered={filter.length > 0 || undefined}
       className={`${CHIP} disabled:cursor-default disabled:opacity-45 disabled:hover:bg-transparent data-[filtered]:border-fg/25 data-[filtered]:bg-hover-strong`}
     >
-      <span className="-mr-[1.5px] flex shrink-0 items-center text-muted-70">
-        <Tag size={13} aria-hidden />
+      {/* MEASURED 2026-12-08 (sans, dark and light): lucide's Tag paints nearer its box's edges than the order
+          chip's arrows, so it takes no `-mr-[1.5px]` (tag → word 7.0px of ink, as theirs read), and its ink sat
+          0.75px below the word's cap band, so it is lifted that much. */}
+      <span className="flex shrink-0 items-center text-muted-70">
+        <Tag size={13} aria-hidden className="-translate-y-[0.75px]" />
       </span>
       {filter.length === 0 ? (
         <span className="min-w-0 truncate">Labels</span>
       ) : (
-        <span className="flex min-w-0 items-center gap-1.5">
+        // A dot belongs to its word (3px apart) more than to the next label (7px): measured ink 4.0 / 7.75.
+        <span className="flex min-w-0 items-center gap-[7px]">
           {shown.map((name) => (
-            <span key={name} className="flex min-w-0 items-center gap-1">
+            <span key={name} className="flex min-w-0 items-center gap-[3px]">
               <span aria-hidden className="label-dot h-[7px] w-[7px] shrink-0 rounded-full" style={labelStyle(name)} />
               <span className="min-w-0 truncate">{name}</span>
             </span>
