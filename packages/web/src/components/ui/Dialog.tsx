@@ -65,8 +65,9 @@ export function Dialog({
     contentRef.current = node
     setPanel(node)
   }, [])
-  // A caller that sets the height itself (the folder browser's `h-[…]`, a phone keyboard's `style.height`) keeps it.
-  const glides = style?.height === undefined && !/(^|\s)h-/.test(className)
+  // A caller that sets the height itself, at any breakpoint (the folder browser's `h-[…]`, a phone keyboard's
+  // `style.height`), keeps it.
+  const glides = style?.height === undefined && !/(^|[\s:])h-/.test(className)
   useGlideHeight(panel, glides)
   // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
   const openerRef = useRef<Element | null>(null)
@@ -161,22 +162,27 @@ export function Dialog({
 function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
   useLayoutEffect(() => {
     if (!panel || !enabled) return
+    // The parts, never the panel: the panel's own height moves on every frame of a glide. The window is
+    // watched instead, for a `max-h` in `vh`.
     const resize = new ResizeObserver(() => glide())
-    const watch = () => {
-      resize.disconnect()
-      resize.observe(panel)
-      for (const part of panel.children) {
-        if (part instanceof HTMLElement && part.hasAttribute("data-dialog-body")) {
-          for (const child of part.children) resize.observe(child)
-        } else resize.observe(part)
-      }
-    }
-    // A page change remounts the body, and a row may come or go: what is watched follows.
+    // A page change remounts the body, and a row may come or go in the panel or the body: what is watched follows.
     const mutations = new MutationObserver(() => {
       watch()
       glide()
     })
-    mutations.observe(panel, { childList: true })
+    const watch = () => {
+      resize.disconnect()
+      mutations.disconnect()
+      mutations.observe(panel, { childList: true })
+      for (const part of panel.children) {
+        if (part instanceof HTMLElement && part.hasAttribute("data-dialog-body")) {
+          mutations.observe(part, { childList: true })
+          for (const child of part.children) resize.observe(child)
+        } else resize.observe(part)
+      }
+    }
+    const onWindowResize = () => glide()
+    window.addEventListener("resize", onWindowResize)
     let body: HTMLElement | null = null
     const settle = (event: TransitionEvent) => {
       // A glide cut short by the next one ends on that one's transitionend instead.
@@ -193,7 +199,8 @@ function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
         natural += part === body ? contentHeight(part) : part.offsetHeight
       }
       const cap = Number.parseFloat(getComputedStyle(panel).maxHeight)
-      const target = Math.round(Number.isFinite(cap) ? Math.min(natural, cap) : natural)
+      // Up, not to the nearest: a height a fraction short of the content would leave the body scrollable by that fraction.
+      const target = Math.ceil(Number.isFinite(cap) ? Math.min(natural, cap) : natural)
       if (target === current) return
       const first = current === undefined
       current = target
@@ -206,6 +213,8 @@ function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
     return () => {
       resize.disconnect()
       mutations.disconnect()
+      window.removeEventListener("resize", onWindowResize)
+      body?.style.removeProperty("overflow-y")
       panel.removeEventListener("transitionend", settle)
       panel.removeEventListener("transitioncancel", settle)
       panel.style.removeProperty("height")
