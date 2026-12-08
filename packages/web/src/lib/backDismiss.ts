@@ -118,6 +118,19 @@ function pushLayerEntry(): number {
   return token
 }
 
+// A LAYER OPENED WHILE ANOTHER'S BACK IS ON ITS WAY WAITS FOR IT TO LAND before it takes its entry. The
+// Back is a task away, and an entry pushed in between was the one it popped: the comment sheet's Ask aside
+// is accepted, the answer's sheet comes up and pushes, then the comment sheet's own Back lands on the
+// answer's entry and closes it, and the comment's entry is left for the next Back, which closed the thread
+// (review on colinhacks/frizz#265). Only `useBackDismiss` layers count: theirs is the Back a dismissal asks
+// for, and it always lands (or its fallback finishes it).
+let backsInFlight = 0
+const whenBacksLand: (() => void)[] = []
+function backLanded(): void {
+  backsInFlight = Math.max(0, backsInFlight - 1)
+  if (backsInFlight === 0) for (const push of whenBacksLand.splice(0)) push()
+}
+
 export function useBackDismiss(onDismissed: () => void): (then?: () => void) => void {
   const dismissedRef = useRef(onDismissed)
   dismissedRef.current = onDismissed
@@ -128,10 +141,22 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
   // leave the sheet stuck open; the fallback finishes it by hand.
   const fallbackRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
+  // This layer's own Back is counted in `backsInFlight` until it lands, once.
+  const inFlightRef = useRef(false)
+  const landed = useCallback(() => {
+    if (!inFlightRef.current) return
+    inFlightRef.current = false
+    // Landed on an entry a closed layer left behind, the Back is still going: stepOffStaleLayerEntries
+    // steps on past it, and an entry pushed now is the one that step pops. Wait for where it stops.
+    if (onStaleLayerEntry()) afterBack(backLanded)
+    else backLanded()
+  }, [])
+
   const finish = useCallback(() => {
     if (doneRef.current) return
     doneRef.current = true
     clearTimeout(fallbackRef.current)
+    landed()
     dismissedRef.current()
     const then = thenRef.current
     thenRef.current = null
@@ -147,31 +172,44 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
   const backingRef = useRef(false)
 
   useEffect(() => {
-    const token = pushLayerEntry()
-    tokenRef.current = token
+    let token = 0
+    let gone = false
     const onPop = () => {
       if (currentToken() !== token) finish()
     }
-    window.addEventListener("popstate", onPop)
+    const push = () => {
+      if (gone) return
+      token = pushLayerEntry()
+      tokenRef.current = token
+      window.addEventListener("popstate", onPop)
+    }
+    if (backsInFlight > 0) whenBacksLand.push(push)
+    else push()
     return () => {
+      gone = true
       window.removeEventListener("popstate", onPop)
       clearTimeout(fallbackRef.current)
+      landed()
+      if (!token) return
       // Unmounted by its owner without a Back (the page under it went away): take our entry off if it
       // is still the current one, so it does not sit in the history as a dead step.
       if (currentToken() === token && !backingRef.current) history.back()
       liveTokens.delete(token)
     }
-  }, [finish])
+  }, [finish, landed])
 
   return useCallback((then?: () => void) => {
     if (doneRef.current) return
     if (then) thenRef.current = then
     if (backingRef.current) return
-    if (currentToken() !== tokenRef.current) {
+    // No entry yet (still waiting on another layer's Back), or one a navigation already replaced.
+    if (!tokenRef.current || currentToken() !== tokenRef.current) {
       finish()
       return
     }
     backingRef.current = true
+    inFlightRef.current = true
+    backsInFlight++
     history.back()
     fallbackRef.current = setTimeout(finish, 400)
   }, [finish])

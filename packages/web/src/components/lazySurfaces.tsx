@@ -118,8 +118,10 @@ export const ChangelogDrawer = lazySurface("ChangelogDrawer", () => null)
 // placeholder under its real package switch, where the view's wait for its rows takes over from it.
 export const ChangelogView = lazySurface("ChangelogView", (props) => <ChangelogSkeleton nav={props.nav as ChangelogNav} />)
 export const ThreadActionsSheet = lazySurface("ThreadActionsSheet", () => null)
-// Ask aside's answer over the prompt box (ThreadComposerBox): nothing is drawn until the panel lands.
+// Ask aside's answer over the prompt box (ThreadComposerBox), and a phone's sheet of it: nothing is drawn
+// until the panel lands.
 export const AsideAnswer = lazySurface("AsideAnswer", () => null)
+export const AsideSheet = lazySurface("AsideSheet", () => null)
 
 const LazyLightboxHost = lazySurface("LightboxHost", () => null)
 /** The image viewer's host (PageHosts): nothing at all until a picture is opened, then the viewer, from
