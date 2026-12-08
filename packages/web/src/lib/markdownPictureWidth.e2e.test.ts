@@ -49,9 +49,14 @@ test("a Markdown picture asks for its frame's width, a wider copy when the frame
     const asked: string[] = []
     const sized: string[] = []
     const portrait: string[] = []
+    const attached: string[] = []
     await page.setRequestInterception(true)
     page.on("request", (request) => {
       if (!request.url().includes("/local-image?path=")) return void request.continue()
+      if (request.url().includes("attached-portrait.png")) {
+        attached.push(request.url())
+        return void request.respond({ status: 200, contentType: "image/png", body: PORTRAIT_PNG })
+      }
       if (request.url().includes("portrait.png")) {
         portrait.push(request.url())
         return void request.respond({ status: 200, contentType: "image/png", body: PORTRAIT_PNG })
@@ -130,6 +135,20 @@ test("a Markdown picture asks for its frame's width, a wider copy when the frame
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     assert.equal(portrait.length, 1, "scrolling to it fetched it once")
     assert.deepEqual(await box(block), blockHeld, "the BlockImage's arrival changed the box it held")
+
+    // The same portrait as a photo in the human's own message, whose column shrinks to fit what it holds:
+    // a percentage in the box's width reserved nothing there, so it drew 0×0 until its file arrived.
+    const human = "[data-human-attachment] img[data-local-path]"
+    assert.deepEqual(attached, [], "the attached photo was fetched before it was scrolled to")
+    const humanHeld = await box(human)
+    assert.deepEqual(humanHeld, { width: 140, height: 420 }, "the attached photo held no box before its file")
+    await page.$eval(human, (img) => img.scrollIntoView())
+    await page.waitForFunction((sel) => {
+      const img = document.querySelector<HTMLImageElement>(sel)
+      return !!img && img.complete && img.naturalWidth > 0
+    }, {}, human)
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.deepEqual(await box(human), humanHeld, "the attached photo's arrival changed the box it held")
     assert.deepEqual(pageErrors, [])
   } finally {
     await browser.close()
