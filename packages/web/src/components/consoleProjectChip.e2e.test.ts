@@ -39,7 +39,8 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 
     // On the text's first line, at its left edge, inside the line's band: the textarea indents its first line
     // past the chip, so the placeholder starts beside it rather than under it. The status row above keeps only
-    // the house at its left end, and the box stands as tall as a project's.
+    // the house at its left end, after the project sidebar's show/hide button (drawn with the rail off too,
+    // StatusRow.tsx ProjectRailToggle), and the box stands as tall as a project's.
     const place = await page.evaluate((chip) => {
       const box = document.querySelector("[data-composer-box]")!
       const row = document.querySelector("[data-status-row]")!
@@ -52,7 +53,10 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
       const lineBottom = lineTop + parseFloat(style.lineHeight)
       const textLeft = t.left + parseFloat(style.paddingLeft)
       return {
-        rowLeads: row.firstElementChild!.matches('a[aria-label="Projects"]') && row.firstElementChild!.getAttribute("href") === "/?home=projects",
+        rowLeads: (() => {
+          const marks = [...row.querySelectorAll("a, button")]
+          return marks[0]!.matches("[data-project-rail-toggle]") && marks[1]!.matches('a[aria-label="Projects"]') && marks[1]!.getAttribute("href") === "/?home=projects"
+        })(),
         rowHasChip: row.querySelector(chip) !== null,
         inBox: box.contains(button),
         onFirstLine: c.top >= lineTop - 1 && c.bottom <= lineBottom + 1,
