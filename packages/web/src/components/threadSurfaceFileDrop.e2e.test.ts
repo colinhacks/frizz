@@ -71,7 +71,9 @@ test("a file dropped anywhere on a thread's pane, drawer or full-screen page att
   const browser = await launchHeadless()
   try {
     const page = await browser.newPage()
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
+    // Wide enough for the three columns beside the labeled project rail, which is on by default: the pane
+    // measures its 1360 on the page beside the rail (lib/threadPane.ts isPaneWide), 1360 + 224.
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 })
     // The pane's layout (folded, rail hidden) persists per browser; start from the default three columns.
     await page.evaluateOnNewDocument(() => localStorage.removeItem("frizz.threadPanePrototype.v1"))
     const errors: string[] = []
@@ -154,9 +156,16 @@ test("a file dropped anywhere on a thread's pane, drawer or full-screen page att
     await page.waitForSelector("[data-pane-layout='folded'] [data-focus-rail]")
     await page.waitForFunction(() => document.querySelector("[data-pane-thread]")!.getAnimations({ subtree: false }).length === 0)
     await new Promise((r) => setTimeout(r, 400))
-    const folded = await page.$eval("[data-pane-thread]", (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right } })
-    assert.ok(folded.left > 80, `there is a gutter beside the folded column at this width: ${JSON.stringify(folded)}`)
-    await dropAt({ x: Math.round(folded.left / 2), y: 450 }, pane, onFoldedGutter)
+    // The gutter starts where the page does, beside the project rail (on by default, labeled: 224px), not at
+    // the window's edge, so its middle is measured from the page root's content box.
+    const folded = await page.$eval("[data-pane-thread]", (el) => {
+      const r = el.getBoundingClientRect()
+      const root = document.querySelector("[data-page-root]")!
+      const pageLeft = root.getBoundingClientRect().left + parseFloat(getComputedStyle(root).paddingLeft)
+      return { pageLeft, left: r.left, right: r.right }
+    })
+    assert.ok(folded.left - folded.pageLeft > 80, `there is a gutter beside the folded column at this width: ${JSON.stringify(folded)}`)
+    await dropAt({ x: Math.round((folded.pageLeft + folded.left) / 2), y: 450 }, pane, onFoldedGutter)
     await waitForChips(pane, 4)
     await dropAt(await point("[data-pane-layout='folded'] [data-focus-rail]", (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 })), pane, onFoldedRail)
     await waitForChips(pane, 5)
@@ -198,17 +207,24 @@ test("a file dropped anywhere on a thread's pane, drawer or full-screen page att
 
     // 4. …AND ANYWHERE ELSE ON THAT PAGE. It is this one thread's page, and at this width its column is
     // half of it: the gutter beside the column and the rail on the other side are still "anywhere".
-    const column = await page.$eval("[data-standalone-thread]", (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right } })
-    assert.ok(column.left > 80, "there is a gutter beside the column at this width")
-    await dropAt({ x: Math.round(column.left / 2), y: 450 }, full, onFullGutter)
+    // The gutter starts beside the project rail, as the folded pane's does above.
+    const column = await page.$eval("[data-standalone-thread]", (el) => {
+      const r = el.getBoundingClientRect()
+      const root = document.querySelector("[data-page-root]")!
+      const pageLeft = root.getBoundingClientRect().left + parseFloat(getComputedStyle(root).paddingLeft)
+      return { pageLeft, left: r.left, right: r.right }
+    })
+    assert.ok(column.left - column.pageLeft > 80, `there is a gutter beside the column at this width: ${JSON.stringify(column)}`)
+    const inGutter = { x: Math.round((column.pageLeft + column.left) / 2), y: 450 }
+    await dropAt(inGutter, full, onFullGutter)
     await waitForChips(full, 7)
     await dropAt(await point("[data-focus-rail]", (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 })), full, onFullRail)
     await waitForChips(full, 8)
     await new Promise((r) => setTimeout(r, 400))
     assert.deepEqual(await chips(full), [...inThePane, "on-full.txt", "on-full-gutter.txt", "on-full-rail.txt"], "each drop is one upload, wherever on the page it landed")
     // Off the window altogether: the hover ends.
-    await page.mouse.dragEnter({ x: Math.round(column.left / 2), y: 450 }, files([onFull]))
-    await page.mouse.dragOver({ x: Math.round(column.left / 2), y: 450 }, files([onFull]))
+    await page.mouse.dragEnter(inGutter, files([onFull]))
+    await page.mouse.dragOver(inGutter, files([onFull]))
     await page.waitForFunction((sel) => document.querySelector(sel)?.textContent?.includes("Drop file to attach"), { timeout: 5000 }, `${full} [data-composer-box]`)
     await page.$eval("[data-thread-page-zone]", (zone) => zone.dispatchEvent(new DragEvent("dragleave", { bubbles: true, relatedTarget: null })))
     await page.waitForFunction((sel) => !document.querySelector(sel)?.textContent?.includes("Drop file to attach"), { timeout: 5000 }, `${full} [data-composer-box]`)
