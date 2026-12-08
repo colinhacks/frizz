@@ -1,5 +1,5 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu"
-import { Check, ChevronDown, Loader2 } from "lucide-react"
+import { ArrowUpRight, Check, ChevronDown, Loader2 } from "lucide-react"
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import {
   moveProfileGridSelection,
@@ -779,42 +779,43 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
   )
 }
 
-// An always-named agent this machine lacks (ProfileGridGroup.install): one muted row under its grayed name,
-// linking to its install page beside the command Frizz looks for, where its models would be.
+// An always-named agent this machine lacks (ProfileGridGroup.install): one muted cell under its grayed name,
+// where its models would be, linking to its install page. One font, the menu's own: the command Frizz looks
+// for on PATH is in the tooltip, not set beside the word in code type (maintainer 2026-12-08: "Why is install
+// in a different font than the name of the thing itself?").
 function InstallLinkRow({ label, install, typography }: {
   label: string
   install: NonNullable<ProfileGridGroup["install"]>
   typography: string
 }) {
-  // With nowhere to send someone (an operator's own entry), the row names the command alone.
-  const body = (
-    <>
-      {install.homepage && <span className="min-w-0 truncate">Install</span>}
-      <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{install.command}</code>
-    </>
-  )
-  const row = `flex w-max max-w-full min-w-0 select-none items-baseline gap-3 rounded-md px-1.5 py-1 text-left text-muted-65 no-underline outline-none ${typography}`
-  return install.homepage ? (
-    <RadixMenu.Item asChild className={`${row} cursor-pointer data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg`}>
-      <a data-profile-grid-install="" href={install.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${label}. Frizz runs ${install.command} from PATH`}>
-        {body}
-      </a>
-    </RadixMenu.Item>
-  ) : (
-    <div data-profile-grid-install="" className={row} title={`Frizz runs ${install.command} from PATH`}>{body}</div>
+  const cell = `${PROFILE_GRID_CELL_CLASS} w-max gap-[3px]`
+  return (
+    <div className="py-0.5 pl-[1px]">
+      {install.homepage ? (
+        <RadixMenu.Item asChild className={`${cell} no-underline`}>
+          <a data-profile-grid-install="" href={install.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${label}. Frizz runs ${install.command} from PATH`}>
+            Install
+            <ArrowUpRight aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+          </a>
+        </RadixMenu.Item>
+      ) : (
+        // An operator's own entry has no page to send anyone to.
+        <div data-profile-grid-install="" className={`${cell} cursor-default`} title={`Frizz runs ${install.command} from PATH`}>Not on PATH</div>
+      )}
+    </div>
   )
 }
 
 // The menu's foot: the ACP agents Frizz supports that this machine lacks, folded under one quiet "Other
 // agents" heading that opens in place, as a pane of the menu itself (maintainer 2026-12-08: "should be like a
-// whole pane that expands. Not a dropdown"). Each links to its install page beside the command Frizz looks
-// for. Folded by default, so the grid above never grows by rows the operator cannot pick.
+// whole pane that expands. Not a dropdown"). Each links to its install page; the command Frizz looks for is
+// in its tooltip. Folded by default, so the grid above never grows by rows the operator cannot pick.
 function NotInstalledRow({ agents, typography }: {
   agents: readonly NotInstalledAgent[]
   typography: string
 }) {
   const [open, setOpen] = useState(false)
-  const item = `flex min-w-0 cursor-pointer select-none items-baseline gap-2 rounded-md px-1.5 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
+  const item = `flex min-w-0 cursor-pointer select-none items-center gap-[3px] rounded-md px-1.5 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
   return (
     <div data-profile-grid-not-installed="">
       <RadixMenu.Item
@@ -837,7 +838,7 @@ function NotInstalledRow({ agents, typography }: {
             <RadixMenu.Item key={agent.id} asChild className={item}>
               <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>
                 <span className="min-w-0 truncate">{agent.label}</span>
-                <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
+                <ArrowUpRight aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
               </a>
             </RadixMenu.Item>
           ))}

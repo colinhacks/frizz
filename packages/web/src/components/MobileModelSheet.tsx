@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronDown, Loader2 } from "lucide-react"
+import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react"
 import {
   profileGridAllOptions,
   profileGridDisplayParts,
@@ -433,12 +433,15 @@ export function MobileModelSheet({
               // An always-named agent this machine lacks: its install link where its models would be
               // (ProfileGridSelector InstallLinkRow).
               if (group.install) {
-                const body = (
-                  <>
-                    {group.install.homepage && <span className="min-w-0 flex-1 truncate">Install</span>}
-                    <code className="shrink-0 font-mono text-[13px] normal-case tracking-normal text-muted [font-variant-caps:normal]">{group.install.command}</code>
-                  </>
-                )
+                // One font, the sheet's own; the command Frizz looks for is the desktop tooltip's to name.
+                const body = group.install.homepage
+                  ? (
+                    <>
+                      <span className="min-w-0 flex-1 truncate">Install</span>
+                      <ArrowUpRight aria-hidden size={16} style={onCapBand(16)} className="shrink-0" />
+                    </>
+                  )
+                  : <span className="min-w-0 flex-1 truncate">Not on PATH</span>
                 const installRow = "flex min-h-[48px] w-full items-baseline gap-3 px-[18px] py-3 text-[15.5px] text-muted no-underline"
                 return (
                   <div key={group.id} className={gi > 0 ? "border-t border-border" : ""}>
@@ -573,7 +576,7 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
             const body = (
               <>
                 <span className="min-w-0 flex-1 truncate">{agent.label}</span>
-                <code className="shrink-0 font-mono text-[13px] normal-case tracking-normal text-muted [font-variant-caps:normal]">{agent.command}</code>
+                <ArrowUpRight aria-hidden size={16} style={onCapBand(16)} className="shrink-0 text-muted" />
               </>
             )
             return (
