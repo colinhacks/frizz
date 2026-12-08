@@ -14,12 +14,10 @@
 //
 // It renders Markdown, so it is part of the thread-surfaces chunk (threadSurfaces.ts), loaded through
 // lazySurfaces.tsx the first time an aside is asked.
-import type { RefObject } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { Loader2, X } from "lucide-react"
 import { rpc } from "../api/rpc.ts"
 import { PopoverContent } from "./ui/Popover.tsx"
-import { PortaledScrollLock } from "./ui/AnchoredLayer.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -79,10 +77,7 @@ function AsideBody({ answer, answerHtml, line }: Pick<ReturnType<typeof useAside
   )
 }
 
-export function AsideAnswer({ slug, question, id, anchor, onAdd, onClose }: AsideProps & {
-  /** The prompt box it opens over, which says which surface's scroll lock it is under. */
-  anchor: RefObject<HTMLElement | null>
-}) {
+export function AsideAnswer({ slug, question, id, onAdd, onClose }: AsideProps) {
   const { answer, answerHtml, done, line } = useAsideRun(slug, id)
   return (
     <PopoverContent
@@ -104,43 +99,39 @@ export function AsideAnswer({ slug, question, id, anchor, onAdd, onClose }: Asid
       }}
       className="flex min-h-0 flex-col text-[12.5px] phone:text-[14px]"
     >
-      {/* Portaled out of a narrow window's thread drawer, a modal layer whose scroll lock cancelled every
-          touchmove here, so a long answer could not be read past its first screen (2026-12-08). */}
-      <PortaledScrollLock from={anchor.current} className="flex min-h-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-start gap-2 border-b border-border py-2.5 pl-3 pr-1.5">
-          <p className="m-0 line-clamp-2 min-w-0 flex-1 font-medium leading-snug text-fg" data-aside-question="">{asideHeading(question)}</p>
-          {/* Centered on the question's FIRST line (its 1.375em line box), however many lines it takes: the
-              negative margins hand back what the target is taller than the line. Its ink then sits on that line's
-              cap band within 0.25px at 12.5px and 14px (sans, a real 2x screen, 2026-12-04). */}
+      <div className="flex shrink-0 items-start gap-2 border-b border-border py-2.5 pl-3 pr-1.5">
+        <p className="m-0 line-clamp-2 min-w-0 flex-1 font-medium leading-snug text-fg" data-aside-question="">{asideHeading(question)}</p>
+        {/* Centered on the question's FIRST line (its 1.375em line box), however many lines it takes: the
+            negative margins hand back what the target is taller than the line. Its ink then sits on that line's
+            cap band within 0.25px at 12.5px and 14px (sans, a real 2x screen, 2026-12-04). */}
+        <button
+          type="button"
+          aria-label="Close"
+          data-aside-close=""
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onClose}
+          className="my-[calc((1.375em_-_24px)/2)] flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:my-[calc((1.375em_-_36px)/2)] phone:size-[36px]"
+        >
+          <X size={14} strokeWidth={2.2} aria-hidden />
+        </button>
+      </div>
+      {/* Keyed on the aside, so the next one asked opens at its top. */}
+      <div key={id ?? question} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2.5">
+        <AsideBody answer={answer} answerHtml={answerHtml} line={line} />
+      </div>
+      {done ? (
+        <div className="flex shrink-0 justify-end border-t border-border px-2 py-2">
           <button
             type="button"
-            aria-label="Close"
-            data-aside-close=""
+            data-aside-add=""
             onMouseDown={(event) => event.preventDefault()}
-            onClick={onClose}
-            className="my-[calc((1.375em_-_24px)/2)] flex size-6 shrink-0 items-center justify-center rounded-md text-muted outline-none hover:bg-panel-2 hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 phone:my-[calc((1.375em_-_36px)/2)] phone:size-[36px]"
+            onClick={() => onAdd(asideTranscript(question, answer))}
+            className="rounded-md bg-fg px-2.5 py-1 text-[12px] font-medium text-bg outline-none hover:bg-fg/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-elevated phone:min-h-[40px] phone:px-4 phone:text-[14px]"
           >
-            <X size={14} strokeWidth={2.2} aria-hidden />
+            Add to prompt
           </button>
         </div>
-        {/* Keyed on the aside, so the next one asked opens at its top. */}
-        <div key={id ?? question} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2.5">
-          <AsideBody answer={answer} answerHtml={answerHtml} line={line} />
-        </div>
-        {done ? (
-          <div className="flex shrink-0 justify-end border-t border-border px-2 py-2">
-            <button
-              type="button"
-              data-aside-add=""
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => onAdd(asideTranscript(question, answer))}
-              className="rounded-md bg-fg px-2.5 py-1 text-[12px] font-medium text-bg outline-none hover:bg-fg/90 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-elevated phone:min-h-[40px] phone:px-4 phone:text-[14px]"
-            >
-              Add to prompt
-            </button>
-          </div>
-        ) : null}
-      </PortaledScrollLock>
+      ) : null}
     </PopoverContent>
   )
 }

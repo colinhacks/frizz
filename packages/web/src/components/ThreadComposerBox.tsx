@@ -426,7 +426,7 @@ function LocalThreadComposerBox({
       if (!phoneBar) boxRef.current?.querySelector("textarea")?.focus({ preventScroll: true })
     },
   })
-  const asidePanel = aside ? <AsideAnswer {...asideProps(aside)} anchor={boxRef} /> : null
+  const asidePanel = aside ? <AsideAnswer {...asideProps(aside)} /> : null
   const closeAsideOnEscape = (open: boolean) => {
     if (!open) store.aside = null
   }
