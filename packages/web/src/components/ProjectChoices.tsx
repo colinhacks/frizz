@@ -25,12 +25,14 @@ type IconChoices = Awaited<ReturnType<typeof rpc.projectIconChoices>>
 
 /**
  * The list's query, keyed on what the project wears so a choice made anywhere (another tab, an upload) reads
- * the list afresh.
+ * the list afresh. Fresh for half a minute, so the read made as the settings open (useWarmIconChoices) is the
+ * one the icon's page draws, rather than a second scan as the page mounts.
  */
 function iconChoicesQuery(project: Pick<ProjectCard, "id" | "iconVersion" | "iconIsCustom">) {
   return {
     queryKey: ["projectIconChoices", project.id, project.iconVersion ?? "", project.iconIsCustom ?? false],
     queryFn: () => rpc.projectIconChoices({ id: project.id }),
+    staleTime: 30_000,
   }
 }
 
@@ -64,9 +66,10 @@ export function useIconChoices(project: ProjectCard) {
   const settle = (updated: ProjectCard, current: string | null) => {
     // The new key starts with the rows already drawn and the tick on what is now worn (projectIconUse: the
     // path picked; projectIconClear: the scan's pick, the first row), so the tick moves with the square
-    // rather than a round trip later. The mount still reads it from the server, which has the last word.
+    // rather than a round trip later. Stale from the start (`updatedAt: 0`), so the new key still reads it
+    // from the server, which has the last word.
     const shown = choices.data
-    if (shown) queryClient.setQueryData<IconChoices>(iconChoicesQuery(updated).queryKey, { ...shown, current })
+    if (shown) queryClient.setQueryData<IconChoices>(iconChoicesQuery(updated).queryKey, { ...shown, current }, { updatedAt: 0 })
     queryClient.setQueryData<ProjectCard[]>(["projectsList"], (list) => list?.map((p) => (p.id === updated.id ? updated : p)))
     void queryClient.invalidateQueries({ queryKey: ["projectsList"] })
   }
@@ -169,9 +172,14 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
   uploading: boolean
 }) {
   const data = icon.choices.data
+  // WHAT THE PROJECT WEARS. A list kept from the last key (useIconChoices) names what it wore then: after an
+  // upload, the old pick, ticked, with "Your image" hidden and a tap on the old pick ignored as a choice of
+  // what is already worn (Pullfrog on colinhacks/frizz#269). Until the new key's read lands, the card says:
+  // a custom icon this list cannot place is an upload, and no custom icon is the scan's pick, the first row.
+  const current = icon.choices.isPlaceholderData ? (project.iconIsCustom ? null : (data?.choices[0]?.path ?? null)) : (data?.current ?? null)
   const pending = icon.use.isPending ? icon.use.variables : icon.clear.isPending ? "" : undefined
   // The project wears an upload, which is none of the scan's: it keeps a row of its own at the top while it does.
-  const uploaded = project.iconIsCustom === true && data?.current == null
+  const uploaded = project.iconIsCustom === true && current == null
   const tilePx = useTilePx()
   return (
     <div className="flex flex-col" data-project-icon-choices="">
@@ -198,9 +206,9 @@ export function IconChoiceList({ project, icon, chooseFile, uploading }: {
             size={formatBytes(choice.bytes)}
             detail={sentence(choice.reason)}
             isDefault={index === 0}
-            selected={choice.path === data.current}
+            selected={choice.path === current}
             busy={pending === choice.path}
-            onSelect={() => { if (choice.path !== data.current) icon.use.mutate(choice.path) }}
+            onSelect={() => { if (choice.path !== current) icon.use.mutate(choice.path) }}
           />
         ))
       ) : (
