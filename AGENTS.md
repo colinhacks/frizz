@@ -53,6 +53,10 @@ A control is drawn in the same place whatever the state, and its state shows in 
 
 Anything you click that takes the page somewhere, a thread or a project above all, is an `<a href>` naming that address, so ⌘-click, middle-click and Open in new tab work on it as on any link (maintainer 2026-12-07, after ⌘-clicking a sidebar row did nothing: *"This needs to be true for every fucking clickable thing that changes the URL"*). Draw it with [`AppLink`](packages/web/src/components/AppLink.tsx), which takes a plain click in place and leaves every other gesture to the browser, or React Router's `<Link>`; a thread's address is `threadLinkHref(slug)`. `navigationLinks.guard.test.ts` fails on an `onClick`, `onSelect` or `onOpen` that opens a thread or navigates from anything else, and names its exemptions, each with the reason no address exists until the click has done its work.
 
+# Which columns stand is in the page's address
+
+Which columns a page shows (the project rail, the thread sidebar, the artifacts) goes in the URL, never in localStorage, a machine setting or component state, so a reload, Back, a copied link and a second tab open the page as it was being read (maintainer 2026-11-11, for the thread sidebar and artifacts; again 2026-12-08, after the project rail's knob flipped a machine setting: *"the sidebar visibility should be like tracked in the URL. What the fuck?"*). A setting is only the default a page starts from: a control on the page writes its choice against that default into the address and leaves the setting alone. No link spells these parameters, so the choice has to ride along every move inside the page. Copy one of the two shapes that do: [`lib/threadPane.ts`](packages/web/src/lib/threadPane.ts) (`?thread=` beside the sidebar, `/thread/<slug>` without it, `artifacts=`) and [`lib/projectRail.ts`](packages/web/src/lib/projectRail.ts) (`projects=`, carried by `useProjectRailAddress`).
+
 # Web UI completion rule — proportionate, not reflexive
 
 Browser QA is for the changes where a browser is what actually settles the question, not for every diff

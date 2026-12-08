@@ -15,7 +15,7 @@ import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
-import { RAIL_WIDTH_QUERY, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
+import { RAIL_WIDTH_QUERY, useProjectRailAddress, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
@@ -54,6 +54,8 @@ export const PROJECT_PATH = "/project/:slug"
 
 function RootLayout() {
   useRegisterNavigate()
+  // Shown or hidden by the rail's knob, the page says so in its address, through every move (lib/projectRail.ts).
+  useProjectRailAddress()
   // ONE decision drives the column AND the space reserved for it. They were separate — the rail was
   // conditional while every page kept an unconditional `pl-[57px]` — so turning the rail off left a
   // 57px lane of nothing down the left of every board. A hidden rail has to be gone from the layout,

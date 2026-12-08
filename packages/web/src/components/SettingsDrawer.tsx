@@ -12,6 +12,7 @@ import { SHEET_SCRIM_CLASS, prefersReducedMotion } from "../lib/sheet.ts"
 import { SETTINGS_SHEET_CLOSE_MS, useSettingsSheetMotion } from "../lib/settingsSheetMotion.ts"
 import { SaveStatus, useSettingsDraft, type SaveState } from "../hooks/useSettingsAutosave.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
+import { resetProjectRailChoice } from "../lib/projectRail.ts"
 import { SNOOZE_PRESETS, isSnoozePreset } from "../lib/snooze.ts"
 import { useSupervisorStatus } from "../api/supervisorStatus.ts"
 import { UsageCard } from "./UsageCard.tsx"
@@ -451,6 +452,8 @@ export function SettingsBody({
                   disabled={!draft}
                   onValueChange={(value) => {
                     if (!draft) return
+                    // A choice made here shows on this page, over whatever its knob chose (lib/projectRail.ts).
+                    resetProjectRailChoice()
                     if (value === "off") update({ ...draft, projectRail: false })
                     else if (value === "labeled" || value === "icons") update({ ...draft, projectRail: true, projectRailStyle: value })
                   }}

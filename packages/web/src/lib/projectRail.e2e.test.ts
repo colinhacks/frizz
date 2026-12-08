@@ -277,3 +277,110 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
     await set({ projectRail: current.result.projectRail, projectRailStyle: current.result.projectRailStyle })
   }
 })
+
+// THE RAIL'S KNOB IS THE PAGE'S, AND THE ADDRESS SAYS IT (maintainer 2026-12-08: "the sidebar visibility should
+// be like tracked in the URL"). It flipped the machine setting until then, so hiding the rail in one tab hid it
+// in every tab. Now it writes `projects=hidden` and leaves Settings alone; the choice survives a reload, rides
+// along a thread, the grid and a project switch, and Back to an entry from before the choice is the setting
+// again. Showing it again, or choosing in Settings, takes the parameter off. Needs `alpha` with a thread in
+// its queue and a second project `beta` (seed-console-bands.mjs, the recipe railSettings.e2e uses).
+test("the rail's knob hides it on this page through its address, not the setting, and the choice rides along", {
+  skip: !baseUrl,
+  timeout: 180_000,
+}, async () => {
+  const rpc = `${baseUrl}/_frizz/rpc`
+  const headers = { origin: baseUrl!, "content-type": "application/json" }
+  const read = async () => ((await (await fetch(`${rpc}/settingsGet`, { headers })).json()) as { result: Record<string, unknown> }).result
+  const current = await read()
+  const set = async (patch: Record<string, unknown>) => {
+    const r = await fetch(`${rpc}/settingsSet`, { method: "POST", headers, body: JSON.stringify({ ...current, ...patch }) })
+    assert.equal(r.status, 200, `settingsSet must succeed: ${await r.text()}`)
+  }
+  await set({ projectRail: true, projectRailStyle: "labeled" })
+
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  try {
+    const page = await browser.newPage()
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(String(error)))
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 })
+    const state = () => page.evaluate(() => ({
+      rail: document.querySelector('nav[aria-label="Projects"]') !== null,
+      projects: new URLSearchParams(location.search).get("projects"),
+      thread: new URLSearchParams(location.search).get("thread"),
+      path: location.pathname,
+    }))
+    const railIs = (shown: boolean) => page.waitForFunction((shown) => (document.querySelector('nav[aria-label="Projects"]') !== null) === shown, { timeout: 10_000 }, shown)
+
+    await page.goto(`${baseUrl}/project/alpha`, { waitUntil: "networkidle2" })
+    await railIs(true)
+    // A thread first, so the page has an entry from before the choice to go Back to.
+    await page.waitForSelector("[data-sidebar-row-link]", { timeout: 15_000 })
+    await page.evaluate(() => document.querySelector<HTMLElement>("[data-sidebar-row-link]")!.click())
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("thread") !== null, { timeout: 10_000 })
+    const thread = (await state()).thread
+
+    await page.click('[data-project-rail-toggle="shown"]')
+    await railIs(false)
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("projects") === "hidden", { timeout: 5_000 })
+    assert.deepEqual(await state(), { rail: false, projects: "hidden", thread, path: "/project/alpha" }, "hidden in the address, the thread kept")
+    assert.equal((await read()).projectRail, true, "the machine setting is untouched")
+
+    // Another tab starts from the setting.
+    const other = await browser.newPage()
+    await other.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 })
+    await other.goto(`${baseUrl}/project/alpha`, { waitUntil: "networkidle2" })
+    await other.waitForSelector('nav[aria-label="Projects"]', { timeout: 10_000 })
+    await other.close()
+
+    await page.reload({ waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-sidebar-row-link]", { timeout: 15_000 })
+    assert.deepEqual(await state(), { rail: false, projects: "hidden", thread, path: "/project/alpha" }, "a reload keeps it")
+
+    await page.goBack()
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("thread") === null, { timeout: 10_000 })
+    await railIs(true)
+    assert.equal((await state()).projects, null, "Back to the entry from before the choice is the setting")
+    await page.goForward()
+    await railIs(false)
+    assert.equal((await state()).projects, "hidden", "Forward is the choice again")
+
+    // Through the grid (which draws no rail and says nothing) and into the other project, by links that never
+    // spell the parameter.
+    await page.evaluate(() => document.querySelector<HTMLElement>('[data-status-row] a[href="/?home=projects"]')!.click())
+    await page.waitForFunction(() => location.pathname === "/", { timeout: 10_000 })
+    assert.equal((await state()).projects, null, "the grid's address says nothing")
+    await page.waitForSelector('a[href="/project/beta"]', { timeout: 10_000 })
+    await page.evaluate(() => document.querySelector<HTMLElement>('a[href="/project/beta"]')!.click())
+    await page.waitForFunction(() => location.pathname === "/project/beta" && new URLSearchParams(location.search).get("projects") === "hidden", { timeout: 10_000 })
+    await page.waitForSelector("[data-project-rail-toggle]", { timeout: 10_000 })
+    assert.equal((await state()).rail, false, "the other project opens with the rail still hidden")
+
+    // Shown again: the choice matches the setting, so the parameter comes off.
+    await page.click('[data-project-rail-toggle="hidden"]')
+    await railIs(true)
+    await page.waitForFunction(() => location.search === "", { timeout: 5_000 })
+
+    // A choice in Settings shows on the page over the knob's.
+    await page.click('[data-project-rail-toggle="shown"]')
+    await railIs(false)
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("projects") === "hidden", { timeout: 5_000 })
+    await page.click('[data-status-row] button[aria-label="Settings"]')
+    await page.waitForFunction(() => {
+      const panel = document.querySelector<HTMLElement>("[data-settings-panel]")
+      return panel !== null && panel.getAnimations().length === 0 && getComputedStyle(panel).opacity === "1" && Math.abs(panel.getBoundingClientRect().right - innerWidth) < 0.5
+    }, { timeout: 10_000 })
+    const select = await page.waitForSelector('[role="dialog"][aria-label="Settings"] [data-setting="project-rail"] button[aria-label="Project sidebar"]:not([disabled])', { timeout: 10_000 })
+    await select!.click()
+    const icons = await page.waitForSelector('[role="menuitemradio"]::-p-text(Icons)', { timeout: 5_000 })
+    await icons!.click()
+    await railIs(true)
+    await page.waitForFunction(() => new URLSearchParams(location.search).get("projects") === null, { timeout: 5_000 })
+    assert.equal(await page.$eval('nav[aria-label="Projects"]', (nav) => nav.getAttribute("data-rail-style")), "icons", "in the style picked")
+    assert.deepEqual(errors, [], "no page errors")
+  } finally {
+    await browser.close()
+    await set({ projectRail: current.projectRail, projectRailStyle: current.projectRailStyle })
+  }
+})
