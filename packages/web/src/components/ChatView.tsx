@@ -828,7 +828,9 @@ type VirtualThreadRow =
   // lib/stretchFolds. It expands one way, into the rows it stood for.
   | { key: string; kind: "fold"; rounds: number; messages: number; calls: number; gap: number }
   // WHAT ONE SETTLED TURN CHANGED, as one `Edited N files` disclosure under its sign-off — see lib/turnChanges.
-  | { key: string; kind: "turn-changes"; turn: TurnChanges<TranscriptToolCall>; gap: number }
+  // `drawn`: the messages whose own cards the transcript draws (not behind a shut fold, nor a lead drawn as
+  // its words alone), which a pending comment opens there rather than here.
+  | { key: string; kind: "turn-changes"; turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string>; gap: number }
   | { key: "runtime-status"; kind: "runtime-status" }
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
@@ -1287,12 +1289,14 @@ function VirtualizedThreadTranscript({
     // What the next message row is measured against, where the row above it is not a message: a fold's
     // hairline, or a turn's changed files.
     let above: ChatMessage | null = null
+    // The messages whose cards this list draws, as it goes: each turn's own come before its row.
+    const drawn = new Set<string>()
     // A turn's row goes under the row its sign-off draws in (turnRows), or, where that row is inside a shut
     // fold, under the fold.
     const pushTurns = (from: number, to: number, after: ChatMessage) => {
       for (let r = from; r < to; r++) {
         for (const turn of turnRows.get(r) ?? []) {
-          next.push({ key: `turn-changes:${messages[turn.start]?.sourceId ?? turn.start}`, kind: "turn-changes", turn, gap: under(messageGap(above ?? after, TURN_PROBE)) })
+          next.push({ key: `turn-changes:${messages[turn.start]?.sourceId ?? turn.start}`, kind: "turn-changes", turn, drawn, gap: under(messageGap(above ?? after, TURN_PROBE)) })
           above = TURN_PROBE
         }
       }
@@ -1303,7 +1307,10 @@ function VirtualizedThreadTranscript({
         const gap = above ? messageGap(above, messageRows[i].message) : messageRows[i].gap
         const message = messageRows[i].message
         if (leads.has(i)) pushMessage(i, gap, { ...message, tools: [], parts: (message.parts ?? []).filter((part) => part.kind !== "tools") })
-        else pushMessage(i, gap)
+        else {
+          pushMessage(i, gap)
+          if (message.sourceId) drawn.add(message.sourceId)
+        }
         above = null
         pushTurns(i, i + 1, message)
         i++
@@ -2903,7 +2910,7 @@ function VirtualizedThreadTranscript({
               </div>
             ) : row.kind === "turn-changes" ? (
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
-                <TurnChangesRow turn={row.turn} />
+                <TurnChangesRow turn={row.turn} drawn={row.drawn} />
               </div>
             ) : row.kind === "runtime-status" ? (
               <div className="px-6">
@@ -3683,28 +3690,30 @@ function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onTogg
 // the run drew it, so the list holds every file the count does.
 //
 // Its cards' lines take comments as the cards in the messages do (EditsCommentScope): each edit names its own
-// message. A pending comment on one of its edits opens the row and the card (useOpensForDiffComments): the
-// card in the message is usually behind the stretch's fold, which no comment opens, so the row is where a
-// pending comment on a folded edit can be seen at all. Where both copies are open, the comment card stands
-// at one of them, the one last worked in (TranscriptComments DIFF_COPY_ATTR), and the rows tint in both.
-function TurnChangesRow({ turn }: { turn: TurnChanges<TranscriptToolCall> }) {
+// message. A pending comment opens the row (useOpensForDiffComments) only on an edit whose card in its message
+// is NOT drawn: behind the stretch's shut fold, which no comment opens, or in a lead drawn as its words alone,
+// or above the window. There the row is the one place the comment can be seen at all. Where the message's own
+// card is drawn it opens itself, as it always has, and the row stays shut, so a reload does not draw every
+// commented edit twice. Where the reader opens both copies anyway, the comment card stands at one of them,
+// the one last worked in (TranscriptComments DIFF_COPY_ATTR), and the rows tint in both.
+function TurnChangesRow({ turn, drawn }: { turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string> }) {
   const edits = useMemo(() => turn.files.flatMap((file) => file.edits), [turn])
   return (
     <EditsCommentScope edits={edits}>
-      <TurnChangesDisclosure turn={turn} />
+      <TurnChangesDisclosure turn={turn} drawn={drawn} />
     </EditsCommentScope>
   )
 }
 
-function TurnChangesDisclosure({ turn }: { turn: TurnChanges<TranscriptToolCall> }) {
+function TurnChangesDisclosure({ turn, drawn }: { turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string> }) {
   const [expanded, setExpanded] = useState(false)
   const files = useMemo<CollapsedTool[]>(() => turn.files.map((file) => (
     file.edits.length > 0
       ? { name: "Edit", detail: file.file, edits: file.edits.map((scoped) => scoped.edit), count: 1 }
       : collapseTools([file.tools[file.tools.length - 1]])[0]
   )), [turn])
-  const edits = useMemo(() => files.flatMap((file) => file.edits ?? []), [files])
-  useOpensForDiffComments(edits, () => setExpanded(true))
+  const unseen = useMemo(() => turn.files.flatMap((file) => file.edits.filter((scoped) => !scoped.sourceId || !drawn.has(scoped.sourceId)).map((scoped) => scoped.edit)), [turn, drawn])
+  useOpensForDiffComments(unseen, () => setExpanded(true))
   const n = turn.files.length
   const label = `Edited ${n} file${n === 1 ? "" : "s"}`
   return (
