@@ -714,7 +714,13 @@ export function useProjectIconChange(project: ProjectCard): {
   // cancelled pick fires nothing at all, so the next pick simply replaces it.
   const afterUpload = useRef<(() => void) | null>(null)
   const queryClient = useQueryClient()
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+  // The icon list too (ProjectChoices.tsx), which is keyed on the icon's bytes and fresh for 30s: an upload of
+  // the very file already pinned from the repository keeps that key, and would leave the list ticking the
+  // pinned row and ignoring a tap on it (Pullfrog on colinhacks/frizz#269).
+  const invalidate = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["projectsList"] }),
+    queryClient.invalidateQueries({ queryKey: ["projectIconChoices", project.id] }),
+  ])
   // A toast, not an inline line: the menu has closed by the time a pick or an upload fails, and the
   // project's icon cell has no room for a paragraph.
   const report = (cause: unknown) => showToast(cause instanceof Error ? cause.message : String(cause), { duration: 7000 })
