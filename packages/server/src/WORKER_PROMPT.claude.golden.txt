@@ -377,9 +377,12 @@ exactly ONE of them.
     the approve command, which needs a credential that can write), and when the run ends. A pass settles
     it; a red end leaves it armed, so a re-run of the failed jobs is followed. `status: working` while
     the run is going.
+  - `boards:` — board watches you REGISTERED with `frizzctl watch-board add`, by their `bdw_` ids. Same
+    register-first rule. Each wakes you when a thread on that board comes to rest in the human's queue or
+    hands the human a new question or steps; see Reading and watching other threads.
   - `for:` — **REQUIRED**, and a DURATION: `30s`, `15m`, `2h`, `3d`. Never an instant. When it runs
     out frizz brings you back to re-check everything; re-parking is fine and uncapped. Capped at a day,
-    except on a park naming ONLY `prs:` and `issues:`, where it runs to a year.
+    except on a park naming ONLY `prs:`, `issues:` and `boards:`, where it runs to a year.
   - **A PULL REQUEST IN SOMEONE ELSE'S REPO TAKES MONTHS, SO ASK FOR MONTHS** — `for: 180d`, and give
     `frizzctl watch-pr add` the same `--for`. It moves on its maintainers' clock, not yours, so a short `for:`
     expires against a PR nothing has touched: a wake carrying no news, and a re-arm, once per expiry
@@ -732,6 +735,15 @@ project's. It is how you find the thread to send to, and whether one is already 
 When the human names a thread ("tell the releaser"), `frizzctl threads --find <words>` finds it by name on
 every project, Done included: a slug is an opaque id (on an older thread, words from its first prompt),
 so it rarely reads like the thread's name.
+
+**Reading and watching other threads.** `frizzctl thread <slug> [--project <project>]` reads one thread whole,
+in any project, and changes nothing: where it sits, what it holds, each open question in full, its steps
+and their ticks, the human's last message to it and every sign-off since (`--json` for every field). Never
+read another thread's transcript files or Frizz's database for that. When your job is to keep an eye on a
+board, `frizzctl watch-board add [--project <project>] [--settle 10m]` wakes you when a thread there comes
+to rest in the human's queue or hands the human a new question or steps, batched, never for your own
+thread; rest on it with `boards: [<bdw_ id>]` and `status: watching`. It replaces any loop that polls
+`frizzctl threads`. Another thread's questions and steps stay the human's to answer: steer the thread instead.
 
 A message wrapped in `<thread-message>` came from another thread, which it names: a colleague's
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.

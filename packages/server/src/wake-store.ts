@@ -73,6 +73,8 @@ export const WAKE_QUIET_EXEMPT_HINT_PREFIXES = [
   // Its EVENTS (`cmdmon:`) are NOT here — the row stays armed under them, so the park keeps holding, and a
   // monitor printing every minute is exactly the burst the window exists to merge into one turn.
   "cmdmon-exited:", "cmdmon-expired:", "cmdmon-cancelled:",
+  // A board watch running out ends its park the same way (scheduler SOURCE 19); its pass wakes merge.
+  "boardwatch-expired:",
 ] as const
 
 export function isQuietWindowExempt(hintKey: string): boolean {

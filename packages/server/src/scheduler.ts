@@ -1208,6 +1208,14 @@ const MONITOR_EVENT_FENCE_PREFIX = "cmdmon"
 const MONITOR_EXITED_FENCE_PREFIX = "cmdmon-exited"
 const MONITOR_EXPIRED_FENCE_PREFIX = "cmdmon-expired"
 const MONITOR_CANCELLED_FENCE_PREFIX = "cmdmon-cancelled"
+/** A BOARD WATCH's wakes (SOURCE 19): one per pass that found changes, keyed by what it reports, and one
+ *  when its `for` runs out. Like a monitor's events, the pass wakes are not quiet-window exemptions, so a
+ *  burst of rests merges into one turn; the expiry is, since it ends the park (wake-store.ts). */
+const BOARD_WATCH_FENCE_PREFIX = "boardwatch"
+const BOARD_WATCH_EXPIRED_FENCE_PREFIX = "boardwatch-expired"
+function isBoardWatchFenceId(fenceId: string): boolean {
+  return fenceId.startsWith(`${BOARD_WATCH_FENCE_PREFIX}:`) || fenceId.startsWith(`${BOARD_WATCH_EXPIRED_FENCE_PREFIX}:`)
+}
 /** How often SOURCE 13 sweeps the logs of monitors that ended (command-watch.ts pruneMonitorOutputs). */
 const MONITOR_OUTPUT_PRUNE_EVERY_MS = 60 * 60_000
 function isCommandWatchFenceId(fenceId: string): boolean {
@@ -1924,6 +1932,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     // nothing left to withdraw. No fence, rest or edit makes it untrue. Same branch, same reason, and
     // the same silent never-delivered bug if it is missing.
     if (isCommandWatchFenceId(item.fenceId)) {
+      return tele.turn === "idle" ? "current-idle" : "current-busy"
+    }
+    // A BOARD WATCH's wake reports rests that already happened on another thread; nothing this thread
+    // writes makes them untrue, so it is delivered whatever this thread's fence says.
+    if (isBoardWatchFenceId(item.fenceId)) {
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // AN ANSWER IS BOUND TO WHAT THE HUMAN SAID, not to anything the thread wrote, so no fence, rest or
@@ -6349,7 +6362,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (w.expires_at <= nowMs) {
         const board = boards.get(w.board) ?? (await deps.boardOf?.(w.board))
         if (threadIsLive(row)) {
-          enqueueCommandWatchWake(row, `board-watch-expired:${w.id}`, boardWatchExpiredWakeMessage({ id: w.id, board: board ? `\`${board.slug}\`` : "watched" }), `board watch ${w.id} expired`, nowMs)
+          enqueueCommandWatchWake(row, `${BOARD_WATCH_EXPIRED_FENCE_PREFIX}:${w.id}`, boardWatchExpiredWakeMessage({ id: w.id, board: board ? `\`${board.slug}\`` : "watched" }), `board watch ${w.id} expired`, nowMs)
         }
         deps.storage.expireBoardWatch(w.id, nowMs)
         log(`waker: settled ${w.thread_slug} — board watch ${w.id} expired`)
@@ -6366,7 +6379,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const key = createHash("sha256").update(JSON.stringify(changes.map((c) => [c.slug, c.rested?.at, c.questions.map((q) => q.id), c.steps]))).digest("hex").slice(0, 16)
         enqueueCommandWatchWake(
           row,
-          `board-watch:${w.id}:${key}`,
+          `${BOARD_WATCH_FENCE_PREFIX}:${w.id}:${key}`,
           boardWatchWakeMessage({ id: w.id, board: `\`${board.slug}\``, ...(board.own ? {} : { project: board.slug }), changes, nowMs }),
           `board watch ${w.id}: ${changes.map((c) => c.slug).join(", ")}`,
           nowMs,

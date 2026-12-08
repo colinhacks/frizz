@@ -150,8 +150,13 @@ export function boardWatchWakeMessage(input: { id: string; board: string; projec
   for (const c of input.changes) {
     const what: string[] = []
     if (c.rested) what.push(`came to rest in the human's queue ${ago(c.rested.at)} ago: ${c.rested.what}`)
-    if (c.questions.length) what.push(`asked ${c.questions.map((q) => `\`${q.id}\` (${q.question.replace(/\s+/g, " ").slice(0, 160)})`).join(", ")}`)
-    if (c.steps.length) what.push(`handed the human ${c.steps.length === 1 ? "a step" : `${c.steps.length} steps`}: ${c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")}`)
+    for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
+    if (c.steps.length) {
+      // A rest's clause already counts its steps ("hands over 2 steps"), so it names them alone.
+      const named = c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")
+      const one = c.steps.length === 1
+      what.push(c.rested ? `${one ? "the step" : "the steps"}: ${named}` : `handed the human ${one ? "a step" : `${c.steps.length} steps`}: ${named}`)
+    }
     lines.push(`- «${c.title}» (\`${c.slug}\`) ${what.join("; ")}.`)
     if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
   }

@@ -42,6 +42,9 @@ test("the human's last message is the last one they typed, past wakes, steers an
   assert.equal(found?.index, 2)
   assert.deepEqual(found?.message, { at: at(3600_000), text: "Actually use exponential backoff, capped at five tries." })
   assert.equal(lastHumanMessage(TRANSCRIPT.slice(5)), undefined)
+  // A dispatch prompt Frizz wrapped in its orientation is quoted as the words the human wrote.
+  const wrapped = user("Your scratch directory is …\n\nYOUR TASK\n\nFix it.", 10, { displayText: "Fix it." })
+  assert.equal(lastHumanMessage([wrapped])?.message.text, "Fix it.")
 })
 
 test("the sign-offs are the ones since the human typed, oldest first, the newest kept when there are many", () => {
@@ -58,7 +61,7 @@ test("the sign-offs are the ones since the human typed, oldest first, the newest
 test("a reading carries the card's whole spec, whether the human typed past it, the steps and the queue's verdict", () => {
   const view = thread("t", {
     needsYou: true, pinnedAt: at(86400_000), lastAssistantAt: at(1000_000),
-    questions: [{ id: "qst_1", handle: "cap", askedAt: at(3000_000), standing: false, spec: { question: "Cap at five?", kind: "choice", options: [{ label: "Yes", recommended: true }, { label: "No" }] } }],
+    questions: [{ id: "qst_1", handle: "cap", askedAt: at(3000_000), standing: false, spec: { question: "Cap at five?", kind: "question", options: [{ label: "Yes", recommended: true }, { label: "No" }] } }],
     humanTodos: [{ id: "s1", text: "Approve the deploy", done: true, staged: false }],
     bgShells: [{ id: "bz1", label: "Running the suite", startedAt: at(60_000), state: "running" }],
   })

@@ -1620,7 +1620,8 @@ const indented = (text, pad) => text.split("\n").map((l) => (l ? pad + l : l)).j
 /** One question's spec as text: the question, its options (recommended marked), their follow-ups, its context.
  * @param {any} q @param {string} pad @returns {string[]} */
 function questionLines(q, pad) {
-  const flags = [q.kind, q.danger ? "danger" : "", q.secret ? "secret" : ""].filter(Boolean).join(", ")
+  const shape = q.secret ? "secret" : !(q.options ?? []).length ? "free text" : q.kind === "multi" ? "pick several" : "pick one"
+  const flags = [shape, q.danger ? "danger" : ""].filter(Boolean).join(", ")
   const out = [`${pad}${q.question}  (${flags})`]
   for (const o of q.options ?? []) {
     out.push(`${pad}  - ${o.label}${o.recommended ? "  [recommended]" : ""}`)

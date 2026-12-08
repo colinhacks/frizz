@@ -41,7 +41,9 @@ export function lastHumanMessage(messages: readonly TranscriptMessage[]): { inde
     const m = messages[i]!
     if (m.role !== "user" || m.kind || m.queued || m.peerFrom || m.agentInstruction || m.sessionPeer) continue
     const typed = humanTypedMessagesIn(m.text)
-    if (typed.length) return { index: i, message: quoted(typed.join("\n\n"), m.at) }
+    // A dispatch prompt Frizz wrapped in its orientation carries the human's own words as `displayText`,
+    // the part the thread's first bubble shows.
+    if (typed.length) return { index: i, message: quoted(m.displayText?.trim() || typed.join("\n\n"), m.at) }
   }
   return undefined
 }

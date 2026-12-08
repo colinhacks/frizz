@@ -279,11 +279,11 @@ import { noteSubAgentsEndedByInterrupt, runningSubAgentsOf } from "./interrupt-e
 import {
   readEarlierThreadTranscriptPage,
   readLatestThreadTranscriptPageWithFiles,
+  readLatestThreadTranscriptPage,
   readLatestThreadFiles,
   readClaudeTranscriptOpening,
   readWholeThreadTranscript,
   transcriptFoldCaughtUp,
-  readThreadTranscript,
   readTranscriptFile,
   readCodexTranscriptFile,
   readOpencodeChildTranscript,
@@ -1554,10 +1554,12 @@ export function createRouter(ctx: AppContext) {
     let unavailable: string | undefined
     try {
       await transcriptFoldCaughtUp(ctx.project, ctx.storage, slug, ctx.backendFor)
-      messages = readThreadTranscript(ctx.project, ctx.storage, slug, ctx.backendFor)
-      // The latest WINDOW, which on a long stretch of wakes can start after the human's message: then the
-      // whole projection, which the takeover digest reads too, so "since the human typed" has its start.
-      if (!lastHumanMessage(messages)) messages = readWholeThreadTranscript(ctx.project, ctx.storage, slug, ctx.backendFor).messages
+      // The latest PAGE, projected as every surface draws it (sign-offs marked, rests divided). On a long
+      // stretch of wakes it can start after the human's message: then the whole projection, which the
+      // takeover digest reads too, so "since the human typed" has its start.
+      const page = readLatestThreadTranscriptPage(ctx.project, ctx.storage, slug, ctx.backendFor)
+      messages = page.messages
+      if (page.hasEarlier && !lastHumanMessage(messages)) messages = readWholeThreadTranscript(ctx.project, ctx.storage, slug, ctx.backendFor).messages
     } catch (err) {
       unavailable = err instanceof Error ? err.message : String(err)
     }

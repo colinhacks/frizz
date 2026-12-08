@@ -21,7 +21,7 @@ function thread(id: string, over: Partial<ThreadView> = {}): ThreadView {
   } as ThreadView
 }
 const question = (id: string, handle: string, askedAt: string) =>
-  ({ id, handle, askedAt, spec: { question: `Pick for ${handle}?`, kind: "choice", options: [{ label: "A" }, { label: "B" }] } }) as ThreadView["questions"][number]
+  ({ id, handle, askedAt, spec: { question: `Pick for ${handle}?`, kind: "question", options: [{ label: "A" }, { label: "B" }] } }) as ThreadView["questions"][number]
 const queued = (id: string, restMsAgo: number, over: Partial<ThreadView> = {}) =>
   thread(id, { needsYou: true, lastAssistantAt: at(restMsAgo), lastAssistantLine: `${id} rested`, ...over })
 
@@ -102,8 +102,19 @@ test("the wake names each thread, what changed, and the commands to read and ans
     changes: [{ slug: "t", title: "Fix the cache", rested: { at: at(12 * 60_000), what: "asks a question" }, questions: [{ id: "merge-it", question: "Merge it?" }], steps: [], lastLine: "**Needs you** — pick one." }],
   })
   assert.match(message, /^Board watch bdw_1 on the `reylo` board: a thread changed for the human\./)
-  assert.match(message, /«Fix the cache» \(`t`\) came to rest in the human's queue 12m ago: asks a question; asked `merge-it` \(Merge it\?\)\./)
+  assert.match(message, /«Fix the cache» \(`t`\) came to rest in the human's queue 12m ago: asks a question; new question `merge-it`: Merge it\?\./)
   assert.match(message, /> \*\*Needs you\*\* — pick one\./)
   assert.match(message, /`frizzctl thread <slug> --project reylo`/)
   assert.match(message, /`frizzctl watch-board drop bdw_1`/)
+})
+
+test("steps handed over at a rest are named once, after the rest's own count of them", () => {
+  const steps = ["Sign in", "Approve it"]
+  const rested = boardWatchWakeMessage({
+    id: "bdw_1", board: "`reylo`", nowMs: NOW,
+    changes: [{ slug: "t", title: "Release", rested: { at: at(60_000), what: "hands over 2 steps" }, questions: [], steps }],
+  })
+  assert.match(rested, /came to rest in the human's queue 1m ago: hands over 2 steps; the steps: “Sign in”, “Approve it”\./)
+  const later = boardWatchWakeMessage({ id: "bdw_1", board: "`reylo`", nowMs: NOW, changes: [{ slug: "t", title: "Release", questions: [], steps: ["Sign in"] }] })
+  assert.match(later, /«Release» \(`t`\) handed the human a step: “Sign in”\./)
 })
