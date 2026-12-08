@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
-import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation } from "@tanstack/react-query"
+import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Github, Inbox, Loader2, MessageSquare } from "lucide-react"
 import { type DispatchInput, type DispatchProfileSnapshot, type GithubBatchInput, type GithubItem } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -10,6 +10,7 @@ import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { ExternalMark } from "./ui/ExternalMark.tsx"
 import { GithubPromptPopover } from "./GithubPromptPopover.tsx"
+import { githubPromptDefaultsQuery } from "./GithubPromptField.tsx"
 import { SETTINGS_WRITE_KEY } from "../hooks/useSettingsAutosave.tsx"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } from "../lib/dispatchPreferences.ts"
@@ -58,6 +59,9 @@ export function GithubPickerModal({ onClose }: { onClose: () => void }) {
 function GithubPicker({ onClose }: { onClose: () => void }) {
   const status = useGithubStatus()
   const phone = useIsMobile()
+  const queryClient = useQueryClient()
+  // The settings panel's default prompt, read now so the panel opens at its full height (GithubPromptField.tsx).
+  useEffect(() => void queryClient.prefetchQuery(githubPromptDefaultsQuery), [queryClient])
   // The footer row, which the settings panel hangs off (GithubPromptPopover says why).
   const footerRef = useRef<HTMLDivElement>(null)
   // ON A PHONE IT IS A PAGE WHOSE START SITS ON THE BOTTOM EDGE, and starting a batch raises a toast while it is
