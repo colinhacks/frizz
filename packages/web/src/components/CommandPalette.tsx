@@ -3,7 +3,7 @@ import { matchesEveryWord } from "@frizz/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
-import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings } from "lucide-react"
+import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings, X } from "lucide-react"
 import { useNavigate } from "react-router"
 import { openThreadFocused } from "../lib/threadPane.ts"
 import { store, showToast, openNewThread, pushChangelogDrawer, pushDrawer, topThreadSlug, closeDrawersById } from "../store.ts"
@@ -203,7 +203,13 @@ function PaletteDialog() {
       >
         {/* Every group — search, Actions, Projects, Threads — shares one 16px left icon rail (16px from
             the modal's inner edge) and one label rail 10px past it, so the whole palette scans as one column. */}
-        <div className="flex h-12 items-center gap-2.5 border-b border-border px-4">
+        {/* A TAP ON A PHONE'S FIELD ROW TAKES THE LIST TO ITS TOP: the status bar's tap, which iOS gives only to
+            the page's own scroll and never to this list's, as a tap on a thread's header does for its
+            conversation (lib/transcriptTop). The field still takes the tap's focus. */}
+        <div
+          className="flex h-12 items-center gap-2.5 border-b border-border px-4"
+          onClick={phone ? () => listRef.current?.scrollTo({ top: 0, behavior: "smooth" }) : undefined}
+        >
           {/* Half a pixel down onto the 14px input placeholder's cap band (measured 2026-12-01 with ink-align.mjs:
               -0.69px before, within ±0.25px after). */}
           <span aria-hidden="true" className="flex h-4 w-4 shrink-0 translate-y-[0.5px] items-center justify-center text-muted-70">
@@ -220,6 +226,28 @@ function PaletteDialog() {
             // 16px on a phone, below which iOS zooms the page into a focused field.
             className="h-full min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-muted-70 phone:text-[16px]"
           />
+          {phone && (
+            // THE PHONE'S WAY OUT. Back closes the palette too (PaletteBackEntry), but an iPhone's home-screen
+            // app has no Back, and the open list leaves no scrim to tap. The × the phone's New thread sheet
+            // closes by: the palette is a layer dismissed, not a page stepped back from (maintainer 2026-12-08:
+            // "arrow is a weird icon for a close operation"). Measured at 375 and 390px with ink-align.mjs,
+            // 2026-12-08: `-mr-[15px]` stands its ink 18.75px in from the right edge, as the glass's is from the
+            // left; `-ml-[22px]` reaches its 44px target 12px back over the field, which still ends 4.75px of
+            // ink short of the ×, so the 16px placeholder fits whole on a 375px phone; half a pixel down puts
+            // its ink on the placeholder's cap band (-0.50px before).
+            <button
+              type="button"
+              aria-label="Close"
+              data-palette-close=""
+              onClick={(e) => {
+                e.stopPropagation()
+                close()
+              }}
+              className="-ml-[22px] -mr-[15px] flex size-11 shrink-0 items-center justify-center rounded-full text-fg/85 outline-none active:bg-hover focus-visible:bg-hover"
+            >
+              <X size={18} strokeWidth={2} className="translate-y-[0.5px]" />
+            </button>
+          )}
         </div>
         {/* On a phone, the list ends where the keyboard begins: what the visual viewport leaves, less the gap
             above the palette (12px), its field (48px) and as much again below. */}
