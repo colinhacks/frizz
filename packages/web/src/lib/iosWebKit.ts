@@ -24,17 +24,14 @@ interface HeldCorrections {
   _scrollToOffset(offset: number, options: { adjustments?: number; behavior?: ScrollBehavior }): void
 }
 
-const hooked = new WeakSet<object>()
-
 // A CORRECTION THE LIBRARY HOLDS BACK IS WRITTEN AT ONCE, UNLESS THE READER'S OWN TOUCH IS MOVING THE SCROLL
 // (ChatView, THE PAGE'S OWN SCROLL HOLDS NOTHING BACK). Every path that holds one back adds it to
 // `_iosDeferredAdjustment` (a resized row, and the end anchor in `_willUpdate`), so the hook sits on that
 // counter: when something is added and `readerScrolling()` is false, the sum is written there and then, as
 // the library's flush would write it 150ms later, with the flush's own two guards (an offset out of range
-// keeps it waiting, and a pull up at the very bottom is dropped). Idempotent per instance.
-export function applyHeldCorrectionsUnlessReaderScrolls(virtualizer: object, readerScrolling: () => boolean): void {
-  if (hooked.has(virtualizer)) return
-  hooked.add(virtualizer)
+// keeps it waiting, and a pull up at the very bottom is dropped). Returns the unhook, which puts the plain
+// field back with whatever is still held, so an effect's cleanup and a new `readerScrolling` both take.
+export function applyHeldCorrectionsUnlessReaderScrolls(virtualizer: object, readerScrolling: () => boolean): () => void {
   const library = virtualizer as unknown as HeldCorrections
   let held = library._iosDeferredAdjustment ?? 0
   Object.defineProperty(library, "_iosDeferredAdjustment", {
@@ -53,4 +50,8 @@ export function applyHeldCorrectionsUnlessReaderScrolls(virtualizer: object, rea
       library._scrollToOffset(offset, { adjustments: (library.scrollAdjustments += delta), behavior: undefined })
     },
   })
+  return () => {
+    delete (library as Partial<HeldCorrections>)._iosDeferredAdjustment
+    library._iosDeferredAdjustment = held
+  }
 }

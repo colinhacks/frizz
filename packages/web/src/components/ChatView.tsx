@@ -1812,9 +1812,13 @@ function VirtualizedThreadTranscript({
   // a copy of one did it twice in its first 2.2s (472px, then 267px). Safari drops a write only while a
   // flick glides, so a correction is held back only while the reader's finger or its glide moves the scroll,
   // and otherwise is written in the frame that asked for it, which is what the library's own flush writes.
-  useLayoutEffect(() => applyHeldCorrectionsUnlessReaderScrolls(virtualizer, readerTouchScrolling), [readerTouchScrolling, virtualizer])
-  // The library's own test for saving a correction up (virtual-core's `applyScrollAdjustment`): any scroll in
-  // flight, the page's own included, a finger down, or one lifted under 150ms ago.
+  useLayoutEffect(
+    () => (isIOSWebKit() ? applyHeldCorrectionsUnlessReaderScrolls(virtualizer, readerTouchScrolling) : undefined),
+    [readerTouchScrolling, virtualizer],
+  )
+  // When the premeasure waits: any scroll in flight, the page's own included (the library's `isScrolling`,
+  // though a correction during the page's own scroll is no longer held back, above), a finger down, or the
+  // glide one left.
   const iosHoldsCorrections = useCallback(
     () => isIOSWebKit() && (virtualizer.isScrolling || readerTouchScrolling()),
     [readerTouchScrolling, virtualizer],
