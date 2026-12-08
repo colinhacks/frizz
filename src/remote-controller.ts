@@ -127,9 +127,9 @@ export function createRemoteController(options: RemoteControllerOptions): Remote
       };
       // A renewal is the registrar's answer to "is this name still ours?": it throws only when the
       // registrar refuses the name, and a registrar that cannot answer leaves the lease as it was.
-      const stillOwned = async () => {
+      const stillOwned = async (signal: AbortSignal) => {
         try {
-          await resolveRunToken(next, options.port, home, warn, undefined, forgetSessions);
+          await resolveRunToken(next, options.port, home, warn, undefined, forgetSessions, signal);
           return true;
         } catch {
           return false;

@@ -501,12 +501,14 @@ export async function resolveRunToken(
   onWarning?: (message: string) => void,
   origin?: string,
   onFreshClaim?: (hostname: string) => void,
+  /** Abandons the renewal, the request and its body alike; an abandoned one reads as an unreachable registrar. */
+  signal?: AbortSignal,
 ): Promise<string | null> {
   if (!isClaimedConfig(config)) return null;
   const cached = readTunnelToken(home);
   try {
     const identity = await loadOrCreateClaimIdentity(home);
-    const result = await claimName({ name: config.claim!, port, identity, ...(origin ? { origin } : {}) });
+    const result = await claimName({ name: config.claim!, port, identity, ...(origin ? { origin } : {}), ...(signal ? { signal } : {}) });
     // A renewal that found the name gone, swept after a lapse, claims it again: see EstablishOptions.
     if (!result.renewed) onFreshClaim?.(result.hostname);
     // A relay-served name renews its lease here and returns no token — there is no tunnel to run.
@@ -581,7 +583,7 @@ export async function startRelay(
   /** For what the operator must hear, not only the log: the relay closed this board for a reason. */
   onWarning?: (message: string) => void,
   /** Whether the registrar still holds the name for this key, asked before a 4003 stops the board: see connectRelay. */
-  stillOwned?: () => Promise<boolean>,
+  stillOwned?: (signal: AbortSignal) => Promise<boolean>,
 ): Promise<CloudTransport> {
   const identity = await loadOrCreateClaimIdentity(home);
   const origin = `https://${config.hostname}`;

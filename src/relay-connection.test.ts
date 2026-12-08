@@ -505,7 +505,7 @@ test("a 4003 the registrar contradicts reconnects; one it confirms stops for goo
       await settle();
       assert.equal(asked, 1, "the registrar is asked once per 4003");
       assert.equal(kept.status.filter((s) => s.startsWith("displaced")).length, 0, "a name the registrar still holds is not reported lost");
-      assert.match(kept.status.at(-1)!, /^retrying:.*registrar still holds it for this machine's key/);
+      assert.match(kept.status.at(-1)!, /^retrying:.*registrar did not refuse it to this machine's key/);
       kept.timers.at(-1)!();
       (await kept.socketAt(1)).fire("open");
       assert.equal(conn.connected, true, "the board is back on its name");
@@ -530,7 +530,8 @@ test("a 4003 the registrar contradicts reconnects; one it confirms stops for goo
 
 test("a 4003 whose ownership check never answers reconnects at the deadline", async () => {
   const identity = await generateClaimIdentity();
-  const stalled = harness({ stillOwned: () => new Promise<boolean>(() => {}) });
+  let signal: AbortSignal | undefined;
+  const stalled = harness({ stillOwned: (given) => { signal = given; return new Promise<boolean>(() => {}); } });
   const timers = stalled.timers;
   const conn = await stalled.start(identity);
   try {
@@ -540,6 +541,7 @@ test("a 4003 whose ownership check never answers reconnects at the deadline", as
     assert.equal(timers.length, before + 1, "only the deadline is armed while the check is out");
     timers.at(-1)!();
     assert.match(stalled.status.at(-1)!, /^retrying:.*registrar did not answer in time/);
+    assert.equal(signal?.aborted, true, "the renewal the deadline gave up on is cancelled, not left running");
     assert.equal(stalled.status.filter((s) => s.startsWith("displaced")).length, 0);
     timers.at(-1)!();
     (await stalled.socketAt(1)).fire("open");

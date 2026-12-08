@@ -36,8 +36,9 @@ export interface RelayConnectionOptions {
    * Asked before a 4003 ("this name now belongs to another key") ends the connection for good: does the
    * registrar still hold the name for this machine's key? It owns that answer, and the relay's copy of it
    * can be out of date. True reconnects; false, or a throw, stops as before. Without it, a 4003 stops.
+   * `signal` aborts when the check runs past RELAY_OWNERSHIP_CHECK_TIMEOUT_MS.
    */
-  stillOwned?: () => Promise<boolean>;
+  stillOwned?: (signal: AbortSignal) => Promise<boolean>;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -461,7 +462,10 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       if (!options.stillOwned) return stop();
       // A check that never answers must not hold the board offline with no retry scheduled: past the
       // deadline it counts as a registrar that could not answer, which reconnects.
+      // The deadline also aborts the check, so a renewal it gave up on is not left reading a body, nor
+      // acting on an answer that arrives after the board has moved on.
       let decided = false;
+      const abort = new AbortController();
       const decide = (owned: boolean, reason: string) => {
         if (decided) return;
         decided = true;
@@ -470,12 +474,13 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
         if (!owned) return stop();
         scheduleRetry(reason);
       };
-      const deadline = setTimer(
-        () => decide(true, "the relay said this name belongs to another key, and the Frizz registrar did not answer in time"),
-        RELAY_OWNERSHIP_CHECK_TIMEOUT_MS,
-      );
-      void options.stillOwned().catch(() => false).then((owned) => {
-        decide(owned, "the relay said this name belongs to another key, but the Frizz registrar still holds it for this machine's key");
+      const deadline = setTimer(() => {
+        abort.abort();
+        decide(true, "the relay said this name belongs to another key, and the Frizz registrar did not answer in time");
+      }, RELAY_OWNERSHIP_CHECK_TIMEOUT_MS);
+      // "Not refused" rather than "still holds": a registrar that could not answer counts as true too.
+      void options.stillOwned(abort.signal).catch(() => false).then((owned) => {
+        decide(owned, "the relay said this name belongs to another key, and the Frizz registrar did not refuse it to this machine's key");
       });
     };
 
