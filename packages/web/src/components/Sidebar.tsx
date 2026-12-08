@@ -3,7 +3,7 @@ import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
 import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, RotateCcw, Timer } from "lucide-react"
-import { boardQueuedThread, hasLiveSubAgents, type BoardSnapshot, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
@@ -1718,8 +1718,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
       // queue server-side, so its card — the only surface that renders a question — is gone until the
       // wake. The mark can no longer say [?] (it would advertise a card nobody can open), so the tooltip
       // is where the unanswered ask stays legible until then.
-      const asking = (t.questions?.length ?? 0) > 0 || t.pendingQuestion === true || Boolean(t.pendingAsk)
-      return { node: parkMark, tip: popover(t, asking ? `${parked}\nA question is unanswered behind this park` : parked) }
+      return { node: parkMark, tip: popover(t, hasOpenAsk(t) ?`${parked}\nA question is unanswered behind this park` : parked) }
     }
     // A usage-limit park is NOT in this family any more (2026-08-31): a limit kill queues as a failed
     // thread and wears the yellow "limit" mark above. What still reaches this arm with a limitPause set

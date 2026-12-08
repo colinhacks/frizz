@@ -5612,6 +5612,17 @@ export function hasStandingQuestion(t: { readonly questions?: readonly { readonl
 }
 
 /**
+ * Is ANY ask on this thread still unanswered: a registered question, standing or typed past; a ```question
+ * fence its last message carries (`pendingQuestion`); or a frozen AskUserQuestion call (`pendingAsk`)?
+ * Wider than hasStandingQuestion on purpose. Its readers ask whether an answer is still owed anywhere, not
+ * what queues the thread: the sidebar's tooltip on a snoozed row, and the prompt box's empty Enter, which
+ * must not snooze the thread or mark it done over a question nobody answered.
+ */
+export function hasOpenAsk(t: { readonly questions?: readonly unknown[]; readonly pendingQuestion?: boolean; readonly pendingAsk?: unknown }): boolean {
+  return (t.questions?.length ?? 0) > 0 || t.pendingQuestion === true || Boolean(t.pendingAsk)
+}
+
+/**
  * Whether the thread's to-do list still owes the worker a report: a step not yet ticked, or a tick (or
  * untick) staged but not yet sent. `humanTodos` is the thread's whole list, folded across every `steps:`
  * rest and the ticks the human sent (server human-todos.ts foldHumanSteps, humanTodoView), so a step stays
