@@ -783,14 +783,18 @@ function NotInstalledRow({ agents, typography, menuZClass }: {
   const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
   const item = `flex w-full min-w-0 cursor-pointer select-none items-baseline gap-3 rounded-md px-2 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[disabled]:cursor-default ${typography}`
   return (
-    <div data-profile-grid-not-installed="" className="flex w-max max-w-full py-0.5 pl-[1px]">
+    // The trigger spans the menu's width so its submenu opens beside the menu, not over the effort grid. Only
+    // the label draws the cell's highlight: a full-width highlighted box read as a slab under the grid.
+    <div data-profile-grid-not-installed="" className="flex w-0 min-w-full py-0.5 pl-[1px]">
       <RadixMenu.Sub>
         <RadixMenu.SubTrigger
           title={agents.map((agent) => agent.label).join(", ")}
-          className={`profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} gap-[3px] text-muted-65 data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg`}
+          className="group flex w-full cursor-pointer select-none outline-none"
         >
-          <span className="min-w-0 truncate">Not installed</span>
-          <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+          <span className={`profile-grid-dropdown flex h-6 items-center gap-[3px] rounded border border-transparent px-1 text-left text-muted-65 transition-colors ${typography} group-data-[highlighted]:border-border group-data-[highlighted]:bg-panel-2 group-data-[highlighted]:text-fg group-data-[highlighted]:outline group-data-[highlighted]:outline-1 group-data-[highlighted]:outline-offset-1 group-data-[highlighted]:outline-fg/55 group-data-[state=open]:border-border group-data-[state=open]:bg-panel-2 group-data-[state=open]:text-fg`}>
+            Not installed
+            <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+          </span>
         </RadixMenu.SubTrigger>
         <RadixMenu.Portal>
           <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Not installed" className={subContent}>
