@@ -56,6 +56,9 @@ test("a framed picture is lazy exactly when its box is reserved", () => {
   assert.deepEqual(framedImageProps("/tmp/framed-portrait.png"), {
     loading: "lazy",
     // Capped at the frame's 420px height by its width, so the box before it loads is the box after.
-    style: { width: "min(100%, 600px, 140.00px)", aspectRatio: "600 / 1800" },
+    style: { width: "140.00px", aspectRatio: "600 / 1800" },
   })
+  // A landscape picture narrower than the cap keeps its own width.
+  learnImageSizes({ "/tmp/framed-landscape.png": [300, 200] })
+  assert.deepEqual(framedImageProps("/tmp/framed-landscape.png").style, { width: "300px", aspectRatio: "300 / 200" })
 })
