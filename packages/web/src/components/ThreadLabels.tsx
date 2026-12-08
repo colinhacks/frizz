@@ -58,9 +58,11 @@ function noteOptimistic(slug: string, name: string, on: boolean | null): void {
   changes.notify()
 }
 
+const readVersion = () => version
+
 /** The thread's labels with this page's own clicks folded in, until the board catches up with each. */
 function useShownLabels(thread: ThreadView): string[] {
-  useSyncExternalStore(changes.subscribe, () => version)
+  useSyncExternalStore(changes.subscribe, readVersion, readVersion)
   const board = thread.labels ?? []
   const pending = optimistic.get(thread.id)
   // A pending click the board now agrees with is settled: drop it, so a later change from elsewhere shows.
