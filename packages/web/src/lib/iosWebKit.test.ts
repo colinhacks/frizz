@@ -74,10 +74,25 @@ test("a pull up at the old bottom is written once its batch has made room for it
   assert.deepEqual(writes, [-40])
 })
 
-test("hooking twice changes nothing", () => {
+test("unhooking hands what is still held back to the library's own field", () => {
   const { library, writes } = virtualizer()
+  const unhook = applyHeldCorrectionsUnlessReaderScrolls(library, () => true)
+  library._iosDeferredAdjustment += 30
+  unhook()
+  assert.deepEqual(Object.getOwnPropertyDescriptor(library, "_iosDeferredAdjustment"), { value: 30, writable: true, enumerable: true, configurable: true })
+  // Hooked again with a new test (an effect re-run), the new one decides.
   applyHeldCorrectionsUnlessReaderScrolls(library, () => false)
-  applyHeldCorrectionsUnlessReaderScrolls(library, () => true)
   library._iosDeferredAdjustment += 5
-  assert.deepEqual(writes, [5])
+  assert.deepEqual(writes, [35])
+})
+
+test("a pull up still waiting on its batch writes nothing once unhooked", async () => {
+  const { library, writes } = virtualizer()
+  library.getVirtualDistanceFromEnd = () => 60
+  const unhook = applyHeldCorrectionsUnlessReaderScrolls(library, () => false)
+  library._iosDeferredAdjustment += -40
+  unhook()
+  await Promise.resolve()
+  assert.deepEqual(writes, [])
+  assert.equal(library._iosDeferredAdjustment, -40, "handed to the library's own field, which its flush applies")
 })

@@ -1816,9 +1816,13 @@ function VirtualizedThreadTranscript({
   // write would cut short (lib/smoothScroll). Otherwise it is written in the frame that asked for it, which is
   // what the library's own flush writes.
   const holdCorrections = useCallback(() => readerTouchScrolling() || smoothScrollInFlight(transcriptRef.current), [readerTouchScrolling, transcriptRef])
-  useLayoutEffect(() => applyHeldCorrectionsUnlessReaderScrolls(virtualizer, holdCorrections), [holdCorrections, virtualizer])
-  // The library's own test for saving a correction up (virtual-core's `applyScrollAdjustment`): any scroll in
-  // flight, the page's own included, a finger down, or one lifted under 150ms ago.
+  useLayoutEffect(
+    () => (isIOSWebKit() ? applyHeldCorrectionsUnlessReaderScrolls(virtualizer, holdCorrections) : undefined),
+    [holdCorrections, virtualizer],
+  )
+  // When the premeasure waits: any scroll in flight, the page's own included (the library's `isScrolling`,
+  // though a correction during the page's own scroll is no longer held back, above), a finger down, or the
+  // glide one left.
   const iosHoldsCorrections = useCallback(
     () => isIOSWebKit() && (virtualizer.isScrolling || readerTouchScrolling()),
     [readerTouchScrolling, virtualizer],

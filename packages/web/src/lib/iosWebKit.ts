@@ -25,8 +25,6 @@ interface HeldCorrections {
   _scrollToOffset(offset: number, options: { adjustments?: number; behavior?: ScrollBehavior }): void
 }
 
-const hooked = new WeakSet<object>()
-
 // A CORRECTION THE LIBRARY HOLDS BACK IS WRITTEN AT ONCE, UNLESS SOMETHING THE PAGE MUST NOT INTERRUPT IS
 // MOVING THE SCROLL (ChatView, THE PAGE'S OWN SCROLL HOLDS NOTHING BACK): the reader's finger or its glide, which
 // Safari drops a write during, or a smooth jump the page asked for, which an instant write cuts short
@@ -37,15 +35,15 @@ const hooked = new WeakSet<object>()
 // A pull up at the very bottom is dropped, but only once the batch it came in has measured: a row above
 // shrinking and a row on screen growing in one batch leave room for the pull, and the bottom the library
 // reads (the DOM's scrollHeight) is a render behind until then, so it is judged on the virtualizer's own
-// sizes after the batch. Idempotent per instance.
-export function applyHeldCorrectionsUnlessReaderScrolls(virtualizer: object, holdBack: () => boolean): void {
-  if (hooked.has(virtualizer)) return
-  hooked.add(virtualizer)
+// sizes after the batch. Returns the unhook, which puts the plain field back with whatever is still held, so
+// an effect's cleanup and a new `holdBack` both take.
+export function applyHeldCorrectionsUnlessReaderScrolls(virtualizer: object, holdBack: () => boolean): () => void {
   const library = virtualizer as unknown as HeldCorrections
   let held = library._iosDeferredAdjustment ?? 0
   let judging = false
+  let hooked = true
   const write = (afterBatch: boolean) => {
-    if (held === 0 || holdBack()) return
+    if (!hooked || held === 0 || holdBack()) return
     const offset = library.getScrollOffset()
     const max = library.getMaxScrollOffset()
     if (offset < 0 || offset > max) return
@@ -73,4 +71,9 @@ export function applyHeldCorrectionsUnlessReaderScrolls(virtualizer: object, hol
       write(false)
     },
   })
+  return () => {
+    hooked = false
+    delete (library as Partial<HeldCorrections>)._iosDeferredAdjustment
+    library._iosDeferredAdjustment = held
+  }
 }
