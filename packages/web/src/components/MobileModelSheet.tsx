@@ -599,6 +599,7 @@ export function PhoneProfileSelector({
   runningModelLabel,
   upgrade,
   notInstalled,
+  onOpen,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -611,6 +612,7 @@ export function PhoneProfileSelector({
   runningModelLabel?: string
   upgrade?: ProfileGridUpgrade
   notInstalled?: readonly NotInstalledAgent[]
+  onOpen?: () => void
 }) {
   const [open, setOpenState] = useState(false)
   // Inside the thread bar's toolbar, keep the bar open while the sheet is up (PhoneBarHoldContext).
@@ -643,6 +645,7 @@ export function PhoneProfileSelector({
           // A sheet opened with the keyboard up closes the keyboard first (the approved design).
           if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
           setOpen(true)
+          onOpen?.()
         }}
         // 32px of chip, 44px of target.
         className="relative inline-flex h-[32px] min-w-0 max-w-full shrink items-center gap-[5px] rounded-full border border-border-strong bg-bg px-[11px] text-[13.5px] font-medium text-fg after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover disabled:opacity-45"

@@ -59,13 +59,13 @@ const acpAgents: AcpAgent[] = [
 // The server's ACP catalog as a machine with none of it installed answers (server/backend/acp-agents.ts).
 const notInstalled = params.get("missing") === "1"
   ? notInstalledAgents([
-      { id: "cursor", label: "Cursor agent", command: "cursor-agent", homepage: "https://cursor.com/docs/cli/acp" },
+      { id: "cursor", label: "Cursor agent", command: "cursor-agent", homepage: "https://cursor.com/cli" },
       { id: "gemini", label: "Gemini CLI", command: "gemini", homepage: "https://geminicli.com" },
-      { id: "copilot", label: "GitHub Copilot CLI", command: "copilot", homepage: "https://github.com/features/copilot/cli/" },
+      { id: "copilot", label: "GitHub Copilot CLI", command: "copilot", homepage: "https://github.com/github/copilot-cli" },
       { id: "kilo", label: "Kilo", command: "kilo", homepage: "https://kilo.ai/" },
       { id: "qwen", label: "Qwen Code", command: "qwen", homepage: "https://qwenlm.github.io/qwen-code-docs/en/users/overview" },
       { id: "kimi", label: "Kimi CLI", command: "kimi", homepage: "https://moonshotai.github.io/kimi-cli/" },
-      { id: "grok", label: "Grok Build", command: "grok", homepage: "https://x.ai/cli" },
+      { id: "grok", label: "Grok Build", command: "grok", homepage: "https://docs.grok.com/build" },
       { id: "pi", label: "pi", command: "pi-acp", homepage: "https://github.com/svkozak/pi-acp" },
     ].map((agent) => ({ ...agent, available: false })), false)
   : []

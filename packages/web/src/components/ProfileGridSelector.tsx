@@ -108,6 +108,8 @@ type ProfileGridSelectorProps = {
   // The agents Frizz can run that this machine has not installed (lib/notInstalledAgents.ts), named in one
   // quiet row at the menu's foot. The dispatch surfaces pass it; a live thread cannot change agent.
   notInstalled?: readonly NotInstalledAgent[]
+  // Called each time the menu (or the phone's sheet) opens.
+  onOpen?: () => void
 }
 
 // ONE selector, two presentations. Below the phone breakpoint the grid popover gives way to a chip and
@@ -137,6 +139,7 @@ function DesktopProfileGridSelector({
   upgrade,
   field = false,
   notInstalled = [],
+  onOpen,
 }: ProfileGridSelectorProps) {
   const joined = usePromptControlCell()
   const [open, setOpen] = useState(false)
@@ -251,6 +254,7 @@ function DesktopProfileGridSelector({
         if (next) {
           unregisterOpenRef.current = registerOpenSelect(dismissTopLayer)
           for (const group of groups) if (group.layout !== "dropdown") group.onRequestOptions?.()
+          onOpen?.()
         } else setSettingsGroup(null)
       }}
     >

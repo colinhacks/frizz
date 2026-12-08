@@ -1,4 +1,4 @@
-import { useMemo } from "react"
+import { useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { defaultAgentProfile, opencodeAgentProfile, type AcpAgent, type DefaultAgentProfile, type ClaudeModel, type CodexModel, type SetDispatchPreferenceInput } from "@frizz/shared"
 import { rpc, rpcFor } from "../api/rpc.ts"
@@ -55,6 +55,9 @@ export function useDispatchProfile(): {
   antigravity: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean }
   // The agents Frizz can run that are not on the server's PATH, which the model menu names at its foot.
   notInstalled: readonly NotInstalledAgent[]
+  // Asks the server again which agents are on its PATH, for a model menu that has just opened: both reads stay
+  // cached while the prompt box is mounted, so a CLI installed since would otherwise stay "Not installed".
+  recheckInstalled: () => void
   loadError: boolean
   saveProfile: (update: SetDispatchPreferenceInput) => void
 } {
@@ -152,8 +155,12 @@ export function useDispatchProfile(): {
     [claudeSignedOut, codexSignedOut],
   )
 
-  const antigravityAnswer = antigravityInstalled.settled ? antigravityInstalled.installed : undefined
+  const antigravityAnswer = antigravityInstalled.answered ? antigravityInstalled.installed : undefined
   const notInstalled = useMemo(() => notInstalledAgents(acpList, antigravityAnswer), [acpList, antigravityAnswer])
+  const recheckInstalled = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: scopedKey(["acpAgents"], project) })
+    void queryClient.invalidateQueries({ queryKey: scopedKey(["antigravityInstalled"], project) })
+  }, [queryClient, project])
 
   return {
     resolved,
@@ -168,6 +175,7 @@ export function useDispatchProfile(): {
     acp,
     antigravity,
     notInstalled,
+    recheckInstalled,
     loadError: preferences.isError || codexModels.isError,
     saveProfile: preference.mutate,
   }
