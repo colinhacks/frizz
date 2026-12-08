@@ -1,4 +1,4 @@
-import { ANTIGRAVITY_INSTALL_URL, type AcpAgent } from "@frizz/shared"
+import { ANTIGRAVITY_COMMAND, ANTIGRAVITY_INSTALL_URL, type AcpAgent } from "@frizz/shared"
 
 // The agents Frizz can run that this machine has not installed. The model menu lists only what is on the
 // server's PATH (dispatchProfileGroups), so without this nobody learns that Antigravity, Gemini CLI or
@@ -20,10 +20,9 @@ export interface NotInstalledAgent {
  *  vanish a moment later. */
 export function notInstalledAgents(acpAgents: readonly AcpAgent[], antigravityInstalled: boolean | undefined): NotInstalledAgent[] {
   return [
-    ...(antigravityInstalled === false ? [{ id: "antigravity", label: "Antigravity", command: "agy", homepage: ANTIGRAVITY_INSTALL_URL }] : []),
+    ...(antigravityInstalled === false ? [{ id: "antigravity", label: "Antigravity", command: ANTIGRAVITY_COMMAND, homepage: ANTIGRAVITY_INSTALL_URL }] : []),
     ...acpAgents.flatMap((agent) => !agent.available && agent.homepage
       ? [{ id: agent.id, label: agent.label, command: agent.command, homepage: agent.homepage }]
       : []),
   ]
 }
-

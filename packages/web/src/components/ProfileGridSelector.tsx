@@ -800,7 +800,7 @@ function NotInstalledRow({ agents, typography, menuZClass }: {
           <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Not installed" className={subContent}>
             {agents.map((agent) => (
               <RadixMenu.Item key={agent.id} asChild className={item}>
-                <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs \`${agent.command}\` from PATH`}>
+                <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>
                   <span className="min-w-0 flex-1 truncate">{agent.label}</span>
                   <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
                 </a>

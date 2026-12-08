@@ -272,6 +272,8 @@ export const AntigravityModel = z.object({
   defaultEffort: z.string().optional(),
 })
 export type AntigravityModel = z.infer<typeof AntigravityModel>
+/** The Antigravity CLI's executable, which the server looks for on PATH and the model menu names when it is missing. */
+export const ANTIGRAVITY_COMMAND = "agy"
 /** Where the Antigravity CLI (`agy`) is installed from: the server's not-installed error and the model
  *  menu's list of agents this machine lacks both point here. */
 export const ANTIGRAVITY_INSTALL_URL = "https://antigravity.google/docs/cli"
