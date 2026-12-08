@@ -210,14 +210,18 @@ export function iconComposerSvg(bundle: string): Buffer | undefined {
       const relativePath = join("Assets", name)
       const bytes = readBundleFile(bundle, relativePath, LAYER_MAX_BYTES)
       if (!bytes || total + bytes.length > TOTAL_MAX_BYTES) return
+      const type = LAYER_TYPES[extname(name).toLowerCase()]
+      if (!type) return
       // Measured from the bytes already read, whole: never the file again, which a link could have
       // swapped since, and never a header budget chosen by a name the link's target may not carry.
+      // Only a layer that IS an image counts: a corrupt `.svg` drew nothing yet made the bundle look
+      // drawable, so a background alone outranked a working sibling. Its header is what says so (an
+      // SVG's root tag, a raster's magic bytes); an SVG root with no size is drawn on the canvas.
       const dimensions = imageBytesDimensions(bytes)
+      if (!dimensions && !(type === "image/svg+xml" && /<svg\b/iu.test(bytes.toString("utf8")))) return
       const width = dimensions?.width || CANVAS
       const height = dimensions?.height || CANVAS
       const prefix = `g${groupIndex}l${layerIndex}-`
-      const type = LAYER_TYPES[extname(name).toLowerCase()]
-      if (!type) return
       const artwork = `<image width="${width}" height="${height}" href="data:${type};base64,${bytes.toString("base64")}"/>`
       total += bytes.length
       layerCount++

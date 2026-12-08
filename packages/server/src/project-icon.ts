@@ -498,11 +498,10 @@ function listEntries(directory: string): { directories: string[]; files: string[
  */
 function appleIconSets(bases: string[]): { sets: string[]; declared: Set<string> } {
   const sets = new Set<string>()
-  const declared = new Set<string>()
-  const readDeclared = (path: string, pattern: RegExp) => {
+  const declarations: IconDeclaration[] = []
+  const readDeclared = (path: string, read: (source: string) => IconDeclaration[]) => {
     const source = readRepoFile(path, PROJECT_FILE_MAX_BYTES)?.toString("utf8")
-    if (!source) return
-    for (const match of source.matchAll(pattern)) declared.add(match[1]!.trim().toLowerCase())
+    if (source) declarations.push(...read(source))
   }
   /**
    * How each directory was reached. A directory is listed again only when a later route reaches it
@@ -535,9 +534,9 @@ function appleIconSets(bases: string[]): { sets: string[]; declared: Set<string>
       || entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())
     if (appleRoot || xcodeProject || directories.some((name) => name.endsWith(".xcassets"))) listed++
     for (const name of directories) {
-      if (name.endsWith(".xcodeproj")) readDeclared(join(directory, name, "project.pbxproj"), PBXPROJ_ICON_NAME)
+      if (name.endsWith(".xcodeproj")) readDeclared(join(directory, name, "project.pbxproj"), pbxprojIconDeclarations)
     }
-    if (entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())) readDeclared(join(directory, "project.yml"), XCODEGEN_ICON_NAME)
+    if (entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())) readDeclared(join(directory, "project.yml"), xcodegenIconDeclarations)
     for (const name of directories) {
       if (name.endsWith(".icon") && isIconComposerBundle(join(directory, name))) sets.add(join(directory, name))
       if (!name.endsWith(".xcassets")) continue
@@ -555,7 +554,80 @@ function appleIconSets(bases: string[]): { sets: string[]; declared: Set<string>
     for (const name of APPLE_ROOTS) visit(join(base, name), 0, true)
     visit(base, 0, false)
   }
-  return { sets: [...sets], declared }
+  return { sets: [...sets], declared: effectiveIconNames(declarations) }
+}
+
+/** One `ASSETCATALOG_COMPILER_APPICON_NAME` a project file sets, and where it sets it. */
+interface IconDeclaration {
+  name: string
+  /** A target's own setting overrides the project-level one Xcode falls back to. */
+  level: "target" | "project"
+  /** Set in the Release configuration, the one an app ships with. */
+  release: boolean
+}
+
+/**
+ * The icon names that take effect, by Xcode's precedence: a target's setting over the project's, and
+ * within that, Release's. A project-level `AppIcon` beside a target's `Production` would otherwise tie
+ * the two and hand the square to the shorter path (pullfrog, colinhacks/frizz#266). Empty when nothing
+ * declares a name, and then the scan keeps its `AppIcon` convention.
+ */
+function effectiveIconNames(declarations: IconDeclaration[]): Set<string> {
+  const targets = declarations.filter((declaration) => declaration.level === "target")
+  const tier = targets.length > 0 ? targets : declarations
+  const release = tier.filter((declaration) => declaration.release)
+  return new Set((release.length > 0 ? release : tier).map((declaration) => declaration.name))
+}
+
+/**
+ * Every icon name a `project.pbxproj` declares. Its build configurations are flat objects, so which
+ * level each one is comes from the project object: its `buildConfigurationList` names the project-level
+ * configurations, and every other configuration belongs to a target. When that list cannot be found,
+ * every declaration reads as a target's, and so does every name in a file with no configuration
+ * objects at all.
+ */
+function pbxprojIconDeclarations(source: string): IconDeclaration[] {
+  const projectList = /\bisa = PBXProject;[\s\S]*?\bbuildConfigurationList = ([0-9A-Za-z]+)/u.exec(source)?.[1]
+  const projectConfigurations = new Set<string>()
+  if (projectList) {
+    const list = new RegExp(`\\b${projectList}\\b[^=\\n]*=\\s*\\{\\s*isa = XCConfigurationList;\\s*buildConfigurations = \\(([^)]*)\\)`, "u").exec(source)?.[1]
+    for (const [id] of list?.matchAll(/\b[0-9A-Za-z]{16,}\b/gu) ?? []) projectConfigurations.add(id)
+  }
+  const declarations: IconDeclaration[] = []
+  const CONFIGURATION = /\b([0-9A-Za-z]{16,})\b[^=\n]*=\s*\{\s*isa = XCBuildConfiguration;([\s\S]*?)\n\s*name = "?([^";\n]+)"?;/gu
+  for (const [, id, settings, name] of source.matchAll(CONFIGURATION)) {
+    for (const match of settings!.matchAll(PBXPROJ_ICON_NAME)) {
+      declarations.push({ name: match[1]!.trim().toLowerCase(), level: projectConfigurations.has(id!) ? "project" : "target", release: name === "Release" })
+    }
+  }
+  if (declarations.length > 0) return declarations
+  // A file whose configurations are not in the shape Xcode writes still names its icon.
+  return [...source.matchAll(PBXPROJ_ICON_NAME)].map((match) => ({ name: match[1]!.trim().toLowerCase(), level: "target" as const, release: false }))
+}
+
+/**
+ * Every icon name an XcodeGen `project.yml` declares: under `targets:` a target's, anywhere else the
+ * project's, and Release's when a `Release` key (as `configs:` writes it) encloses it. Read by
+ * indentation, which is all YAML's nesting is.
+ */
+function xcodegenIconDeclarations(source: string): IconDeclaration[] {
+  const declarations: IconDeclaration[] = []
+  const enclosing: { indent: number; key: string }[] = []
+  for (const line of source.split("\n")) {
+    const key = /^(\s*)(?:-\s+)?["']?([^"':#\s][^"':#]*?)["']?\s*:/u.exec(line)
+    if (!key) continue
+    const indent = key[1]!.length
+    while (enclosing.length > 0 && enclosing.at(-1)!.indent >= indent) enclosing.pop()
+    for (const match of line.matchAll(XCODEGEN_ICON_NAME)) {
+      declarations.push({
+        name: match[1]!.trim().toLowerCase(),
+        level: enclosing[0]?.indent === 0 && enclosing[0].key === "targets" ? "target" : "project",
+        release: enclosing.some((parent) => parent.key.toLowerCase() === "release"),
+      })
+    }
+    enclosing.push({ indent, key: key[2]! })
+  }
+  return declarations
 }
 
 /**

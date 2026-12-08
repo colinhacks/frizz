@@ -832,3 +832,56 @@ test("an Icon Composer layer is sized from its own bytes, whatever name its link
   symlinkSync("artwork", join(root, "AppIcon.icon", "Assets", "mark.jpg"))
   assert.match(iconComposerSvg(join(root, "AppIcon.icon"))!.toString("utf8"), /<image width="150" height="103" href="data:image\/jpeg;base64,/u)
 })
+
+/** A `project.pbxproj` with one project-level and one target-level Release configuration. */
+function pbxproj(project: string, target: string): string {
+  const config = (id: string, name: string) =>
+    `\t\t${id} /* Release */ = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = ${name};\n\t\t\t\tPRODUCT_NAME = App;\n\t\t\t};\n\t\t\tname = Release;\n\t\t};`
+  return [
+    "\t\tAAAAAAAAAAAAAAAAAAAAAAAA /* Project object */ = {\n\t\t\tisa = PBXProject;\n\t\t\tbuildConfigurationList = BBBBBBBBBBBBBBBBBBBBBBBB /* Build configuration list for PBXProject \"App\" */;\n\t\t};",
+    config("CCCCCCCCCCCCCCCCCCCCCCCC", project),
+    config("DDDDDDDDDDDDDDDDDDDDDDDD", target),
+    "\t\tBBBBBBBBBBBBBBBBBBBBBBBB /* Build configuration list for PBXProject \"App\" */ = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tCCCCCCCCCCCCCCCCCCCCCCCC /* Release */,\n\t\t\t);\n\t\t};",
+    "\t\tEEEEEEEEEEEEEEEEEEEEEEEE /* Build configuration list for PBXNativeTarget \"App\" */ = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tDDDDDDDDDDDDDDDDDDDDDDDD /* Release */,\n\t\t\t);\n\t\t};",
+  ].join("\n")
+}
+
+test("the app target's icon setting outranks the project-level one Xcode falls back to", (t) => {
+  // A project-level `AppIcon` tied a target's `Production` and the shorter path won (pullfrog, colinhacks/frizz#266).
+  const files = { ...bundleFiles("ios/App/AppIcon.icon", "#111111"), ...bundleFiles("ios/App/Production.icon", "#222222") }
+  const pbx = iconComposerApp(t, { "ios/App.xcodeproj/project.pbxproj": pbxproj("AppIcon", "Production"), ...files })
+  assert.equal(picked(pbx), join("ios", "App", "Production.icon"))
+  // The same file with the levels swapped: the target says AppIcon.
+  const swapped = iconComposerApp(t, { "ios/App.xcodeproj/project.pbxproj": pbxproj("Production", "AppIcon"), ...files })
+  assert.equal(picked(swapped), join("ios", "App", "AppIcon.icon"))
+
+  const xcodegen = project(t, "gen-levels", {
+    "ios/project.yml": [
+      "settings:",
+      "  base:",
+      "    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon",
+      "targets:",
+      "  App:",
+      "    settings:",
+      "      configs:",
+      "        Release:",
+      "          ASSETCATALOG_COMPILER_APPICON_NAME: Production",
+      "        Debug:",
+      "          ASSETCATALOG_COMPILER_APPICON_NAME: Development",
+    ].join("\n"),
+    ...files,
+    ...bundleFiles("ios/App/Development.icon", "#333333"),
+  })
+  assert.equal(picked(xcodegen), join("ios", "App", "Production.icon"), "the target's Release setting wins")
+})
+
+test("an Icon Composer bundle whose only layer is not an image draws nothing, and gives way", (t) => {
+  // Counting a corrupt `.svg` as drawn let a background alone outrank a working sibling (pullfrog, colinhacks/frizz#266).
+  const root = iconComposerApp(t, {
+    "ios/App/AppIcon.icon/icon.json": JSON.stringify({ groups: [{ layers: [{ "image-name": "mark.svg" }] }] }),
+    "ios/App/AppIcon.icon/Assets/mark.svg": "not an image",
+    "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png": png(1024, 1024),
+  })
+  assert.equal(iconComposerSvg(join(root, "ios", "App", "AppIcon.icon")), undefined)
+  assert.equal(picked(root), join("ios", "App", "Assets.xcassets", "AppIcon.appiconset", "AppIcon.png"))
+})
