@@ -5393,7 +5393,7 @@ export function createRouter(ctx: AppContext) {
         }
         // …its BOARD WATCHES (`frizzctl watch-board`), by the `bdw_…` id a `boards:` line names.
         for (const v of boardWatchViews(input.slug)) {
-          activity.push({ kind: "board", id: v.id, label: `the ${v.board.slug} board`, since: v.createdAt, until: v.expiresAt })
+          activity.push({ kind: "board", id: v.id, label: `the ${v.board.slug} board, armed until ${v.expiresAt}`, since: v.createdAt })
         }
         // CHILD THREADS still working for this one, by the slug a `threads:` fence line names them with — the
         // same liveness the park check reads (child-threads.ts), so the list and the check cannot disagree.
