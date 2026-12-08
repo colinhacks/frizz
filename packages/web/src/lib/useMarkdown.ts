@@ -4,6 +4,7 @@ import { githubRepoFor, subscribeGithubRepo } from "./githubAutolink.ts"
 import { githubRefsInHtml, noteGithubRefs } from "./githubHovercards.ts"
 import { localPathBaseFor, subscribeLocalPathBase, type LocalPathBase } from "./localPathBase.ts"
 import { useProjectScope } from "./projectScope.tsx"
+import { messageProseText } from "./transcriptComments.ts"
 
 // Memoized markdown rendering, for every surface that drops agent prose into `dangerouslySetInnerHTML`.
 //
@@ -64,6 +65,27 @@ export function useMarkdownHtml(md: string, opts?: { baseDir?: string; asDocumen
   )
   useGithubHovercardRefs(html)
   return html
+}
+
+/**
+ * How many characters of comment text a block of prose holds once set as useMarkdownHtml sets it: the count
+ * a passage's offsets and an edit's `DiffAnchor.at` are taken in (lib/transcriptComments commentTextNodes,
+ * less the controls the render mints). For an edit drawn outside its message, where the message's own prose
+ * is not on the page to count (lib/turnChanges leadOffset). Set in an inert `<template>`, so nothing in it
+ * loads.
+ */
+export function useProseLength(): (md: string) => number {
+  const repo = useGithubRepoForLinks()
+  const base = useLocalPathBase()
+  const project = useProjectScope()
+  return useCallback((md: string) => {
+    const html = mdToHtml(md, { baseDir: base.dir, homeDir: base.home, project, githubRepo: repo })
+    if (!html) return 0
+    const template = document.createElement("template")
+    template.innerHTML = `<div><div class="md-body">${html}</div></div>`
+    const root = template.content.firstElementChild
+    return root ? messageProseText(root).length : 0
+  }, [base.dir, base.home, project, repo])
 }
 
 /**

@@ -54,7 +54,9 @@ type ToolLike = {
   detail?: string
   command?: string
   cwd?: string
+  status?: string
   edit?: { file: string; added?: number; removed?: number }
+  files?: readonly string[]
 }
 type MessageLike = Pick<TranscriptMessage, "tools"> & { at?: string }
 
@@ -68,12 +70,24 @@ function normalizedToolName(name: string): string {
 // file they name. The web digest (toolActivity.ts editedFileCount) applies the same test.
 const UNRESOLVED_PLACEHOLDER = /\$\{/
 
-export function editedFilePath(tool: ToolLike): string | null {
-  const structured = tool.edit?.file.trim()
-  if (structured) return UNRESOLVED_PLACEHOLDER.test(structured) ? null : structured
-  const detail = tool.detail?.trim()
-  if (!detail || UNRESOLVED_PLACEHOLDER.test(detail)) return null
-  return FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name)) ? detail : null
+// Every path one write call wrote. A failed or cancelled call wrote nothing, and a codex apply_patch the
+// projection could not rebuild as one diff names each of its paths in `files`, `detail` being only the
+// first (2026-12-08, the same two rules as the web's toolActivity editedFilesOf). `null` when the call is
+// not a file write at all, so the caller can read it as a shell command instead.
+export function editedFilePaths(tool: ToolLike): string[] | null {
+  const usable = (raw: string | undefined): string | null => {
+    const file = raw?.trim()
+    return file && !UNRESOLVED_PLACEHOLDER.test(file) ? file : null
+  }
+  if (tool.edit) {
+    if (tool.status === "failed" || tool.status === "cancelled") return []
+    const structured = usable(tool.edit.file)
+    return structured ? [structured] : []
+  }
+  if (!FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name))) return null
+  if (tool.status === "failed" || tool.status === "cancelled") return []
+  const paths = (tool.files?.length ? tool.files : [tool.detail]).map(usable).filter((p): p is string => p !== null)
+  return [...new Set(paths)]
 }
 
 // `path.resolve` treats a leading tilde as an ordinary segment, so `cd ~/.cache/nub/worktrees/x &&
@@ -174,9 +188,9 @@ export function editedFilesOf(
   }
   for (const message of messages) {
     for (const tool of message.tools ?? []) {
-      const toolPath = editedFilePath(tool)
-      if (toolPath) {
-        bump(toolPath, message.at, tool.edit?.added, tool.edit?.removed)
+      const toolPaths = editedFilePaths(tool)
+      if (toolPaths) {
+        for (const toolPath of toolPaths) bump(toolPath, message.at, tool.edit?.added, tool.edit?.removed)
         continue
       }
       // A shell write carries no diffstat: the command says which file it wrote, never how many lines

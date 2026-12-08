@@ -5,7 +5,7 @@ import { editedFilesOf, isClaudeMemoryPath } from "./edited-files.ts"
 // Every candidate exists unless a test says otherwise, so existence is not silently doing the work.
 const allPresent = () => true
 
-const msg = (at: string, ...tools: { name: string; detail?: string; command?: string; edit?: { file: string; added?: number; removed?: number } }[]) => ({ at, tools } as never)
+const msg = (at: string, ...tools: { name: string; detail?: string; command?: string; status?: string; files?: string[]; edit?: { file: string; added?: number; removed?: number } }[]) => ({ at, tools } as never)
 
 test("distinct files, newest edit first, counted per write call, diffstat summed", () => {
   const out = editedFilesOf([
@@ -22,6 +22,19 @@ test("an unreconstructed apply_patch counts by name + detail; a Bash SUMMARY nev
   // `detail` is the one-line summary of a Bash call, never a path it wrote — only `command` is parsed.
   const out = editedFilesOf([msg("t", { name: "apply_patch", detail: "/r/d.ts" }, { name: "Bash", detail: "rm /r/e.ts" })], undefined, allPresent)
   assert.deepEqual(out.map((f) => f.path), ["/r/d.ts"])
+})
+
+test("a multi-file apply_patch is a row per file it named, not only its first", () => {
+  const out = editedFilesOf([msg("t", { name: "apply_patch", detail: "/r/a.ts", files: ["/r/a.ts", "/r/b.ts"] })], undefined, allPresent)
+  assert.deepEqual(out.map((f) => f.path).sort(), ["/r/a.ts", "/r/b.ts"])
+})
+
+test("a failed or cancelled write is no row; a successful write to the same file still is", () => {
+  const out = editedFilesOf([
+    msg("t1", { name: "Edit", status: "failed", edit: { file: "/r/a.ts" } }, { name: "apply_patch", status: "cancelled", detail: "/r/b.ts" }),
+    msg("t2", { name: "Edit", status: "failed", edit: { file: "/r/c.ts" } }, { name: "Edit", status: "completed", edit: { file: "/r/c.ts" } }),
+  ], undefined, allPresent)
+  assert.deepEqual(out.map((f) => [f.path, f.edits]), [["/r/c.ts", 1]])
 })
 
 test("a path still carrying a `${…}` placeholder is a codex script's variable, not a row", () => {

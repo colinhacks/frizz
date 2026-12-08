@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
+import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties, type Dispatch, type SetStateAction, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type SyntheticEvent, forwardRef } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { createPortal } from "react-dom"
 import { subscribe, useSnapshot } from "valtio"
@@ -11,7 +11,7 @@ import { store, threadBySlug, pushDrawer, pushSubAgentDrawer, pushBackgroundShel
 import { useBackgroundShellLines, usePendingInteractions, useProjectDir, useThreadSnapshot, useTranscript, type ChatMessage, type TranscriptData } from "../hooks.ts"
 import { rpc } from "../api/rpc.ts"
 import { stripFrontmatter } from "../lib/markdown.ts"
-import { useMarkdownHtml, useInlineMarkdownHtml } from "../lib/useMarkdown.ts"
+import { useMarkdownHtml, useInlineMarkdownHtml, useProseLength } from "../lib/useMarkdown.ts"
 import { splitComposerValue, splitProseAttachments } from "../lib/imagePaths.ts"
 import { localImageUrl } from "../lib/markdownTargets.ts"
 import { useFramedPictureWidth } from "../lib/pictureWidth.ts"
@@ -40,7 +40,7 @@ import { FrizzWake } from "./FrizzWake.tsx"
 import { LinkifiedText } from "./LinkifiedText.tsx"
 import { parseSentContext, splitProseByTokens, tokenLabel, type SentContextItem } from "../lib/composerContext.ts"
 import { parseSentComments } from "../lib/transcriptComments.ts"
-import { DiffCommentScope, SentCommentsList, useOpensForDiffComments } from "./TranscriptComments.tsx"
+import { DiffCommentScope, EditsCommentScope, SentCommentsList, useOpensForDiffComments } from "./TranscriptComments.tsx"
 import { AnswersCard } from "./AnswersCard.tsx"
 import { StepsReportCard } from "./AwaitingSteps.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
@@ -70,6 +70,8 @@ import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
 import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
+import { leadOffset, turnChanges, turnFileCards, type TurnChanges } from "../lib/turnChanges.ts"
+import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
 import { showsPicture } from "../lib/messagePictures.ts"
 import { landingOffset, landingRows, opensAtRest } from "../lib/openLanding.ts"
 import { inQueuedTail, withRestReplyInline } from "../lib/restReply.ts"
@@ -825,6 +827,10 @@ type VirtualThreadRow =
   // THE WORK BETWEEN THE WORKER'S FIRST WORDS AND ITS SIGN-OFF, as one elision hairline — see
   // lib/stretchFolds. It expands one way, into the rows it stood for.
   | { key: string; kind: "fold"; rounds: number; messages: number; calls: number; gap: number }
+  // WHAT ONE SETTLED TURN CHANGED, as one `Edited N files` disclosure under its sign-off — see lib/turnChanges.
+  // `drawn`: the messages whose own cards the transcript draws (not behind a shut fold, nor a lead drawn as
+  // its words alone), which a pending comment opens there rather than here.
+  | { key: string; kind: "turn-changes"; turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string>; gap: number }
   | { key: "runtime-status"; kind: "runtime-status" }
   | { key: string; kind: "queued"; message: ChatMessage; messageIndex: number; gap: number }
   | { key: "queued-send-now"; kind: "queued-send-now" }
@@ -850,6 +856,8 @@ const ENDS_IN_BLOCK: { [K in VirtualThreadRow["kind"]]: (row: Extract<VirtualThr
   // fold row and charge their own gaps (the runtime slot, the queued tail).
   message: () => false,
   fold: () => false,
+  // A meta row, measured against by messageGap's probe (TURN_PROBE) like a digest.
+  "turn-changes": () => false,
   "head-anchor": () => false,
   interactions: () => false,
   "runtime-status": () => false,
@@ -1094,10 +1102,13 @@ function VirtualizedThreadTranscript({
   // Presentation-only coalescing: provider batching must not mint one loader per pure tool turn. Original
   // indices ride beside the display message, so paired answers keep addressing server truth. Everything
   // below draws from this list, so the window is cut here; the steer it opens on ends any run before it.
-  const coalescedActivityMessages = useMemo(() => {
-    const entries = coalesceToolActivityMessages(messages)
-    return windowStart > 0 ? entries.filter((entry) => entry.messageIndex >= windowStart) : entries
-  }, [messages, windowStart])
+  // The whole list as well as the window's: a turn's changed files read every message it has loaded, drawn or
+  // not (lib/turnChanges).
+  const allActivityMessages = useMemo(() => coalesceToolActivityMessages(messages), [messages])
+  const coalescedActivityMessages = useMemo(
+    () => (windowStart > 0 ? allActivityMessages.filter((entry) => entry.messageIndex >= windowStart) : allActivityMessages),
+    [allActivityMessages, windowStart],
+  )
   // A live tool run belongs to the runtime slot, never to history; once it settles the whole run returns
   // as one `Ran N tool calls` disclosure. Then the rest hairlines that only restate their surroundings
   // drop out (isRedundantRestDivider) — LAST, so "the next thing the reader sees" is what this list
@@ -1191,10 +1202,22 @@ function VirtualizedThreadTranscript({
   // withdrawn folds away once a later one follows it
   // (lib/signOffs stretchSignOffs), read off the thread's fence rows, which say how each question closed.
   const fenceQuestions = transcript.fenceQuestions
-  const folds = useMemo(() => {
-    const closedOnly = fenceQuestions ? (i: number) => namesOnlyClosedQuestions(messages[i], fenceQuestions) : undefined
-    return stretchFoldRanges(messages, { running, closedOnly })
-  }, [messages, running, fenceQuestions])
+  const closedOnly = useMemo(() => (fenceQuestions ? (i: number) => namesOnlyClosedQuestions(messages[i], fenceQuestions) : undefined), [messages, fenceQuestions])
+  const folds = useMemo(() => stretchFoldRanges(messages, { running, closedOnly }), [messages, running, closedOnly])
+  // WHAT EACH SETTLED TURN CHANGED, one `Edited N files` row under the sign-off its fold keeps in view
+  // (lib/turnChanges, 2026-12-08), keyed here by the ROW it goes under: the last row drawn at or before that
+  // sign-off (one whose fence the resting card states draws no row of its own), and never one before the
+  // stretch's own first message. A sign-off above the window has no row to go under, and its turn none.
+  const turnRows = useMemo(() => {
+    const byRow = new Map<number, TurnChanges<TranscriptToolCall>[]>()
+    for (const turn of turnChanges(messages, allActivityMessages, { running, closedOnly })) {
+      let at = -1
+      for (let i = 0; i < messageRows.length && messageRows[i].messageIndex <= turn.signOff; i++) at = i
+      if (at < 0 || messageRows[at].messageIndex < turn.start) continue
+      byRow.set(at, [...(byRow.get(at) ?? []), turn])
+    }
+    return byRow
+  }, [messages, allActivityMessages, running, closedOnly, messageRows])
   // The messages that put a picture in front of the human, which no fold hides (lib/messagePictures).
   const pictures = useMemo(() => new Set(messages.flatMap((m, i) => (showsPicture(m) ? [i] : []))), [messages])
   // The steer and sign-off the thread is at, and the board's last activity on it and last message from the
@@ -1263,21 +1286,40 @@ function VirtualizedThreadTranscript({
         i = end
       } else i++
     }
-    let afterFold = false
+    // What the next message row is measured against, where the row above it is not a message: a fold's
+    // hairline, or a turn's changed files.
+    let above: ChatMessage | null = null
+    // The messages whose cards this list draws, as it goes: each turn's own come before its row.
+    const drawn = new Set<string>()
+    // A turn's row goes under the row its sign-off draws in (turnRows), or, where that row is inside a shut
+    // fold, under the fold.
+    const pushTurns = (from: number, to: number, after: ChatMessage) => {
+      for (let r = from; r < to; r++) {
+        for (const turn of turnRows.get(r) ?? []) {
+          next.push({ key: `turn-changes:${messages[turn.start]?.sourceId ?? turn.start}`, kind: "turn-changes", turn, drawn, gap: under(messageGap(above ?? after, TURN_PROBE)) })
+          above = TURN_PROBE
+        }
+      }
+    }
     for (let i = 0; i < messageRows.length;) {
       const fold = shut.get(i)
       if (!fold) {
-        const gap = afterFold ? messageGap(FOLD_PROBE, messageRows[i].message) : messageRows[i].gap
+        const gap = above ? messageGap(above, messageRows[i].message) : messageRows[i].gap
         const message = messageRows[i].message
         if (leads.has(i)) pushMessage(i, gap, { ...message, tools: [], parts: (message.parts ?? []).filter((part) => part.kind !== "tools") })
-        else pushMessage(i, gap)
-        afterFold = false
+        else {
+          pushMessage(i, gap)
+          if (message.sourceId) drawn.add(message.sourceId)
+        }
+        above = null
+        pushTurns(i, i + 1, message)
         i++
         continue
       }
       const counts = foldCounts(messages, { from: messageRows[i].messageIndex, to: fold.to, lead: leads.has(i - 1) ? fold.range.lead : undefined })
       next.push({ key: fold.key, kind: "fold", ...counts, gap: under(i === 0 ? 0 : messageGap(messageRows[i - 1].message, FOLD_PROBE)) })
-      afterFold = true
+      above = FOLD_PROBE
+      pushTurns(i, fold.end, FOLD_PROBE)
       i = fold.end
     }
     // THE ASK GOES AT THE TAIL. It was row 0 until 2026-08-02, which put an answerable card ABOVE the
@@ -1299,7 +1341,7 @@ function VirtualizedThreadTranscript({
     })
     if (previousQueued) next.push({ key: "queued-send-now", kind: "queued-send-now" })
     return next
-  }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transportFallback, windowStart])
+  }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transportFallback, turnRows, windowStart])
 
   // THE SCROLLER HAS ONE OWNER AT A TIME. Every hold that writes the scroller across frames claims it here: a
   // thread opening on its landing or its full-screen hand-off, a fold opening, an earlier page landing, and
@@ -1380,6 +1422,7 @@ function VirtualizedThreadTranscript({
     if (row.kind === "questions") return 220
     if (row.kind === "settled-questions") return 140
     if (row.kind === "fold") return 28 + row.gap
+    if (row.kind === "turn-changes") return 20 + row.gap
     return row.kind === "message" ? 108 + row.gap : 82 + row.gap
   }
   const [initialRect] = useState(() => {
@@ -2865,6 +2908,10 @@ function VirtualizedThreadTranscript({
               <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
                 <StretchFold rounds={row.rounds} messages={row.messages} calls={row.calls} onExpand={() => openFold(row.key)} />
               </div>
+            ) : row.kind === "turn-changes" ? (
+              <div className="flex flex-col px-6" style={{ paddingTop: row.gap }}>
+                <TurnChangesRow turn={row.turn} drawn={row.drawn} />
+              </div>
             ) : row.kind === "runtime-status" ? (
               <div className="px-6">
                 <RuntimeStatusSlot tail={runtimeTail} />
@@ -3375,6 +3422,9 @@ export interface CollapsedTool extends ListedLive {
   // Set for Edit/Write/MultiEdit entries: the (same-file) edits merged into one diff block. Distinct
   // files never merge; a plain tool call has no edits.
   edits?: TranscriptEdit[]
+  // Every path a multi-file codex apply_patch named (TranscriptToolCall.files), carried so the run's
+  // digest counts each of them (lib/toolActivity editedFilesOf).
+  files?: string[]
   // Set for a multi-line / long Bash call: the raw command, rendered as its own code block. Like
   // edits, a command entry stands alone (never folds into a repeat count).
   command?: string
@@ -3485,10 +3535,10 @@ function collapseTools(tools: TranscriptMessage["tools"]): CollapsedTool[] {
       // A SendUserFile delivery renders as its own SentFilesCard (images inline + caption) — never folds.
       out.push({ name: t.name, detail: t.detail, sentImages: t.sentImages, sentFiles: t.sentFiles, caption: t.caption, status: t.status, durationMs: t.durationMs, count: 1 })
     } else if (t.input || t.output) {
-      out.push({ name: t.name, detail: t.detail, input: t.input, output: t.output, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
+      out.push({ name: t.name, detail: t.detail, files: t.files, input: t.input, output: t.output, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
     } else if (
       last &&
-      !last.edits && !last.command && !last.input && !last.output && !last.read && !last.prompt &&
+      !last.edits && !last.files && !t.files && !last.command && !last.input && !last.output && !last.read && !last.prompt &&
       !last.outputImage && !last.sentImages && !last.sentFiles &&
       last.sendTo === undefined && last.sendBody === undefined &&
       last.name === t.name && last.detail === t.detail &&
@@ -3497,7 +3547,7 @@ function collapseTools(tools: TranscriptMessage["tools"]): CollapsedTool[] {
     ) {
       last.count++
     } else {
-      out.push({ name: t.name, detail: t.detail, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
+      out.push({ name: t.name, detail: t.detail, files: t.files, status: t.status, backgroundState: t.backgroundState, exitCode: t.exitCode, cwd: t.cwd, sessionId: t.sessionId, durationMs: t.durationMs, count: 1 })
     }
   }
   return out
@@ -3559,24 +3609,56 @@ const FoldGlyph = forwardRef<SVGSVGElement, LucideProps>(({ className, ...props 
 // What the hairline is to messageGap: a Frizz wake, the other thing drawn as a hairline here, so it takes
 // the rhythm a wake's line takes on either side.
 const FOLD_PROBE: ChatMessage = { role: "user", wake: true, text: "", tools: [], parts: [] }
+// What a turn's changed files are to messageGap: a tool run's digest, the row it is drawn as (TurnChangesRow).
+const TURN_PROBE_TOOLS: TranscriptToolCall[] = [{ name: "Edit" }]
+const TURN_PROBE: ChatMessage = { role: "assistant", text: "", tools: TURN_PROBE_TOOLS, parts: [{ kind: "tools", tools: TURN_PROBE_TOOLS }] }
 
 function MinimalToolActivity({ tools, at }: { tools: CollapsedTool[]; at?: string }) {
   const [expanded, setExpanded] = useState(false)
   // An Edit card in here holding a pending comment on its lines opens the fold, so the card can open too.
   const edits = useMemo(() => tools.flatMap((t) => t.edits ?? []), [tools])
   useOpensForDiffComments(edits, () => setExpanded(true))
-  const cardsId = useId()
   const total = tools.reduce((n, t) => n + t.count, 0)
   const label = settledToolActivityLabel(total, editedFileCount(tools))
   return (
-    <div data-tool-activity data-tool-activity-state="settled" className="flex min-w-0 flex-col">
+    <SettledDisclosure
+      mark="tool-activity"
+      rootProps={{ "data-tool-activity": "", "data-tool-activity-state": "settled" }}
+      label={label}
+      ariaLabel={`${expanded ? "Collapse" : "Expand"} ${total} tool ${total === 1 ? "call" : "calls"}: ${label}`}
+      expanded={expanded}
+      onToggle={() => setExpanded((v) => !v)}
+    >
+      <ToolRailRows tools={tools} at={at} />
+    </SettledDisclosure>
+  )
+}
+
+/**
+ * A SETTLED DISCLOSURE in the transcript's meta column: one muted label and its chevron, the whole width a
+ * button, over a body that mounts only while it is open. A run's `Ran N tool calls` digest and a turn's
+ * `Edited N files` row draw this one row, so the two read as one family wherever they stack (2026-12-08;
+ * the digest's own until then). `mark` names its data attributes (`data-<mark>-label`, `-chevron`).
+ */
+function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onToggle, children }: {
+  mark: string
+  rootProps?: Record<string, string>
+  label: string
+  ariaLabel: string
+  expanded: boolean
+  onToggle: () => void
+  children: React.ReactNode
+}) {
+  const bodyId = useId()
+  return (
+    <div {...rootProps} className="flex min-w-0 flex-col">
       <button
         type="button"
-        onClick={() => setExpanded((v) => !v)}
+        onClick={onToggle}
         onMouseDown={(e) => e.preventDefault()}
-        aria-controls={cardsId}
+        aria-controls={bodyId}
         aria-expanded={expanded}
-        aria-label={`${expanded ? "Collapse" : "Expand"} ${total} tool ${total === 1 ? "call" : "calls"}: ${label}`}
+        aria-label={ariaLabel}
         // Shares TRANSCRIPT_META_LABEL_CLASS rather than restating its type scale — this row and
         // the reasoning label alternate in one column, and the two drifted apart while the size was
         // copied here by hand. Its `py-0.5` (the focus ring's room) is cancelled in layout by
@@ -3586,21 +3668,86 @@ function MinimalToolActivity({ tools, at }: { tools: CollapsedTool[]; at?: strin
         className={`group flex w-full min-w-0 items-baseline gap-1.5 rounded -my-0.5 py-0.5 text-left outline-none transition-colors hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:-my-1.5 pointer-coarse:py-1.5 ${TRANSCRIPT_META_LABEL_CLASS}`}
       >
         <span
-          data-tool-activity-label
+          {...{ [`data-${mark}-label`]: "" }}
           title={label}
           className="min-w-0 truncate text-muted"
         >
           {label}
         </span>
-        <ChevronRight data-tool-activity-chevron aria-hidden="true" size={13} className={transcriptMetaChevronClass(expanded)} />
+        <ChevronRight {...{ [`data-${mark}-chevron`]: "" }} aria-hidden="true" size={13} className={transcriptMetaChevronClass(expanded)} />
       </button>
       {expanded && (
-        <div id={cardsId} className="mt-1.5 flex flex-col">
-          <ToolRailRows tools={tools} at={at} />
+        <div id={bodyId} className="mt-1.5 flex flex-col">
+          {children}
         </div>
       )}
-      {!expanded && <div id={cardsId} hidden />}
+      {!expanded && <div id={bodyId} hidden />}
     </div>
+  )
+}
+
+// WHAT ONE SETTLED TURN CHANGED (lib/turnChanges, 2026-12-08): `Edited N files` under the stretch's newest
+// sign-off, opening onto one Edit card per file, every edit the turn made to it in one card. The cards start
+// shut, as every Edit card does, so the open row reads as a list of files with their +/− counts. A file whose
+// calls left no diff to draw (a patch the server could not read back as one file's diff) draws its last call
+// as the run drew it, under the file's own name: one multi-file patch is several entries here, each headed
+// by its file and each opening onto the whole patch, so the list holds every file the count does. A file the
+// turn wrote both ways draws both, the merged card and the patch beside it (lib/turnChanges turnFileCards).
+//
+// Its cards' lines take comments as the cards in the messages do (EditsCommentScope): each edit names its own
+// message. A pending comment opens the row (useOpensForDiffComments) only on an edit whose card in its message
+// is NOT drawn: behind the stretch's shut fold, which no comment opens, or in a lead drawn as its words alone,
+// or above the window. There the row is the one place the comment can be seen at all. Where the message's own
+// card is drawn it opens itself, as it always has, and the row stays shut, so a reload does not draw every
+// commented edit twice. Where the reader opens both copies anyway, the comment card stands at one of them,
+// the one last worked in (TranscriptComments DIFF_COPY_ATTR), and the rows tint in both.
+function TurnChangesRow({ turn, drawn }: { turn: TurnChanges<TranscriptToolCall>; drawn: ReadonlySet<string> }) {
+  const [expanded, setExpanded] = useState(false)
+  // Each edit's place in its message's prose (DiffAnchor.at), measured as the page sets that prose, so a
+  // comment written here is ordered among the message's comments exactly as one on the card in it is. Only
+  // while the row is open, the one time its cards are drawn to write on: a long transcript has a row under
+  // every settled turn, and measuring is a markdown render per block.
+  const measure = useProseLength()
+  const edits = useMemo(() => {
+    const scoped = turn.files.flatMap((file) => file.edits)
+    if (!expanded) return scoped
+    const lengths = new Map<string, number>()
+    const length = (md: string) => lengths.get(md) ?? lengths.set(md, measure(md)).get(md)!
+    return scoped.map((edit) => (edit.lead ? { ...edit, at: leadOffset(edit.lead, length) } : edit))
+  }, [turn, expanded, measure])
+  return (
+    <EditsCommentScope edits={edits}>
+      <TurnChangesDisclosure turn={turn} drawn={drawn} expanded={expanded} setExpanded={setExpanded} />
+    </EditsCommentScope>
+  )
+}
+
+function TurnChangesDisclosure({ turn, drawn, expanded, setExpanded }: {
+  turn: TurnChanges<TranscriptToolCall>
+  drawn: ReadonlySet<string>
+  expanded: boolean
+  setExpanded: Dispatch<SetStateAction<boolean>>
+}) {
+  const files = useMemo<CollapsedTool[]>(() => turn.files.flatMap((file) => turnFileCards(file).map((card) => (
+    card.kind === "edits"
+      ? { name: "Edit", detail: file.file, edits: file.edits.map((scoped) => scoped.edit), count: 1 }
+      : { ...collapseTools([card.tool])[0], detail: file.file }
+  ))), [turn])
+  const unseen = useMemo(() => turn.files.flatMap((file) => file.edits.filter((scoped) => !scoped.sourceId || !drawn.has(scoped.sourceId)).map((scoped) => scoped.edit)), [turn, drawn])
+  useOpensForDiffComments(unseen, () => setExpanded(true))
+  const n = turn.files.length
+  const label = `Edited ${n} file${n === 1 ? "" : "s"}`
+  return (
+    <SettledDisclosure
+      mark="turn-changes"
+      rootProps={{ "data-turn-changes": "", [DIFF_COPY_ATTR]: "" }}
+      label={label}
+      ariaLabel={`${expanded ? "Collapse" : "Expand"} the ${n} file${n === 1 ? "" : "s"} this turn edited`}
+      expanded={expanded}
+      onToggle={() => setExpanded((v) => !v)}
+    >
+      <ToolRailRows tools={files} />
+    </SettledDisclosure>
   )
 }
 
