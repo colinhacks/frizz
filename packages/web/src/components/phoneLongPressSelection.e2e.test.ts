@@ -29,6 +29,8 @@ test("a hold on a Projects row leaves nothing selected, and the page selectable 
     await page.goto(`${baseUrl}/project/${project.slug}`, { waitUntil: "networkidle2" })
     await page.click("[data-mobile-projects]")
     const row = `[data-mobile-project-row="${project.slug}"]`
+    // The sheet's first page, whichever it opens on: its menu, or the settings when the menu would be one row.
+    const SHEET_UP = "[data-mobile-project-sheet] [data-mobile-project-settings], [data-mobile-project-sheet] [data-mobile-project-settings-page]"
     await page.waitForSelector(row, { visible: true })
 
     const pageState = () => page.evaluate(() => {
@@ -46,7 +48,7 @@ test("a hold on a Projects row leaves nothing selected, and the page selectable 
 
     const box = (await (await page.$(row))!.boundingBox())!
     await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
-    await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true, timeout: 5_000 })
+    await page.waitForSelector(SHEET_UP, { visible: true, timeout: 5_000 })
 
     // The finger is still down and the sheet is up: this is the moment iOS's hold fires.
     const held = await pageState()
@@ -60,7 +62,7 @@ test("a hold on a Projects row leaves nothing selected, and the page selectable 
     assert.deepEqual(await pageState(), { selectable: true, selectStartAllowed: true, selected: false }, "the lift clears the selection and gives the page back")
 
     // The sheet is still up, and still the one the hold opened.
-    assert.ok(await page.$("[data-mobile-project-sheet] [data-mobile-project-rename]"))
+    assert.ok(await page.$(SHEET_UP))
 
     await page.keyboard.press("Escape")
     await page.waitForFunction(() => !document.querySelector("[data-mobile-project-sheet]"), { timeout: 5_000 })
@@ -69,7 +71,7 @@ test("a hold on a Projects row leaves nothing selected, and the page selectable 
     // finger still down, since the touch's own end may never arrive.
     for (const [target, type] of [["window", "blur"], ["document", "visibilitychange"]] as const) {
       await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
-      await page.waitForSelector("[data-mobile-project-sheet] [data-mobile-project-rename]", { visible: true, timeout: 5_000 })
+      await page.waitForSelector(SHEET_UP, { visible: true, timeout: 5_000 })
       assert.equal((await pageState()).selectable, false, `held before the ${type}`)
       await page.evaluate((t, ty) => (t === "window" ? window : document).dispatchEvent(new Event(ty)), target, type)
       assert.equal((await pageState()).selectable, true, `a ${type} on the ${target} gives the page back`)

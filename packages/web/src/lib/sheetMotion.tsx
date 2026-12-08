@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TransitionEvent } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent, type TransitionEvent } from "react"
 import { prefersReducedMotion } from "./sheet.ts"
 import { noteLayerLeft } from "./steadyPress.ts"
 
@@ -17,6 +17,11 @@ import { noteLayerLeft } from "./steadyPress.ts"
 // one drag every phone layer that rises from the bottom closes on, the Settings sheet included
 // (lib/settingsSheetMotion), with the one set of timings below: two copies of it, with a quarter and 30%
 // for the same release, were on main for an afternoon (2026-12-01).
+//
+// THE DESKTOP'S DIALOGS LEAVE AS THEY ARRIVED TOO (useDialogPhase, below): ui/Dialog, ui/Overlay, ⌘K, New
+// thread and the sign-in. Until 2026-12-05 they faded in and cut out, or cut both ways, because their
+// owners drew them by a flag just as the sheets were. They are held by the same <SheetPresence>, and the
+// same guard (sheetPresence.guard.test.ts) finds the ones mounted without one.
 
 /** The curve every phone layer rises and falls on, the one iOS sheets settle on. */
 export const SHEET_EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
@@ -146,6 +151,128 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
 export function keepMovedFocus(event: Event): void {
   const active = document.activeElement
   if (active && active !== document.body) event.preventDefault()
+}
+
+// ── Dialogs ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** A dialog in, and out a little quicker: the size of a popover's motion, not a sheet's (styles.css,
+ *  "dialogs"; sheetMotion.test.ts holds the two together). */
+export const DIALOG_IN_MS = 70
+export const DIALOG_OUT_MS = 50
+
+/** The one open dialog dropped without an exit in the commit now running, if any (useDialogPhase). */
+let droppedOpen: object | null = null
+
+/**
+ * THE PHASE OF A DIALOG, for `data-sheet-phase` on its scrim and its panel (styles.css, "dialogs"): a fade
+ * and a small rise and scale in, a quicker fade out. It leaves when `open` turns false, for a dialog its
+ * owner keeps mounted, or when the <SheetPresence> holding it lets it go, for one drawn by a flag; either
+ * way it stays drawn (`drawn`) until the panel's transition ends, and the owner draws nothing once it is
+ * false. A leaving dialog is closed: its Radix root gets `open={phase !== "leaving"}` with the portal
+ * force-mounted, so it holds no focus trap and no block on the page while it fades, and the stylesheet
+ * lets every tap through it (`[data-sheet-phase="leaving"]`).
+ *
+ * ONE DIALOG SWAPPED FOR ANOTHER ARRIVES IN PLACE. A dialog that pages through views by drawing a
+ * different dialog for each (a list, then a form, with the form's × going back) unmounts one open dialog
+ * and mounts the next in the same commit. Each entering on its own, the scrim went from dim to clear to
+ * dim again under a panel that blinked out and popped back. So a dialog that mounts in the same commit as
+ * an open one is dropped starts "open": the scrim stays as it was and the new panel replaces the old,
+ * as a view changing inside one dialog would.
+ */
+export function useDialogPhase(open = true, { animated = true }: {
+  /** False: it is drawn open on its first frame and goes at once. ⌘K, a launcher, whose 120ms entrance
+   *  measured about 50ms slower to read than the pop-in it replaced, and which must not fade over whatever
+   *  a command opened (review of colinhacks/frizz#234, painted frames). */
+  animated?: boolean
+} = {}): {
+  phase: SheetPhase
+  /** Whether to draw it at all: open, or still fading out. */
+  drawn: boolean
+  /** The panel's own `onTransitionEnd` (or `onAnimationEnd`, for one that leaves on a keyframe). */
+  onTransitionEnd: (event: SyntheticEvent<HTMLElement>) => void
+} {
+  const exit = useContext(SheetExitContext)
+  const live = open && !(exit?.leaving ?? false)
+  const [drawn, setDrawn] = useState(live)
+  const [entered, setEntered] = useState(!animated)
+  const [wasLive, setWasLive] = useState(live)
+  if (live !== wasLive) {
+    setWasLive(live)
+    if (live) {
+      setDrawn(true)
+      setEntered(!animated)
+    }
+  }
+  const liveRef = useRef(live)
+  liveRef.current = live
+  const exitRef = useRef(exit)
+  exitRef.current = exit
+  const finish = useCallback(() => {
+    if (liveRef.current) return
+    setDrawn(false)
+    // Only the presence's own exit ends it: one closed by `open` inside a presence that is still showing
+    // would otherwise be dropped before its owner ever lets it go.
+    if (exitRef.current?.leaving) exitRef.current.exited()
+  }, [])
+
+  // In place of one dropped in this same commit (above). Layout effects of the commit run after its
+  // deletions, and the microtask clears the mark before any later commit.
+  const self = useRef({})
+  useLayoutEffect(() => {
+    if (droppedOpen && droppedOpen !== self.current) setEntered(true)
+    const me = self.current
+    return () => {
+      if (!liveRef.current) return
+      droppedOpen = me
+      queueMicrotask(() => {
+        if (droppedOpen === me) droppedOpen = null
+      })
+    }
+  }, [])
+
+  // Open on the next frame, so the first frame draws it where it enters from. A timer backs the frame up:
+  // a tab that starves requestAnimationFrame must not leave an invisible modal dialog over the page.
+  useEffect(() => {
+    if (!live || entered) return
+    const show = () => setEntered(true)
+    const raf = requestAnimationFrame(show)
+    const fallback = window.setTimeout(show, 120)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearTimeout(fallback)
+    }
+  }, [live, entered])
+
+  // Leaving: on the panel's transition ending, or a beat after it should have. One closed before it
+  // ever entered has nothing to fade.
+  useEffect(() => {
+    if (live || !drawn) return
+    if (!entered || !animated) {
+      finish()
+      return
+    }
+    const timer = window.setTimeout(finish, DIALOG_OUT_MS + 150)
+    return () => window.clearTimeout(timer)
+  }, [live, drawn, entered, animated, finish])
+  const onTransitionEnd = useCallback((event: SyntheticEvent<HTMLElement>) => {
+    // The panel's own fade, not a row's hover inside it.
+    if (event.target === event.currentTarget) finish()
+  }, [finish])
+
+  return { phase: !live ? "leaving" : entered ? "open" : "entering", drawn, onTransitionEnd }
+}
+
+/**
+ * Where the focus goes as a dialog STARTS to leave, rather than when it has gone: a closed dialog fading out
+ * must not keep it, or a key pressed meanwhile lands in a dialog that has been answered (Enter would press
+ * its default button again). Back to `opener`, what held it when the dialog opened, if it is still on the
+ * page; otherwise nowhere. A focus that has already gone somewhere outside the dialog stays there.
+ */
+export function releaseFocusFrom(panel: HTMLElement | null, opener: Element | null): void {
+  const active = document.activeElement
+  if (!panel || !(active instanceof HTMLElement) || !panel.contains(active)) return
+  if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body && !panel.contains(opener)) opener.focus({ preventScroll: true })
+  else active.blur()
 }
 
 // ── Swipe down to close ──────────────────────────────────────────────────────────────────────────────

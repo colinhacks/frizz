@@ -1,7 +1,8 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { forwardRef, useCallback, useEffect, useId, useState, type ComponentPropsWithoutRef } from "react"
+import { forwardRef, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef } from "react"
 import { coverBottomFloats } from "../../lib/queueDockInset.ts"
 import { focusToRestore, openerChain, rememberChain } from "../../lib/restoreFocus.ts"
+import { releaseFocusFrom } from "../../lib/sheetMotion.tsx"
 
 // A FULL-SCREEN SURFACE WE DRAW OURSELVES — its own scrim, its own slide, its own close — made a MEMBER of
 // Radix's layer stack. Rule 4 of lib/layers.ts. Every thread drawer is a Radix dialog, and Radix keeps its
@@ -32,6 +33,11 @@ import { focusToRestore, openerChain, rememberChain } from "../../lib/restoreFoc
 // back (⌘K on the phone took no keystroke that way). By the time this runs, the drawer's trap has
 // stood down.
 //
+// A SURFACE THAT ANIMATES OUT passes `leaving` for its exit (lib/sheetMotion: useSheetPhase on a phone,
+// useDialogPhase for a dialog). It is closed from the first frame of it: no trap, no block on the page, no
+// tap on its own root (which covers the screen), and the focus handed back at once, not as it unmounts,
+// so a key pressed while it fades is not typed into a surface that has gone.
+//
 // The props are the surface's root element's: its class (it is `fixed`, with a layer from lib/layers.ts),
 // its data attributes, its handlers. `label` names it for assistive tech, as a hidden title. A surface
 // that draws its own heading passes `ownTitle` instead and wraps that heading in `ModalSurfaceTitle`: it
@@ -50,8 +56,17 @@ export const ModalSurface = forwardRef<
   // Read on the FIRST render, which is the surface opening: by its first effect Radix has already
   // moved the focus inside.
   const [openers] = useState(openerChain)
+  const elementRef = useRef<HTMLDivElement | null>(null)
+  const returnsFocusRef = useRef(returnsFocus)
+  returnsFocusRef.current = returnsFocus
+  useEffect(() => {
+    if (!leaving) return
+    const opener = returnsFocusRef.current && !returnsFocusRef.current() ? null : focusToRestore(openers, document.body, document.body)
+    releaseFocusFrom(elementRef.current, opener)
+  }, [leaving, openers])
   const surfaceRef = useCallback(
     (surface: HTMLDivElement | null) => {
+      elementRef.current = surface
       if (surface) rememberChain(surface, openers)
       if (typeof ref === "function") ref(surface)
       else if (ref) ref.current = surface
@@ -88,7 +103,7 @@ export const ModalSurface = forwardRef<
             const back = focusToRestore(openers, document.activeElement, document.body)
             if (back instanceof HTMLElement) back.focus({ preventScroll: true })
           }}
-          className={`outline-none ${className}`}
+          className={`outline-none ${className} ${leaving ? "pointer-events-none!" : ""}`}
           {...props}
         >
           {ownTitle ? null : <RadixDialog.Title className="sr-only">{label}</RadixDialog.Title>}

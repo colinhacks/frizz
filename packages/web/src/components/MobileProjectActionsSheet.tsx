@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
-import { ExternalLink, Loader2 } from "lucide-react"
+import { ChevronRight, CircleMinus, Loader2 } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
-import { useBoard } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_SOLID, SheetKeyboardFooter, SheetPageTitle } from "./MobileBottomSheet.tsx"
@@ -14,6 +13,7 @@ import {
   RENAME_FOLDER_LABEL,
   RenameAddress,
   RenameFolderHint,
+  SettingValueText,
   deleteThreadsHint,
   removeLabel,
   renameLabel,
@@ -30,10 +30,16 @@ import { ProjectSquare } from "./ProjectRail.tsx"
 import { IconChoiceList, NameChoiceList, useIconChoices } from "./ProjectChoices.tsx"
 import { useProjectsList } from "../lib/projectsQueries.ts"
 
-// THE PHONE'S PROJECT SHEET — a project's icon, its name, and removing it (ProjectActions.tsx), the items
-// the desktop keeps in the project's dropdown and the rail's right-click menu. A phone had none of them
-// until 2026-11-30: they were the desktop grid's tile menu, and the phone's Projects list has no menus, so
-// a project added from a phone could not be renamed or removed from one.
+// THE PHONE'S PROJECT SHEET — a project's way out to its repository and its settings (ProjectActions.tsx),
+// the items the desktop keeps in the rail's right-click menu. A phone had none of
+// them until 2026-11-30: they were the desktop grid's tile menu, and the phone's Projects list has no menus,
+// so a project added from a phone could not be renamed or removed from one.
+//
+// TWO LEVELS, AS ON THE DESKTOP (2026-12-05): the first page is the menu, Open on GitHub and Project
+// settings, and Project settings is a page listing each setting with its value on its row (the icon,
+// the name), with Remove project at its foot. The settings page is where the icon, rename and removal pages
+// go back to. A menu with nothing beside Project settings opens on the settings page itself: a first page of
+// one row would only be a tap to get past.
 //
 // Two doors, so no gesture is the only way in (the phone design's rule, lib/longPress.ts): a long-press on
 // a row of the Projects list (MobileProjectRows), and a tap on a project board's title (MobileBoard), the
@@ -44,7 +50,7 @@ import { useProjectsList } from "../lib/projectsQueries.ts"
 // sheet is only their list.
 //
 // EXCEPT THE ICON, THE NAME AND REMOVING, WHICH HAPPEN IN THE SHEET, each on a page of its own rather than in the
-// desktop's dialog: that hung from the top of the screen, out of the thumb's reach, over a sheet that had
+// desktop's panel: that hung from the top of the screen, out of the thumb's reach, over a sheet that had
 // just gone. An action sheet that asks before its act is the platform's own shape for this (iOS's
 // confirmation dialogs rise from the bottom). The pages are headed as the thread sheet's are
 // (MobileBottomSheet SheetPageTitle): ‹ goes back to the actions, and Escape, the scrim and a phone's own
@@ -141,8 +147,8 @@ function ProjectSheetHost({ project, home, shown, closeRef, onClose }: {
   )
 }
 
-/** The sheet's pages: its actions, then each act that asks something first. */
-type ProjectSheetPage = "actions" | "icon" | "rename" | "remove"
+/** The sheet's pages: its actions, the settings, then each setting's own page and the removal. */
+type ProjectSheetPage = "actions" | "settings" | "icon" | "rename" | "remove"
 
 function ProjectSheet({ project, home, actions, removal, rename, registerClose, onClose }: {
   project: ProjectCard
@@ -159,19 +165,15 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
     registerClose(dismiss)
     return () => registerClose(null)
   }, [dismiss, registerClose])
-  // The way out to the repository, the desktop dropdown's other row (ProjectCrumb), on every project's
-  // sheet: the card names its github.com repo (ProjectCard.githubRepo), host-strict as the desktop's.
-  // A card names it only once the server has opened the project, and the list this card came from may be
-  // older than that: the server announces the opening (projects-changed.ts), but only to the streams open
-  // when it goes out, and a tab switching to that project can attach after it. The board in view carries
-  // the same repo from the same project, so its sheet reads it there when the card has none.
-  const board = useBoard()
-  const githubRepo = project.githubRepo ?? (board?.projectSlug === project.slug ? board.githubRepo : undefined) ?? null
-  const [page, setPage] = useState<ProjectSheetPage>("actions")
+  // With nothing on the menu but Project settings it would be one row to tap past, so the sheet opens on the
+  // settings. The way out to the repository is on it when the project has one (useProjectGithubRepo, which
+  // the actions read).
+  const hasMenu = actions.items.some((item) => item.key !== "settings")
+  const [page, setPage] = useState<ProjectSheetPage>(hasMenu ? "actions" : "settings")
   const nameField = useRef<HTMLInputElement>(null)
   // Not mid-act: coming back in resets the page (startRename, startRemove), and a reset would drop the call
-  // in flight, freeing its button for a second one.
-  const back = () => { if (!removal.pending && !rename.pending) setPage("actions") }
+  // in flight, freeing its button for a second one. Each setting's page goes back to the settings.
+  const back = () => { if (!removal.pending && !rename.pending) setPage("settings") }
   // INSIDE THE TAP (lib/focusInTap.ts), the focus iOS raises the keyboard for. Each visit starts from the
   // project's name, selected, so typing replaces it, as on the desktop.
   const startRename = () =>
@@ -189,7 +191,7 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
   }
   return (
     <MobileBottomSheet
-      title={page === "icon" ? `Icon for ${project.name}` : page === "rename" ? `Rename ${project.name}` : page === "remove" ? `Remove ${project.name}?` : `${project.name} actions`}
+      title={page === "icon" ? `Icon for ${project.name}` : page === "rename" ? `Rename ${project.name}` : page === "remove" ? `Remove ${project.name}?` : page === "settings" ? `${project.name} settings` : `${project.name} actions`}
       // An act in flight finishes with the sheet up, so its error has somewhere to show.
       onRequestClose={() => {
         if (removal.pending || rename.pending) return false
@@ -206,54 +208,60 @@ function ProjectSheet({ project, home, actions, removal, rename, registerClose, 
         <RenamePage project={project} home={home} rename={rename} fieldRef={nameField} back={back} />
       ) : page === "remove" ? (
         <RemovePage project={project} home={home} removal={removal} back={back} />
+      ) : page === "settings" ? (
+        <SettingsPage
+          project={project}
+          home={home}
+          actions={actions}
+          back={hasMenu ? () => setPage("actions") : undefined}
+          openIcon={() => setPage("icon")}
+          startRename={startRename}
+          startRemove={startRemove}
+          dismiss={dismiss}
+        />
       ) : (
         <>
           <div className="px-[18px] pb-2.5 pt-1">
             <ProjectHeader project={project} home={home} />
           </div>
           <div className="border-t border-border/70 pt-1">
-            {githubRepo ? (
-              // A link, so the browser opens the repository in a tab of its own. The sheet closes behind it,
-              // so coming back to Frizz finds the board rather than the sheet.
-              //
-              // TWO LINES, so the act is never what gets cut off: "Open on GitHub", and the repo under it as the
-              // header names the path, keeping its END, the repo's own name, when it does not fit.
-              <a
-                href={`https://github.com/${githubRepo}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-mobile-project-github=""
-                className={`${ROW_CLASS} py-1.5 no-underline`}
-                onClick={() => dismiss()}
-              >
-                <ExternalLink size={19} className="shrink-0 text-muted" aria-hidden />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span>Open on GitHub</span>
-                  <span data-mobile-project-github-repo="" className="truncate text-left font-mono-keep text-[12.5px] leading-[17px] text-muted [direction:rtl]">
-                    <bdi>{githubRepo}</bdi>
-                  </span>
-                </span>
-              </a>
-            ) : null}
             {actions.items.map((item) =>
-              item.key === "icon" ? (
-                // A page, like the name's: the scan's images, and a file of your own (ProjectChoices.tsx).
-                <button key={item.key} type="button" data-mobile-project-icon className={ROW_CLASS} onClick={() => setPage("icon")}>
-                  {/* ImagePlus paints high in its box: beside the 15.5px label it read 0.5px above the cap band,
-                      where the sheet's other glyphs read 0 (dark and light, 2026-11-30), so it alone comes down. */}
-                  <item.icon size={19} className="shrink-0 translate-y-[0.5px] text-muted" aria-hidden />
-                  {sheetLabel(item.label)}
-                </button>
+              item.href ? (
+                // A link, so the browser opens the repository in a tab of its own. The sheet closes behind it,
+                // so coming back to Frizz finds the board rather than the sheet.
+                //
+                // TWO LINES, so the act is never what gets cut off: "Open on GitHub", and the repo under it as the
+                // header names the path, keeping its END, the repo's own name, when it does not fit.
+                <a
+                  key={item.key}
+                  href={item.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-mobile-project-github=""
+                  className={`${ROW_CLASS} py-1.5 no-underline`}
+                  onClick={() => dismiss()}
+                >
+                  <item.icon size={19} className="shrink-0 text-muted" aria-hidden />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span>{item.label}</span>
+                    <span data-mobile-project-github-repo="" className="truncate text-left font-mono-keep text-[12.5px] leading-[17px] text-muted [direction:rtl]">
+                      <bdi>{item.detail}</bdi>
+                    </span>
+                  </span>
+                </a>
               ) : (
+                // Project settings steps into the sheet's settings page; any other act is a surface of its own,
+                // opened as the sheet closes.
                 <button
                   key={item.key}
                   type="button"
                   {...{ [`data-mobile-project-${item.key}`]: "" }}
-                  className={item.danger ? `${ROW_BASE} text-danger` : ROW_CLASS}
-                  onClick={item.key === "rename" ? startRename : item.key === "remove" ? startRemove : () => dismiss(item.run)}
+                  className={ROW_CLASS}
+                  onClick={item.key === "settings" ? () => setPage("settings") : () => dismiss(item.run)}
                 >
-                  <item.icon size={19} className={item.danger ? "shrink-0" : "shrink-0 text-muted"} aria-hidden />
-                  {sheetLabel(item.label)}
+                  <item.icon size={19} className="shrink-0 text-muted" aria-hidden />
+                  <span className="min-w-0 flex-1 text-left">{sheetLabel(item.label)}</span>
+                  {item.key === "settings" ? <ChevronRight size={18} className="-mr-1.5 shrink-0 text-muted" aria-hidden /> : null}
                 </button>
               ),
             )}
@@ -282,6 +290,72 @@ function ProjectHeader({ project, home }: { project: ProjectCard; home: string |
     </div>
   )
 }
+
+/**
+ * The settings page: each setting with its value at the row's end, as a phone's own settings rows carry a
+ * value, and Remove project at the foot, apart and red. A row with a page goes to it; the name's focuses its
+ * field inside the tap (startRename). Headed as the later pages are, with ‹ back to the menu where there is
+ * one, and as the menu is where there is not.
+ */
+function SettingsPage({ project, home, actions, back, openIcon, startRename, startRemove, dismiss }: {
+  project: ProjectCard
+  home: string | undefined
+  actions: ProjectActions
+  back: (() => void) | undefined
+  openIcon: () => void
+  startRename: () => void
+  startRemove: () => void
+  dismiss: (then?: () => void) => void
+}) {
+  return (
+    <div data-mobile-project-settings-page="">
+      {back ? (
+        <SheetPageTitle back={back}><ProjectHeader project={project} home={home} /></SheetPageTitle>
+      ) : (
+        <div className="px-[18px] pb-2.5 pt-1"><ProjectHeader project={project} home={home} /></div>
+      )}
+      <div className="border-t border-border/70 pt-1">
+        {actions.settings.map((setting) => setting.kind === "switch" ? (
+          // The whole row flips the switch: the label is the switch's, so a tap on its words is a tap on it.
+          <label key={setting.key} data-mobile-project-setting={setting.key} className={`${ROW_CLASS} cursor-pointer`}>
+            <span className="min-w-0 flex-1">{setting.label}</span>
+            {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{typeof setting.value === "string" ? <SettingValueText text={setting.value} path={setting.path} /> : setting.value}</span>}
+            {/* Centered on the row, as the chevrons are (`align="cap"` wants an `items-baseline` row). Its right
+                edge is the row's, where the chevrons' ink ends too (their `-mx-1.5`). */}
+            <Switch size="md" align="center" checked={setting.checked} onChange={setting.set} label={setting.label} />
+          </label>
+        ) : (
+          <button
+            key={setting.key}
+            type="button"
+            data-mobile-project-setting={setting.key}
+            // The name's row keeps the attribute the sheet's Rename row had, so a door that waits for it still finds it.
+            {...(setting.kind === "page" && setting.page === "rename" ? { "data-mobile-project-rename": "" } : {})}
+            className={ROW_CLASS}
+            onClick={setting.kind === "open" ? () => dismiss(setting.run) : setting.page === "icon" ? openIcon : startRename}
+          >
+            <span className="min-w-0 flex-1 text-left">{setting.label}</span>
+            {setting.value === undefined ? null : <span data-mobile-project-setting-value={setting.key} className={SETTING_VALUE}>{typeof setting.value === "string" ? <SettingValueText text={setting.value} path={setting.path} /> : setting.value}</span>}
+            {/* The 18px chevron's ink stops 6.75px inside its box: `-mr-1.5` puts it 18.75px from the sheet's edge,
+                where the labels start 18px from theirs, and `-ml-1.5` keeps the value as near it as the gap says. */}
+            <ChevronRight size={18} className="-mx-1.5 shrink-0 text-muted" aria-hidden />
+          </button>
+        ))}
+        {actions.removable ? (
+          <div className="mt-1 border-t border-border/70 pt-1">
+            <button type="button" data-mobile-project-remove="" className={`${ROW_BASE} text-danger`} onClick={startRemove}>
+              <CircleMinus size={19} className="shrink-0" aria-hidden />
+              Remove project
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/** A setting's value at its row's end: quiet, and cut from its end when it does not fit. */
+const SETTING_VALUE = "flex min-w-0 max-w-[55%] shrink items-center justify-end text-muted"
 
 /** The rename page: the field, the address it will get, and the folder option where the desktop offers it. */
 function RenamePage({ project, home, rename, fieldRef, back }: {

@@ -4,13 +4,16 @@ import { fileURLToPath } from "node:url"
 import test from "node:test"
 import ts from "typescript"
 
-// EVERY PHONE SHEET LEAVES AS IT ARRIVED, so every one that is mounted by a flag is mounted inside
-// <SheetPresence> (lib/sheetMotion). A sheet outside one still rose, but vanished in one frame on close, and
+// EVERY PHONE SHEET AND EVERY DIALOG LEAVES AS IT ARRIVED, so every one that is mounted by a flag is mounted
+// inside <SheetPresence> (lib/sheetMotion). A sheet outside one still rose, but vanished in one frame on close, and
 // a swipe slid it partway down before its owner unmounted it: three sheets that arrived the same day as the
 // motion (the queued message, a comment, the comment list) were missed by hand on 2026-12-01.
 //
-// A SHEET is a component that calls useSheetPhase, or that draws a sheet as what it is (not behind a
-// condition): MobileBottomSheet is one, and so is every component that returns a MobileBottomSheet. A sheet
+// A SHEET is a component that calls useSheetPhase or useDialogPhase, or that draws a sheet as what it is
+// (not behind a condition): MobileBottomSheet and ui/Dialog are, and so is every component that returns
+// one. A dialog given `open={…}` is kept mounted by its owner and leaves on its own, so drawing one does not
+// make the owner a sheet. ONE SHEET SWAPPED FOR ANOTHER (`list ? <List/> : <Form/>`, every branch a sheet)
+// is not a mount by a flag either: it pages, and the component that does it is a sheet itself. A sheet
 // drawn behind a condition (`open && …`, `a ? … : …`) is being mounted by a flag there, and that condition
 // must sit inside a <SheetPresence>. The scan reads names as written, so a sheet imported under another
 // name is not followed.
@@ -20,11 +23,14 @@ const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts
 
 type Component = { name: string; body: ts.Node; file: ts.SourceFile }
 
+// A component, or a hook that hands one back to draw (useProjectActions' `host`, useAddProject's `dialog`).
+const OWNER = /^(?:[A-Z]|use[A-Z])/
+
 function componentsOf(tree: ts.SourceFile): Component[] {
   const found: Component[] = []
   const visit = (node: ts.Node) => {
-    if (ts.isFunctionDeclaration(node) && node.name && /^[A-Z]/.test(node.name.text) && node.body) found.push({ name: node.name.text, body: node.body, file: tree })
-    else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && /^[A-Z]/.test(node.name.text) && node.initializer) {
+    if (ts.isFunctionDeclaration(node) && node.name && OWNER.test(node.name.text) && node.body) found.push({ name: node.name.text, body: node.body, file: tree })
+    else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && OWNER.test(node.name.text) && node.initializer) {
       found.push({ name: node.name.text, body: node.initializer, file: tree })
     }
     ts.forEachChild(node, visit)
@@ -36,9 +42,18 @@ function componentsOf(tree: ts.SourceFile): Component[] {
 const tagOf = (node: ts.Node, tree: ts.SourceFile): string | null =>
   ts.isJsxElement(node) ? node.openingElement.tagName.getText(tree) : ts.isJsxSelfClosingElement(node) ? node.tagName.getText(tree) : null
 
-/** Whether `node` is drawn behind a condition inside `body`. */
-function conditional(node: ts.Node, body: ts.Node): boolean {
+/** Whether `node`, a branch of a conditional, draws a sheet whatever it decides (`a ? <A/> : b ? <B/> : <C/>`). */
+function allSheets(node: ts.Node, sheets: ReadonlySet<string>, tree: ts.SourceFile): boolean {
+  while (ts.isParenthesizedExpression(node)) node = node.expression
+  if (ts.isConditionalExpression(node)) return allSheets(node.whenTrue, sheets, tree) && allSheets(node.whenFalse, sheets, tree)
+  const tag = tagOf(node, tree)
+  return tag !== null && sheets.has(tag)
+}
+
+/** Whether `node` is drawn behind a condition inside `body`. A swap between sheets is not one. */
+function conditional(node: ts.Node, body: ts.Node, sheets: ReadonlySet<string> = new Set(), tree?: ts.SourceFile): boolean {
   for (let up = node.parent; up && up !== body; up = up.parent) {
+    if (ts.isConditionalExpression(up) && tree && allSheets(up.whenTrue, sheets, tree) && allSheets(up.whenFalse, sheets, tree)) continue
     if (ts.isConditionalExpression(up)) return true
     if (ts.isBinaryExpression(up) && [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(up.operatorToken.kind)) return true
   }
@@ -63,10 +78,21 @@ function usagesIn(component: Component): Usage[] {
   return found
 }
 
+const PHASE_HOOKS = new Set(["useSheetPhase", "useDialogPhase"])
+
+/** A dialog its owner keeps mounted and opens with `open={…}`: it plays its own exit. */
+function selfPresenced(node: ts.Node): boolean {
+  const attributes = ts.isJsxElement(node) ? node.openingElement.attributes : ts.isJsxSelfClosingElement(node) ? node.attributes : null
+  const open = attributes?.properties.find((p): p is ts.JsxAttribute => ts.isJsxAttribute(p) && p.name.getText() === "open")
+  if (!open?.initializer) return false
+  const value = ts.isJsxExpression(open.initializer) ? open.initializer.expression : open.initializer
+  return value !== undefined && value.kind !== ts.SyntaxKind.TrueKeyword
+}
+
 function callsSheetPhase(component: Component): boolean {
   let calls = false
   const visit = (node: ts.Node) => {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "useSheetPhase") calls = true
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && PHASE_HOOKS.has(node.expression.text)) calls = true
     ts.forEachChild(node, visit)
   }
   visit(component.body)
@@ -81,14 +107,14 @@ function scan(trees: ts.SourceFile[]): { sheets: Set<string>; bare: string[] } {
   for (let grew = true; grew;) {
     grew = false
     for (const u of usages) {
-      if (sheets.has(u.tag) && !sheets.has(u.owner.name) && !conditional(u.node, u.owner.body)) {
+      if (sheets.has(u.tag) && !sheets.has(u.owner.name) && !selfPresenced(u.node) && !conditional(u.node, u.owner.body, sheets, u.owner.file)) {
         sheets.add(u.owner.name)
         grew = true
       }
     }
   }
   const bare = usages
-    .filter((u) => sheets.has(u.tag) && conditional(u.node, u.owner.body) && !insidePresence(u.node, u.owner.file))
+    .filter((u) => sheets.has(u.tag) && !selfPresenced(u.node) && conditional(u.node, u.owner.body, sheets, u.owner.file) && !insidePresence(u.node, u.owner.file))
     .map((u) => `${u.owner.file.fileName}:${u.owner.file.getLineAndCharacterOfPosition(u.node.getStart(u.owner.file)).line + 1} <${u.tag}> in ${u.owner.name}`)
   return { sheets, bare }
 }
@@ -101,10 +127,10 @@ const production = globSync("**/*.tsx", { cwd: src })
 test("every phone sheet mounted by a flag is mounted inside <SheetPresence>", () => {
   const { sheets, bare } = scan(production)
   // The scan is only worth its answer while it finds the sheets.
-  for (const known of ["MobileBottomSheet", "MobileModelSheet", "MobileAnswerSheet", "NewThreadDialog", "ThreadActionsSheet", "CommentSheet", "QueuedMessageSheet", "RegisteredAnswerSheet", "PhoneApprovalSheet"]) {
+  for (const known of ["MobileBottomSheet", "MobileModelSheet", "MobileAnswerSheet", "NewThreadDialog", "ThreadActionsSheet", "CommentSheet", "QueuedMessageSheet", "RegisteredAnswerSheet", "PhoneApprovalSheet", "Dialog", "Overlay", "ProjectSettingsDialog", "AddProjectDialog", "GithubPickerModal", "SignInModal"]) {
     assert.ok(sheets.has(known), `${known} is a sheet the scan must find (it found ${[...sheets].join(", ")})`)
   }
-  assert.deepEqual(bare, [], "wrap the flag and the sheet in <SheetPresence> (lib/sheetMotion), so the sheet leaves as it arrived")
+  assert.deepEqual(bare, [], "wrap the flag and the sheet or dialog in <SheetPresence> (lib/sheetMotion), so it leaves as it arrived")
 })
 
 // EVERY PHONE SHEET TAKES A HISTORY ENTRY, so Back (an edge swipe, Android's button) closes it before the page
@@ -164,4 +190,25 @@ function Actions() { return <Bottom/> }
   assert.equal(bare(`${lib}function Host({ open }) { return <div>{open ? <Bottom/> : null}</div> }`), 1)
   assert.equal(bare(`${lib}function Host({ open }) { return <SheetPresence>{open && <Actions/>}</SheetPresence> }`), 0)
   assert.equal(bare(`${lib}function Host({ open }) { return <div>{open && <Other/>}</div> }`), 0)
+})
+
+test("a dialog kept mounted with open={…} plays its own exit, and a swap between dialogs is not a mount", () => {
+  const scanned = (code: string) => scan([parse("x.tsx", code)])
+  const lib = `function Dialog() { useDialogPhase(); return <div/> }
+function List() { return <Dialog open/> }
+function Form() { return <Dialog open/> }
+`
+  // A confirm its row keeps mounted: the row is no dialog, and drawing the row by a flag needs no presence.
+  const row = scanned(`${lib}function Row() { const [o] = useState(false); return <div><Dialog open={o}/></div> }
+function Host({ show }) { return show && <Row/> }`)
+  assert.equal(row.sheets.has("Row"), false)
+  assert.equal(row.bare.length, 0)
+  // Paging between dialogs makes the pager a dialog, which its own owner must then hold.
+  const pager = scanned(`${lib}function Pager({ v }) { return v === "list" ? <List/> : <Form/> }
+function Host({ open }) { return <div>{open && <Pager/>}</div> }`)
+  assert.equal(pager.sheets.has("Pager"), true)
+  assert.equal(pager.bare.length, 1)
+  assert.equal(scanned(`${lib}function Pager({ v }) { return v ? <List/> : v === 1 ? <Form/> : <List/> }`).sheets.has("Pager"), true)
+  // A branch that draws nothing is still a flag.
+  assert.equal(scanned(`${lib}function Host({ v }) { return v ? <List/> : null }`).bare.length, 1)
 })

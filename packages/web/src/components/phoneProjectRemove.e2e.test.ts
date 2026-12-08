@@ -38,6 +38,13 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     // The act sits under the page, in the sheet's footer.
     const GO = `${SHEET} [data-mobile-project-remove-go]`
     const text = (sel: string) => page.$eval(sel, (el) => el.textContent?.trim() ?? "")
+    // The sheet opens on its menu when it has more than Project settings, and on the settings otherwise
+    // (MobileProjectActionsSheet): the project's own acts are on the settings page.
+    const openSettings = async () => {
+      await page.waitForSelector(`${SHEET} [data-mobile-project-settings], ${SHEET} [data-mobile-project-settings-page]`, { visible: true })
+      if (await page.$(`${SHEET} [data-mobile-project-settings]`)) await page.click(`${SHEET} [data-mobile-project-settings]`)
+      await page.waitForSelector(`${SHEET} [data-mobile-project-settings-page]`, { visible: true })
+    }
 
     // FROM THE PROJECTS PAGE (the board header's ‹): a long-press on the row, then Remove project.
     await page.goto(`${baseUrl}/project/${other.slug}`, { waitUntil: "networkidle2" })
@@ -48,6 +55,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
     await new Promise((r) => setTimeout(r, 700))
     await page.touchscreen.touchEnd()
+    await openSettings()
     await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
     await shot("1-actions")
 
@@ -71,7 +79,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     if (shots) await new Promise((r) => setTimeout(r, 300)) // the switch's color transition
     await shot("3-confirm-delete-threads")
 
-    // ‹ returns to the actions, and a fresh confirmation starts with the threads kept.
+    // ‹ returns to the settings, and a fresh confirmation starts with the threads kept.
     await page.click(`${CONFIRM} [data-sheet-back]`)
     await page.waitForSelector(`${SHEET} [data-mobile-project-rename]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
@@ -89,6 +97,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     await page.click('[data-mobile-tab="queue"]')
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "app", { timeout: 10_000 })
     await page.click("[data-mobile-board-title]")
+    await openSettings()
     await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(CONFIRM, { visible: true })
@@ -115,6 +124,7 @@ test("a phone confirms a project's removal in its sheet", { skip: !baseUrl, time
     // The title opens the sheet once the registry has answered with the project it names.
     await page.waitForFunction(() => document.querySelector("[data-mobile-board-title] > .truncate")?.textContent === "other", { timeout: 10_000 })
     await page.click("[data-mobile-board-title]")
+    await openSettings()
     await page.waitForSelector(`${SHEET} [data-mobile-project-remove]`, { visible: true })
     await page.click(`${SHEET} [data-mobile-project-remove]`)
     await page.waitForSelector(GO, { visible: true })

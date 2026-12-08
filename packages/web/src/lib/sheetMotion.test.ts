@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { PAGE_IN_MS, PAGE_OUT_MS, releaseDismisses, SHEET_EASE, SHEET_FADE_MS, SHEET_IN_MS, SHEET_OUT_MS } from "./sheetMotion.tsx"
+import { DIALOG_IN_MS, DIALOG_OUT_MS, PAGE_IN_MS, PAGE_OUT_MS, releaseDismisses, SHEET_EASE, SHEET_FADE_MS, SHEET_IN_MS, SHEET_OUT_MS } from "./sheetMotion.tsx"
 
 // The phone's sheets move on CSS (styles.css, "phone sheets") and on script (the swipe's release, the
 // Settings sheet), so the one set of timings is spelled twice. This holds the two together: the drift
@@ -34,6 +34,18 @@ test("the stylesheet's phone sheets move on the module's timings and curve", () 
   assert.deepEqual(ms(moving.get('.phone-page-scrim[data-sheet-phase="open"]')), [PAGE_IN_MS])
   assert.deepEqual([...block.matchAll(/cubic-bezier\([^)]*\)/g)].map((m) => m[0]), [SHEET_EASE])
   assert.deepEqual([...new Set(ms(block.slice(reducedAt)))], [SHEET_FADE_MS])
+})
+
+test("the stylesheet's dialogs move on the module's timings, quicker out than in", () => {
+  const at = css.indexOf("/* DIALOGS, IN AND OUT")
+  assert.ok(at > 0, "the dialogs block is in styles.css")
+  const dialogs = rules(css.slice(at, css.indexOf("/* THE PHONE SHEETS AND THE NEW-THREAD PAGE", at)))
+  assert.deepEqual(ms(dialogs.get(".dialog-scrim")), [DIALOG_OUT_MS])
+  assert.deepEqual(ms(dialogs.get('.dialog-scrim[data-sheet-phase="open"]')), [DIALOG_IN_MS])
+  assert.deepEqual(ms(dialogs.get(".dialog-panel")), [DIALOG_OUT_MS, DIALOG_OUT_MS])
+  assert.deepEqual(ms(dialogs.get('.dialog-panel[data-sheet-phase="open"]')), [DIALOG_IN_MS, DIALOG_IN_MS])
+  assert.deepEqual(ms(dialogs.get('.lightbox-motion[data-sheet-phase="leaving"]')), [DIALOG_OUT_MS])
+  assert.ok(DIALOG_OUT_MS < DIALOG_IN_MS)
 })
 
 test("a release closes past a quarter of the way down or on a flick, and a tap is never a flick", () => {

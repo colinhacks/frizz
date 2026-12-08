@@ -10,6 +10,7 @@ import { addsAProject, folderSubmit, insideReason, isPathQuery, mayAddAProject, 
 import { isTouchPrimary } from "../lib/touch.ts"
 import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 import { useVisibleHeight } from "../lib/keyboardInset.ts"
+import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { Dialog } from "./ui/Dialog.tsx"
 
 /** What an "Add a project" control draws from (useAddProject). */
@@ -95,9 +96,14 @@ export function useAddProject({ proposed, inline = false }: { proposed?: string;
     warm: () => {
       if (!touchScreen()) warmProjectPicker()
     },
-    dialog: inside
-      ? <InsideProjectDialog inside={inside} onClose={() => setInside(null)} onAdded={() => setInside(null)} />
-      : open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null,
+    // Each in a <SheetPresence>, so it fades out as it faded in (ui/Dialog). The ask about a folder inside
+    // another project comes from the native picker, so it is never up beside the browser; it wins if it were.
+    dialog: (
+      <>
+        <SheetPresence>{inside ? <InsideProjectDialog inside={inside} onClose={() => setInside(null)} onAdded={() => setInside(null)} /> : null}</SheetPresence>
+        <SheetPresence>{!inside && open && !inline ? <AddProjectDialog proposed={offered} onClose={() => { setOpen(false); setOffered(undefined) }} /> : null}</SheetPresence>
+      </>
+    ),
     browsing: open,
     stop: () => {
       setOpen(false)
@@ -205,7 +211,7 @@ function ProposedFolderDialog({ proposed, onClose }: { proposed: string; onClose
         {error ? <p className="m-0 text-[11.5px] text-danger phone:text-[13.5px]">{error}</p> : null}
       </div>
     </Dialog>
-    {add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={() => { add.dismissInside(); onClose() }} /> : null}
+    <SheetPresence>{add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={() => { add.dismissInside(); onClose() }} /> : null}</SheetPresence>
     </>
   )
 }
@@ -282,7 +288,7 @@ function InsideProjectDialog({ inside, onClose, onAdded }: { inside: FolderInsid
       </div>
     </Dialog>
     {/* The container can itself sit inside another project, and adding it asks again. */}
-    {add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={onAdded} /> : null}
+    <SheetPresence>{add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={onAdded} /> : null}</SheetPresence>
     </>
   )
 }
@@ -431,7 +437,7 @@ function useFolderBrowser(onClose: () => void) {
     else if (action?.kind === "add") add.mutate({ path: action.path })
   }
   // The ask, when an add answered with one. Adding from it closes the browser, as any add does.
-  const ask = add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={() => { add.dismissInside(); onClose() }} /> : null
+  const ask = <SheetPresence>{add.inside ? <InsideProjectDialog inside={add.inside} onClose={add.dismissInside} onAdded={() => { add.dismissInside(); onClose() }} /> : null}</SheetPresence>
   return {
     query, setQuery, field, focusField, form, add, adding, addingRow, error, loading, empty, rows, location, filter, shown, back, backLabel, choose, addShown, addSlot, submit, ask,
     browseHome: () => setTrail([{ path: "~", display: "~" }]),

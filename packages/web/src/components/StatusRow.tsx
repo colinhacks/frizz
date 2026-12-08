@@ -10,6 +10,7 @@ import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
+import { useSlugInView } from "./ProjectActions.tsx"
 import { PROJECTS_HREF } from "../lib/homeView.ts"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { useProjectRailShowing } from "../lib/projectRail.ts"
@@ -161,7 +162,7 @@ function Breadcrumb() {
   // display label alone cannot decide this — a GitLab origin yields an owner/repo there too.
   const githubRepo = board?.githubRepo ?? null
   // The launching project is served unprefixed, so its path names no slug; the board carries it.
-  const currentSlug = board?.projectSlug ?? projectSlug()
+  const currentSlug = useSlugInView()
 
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2.5">
