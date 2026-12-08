@@ -120,6 +120,8 @@ export const RELAY_PONG_DEADLINE_MS = 5_000;
  * the board. Well above a real page: a load's burst of reads, and a board socket plus its terminals.
  */
 export const RELAY_MAX_OPEN_REQUESTS = 256;
+/** How long a 4003's ownership check may take before the board reconnects anyway: see connectRelay. */
+export const RELAY_OWNERSHIP_CHECK_TIMEOUT_MS = 30_000;
 export const RELAY_MAX_OPEN_SOCKETS = 64;
 
 /**
@@ -457,10 +459,23 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
         socket = null;
       };
       if (!options.stillOwned) return stop();
-      void options.stillOwned().catch(() => false).then((owned) => {
+      // A check that never answers must not hold the board offline with no retry scheduled: past the
+      // deadline it counts as a registrar that could not answer, which reconnects.
+      let decided = false;
+      const decide = (owned: boolean, reason: string) => {
+        if (decided) return;
+        decided = true;
+        clearTimer(deadline);
         if (stopped) return;
         if (!owned) return stop();
-        scheduleRetry("the relay said this name belongs to another key, but the Frizz registrar still holds it for this machine's key");
+        scheduleRetry(reason);
+      };
+      const deadline = setTimer(
+        () => decide(true, "the relay said this name belongs to another key, and the Frizz registrar did not answer in time"),
+        RELAY_OWNERSHIP_CHECK_TIMEOUT_MS,
+      );
+      void options.stillOwned().catch(() => false).then((owned) => {
+        decide(owned, "the relay said this name belongs to another key, but the Frizz registrar still holds it for this machine's key");
       });
     };
 

@@ -528,6 +528,25 @@ test("a 4003 the registrar contradicts reconnects; one it confirms stops for goo
   }
 });
 
+test("a 4003 whose ownership check never answers reconnects at the deadline", async () => {
+  const identity = await generateClaimIdentity();
+  const stalled = harness({ stillOwned: () => new Promise<boolean>(() => {}) });
+  const timers = stalled.timers;
+  const conn = await stalled.start(identity);
+  try {
+    stalled.sockets[0]!.fire("open");
+    const before = timers.length;
+    stalled.sockets[0]!.fire("close", { code: 4003, reason: "this name now belongs to another key" });
+    assert.equal(timers.length, before + 1, "only the deadline is armed while the check is out");
+    timers.at(-1)!();
+    assert.match(stalled.status.at(-1)!, /^retrying:.*registrar did not answer in time/);
+    assert.equal(stalled.status.filter((s) => s.startsWith("displaced")).length, 0);
+    timers.at(-1)!();
+    (await stalled.socketAt(1)).fire("open");
+    assert.equal(conn.connected, true);
+  } finally { conn.stop(); }
+});
+
 test("a ping queued behind an upload still going out is not taken for a dead socket", async () => {
   // The ping shares the socket with the board's answers: behind a few megabytes on a slow uplink it waits
   // its turn for seconds, and a five-second deadline counted from the queue dropped a healthy socket in the

@@ -276,6 +276,30 @@ test("a launch renews the lease, and falls back to the cached token when the reg
   }
 });
 
+test("a busy registrar is one that could not answer: a relay name serves on its lease", async () => {
+  // Its 503 carries `registrar-busy` rather than a bare status, and read as a refusal it failed the launch
+  // and stopped a board the relay had closed with 4003 (remote-controller.ts stillOwned).
+  const home = tempHome();
+  const busy = createServer((_req, res) => {
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "registrar-busy", message: "the registrar is busy with other claims — try again in a minute" }));
+  });
+  busy.listen(0, "127.0.0.1");
+  await once(busy, "listening");
+  try {
+    const warnings: string[] = [];
+    const config = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+    const origin = `http://127.0.0.1:${(busy.address() as { port: number }).port}`;
+    assert.equal(await resolveRunToken(config, 9393, home, (m) => warnings.push(m), origin), null);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /could not renew colin\.frizz\.sh with the Frizz registrar \(registrar-busy\); serving it on its current lease/);
+  } finally {
+    busy.close();
+    await once(busy, "close");
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a name the key already holds is claimed again without a GitHub token, and GitHub is not asked", async () => {
   const home = tempHome();
   const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });

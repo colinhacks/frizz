@@ -541,9 +541,12 @@ export async function resolveRunToken(
   }
 }
 
-/** The registrar could not answer, as opposed to answering no. */
+/**
+ * The registrar could not answer, as opposed to answering no. `registrar-busy` is its 503 when the claim lock
+ * times out or claims are paused: it says nothing about who holds the name.
+ */
 function registrarFailed(code: string): boolean {
-  return code === "unreachable" || code === "malformed-response" || code === "provisioning-failed" || /^http-5\d\d$/.test(code);
+  return code === "unreachable" || code === "malformed-response" || code === "provisioning-failed" || code === "registrar-busy" || /^http-5\d\d$/.test(code);
 }
 
 /** Where cloudflared's config for this tunnel lives, unless the operator named one. */
