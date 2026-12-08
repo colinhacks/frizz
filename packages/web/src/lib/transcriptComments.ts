@@ -414,10 +414,24 @@ export function resolveComment(message: Element, comment: Pick<TranscriptComment
 // ── anchors on an edit's lines ──────────────────────────────────────────────────────────────────────────
 // The Edit card (DiffBlock) stamps what an anchor needs on the rows it draws, so a comment is read off the
 // page the same way whether a line number was clicked or code was selected: each edit's group carries
-// `data-diff-edit` (its key) and `data-diff-file`, and each row `data-diff-row` (its index in the edit),
-// `data-diff-sign` and, where the edit knew where it was in the file, `data-old-line`/`data-new-line`.
+// `data-diff-edit` (its key), `data-diff-msg` (the message it is scoped to) and `data-diff-file`, and each
+// row `data-diff-row` (its index in the edit), `data-diff-sign` and, where the edit knew where it was in
+// the file, `data-old-line`/`data-new-line`.
+//
+// THE GROUP NAMES ITS OWN MESSAGE (2026-12-08). It was found as the agent message around the card until a
+// turn's list of changed files (lib/turnChanges) drew the same edits outside any message, one card per file
+// holding edits from several messages. So a group carries its message's id itself, and is found by it and
+// its key wherever it is drawn; `data-diff-copy` marks the turn's list, so a comment whose edit is drawn in
+// both places can say which copy its card stands at (TranscriptComments).
 
 export const DIFF_EDIT_ATTR = "data-diff-edit"
+/** The `sourceId` of the message an edit's group is scoped to: the one its comments name. */
+export const DIFF_MSG_ATTR = "data-diff-msg"
+/** Where a group is drawn outside its message: the prose of that message before it (`DiffAnchor.at`),
+ *  where that is known without the message on the page. */
+export const DIFF_AT_ATTR = "data-diff-at"
+/** Marks a list that draws edits again outside their messages (the turn's changed files). */
+export const DIFF_COPY_ATTR = "data-diff-copy"
 export const DIFF_ROW_ATTR = "data-diff-row"
 const DIFF_CODE = ".frizz-diff-code"
 
@@ -596,19 +610,34 @@ export function proseBefore(message: Element, element: Element): number {
   return n
 }
 
-export function diffGroupIn(message: Element, editKey: string): Element | null {
-  return message.querySelector(`[${DIFF_EDIT_ATTR}="${CSS.escape(editKey)}"]`)
+/** Every group drawing one edit of one message, in page order: its card in the message, and its copy in a
+ *  turn's list of changed files when that is open too. */
+export function diffGroupsIn(root: ParentNode, sourceId: string, editKey: string): Element[] {
+  return [...root.querySelectorAll(`[${DIFF_EDIT_ATTR}="${CSS.escape(editKey)}"][${DIFF_MSG_ATTR}="${CSS.escape(sourceId)}"]`)]
 }
 
-/** A new comment on rows `start` to `end` of an edit's group in a message, as the card writes it. */
-export function diffSelection(message: Element, group: Element, start: number, end: number, projectDir?: string | null): Omit<TranscriptComment, "id" | "text"> | null {
-  const sourceId = message.getAttribute("data-frizz-msg")
+/** The group a comment stands at: the first in page order of the copy asked for (a turn's list, or the
+ *  card in its message), else the first of the other. */
+export function diffGroupIn(root: ParentNode, sourceId: string, editKey: string, inCopy = false): Element | null {
+  const groups = diffGroupsIn(root, sourceId, editKey)
+  return groups.find((group) => (group.closest(`[${DIFF_COPY_ATTR}]`) !== null) === inCopy) ?? groups[0] ?? null
+}
+
+/** A new comment on rows `start` to `end` of an edit's group, as the card writes it. The same record from
+ *  the card in its message and from a copy outside it, but for `at`: read off the message where the group is
+ *  in it, and where it is not, the group's own `data-diff-at`, or nothing (sorted after the message's prose,
+ *  withinMessage) where that could not be known. */
+export function diffSelection(group: Element, start: number, end: number, projectDir?: string | null): Omit<TranscriptComment, "id" | "text"> | null {
+  const sourceId = group.getAttribute(DIFF_MSG_ATTR)
   const editKey = group.getAttribute(DIFF_EDIT_ATTR)
   const file = group.getAttribute("data-diff-file")
   const lines = readDiffRows(group, start, end)
   if (!sourceId || !editKey || !file || lines.length !== end - start || !lines.length) return null
   const order = lineNumber(group.getAttribute("data-diff-order"))
-  const diff: DiffAnchor = { editKey, file, lines, at: proseBefore(message, group) }
+  const message = group.closest(`[${COMMENTABLE_ATTR}]`)
+  const at = message && message.getAttribute("data-frizz-msg") === sourceId ? proseBefore(message, group) : lineNumber(group.getAttribute(DIFF_AT_ATTR))
+  const diff: DiffAnchor = { editKey, file, lines }
+  if (at !== undefined) diff.at = at
   if (order !== undefined) diff.order = order
   return { sourceId, start, end, quote: diffLocationLabel(contextDisplayPath(file, projectDir), lines), diff }
 }

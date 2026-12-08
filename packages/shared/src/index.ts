@@ -8642,6 +8642,11 @@ export const TranscriptToolCall = z.object({
   name: z.string(),
   detail: z.string().optional(), // file path / command / description — whatever the input reveals
   edit: TranscriptEdit.optional(), // set only for Edit/Write/MultiEdit blocks
+  // Every path a codex apply_patch named (each `*** Add|Update|Delete File:` header and each `*** Move
+  // to:` destination, in order), set only when it named more than one and no single-file `edit` could be
+  // rebuilt. `detail` keeps the first path for the card's one-line header; this is what lets the
+  // per-turn digest and its file list count and name every file such a patch wrote (2026-12-08).
+  files: z.array(z.string()).optional(),
   // The model-authored one-line description of a Bash command (Claude Code's `description` input
   // field) — the collapsed block's title.
   desc: z.string().optional(),

@@ -1066,6 +1066,49 @@ test("codex apply_patch (Update File) → an Edit diff card (old/new reconstruct
   assert.equal(call.edit?.new, "keep\nnew line")
 })
 
+test("a completed multi-file codex apply_patch names every file it wrote in `files`, direct and wrapped", () => {
+  // Pullfrog on #263: with only `detail` (the first header) to go on, a patch touching src/a.ts and
+  // src/b.ts read as "Edited 1 file" and listed src/a.ts alone. A move writes both of its ends.
+  const patch = [
+    "*** Begin Patch",
+    "*** Update File: src/a.ts",
+    "@@",
+    "-export const a = 1",
+    "+export const a = 2",
+    "*** Add File: src/b.ts",
+    "+export const b = 1",
+    "*** Update File: src/old.ts",
+    "*** Move to: src/new.ts",
+    "@@",
+    "-x",
+    "+y",
+    "*** Delete File: src/a.ts",
+    "*** End Patch",
+  ].join("\n")
+  const direct = parseCodexTranscript(rollout([
+    { type: "response_item", payload: { type: "function_call", call_id: "c1", name: "apply_patch", arguments: JSON.stringify({ input: patch }) } },
+    { type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: "Success." } },
+  ]))[0].tools[0]
+  const wrapped = parseCodexTranscript(rollout([
+    { type: "response_item", payload: { type: "custom_tool_call", call_id: "c2", name: "exec", input: `text(await tools.apply_patch(${JSON.stringify(patch)}))` } },
+  ]))[0].tools[0]
+  for (const call of [direct, wrapped]) {
+    assert.equal(call.name, "Edit")
+    assert.equal(call.edit, undefined, "several files: no single diff to rebuild")
+    assert.equal(call.detail, "src/a.ts", "the header keeps the first path")
+    assert.deepEqual(call.files, ["src/a.ts", "src/b.ts", "src/old.ts", "src/new.ts"])
+    assert.match(call.input ?? "", /Add File: src\/b\.ts/)
+  }
+  assert.equal(direct.status, "completed")
+
+  // One file (a lone Delete) needs no list: `detail` already names it, and the shape stays as it was.
+  const lone = parseCodexTranscript(rollout([
+    { type: "response_item", payload: { type: "function_call", call_id: "c3", name: "apply_patch", arguments: JSON.stringify({ input: "*** Begin Patch\n*** Delete File: src/gone.ts\n*** End Patch" }) } },
+  ]))[0].tools[0]
+  assert.equal(lone.detail, "src/gone.ts")
+  assert.equal(lone.files, undefined)
+})
+
 test("codex `shell` tool with an argv command (['bash','-lc','<script>']) → the script as the Bash command", () => {
   const raw = rollout([
     { type: "response_item", payload: { type: "function_call", call_id: "c1", name: "shell", arguments: JSON.stringify({ command: ["bash", "-lc", "grep -r foo ."] }) } },
