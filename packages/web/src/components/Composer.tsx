@@ -34,6 +34,7 @@ import { PhoneAttachTray, type AttachTrayRow } from "./PhoneAttachTray.tsx"
 import { useFileDropZone, type FileIntakeHandle, type SurfaceFileDrop } from "../lib/fileDrop.ts"
 import { BELOW_LINE, useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { useKeptSelection } from "../lib/composerSelection.ts"
+import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 
 /** Box px between an inline lead's right edge and the first letter after it (Composer's `lead`). */
 const LEAD_GAP = 6
@@ -155,10 +156,10 @@ export interface ComposerSendControl {
   steerable?: boolean
 }
 
-// Auto-grow: reset to auto, then snap to content height clamped at maxHeight.
+// Auto-grow: snap to the content height clamped at maxHeight, measured without the transcript above seeing
+// the box collapse (lib/textareaHeight).
 function snapHeight(el: HTMLTextAreaElement, maxHeight: number): void {
-  el.style.height = "auto"
-  el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`
+  fitTextareaHeight(el, (collapsed) => Math.min(collapsed.scrollHeight, maxHeight))
 }
 
 export function Composer({

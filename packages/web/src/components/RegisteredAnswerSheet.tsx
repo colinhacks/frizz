@@ -5,6 +5,7 @@ import { useBackDismiss } from "../lib/backDismiss.ts"
 import { answerSteps, answerSummary, firstOpenStep, oneLineDescription, plainInline, stepAfter, stepAfterPick, type AnswerStep } from "../lib/answerSheet.ts"
 import { nodeAnswered } from "../lib/registeredQuestion.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
+import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
@@ -254,8 +255,7 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.style.height = "auto"
-    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+    fitTextareaHeight(el, (collapsed) => collapsed.scrollHeight + collapsed.offsetHeight - collapsed.clientHeight)
   }, [text])
   useEffect(() => {
     if (autoFocus) ref.current?.focus()

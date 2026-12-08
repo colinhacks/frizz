@@ -15,6 +15,7 @@ import { draftKey, draftStore } from "./lib/drafts.ts"
 import { OPAQUE_SURFACE_BASE } from "./lib/overlaySurface.ts"
 import { encodeQuestionPick } from "./lib/registeredPicks.ts"
 import { ROOT_PATH, registeredAnswer } from "./lib/registeredQuestion.ts"
+import { fitTextareaHeight } from "./lib/textareaHeight.ts"
 import { store } from "./store.ts"
 import "./styles.css"
 
@@ -426,8 +427,7 @@ function PromptBox({ value, onChange, placeholder, onEnter, onForce, button }: {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    el.style.height = "auto"
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+    fitTextareaHeight(el, (collapsed) => Math.min(collapsed.scrollHeight, 180))
   }, [value])
   const icon = "flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-panel-2/70 hover:text-fg"
   return (

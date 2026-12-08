@@ -28,6 +28,7 @@ import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { armEnterAfterPick } from "../lib/pickEnter.ts"
 import { parseQuestionBlock, splitOptionId, splitOptionTrade, type BlockAnswer, type ParsedQuestion, type QuestionKind } from "../lib/questionBlocks.ts"
+import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { OptionHitRow } from "./OptionHitRow.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
@@ -206,8 +207,7 @@ export function QuestionBody({
   useLayoutEffect(() => {
     const ta = taRef.current
     if (!ta) return
-    ta.style.height = "auto"
-    ta.style.height = `${ta.scrollHeight + ta.offsetHeight - ta.clientHeight}px`
+    fitTextareaHeight(ta, (collapsed) => collapsed.scrollHeight + collapsed.offsetHeight - collapsed.clientHeight)
   }, [freetext])
 
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || Boolean(settled.text))
