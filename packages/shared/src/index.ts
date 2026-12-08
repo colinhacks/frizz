@@ -4783,6 +4783,11 @@ export const ThreadView = z.object({
   // collapses every newline to a space. The phone board's rested row reads it. Optional so old
   // snapshots parse.
   lastAssistantLine: z.string().optional(),
+  // True when that newest message says nothing but its signal fence, or repeats the standing sign-off's
+  // fence word for word (the tailer's signalFenceAlone / restatesSignOff): a rest with nothing new for the
+  // human, whose sign-off before still stands. A thread a standing card keeps in the queue rests this way
+  // at every wake it handles quietly, so a board watch (board-watch.ts) does not report the rest itself.
+  restFenceAlone: z.literal(true).optional(),
   // The newest tool call the agent has issued and not yet had a result for (Claude session threads),
   // in the shape `toolActivityLabel` reads, so a list row can say "Running the focused tests" with the
   // gerund the chat's working indicator shows. Absent between calls, at rest, and for other backends.

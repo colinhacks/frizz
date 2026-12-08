@@ -46,6 +46,21 @@ test("what is waiting at registration is no news; a new rest is reported once it
   assert.deepEqual(next.changes.map((c) => c.slug), ["busy"])
 })
 
+test("a re-rest on the fence alone, held in the queue by a standing card, is no news; one with prose is", () => {
+  const q = question("qst_1", "fix-it", at(3600_000))
+  const cursor = boardWatchBaseline([queued("ci", 3600_000, { questions: [q] })], "me")
+  // Each CI wake it handles quietly ends on a bare fence; the standing question keeps it in the queue.
+  const quiet = diffBoard([queued("ci", 0, { questions: [q], restFenceAlone: true, lastAssistantLine: "```awaiting" })], cursor, { watcher: "me", nowMs: NOW + SETTLE, settleMs: SETTLE })
+  assert.deepEqual(quiet.changes, [])
+  assert.equal(quiet.cursor.threads.ci?.rest, at(0), "the cursor moves past it")
+  const said = diffBoard([queued("ci", -60_000, { questions: [q] })], quiet.cursor, { watcher: "me", nowMs: NOW + 2 * SETTLE, settleMs: SETTLE })
+  assert.deepEqual(said.changes.map((c) => [c.slug, c.rested?.what]), [["ci", "asks a question"]])
+  // A NEW question on a fence-alone rest is still reported, as the question.
+  const q2 = question("qst_2", "and-this", at(0))
+  const asked = diffBoard([queued("ci", -120_000, { questions: [q, q2], restFenceAlone: true })], said.cursor, { watcher: "me", nowMs: NOW + 3 * SETTLE, settleMs: SETTLE })
+  assert.deepEqual(asked.changes.map((c) => [c.rested, c.questions.map((x) => x.id)]), [[undefined, ["and-this"]]])
+})
+
 test("a rest that moves on inside the settle never wakes the watcher", () => {
   const cursor = boardWatchBaseline([], "me")
   const nudged = diffBoard([queued("t", 30_000)], cursor, { watcher: "me", nowMs: NOW, settleMs: SETTLE })

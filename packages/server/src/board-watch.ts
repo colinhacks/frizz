@@ -99,7 +99,10 @@ export function diffBoard(
     const queuedAt = boardQueuedThread(t) ? t.lastAssistantAt : undefined
     let rest = before.rest
     if (queuedAt && queuedAt !== before.rest && stood(queuedAt)) {
-      change.rested = { at: queuedAt, what: restClause(t) }
+      // A rest that is its fence alone says nothing new, and a thread a standing card keeps in the queue
+      // rests that way at every wake it handles quietly: reylo's CI watcher, every CI cycle, woke its
+      // orchestrator for nothing (2026-12-08). The cursor moves past it; its cards are reported below.
+      if (!t.restFenceAlone) change.rested = { at: queuedAt, what: restClause(t) }
       rest = queuedAt
     }
     // A question is news once it has stood for the settle; one still inside it is left for a later pass.
