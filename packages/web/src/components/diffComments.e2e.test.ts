@@ -102,7 +102,9 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
   const browser = await launchHeadless()
   try {
     const page: Page = await browser.newPage()
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 })
+    // Wide enough for the pane's three columns beside the labeled project rail (on by default), where the card
+    // is a note in the margin over the artifacts rail: the pane measures its 1360 beside the rail, 1360 + 224.
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 2 })
     const errors: string[] = []
     await preparePage(page, errors)
     const surface = `[data-thread-surface="${slug}"]`
@@ -143,7 +145,7 @@ test("a comment on an edit's lines waits on its rows, survives a reload and ever
     await page.keyboard.type("Put the miss path on one line.")
     const editor = await box(page, "[data-comment-editor]")
     await shot("2-editor-margin", { x: card.x - 10, y: Math.min(card.y, editor.y) - 10, width: editor.x + editor.width + 20 - card.x, height: Math.max(card.height, editor.height) + 40 })
-    assert.equal(await page.$eval("[data-comment-editor]", (el) => el.getAttribute("data-comment-placement")), "margin", "at 1440 the card is a note in the margin")
+    assert.equal(await page.$eval("[data-comment-editor]", (el) => el.getAttribute("data-comment-placement")), "margin", "at 1600 the card is a note in the margin")
     const column = await page.$eval(surface, (el) => el.getBoundingClientRect().right)
     const firstRow = await box(page, `${surface} [data-diff-edit="${resolver}"] [data-diff-row="3"]`)
     assert.ok(editor.x > column && editor.y < firstRow.y + firstRow.height / 2 && editor.y + editor.height > firstRow.y, `the card stands in the margin on the first row's line: ${JSON.stringify(editor)} vs ${JSON.stringify(firstRow)}`)
@@ -440,7 +442,9 @@ test("a sent comment's location lights the edit it was written on, not the agent
   const browser = await launchHeadless()
   try {
     const page: Page = await browser.newPage()
-    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 2 })
+    // Wide enough for the pane's three columns beside the labeled project rail (on by default), where the card
+    // is a note in the margin over the artifacts rail: the pane measures its 1360 beside the rail, 1360 + 224.
+    await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 2 })
     const errors: string[] = []
     await preparePage(page, errors)
     const surface = `[data-thread-surface="${slug}"]`
