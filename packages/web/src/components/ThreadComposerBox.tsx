@@ -16,7 +16,7 @@ import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { draftKey, mergeIntoDraft, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { noteFailedDraftOrigin, takeSupersededFailure } from "../lib/failedDelivery.ts"
-import { parseAccountAlias } from "../lib/signIn.ts"
+import { agentCommand, agentSignInNote, parseAccountAlias } from "../lib/signIn.ts"
 import { useEagerFollowUp, type EagerFollowUpCallbacks } from "../lib/eagerComposerSubmission.ts"
 import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
@@ -273,12 +273,10 @@ function LocalThreadComposerBox({
         showToast("An ACP agent signs in through its own CLI — Frizz holds no account for it")
         return
       }
-      if (thread?.backend === "opencode") {
-        showToast("OpenCode signs in through its own CLI: run `opencode auth login`")
-        return
-      }
-      if (thread?.backend === "antigravity") {
-        showToast("Antigravity signs in through its own CLI: run `agy` and sign in there")
+      if (thread?.backend === "opencode" || thread?.backend === "antigravity") {
+        // Either may be the copy Frizz fetched, which is on nobody's PATH, so the server names the command.
+        const backend = thread.backend
+        void agentCommand(rpc, backend).then((command) => showToast(agentSignInNote(backend, command)))
         return
       }
       const backend: AccountBackend = thread?.backend === "codex" ? "codex" : "claude"

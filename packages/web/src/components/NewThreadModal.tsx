@@ -21,7 +21,7 @@ import { CLAUDE_DISPATCH_PERMISSION_OPTIONS, CLAUDE_LAUNCH_PERMISSION_HELP } fro
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
-import { parseAccountAlias } from "../lib/signIn.ts"
+import { agentCommand, agentSignInNote, parseAccountAlias } from "../lib/signIn.ts"
 import { PROMPT_CONTROL_TYPOGRAPHY_CLASS } from "../lib/promptControlTypography.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { useBoard } from "../hooks.ts"
@@ -167,9 +167,10 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
   })
 
   // A runtime waiting for its first thread comes down inside the dispatch call (runtime-deferral.ts), which
-  // can take minutes. Polled only while a Claude or Codex dispatch is out, and drawn over the same toast.
+  // can take minutes: Claude Code or Codex left by the boot, or the OpenCode or Antigravity Frizz fetches
+  // where the machine has none. Polled only while such a dispatch is out, and drawn over the same toast.
   const dispatchingBackend = dispatch.variables?.backend ?? "claude"
-  const downloadingBackend = dispatch.isPending && (dispatchingBackend === "claude" || dispatchingBackend === "codex") ? dispatchingBackend : undefined
+  const downloadingBackend = dispatch.isPending && (dispatchingBackend === "claude" || dispatchingBackend === "codex" || dispatchingBackend === "opencode" || dispatchingBackend === "antigravity") ? dispatchingBackend : undefined
   const downloads = useQuery({
     queryKey: scopedKey(["runtimeDownloads"], project),
     queryFn: () => rpcFor(project).runtimeDownloads(),
@@ -204,12 +205,10 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
         showToast("An ACP agent signs in through its own CLI — Frizz holds no account for it")
         return
       }
-      if (resolved.backend === "opencode") {
-        showToast("OpenCode signs in through its own CLI: run `opencode auth login`")
-        return
-      }
-      if (resolved.backend === "antigravity") {
-        showToast("Antigravity signs in through its own CLI: run `agy` and sign in there")
+      if (resolved.backend === "opencode" || resolved.backend === "antigravity") {
+        // Either may be the copy Frizz fetched, which is on nobody's PATH, so the server names the command.
+        const backend = resolved.backend
+        void agentCommand(rpcFor(project), backend).then((command) => showToast(agentSignInNote(backend, command)))
         return
       }
       if (alias === "login") {

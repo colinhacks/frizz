@@ -556,7 +556,7 @@ export interface Api {
   // has an input schema), and the transport posts `{}` for it.
   settingsReset(input: Record<never, never>): Promise<Settings>
   dispatchPreferencesGet(): Promise<DispatchPreferences>
-  runtimeDownloads(): Promise<{ claude?: string; codex?: string }>
+  runtimeDownloads(): Promise<{ claude?: string; codex?: string; opencode?: string; antigravity?: string }>
   runtimeDownloadChips(): Promise<RuntimeDownloadChip[]>
   dispatchPreferenceSet(input: SetDispatchPreferenceInput): Promise<DispatchPreferences>
   // The shipped GitHub batch-dispatch prompt template — the Settings UI prefills its editor from this

@@ -34,7 +34,7 @@ export function useDispatchProfile(): {
   // The ACP agents the server knows, `available` for the ones on its PATH. Empty on a server too old
   // to answer, which is why neither readiness nor `loadError` waits on this query.
   acpList: readonly AcpAgent[]
-  // Whether OpenCode is on the server's PATH, which is what the sign-in modal offers it on.
+  // Whether the person installed OpenCode (on the server's PATH), which is what the sign-in modal offers it on.
   opencodeInstalled: boolean
   // What "OpenCode" means here: the native backend when this OpenCode can run it, ACP below 2.0.27.
   opencodeProfile: DefaultAgentProfile
@@ -80,7 +80,9 @@ export function useDispatchProfile(): {
   // The same three facts the server read for the default profile, so the menu leads with what it opens on.
   const authStatus = useQuery({ queryKey: ["authStatus"], queryFn: () => rpc.authStatus(), staleTime: 30_000 })
   const settings = useQuery(settingsQuery(project))
-  const opencodeInstalled = acpList.some((agent) => agent.id === "opencode" && agent.available)
+  // An OpenCode the person installed. The copy Frizz fetches on the first thread (`provisioned`) puts OpenCode
+  // in the menu like any other agent, but does not make it what a machine with no saved profile opens on.
+  const opencodeInstalled = acpList.some((agent) => agent.id === "opencode" && agent.available && agent.provisioned !== true)
   const opencodeNative = acpList.some((agent) => agent.id === "opencode" && agent.available && agent.native === true)
   const opencodeProfile = opencodeAgentProfile(opencodeNative)
   const leading = defaultAgentProfile({

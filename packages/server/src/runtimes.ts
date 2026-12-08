@@ -59,6 +59,19 @@
 // new thread died with "Claude executable is not executable" behind a 30s "did not become ready". A
 // server now leases the pin it resolved and each detached daemon leases the binary it runs
 // (runtime-lease.ts); sweepRuntimes skips a version directory with a live lease and logs why.
+//
+// OPENCODE AND ANTIGRAVITY ARE PROVISIONED TOO, since 2026-12-08, but never at boot and never over an
+// install of the person's own (maintainer: they "should work out of the box"). Both come down on their
+// first thread, through the same download, check and rename as the pins above, into the same root:
+//
+//   <cache>/runtimes/opencode/<OPENCODE_VERSION>/bin/opencode           (@opencode/cli-<os>-<arch>)
+//   <cache>/runtimes/antigravity/<version>/agy                          (Google's own manifest, latest)
+//
+// OpenCode runs ONE background service per machine, and its own clients replace a service of another
+// version, so the pin is used only where no `opencode` at or above the minimum is on PATH
+// (backend/opencode-service.ts). Antigravity has no pin at all: Google publishes no versioned index, so
+// Frizz fetches whatever its manifest names as latest, the way Google's install.sh does
+// (backend/antigravity-runtime.ts).
 
 import { createHash, type Hash } from "node:crypto"
 import {
@@ -89,8 +102,16 @@ export const CLAUDE_AGENT_SDK_VERSION = "0.3.337"
 export const CLAUDE_CODE_VERSION = "2.1.337"
 /** The Codex build Frizz audited the app-server protocol against. One coordinate, owned there. */
 export const CODEX_VERSION = CODEX_APP_SERVER_SUPPORTED_VERSION
+/** The OpenCode 2 CLI Frizz fetches for a machine with no adequate `opencode` of its own. The releaser
+ *  moves it (plans/runtime-pin-bumps.md § Moving the OpenCode pin), after the live probe passes on it. */
+export const OPENCODE_VERSION = "2.4.6"
 
+/** The runtimes every boot resolves. */
 export type RuntimeBackend = "claude" | "codex"
+/** The pins fetched from npm: the boot's two, and OpenCode, fetched on its first thread. */
+export type NpmRuntime = RuntimeBackend | "opencode"
+/** Everything that lands under the runtimes root, Antigravity's manifest build included. */
+export type ProvisionedBackend = NpmRuntime | "antigravity"
 
 export type RuntimeSource =
   /** An executable the operator or a test named explicitly. Never provisioned around. */
@@ -128,6 +149,21 @@ export const RUNTIMES_REGISTRY_ENV = "FRIZZ_RUNTIMES_REGISTRY"
 
 const REGISTRY = "https://registry.npmjs.org"
 
+/**
+ * Is provisioning switched off (`FRIZZ_RUNTIMES=path`)? For OpenCode and Antigravity, which are resolved
+ * with whatever environment a component was handed, the PROCESS's switch counts too: the test runner sets
+ * it there, and a test that hands a bridge an environment of its own must not escape it into a download.
+ */
+/** A provisioned binary's path as one shell word, for a hint that tells someone to run it in a terminal:
+ *  bare when it is plain, single-quoted otherwise (a Windows profile name with a space). */
+export function shellWord(path: string): string {
+  return /^[\w@%+=:,./\\-]+$/u.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`
+}
+
+export function runtimesProvisioningOff(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[RUNTIMES_MODE_ENV] === "path" || process.env[RUNTIMES_MODE_ENV] === "path"
+}
+
 /** Where the pins live: `<cache>/runtimes`, or wherever FRIZZ_RUNTIMES_DIR points. */
 export function runtimesRoot(env: NodeJS.ProcessEnv = process.env): string {
   const override = env[RUNTIMES_DIR_ENV]
@@ -136,7 +172,7 @@ export function runtimesRoot(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** Is this Linux a musl one (Alpine)? The SDK ships a separate musl build; Codex ships musl for all. */
-function isMusl(): boolean {
+export function isMusl(): boolean {
   if (process.platform !== "linux") return false
   const report = typeof process.report?.getReport === "function"
     ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } })
@@ -160,7 +196,7 @@ export interface RuntimeCoordinates {
  * publishes nothing for it (a platform Frizz does not support anyway; the caller falls back to PATH).
  */
 export function runtimeCoordinates(
-  backend: RuntimeBackend,
+  backend: NpmRuntime,
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
   musl: boolean = isMusl(),
@@ -170,11 +206,25 @@ export function runtimeCoordinates(
   if (backend === "claude") {
     return { pkg: `@anthropic-ai/claude-agent-sdk-${claudePlatformKey(platform, arch, musl)}`, packageVersion: CLAUDE_AGENT_SDK_VERSION, label: CLAUDE_CODE_VERSION, binary: `claude${exe}` }
   }
+  if (backend === "opencode") {
+    return { pkg: `@opencode/cli-${opencodePlatformKey(platform, arch, musl)}`, packageVersion: OPENCODE_VERSION, label: OPENCODE_VERSION, binary: `opencode${exe}` }
+  }
   return { pkg: "@openai/codex", packageVersion: `${CODEX_VERSION}-${platform}-${arch}`, label: CODEX_VERSION, binary: `codex${exe}` }
 }
 
 function claudePlatformKey(platform: NodeJS.Platform, arch: string, musl: boolean): string {
   return `${platform}-${arch}${platform === "linux" && musl ? "-musl" : ""}`
+}
+
+/**
+ * OpenCode's platform package suffix. It names Windows `windows`, and splits x64 on AVX2: its own
+ * installer probes the CPU (`/proc/cpuinfo`, `sysctl`, PowerShell) and takes the `-baseline` build
+ * without it. Frizz takes `-baseline` on every x64 instead, which runs on any x64 CPU and costs an
+ * agent that spends its time waiting on a model nothing it would notice, and probes nothing.
+ */
+export function opencodePlatformKey(platform: NodeJS.Platform, arch: string, musl: boolean): string {
+  const os = platform === "win32" ? "windows" : platform
+  return `${os}-${arch}${arch === "x64" ? "-baseline" : ""}${platform === "linux" && musl ? "-musl" : ""}`
 }
 
 /**
@@ -257,20 +307,22 @@ function codexTriple(platform: NodeJS.Platform, arch: string): string {
 
 /** The path a pin's binary has once provisioned: what locateBinary finds and the marker records. */
 export function pinnedBinaryPath(
-  backend: RuntimeBackend,
+  backend: NpmRuntime,
   root: string,
   coordinates: RuntimeCoordinates,
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
 ): string {
   const dir = join(root, backend, coordinates.label)
-  return backend === "claude" ? join(dir, coordinates.binary) : join(dir, "vendor", codexTriple(platform, arch), "bin", coordinates.binary)
+  if (backend === "claude") return join(dir, coordinates.binary)
+  if (backend === "opencode") return join(dir, "bin", coordinates.binary)
+  return join(dir, "vendor", codexTriple(platform, arch), "bin", coordinates.binary)
 }
 
 const MARKER = "provisioned.json"
 
 interface ProvisionedMarker {
-  backend: RuntimeBackend
+  backend: ProvisionedBackend
   label: string
   pkg: string
   packageVersion: string
@@ -281,7 +333,7 @@ interface ProvisionedMarker {
 }
 
 /** The binary of an already-provisioned pin, or undefined when the version directory is absent or torn. */
-export function provisionedBinary(backend: RuntimeBackend, root: string, label: string): string | undefined {
+export function provisionedBinary(backend: ProvisionedBackend, root: string, label: string): string | undefined {
   const dir = join(root, backend, label)
   let marker: ProvisionedMarker
   try {
@@ -317,11 +369,12 @@ function field(buffer: Buffer, offset: number, length: number): string {
   return buffer.toString("utf8", offset, offset + length).replace(/\0.*$/su, "")
 }
 
-/** Strip the leading `package/` npm puts on every entry, then refuse anything that escapes `dest`. */
-function safeEntryPath(dest: string, name: string): string | undefined {
-  const parts = name.split("/").filter((part) => part.length > 0)
-  if (parts.length < 2) return undefined // `package/` itself, or a bare file at the root
-  const rel = normalize(parts.slice(1).join(sep))
+/** Strip the leading `package/` npm puts on every entry (`strip` components; Google's agy archive has
+ *  none), then refuse anything that escapes `dest`. */
+function safeEntryPath(dest: string, name: string, strip: number): string | undefined {
+  const parts = name.split("/").filter((part) => part.length > 0 && part !== ".")
+  if (parts.length < strip + 1) return undefined // `package/` itself, or a bare file at the root
+  const rel = normalize(parts.slice(strip).join(sep))
   if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return undefined
   const full = join(dest, rel)
   const back = relative(dest, full)
@@ -340,7 +393,7 @@ class TarExtractor extends Writable {
   private nameBuffer: Buffer[] | undefined
   readonly written: string[] = []
 
-  constructor(private readonly dest: string) {
+  constructor(private readonly dest: string, private readonly strip = 1) {
     super()
   }
 
@@ -412,14 +465,14 @@ class TarExtractor extends Writable {
         this.paxBuffer = []
         return
       case "5": {
-        const dir = safeEntryPath(this.dest, name)
+        const dir = safeEntryPath(this.dest, name, this.strip)
         if (dir) mkdirSync(dir, { recursive: true })
         return
       }
       case "0":
       case "\0":
       case "7": {
-        const file = safeEntryPath(this.dest, name)
+        const file = safeEntryPath(this.dest, name, this.strip)
         if (!file) return // skipped: the data is drained by `remaining` with no sink
         mkdirSync(dirname(file), { recursive: true })
         this.fd = openSync(file, "w", octal(header, 100, 8) & 0o777 || 0o644)
@@ -465,16 +518,17 @@ class TarExtractor extends Writable {
   }
 }
 
-/** Extract a gzipped npm tarball into `dest`, returning the files written. Exported for its test. */
-export async function extractNpmTarball(source: Readable, dest: string): Promise<string[]> {
-  const extractor = new TarExtractor(dest)
+/** Extract a gzipped npm tarball into `dest`, returning the files written. Exported for its test.
+ *  `strip` is how many leading path components each entry loses: npm's `package/` by default. */
+export async function extractNpmTarball(source: Readable, dest: string, strip = 1): Promise<string[]> {
+  const extractor = new TarExtractor(dest, strip)
   await pipeline(source, createGunzip(), extractor)
   return extractor.written
 }
 
 // ---------------------------------------------------------------------------------------------------
 
-export interface ProvisionOptions {
+export interface ProvisionOptions<B extends ProvisionedBackend = ProvisionedBackend> {
   root: string
   coordinates: RuntimeCoordinates
   fetch?: typeof globalThis.fetch
@@ -482,7 +536,7 @@ export interface ProvisionOptions {
   registry?: string
   onProgress?: (message: string) => void
   /** The same progress as numbers, for a progress bar (RuntimeDownload). */
-  onDownload?: (download: RuntimeDownload) => void
+  onDownload?: (download: RuntimeDownload<B>) => void
   /** Drop a connection that has sent nothing for this long, and ask again from where it stopped. */
   stallReconnectMs?: number
   /** Fail once nothing has arrived for this long; what did arrive stays on disk for the next try. */
@@ -515,10 +569,11 @@ export interface Provisioned {
   fetched: boolean
 }
 
-/** Find the extracted binary: at the package root for Claude, under `vendor/<triple>/bin/` for Codex. */
-function locateBinary(dir: string, backend: RuntimeBackend, binary: string): string | undefined {
-  if (backend === "claude") {
-    const direct = join(dir, binary)
+/** Find the extracted binary: at the package root for Claude, under `bin/` for OpenCode, under
+ *  `vendor/<triple>/bin/` for Codex. */
+function locateBinary(dir: string, backend: NpmRuntime, binary: string): string | undefined {
+  if (backend === "claude" || backend === "opencode") {
+    const direct = backend === "claude" ? join(dir, binary) : join(dir, "bin", binary)
     return existsSync(direct) ? direct : undefined
   }
   const vendor = join(dir, "vendor")
@@ -540,8 +595,8 @@ function describeBytes(bytes: number): string {
 }
 
 /** What one pin's download is doing, for a progress bar rather than a log line. */
-export interface RuntimeDownload {
-  backend: RuntimeBackend
+export interface RuntimeDownload<B extends ProvisionedBackend = ProvisionedBackend> {
+  backend: B
   label: string
   state: "resolving" | "downloading" | "stalled" | "unpacking" | "ready"
   /** Compressed bytes on disk so far, an earlier interrupted attempt's included. */
@@ -723,40 +778,87 @@ class RegistryRefusal extends Error {}
  * integrity check and the binary lookup both pass. Two servers racing the same pin each build their
  * own directory; the second rename finds the version already there and simply uses it.
  */
-export async function provisionRuntime(backend: RuntimeBackend, options: ProvisionOptions): Promise<Provisioned> {
-  const { root, coordinates } = options
-  const existing = provisionedBinary(backend, root, coordinates.label)
-  if (existing) return { bin: existing, label: coordinates.label, fetched: false }
-
+export async function provisionRuntime<B extends NpmRuntime>(backend: B, options: ProvisionOptions<B>): Promise<Provisioned> {
+  const { coordinates } = options
   const fetchImpl = options.fetch ?? globalThis.fetch
   const registry = options.registry ?? REGISTRY
+  const named = `${coordinates.pkg}@${coordinates.packageVersion}`
+  return provisionArtifact(backend, {
+    ...options,
+    label: coordinates.label,
+    named,
+    binary: coordinates.binary,
+    source: async () => {
+      const manifestUrl = `${registry}/${coordinates.pkg.replace("/", "%2F")}/${coordinates.packageVersion}`
+      const manifestResponse = await fetchImpl(manifestUrl)
+      if (!manifestResponse.ok) throw new Error(`registry answered ${manifestResponse.status} for ${named}`)
+      const manifest = (await manifestResponse.json()) as { dist?: { tarball?: string; integrity?: string } }
+      const tarball = manifest.dist?.tarball
+      const integrity = manifest.dist?.integrity
+      if (!tarball || !integrity?.startsWith("sha512-")) throw new Error(`registry manifest for ${named} carries no sha512 tarball`)
+      return { url: tarball, integrity, pkg: coordinates.pkg, packageVersion: coordinates.packageVersion }
+    },
+    unpack: async (file, dir) => {
+      await pipeline(createReadStream(file), createGunzip(), new TarExtractor(dir))
+      return locateBinary(dir, backend, coordinates.binary)
+    },
+  })
+}
+
+/** Where one download comes from, read before a byte of it is fetched. */
+export interface ArtifactSource {
+  url: string
+  /** `sha512-<base64>`, the registry's own form. */
+  integrity: string
+  /** What the marker records it as: the npm package, or the URL it came from. */
+  pkg: string
+  packageVersion: string
+}
+
+export interface ProvisionArtifactOptions<B extends ProvisionedBackend = ProvisionedBackend> extends Omit<ProvisionOptions<B>, "coordinates" | "registry"> {
+  /** The version directory's name. */
+  label: string
+  /** How a message names the download (`@opencode/cli-darwin-arm64@2.4.6`). */
+  named: string
+  /** The binary's file name, for the error when the download holds none. */
+  binary: string
+  source: () => Promise<ArtifactSource>
+  /** Unpack the verified download into `dir`, and return the binary's path inside it. */
+  unpack: (file: string, dir: string) => Promise<string | undefined>
+}
+
+/**
+ * The one way anything lands under the runtimes root: an npm pin (provisionRuntime) or Antigravity's
+ * manifest build (backend/antigravity-runtime.ts). Resumable, checked against its sha512 before it is
+ * unpacked, and renamed into `<root>/<backend>/<label>` complete or not at all.
+ */
+export async function provisionArtifact<B extends ProvisionedBackend>(backend: B, options: ProvisionArtifactOptions<B>): Promise<Provisioned> {
+  const { root, label } = options
+  const existing = provisionedBinary(backend, root, label)
+  if (existing) return { bin: existing, label, fetched: false }
+
+  const fetchImpl = options.fetch ?? globalThis.fetch
   const progress = options.onProgress ?? (() => {})
   const download = (state: RuntimeDownload["state"], fields: Partial<Omit<RuntimeDownload, "backend" | "label" | "state">> = {}) =>
-    options.onDownload?.({ backend, label: coordinates.label, state, received: 0, total: 0, bytesPerSecond: 0, ...fields })
+    options.onDownload?.({ backend, label, state, received: 0, total: 0, bytesPerSecond: 0, ...fields })
   const backendDir = join(root, backend)
-  const finalDir = join(backendDir, coordinates.label)
-  const partial = join(backendDir, `.partial-${coordinates.label}-${process.pid}`)
+  const finalDir = join(backendDir, label)
+  const partial = join(backendDir, `.partial-${label}-${process.pid}`)
   mkdirSync(backendDir, { recursive: true })
-  const lock = join(backendDir, `.partial-${coordinates.label}.tgz.lock`)
+  const lock = join(backendDir, `.partial-${label}.tgz.lock`)
   const shared = claimTarball(lock)
-  const tarballFile = shared ? join(backendDir, `.partial-${coordinates.label}.tgz`) : join(backendDir, `.partial-${coordinates.label}-${process.pid}.tgz`)
+  const tarballFile = shared ? join(backendDir, `.partial-${label}.tgz`) : join(backendDir, `.partial-${label}-${process.pid}.tgz`)
 
   try {
-    const manifestUrl = `${registry}/${coordinates.pkg.replace("/", "%2F")}/${coordinates.packageVersion}`
-    progress(`resolving ${coordinates.pkg}@${coordinates.packageVersion}`)
+    progress(`resolving ${options.named}`)
     download("resolving")
-    const manifestResponse = await fetchImpl(manifestUrl)
-    if (!manifestResponse.ok) throw new Error(`registry answered ${manifestResponse.status} for ${coordinates.pkg}@${coordinates.packageVersion}`)
-    const manifest = (await manifestResponse.json()) as { dist?: { tarball?: string; integrity?: string } }
-    const tarball = manifest.dist?.tarball
-    const integrity = manifest.dist?.integrity
-    if (!tarball || !integrity?.startsWith("sha512-")) throw new Error(`registry manifest for ${coordinates.pkg}@${coordinates.packageVersion} carries no sha512 tarball`)
+    const source = await options.source()
 
     let lastLine = 0
     await downloadTarball({
-      url: tarball,
+      url: source.url,
       file: tarballFile,
-      integrity,
+      integrity: source.integrity,
       fetch: fetchImpl,
       stallReconnectMs: options.stallReconnectMs ?? STALL_RECONNECT_MS,
       stallGiveUpMs: options.stallGiveUpMs ?? STALL_GIVE_UP_MS,
@@ -779,12 +881,11 @@ export async function provisionRuntime(backend: RuntimeBackend, options: Provisi
     download("unpacking")
     rmSync(partial, { recursive: true, force: true })
     mkdirSync(partial)
-    await pipeline(createReadStream(tarballFile), createGunzip(), new TarExtractor(partial))
-    const bin = locateBinary(partial, backend, coordinates.binary)
-    if (!bin) throw new Error(`${coordinates.pkg}@${coordinates.packageVersion} unpacked without a ${coordinates.binary} binary`)
+    const bin = await options.unpack(tarballFile, partial)
+    if (!bin) throw new Error(`${options.named} unpacked without a ${options.binary} binary`)
     if (process.platform !== "win32") chmodSync(bin, 0o755)
     const marker: ProvisionedMarker = {
-      backend, label: coordinates.label, pkg: coordinates.pkg, packageVersion: coordinates.packageVersion, integrity,
+      backend, label, pkg: source.pkg, packageVersion: source.packageVersion, integrity: source.integrity,
       binary: relative(partial, bin), at: new Date().toISOString(),
     }
     writeFileSync(join(partial, MARKER), `${JSON.stringify(marker, null, 2)}\n`, "utf8")
@@ -804,16 +905,16 @@ export async function provisionRuntime(backend: RuntimeBackend, options: Provisi
       }
     } catch (err) {
       // Someone else finished first. Theirs is complete by construction, so use it.
-      const theirs = provisionedBinary(backend, root, coordinates.label)
+      const theirs = provisionedBinary(backend, root, label)
       if (!theirs) throw err
       rmSync(partial, { recursive: true, force: true })
       rmSync(tarballFile, { force: true })
-      return { bin: theirs, label: coordinates.label, fetched: false }
+      return { bin: theirs, label, fetched: false }
     }
     rmSync(tarballFile, { force: true })
     progress("ready")
     download("ready")
-    return { bin: join(finalDir, marker.binary), label: coordinates.label, fetched: true }
+    return { bin: join(finalDir, marker.binary), label, fetched: true }
   } catch (err) {
     rmSync(partial, { recursive: true, force: true })
     // A private tarball cannot be resumed by anyone, so it goes; the shared one is the point of keeping.
@@ -857,7 +958,7 @@ const defaultSweepRm = (path: string): void => rmSync(path, { recursive: true, f
  * another process). Returns what it removed and what it kept, for the log. Never throws for one
  * entry's sake: an entry the OS refuses to remove is reported as kept, and the sweep goes on.
  */
-export function sweepRuntimes(backend: RuntimeBackend, root: string, keepLabel: string | readonly string[], now = Date.now(), deps: SweepRuntimesDeps = {}): RuntimeSweep {
+export function sweepRuntimes(backend: ProvisionedBackend, root: string, keepLabel: string | readonly string[], now = Date.now(), deps: SweepRuntimesDeps = {}): RuntimeSweep {
   const keep = new Set(typeof keepLabel === "string" ? [keepLabel] : keepLabel)
   const rm = deps.rm ?? defaultSweepRm
   const backendDir = join(root, backend)
@@ -911,7 +1012,7 @@ export interface ResolveRuntimesOptions {
   /** Boot-progress hook; the message names the backend. */
   onProgress?: (backend: RuntimeBackend, message: string) => void
   /** The same progress as numbers, for the restart page's bars. */
-  onDownload?: (download: RuntimeDownload) => void
+  onDownload?: (download: RuntimeDownload<RuntimeBackend>) => void
   /**
    * Fetch nothing now for these backends: register the pin to come down on its first thread
    * (runtime-deferral.ts). `true` is both of them.
@@ -947,7 +1048,7 @@ async function resolveOne(backend: RuntimeBackend, explicit: string | undefined,
   }
   const root = options.root ?? runtimesRoot(env)
   const registry = options.registry ?? env[RUNTIMES_REGISTRY_ENV]
-  const provision = (onProgress: (message: string) => void, onDownload?: (download: RuntimeDownload) => void) => provisionRuntime(backend, {
+  const provision = (onProgress: (message: string) => void, onDownload?: (download: RuntimeDownload<RuntimeBackend>) => void) => provisionRuntime(backend, {
     root, coordinates, fetch: options.fetch, registry, rename: options.rename, onProgress, onDownload,
     stallReconnectMs: options.stallReconnectMs, stallGiveUpMs: options.stallGiveUpMs, backoffMs: options.backoffMs,
   })
@@ -955,7 +1056,7 @@ async function resolveOne(backend: RuntimeBackend, explicit: string | undefined,
   recordPin(backend, root, coordinates.label)
   const bin = provisionedBinary(backend, root, coordinates.label) ?? pinnedBinaryPath(backend, root, coordinates)
   // What a deferred pin does on its first need: the same download, then the same lease a boot takes.
-  const deferredProvision = async (onProgress: (message: string) => void, onDownload?: (download: RuntimeDownload) => void) => {
+  const deferredProvision = async (onProgress: (message: string) => void, onDownload?: (download: RuntimeDownload<RuntimeBackend>) => void) => {
     const provisioned = await provision(onProgress, onDownload)
     if (provisioned.fetched) log("info", `runtimes: provisioned ${backend} ${provisioned.label} at ${provisioned.bin}`)
     // The consumers have held `bin` since boot, so a package laid out differently must say so here.
@@ -973,7 +1074,7 @@ async function resolveOne(backend: RuntimeBackend, explicit: string | undefined,
   // runtime's own, which is what the composer and the board read once the server is up.
   const sink = {
     progress: (message: string) => options.onProgress?.(backend, message),
-    download: (download: RuntimeDownload) => options.onDownload?.(download),
+    download: (download: RuntimeDownload<RuntimeBackend>) => options.onDownload?.(download),
   }
   const running = provision((message) => sink.progress(message), (download) => sink.download(download))
   let provisioned: Provisioned
@@ -1026,8 +1127,8 @@ const PIN_HISTORY_DEPTH = 4
 const PIN_AHEAD_KEPT_MS = 24 * 60 * 60 * 1000
 
 interface PinHistory {
-  booted?: Partial<Record<RuntimeBackend, string[]>>
-  ahead?: Partial<Record<RuntimeBackend, { label: string; at: string }>>
+  booted?: Partial<Record<ProvisionedBackend, string[]>>
+  ahead?: Partial<Record<ProvisionedBackend, { label: string; at: string }>>
 }
 
 function readPinHistory(root: string): PinHistory {
@@ -1069,7 +1170,7 @@ export function recordPinAhead(backend: RuntimeBackend, root: string, label: str
 }
 
 /** The pins every sweep keeps whatever its caller names: the last two booted on, and a fresh one fetched ahead. */
-export function protectedPins(backend: RuntimeBackend, root: string, now = Date.now()): string[] {
+export function protectedPins(backend: ProvisionedBackend, root: string, now = Date.now()): string[] {
   const history = readPinHistory(root)
   const kept = (history.booted?.[backend] ?? []).filter((entry): entry is string => typeof entry === "string").slice(0, 2)
   const ahead = history.ahead?.[backend]
@@ -1117,7 +1218,7 @@ export async function prepareRuntimes(options: Omit<ResolveRuntimesOptions, "ope
 // PATH — which on a machine without an npm claude is "could not resolve 'claude'" at boot (Windows
 // audit 2026-09-11, finding 2). sweepRuntimes itself now keeps rather than throws, and this catch
 // is the backstop for whatever else it might do.
-export function sweepSuperseded(backend: RuntimeBackend, root: string, label: string | readonly string[], options: Pick<ResolveRuntimesOptions, "log" | "rm">): void {
+export function sweepSuperseded(backend: ProvisionedBackend, root: string, label: string | readonly string[], options: Pick<ResolveRuntimesOptions, "log" | "rm">): void {
   const log = options.log ?? (() => {})
   try {
     const sweep = sweepRuntimes(backend, root, [...(typeof label === "string" ? [label] : label), ...protectedPins(backend, root)], Date.now(), { rm: options.rm })

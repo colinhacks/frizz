@@ -12,13 +12,17 @@
 // the signed-out confirmation, asks isRuntimeDeferred first, and that holds even when an earlier server
 // left the pin on disk.
 //
+// OpenCode and Antigravity are never fetched at boot, so nothing registers them here ahead of time: the
+// first thread that needs one registers its download as it starts it (ensureDownloaded), which gives that
+// download the same sharing between callers and the same progress for the composer's toast.
+//
 // Fs-free and dependency-free, because auth-status.ts and claude-models.ts read it and runtimes.ts pulls
 // in the provisioner. One process serves every project and holds one pin per backend, so module state
 // is the right scope.
 
-import type { RuntimeDownload } from "./runtimes.ts"
+import type { ProvisionedBackend, RuntimeDownload } from "./runtimes.ts"
 
-export type DeferredBackend = "claude" | "codex"
+export type DeferredBackend = ProvisionedBackend
 
 type Provision = (onProgress: (message: string) => void, onDownload?: (download: RuntimeDownload) => void) => Promise<void>
 
@@ -85,6 +89,16 @@ export function ensureRuntime(backend: DeferredBackend): Promise<void> {
       entry.download = undefined
     })
   return entry.inFlight
+}
+
+/**
+ * Bring down a runtime no boot registered (OpenCode, Antigravity) through the same map, so callers that
+ * arrive together share one download and the composer's toast can read its progress. Resolves at once
+ * when the provisioner finds it on disk.
+ */
+export function ensureDownloaded(backend: DeferredBackend, provision: Provision): Promise<void> {
+  if (!deferred.has(backend)) deferRuntime(backend, provision)
+  return ensureRuntime(backend)
 }
 
 /** What each download is doing right now, for the composer's toast. Empty when nothing is downloading. */

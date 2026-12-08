@@ -271,7 +271,7 @@ import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
 import { opencodeModeOf } from "./backend/opencode-types.ts"
 import { antigravityProfileOf } from "./backend/antigravity-types.ts"
-import { opencodeNativeAvailable } from "./backend/opencode-service.ts"
+import { opencodeCommandHint, opencodeNativeAvailable } from "./backend/opencode-service.ts"
 import { sharedOpencodeUsageReader } from "./backend/opencode-usage.ts"
 import { readMachineStatus } from "./machine-status.ts"
 import { appendDelivery, beginDelivery, cancelDelivery, deliverOutstandingDeliveries, deliveryItem, dismissFailedDelivery, dropHeldDelivery, failHeldDeliveries, forgetDelivery, holdStrandedDeliveries, heldDeliveries, heldSendMustWait, holdDelivery, nextHeldRelease, noteHeldRelease, parseDeliveryLedger, recordDeliveryFailure, retireOutstandingDeliveries } from "./delivery-ledger.ts"
@@ -6697,7 +6697,7 @@ export function createRouter(ctx: AppContext) {
     // What each runtime that waited for its first thread is doing while it comes down (runtime-deferral.ts).
     // The composer polls this for as long as a dispatch call is out, and draws it in its toast.
     runtimeDownloads: query({
-      output: z.object({ claude: z.string().optional(), codex: z.string().optional() }),
+      output: z.object({ claude: z.string().optional(), codex: z.string().optional(), opencode: z.string().optional(), antigravity: z.string().optional() }),
       handler: async () => runtimeDownloads(),
     }),
     // The same downloads for the status row's chip, once the board opened without them ("Open Frizz
@@ -6716,13 +6716,20 @@ export function createRouter(ctx: AppContext) {
     acpAgents: query({
       output: z.array(AcpAgent),
       handler: async () => {
-        const native = await opencodeNativeAvailable().catch(() => ({ available: false }))
-        return listAcpAgents(ctx.getSettings().acpAgents).map((a) => ({
-          id: a.id, label: a.label, command: a.command, available: a.bin !== undefined,
-          ...(a.homepage ? { homepage: a.homepage } : {}),
-          // OpenCode at or above the minimum runs natively. Below it, it stays an ACP agent here.
-          ...(a.id === "opencode" && native.available ? { native: true } : {}),
-        }))
+        const native: Awaited<ReturnType<typeof opencodeNativeAvailable>> = await opencodeNativeAvailable().catch(() => ({ available: false }))
+        return listAcpAgents(ctx.getSettings().acpAgents).map((a) => {
+          // With no OpenCode of the person's own, the one Frizz fetches on the first thread makes it
+          // available all the same (backend/opencode-service.ts), and a hint names that copy's path.
+          const provisioned = a.id === "opencode" && a.bin === undefined && native.available && native.provisioned === true
+          return {
+            id: a.id, label: a.label, command: provisioned ? opencodeCommandHint() : a.command, available: a.bin !== undefined || provisioned,
+            ...(provisioned ? { provisioned: true } : {}),
+            ...(a.homepage ? { homepage: a.homepage } : {}),
+            // OpenCode at or above the minimum runs natively, as does Frizz's own copy. Below it, with no
+            // copy Frizz can fetch for this platform, it stays an ACP agent here.
+            ...(a.id === "opencode" && native.available ? { native: true } : {}),
+          }
+        })
       },
     }),
     // OpenCode's model list, from its running service. A separate query for the same reason as the one
@@ -6742,7 +6749,7 @@ export function createRouter(ctx: AppContext) {
       output: AntigravityModels,
       handler: async ({ input }) => {
         if (!ctx.antigravityBridge) return { available: false, models: [], error: "The Antigravity bridge is unavailable" }
-        if (input?.installedOnly) return { available: ctx.antigravityBridge.bin() !== undefined, models: [] }
+        if (input?.installedOnly) return { available: ctx.antigravityBridge.available(), command: ctx.antigravityBridge.command(), models: [] }
         return ctx.antigravityBridge.models(ctx.project.dir, { refresh: input?.refresh === true })
       },
     }),

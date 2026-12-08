@@ -4,7 +4,8 @@ import { ANTIGRAVITY_INSTALL_URL, type AntigravityModel, type AntigravityModels,
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import { log } from "../logging.ts"
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
-import { findOnPath } from "./acp-agents.ts"
+import { leaseRuntime } from "../runtime-lease.ts"
+import { antigravityCommand, antigravityProvisionable, ensureAntigravityBin, resolveAntigravityBin } from "./antigravity-runtime.ts"
 import { buildAcpPermissionInteraction } from "./acp-bridge.ts"
 import { daemonAcpHost, directAcpHost, liveAcpDaemonRecord, stopAcpDaemon, type AcpHost } from "./acp-host.ts"
 import { AcpConnection, AcpConnectionClosed, AcpRemoteError, AcpRequestError, spawnAcpChild, type AcpSpawn } from "./acp-rpc.ts"
@@ -60,7 +61,8 @@ export interface AntigravityBridgeOptions {
   interactions?: InteractionStore
   /** The operator's environment; filtered through inheritWorkerEnvironment before the child sees it. */
   env?: NodeJS.ProcessEnv
-  /** Where `agy` is. Default: found on PATH at each open. */
+  /** Where `agy` is. Default: the person's own on PATH, else the copy Frizz fetched (antigravity-runtime.ts),
+   *  resolved at each open; with neither, the first open fetches one. A test that names a bin fetches nothing. */
   bin?: () => string | undefined
   /** Test seam: a plain child per open, no daemon, no reattach (wrapped as `directAcpHost`). */
   spawn?: AcpSpawn
@@ -225,7 +227,9 @@ interface Live {
   restartOwed: boolean
 }
 
-const AUTH_HINT = `${ANTIGRAVITY_LABEL} needs a sign-in first: run \`agy\` in a terminal and sign in, then send this again. `
+/** What to tell someone signed out. `command` is how they run this `agy` in a terminal: `agy`, or the full
+ *  path of the copy Frizz fetched, which is on nobody's PATH. */
+const authHint = (command: string): string => `${ANTIGRAVITY_LABEL} needs a sign-in first: run \`${command}\` in a terminal and sign in, then send this again. `
 const MODEL_CACHE_MS = 10 * 60_000
 // Every limit `agy` reports is a weekly one, so a reading is held five minutes; the gauge's click skips
 // the hold. A refresh that fails keeps the last reading for half an hour before it says so.
@@ -313,15 +317,43 @@ export class AntigravityBridge {
     if (kind !== "stderr") log.debug("antigravity", `[${slug}] ${kind}: ${message}`)
   }
 
-  /** Where `agy` is, or undefined when it is not installed. */
+  /** Where `agy` is on this machine now, or undefined when there is none yet. Fetches nothing. */
   bin(): string | undefined {
-    return this.options.bin ? this.options.bin() : findOnPath(ANTIGRAVITY_COMMAND, this.options.env ?? process.env)
+    return this.options.bin ? this.options.bin() : resolveAntigravityBin(this.env())?.bin
   }
 
-  private requireBin(): string {
-    const bin = this.bin()
-    if (!bin) throw new Error(`${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH. Install the Antigravity CLI (${ANTIGRAVITY_INSTALL_URL}), sign in by running \`agy\`, and send this again.`)
-    return bin
+  /** Whether Antigravity can run here: an `agy` is on this machine, or Frizz can fetch one on its first thread. */
+  available(): boolean {
+    return this.bin() !== undefined || this.provisionable()
+  }
+
+  /** No `agy` yet, and the first thread fetches one. */
+  private provisionable(): boolean {
+    return !this.options.bin && antigravityProvisionable(this.env())
+  }
+
+  private env(): NodeJS.ProcessEnv {
+    return this.options.env ?? process.env
+  }
+
+  /** How someone runs this machine's `agy` in a terminal, for a sign-in hint. */
+  command(): string {
+    return this.options.bin ? ANTIGRAVITY_COMMAND : antigravityCommand(resolveAntigravityBin(this.env()))
+  }
+
+  /** The `agy` to run, fetched first when this machine has none (antigravity-runtime.ts). Dispatch calls it
+   *  before any thread state exists, so a failed download leaves no trace and the composer's toast shows it. */
+  async prepare(): Promise<string> {
+    const named = this.bin()
+    if (named || !this.provisionable()) {
+      if (!named) throw new Error(`${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH. Install the Antigravity CLI (${ANTIGRAVITY_INSTALL_URL}), sign in by running \`${ANTIGRAVITY_COMMAND}\`, and send this again.`)
+      return named
+    }
+    try {
+      return (await ensureAntigravityBin(this.env())).bin
+    } catch (err) {
+      throw new Error(`Could not download ${ANTIGRAVITY_LABEL}: ${(err as Error).message}`)
+    }
   }
 
   private host(): AcpHost {
@@ -340,10 +372,13 @@ export class AntigravityBridge {
    *  thread's profile on it. Throws an actionable error on any failure and leaves nothing behind. */
   private async open(input: AntigravityOpenInput): Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }> {
     const { threadSlug: slug, sessionId, cwd } = input
-    const bin = this.requireBin()
+    const bin = await this.prepare()
     await this.sessionEnded(sessionId)
     const bypass = input.permissionMode === "bypassPermissions"
     const attachment = await this.host()({ stateDir: this.options.stateDir, threadSlug: slug, sessionId, command: bin, args: antigravityLaunchArgs(input.permissionMode), cwd, env: this.workerEnv(slug) })
+    // The daemon outlives this server and runs `agy` out of the copy's directory, so it leases it: a newer
+    // copy's sweep leaves this one while the agent lives. Nothing for an `agy` on PATH.
+    leaseRuntime(bin, "antigravity-agent", attachment.daemonPid)
     const writer = new AcpTranscriptWriter(antigravityTranscriptPath(this.options.stateDir, sessionId))
     // Read BEFORE this open writes anything: a turn the previous runtime left open in the file.
     const turnLeftOpen = acpTurnOpen(writer.path)
@@ -446,7 +481,7 @@ export class AntigravityBridge {
     // A turn left open by an agent that is gone will never be closed by it.
     if (turnLeftOpen) this.closeAbandonedTurn(writer)
 
-    const authError = (err: AcpRemoteError): Error => new Error(`${AUTH_HINT}(${err.error.message})`)
+    const authError = (err: AcpRemoteError): Error => new Error(`${authHint(this.command())}(${err.error.message})`)
     let resumed: "resumed" | "fresh" = "fresh"
     if (input.agySessionId && init.agentCapabilities?.sessionCapabilities?.resume !== undefined) {
       try {
@@ -793,6 +828,9 @@ export class AntigravityBridge {
    *  tokens. Cached for ten minutes; a probe that cannot open a session yields an empty list with the
    *  reason, never a throw, so the composer says what to do, and that answer is held half a minute. */
   models(cwd: string, opts: { refresh?: boolean } = {}): Promise<AntigravityModels> {
+    // Not fetched yet: the list has to wait for the first thread, and asking never starts a download. Not
+    // held either, so the list reads as soon as that thread has brought `agy` down.
+    if (!this.bin() && this.provisionable()) return Promise.resolve({ available: true, models: [] })
     if (this.modelCache && !opts.refresh && Date.now() - this.modelCache.at < MODEL_CACHE_MS) return Promise.resolve(this.modelCache.value)
     if (this.modelFailure && !opts.refresh && Date.now() - this.modelFailure.at < MODEL_FAILURE_MS) return Promise.resolve(this.modelFailure.value)
     if (this.modelProbe) return this.modelProbe
@@ -849,7 +887,7 @@ export class AntigravityBridge {
       return { available: true, ...(version ? { version } : {}), ...(defaultModel ? { defaultModel } : {}), ...(tier?.name ? { tier: tier.name } : {}), models }
     } catch (err) {
       const message = err instanceof AcpRemoteError && err.error.code === ACP_ERROR_AUTH_REQUIRED
-        ? `${ANTIGRAVITY_LABEL} is not signed in. Run \`agy\` in a terminal and sign in.`
+        ? `${ANTIGRAVITY_LABEL} is not signed in. Run \`${this.command()}\` in a terminal and sign in.`
         : `${ANTIGRAVITY_LABEL}: ${(err as Error).message}`
       return empty(message, version)
     } finally {
@@ -970,7 +1008,7 @@ export class AntigravityBridge {
         return
       }
       const message = failure instanceof AcpRemoteError
-        ? (failure.error.code === ACP_ERROR_AUTH_REQUIRED ? `${AUTH_HINT}(${failure.error.message})` : failure.error.message)
+        ? (failure.error.code === ACP_ERROR_AUTH_REQUIRED ? `${authHint(this.command())}(${failure.error.message})` : failure.error.message)
         : (failure as Error).message
       const unread = failure instanceof AcpConnectionClosed && !turn.heard
       this.flushThought(live)

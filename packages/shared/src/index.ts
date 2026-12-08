@@ -180,12 +180,17 @@ export const CODEX_MODELS_FALLBACK: CodexModel[] = [
 ]
 
 // An Agent Client Protocol agent Frizz can launch (server/backend/acp-agents.ts). `available` means
-// its executable was found on the server's PATH; the composer lists only those, as `acp:<id>` models.
+// its executable was found on the server's PATH, or, for OpenCode, that Frizz fetches its own copy on the
+// first thread (`provisioned`); the composer lists only those.
 export const AcpAgent = z.object({
   id: z.string(),
   label: z.string(),
+  // How to run it in a terminal: the name looked up on PATH, or the full path of the copy Frizz fetched.
   command: z.string(),
   available: z.boolean(),
+  // Available only because Frizz fetches its own OpenCode (server/backend/opencode-service.ts): nobody
+  // installed one here, so it is not what a machine with no saved profile opens on.
+  provisioned: z.boolean().optional(),
   // True when this agent runs on Frizz's native backend here instead (OpenCode at or above the minimum
   // version): the composer lists it there and not among the ACP agents, and an existing `acp:<id>` thread
   // stays on ACP and keeps its label from this entry.
@@ -280,7 +285,10 @@ export const ANTIGRAVITY_INSTALL_URL = "https://antigravity.google/docs/cli"
 /** What the composer learns about Antigravity on this machine: whether `agy` is installed, what the
  *  signed-in account's plan offers, and why the list is empty when it is. */
 export const AntigravityModels = z.object({
+  /** `agy` is on this machine, or Frizz fetches Google's build on the first thread. */
   available: z.boolean(),
+  /** How to run this machine's `agy` in a terminal, to sign in: `agy`, or the full path of Frizz's copy. */
+  command: z.string().optional(),
   version: z.string().optional(),
   defaultModel: z.string().optional(),
   /** The plan the account is on, in Antigravity's words ("Google AI Pro"). */
@@ -289,8 +297,9 @@ export const AntigravityModels = z.object({
   error: z.string().optional(),
 })
 export type AntigravityModels = z.infer<typeof AntigravityModels>
-/** `installedOnly` asks whether `agy` is on the server's PATH and nothing else: the answer starts no CLI
- *  and lists no models, so a model menu may ask it on every open. */
+/** `installedOnly` asks whether Antigravity can run here (`agy` on the server's PATH or in its runtimes, or
+ *  fetchable on the first thread) and nothing else: the answer starts no CLI and lists no models, so a model
+ *  menu may ask it on every open. */
 export const AntigravityModelsInput = z.object({ refresh: z.boolean().optional(), installedOnly: z.boolean().optional() }).strict()
 export type AntigravityModelsInput = z.infer<typeof AntigravityModelsInput>
 /** `force` skips the server's held reading: the gauge's click, never its poll. */
