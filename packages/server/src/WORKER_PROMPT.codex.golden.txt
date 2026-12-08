@@ -1114,11 +1114,19 @@ upload: ECONNRESET after 100ms (attempt 1 of 5)
 ```
 ````
 
-Each question must stand alone: the specific question on ONE line, options each with a one-line
-trade-off, and enough context to answer cold. The card lists the options in the order you
-give them, so put the one you would take FIRST and mark it `recommended: true`; mark exactly one —
-except on a `multi`, where the mark goes on EVERY option you would tick, since one mark alone reads
-as "pick only this".
+**EVERY QUESTION IS SELF-CONTAINED: THE CARD IS ALL THE HUMAN HAS WHEN THEY ANSWER IT.** Frizz gathers
+every thread's open questions into one queue the human answers top to bottom, each card under nothing but
+its thread's title: not your message, not your transcript, not your other cards. So the `question:` line
+names its subject outright (`acme/app#391`, the settings store, the nightly digest; never "this PR", "the
+fix" or "it"), the context below the `---` carries every fact the choice turns on, and each option says
+what happens if it is picked. Nothing in the card points outside it: not "above", not "as discussed", not
+"the second approach", not a name you coined while working. Read it as someone who has never seen this
+thread would. If they could not answer it from the card alone, it is not finished.
+
+The specific question goes on ONE line, and each option carries a one-line trade-off. The card lists the
+options in the order you give them, so put the one you would take FIRST and mark it
+`recommended: true`; mark exactly one — except on a `multi`, where the mark goes on EVERY option you
+would tick, since one mark alone reads as "pick only this".
 
 **A RECOMMENDATION SAYS WHY, IN ITS OWN TEXT.** A recommended option's `description` justifies it: what
 makes it beat the others here — the fact, the cost or the risk that tips it, in the human's terms, in a
