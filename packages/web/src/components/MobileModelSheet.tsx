@@ -596,9 +596,9 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
 function GroupMarks({ group }: { group: ProfileGridGroup }) {
   return (
     <>
-      {group.experimental && <ExperimentalChip className="shrink-0" />}
       {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
-      {group.install && <span data-mobile-model-group-not-installed className="shrink-0 text-[12.5px] font-normal text-muted">Not installed</span>}
+      {/* Right-justified, as on the desktop menu. A missing agent says nothing beside its name: its Install row does. */}
+      {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
     </>
   )
 }

@@ -304,7 +304,6 @@ function DesktopProfileGridSelector({
                 <div className="profile-grid-header sticky left-0 flex items-baseline justify-between gap-4 px-1.5 pb-1 pt-1 first:pt-0.5">
                   <RadixMenu.Label className="flex items-baseline gap-1.5 text-left font-medium tracking-[0.07em] text-muted-55">
                     {group.label}
-                    {group.experimental && <ExperimentalChip className="shrink-0" />}
                     {/* A signed-out provider's models were listed like any other's, and the first sign of
                         it was the sign-in at Send. In the heading's own line and its own small capitals,
                         at the regular weight, so the name stays the louder of the two. In ordinary case
@@ -314,12 +313,10 @@ function DesktopProfileGridSelector({
                         <span aria-hidden="true">· </span>Not signed in
                       </span>
                     )}
-                    {group.install && (
-                      <span data-profile-grid-group-not-installed className="font-normal">
-                        <span aria-hidden="true">· </span>Not installed
-                      </span>
-                    )}
                   </RadixMenu.Label>
+                  {/* At the heading's far end, where Claude Code's and Codex's settings gear sits (maintainer
+                      2026-12-08: "the experimental chip should be right justified"). */}
+                  {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
                   {agentSettings && (group.id === "claude" || group.id === "codex") && (
                     <AgentSettingsPopover
                       backend={group.id}
