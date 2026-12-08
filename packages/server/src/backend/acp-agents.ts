@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs"
 import { findOnPath } from "../find-on-path.ts"
 import { ACP_MODEL_PREFIX, acpAgentIdFromModel, acpModelSlug } from "@frizz/shared"
 
@@ -25,11 +26,16 @@ export interface AcpAgentSpec {
    *  Grok Build" and installs xAI's CLI, so the menu stops offering it while a `cursor-agent` already
    *  installed keeps working. */
   homepage?: string
+  /** Another agent whose installer puts this command on PATH as a second name for its own executable. Where
+   *  both resolve to one file, the listing counts it once, as that agent. */
+  aliasOf?: string
 }
 
 export const ACP_AGENT_CATALOGUE: readonly AcpAgentSpec[] = [
   { id: "opencode", label: "OpenCode", command: "opencode", args: ["acp"], homepage: "https://opencode.ai" },
-  { id: "cursor", label: "Cursor agent", command: "cursor-agent", args: ["acp"] },
+  // xAI's unified Grok installer (the one Cursor's CLI page now hands out) links `cursor-agent` to the same
+  // agent-host as `grok` where nothing else holds the name, so one install would list two agents.
+  { id: "cursor", label: "Cursor agent", command: "cursor-agent", args: ["acp"], aliasOf: "grok" },
   { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--acp"], homepage: "https://geminicli.com" },
   { id: "copilot", label: "GitHub Copilot CLI", command: "copilot", args: ["--acp"], homepage: "https://github.com/github/copilot-cli" },
   { id: "kilo", label: "Kilo", command: "kilo", args: ["acp"], homepage: "https://kilo.ai/" },
@@ -43,7 +49,7 @@ export const ACP_AGENT_CATALOGUE: readonly AcpAgentSpec[] = [
 ]
 
 /** What the operator writes under `settings.acpAgents`: the spec with `args` optional. */
-export type AcpAgentInput = Omit<AcpAgentSpec, "args" | "homepage"> & { args?: readonly string[] }
+export type AcpAgentInput = Omit<AcpAgentSpec, "args" | "homepage" | "aliasOf"> & { args?: readonly string[] }
 
 export interface ResolvedAcpAgent extends AcpAgentSpec {
   /** The absolute executable, when it was found. */
@@ -62,12 +68,24 @@ export function acpAgentSpecs(custom: readonly AcpAgentInput[] | undefined): Acp
   return [...byId.values()]
 }
 
-/** Every known agent, with `bin` set for the ones present on this machine. */
+/** Every known agent, with `bin` set for the ones present on this machine. An `aliasOf` command that is only
+ *  the other agent's executable under a second name reads as not installed. Launching it still resolves
+ *  (resolveAcpAgent), so a thread already running on it keeps working. */
 export function listAcpAgents(custom: readonly AcpAgentInput[] | undefined, env: NodeJS.ProcessEnv = process.env): ResolvedAcpAgent[] {
-  return acpAgentSpecs(custom).map((spec) => {
+  const listed: ResolvedAcpAgent[] = acpAgentSpecs(custom).map((spec) => {
     const bin = findOnPath(spec.command, env)
     return bin ? { ...spec, bin } : { ...spec }
   })
+  return listed.map((agent) => {
+    const other = agent.aliasOf ? listed.find((candidate) => candidate.id === agent.aliasOf) : undefined
+    if (!agent.bin || !other?.bin || realPath(agent.bin) !== realPath(other.bin)) return agent
+    const { bin: _alias, ...rest } = agent
+    return rest
+  })
+}
+
+function realPath(path: string): string {
+  try { return realpathSync(path) } catch { return path }
 }
 
 export function resolveAcpAgent(id: string, custom: readonly AcpAgentInput[] | undefined, env: NodeJS.ProcessEnv = process.env): ResolvedAcpAgent | undefined {
