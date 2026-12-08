@@ -17,6 +17,7 @@ import { draftKey, draftStore, useDraft, useProjectDir } from "../lib/drafts.ts"
 import {
   COMMENT_UI_ATTR,
   COMMENTABLE_ATTR,
+  DIFF_COPY_ATTR,
   DIFF_EDIT_ATTR,
   DIFF_ROW_ATTR,
   diffEditKey,
@@ -259,12 +260,15 @@ function messageIn(root: HTMLElement, sourceId: string): Element | null {
   return root.querySelector(`[${COMMENTABLE_ATTR}][data-frizz-msg="${CSS.escape(sourceId)}"]`)
 }
 
+const resolveIn = (message: Element | null, comment: TranscriptComment) => (message ? resolveComment(message, comment) : null)
+
 /** Marks an Edit card's line-number button (DiffBlock). */
 export const DIFF_GUTTER_ATTR = "data-diff-gutter"
 
-/** The Range over a comment's rows in its message, while its Edit card draws them. */
-function resolveRows(message: Element, at: Pick<TranscriptComment, "start" | "end" | "diff">): Range | null {
-  const group = at.diff ? diffGroupIn(message, at.diff.editKey) : null
+/** The Range over a comment's rows, while an Edit card draws them: in the copy asked for (`inCopy`, see
+ *  the layer's DIFF_COPY_ATTR) where both draw them. */
+function resolveRows(root: HTMLElement, at: Pick<TranscriptComment, "sourceId" | "start" | "end" | "diff">, inCopy: boolean): Range | null {
+  const group = at.diff ? diffGroupIn(root, at.sourceId, at.diff.editKey, inCopy) : null
   return group ? diffRowsRange(group, at.start, at.end) : null
 }
 
@@ -273,9 +277,8 @@ function resolveRows(message: Element, at: Pick<TranscriptComment, "start" | "en
  * (`sentCommentEdit`), and only while it is one of the file the location names. Where the rows stand in it
  * twice (two `}`), the run the location's line numbers name; without numbers to tell them apart, the first.
  */
-function findSentRows(root: HTMLElement, edit: SentEdit, sent: SentLines): HTMLElement[] | null {
-  const message = messageIn(root, edit.sourceId)
-  const group = message && diffGroupIn(message, edit.editKey)
+function findSentRows(root: HTMLElement, edit: SentEdit, sent: SentLines, inCopy: boolean): HTMLElement[] | null {
+  const group = diffGroupIn(root, edit.sourceId, edit.editKey, inCopy)
   const path = sentEditPath(sent.quote)
   if (!group || !path || !isEditOf(group.getAttribute("data-diff-file") ?? "", path)) return null
   const rows = [...group.querySelectorAll<HTMLElement>(`[${DIFF_ROW_ATTR}]`)]
@@ -303,16 +306,18 @@ function readSelection(root: HTMLElement, projectDir: string | null | undefined)
   const selection = window.getSelection()
   if (!selection || selection.isCollapsed || !selection.rangeCount) return null
   const range = selection.getRangeAt(0)
+  if (elementOf(range.startContainer)?.closest(`[${COMMENT_UI_ATTR}]`)) return null
+  // One edit's rows, in its message or in a turn's list outside it: the group names its message itself. A
+  // selection that runs out of the edit takes the passage path below, as it always has.
+  const group = elementOf(range.startContainer)?.closest(`[${DIFF_EDIT_ATTR}]`)
+  if (group && root.contains(group) && group.contains(range.endContainer)) {
+    const rows = rangeToDiffRows(group, range)
+    return rows ? diffSelection(group, rows[0], rows[1], projectDir) : null
+  }
   const message = elementOf(range.startContainer)?.closest(`[${COMMENTABLE_ATTR}]`)
-  if (!message || !root.contains(message) || elementOf(range.startContainer)?.closest(`[${COMMENT_UI_ATTR}]`)) return null
+  if (!message || !root.contains(message)) return null
   const sourceId = message.getAttribute("data-frizz-msg")
   if (!sourceId) return null
-  // One edit's rows. A selection that runs out of the edit takes the passage path below, as it always has.
-  const group = elementOf(range.startContainer)?.closest(`[${DIFF_EDIT_ATTR}]`)
-  if (group && message.contains(group) && group.contains(range.endContainer)) {
-    const rows = rangeToDiffRows(group, range)
-    return rows ? diffSelection(message, group, rows[0], rows[1], projectDir) : null
-  }
   const endMessage = elementOf(range.endContainer)?.closest(`[${COMMENTABLE_ATTR}]`)
   if (endMessage && endMessage !== message && rangeToOffsets(endMessage, range)) return null
   const offsets = rangeToOffsets(message, range)
@@ -449,6 +454,29 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
   const comments = controller?.comments
   const focus = controller?.focus ?? NO_FOCUS
   const live = Boolean(root && controller && (comments!.length > 0 || draft || flash))
+  // WHICH COPY OF AN EDIT A COMMENT'S CARD STANDS AT (2026-12-08). A turn's list of changed files draws its
+  // edits again outside their messages (ChatView TurnChangesRow, marked DIFF_COPY_ATTR), and where both
+  // copies are open (the stretch's fold opened, the run's digest and the card too, or a pending comment
+  // opening both) one comment has two sets of rows. The layer still draws ONE card per comment, and the rows
+  // tint in both. It stands at the copy the reader last pressed or focused rows in, so a line number clicked
+  // in the list opens its card there rather than at a card off screen above; until they have, at the card in
+  // its message, as before the list existed.
+  const [inCopy, setInCopy] = useState(false)
+  const inCopyRef = useRef(inCopy)
+  inCopyRef.current = inCopy
+  useEffect(() => {
+    if (!root) return
+    const note = (event: Event) => {
+      const group = (event.target as Element | null)?.closest?.(`[${DIFF_EDIT_ATTR}]`)
+      if (group && root.contains(group)) setInCopy(group.closest(`[${DIFF_COPY_ATTR}]`) !== null)
+    }
+    root.addEventListener("pointerdown", note, true)
+    root.addEventListener("focusin", note, true)
+    return () => {
+      root.removeEventListener("pointerdown", note, true)
+      root.removeEventListener("focusin", note, true)
+    }
+  }, [root])
 
   const paint = useCallback(() => {
     if (!root || !controller) return
@@ -456,8 +484,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     const soft: Range[] = []
     const active: Range[] = []
     for (const comment of controller.comments) {
-      const message = messageIn(root, comment.sourceId)
-      const range = message && (comment.diff ? resolveRows(message, comment) : resolveComment(message, comment))
+      const range = comment.diff ? resolveRows(root, comment, inCopy) : resolveIn(messageIn(root, comment.sourceId), comment)
       if (!range) continue
       next.set(comment.id, range)
       // An edit's rows tint themselves (DiffBlock): their Range is for pointing, placing and scrolling.
@@ -467,8 +494,8 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     ranges.current = next
     draftRange.current = null
     if (draft) {
-      const message = messageIn(root, draft.sourceId)
-      const range = message && (draft.diff ? resolveRows(message, draft) : offsetsToRange(message, draft.start, draft.end))
+      const message = draft.diff ? null : messageIn(root, draft.sourceId)
+      const range = draft.diff ? resolveRows(root, draft, inCopy) : message && offsetsToRange(message, draft.start, draft.end)
       if (range) {
         draftRange.current = range
         if (!draft.diff) active.push(range)
@@ -477,7 +504,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
     if (flash) active.push(flash)
     paints.set(paintKey, { soft, active })
     repaint()
-  }, [root, controller, focus.id, draft, flash, paintKey])
+  }, [root, controller, focus.id, draft, flash, paintKey, inCopy])
 
   useLayoutEffect(paint, [paint])
   useEffect(() => () => {
@@ -675,7 +702,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
         } else {
           // No edit before the send holds the rows (an earlier page not loaded): nothing to look for.
           if (!reveal.edit) return
-          const rows = findSentRows(root, reveal.edit, reveal.lines)
+          const rows = findSentRows(root, reveal.edit, reveal.lines, inCopyRef.current)
           if (rows) {
             // The rows tint themselves for the moment the passage's flash would last.
             lit = rows
@@ -752,7 +779,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
               key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
               quote={draft.quote}
               lines={draft.diff?.lines}
-              subject={draft.diff ? linesSubject(root, draft) : undefined}
+              subject={draft.diff ? linesSubject(root, draft, inCopy) : undefined}
               saved=""
               onClose={() => controller.cancelDraft(draft)}
               onSave={(text) => controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })}
@@ -812,7 +839,7 @@ export function TranscriptCommentLayer({ root }: { root: HTMLElement | null }): 
             <CommentCard
               key={`${draft.sourceId}:${draft.diff?.editKey ?? ""}:${draft.start}:${draft.end}`}
               saved=""
-              subject={draft.diff ? linesSubject(root, draft) : undefined}
+              subject={draft.diff ? linesSubject(root, draft, inCopy) : undefined}
               onDirty={onDirty}
               onSave={(text) => {
                 controller.add({ sourceId: draft.sourceId, start: draft.start, end: draft.end, quote: draft.quote, text, ...(draft.diff ? { diff: draft.diff } : {}) })
@@ -982,9 +1009,8 @@ const NAV_ICON = "flex h-5 w-3.5 items-center justify-center rounded text-muted-
 
 /** What a new comment on an edit's rows is about, as its card names it: by the numbers the card shows. */
 type Subject = { placeholder: string; label: string }
-function linesSubject(root: HTMLElement, draft: Draft): Subject {
-  const message = messageIn(root, draft.sourceId)
-  const group = message && draft.diff ? diffGroupIn(message, draft.diff.editKey) : null
+function linesSubject(root: HTMLElement, draft: Draft, inCopy: boolean): Subject {
+  const group = draft.diff ? diffGroupIn(root, draft.sourceId, draft.diff.editKey, inCopy) : null
   const shown = group ? [...group.querySelectorAll(`[${DIFF_ROW_ATTR}]`)].slice(draft.start, draft.end).map((row) => row.getAttribute("data-diff-num")) : []
   const first = shown[0]
   const last = shown[shown.length - 1]
@@ -1406,8 +1432,21 @@ export function SentCommentsList({ items, divided }: { items: readonly SentComme
 // take comments on their rows. The message an edit is in says which message that is and what each of its
 // edits is keyed by (DiffCommentScope, on the agent message's root); outside one (a sub-agent's drill-in,
 // a fixture) a card takes no comments and draws as it always has.
+//
+// PER EDIT, NOT PER CARD (2026-12-08). A turn's list of changed files (ChatView TurnChangesRow) draws one
+// card per file holding that file's edits from every message of the turn, so each edit carries its own
+// message's scope (EditsCommentScope, from lib/turnChanges), and a comment on it is the very record one on
+// the card in its message is: the same message, the same key, the same place among that message's edits.
 
-type EditKeys = { sourceId: string; keys: Map<TranscriptEdit, { key: string; order: number }> }
+/** One edit's scope: the message its comments name, its key and place there, and, for a copy drawn outside
+ *  the message, the prose before it where that is known (lib/turnChanges TurnEdit.at). */
+export interface EditScope {
+  sourceId: string
+  key: string
+  order: number
+  at?: number
+}
+type EditKeys = { sourceId?: string; keys: ReadonlyMap<TranscriptEdit, EditScope> }
 const DiffScopeContext = createContext<EditKeys | null>(null)
 
 type ToolsLike = readonly { edit?: TranscriptEdit }[]
@@ -1418,8 +1457,31 @@ export function DiffCommentScope({ sourceId, tools, parts, children }: {
   parts?: readonly ({ kind: "tools"; tools: ToolsLike } | { kind: "text" })[]
   children: ReactNode
 }): ReactElement {
-  const value = useMemo<EditKeys | null>(() => (sourceId ? { sourceId, keys: messageEditKeys(messageEdits({ tools, parts })) } : null), [sourceId, tools, parts])
+  const value = useMemo<EditKeys | null>(() => {
+    if (!sourceId) return null
+    const keys = new Map<TranscriptEdit, EditScope>()
+    for (const [edit, { key, order }] of messageEditKeys(messageEdits({ tools, parts }))) keys.set(edit, { sourceId, key, order })
+    return { sourceId, keys }
+  }, [sourceId, tools, parts])
   return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
+}
+
+/** Edits drawn outside their messages, each with its own message's scope (a turn's changed files). */
+export function EditsCommentScope({ edits, children }: {
+  edits: readonly { edit: TranscriptEdit; sourceId?: string; key: string; order: number; at?: number }[]
+  children: ReactNode
+}): ReactElement {
+  const value = useMemo<EditKeys>(() => {
+    const keys = new Map<TranscriptEdit, EditScope>()
+    for (const { edit, sourceId, key, order, at } of edits) if (sourceId) keys.set(edit, { sourceId, key, order, ...(at === undefined ? {} : { at }) })
+    return { keys }
+  }, [edits])
+  return <DiffScopeContext.Provider value={value}>{children}</DiffScopeContext.Provider>
+}
+
+/** An edit's scope: its own, or, for one its message's list does not hold, a key of its own in that message. */
+function scopeOf(scope: EditKeys, edit: TranscriptEdit): EditScope | null {
+  return scope.keys.get(edit) ?? (scope.sourceId ? { sourceId: scope.sourceId, key: diffEditKey(edit), order: 0 } : null)
 }
 
 /** The tint a row of an Edit card takes: a pending comment's, or the brighter one of the comment showing
@@ -1428,9 +1490,8 @@ export type RowTint = "soft" | "active"
 
 export interface DiffComments {
   controller: TranscriptComments
-  sourceId: string
-  /** By the edit's index in the card. */
-  keys: { key: string; order: number }[]
+  /** By the edit's index in the card: its scope, or null where that edit takes no comments. */
+  keys: (EditScope | null)[]
   /** The tint of each row, by the edit's index in the card and then the row's. */
   tints: Map<number, Map<number, RowTint>>
 }
@@ -1441,12 +1502,13 @@ export function useDiffComments(edits: readonly TranscriptEdit[]): DiffComments 
   const scope = useContext(DiffScopeContext)
   return useMemo(() => {
     if (!controller || !scope) return null
-    const keys = edits.map((edit) => scope.keys.get(edit) ?? { key: diffEditKeyFallback(edit), order: 0 })
+    const keys = edits.map((edit) => scopeOf(scope, edit))
+    if (keys.every((key) => key === null)) return null
     const tints = new Map<number, Map<number, RowTint>>()
     const paint = (at: Draft, tint: RowTint) => {
-      if (!at.diff || at.sourceId !== scope.sourceId) return
-      keys.forEach(({ key }, index) => {
-        if (key !== at.diff!.editKey) return
+      if (!at.diff) return
+      keys.forEach((scoped, index) => {
+        if (!scoped || scoped.key !== at.diff!.editKey || scoped.sourceId !== at.sourceId) return
         const rows = tints.get(index) ?? new Map<number, RowTint>()
         for (let row = at.start; row < at.end; row++) if (rows.get(row) !== "active") rows.set(row, tint)
         tints.set(index, rows)
@@ -1454,11 +1516,9 @@ export function useDiffComments(edits: readonly TranscriptEdit[]): DiffComments 
     }
     for (const comment of controller.comments) paint(comment, comment.id === controller.focus.id ? "active" : "soft")
     if (controller.draft) paint(controller.draft, "active")
-    return { controller, sourceId: scope.sourceId, keys, tints }
+    return { controller, keys, tints }
   }, [controller, scope, edits])
 }
-
-const diffEditKeyFallback = (edit: TranscriptEdit) => diffEditKey(edit)
 
 /**
  * A disclosure that holds edits opens itself for their comments: when one of them gains a pending comment
@@ -1468,8 +1528,9 @@ const diffEditKeyFallback = (edit: TranscriptEdit) => diffEditKey(edit)
 export function useOpensForDiffComments(edits: readonly TranscriptEdit[], open: () => void): boolean {
   const controller = useTranscriptComments()
   const scope = useContext(DiffScopeContext)
-  const keys = scope ? edits.map((edit) => scope.keys.get(edit)?.key ?? diffEditKeyFallback(edit)) : []
-  const holds = Boolean(controller && scope && controller.comments.some((c) => c.diff && c.sourceId === scope.sourceId && keys.includes(c.diff.editKey)))
+  const scoped = scope ? edits.flatMap((edit) => scopeOf(scope, edit) ?? []) : []
+  const names = (sourceId: string, editKey: string) => scoped.some((s) => s.sourceId === sourceId && s.key === editKey)
+  const holds = Boolean(controller && controller.comments.some((c) => c.diff && names(c.sourceId, c.diff.editKey)))
   const openRef = useRef(open)
   openRef.current = open
   // Before the paint, so a page that loads with a comment draws its rows at once, not a frame later.
@@ -1477,13 +1538,12 @@ export function useOpensForDiffComments(edits: readonly TranscriptEdit[], open: 
     if (holds) openRef.current()
   }, [holds])
   const reveal = controller?.reveal
-  const sourceId = scope?.sourceId
   useEffect(() => {
-    if (!reveal || !controller || !sourceId) return
+    if (!reveal || !controller || scoped.length === 0) return
     if ("id" in reveal) {
       const comment = controller.comments.find((c) => c.id === reveal.id)
-      if (comment?.diff && comment.sourceId === sourceId && keys.includes(comment.diff.editKey)) openRef.current()
-    } else if ("lines" in reveal && reveal.edit?.sourceId === sourceId && keys.includes(reveal.edit.editKey)) openRef.current()
+      if (comment?.diff && names(comment.sourceId, comment.diff.editKey)) openRef.current()
+    } else if ("lines" in reveal && reveal.edit && names(reveal.edit.sourceId, reveal.edit.editKey)) openRef.current()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request, keyed by its seq
   }, [reveal?.seq])
   return holds

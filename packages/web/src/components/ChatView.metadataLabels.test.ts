@@ -16,11 +16,15 @@ test("quiet transcript events use the same regular light-grey scale as activity 
 
 test("minimal tool activity is settled history with no live shimmer or spinner indentation", () => {
   const source = readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8")
-  const block = source.match(/function MinimalToolActivity[\s\S]*?\n}/)?.[0]
-  assert.ok(block, "MinimalToolActivity must exist")
-  assert.match(block, /settledToolActivityLabel\(total, editedFileCount\(tools\)\)/, "settled batches render the completed summary, including how many files the run edited")
-  assert.match(block, /data-tool-activity-state="settled"/, "every historical disclosure is settled presentation")
-  assert.doesNotMatch(block, /shimmer-text/, "the historical disclosure must never own the live shimmer")
+  const digest = source.match(/function MinimalToolActivity[\s\S]*?\n}/)?.[0]
+  assert.ok(digest, "MinimalToolActivity must exist")
+  // The row itself is SettledDisclosure's since 2026-12-08, shared with a turn's `Edited N files` row.
+  const block = source.match(/function SettledDisclosure[\s\S]*?\n}\n/)?.[0]
+  assert.ok(block, "SettledDisclosure must exist")
+  assert.match(digest, /settledToolActivityLabel\(total, editedFileCount\(tools\)\)/, "settled batches render the completed summary, including how many files the run edited")
+  assert.match(digest, /<SettledDisclosure[\s\S]*"data-tool-activity-state": "settled"/, "every historical disclosure is settled presentation")
+  assert.match(source.match(/function TurnChangesDisclosure[\s\S]*?\n}/)?.[0] ?? "", /<SettledDisclosure/, "a turn's changed files draw the digest's own row")
+  for (const part of [digest, block]) assert.doesNotMatch(part, /shimmer-text/, "the historical disclosure must never own the live shimmer")
   assert.match(block, /className=\{`group flex w-full[^`]*gap-1/, "the disclosure keeps the full row click target and a compact label gap")
   // The focus ring's padding is cancelled in layout, so the digest is the same 20px line as the live
   // Working row it replaces when a run settles — with it counted, the settle moved the transcript 3px.
@@ -29,8 +33,8 @@ test("minimal tool activity is settled history with no live shimmer or spinner i
   // in a single column, and the two drifted apart while the size was copied here by hand.
   assert.match(block, /\$\{TRANSCRIPT_META_LABEL_CLASS\}/, "the disclosure must consume the shared metadata-label class")
   assert.doesNotMatch(block, /text-\[1[0-9]px\]/, "and must not restate its own type scale")
-  assert.match(block, /data-tool-activity-label[\s\S]*className="min-w-0 truncate text-muted"/, "the label shrinks before the adjacent chevron")
-  assert.match(block, /data-tool-activity-chevron[^\n]*transcriptMetaChevronClass\(expanded\)/, "the adjacent chevron takes the column's shared, measured treatment")
+  assert.match(block, /`data-\$\{mark\}-label`[\s\S]*className="min-w-0 truncate text-muted"/, "the label shrinks before the adjacent chevron")
+  assert.match(block, /`data-\$\{mark\}-chevron`[^\n]*transcriptMetaChevronClass\(expanded\)/, "the adjacent chevron takes the column's shared, measured treatment")
   assert.doesNotMatch(block, /ml-auto/, "the chevron must stay beside the digest label instead of jumping to the far edge")
   assert.doesNotMatch(block, /frizz-tool-spinner|data-running-indicator|w-2\.5/, "no spinner or reserved mark slot may indent the label")
 })
@@ -61,7 +65,7 @@ test("the current gerund replaces Thinking in the exact bottom shimmer span", ()
 test("the live shimmer is the same disclosure as the settled digest, one moment earlier", () => {
   const source = readFileSync(new URL("./ChatView.tsx", import.meta.url), "utf8")
   const live = source.match(/export function WorkingIndicator[\s\S]*?\n}/)?.[0]
-  const settled = source.match(/function MinimalToolActivity[\s\S]*?\n}/)?.[0]
+  const settled = source.match(/function SettledDisclosure[\s\S]*?\n}\n/)?.[0]
   assert.ok(live && settled, "both disclosures must exist")
 
   // Clicking the shimmer opens the run it is standing in for — the calls history withholds while the

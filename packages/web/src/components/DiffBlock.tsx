@@ -6,7 +6,7 @@ import "../lib/diff/diff.css"
 import { useProjectDir } from "../lib/drafts.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
-import { COMMENTABLE_ATTR, DIFF_EDIT_ATTR, DIFF_ROW_ATTR, diffSelection } from "../lib/transcriptComments.ts"
+import { DIFF_AT_ATTR, DIFF_EDIT_ATTR, DIFF_MSG_ATTR, DIFF_ROW_ATTR, diffSelection } from "../lib/transcriptComments.ts"
 import { ToolDisclosureHeader } from "./ToolDisclosureHeader.ts"
 import { shortenTarget, ToolPathText } from "./ToolRow.tsx"
 import { DIFF_GUTTER_ATTR, useDiffComments, useOpensForDiffComments, type DiffComments } from "./TranscriptComments.tsx"
@@ -54,7 +54,9 @@ export function PathLink({ path, className = "", children }: { path: string; cla
 // takes the Comment button and ⌘I as prose does. Each edit's group and each row carry what a comment reads
 // off the page (lib/transcriptComments.ts § anchors on an edit's lines), and a commented row tints itself.
 // Where the edit's record said where it sat in the file (TranscriptEdit.line), the numbers are the file's;
-// elsewhere the gutter draws none, and a comment sends none.
+// elsewhere the gutter draws none, and a comment sends none. Each edit takes its OWN message's scope, so a
+// card of a turn's changed files, which holds one file's edits from several messages, scopes each edit's
+// comments as the card in its own message does (TranscriptComments EditsCommentScope, 2026-12-08).
 export function DiffBlock({ edits, meta }: { edits: TranscriptEdit[]; meta?: React.ReactNode }) {
   const bodyId = useId()
   const file = edits[0].file
@@ -98,15 +100,18 @@ export function DiffBlock({ edits, meta }: { edits: TranscriptEdit[]; meta?: Rea
         )}
       </ToolDisclosureHeader>
       <div id={bodyId} className="frizz-tool-body frizz-diff-body" hidden={!open}>
-        {open && diffs.map((d, i) => (
-          <div
-            key={i}
-            className={i > 0 ? "frizz-diff-editsep" : undefined}
-            {...(comments ? { [DIFF_EDIT_ATTR]: comments.keys[i].key, "data-diff-file": edits[i].file, "data-diff-order": comments.keys[i].order } : null)}
-          >
-            <DiffBody hunks={d.hunks} collapsedAfter={d.collapsedAfter} line={edits[i].line} commenting={comments ? { comments, edit: i } : undefined} />
-          </div>
-        ))}
+        {open && diffs.map((d, i) => {
+          const scope = comments?.keys[i]
+          return (
+            <div
+              key={i}
+              className={i > 0 ? "frizz-diff-editsep" : undefined}
+              {...(scope ? { [DIFF_EDIT_ATTR]: scope.key, [DIFF_MSG_ATTR]: scope.sourceId, [DIFF_AT_ATTR]: scope.at, "data-diff-file": edits[i].file, "data-diff-order": scope.order } : null)}
+            >
+              <DiffBody hunks={d.hunks} collapsedAfter={d.collapsedAfter} line={edits[i].line} commenting={comments && scope ? { comments, edit: i } : undefined} />
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -206,12 +211,11 @@ function useGutter(commenting: { comments: DiffComments; edit: number } | undefi
   const anchor = useRef<number | null>(null)
   const clicked = useRef<number | null>(null)
   if (!commenting) return null
-  const { controller, sourceId, keys } = commenting.comments
-  const key = keys[commenting.edit].key
+  const { controller, keys } = commenting.comments
+  const { key, sourceId } = keys[commenting.edit]!
   const groupOf = (el: Element) => el.closest(`[${DIFF_EDIT_ATTR}]`)
   const open = (group: Element, start: number, end: number) => {
-    const message = group.closest(`[${COMMENTABLE_ATTR}]`)
-    const from = message && diffSelection(message, group, start, end, projectDir)
+    const from = diffSelection(group, start, end, projectDir)
     if (from) controller.startDraft(from)
   }
   const focusRow = (group: Element, row: number) => {

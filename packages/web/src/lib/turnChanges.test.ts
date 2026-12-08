@@ -10,7 +10,7 @@ const edit = (file: string, old: string, next: string): TranscriptEdit => ({ fil
 const editCall = (e: TranscriptEdit, over: Partial<TranscriptToolCall> = {}): TranscriptToolCall => ({ name: "Edit", detail: e.file, edit: e, status: "completed", ...over })
 const call = (name: string, over: Partial<TranscriptToolCall> = {}): TranscriptToolCall => ({ name, status: "completed", ...over })
 
-const human = (sourceId: string, text = "Do the thing."): ChatMessage => ({ sourceId, role: "user", text, tools: [] })
+const human = (sourceId: string, text = "Do the thing."): ChatMessage => ({ sourceId, role: "user", text, tools: [], parts: [] })
 const tools = (sourceId: string, calls: TranscriptToolCall[]): ChatMessage => ({ sourceId, role: "assistant", text: "", tools: calls, parts: [{ kind: "tools", tools: calls }] })
 const narrated = (sourceId: string, text: string, calls: TranscriptToolCall[]): ChatMessage => ({
   sourceId,
@@ -19,7 +19,7 @@ const narrated = (sourceId: string, text: string, calls: TranscriptToolCall[]): 
   tools: calls,
   parts: [{ kind: "text", text }, { kind: "tools", tools: calls }],
 })
-const say = (sourceId: string, text: string, signOff?: true): ChatMessage => ({ sourceId, role: "assistant", text, tools: [], ...(signOff ? { signOff } : {}) })
+const say = (sourceId: string, text: string, signOff?: true): ChatMessage => ({ sourceId, role: "assistant", text, tools: [], parts: [{ kind: "text", text }], ...(signOff ? { signOff } : {}) })
 
 /** The list the transcript draws, over the messages it is drawn from. */
 const changes = (messages: ChatMessage[], running = false) => turnChanges(messages, coalesceToolActivityMessages(messages), { running })
@@ -79,10 +79,10 @@ test("a page that opens mid-stretch draws no row for that stretch: the rest of i
 test("the row goes under the stretch's NEWEST sign-off, and counts what came after it too", () => {
   const woke: ChatMessage[] = [
     ...turn,
-    { sourceId: "w1", role: "user", text: "CI failed", tools: [], wake: true },
+    { sourceId: "w1", role: "user", text: "CI failed", tools: [], parts: [], wake: true },
     tools("f0", [editCall(edit("src/cache.test.ts", "a", "b"))]),
     say("s2", "CI is green.", true),
-    { sourceId: "w2", role: "user", text: "Review comment", tools: [], wake: true },
+    { sourceId: "w2", role: "user", text: "Review comment", tools: [], parts: [], wake: true },
     tools("f1", [editCall(edit("src/index.ts", "a", "b"))]),
     say("p1", "```awaiting\nstatus: watching\nfor: 1d\n```"),
   ]
