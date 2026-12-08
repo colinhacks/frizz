@@ -222,6 +222,10 @@ export function imageDimensions(path: string): ImageDimensions | undefined {
   const extension = extname(path).toLowerCase()
   const budget = extension === ".jpg" || extension === ".jpeg" ? JPEG_SCAN_BYTES : HEAD_BYTES
   const head = readHead(path, budget)
-  if (!head) return undefined
+  return head && imageBytesDimensions(head)
+}
+
+/** The dimensions of an image already in memory, by its magic bytes, as `imageDimensions` reads a file. */
+export function imageBytesDimensions(head: Buffer): ImageDimensions | undefined {
   return png(head) ?? gif(head) ?? webp(head) ?? ico(head) ?? jpeg(head) ?? svg(head)
 }

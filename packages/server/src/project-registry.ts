@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { slugify } from "@frizz/shared/slug"
 import { frizzPaths, launchHostDir } from "./frizz-paths.ts"
+import { readIconBytes } from "./icon-composer.ts"
 import { ensureProjectIdFile, existingProjectId, isHomeDirectory, projectIdPath, writeProjectIdFile } from "./project-root.ts"
 
 // THE MACHINE'S LIST OF PROJECTS.
@@ -653,8 +654,10 @@ export function findProjectBySegment(segment: string, home = homedir()): Registr
  *     anywhere, so opencode's leftover Mintlify leaf cannot take its square.
  * 8 — the icon a site declares (its page's `<link rel="icon">`, its docs framework's favicon setting) is
  *     read and vouched for, and Docusaurus's dinosaur is a starter: bob, sqlgg and webda.io wore it.
+ * 9 — Xcode 26's Icon Composer `.icon` bundle is an app icon, drawn from its layers. An iOS app
+ *     had cached a miss: its only icon is `ios/<App>/AppIcon.icon/`, with no `.appiconset` beside it.
  */
-export const ICON_SCAN_VERSION = 8
+export const ICON_SCAN_VERSION = 9
 
 /**
  * How long one scan's answer stands — a miss or a pick — before the next icon request scans again.
@@ -745,7 +748,7 @@ export function iconContentHash(bytes: Uint8Array): string {
 
 function iconFileHash(path: string): string | undefined {
   try {
-    return iconContentHash(readFileSync(path))
+    return iconContentHash(readIconBytes(path))
   } catch {
     return undefined
   }

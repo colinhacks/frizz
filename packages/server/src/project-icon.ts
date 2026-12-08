@@ -6,6 +6,7 @@ import { imageDimensions, MEASURABLE_IMAGE_EXTENSIONS, svgDeclaresColour, type I
 import { projectStateDir } from "./frizz-paths.ts"
 import { iconContentHash, readRegistry, recordProjectIconHash, resolveProjectIcon } from "./project-registry.ts"
 import { projectIconRendition, RENDITION_VERSION } from "./icon-renditions.ts"
+import { iconComposerSvg, isIconComposerBundle, isIconSource, readIconBytes } from "./icon-composer.ts"
 
 // FINDING A PROJECT'S OWN ICON, in the project.
 //
@@ -31,7 +32,8 @@ import { projectIconRendition, RENDITION_VERSION } from "./icon-renditions.ts"
 //     project's icon home and lifts everything in it, which is how the larger sibling wins.
 //
 // A NATIVE app is the exception to "a handful of conventional places": its icon is declared, not
-// dropped in a folder — an Xcode asset catalog's `.appiconset`, or Android's launcher mipmaps — and
+// dropped in a folder — an Xcode asset catalog's `.appiconset`, Xcode 26's Icon Composer `.icon`
+// bundle (drawn into one picture by icon-composer.ts), or Android's launcher mipmaps — and
 // it sits in a directory named after the app. `nativeIcons` finds those by reading the project's own
 // structure (an `.xcodeproj` beside its source, an `android/` module) instead of walking for them.
 //
@@ -202,6 +204,15 @@ function isStarterIcon(path: string): boolean {
 /** Generous for a web manifest or an `.appiconset`'s `Contents.json`, both a few hundred bytes. */
 const MANIFEST_MAX_BYTES = 1024 * 1024
 
+/** A large app's `project.pbxproj` runs to a few megabytes; the icon name is read from it. */
+const PROJECT_FILE_MAX_BYTES = 16 * 1024 * 1024
+
+/** `ASSETCATALOG_COMPILER_APPICON_NAME = Production;` in a `project.pbxproj`, quoted or not. */
+const PBXPROJ_ICON_NAME = /\bASSETCATALOG_COMPILER_APPICON_NAME\s*=\s*"?([^";\n$]+?)"?\s*;/gu
+
+/** `ASSETCATALOG_COMPILER_APPICON_NAME: Production` in an XcodeGen `project.yml`. */
+const XCODEGEN_ICON_NAME = /\bASSETCATALOG_COMPILER_APPICON_NAME\s*:\s*["']?([^"'\s#$]+)/gu
+
 /**
  * A whole file out of the project, or undefined. EVERY whole-file read in the scan goes through here.
  *
@@ -364,6 +375,7 @@ function sizeScore(dimensions: ImageDimensions): number {
 
 const FORMAT_SCORES: Record<string, number> = {
   ".svg": 12, // scales, and is what a designer handed the project
+  ".icon": 12, // an Icon Composer bundle, served as the SVG drawn from its layers
   ".png": 10, // transparency, universally decodable
   ".webp": 8,
   ".ico": 4, // a container of small images, and the only one browsers demand
@@ -462,7 +474,18 @@ function listEntries(directory: string): { directories: string[]; files: string[
 }
 
 /**
- * Every `.appiconset` an Xcode project in this tree declares, found WITHOUT walking it.
+ * Every `.appiconset` an Xcode project in this tree declares, and every Icon Composer `.icon` bundle
+ * beside its source, found WITHOUT walking it.
+ *
+ * Xcode 26 keeps an app's icon as `<App>/AppIcon.icon/` (Icon Composer's layers and `icon.json`)
+ * instead of a set in the asset catalog. An app made that way can have nothing else: its
+ * `Assets.xcassets` holds no `.appiconset` at all, so the scan found nothing until 2026-12-08. The
+ * bundle sits in the same app directory the catalog would, so the same listing finds it.
+ *
+ * Also the icon NAMES the project's targets declare (`ASSETCATALOG_COMPILER_APPICON_NAME`, in a
+ * `.xcodeproj`'s `project.pbxproj` or an XcodeGen `project.yml`), read from the project files the search
+ * already passes. A project can hold several icons and the target names the one it builds with:
+ * `Production.icon` beside `AppIcon.icon` is the app's icon when the target says `Production`.
  *
  * An asset catalog sits in the app's own source directory, whose name is the app's: `ios/App/`
  * (rateful), `ios/Runner/` (Flutter), `ios/<Name>/` (React Native), `ios/App/App/` (Capacitor),
@@ -473,8 +496,13 @@ function listEntries(directory: string): { directories: string[]; files: string[
  * repo's root, which holds none of them, costs one listing and is never descended. Two levels at most
  * below where it starts, and never into dependency or build output.
  */
-function appleIconSets(bases: string[]): string[] {
+function appleIconSets(bases: string[]): { sets: string[]; declared: Set<string> } {
   const sets = new Set<string>()
+  const declarations: IconDeclaration[] = []
+  const readDeclared = (path: string, read: (source: string) => IconDeclaration[]) => {
+    const source = readRepoFile(path, PROJECT_FILE_MAX_BYTES)?.toString("utf8")
+    if (source) declarations.push(...read(source))
+  }
   /**
    * How each directory was reached. A directory is listed again only when a later route reaches it
    * with MORE licence to descend — shallower, or as an Apple root — so the answer does not depend on
@@ -506,6 +534,11 @@ function appleIconSets(bases: string[]): string[] {
       || entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())
     if (appleRoot || xcodeProject || directories.some((name) => name.endsWith(".xcassets"))) listed++
     for (const name of directories) {
+      if (name.endsWith(".xcodeproj")) readDeclared(join(directory, name, "project.pbxproj"), pbxprojIconDeclarations)
+    }
+    if (entries.some((entry) => entry.name === "project.yml" && !entry.isDirectory())) readDeclared(join(directory, "project.yml"), xcodegenIconDeclarations)
+    for (const name of directories) {
+      if (name.endsWith(".icon") && isIconComposerBundle(join(directory, name))) sets.add(join(directory, name))
       if (!name.endsWith(".xcassets")) continue
       for (const set of listEntries(join(directory, name)).directories) {
         if (set.endsWith(".appiconset")) sets.add(join(directory, name, set))
@@ -513,7 +546,7 @@ function appleIconSets(bases: string[]): string[] {
     }
     if (!(appleRoot || xcodeProject) || depth >= 2) return
     for (const name of directories) {
-      if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj)$/u.test(name)) continue
+      if (name.startsWith(".") || NATIVE_SKIP.has(name) || /\.(xcassets|xcodeproj|xcworkspace|lproj|icon)$/u.test(name)) continue
       visit(join(directory, name), depth + 1, false)
     }
   }
@@ -521,7 +554,80 @@ function appleIconSets(bases: string[]): string[] {
     for (const name of APPLE_ROOTS) visit(join(base, name), 0, true)
     visit(base, 0, false)
   }
-  return [...sets]
+  return { sets: [...sets], declared: effectiveIconNames(declarations) }
+}
+
+/** One `ASSETCATALOG_COMPILER_APPICON_NAME` a project file sets, and where it sets it. */
+interface IconDeclaration {
+  name: string
+  /** A target's own setting overrides the project-level one Xcode falls back to. */
+  level: "target" | "project"
+  /** Set in the Release configuration, the one an app ships with. */
+  release: boolean
+}
+
+/**
+ * The icon names that take effect, by Xcode's precedence: a target's setting over the project's, and
+ * within that, Release's. A project-level `AppIcon` beside a target's `Production` would otherwise tie
+ * the two and hand the square to the shorter path (pullfrog, colinhacks/frizz#266). Empty when nothing
+ * declares a name, and then the scan keeps its `AppIcon` convention.
+ */
+function effectiveIconNames(declarations: IconDeclaration[]): Set<string> {
+  const targets = declarations.filter((declaration) => declaration.level === "target")
+  const tier = targets.length > 0 ? targets : declarations
+  const release = tier.filter((declaration) => declaration.release)
+  return new Set((release.length > 0 ? release : tier).map((declaration) => declaration.name))
+}
+
+/**
+ * Every icon name a `project.pbxproj` declares. Its build configurations are flat objects, so which
+ * level each one is comes from the project object: its `buildConfigurationList` names the project-level
+ * configurations, and every other configuration belongs to a target. When that list cannot be found,
+ * every declaration reads as a target's, and so does every name in a file with no configuration
+ * objects at all.
+ */
+function pbxprojIconDeclarations(source: string): IconDeclaration[] {
+  const projectList = /\bisa = PBXProject;[\s\S]*?\bbuildConfigurationList = ([0-9A-Za-z]+)/u.exec(source)?.[1]
+  const projectConfigurations = new Set<string>()
+  if (projectList) {
+    const list = new RegExp(`\\b${projectList}\\b[^=\\n]*=\\s*\\{\\s*isa = XCConfigurationList;\\s*buildConfigurations = \\(([^)]*)\\)`, "u").exec(source)?.[1]
+    for (const [id] of list?.matchAll(/\b[0-9A-Za-z]{16,}\b/gu) ?? []) projectConfigurations.add(id)
+  }
+  const declarations: IconDeclaration[] = []
+  const CONFIGURATION = /\b([0-9A-Za-z]{16,})\b[^=\n]*=\s*\{\s*isa = XCBuildConfiguration;([\s\S]*?)\n\s*name = "?([^";\n]+)"?;/gu
+  for (const [, id, settings, name] of source.matchAll(CONFIGURATION)) {
+    for (const match of settings!.matchAll(PBXPROJ_ICON_NAME)) {
+      declarations.push({ name: match[1]!.trim().toLowerCase(), level: projectConfigurations.has(id!) ? "project" : "target", release: name === "Release" })
+    }
+  }
+  if (declarations.length > 0) return declarations
+  // A file whose configurations are not in the shape Xcode writes still names its icon.
+  return [...source.matchAll(PBXPROJ_ICON_NAME)].map((match) => ({ name: match[1]!.trim().toLowerCase(), level: "target" as const, release: false }))
+}
+
+/**
+ * Every icon name an XcodeGen `project.yml` declares: under `targets:` a target's, anywhere else the
+ * project's, and Release's when a `Release` key (as `configs:` writes it) encloses it. Read by
+ * indentation, which is all YAML's nesting is.
+ */
+function xcodegenIconDeclarations(source: string): IconDeclaration[] {
+  const declarations: IconDeclaration[] = []
+  const enclosing: { indent: number; key: string }[] = []
+  for (const line of source.split("\n")) {
+    const key = /^(\s*)(?:-\s+)?["']?([^"':#\s][^"':#]*?)["']?\s*:/u.exec(line)
+    if (!key) continue
+    const indent = key[1]!.length
+    while (enclosing.length > 0 && enclosing.at(-1)!.indent >= indent) enclosing.pop()
+    for (const match of line.matchAll(XCODEGEN_ICON_NAME)) {
+      declarations.push({
+        name: match[1]!.trim().toLowerCase(),
+        level: enclosing[0]?.indent === 0 && enclosing[0].key === "targets" ? "target" : "project",
+        release: enclosing.some((parent) => parent.key.toLowerCase() === "release"),
+      })
+    }
+    enclosing.push({ indent, key: key[2]! })
+  }
+  return declarations
 }
 
 /**
@@ -604,10 +710,20 @@ function nativeIcons(root: string): Map<string, NativeIcon> {
   const layout = projectLayout(root)
   const bases = [root, ...(layout?.hosts ?? []), ...(layout?.members ?? [])]
   const icons = new Map<string, NativeIcon>()
-  for (const set of appleIconSets(bases)) {
-    // `AppIcon` is the set Xcode creates and the target points at; `AppIcon-Beta`, `AppIcon-Dev` and
-    // the like are alternates a build configuration switches to.
-    const variant = basename(set, ".appiconset").toLowerCase() === "appicon" ? 0 : 3
+  const apple = appleIconSets(bases)
+  const declaredHere = apple.sets.some((set) => apple.declared.has(basename(set, extname(set)).toLowerCase()))
+  for (const set of apple.sets) {
+    // The icon a target declares is the app's; any other is an alternate. With no declaration that names
+    // an icon found here (none, or one for an app the search does not reach), `AppIcon` is the one Xcode
+    // creates and the target points at, and `AppIcon-Beta`, `AppIcon-Dev` and the like are alternates a
+    // build configuration switches to.
+    const name = basename(set, extname(set)).toLowerCase()
+    const variant = (declaredHere ? apple.declared.has(name) : name === "appicon") ? 0 : 3
+    // An Icon Composer bundle is ONE icon, the bundle itself: the route draws it into an SVG.
+    if (set.endsWith(".icon")) {
+      if (!icons.has(set)) icons.set(set, { reason: "the app icon Xcode's Icon Composer made", penalty: variant })
+      continue
+    }
     for (const path of appIconSetImages(set)) {
       if (!icons.has(path) && !isStarterIcon(path)) icons.set(path, { reason: "the app icon in its Xcode asset catalog", penalty: variant })
     }
@@ -814,7 +930,12 @@ export function projectIconCandidates(root: string): ProjectIconCandidate[] {
   const iconHomes = new Set<string>()
   const measured = new Map<string, ImageDimensions | undefined>()
   const measure = (path: string) => {
-    if (!measured.has(path)) measured.set(path, imageDimensions(path))
+    // An Icon Composer bundle is drawn on its 1024pt canvas, as an SVG, and is a candidate only if it
+    // draws: one whose layers are all gone or unreadable would win the square and then serve nothing,
+    // over a runner-up that works.
+    if (!measured.has(path)) {
+      measured.set(path, !path.endsWith(".icon") ? imageDimensions(path) : iconComposerSvg(path) ? { width: 1024, height: 1024, scalable: true } : undefined)
+    }
     return measured.get(path)
   }
   let realRoot = root
@@ -1010,7 +1131,7 @@ export function projectIconChoices(root: string, limit = ICON_CHOICE_LIMIT): Pro
   for (const candidate of projectIconCandidates(root)) {
     let body: Buffer
     try {
-      body = readFileSync(candidate.path)
+      body = readIconBytes(candidate.path)
     } catch {
       continue
     }
@@ -1051,8 +1172,8 @@ export function resolveProjectIconChoiceResponse(
     const real = realpathSync(found.path)
     const root = realpathSync(entry.path)
     const contentType = iconMediaType(real)
-    if (!contentType || !real.startsWith(root + sep) || !statSync(real).isFile()) return { status: 404 }
-    const body = readFileSync(real)
+    if (!contentType || !real.startsWith(root + sep) || !isIconSource(real)) return { status: 404 }
+    const body = readIconBytes(real)
     const hash = iconContentHash(body)
     // A tile's own size, as the square asks for its icon's: a 512px logo drawn in a 36px tile.
     const rendition = options.size ? projectIconRendition(id, body, hash, options.size, { home, keep: false }) : undefined
@@ -1071,6 +1192,8 @@ const MEDIA_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
+  // An Icon Composer bundle, served as the SVG icon-composer.ts draws from it.
+  ".icon": "image/svg+xml",
 }
 
 /** The content type to serve a detected or uploaded icon as, or undefined if we would not serve it. */
@@ -1130,7 +1253,7 @@ export function resolveProjectIconResponse(
   let real: string
   try {
     real = realpathSync(path)
-    if (!statSync(real).isFile()) return { status: 404 }
+    if (!isIconSource(real)) return { status: 404 }
   } catch {
     return { status: 404 }
   }
@@ -1145,7 +1268,7 @@ export function resolveProjectIconResponse(
 
   let body: Buffer
   try {
-    body = readFileSync(real)
+    body = readIconBytes(real)
   } catch {
     return { status: 404 }
   }
