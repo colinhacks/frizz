@@ -6123,7 +6123,7 @@ export const Settings = z.object({
    * sidebar: each project a row with a small icon and its name, and the Console, the add button, the
    * updater and Settings rows of the same kind (maintainer: "I almost feel like this should be the
    * default"). `icons` is the column of 40px squares it was before, Discord's and Slack's rail. Below the
-   * `split` band (1200px) a labeled rail draws as icons, so a narrow window keeps its room for the board.
+   * `wide` band (1360px) a labeled rail draws as icons, so a narrow window keeps its room for the board.
    *
    * Machine-level, like `projectRail`.
    */
