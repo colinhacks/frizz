@@ -56,9 +56,22 @@ export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-1 fi
  * A row of the labeled project sidebar: a 20px mark and its name, the way a dashboard's sidebar reads
  * (Linear, Vercel). Every control in the column is one of these, so a project, the Console, the add
  * button, the updater and Settings share one height, inset and hover.
+ *
+ * The line box is 19px, taller than the type. A name that truncates clips at its own line box, and at
+ * `leading-none` (13px) that box was 3px shorter than the sans font's 16px of ascent and descent, so it
+ * cut the foot off every g, p and y (2026-12-07). 19px holds the whole font. It is odd, as 13px was, so
+ * Chrome's floored half-leading puts the text on the same pixel row the icon offsets below were measured
+ * against (checked: every label's text box and icon unmoved to the hundredth of a pixel).
  */
 export const SIDEBAR_ROW =
-  "group relative flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-[13px] leading-none outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+  "group relative flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2 text-[13px] leading-[19px] outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+
+/**
+ * A project's name at rest, and the Console's: the board's thread titles' ink (Sidebar.tsx, `text-fg/90`)
+ * a step down, so the current row's `text-fg` still leads. It was `text-muted-80`, 4:1 on the dark rail
+ * and hard to read (2026-12-07). Light mode lands where it was, #525252 for #595959.
+ */
+export const SIDEBAR_NAME_INK = "text-fg/80"
 
 /** The pitch between two project rows, which the drag reorder steps by: the row's 32px and a 2px gap. */
 export const SIDEBAR_STEP_PX = 34

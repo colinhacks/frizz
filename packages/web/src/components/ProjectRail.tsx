@@ -37,7 +37,7 @@ import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./Pro
 import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
 import { useProjectRailLabeled, useProjectRailShowing, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -413,7 +413,7 @@ function RailAllProjects({ projects, counts, current, labeled }: {
         aria-current={current ? "page" : undefined}
         data-rail-console=""
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
-        className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : "text-muted-80"}` : `group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
+        className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : SIDEBAR_NAME_INK}` : `group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
       >
         {labeled ? (
           <>
@@ -521,7 +521,7 @@ export function RailLink({
         // Native image-drag would fight the pointer drag.
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
         className={labeled
-          ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : "text-muted-80"} ${held ? "z-10 cursor-grabbing bg-elevated shadow-lg shadow-shadow-ink/50" : ""} ${project.stale ? "opacity-50" : ""}`
+          ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : SIDEBAR_NAME_INK} ${held ? "z-10 cursor-grabbing bg-elevated shadow-lg shadow-shadow-ink/50" : ""} ${project.stale ? "opacity-50" : ""}`
           : `group relative flex h-10 w-full items-center justify-center outline-none ${RAIL_HIT_SQUARE} ${held ? "z-10 cursor-grabbing" : ""}`}
         style={{
           transform: offset ? `translateY(${offset}px)` : undefined,
