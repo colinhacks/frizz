@@ -43,7 +43,6 @@ import {
   serializeStoredComments,
   trimOffsets,
   type DiffCommentLine,
-  type MessageWithEdits,
   type SentComment,
   type SentEdit,
   type TranscriptComment,
@@ -51,7 +50,8 @@ import {
 } from "../lib/transcriptComments.ts"
 import { askAside } from "../lib/aside.ts"
 import { offersFork } from "../lib/forkDividers.ts"
-import { useThreadSnapshot } from "../hooks.ts"
+import { useThreadSnapshot, type ChatMessage } from "../hooks.ts"
+import { coalesceToolActivityMessages } from "../lib/toolActivity.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 
 // INLINE COMMENTS, DRAWN. lib/transcriptComments.ts says what a comment is and what a send carries; this
@@ -149,7 +149,7 @@ function useStableList(next: TranscriptComment[]): TranscriptComment[] {
   return previous.current
 }
 
-export function useTranscriptCommentsController(slug: string, messages: readonly MessageWithEdits<TranscriptEdit>[]): TranscriptComments {
+export function useTranscriptCommentsController(slug: string, messages: readonly ChatMessage[]): TranscriptComments {
   const projectDir = useProjectDir()
   const key = draftKey.comments(projectDir, slug)
   const [raw] = useDraft(key)
@@ -217,7 +217,12 @@ export function useTranscriptCommentsController(slug: string, messages: readonly
     },
     revealQuote: (quote) => setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, quote })),
     revealLines: ({ sentIn, ...lines }) => {
-      const edit = sentCommentEdit(messagesRef.current, sentIn, lines)
+      // Looked for in the list the cards are DRAWN from, where a run's tool-only messages are merged under
+      // its first (lib/toolActivity coalesceToolActivityMessages), so the edit found names the message and
+      // key its card carries (DiffCommentScope). Read off the raw messages it named the message the edit
+      // arrived in, which no card is drawn for once a run has more than one: a sent comment on any edit
+      // after a run's first message lit nothing (2026-12-08).
+      const edit = sentCommentEdit(coalesceToolActivityMessages(messagesRef.current).map((entry) => entry.message), sentIn, lines)
       setReveal((r) => ({ seq: (r?.seq ?? 0) + 1, lines, edit }))
     },
     reveal,

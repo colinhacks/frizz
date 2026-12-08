@@ -53,7 +53,7 @@ import { splitProseAttachments } from "./imagePaths.ts"
 type EditLike = { file: string; old: string; new: string }
 
 /** A call, as much of it as the list reads: what it wrote, and whether it went through. */
-export type TurnTool<E extends EditLike = EditLike> = FileWritingTool & { edit?: E; status?: string }
+export type TurnTool<E extends EditLike = EditLike> = FileWritingTool & { edit?: E }
 
 /** A message of the transcript's presentation list: its calls, and its parts where it has them. */
 export interface TurnMessage<T extends TurnTool = TurnTool> {

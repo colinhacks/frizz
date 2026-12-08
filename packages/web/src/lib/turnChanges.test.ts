@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import type { TranscriptEdit, TranscriptToolCall } from "@frizz/shared"
 import type { ChatMessage } from "../hooks.ts"
 import { coalesceToolActivityMessages, editedFileCount } from "./toolActivity.ts"
-import { inTranscriptOrder, messageEditKeys, messageEdits, type TranscriptComment } from "./transcriptComments.ts"
+import { inTranscriptOrder, messageEditKeys, messageEdits, sentCommentEdit, type TranscriptComment } from "./transcriptComments.ts"
 import { leadOffset, leadProse, turnChanges } from "./turnChanges.ts"
 
 const edit = (file: string, old: string, next: string): TranscriptEdit => ({ file, old, new: next })
@@ -119,6 +119,18 @@ test("a multi-file codex patch lists every file it named, each under its own nam
     { file: "src/a.ts", tools: [patch] },
     { file: "src/b.ts", tools: [patch] },
   ])
+})
+
+test("a sent comment's location finds the scope its card carries: the run's first message, not the one the edit arrived in", () => {
+  // The cache edit arrived in e1, a tool-only message the transcript draws merged under e0.
+  const sent = [...turn, human("u1", "One note.")]
+  const lines = { quote: "Your edit to src/cache.ts, line 1", lines: [{ sign: "+" as const, text: "/** The cache. */" }] }
+  const [{ files }] = changes(turn)
+  const scoped = files.find((f) => f.file === "src/cache.ts")!.edits[0]
+  assert.deepEqual(sentCommentEdit(coalesceToolActivityMessages(sent).map((e) => e.message), "u1", lines), { sourceId: scoped.sourceId, editKey: scoped.key })
+  assert.equal(scoped.sourceId, "e0")
+  // Read off the raw messages, it names e1, which no card is drawn for.
+  assert.equal(sentCommentEdit(sent, "u1", lines)?.sourceId, "e1")
 })
 
 test("an edit after prose in its message sorts among that message's comments as one on its own card does", () => {
