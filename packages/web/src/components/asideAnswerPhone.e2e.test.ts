@@ -192,7 +192,17 @@ test("over a narrow window's modal drawer the panel scrolls, under a / menu too,
 test("on a phone, Ask aside from a comment's sheet keeps the answer up, and Back then closes it alone", {
   skip: !baseUrl || !slug,
   timeout: 120_000,
-}, async () => {
+}, () => askFromCommentSheet({ staleEntry: false }))
+
+// The comment sheet's Back lands on a stale entry and goes on past it: the answer waits for where that Back
+// stops, not for its first landing, or the step past the stale entry popped the answer's (review on
+// colinhacks/frizz#265).
+test("the same over a stale layer entry: the answer waits for the Back to stop, not just to land", {
+  skip: !baseUrl || !slug,
+  timeout: 120_000,
+}, () => askFromCommentSheet({ staleEntry: true }))
+
+async function askFromCommentSheet({ staleEntry }: { staleEntry: boolean }): Promise<void> {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
   const page = await browser.newPage()
@@ -202,6 +212,8 @@ test("on a phone, Ask aside from a comment's sheet keeps the answer up, and Back
     await preparePage(page)
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
     await openDrawer(page, "")
+    // An entry a closed layer left behind (a link out of it, a reload with it up), under the comment sheet's.
+    if (staleEntry) await page.evaluate(() => history.pushState({ ...(history.state ?? {}), frizzLayer: 1 }, ""))
     const cdp = await page.createCDPSession()
     const tap = async (selector: string) => {
       const at = await page.$eval(selector, (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
@@ -243,4 +255,4 @@ test("on a phone, Ask aside from a comment's sheet keeps the answer up, and Back
   } finally {
     await browser.close()
   }
-})
+}

@@ -146,7 +146,10 @@ export function useBackDismiss(onDismissed: () => void): (then?: () => void) => 
   const landed = useCallback(() => {
     if (!inFlightRef.current) return
     inFlightRef.current = false
-    backLanded()
+    // Landed on an entry a closed layer left behind, the Back is still going: stepOffStaleLayerEntries
+    // steps on past it, and an entry pushed now is the one that step pops. Wait for where it stops.
+    if (onStaleLayerEntry()) afterBack(backLanded)
+    else backLanded()
   }, [])
 
   const finish = useCallback(() => {
