@@ -100,8 +100,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
     assert.equal(await kept(page), "console", "arriving on the Console keeps it as home")
 
     // No project has run a thread: the Console is the centred first-task box, not a sidebar beside an empty
-    // inbox. Its status row leads with the house (after the project sidebar's show/hide button), and the
-    // project chip rides inside the box once the project list has answered.
+    // inbox. Its status row leads with the house, and the project chip rides inside the box once the project
+    // list has answered.
     await page.waitForSelector("[data-composer-box] [data-console-project-chip]")
     const firstTask = await page.evaluate(() => {
       const box = document.querySelector("[data-composer-box]")!.getBoundingClientRect()
@@ -109,12 +109,7 @@ test("no switcher: the grid links to the Console once there are two projects, an
         sidebar: document.querySelector("[data-console-sidebar]") !== null,
         heading: [...document.querySelectorAll("h2")].some((h) => h.textContent === "What should the agent do?"),
         centreOffset: (box.left + box.right) / 2 - innerWidth / 2,
-        // The row's marks, left to right: the project sidebar's show/hide button leads wherever the rail could
-        // stand (StatusRow.tsx ProjectRailToggle), and the house comes straight after it.
-        houseLeads: (() => {
-          const marks = [...document.querySelectorAll("[data-status-row] a, [data-status-row] button")]
-          return marks[0]!.matches("[data-project-rail-toggle]") && marks[1]!.matches("a[aria-label='Projects']")
-        })(),
+        houseLeads: document.querySelector("[data-status-row]")!.firstElementChild!.matches("a[aria-label='Projects']"),
         chipInBox: document.querySelector("[data-composer-box] [data-console-project-chip]") !== null,
         chipInRow: document.querySelector("[data-status-row] [data-console-project-chip]") !== null,
       }

@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type DragEvent as DragEvent_, type KeyboardEvent as KeyboardEvent_, type MouseEvent as MouseEvent_, type PointerEvent as PointerEvent_, type ReactNode } from "react"
-import { Copy, ExternalLink, House, Plus, Settings as SettingsIcon } from "lucide-react"
+import { Copy, ExternalLink, House, PanelLeftClose, PanelLeftOpen, Plus, Settings as SettingsIcon } from "lucide-react"
 import { Link, useLocation } from "react-router"
 import { CountBadge, countBadgeWidth } from "./CountBadge.tsx"
 import { pauseWhileOffscreen } from "../lib/offscreenPause.ts"
 import { isGridAddress } from "../lib/router.ts"
-import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
+import type { ProjectCard, ProjectRailCounts, Settings } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
@@ -39,7 +39,9 @@ import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
-import { useProjectRailLabeled, useProjectRailShowing, type ProjectRailStyle } from "../lib/projectRail.ts"
+import { useProjectRailCanStand, useProjectRailLabeled, useProjectRailShowing, type ProjectRailStyle } from "../lib/projectRail.ts"
+import { settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
+import { EdgeKnob } from "./EdgeKnob.tsx"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
@@ -1152,6 +1154,7 @@ export function ProjectRail() {
         </Tooltip>
       ) : null}
       <RailFoot labeled={labeled} />
+      <ProjectRailEdgeToggle shown />
       {addProject?.dialog}
       {menu ? <RailProjectMenu key={menu.key} project={menu.project} x={menu.x} y={menu.y} home={homeDirOf(data)} /> : null}
     </nav>
@@ -1200,6 +1203,67 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
       </Menu>
       {actions.host}
     </>
+  )
+}
+
+/** This page's settings entry: what the rail reads (lib/projectRail.ts) and what the toggle below writes. */
+const SETTINGS_KEY = settingsQuery(undefined).queryKey
+
+/**
+ * SHOW OR HIDE THE PROJECT SIDEBAR (maintainer 2026-12-07: "We should probably add some way to hide the
+ * project sidebar"): the knob on its line that every column hides with (EdgeKnob.tsx), wherever the rail
+ * could stand (lib/projectRail.ts useProjectRailCanStand: 800px and up, never a phone, never the grid).
+ * Shown, it is on the rail's right border, and the nav carries it, so it follows the column between names
+ * and squares. Hidden, the rail is not mounted, and RootLayout (routes.tsx) draws it on the window's left
+ * edge, the line the rail would stand on, with the dot inside the window and the open knob 2px in from it.
+ * It led the status row for a day (maintainer 2026-12-08: "shouldn't be to the upper left of the prompt box").
+ *
+ * It flips the machine setting Settings' "Project sidebar" sets, and Off keeps the style for when the rail
+ * comes back. It writes the latest settings the cache holds, read at the click, never a draft held since it
+ * mounted: every save is a WHOLE Settings object, and a draft seeded an hour ago would put back everything
+ * changed in Settings since. The rail reads the same cache entry, so it is written first and the rail goes
+ * on the click, not a round trip later.
+ */
+export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
+  const canStand = useProjectRailCanStand()
+  const queryClient = useQueryClient()
+  // Both places are the layout's, outside every <ProjectScope>, so its saves and the entry it writes are this
+  // page's, the same `["settingsGet"]` the rail reads.
+  const { queue } = useSettingsAutosave()
+  if (!canStand) return null
+  return (
+    <EdgeKnob
+      icon={shown ? PanelLeftClose : PanelLeftOpen}
+      label={shown ? "Hide project sidebar" : "Show project sidebar"}
+      side="right"
+      data-project-rail-toggle={shown ? "shown" : "hidden"}
+      onToggle={() => {
+        const current = queryClient.getQueryData<Settings>(SETTINGS_KEY)
+        if (!current) return
+        const next = { ...current, projectRail: !shown }
+        queryClient.setQueryData<Settings>(SETTINGS_KEY, next)
+        queue(next)
+      }}
+      // Shown, the dot is centered on the nav's border, its outermost pixel, as the pane's knobs are on theirs,
+      // but the button reaches only OUTWARD, 13px over the page: inside the line stand the rail's own rows and
+      // squares, each of which owns the column's full width (railSettings.e2e.test.ts scanColumn), and a click
+      // on the edge of a badge at mid-height would otherwise hide the rail. So the dot starts at the button's
+      // left edge, which is the nav's outer edge, and moves left by half its width and the half pixel to the
+      // line's center: 4.5px at rest and 13.5px open, on the size's own curve, so its center holds still as
+      // it opens. The half of it over the rail takes the pointer only while the knob is open. (An absolute
+      // child's `right` counts from inside the nav's border, so -14px puts the button's right edge 13px past
+      // the nav's.)
+      // Hidden, the line is the window's edge: a 16px hit area there, inside the board's 16px inset, the dot
+      // against the edge and the open knob 2px in from it, so it opens whole.
+      // On both lines, in full screen, it stands over 56px of the strip that peeks the sidebar
+      // (ThreadPane.tsx `data-pane-edge`), which keeps the rest of the window's height.
+      className={shown
+        ? "absolute -right-[14px] top-1/2 w-[13px] -translate-y-1/2 justify-items-start"
+        : `fixed left-0 top-1/2 ${Z_CHROME} w-4 -translate-y-1/2 justify-items-start`}
+      knobClassName={shown
+        ? "-translate-x-[4.5px] pointer-events-none group-hover:pointer-events-auto group-hover:-translate-x-[13.5px] group-focus-visible:-translate-x-[13.5px]"
+        : "group-hover:translate-x-[2px] group-focus-visible:translate-x-[2px]"}
+    />
   )
 }
 

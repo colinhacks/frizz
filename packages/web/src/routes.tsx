@@ -6,7 +6,7 @@ import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, usePar
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
 import { ProjectGrid } from "./components/ProjectGrid.tsx"
-import { ProjectRail, railInsetClass } from "./components/ProjectRail.tsx"
+import { ProjectRail, ProjectRailEdgeToggle, railInsetClass } from "./components/ProjectRail.tsx"
 import { StandaloneThreadPage } from "./components/lazySurfaces.tsx"
 import { TooltipProvider } from "./components/Tooltip.tsx"
 import { PageHosts } from "./components/PageHosts.tsx"
@@ -67,13 +67,16 @@ function RootLayout() {
   return (
     <TooltipProvider>
       {/* Outside the <Outlet/> on purpose: this is the element that must survive the navigation.
-          On by default since 2026-11-30 (it was opt-in before). Turned off, the way back is the
-          status bar's home crumb (StatusRow's home button). */}
+          On by default since 2026-11-30 (it was opt-in before). Turned off, the way to the projects is the
+          status bar's home crumb (StatusRow's home button), and the rail's knob stays on the window's edge
+          to bring it back (ProjectRail.tsx ProjectRailEdgeToggle), wherever the rail could stand. */}
       {railOn ? (
         <div className={railVisible ? "contents" : "hidden"}>
           <ProjectRail />
         </div>
-      ) : null}
+      ) : (
+        <ProjectRailEdgeToggle />
+      )}
       {/* `data-page-root` names the page for the page lock's root pin (lib/pageScrollLock pinPageRoot),
           which lifts it by the reader's offset. Named, not found by position: the rail's wrapper above is
           `#root`'s first child whenever the rail is on. */}

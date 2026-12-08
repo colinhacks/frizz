@@ -28,7 +28,7 @@ import { MissingThread } from "./MissingThread.tsx"
 import { SidePane, ThreadView } from "./lazySurfaces.tsx"
 import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
-import { Tooltip } from "./Tooltip.tsx"
+import { EdgeKnob } from "./EdgeKnob.tsx"
 import { layoutVars, RAIL_WIDTH, THREAD_WIDTH_PX } from "../lib/fullLayout.ts"
 import { matchesShortcut, shortcutHint, targetOwnsKeys } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -390,34 +390,27 @@ function PaneThread({ slug, parked, folded, wide, threadPx }: { slug: string; pa
   )
 }
 
-// THE CONTROLS ON THE LINES (maintainer 2026-11-09, of a mock page of them: "K5, let's lock it in"). An 8px
-// dot centred on each line between the thread and what stands beside it, which opens under the pointer into
-// a knob holding the panel icon. They belong to the line, not to the transcript ("setting this control
-// inside of the content column itself doesn't make semantic sense"), so the dot's centre is the line's;
-// the open knob lies half over the thread's empty margin, clear of the text, and half over the 16px inset
-// of the column beside it. The left one is the pane's way to full screen: its header has no door (2026-12-04).
+// The thread's two lines carry the knobs (EdgeKnob.tsx). The open knob lies half over the thread's empty
+// margin, clear of the text, and half over the 16px inset of the column beside it. The left one is the pane's
+// way to full screen: its header has no door (2026-12-04).
 function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hidden: boolean; onToggle: () => void }) {
   const label = `${hidden ? "Show" : "Hide"} ${side === "left" ? "sidebar" : "artifacts"}`
   // The left one is ⌘\ by another name (PaneLayout's handler), and says so.
   const keys = useShortcutContext()
-  const Icon = side === "left" ? (hidden ? PanelLeftOpen : PanelLeftClose) : (hidden ? PanelRightOpen : PanelRightClose)
+  const icon = side === "left" ? (hidden ? PanelLeftOpen : PanelLeftClose) : (hidden ? PanelRightOpen : PanelRightClose)
   return (
-    <Tooltip label={label} side={side} shortcut={side === "left" ? shortcutHint("fullScreen", keys) : null}>
-      <button
-        type="button"
-        data-pane-edge-toggle={side}
-        aria-label={label}
-        onClick={onToggle}
-        // The column's border is its outermost pixel, so the line's centre is half a pixel inside its edge.
-        className={`group absolute top-1/2 z-10 grid h-14 w-[26px] -translate-y-1/2 place-items-center outline-none ${
-          side === "left" ? "-left-[12.5px] [view-transition-name:pane-edge-left]" : "-right-[12.5px] [view-transition-name:pane-edge-right]"
-        }`}
-      >
-        <span className="grid size-2 place-items-center overflow-hidden rounded-full border border-border-strong bg-elevated text-fg transition-[width,height] duration-150 ease-out group-hover:size-[26px] group-focus-visible:size-[26px]">
-          <Icon aria-hidden size={14} strokeWidth={1.75} className="shrink-0 opacity-0 transition-opacity duration-100 group-hover:opacity-100 group-focus-visible:opacity-100" />
-        </span>
-      </button>
-    </Tooltip>
+    <EdgeKnob
+      icon={icon}
+      label={label}
+      side={side}
+      shortcut={side === "left" ? shortcutHint("fullScreen", keys) : null}
+      onToggle={onToggle}
+      data-pane-edge-toggle={side}
+      // The column's border is its outermost pixel, so the line's center is half a pixel inside its edge.
+      className={`absolute top-1/2 z-10 w-[26px] -translate-y-1/2 ${
+        side === "left" ? "-left-[12.5px] [view-transition-name:pane-edge-left]" : "-right-[12.5px] [view-transition-name:pane-edge-right]"
+      }`}
+    />
   )
 }
 

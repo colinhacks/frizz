@@ -197,8 +197,8 @@ export function useProjectRailShowing(): boolean {
 
 /**
  * Could the rail stand HERE if it were on: a desktop window at the `columns` band or wider, on a page that
- * draws it. `useProjectRailShowing` is this and the setting; the status row's show/hide button
- * (StatusRow.tsx ProjectRailToggle) is drawn wherever this is true, so it is there whether the rail is on or off.
+ * draws it. `useProjectRailShowing` is this and the setting; the rail's show/hide knob
+ * (ProjectRail.tsx ProjectRailEdgeToggle) is drawn wherever this is true, so it is there whether the rail is on or off.
  */
 export function useProjectRailCanStand(): boolean {
   const phone = useIsMobile()
