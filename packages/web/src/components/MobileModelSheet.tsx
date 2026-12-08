@@ -16,6 +16,7 @@ import {
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
 import { effortLabel } from "../lib/options.ts"
+import { notInstalledSummary, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -124,12 +125,14 @@ export function MobileModelSheet({
   onValueChange,
   onClose,
   upgrade,
+  notInstalled = [],
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
   onValueChange: (selection: ProfileGridSelection) => void
   onClose: () => void
   upgrade?: ProfileGridUpgrade
+  notInstalled?: readonly NotInstalledAgent[]
 }) {
   const [draft, setDraft] = useState<Partial<ProfileGridSelection>>(() => ({ ...value }))
   // Which groups are open: a grid group's "Other models", a dropdown group's whole list. Each opens on
@@ -494,6 +497,7 @@ export function MobileModelSheet({
             {groups.every((group) => profileGridAllOptions(group).length === 0) && (
               <div className="px-[18px] py-3 text-[14px] text-muted [font-variant-caps:normal]">No models available</div>
             )}
+            {notInstalled.length > 0 && <NotInstalledSection agents={notInstalled} />}
           </div>
           {/* A thread whose model has a newer edition says so under the list, where it stays in view. */}
           {upgrade && (
@@ -527,6 +531,49 @@ export function MobileModelSheet({
   )
 }
 
+// The desktop menu's foot row (ProfileGridSelector NotInstalledRow) on the phone: the same line, folded
+// like a group's "Other models", opening onto each agent linked to its install page.
+function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div data-mobile-model-not-installed className="border-t border-border">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+        className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover"
+      >
+        <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted">
+          {/* Wraps rather than truncates: cut at a phone's width, the line lost its "and 7 more". */}
+          <span className="min-w-0 flex-1 py-2.5">{notInstalledSummary(agents)}</span>
+          <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </span>
+      </button>
+      {open && (
+        <ul aria-label="Supported agents not installed here" className="pb-2">
+          <li className="px-[18px] pb-1 text-[13px] leading-[18px] text-muted">Install one and it joins this menu</li>
+          {agents.map((agent) => {
+            const body = (
+              <>
+                <span className="min-w-0 flex-1 truncate">{agent.label}</span>
+                <code className="shrink-0 font-mono text-[13px] normal-case tracking-normal text-muted [font-variant-caps:normal]">{agent.command}</code>
+              </>
+            )
+            const row = "flex min-h-[44px] w-full items-baseline gap-3 px-[18px] py-3 text-[15px] text-fg/90 no-underline"
+            return (
+              <li key={agent.id}>
+                {agent.homepage
+                  ? <a href={agent.homepage} target="_blank" rel="noopener noreferrer" className={`${row} active:bg-hover`}>{body}</a>
+                  : <div className={row}>{body}</div>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // What the desktop menu writes beside the provider's name, on the group's heading here. Under the group's last
 // model it read as that model's caption.
 function GroupMarks({ group }: { group: ProfileGridGroup }) {
@@ -553,6 +600,7 @@ export function PhoneProfileSelector({
   disabled = false,
   runningModelLabel,
   upgrade,
+  notInstalled,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -564,6 +612,7 @@ export function PhoneProfileSelector({
   disabled?: boolean
   runningModelLabel?: string
   upgrade?: ProfileGridUpgrade
+  notInstalled?: readonly NotInstalledAgent[]
 }) {
   const [open, setOpenState] = useState(false)
   // Inside the thread bar's toolbar, keep the bar open while the sheet is up (PhoneBarHoldContext).
@@ -617,6 +666,7 @@ export function PhoneProfileSelector({
             onValueChange={onValueChange}
             onClose={() => setOpen(false)}
             upgrade={upgrade}
+            notInstalled={notInstalled}
           />
         )}
       </SheetPresence>

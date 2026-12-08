@@ -19,25 +19,27 @@ export interface AcpAgentSpec {
   /** Executable name (looked up on PATH) or an absolute path. */
   command: string
   args: string[]
+  /** The vendor's install page, from the registry entry's `website` (the model menu links a missing agent to it). */
+  homepage?: string
 }
 
 export const ACP_AGENT_CATALOGUE: readonly AcpAgentSpec[] = [
-  { id: "opencode", label: "OpenCode", command: "opencode", args: ["acp"] },
-  { id: "cursor", label: "Cursor agent", command: "cursor-agent", args: ["acp"] },
-  { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--acp"] },
-  { id: "copilot", label: "GitHub Copilot CLI", command: "copilot", args: ["--acp"] },
-  { id: "kilo", label: "Kilo", command: "kilo", args: ["acp"] },
-  { id: "qwen", label: "Qwen Code", command: "qwen", args: ["--acp"] },
-  { id: "kimi", label: "Kimi CLI", command: "kimi", args: ["acp"] },
+  { id: "opencode", label: "OpenCode", command: "opencode", args: ["acp"], homepage: "https://opencode.ai" },
+  { id: "cursor", label: "Cursor agent", command: "cursor-agent", args: ["acp"], homepage: "https://cursor.com/docs/cli/acp" },
+  { id: "gemini", label: "Gemini CLI", command: "gemini", args: ["--acp"], homepage: "https://geminicli.com" },
+  { id: "copilot", label: "GitHub Copilot CLI", command: "copilot", args: ["--acp"], homepage: "https://github.com/features/copilot/cli/" },
+  { id: "kilo", label: "Kilo", command: "kilo", args: ["acp"], homepage: "https://kilo.ai/" },
+  { id: "qwen", label: "Qwen Code", command: "qwen", args: ["--acp"], homepage: "https://qwenlm.github.io/qwen-code-docs/en/users/overview" },
+  { id: "kimi", label: "Kimi CLI", command: "kimi", args: ["acp"], homepage: "https://moonshotai.github.io/kimi-cli/" },
   // `grok agent stdio` is ACP over stdio (registry: `npx @xai-official/grok agent stdio`); verified
   // live 2026-09-16 against grok 1.0.13 — it mounted the probe MCP server and called its tool.
-  { id: "grok", label: "Grok Build", command: "grok", args: ["agent", "stdio"] },
+  { id: "grok", label: "Grok Build", command: "grok", args: ["agent", "stdio"], homepage: "https://x.ai/cli" },
   // pi has no native ACP mode; `pi-acp` is its registry wrapper and takes no arguments.
-  { id: "pi", label: "pi", command: "pi-acp", args: [] },
+  { id: "pi", label: "pi", command: "pi-acp", args: [], homepage: "https://github.com/svkozak/pi-acp" },
 ]
 
 /** What the operator writes under `settings.acpAgents`: the spec with `args` optional. */
-export type AcpAgentInput = Omit<AcpAgentSpec, "args"> & { args?: readonly string[] }
+export type AcpAgentInput = Omit<AcpAgentSpec, "args" | "homepage"> & { args?: readonly string[] }
 
 export interface ResolvedAcpAgent extends AcpAgentSpec {
   /** The absolute executable, when it was found. */

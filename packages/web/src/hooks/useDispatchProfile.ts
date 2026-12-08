@@ -10,6 +10,7 @@ import { useOpencodeModels } from "./useOpencodeModels.ts"
 import { useAcpAgentModels, type AcpAgentModelLists } from "./useAcpAgentModels.ts"
 import type { opencodeProfileGroup } from "../lib/opencodeProfile.ts"
 import { useAntigravityInstalled, useAntigravityModels } from "./useAntigravityModels.ts"
+import { notInstalledAgents, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import type { antigravityProfileGroup } from "../lib/antigravityProfile.ts"
 import {
   applyDispatchPreferenceUpdate,
@@ -52,6 +53,8 @@ export function useDispatchProfile(): {
   // read only once Antigravity is chosen or its list is opened (hooks/useAntigravityModels.ts), and the
   // saved profile.
   antigravity: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean }
+  // The agents Frizz can run that are not on the server's PATH, which the model menu names at its foot.
+  notInstalled: readonly NotInstalledAgent[]
   loadError: boolean
   saveProfile: (update: SetDispatchPreferenceInput) => void
 } {
@@ -149,6 +152,9 @@ export function useDispatchProfile(): {
     [claudeSignedOut, codexSignedOut],
   )
 
+  const antigravityAnswer = antigravityInstalled.settled ? antigravityInstalled.installed : undefined
+  const notInstalled = useMemo(() => notInstalledAgents(acpList, antigravityAnswer), [acpList, antigravityAnswer])
+
   return {
     resolved,
     codexList,
@@ -161,6 +167,7 @@ export function useDispatchProfile(): {
     opencode,
     acp,
     antigravity,
+    notInstalled,
     loadError: preferences.isError || codexModels.isError,
     saveProfile: preference.mutate,
   }

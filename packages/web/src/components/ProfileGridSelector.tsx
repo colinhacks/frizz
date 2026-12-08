@@ -35,6 +35,7 @@ import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
+import { notInstalledSummary, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups: "a grade-out version after the model name in the left
@@ -104,6 +105,9 @@ type ProfileGridSelectorProps = {
   // stands alone on a panel's surface (the GitHub picker's settings) rather than in a row of controls.
   // The default transparent trigger with a half-strength border vanished into a popover's fill.
   field?: boolean
+  // The agents Frizz can run that this machine has not installed (lib/notInstalledAgents.ts), named in one
+  // quiet row at the menu's foot. The dispatch surfaces pass it; a live thread cannot change agent.
+  notInstalled?: readonly NotInstalledAgent[]
 }
 
 // ONE selector, two presentations. Below the phone breakpoint the grid popover gives way to a chip and
@@ -132,6 +136,7 @@ function DesktopProfileGridSelector({
   runningModelLabel,
   upgrade,
   field = false,
+  notInstalled = [],
 }: ProfileGridSelectorProps) {
   const joined = usePromptControlCell()
   const [open, setOpen] = useState(false)
@@ -493,6 +498,12 @@ function DesktopProfileGridSelector({
           {selections.length === 0 && (
             <div className="px-2 py-1.5 text-muted-60">No profiles available</div>
           )}
+          {notInstalled.length > 0 && (
+            <>
+              <RadixMenu.Separator className="my-1 h-px bg-border" />
+              <NotInstalledRow agents={notInstalled} typography={typography} menuZClass={menuZClass} />
+            </>
+          )}
           {upgrade && (
             <>
               <RadixMenu.Separator className="my-1 h-px bg-border" />
@@ -753,6 +764,58 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
           </RadixMenu.Portal>
         </RadixMenu.Sub>
       )}
+    </div>
+  )
+}
+
+// The menu's foot: the agents Frizz supports that this machine lacks, as one quiet row whose submenu links
+// each to its install page. Read-only, like the "Other models" row it is drawn after the fashion of, and in a
+// submenu so the grid above never grows by nine rows the operator cannot pick.
+function NotInstalledRow({ agents, typography, menuZClass }: {
+  agents: readonly NotInstalledAgent[]
+  typography: string
+  menuZClass: string
+}) {
+  const subContent = `profile-grid-submenu ${menuZClass} ${OPAQUE_SURFACE_BASE} max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[11rem] max-w-[min(20rem,calc(100vw-1rem))] overflow-y-auto rounded-lg p-1 ${typography}`
+  const item = `flex w-full min-w-0 cursor-pointer select-none items-baseline gap-3 rounded-md px-2 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg data-[disabled]:cursor-default ${typography}`
+  const summary = notInstalledSummary(agents)
+  return (
+    // `w-0 min-w-full`: the grid sets the menu's width, and this row truncates inside it rather than widening it.
+    <div data-profile-grid-not-installed="" className="flex w-0 min-w-full py-0.5 pl-[1px]">
+      <RadixMenu.Sub>
+        <RadixMenu.SubTrigger
+          aria-label="Supported agents not installed here"
+          title={summary}
+          className={`profile-grid-dropdown ${PROFILE_GRID_CELL_CLASS} min-w-0 max-w-full gap-[3px] text-muted-65 data-[state=open]:border-border data-[state=open]:bg-panel-2 data-[state=open]:text-fg`}
+        >
+          <span className="min-w-0 truncate">{summary}</span>
+          <ChevronDown aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+        </RadixMenu.SubTrigger>
+        <RadixMenu.Portal>
+          <RadixMenu.SubContent data-scroll-view="one" sideOffset={6} alignOffset={-4} collisionPadding={8} aria-label="Supported agents not installed here" className={subContent}>
+            <RadixMenu.Label className="px-2 pb-1 pt-1 text-left text-muted-60">Install one and it joins this menu</RadixMenu.Label>
+            {agents.map((agent) => {
+              const body = (
+                <>
+                  <span className="min-w-0 flex-1 truncate">{agent.label}</span>
+                  <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{agent.command}</code>
+                </>
+              )
+              return agent.homepage ? (
+                <RadixMenu.Item key={agent.id} asChild className={item}>
+                  <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs \`${agent.command}\` from PATH`}>
+                    {body}
+                  </a>
+                </RadixMenu.Item>
+              ) : (
+                <RadixMenu.Item key={agent.id} disabled className={item} title={`Frizz runs \`${agent.command}\` from PATH`}>
+                  {body}
+                </RadixMenu.Item>
+              )
+            })}
+          </RadixMenu.SubContent>
+        </RadixMenu.Portal>
+      </RadixMenu.Sub>
     </div>
   )
 }

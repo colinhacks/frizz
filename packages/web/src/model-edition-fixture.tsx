@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { CODEX_MODELS_FALLBACK, type AcpAgent, type AcpAgentModels, type AntigravityModels, type ClaudeModel, type CodexModel, type OpencodeModel, type OpencodeModels } from "@frizz/shared"
 import { ProfileGridSelector, type ProfileGridUpgrade } from "./components/ProfileGridSelector.tsx"
 import { dispatchProfileGroups } from "./lib/dispatchPreferences.ts"
+import { notInstalledAgents } from "./lib/notInstalledAgents.ts"
 import "./styles.css"
 
 // The Claude EDITION surfaces, in every state, for screenshots and the optical passes:
@@ -17,6 +18,8 @@ import "./styles.css"
 //                     loading, as `useOpencodeModels` behaves. The phone sheet's folded OpenCode row, its
 //                     provider headings and its pinned effort footer are judged on it.
 //   ?acp=2          — two installed ACP agents beside the rest, each a folded dropdown group on the phone.
+//   ?missing=1      — the dispatch menu's foot row naming the agents this machine has not installed: no
+//                     Antigravity, and the ACP catalog's agents absent from PATH (lib/notInstalledAgents.ts).
 //   ?theme=light|dark. Sans always: the app pins `data-font="sans"` and a fixture that leaves it unset
 //   renders the mono default nobody sees.
 
@@ -52,6 +55,20 @@ const acpAgents: AcpAgent[] = [
     { id: "gemini", label: "Gemini CLI", command: "gemini", available: true },
   ].slice(0, acpCount),
 ]
+
+// The server's ACP catalog as a machine with none of it installed answers (server/backend/acp-agents.ts).
+const notInstalled = params.get("missing") === "1"
+  ? notInstalledAgents([
+      { id: "cursor", label: "Cursor agent", command: "cursor-agent", homepage: "https://cursor.com/docs/cli/acp" },
+      { id: "gemini", label: "Gemini CLI", command: "gemini", homepage: "https://geminicli.com" },
+      { id: "copilot", label: "GitHub Copilot CLI", command: "copilot", homepage: "https://github.com/features/copilot/cli/" },
+      { id: "kilo", label: "Kilo", command: "kilo", homepage: "https://kilo.ai/" },
+      { id: "qwen", label: "Qwen Code", command: "qwen", homepage: "https://qwenlm.github.io/qwen-code-docs/en/users/overview" },
+      { id: "kimi", label: "Kimi CLI", command: "kimi", homepage: "https://moonshotai.github.io/kimi-cli/" },
+      { id: "grok", label: "Grok Build", command: "grok", homepage: "https://x.ai/cli" },
+      { id: "pi", label: "pi", command: "pi-acp", homepage: "https://github.com/svkozak/pi-acp" },
+    ].map((agent) => ({ ...agent, available: false })), false)
+  : []
 
 // The ids `opencode models` printed on the machine the phone sheet was measured on (2026-12-01): 50 from
 // the `opencode` provider and 30 from `opencode-go`, many of them the same model under both.
@@ -210,6 +227,7 @@ function Fixture() {
             runningModelLabel={view === "thread" && state !== "current" && !upgraded ? "Opus 5" : undefined}
             upgrade={upgrade}
             agentSettings={view === "dispatch"}
+            notInstalled={view === "dispatch" ? notInstalled : undefined}
           />
         </div>
       </section>
