@@ -51,6 +51,7 @@ function plausible(procedure: string, body: any): unknown {
     case "dropOwnBoardWatch": return { dropped: true, watches: [] }
     case "listOwnBoardWatches": return { watches: [] }
     case "setOwnThreadTitle": return { accepted: true, title: body.title }
+    case "editThreadLabels": return { slug: body.slug, title: "Fix the resolver", labels: [...new Set([...(body.add ?? [])])].sort() }
     case "takeoverThread": return { slug: body.source, title: "Fix the resolver", handoffPath: "/tmp/handoff.md", orientation: `You have taken over «Fix the resolver» (\`${body.source}\`).` }
     case "mcpReload": return { backend: "claude", agent: "Claude Code", supported: true, thread: { added: [], removed: [], changed: [], unchanged: 0, errors: {}, unapproved: [] }, others: { reloaded: 0, stale: 0, failed: 0 }, servers: [] }
     case "ask": return { registered: body.questions.map((q: any, i: number) => ({ id: `qst_${i}`, spec: q, ...(q.secret ? { secretPath: "/tmp/a dir/secret" } : {}) })) }
@@ -524,6 +525,42 @@ test("`threads` lists a board by band, marks the caller, reads a project out of 
     const json = await run(["threads", "--json"], { env: { FRIZZ_STATE_DIR: fake.stateDir } })
     assert.equal(json.code, 0, json.stderr)
     assert.deepEqual(JSON.parse(json.stdout), listing)
+  } finally {
+    fake.close()
+  }
+})
+
+// `label` files names on this thread, or on another named by `--thread`; several bare words are several labels,
+// and `list` reads the board's labels off the listing, Done included.
+test("`label` adds and removes on this thread or another, takes several words, and lists the board's labels", async () => {
+  const listing = {
+    project: { slug: "frizz", id: "proj-1", name: "frizz" },
+    threads: [
+      { slug: "the-caller", title: "List the threads", band: "active", runtime: "running", questions: 0, subAgents: 0, shells: 0, watches: [], labels: ["bug", "ui"] },
+      { slug: "old-fix", title: "Old fix", band: "done", runtime: "turn-idle", questions: 0, subAgents: 0, shells: 0, watches: [], labels: ["bug"] },
+    ],
+    counts: { rested: 0, active: 1, snoozed: 0, done: 1 },
+  }
+  const fake = await fakeFrizz((procedure) => (procedure === "listThreads" ? { result: listing } : undefined))
+  try {
+    const add = await run(["label", "add", "bug", "needs repro"], { env: worker(fake, "the-caller") })
+    assert.equal(add.code, 0, add.stderr)
+    assert.deepEqual(fake.seen.at(-1), { url: "/_frizz/proj-1/rpc/editThreadLabels", body: { slug: "the-caller", add: ["bug", "needs repro"] } })
+    assert.equal(add.stdout, "This thread now carries: bug, needs repro.\n")
+
+    const other = await run(["label", "rm", "bug", "--thread", "http://localhost:9393/project/frizz/thread/old-fix"], { env: worker(fake, "the-caller") })
+    assert.equal(other.code, 0, other.stderr)
+    assert.deepEqual(fake.seen.at(-1)?.body, { slug: "old-fix", remove: ["bug"] })
+    assert.match(other.stdout, /^«Fix the resolver» \(`old-fix`\) now carries: no labels\.\n$/)
+
+    const list = await run(["label", "list"], { env: worker(fake, "the-caller") })
+    assert.equal(list.code, 0, list.stderr)
+    assert.deepEqual(fake.seen.at(-1)?.body, { all: true })
+    assert.equal(list.stdout, "This thread carries: bug, ui.\n\nLabels on the board, Done included:\n  bug  (2 threads)\n  ui  (1 thread)\n")
+
+    const bare = await run(["label", "add"], { env: worker(fake, "the-caller") })
+    assert.equal(bare.code, 1)
+    assert.match(bare.stderr, /needs at least one label name/)
   } finally {
     fake.close()
   }
