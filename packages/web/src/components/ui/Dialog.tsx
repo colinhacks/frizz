@@ -65,7 +65,9 @@ export function Dialog({
     contentRef.current = node
     setPanel(node)
   }, [])
-  useKeepTop(panel)
+  // A caller that sets the height itself (the folder browser's `h-[…]`, a phone keyboard's `style.height`) keeps it.
+  const glides = style?.height === undefined && !/(^|\s)h-/.test(className)
+  useGlideHeight(panel, glides)
   // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
   const openerRef = useRef<Element | null>(null)
   useEffect(() => {
@@ -82,6 +84,7 @@ export function Dialog({
           data-sheet-phase={phase}
           onTransitionEnd={onTransitionEnd}
           aria-modal="true"
+          data-dialog-glide={glides ? "" : undefined}
           style={style}
           // Leaving, it is still Radix's top layer until it unmounts: an Escape then is for what is under it.
           onEscapeKeyDown={(event) => (phase === "leaving" ? event.preventDefault() : handleDialogEscape(event))}
@@ -108,7 +111,7 @@ export function Dialog({
             event.stopPropagation()
             button.click()
           }}
-          className={`dialog-panel fixed left-1/2 top-[var(--dialog-top,50%)] ${Z_DIALOG} flex -translate-x-1/2 translate-y-[var(--dialog-lift,-50%)] flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
+          className={`dialog-panel fixed left-1/2 top-1/2 ${Z_DIALOG} flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-panel shadow-2xl shadow-shadow-ink/50 outline-none ${className}`}
         >
           {/* The × is the dialog's one way to answer nothing: no footer carries a Cancel beside it (maintainer
               2026-11-24, held by lib/dialogFooter.guard.test.ts). So under a finger its 23px box takes a 44px
@@ -131,7 +134,7 @@ export function Dialog({
           </header>
           {/* A dialog shows one view, or pages through several and names the one it shows (`scrollKey`): the key
               remounts the body at its top, as MobileBottomSheet's `scrollKey` does (scrollViews.guard.test.ts). */}
-          {children != null && <div key={scrollKey ?? "one"} className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
+          {children != null && <div key={scrollKey ?? "one"} data-dialog-body="" className="min-h-0 flex-1 overflow-y-auto">{children}</div>}
           {footer && (
             <footer className={`flex shrink-0 items-center justify-end gap-2 px-4 py-3 ${children != null ? "border-t border-border" : ""}`}>
               {footer}
@@ -143,56 +146,79 @@ export function Dialog({
   )
 }
 
-/** The gap kept between a dialog that has grown and the window's top and bottom edges. */
-const EDGE_PX = 16
-
 /**
- * THE DIALOG'S TOP STAYS WHERE IT OPENED, and a change of height moves only its foot. It opens centered, as
- * always; centered for good, every change of height moved its top by half the change, so its title, its ‹
- * and its × jumped under the pointer: a settings panel paging from its list (182px) to the icon's list
- * (346px) rose 82px, and a row that loaded late moved it again (ProjectActions.tsx). The top moves only for a
- * dialog grown past the window's foot, by as much as keeps it inside, and a window resized centers it anew.
+ * THE DIALOG GLIDES TO ITS NEW HEIGHT. It is centered with an auto height, so a page or a row that changed its
+ * height snapped the panel half that much up and half down in one frame: the project settings paging from
+ * their list (182px) to the icon's list (346px) jumped 82px each way (ProjectActions.tsx). Its height is now
+ * set to what its parts measure and moves there on the `.dialog-panel[data-dialog-glide]` transition
+ * (styles.css), still centered, and still capped by its `max-h`, past which the body scrolls as before.
  *
- * Through `--dialog-top` and `--dialog-lift`, which the panel's centering reads with 50% and -50% as their
- * fallbacks, so a caller that places its dialog itself (`phone:top-… phone:translate-y-0`) still wins, and
- * the first frame, laid out before this runs, is the centered one. A ResizeObserver reports after layout and
- * before paint, so the new top is drawn in the same frame as the new height.
+ * Measured from the parts, not the panel: a body whose box the panel has already sized reads that size back
+ * as its `scrollHeight`, and would never shrink. While it moves, the body hides its scrollbar, which would
+ * otherwise flash for the length of a glide that grows. A ResizeObserver reports after layout and before
+ * paint, so the first height is set in the frame the dialog is first drawn, with nothing to glide from.
  */
-function useKeepTop(panel: HTMLDivElement | null) {
+function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
   useLayoutEffect(() => {
-    if (!panel) return
-    let anchor: number | undefined
-    const place = () => {
-      // Layout height, before the entry's scale: the rect would read 2% short while it rises.
-      const height = panel.offsetHeight
-      const viewport = window.innerHeight
-      anchor ??= (viewport - height) / 2
-      const top = Math.max(EDGE_PX, Math.min(anchor, viewport - height - EDGE_PX))
-      // A dialog taller than the window stays centered, as it was.
-      if (height > viewport - 2 * EDGE_PX) {
-        panel.style.removeProperty("--dialog-top")
-        panel.style.removeProperty("--dialog-lift")
-        return
+    if (!panel || !enabled) return
+    const resize = new ResizeObserver(() => glide())
+    const watch = () => {
+      resize.disconnect()
+      resize.observe(panel)
+      for (const part of panel.children) {
+        if (part instanceof HTMLElement && part.hasAttribute("data-dialog-body")) {
+          for (const child of part.children) resize.observe(child)
+        } else resize.observe(part)
       }
-      panel.style.setProperty("--dialog-top", `${top}px`)
-      panel.style.setProperty("--dialog-lift", "0px")
     }
-    // Only for a window whose height changed: a `resize` that moves nothing would re-center a dialog that has
-    // grown, and jump it the way this exists to stop.
-    let viewportAt = window.innerHeight
-    const recenter = () => {
-      if (window.innerHeight === viewportAt) return
-      viewportAt = window.innerHeight
-      anchor = undefined
-      place()
+    // A page change remounts the body, and a row may come or go: what is watched follows.
+    const mutations = new MutationObserver(() => {
+      watch()
+      glide()
+    })
+    mutations.observe(panel, { childList: true })
+    let body: HTMLElement | null = null
+    const settle = (event: TransitionEvent) => {
+      // A glide cut short by the next one ends on that one's transitionend instead.
+      if (event.target === panel && event.propertyName === "height") body?.style.removeProperty("overflow-y")
     }
-    place()
-    const observer = new ResizeObserver(place)
-    observer.observe(panel)
-    window.addEventListener("resize", recenter)
+    panel.addEventListener("transitionend", settle)
+    panel.addEventListener("transitioncancel", settle)
+    let current: number | undefined
+    const glide = () => {
+      body = panel.querySelector<HTMLElement>(":scope > [data-dialog-body]")
+      let natural = panel.offsetHeight - panel.clientHeight
+      for (const part of panel.children) {
+        if (!(part instanceof HTMLElement)) continue
+        natural += part === body ? contentHeight(part) : part.offsetHeight
+      }
+      const cap = Number.parseFloat(getComputedStyle(panel).maxHeight)
+      const target = Math.round(Number.isFinite(cap) ? Math.min(natural, cap) : natural)
+      if (target === current) return
+      const first = current === undefined
+      current = target
+      // Only when it will glide: with reduced motion there is no transition to end, and the body would stay unscrollable.
+      if (!first && body && getComputedStyle(panel).transitionProperty.includes("height")) body.style.overflowY = "hidden"
+      panel.style.height = `${target}px`
+    }
+    watch()
+    glide()
     return () => {
-      observer.disconnect()
-      window.removeEventListener("resize", recenter)
+      resize.disconnect()
+      mutations.disconnect()
+      panel.removeEventListener("transitionend", settle)
+      panel.removeEventListener("transitioncancel", settle)
+      panel.style.removeProperty("height")
     }
-  }, [panel])
+  }, [panel, enabled])
+}
+
+/** The body's content, however tall the body's own box: from its top to the foot of its lowest child. */
+function contentHeight(body: HTMLElement): number {
+  let bottom = 0
+  for (const child of body.children) {
+    if (!(child instanceof HTMLElement)) continue
+    bottom = Math.max(bottom, child.offsetTop - body.offsetTop + child.offsetHeight + Number.parseFloat(getComputedStyle(child).marginBottom))
+  }
+  return bottom || body.scrollHeight
 }
