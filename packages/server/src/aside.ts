@@ -35,7 +35,8 @@ const ORIENTATION = [
   "This is a read-only aside: nothing you write here is added to that conversation, and the thread it",
   "belongs to carries on without seeing it. You can read files with Read, Grep and Glob, and nothing else:",
   "do not try to edit, run commands, or use frizzctl, and do not sign off with any fence. Answer the question",
-  "directly and briefly, in plain Markdown.",
+  "directly and briefly, in plain Markdown. The human cannot reply to this answer, so ask them nothing and",
+  "offer nothing: do not end on a question. Where a choice is theirs, name it and say which way you would go.",
 ].join(" ")
 
 /** What tells the page how an aside is going. */

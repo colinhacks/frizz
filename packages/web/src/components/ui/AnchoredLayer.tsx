@@ -68,8 +68,6 @@ export function AnchoredLayer({
   const marker = useRef<HTMLSpanElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const [reading, setReading] = useState<Reading | null>(null)
-  // react-remove-scroll marks <body> while any lock is held, the surface's included.
-  const [underLock] = useState(() => typeof document !== "undefined" && document.body.hasAttribute("data-scroll-locked"))
   const measure = useCallback(() => {
     const anchor = marker.current?.parentElement?.getBoundingClientRect()
     if (!anchor) return
@@ -100,13 +98,28 @@ export function AnchoredLayer({
       {reading &&
         createPortal(
           <div ref={layer} className={`pointer-events-auto fixed ${zClass}`} style={place(reading.anchor, reading.size, reading.viewport)}>
-            <RemoveScroll enabled={underLock && Boolean(dialogOf(marker.current))} shards={dialogShards(marker.current)} removeScrollBar={false} allowPinchZoom>
-              {children}
-            </RemoveScroll>
+            <PortaledScrollLock from={marker.current}>{children}</PortaledScrollLock>
           </div>,
           document.body,
         )}
     </>
+  )
+}
+
+/**
+ * The scroll lock a panel PORTALED out of a modal surface takes while that surface holds one (see IT TAKES
+ * THE SCROLL LOCK above), with the surface as its shard. `from` is any element inside the surface the panel
+ * opens from: its anchor, or the marker above. Also for a Radix popover's content (AsideAnswer), which is
+ * portaled the same way and meets the same lock: wrap what scrolls, and it renders a plain div that takes
+ * `className`.
+ */
+export function PortaledScrollLock({ from, className, children }: { from: HTMLElement | null; className?: string; children: ReactNode }) {
+  // react-remove-scroll marks <body> while any lock is held, the surface's included.
+  const [underLock] = useState(() => typeof document !== "undefined" && document.body.hasAttribute("data-scroll-locked"))
+  return (
+    <RemoveScroll enabled={underLock && Boolean(dialogOf(from))} shards={dialogShards(from)} removeScrollBar={false} allowPinchZoom className={className}>
+      {children}
+    </RemoveScroll>
   )
 }
 
