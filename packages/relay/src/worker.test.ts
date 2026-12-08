@@ -288,10 +288,15 @@ function liveBoard(listed: ListedSocket[] = [], stored: Record<string, unknown> 
   const board = new Board(state as unknown as DurableObjectState)
   return {
     board,
-    /** A board dialling in with `owner`'s key: the relay's half of its socket. */
-    async connect(owner: string, issuedAt: number): Promise<ListedSocket> {
+    /** A board dialling in with `owner`'s key, read from a claim of epoch `claimedAt`: the relay's half of its socket. */
+    async connect(owner: string, issuedAt: number, claimedAt?: number): Promise<ListedSocket> {
       await board.fetch(new Request("https://ada.frizz.sh/_relay/connect?h=x", {
-        headers: { upgrade: "websocket", [OWNER_HEADER]: owner, [ISSUED_HEADER]: String(issuedAt) },
+        headers: {
+          upgrade: "websocket",
+          [OWNER_HEADER]: owner,
+          [ISSUED_HEADER]: String(issuedAt),
+          ...(claimedAt !== undefined ? { [CLAIMED_AT_HEADER]: String(claimedAt) } : {}),
+        },
       }))
       return accepted.at(-1)!
     },
@@ -557,6 +562,35 @@ test("a stale KV claim epoch cannot kick a newer board (4003) or re-attach the o
   assert.equal(staleConnect.status, 401)
   // New owner is still connected and answers cleanly.
   assert.ok(connect)
+})
+
+test("a visitor held for the board on a stale claim never closes the board that comes back on a newer one", async () => {
+  // colinhacks/frizz#259, 2026-12-08: the first launch that bound a machine's ML-DSA key was closed with 4003
+  // ("this name now belongs to another key"), and the launcher stopped serving the name until a restart. A
+  // phone's request read the name's owner from a colo still caching the claim from before the binding, came
+  // in while the board was restarting, and waited for it. The board came back proving the newer claim, and
+  // the request, judged against the epoch only before its wait, closed it for not being the stale owner.
+  const { board, connect, answers } = liveBoard()
+  const before = await connect("ed-key", 100, 1000)
+  await board.webSocketClose(before as unknown as WorkerWebSocket, 1001, "the launcher restarted")
+  const held = board.fetch(new Request("https://ada.frizz.sh/", {
+    headers: { [OWNER_HEADER]: "ed-key", [CLAIMED_AT_HEADER]: "1000", cookie: "frizz_session=secret" },
+  }))
+  await tick()
+  const back = await connect("ed-key.pq-fp", 200, 2000)
+  answers(back, "served on the stale claim")
+  const response = await held
+  assert.equal(back.closed, null, "the board proving the newer claim was closed by a request read from the older one")
+  assert.equal(response.status, 503)
+  assert.deepEqual(requestsOn(back), [], "a request read from a stale claim was served")
+
+  // A request read from the newer claim, held the same way, is served by the board that came back.
+  await board.webSocketClose(back as unknown as WorkerWebSocket, 1001, "the launcher restarted")
+  const fresh = board.fetch(new Request("https://ada.frizz.sh/", { headers: { [OWNER_HEADER]: "ed-key.pq-fp", [CLAIMED_AT_HEADER]: "2000" } }))
+  await tick()
+  const again = await connect("ed-key.pq-fp", 300, 2000)
+  answers(again, "served")
+  assert.equal(await (await fresh).text(), "served")
 })
 
 test("worker rejects Sec-Fetch-Dest: serviceworker and oversized chunked bodies before calling the DO", async () => {

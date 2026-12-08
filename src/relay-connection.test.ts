@@ -488,6 +488,67 @@ test("the relay closing a current board for a reason is said once, 4003 halts re
   } finally { conn.stop(); }
 });
 
+test("a 4003 the registrar contradicts reconnects; one it confirms stops for good", async () => {
+  // 2026-12-08: the first launch that bound a machine's ML-DSA key was closed with 4003 twenty seconds after
+  // connecting, and the board stayed off its name until the launcher was restarted by hand.
+  const identity = await generateClaimIdentity();
+  const close4003 = { code: 4003, reason: "this name now belongs to another key" };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  for (const errorFirst of [false, true]) {
+    let asked = 0;
+    const kept = harness({ stillOwned: async () => { asked++; return true; } });
+    const conn = await kept.start(identity);
+    try {
+      kept.sockets[0]!.fire("open");
+      if (errorFirst) kept.sockets[0]!.fire("error");
+      kept.sockets[0]!.fire("close", close4003);
+      await settle();
+      assert.equal(asked, 1, "the registrar is asked once per 4003");
+      assert.equal(kept.status.filter((s) => s.startsWith("displaced")).length, 0, "a name the registrar still holds is not reported lost");
+      assert.match(kept.status.at(-1)!, /^retrying:.*registrar did not refuse it to this machine's key/);
+      kept.timers.at(-1)!();
+      (await kept.socketAt(1)).fire("open");
+      assert.equal(conn.connected, true, "the board is back on its name");
+    } finally { conn.stop(); }
+
+    for (const refusal of [async () => false, async () => { throw new Error("name-taken"); }]) {
+      const lost = harness({ stillOwned: refusal });
+      const gone = await lost.start(identity);
+      try {
+        lost.sockets[0]!.fire("open");
+        if (errorFirst) lost.sockets[0]!.fire("error");
+        lost.sockets[0]!.fire("close", close4003);
+        await settle();
+        assert.deepEqual(lost.status.filter((s) => s.startsWith("displaced")), ["displaced:the Frizz relay closed this board's connection because its name now belongs to another key"]);
+        for (const timer of lost.timers.splice(0)) timer();
+        await settle();
+        assert.equal(lost.sockets.length, 1, "a name the registrar refused is not dialled again");
+      } finally { gone.stop(); }
+    }
+  }
+});
+
+test("a 4003 whose ownership check never answers reconnects at the deadline", async () => {
+  const identity = await generateClaimIdentity();
+  let signal: AbortSignal | undefined;
+  const stalled = harness({ stillOwned: (given) => { signal = given; return new Promise<boolean>(() => {}); } });
+  const timers = stalled.timers;
+  const conn = await stalled.start(identity);
+  try {
+    stalled.sockets[0]!.fire("open");
+    const before = timers.length;
+    stalled.sockets[0]!.fire("close", { code: 4003, reason: "this name now belongs to another key" });
+    assert.equal(timers.length, before + 1, "only the deadline is armed while the check is out");
+    timers.at(-1)!();
+    assert.match(stalled.status.at(-1)!, /^retrying:.*registrar did not answer in time/);
+    assert.equal(signal?.aborted, true, "the renewal the deadline gave up on is cancelled, not left running");
+    assert.equal(stalled.status.filter((s) => s.startsWith("displaced")).length, 0);
+    timers.at(-1)!();
+    (await stalled.socketAt(1)).fire("open");
+    assert.equal(conn.connected, true);
+  } finally { conn.stop(); }
+});
+
 test("a ping queued behind an upload still going out is not taken for a dead socket", async () => {
   // The ping shares the socket with the board's answers: behind a few megabytes on a slow uplink it waits
   // its turn for seconds, and a five-second deadline counted from the queue dropped a healthy socket in the

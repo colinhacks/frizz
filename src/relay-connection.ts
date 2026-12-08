@@ -32,6 +32,13 @@ export interface RelayConnectionOptions {
    * the name now belongs to another key, or another connection with this key took it over.
    */
   onStatus?: (status: "connected" | "disconnected" | "retrying" | "displaced", detail?: string) => void;
+  /**
+   * Asked before a 4003 ("this name now belongs to another key") ends the connection for good: does the
+   * registrar still hold the name for this machine's key? It owns that answer, and the relay's copy of it
+   * can be out of date. True reconnects; false, or a throw, stops as before. Without it, a 4003 stops.
+   * `signal` aborts when the check runs past RELAY_OWNERSHIP_CHECK_TIMEOUT_MS.
+   */
+  stillOwned?: (signal: AbortSignal) => Promise<boolean>;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -114,6 +121,8 @@ export const RELAY_PONG_DEADLINE_MS = 5_000;
  * the board. Well above a real page: a load's burst of reads, and a board socket plus its terminals.
  */
 export const RELAY_MAX_OPEN_REQUESTS = 256;
+/** How long a 4003's ownership check may take before the board reconnects anyway: see connectRelay. */
+export const RELAY_OWNERSHIP_CHECK_TIMEOUT_MS = 30_000;
 export const RELAY_MAX_OPEN_SOCKETS = 64;
 
 /**
@@ -425,27 +434,73 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       return null;
     };
 
+    /**
+     * A 4003 stops the board for good, unless the registrar still holds the name for this key.
+     *
+     * The relay reads who owns a name from a copy that can lag the registrar, and it closes the board when
+     * that copy names a key other than the one the board proved. On 2026-12-08 the first launch that
+     * bound a machine's ML-DSA key was closed with 4003 twenty seconds after connecting, and the phone
+     * could not reach the board until the launcher was restarted, by hand, 13 minutes later (the relay's
+     * side of it: Board.fetch in packages/relay/src/worker.ts). A renewal is the registrar's own answer:
+     * refused means another key really holds the name, and the board stops. A registrar that cannot answer
+     * refuses nothing, so the board reconnects. Reconnecting cannot let anything in that the relay would
+     * not: it checks every handshake itself.
+     */
+    const giveUpUnlessStillOwned = (message: string) => {
+      if (retryHandle !== undefined) {
+        clearTimer(retryHandle);
+        retryHandle = undefined;
+      }
+      const stop = () => {
+        stopped = true;
+        options.onStatus?.("displaced", message);
+        try {
+          socket?.close();
+        } catch {
+          // Already gone.
+        }
+        socket = null;
+      };
+      if (!options.stillOwned) return stop();
+      // A check that never answers must not hold the board offline with no retry scheduled: past the
+      // deadline it counts as a registrar that could not answer, which reconnects.
+      // The deadline also aborts the check, so a renewal it gave up on is not left reading a body, nor
+      // acting on an answer that arrives after the board has moved on.
+      let decided = false;
+      const abort = new AbortController();
+      const decide = (owned: boolean, reason: string) => {
+        if (decided) return;
+        decided = true;
+        clearTimer(deadline);
+        if (stopped) return;
+        if (!owned) return stop();
+        scheduleRetry(reason);
+      };
+      const deadline = setTimer(() => {
+        abort.abort();
+        decide(true, "the relay said this name belongs to another key, and the Frizz registrar did not answer in time");
+      }, RELAY_OWNERSHIP_CHECK_TIMEOUT_MS);
+      // "Not refused" rather than "still holds": a registrar that could not answer counts as true too.
+      void options.stillOwned(abort.signal).catch(() => false).then((owned) => {
+        decide(owned, "the relay said this name belongs to another key, and the Frizz registrar did not refuse it to this machine's key");
+      });
+    };
+
     const dropped = (event?: { code?: number; reason?: unknown }) => {
       const displaced = displacementFor(event);
       if (socket !== next) {
         // If `error` tore down the socket right before `close` delivered the real code/reason,
-        // still report displacement and halt retries on a terminal 4003 ownership loss.
+        // still report displacement, and a terminal 4003 ownership loss still gets its check.
         if (displaced && !reportedDisplaced) {
           reportedDisplaced = true;
-          options.onStatus?.("displaced", displaced.message);
-          if (displaced.terminal) {
-            stopped = true;
-            if (retryHandle !== undefined) {
-              clearTimer(retryHandle);
-              retryHandle = undefined;
-            }
-          }
+          if (displaced.terminal) giveUpUnlessStillOwned(displaced.message);
+          else options.onStatus?.("displaced", displaced.message);
         }
         return;
       }
       // The relay names why it closed a board that is still current (packages/relay/src/worker.ts), and
       // both reasons are news: nothing else tells the operator their board stopped serving its name.
-      if (displaced && !reportedDisplaced) {
+      if (displaced && !reportedDisplaced && !displaced.terminal) {
         reportedDisplaced = true;
         options.onStatus?.("displaced", displaced.message);
       }
@@ -459,7 +514,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       cancelRequests();
       options.onStatus?.("disconnected");
       if (displaced?.terminal) {
-        stopped = true;
+        reportedDisplaced = true;
+        giveUpUnlessStillOwned(displaced.message);
         return;
       }
       scheduleRetry("the relay connection closed");

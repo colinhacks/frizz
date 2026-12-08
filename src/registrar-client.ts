@@ -93,6 +93,8 @@ export interface ClaimOptions {
   origin?: string;
   now?: () => number;
   fetchImpl?: typeof fetch;
+  /** Abandons the request and the read of its body. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -127,6 +129,7 @@ export async function claimName(options: ClaimOptions): Promise<ClaimResult> {
       body: JSON.stringify(request),
       // Never followed: a 307 or 308 would send the same body, GitHub token and all, wherever it pointed.
       redirect: "manual",
+      ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch (error) {
     // A registrar that is down must not read as "your name was rejected" — one is temporary and the
@@ -140,6 +143,10 @@ export async function claimName(options: ClaimOptions): Promise<ClaimResult> {
   const body = (await response.json().catch(() => null)) as
     | (Partial<ClaimResult> & { error?: string; message?: string })
     | null;
+  // Abandoned mid-body: no answer at all, not a malformed one.
+  if (options.signal?.aborted) {
+    throw new ClaimError(`gave up waiting for the Frizz registrar at ${origin}`, "unreachable");
+  }
 
   if (!response.ok) {
     const code = typeof body?.error === "string" ? terminalSafe(body.error, 64) : `http-${response.status}`;
