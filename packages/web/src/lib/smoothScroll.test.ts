@@ -18,6 +18,15 @@ test("a smooth scroll is in flight until its scroll events have been quiet for 1
   assert.equal(smoothScrollInFlight(scroller), false)
 })
 
+// A finished jump that nothing asked about since: a later scroll is someone else's, and does not revive it.
+test("a scroll after a smooth scroll has gone quiet does not bring it back", async () => {
+  const scroller = new FakeScroller() as unknown as Element
+  markSmoothScroll(scroller)
+  await new Promise((r) => setTimeout(r, 170))
+  scroller.dispatchEvent(new Event("scroll"))
+  assert.equal(smoothScrollInFlight(scroller), false)
+})
+
 // A smooth scroll in the transcript that skips the marker is cut short by the next correction a row above
 // it writes, so every one goes through lib/smoothScroll.
 test("every smooth scroll in the transcript is marked", () => {

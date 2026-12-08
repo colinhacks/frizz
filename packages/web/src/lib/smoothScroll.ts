@@ -31,7 +31,13 @@ export function markSmoothScroll(scroller: Element | null | undefined): void {
       flights.delete(scroller)
     },
   }
-  const moved = () => { flight.lastAt = performance.now() }
+  // A scroll after the quiet is not this jump's: it ends the mark, so a later instant scroll cannot revive a
+  // finished jump and hold its corrections back.
+  const moved = () => {
+    const now = performance.now()
+    if (now - flight.lastAt >= QUIET_MS) flight.end()
+    else flight.lastAt = now
+  }
   scroller.addEventListener("scroll", moved, { passive: true })
   flights.set(scroller, flight)
 }

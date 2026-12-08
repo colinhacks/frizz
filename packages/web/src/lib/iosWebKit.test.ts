@@ -50,14 +50,29 @@ test("a correction held back under the reader's finger or glide waits for the li
   assert.deepEqual(writes, [210])
 })
 
-test("a pull up at the very bottom is dropped once its batch has measured, as the library's flush drops it", async () => {
+test("a pull up at the very bottom is dropped once the drawn bottom confirms it, as the library's flush drops it", async () => {
   const { library, writes } = virtualizer()
   library.getVirtualDistanceFromEnd = () => 0
   applyHeldCorrectionsUnlessReaderScrolls(library, () => false)
   library._iosDeferredAdjustment += -40
-  await Promise.resolve()
+  await new Promise((r) => setTimeout(r, 40))
   assert.deepEqual(writes, [])
   assert.equal(library._iosDeferredAdjustment, 0)
+})
+
+// The virtualizer's sizes leave out the scroller's own bottom padding, so where they say there is no room,
+// the drawn bottom a frame later decides.
+test("a pull up the virtualizer's sizes leave no room for is written if the drawn bottom does", async () => {
+  const { library, writes } = virtualizer()
+  const bounds = library as unknown as { getMaxScrollOffset: () => number }
+  library.getVirtualDistanceFromEnd = () => 0
+  applyHeldCorrectionsUnlessReaderScrolls(library, () => false)
+  library._iosDeferredAdjustment += -40
+  await Promise.resolve()
+  assert.deepEqual(writes, [], "not yet: the drawn bottom is a render behind")
+  bounds.getMaxScrollOffset = () => 5
+  await new Promise((r) => setTimeout(r, 40))
+  assert.deepEqual(writes, [-40])
 })
 
 // A row above shrinking and a row on screen growing in one batch: the pull is judged against the bottom the
