@@ -370,8 +370,8 @@ const BADGE_PX = 16
  * (computed `1px` at dsf 1, 2 and 3, 2026-09-24), so the face painted 14px where the numbers said 13. A
  * labeled row's badge sits on the row's own fill and needs none.
  *
- * The count is the queue alone (see RailLink). With nothing queued and something running, the ring laps an
- * empty place the badge's size, so a project that is only working says so in either style.
+ * The count is the queue alone (see RailLink). With nothing queued and something running, a smaller ring
+ * stands in the badge's place (LoneRing), so a project that is only working says so in either style.
  */
 function RailBadge({ queued, running, corner = false }: { queued: number; running: number; corner?: boolean }) {
   if (!queued && !running) return null
@@ -385,7 +385,7 @@ function RailBadge({ queued, running, corner = false }: { queued: number; runnin
       className={`pointer-events-none flex shrink-0 ${corner ? "absolute -bottom-[5px] right-[3px]" : "relative translate-y-[0.375px]"}`}
       style={{ width, height: BADGE_PX }}
     >
-      {running ? <RunningRing width={width} moat={corner} hollow={!queued} /> : null}
+      {running ? (queued ? <RunningRing width={width} moat={corner} /> : <LoneRing moat={corner} />) : null}
       {queued ? (
         <CountBadge
           count={queued}
@@ -417,16 +417,11 @@ function RailBadge({ queued, running, corner = false }: { queued: number; runnin
  * colour, as #41's did: the faint track reads the same over any icon. There the badge's 1px cut-out is part
  * of the 1.5px gap, so the box is 2px out; on a row the face is the badge's edge, so it is 3px out.
  */
-function RunningRing({ width, moat, hollow }: { width: number; moat: boolean; hollow: boolean }) {
+function RunningRing({ width, moat }: { width: number; moat: boolean }) {
   const inset = moat ? 2 : 3
   const w = width + 2 * inset
   const h = BADGE_PX + 2 * inset
   const ring = { x: 0.875, y: 0.875, width: w - 1.75, height: h - 1.75, rx: (h - 1.75) / 2 }
-  // With no badge in it (`hollow`), a filled moat drew a page-coloured disc on the icon's corner, a hole. Its
-  // ring and the 1.5px gap inside it are a 2.75px band instead, and the icon shows through the middle.
-  const moatShape = hollow
-    ? <rect x="1.625" y="1.625" width={w - 3.25} height={h - 3.25} rx={(h - 3.25) / 2} fill="none" stroke="var(--color-bg)" strokeWidth="2.75" />
-    : <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" />
   return (
     <svg
       ref={pauseWhileOffscreen}
@@ -438,9 +433,44 @@ function RunningRing({ width, moat, hollow }: { width: number; moat: boolean; ho
       className="absolute text-accent-fill"
       style={{ left: -inset, top: -inset }}
     >
-      {moat ? moatShape : null}
+      {moat ? <rect x="0.25" y="0.25" width={w - 0.5} height={h - 0.5} rx={(h - 0.5) / 2} fill="var(--color-bg)" /> : null}
       <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
       <rect {...ring} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
+    </svg>
+  )
+}
+
+/** The lone spinner's diameter: inside the 16px place a one-digit badge takes, with 2px to spare all round. */
+const LONE_RING_PX = 12
+
+/**
+ * THE SPINNER ALONE, for a project with threads in flight and nothing queued: a 12px ring centred in the
+ * place a one-digit badge takes, so it lines up with the badges above and below it. It lapped that whole
+ * place at the badge's own 21.5px until the maintainer saw it (2026-12-07: "the huge spinner when there's no
+ * [queue] items looks insane"): the size that reads as a frame round a count read as a mark of its own,
+ * larger than every badge beside it.
+ *
+ * The same ring and lap as RunningRing, on the same whole-pixel box (the wrapper's), drawn at fractional
+ * coordinates inside it. On a square it sits over the icon's corner, so `moat` fills it and 1px round it with
+ * the page's colour, as the badge's cut-out does: the faint track reads the same over any icon. Left clear,
+ * its middle showed the square's corner on one side of a diagonal and the rail on the other.
+ */
+function LoneRing({ moat }: { moat: boolean }) {
+  const r = LONE_RING_PX / 2 - 0.625
+  const centre = BADGE_PX / 2
+  return (
+    <svg
+      ref={pauseWhileOffscreen}
+      aria-hidden
+      data-rail-running-ring
+      width={BADGE_PX}
+      height={BADGE_PX}
+      viewBox={`0 0 ${BADGE_PX} ${BADGE_PX}`}
+      className="absolute inset-0 text-accent-fill"
+    >
+      {moat ? <circle cx={centre} cy={centre} r={LONE_RING_PX / 2 + 1} fill="var(--color-bg)" /> : null}
+      <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.25" />
+      <circle cx={centre} cy={centre} r={r} pathLength={50} fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeDasharray="11 39" className="frizz-box-spinner-lap" />
     </svg>
   )
 }
