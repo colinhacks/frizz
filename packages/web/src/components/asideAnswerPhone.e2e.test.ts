@@ -184,3 +184,63 @@ test("over a narrow window's modal drawer the panel scrolls, under a / menu too,
     await browser.close()
   }
 })
+
+// ASKED FROM A COMMENT'S SHEET, THE ANSWER STAYS UP. The comment sheet goes once the server takes the
+// question, through Back, and the answer's sheet comes up in the same breath: its history entry was pushed
+// before that Back landed, so the Back popped it and the answer closed at once, and the next Back closed
+// the thread (lib/backDismiss.ts, review on colinhacks/frizz#265). Taps are trusted touches, as a finger's.
+test("on a phone, Ask aside from a comment's sheet keeps the answer up, and Back then closes it alone", {
+  skip: !baseUrl || !slug,
+  timeout: 120_000,
+}, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(String(error)))
+  try {
+    await preparePage(page)
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+    await openDrawer(page, "")
+    const cdp = await page.createCDPSession()
+    const tap = async (selector: string) => {
+      const at = await page.$eval(selector, (el) => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] })
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    }
+    const settled = (sel: string) => page.waitForFunction((s) => {
+      const el = document.querySelector(s)
+      return el !== null && el.getAnimations({ subtree: true }).length === 0
+    }, {}, sel)
+
+    // A touch selection of a passage, as a long press and its handles leave it, raises the Comment button.
+    await page.evaluate(() => {
+      const passage = [...document.querySelectorAll("[role='dialog'] .md-body p")].find((el) => (el.textContent ?? "").length > 40)!
+      passage.scrollIntoView({ block: "center" })
+      const range = document.createRange()
+      range.selectNodeContents(passage)
+      getSelection()!.removeAllRanges()
+      getSelection()!.addRange(range)
+    })
+    await page.waitForSelector("[data-comment-selection]", { visible: true })
+    await tap("[data-comment-selection]")
+    await page.waitForSelector("[data-comment-sheet] textarea", { visible: true })
+    await settled("[data-comment-sheet]")
+    await page.focus("[data-comment-sheet] textarea")
+    await page.keyboard.type("Why here?")
+    await tap("[data-comment-sheet] [data-comment-aside]")
+
+    await page.waitForFunction(() => !document.querySelector("[data-comment-sheet]") && document.querySelector("[data-aside-answer]"))
+    // Long enough for the comment sheet's Back to have landed (its fallback is 400ms).
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    assert.ok(await page.$("[data-aside-answer]"), "the answer is still up once the comment sheet's Back has landed")
+
+    await page.evaluate(() => history.back())
+    await page.waitForFunction(() => !document.querySelector("[data-aside-answer]"))
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    assert.ok(await page.$("[role='dialog'] [data-thread-surface]"), "Back closed the answer and left the thread open")
+    assert.deepEqual(errors, [], `no page errors: ${errors.join(" | ")}`)
+  } finally {
+    await browser.close()
+  }
+})
