@@ -15,7 +15,7 @@ import "./styles.css"
 // like the one it was asked for on (maintainer 2026-11-17) — a Pinned shelf where two questions and a
 // queued timer park are waiting on the human, beside a pinned done report, a pinned handoff and a
 // pinned timer park that are not, over a Queue band and a Running row. The queued timer park has been opened
-// since it rested, so it draws no dot, and `&pane=pilot-books` (the default) opens one of the questions,
+// since it rested and keeps its dot, and `&pane=pilot-books` (the default) opens one of the questions,
 // whose row then draws the marker and no dot.
 //
 //   /queue-dot-fixture.html                              — a project's board
@@ -71,7 +71,7 @@ setThemePreference(params.get("theme") === "light" ? "light" : "dark")
 // [project, slug, title, rested minutes, overrides, pinned]
 const ROWS: [string, string, string, number, Partial<ThreadView>, boolean][] = [
   ["alpha", "releaser", "Releaser", 359, { ...timer, ...notQueued }, true],
-  // Queued, and opened since it rested: no dot until its next rest.
+  // Queued, and opened since it rested: it keeps its dot.
   ["alpha", "leak-watcher", "Leak watcher", 300, { ...timer, seenAt: at(301) }, true],
   ["beta", "hiring", "Hiring candidates", 338, doneReport, true],
   ["alpha", "issue-watcher", "Issue watcher", 343, handoff, true],

@@ -11,7 +11,7 @@ import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
-import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning, unreadRest } from "../groups.ts"
+import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -242,7 +242,7 @@ export function Sidebar() {
               glyph and rest time (maintainer 2026-11-09, of an unread dot that lived here for three days: "if
               something comes to rest but it doesn't have anything actionable for the human, then why bother
               giving it a dot?"); a row with an ask or a failure is in the queue, and wears the yellow queue
-              dot until the human opens it (ThreadRow `queueDot`, 2026-11-17), since no Queue label stands
+              dot for as long as it is queued (ThreadRow `queueDot`, 2026-11-17), since no Queue label stands
               over it here.
               LABELED since 2026-09-19, like every band below it, and NOT collapsible (maintainer: the Pinned,
               Queue and Running labels "should not be collapsible"; Running became collapsible on
@@ -906,8 +906,8 @@ export const ThreadRow = memo(function ThreadRow({
 }: {
   t: ThreadView
   /** The yellow dot in the gutter: this thread is in the queue, and its row stands where no Queue label
-   *  says so — the Pinned shelf, or a project's block on the Console. It draws only until the human opens
-   *  the rest, and never on the open row. See the dot below. */
+   *  says so — the Pinned shelf, or a project's block on the Console. It draws for as long as the thread
+   *  is queued, and never on the open row. See the dot below. */
   queueDot?: boolean
   legacy?: boolean
   active?: boolean
@@ -947,8 +947,8 @@ export const ThreadRow = memo(function ThreadRow({
   // Whether the row has any hover action at all: the pin on a row frizz owns, Retry on one that offers
   // it. A foreign row that has not stalled has neither, so it draws no strip and its rest time stays put.
   const hoverActions = !legacy && (!foreign || canRestart)
-  // The queue dot, while the rest it marks is unread and its thread is not the one open (see the dot below).
-  const showsQueueDot = queueDot && !active && unreadRest(t)
+  // The queue dot, on every queued row but the one open (see the dot below).
+  const showsQueueDot = queueDot && !active
   // A ROW IS ITS TITLE, AND NOTHING ELSE (maintainer 2026-08-19: "there should never ever be any fucking
   // thing in the sidebar except for the fucking title"). There is no subtitle line on any row, in any
   // state: not the fence's PR ref, not a snooze, not the legacy `.frizz` activity gloss, not a sub-agent
@@ -992,11 +992,14 @@ export const ThreadRow = memo(function ThreadRow({
             timer park, and "10 threads are waiting on you" stood over a Queue band of 7. A pinned plain
             report is not queued and stays unmarked (2026-11-09). The accent, because on the rail it
             means "awaiting you" (styles.css).
-            OPENING THE THREAD CLEARS IT (maintainer, the same day: "As soon as you click on a thread, the
+            THE OPEN ROW NEVER DRAWS IT (maintainer, the same day: "As soon as you click on a thread, the
             dot goes away, which means that you should never see the dot and the sort of left yellow
-            border at the same time … it looks like shit when they're both showing"). So it is UNREAD: it
-            stands until the human opens the rest it marks (groups.ts unreadRest), and the open row never
-            draws it, which also covers the round trip before the server has recorded the read.
+            border at the same time … it looks like shit when they're both showing").
+            EVERY OTHER QUEUED ROW DRAWS IT, read or not. From 2026-11-17 to 2026-12-07 it was UNREAD,
+            cleared once the human had opened the rest, so a question read and left standing still counted
+            on the project's rail badge with nothing on the shelf saying which row it was (maintainer: "It's
+            pretty hard to tell what the two threads in the sidebar are even referring to"). With the Queue
+            band's rows, the dots now add up to the badge.
             MEASURED 2026-11-17 at a real 2x (--force-device-scale-factor; an emulated scale snaps the dot
             to whole pixels and misread it by 0.5px), sans: its centre is the status box's to 0.00px and
             0.25px above the title's cap band, and its ink stands 6.5px clear of the box. */}
@@ -1029,7 +1032,7 @@ export const ThreadRow = memo(function ThreadRow({
         aria-current={active ? "location" : undefined}
         className="min-w-0 flex-1 flex items-start gap-2 pb-1 pl-5 pr-1.5 pt-1 text-left"
       >
-        {showsQueueDot && <span className="sr-only">Unread, in the queue. </span>}
+        {showsQueueDot && <span className="sr-only">In the queue. </span>}
         {leading}
         {/* h-[19px] so the indicator centers on the title's FIRST line, not the middle of a wrapped row. */}
         <span className="w-4 h-[19px] shrink-0 flex items-center justify-center">
