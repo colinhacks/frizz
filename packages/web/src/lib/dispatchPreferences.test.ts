@@ -254,3 +254,10 @@ test("an installed OpenCode below the native minimum is its ACP group, with no m
   assert.deepEqual(groups.map((group) => group.id), ["claude", "codex", "acp:opencode"])
   assert.equal(groups.some((group) => group.install), false)
 })
+
+test("a missing OpenCode the operator configured keeps its own name, and offers no install page it does not have", () => {
+  const custom = { id: "opencode", label: "My OpenCode", command: "oc-acp", available: false }
+  const group = dispatchProfileGroups(models, [custom]).find((candidate) => candidate.id === "opencode")!
+  assert.equal(group.label, "My OpenCode")
+  assert.deepEqual(group.install, { command: "oc-acp" })
+})

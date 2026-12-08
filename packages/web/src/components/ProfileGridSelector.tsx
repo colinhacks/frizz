@@ -786,9 +786,10 @@ function InstallLinkRow({ label, install, typography }: {
   install: NonNullable<ProfileGridGroup["install"]>
   typography: string
 }) {
+  // With nowhere to send someone (an operator's own entry), the row names the command alone.
   const body = (
     <>
-      <span className="min-w-0 truncate">Install</span>
+      {install.homepage && <span className="min-w-0 truncate">Install</span>}
       <code className="shrink-0 font-mono text-[0.92em] normal-case tracking-normal text-muted-60 [font-variant-caps:normal]">{install.command}</code>
     </>
   )

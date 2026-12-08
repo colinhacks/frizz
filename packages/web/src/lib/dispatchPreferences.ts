@@ -135,7 +135,7 @@ export function dispatchProfileGroups(
   const opencodeGroup = opencodeNative
     ? opencodeProfileGroup(opencode ?? {})
     : opencodeMissing
-      ? missingAgentGroup("opencode", "OpenCode", { command: opencodeMissing.command, ...(opencodeMissing.homepage ? { homepage: opencodeMissing.homepage } : {}) })
+      ? missingAgentGroup("opencode", opencodeMissing.label, { command: opencodeMissing.command, ...(opencodeMissing.homepage ? { homepage: opencodeMissing.homepage } : {}) })
       : undefined
   // Each agent is a group of its own under its own name, holding a model dropdown (lib/acpProfile.ts).
   const acpGroups = acpAgents.filter((agent) => agent.available && !agent.native).map((agent) => acpProfileGroup({

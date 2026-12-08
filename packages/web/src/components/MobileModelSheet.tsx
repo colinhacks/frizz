@@ -435,7 +435,7 @@ export function MobileModelSheet({
               if (group.install) {
                 const body = (
                   <>
-                    <span className="min-w-0 flex-1 truncate">Install</span>
+                    {group.install.homepage && <span className="min-w-0 flex-1 truncate">Install</span>}
                     <code className="shrink-0 font-mono text-[13px] normal-case tracking-normal text-muted [font-variant-caps:normal]">{group.install.command}</code>
                   </>
                 )
