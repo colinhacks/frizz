@@ -1,9 +1,9 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
-import { holdThreads, markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, store } from "../store.ts"
+import { holdThreads, markDrawerClosing, openThread, pushDrawer, resolveRoutedThread, showInPane, store } from "../store.ts"
 import { forgetDoneHistory, noteBoardKeyframe, setDoneSource } from "./doneHistory.ts"
-import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, primeRoute, queueDestination, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
+import { appPushedCurrentEntry, applyLocation, boardThreadHref, isGridAddress, openInPlace, primeRoute, queueDestination, questionsHref, routerSettled, startRouter, threadParam, withThreadParam } from "./router.ts"
 import { paneProto, paneRailWanted, setPaneFolded, setPaneRailShown } from "./threadPane.ts"
 
 // A stubbed address bar for a URL the router wrote: its path and its query, as the browser splits them.
@@ -15,6 +15,7 @@ function at(url: string): Location {
 function resetStore(): void {
   store.drawers = []
   store.paneSlug = null
+  store.paneQuestions = false
   store.view = "todos"
   store.routeThreadSlug = null
   store.board = null
@@ -855,4 +856,74 @@ test("appPushedCurrentEntry: only an entry the router pushed above the document'
   assert.equal(appPushedCurrentEntry({ usr: null, key: "c" }), false)
   assert.equal(appPushedCurrentEntry(null), false)
   assert.equal(appPushedCurrentEntry("not-an-object"), false)
+})
+
+// THE QUESTIONS VIEW IS AN ADDRESS (lib/router.ts QUESTIONS_PATH): `/questions` under a board puts every open
+// question in its pane, opening a thread from it pushes the thread's own address, and Back is the feed again.
+test("the questions view is the board's /questions address, a thread opens over it and Back returns to it", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const writes: Array<[string, boolean]> = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  globals.location = at("/project/acme/questions")
+  const restore = mountPage({ width: 1440 })
+  const stop = startRouter((path, { replace }) => {
+    writes.push([path, replace])
+    globals.location = at(path)
+  })
+  try {
+    assert.equal(store.paneQuestions, true, "the address is the questions view")
+    assert.equal(store.view, "todos", "on the board, where the pane is")
+    assert.equal(questionsHref(), "/project/acme/questions")
+
+    // A thread opened from the feed leaves it: the thread's address is pushed, so Back has the feed under it.
+    showInPane("billing")
+    await settle()
+    assert.equal(store.paneQuestions, false)
+    assert.deepEqual(writes, [["/project/acme?thread=billing", false]])
+
+    // Back.
+    globals.location = at("/project/acme/questions")
+    applyLocation("/project/acme/questions", "")
+    await settle()
+    assert.equal(store.paneQuestions, true)
+    assert.equal(store.paneSlug, null)
+    assert.deepEqual(writes, [["/project/acme?thread=billing", false]], "Back stays Back")
+
+    // CONTROL: any other address of the board is not the questions view.
+    applyLocation("/project/acme", "")
+    assert.equal(store.paneQuestions, false)
+  } finally {
+    stop()
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
+test("on the unprefixed launching project the questions view takes its project's prefix once the board names it", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  const writes: string[] = []
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+  globals.location = at("/questions")
+  const restore = mountPage({ width: 1440 })
+  const stop = startRouter((path) => {
+    writes.push(path)
+    globals.location = at(path)
+  })
+  try {
+    assert.equal(store.paneQuestions, true)
+    store.board = { projectSlug: "acme", threads: [] } as unknown as BoardSnapshot
+    await settle()
+    assert.deepEqual(writes, ["/project/acme/questions"])
+    assert.equal(questionsHref(), "/project/acme/questions")
+  } finally {
+    stop()
+    restore()
+    globals.location = previous
+    resetStore()
+  }
 })

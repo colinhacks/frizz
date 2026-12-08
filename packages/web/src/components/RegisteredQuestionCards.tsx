@@ -330,7 +330,10 @@ const NO_CLOSED_SPECS: readonly ClosedQuestionSpecView[] = []
 const selectSettled = (data: SettledQuestionsData) => data.questions
 const selectClosed = (data: SettledQuestionsData) => data.closed
 
-function useSettledQuestionsQuery<T>(slug: string | undefined, select: (data: SettledQuestionsData) => T) {
+function useSettledQuestionsQuery<T>(slug: string | undefined, select: (data: SettledQuestionsData) => T, onlyKnown = false) {
+  const queryClient = useQueryClient()
+  // `onlyKnown`: read nothing until this tab has something cached for the thread (useKnownSettledQuestions).
+  const known = !onlyKnown || (slug !== undefined && queryClient.getQueryData(settledQuestionsKey(slug)) !== undefined)
   return useQuery({
     queryKey: settledQuestionsKey(slug ?? ""),
     queryFn: async (): Promise<SettledQuestionsData> => {
@@ -338,8 +341,9 @@ function useSettledQuestionsQuery<T>(slug: string | undefined, select: (data: Se
       // `closed` is absent from a server older than this tab's code.
       return { questions: result.questions, closed: result.closed ?? [] }
     },
-    enabled: Boolean(slug),
+    enabled: Boolean(slug) && known,
     refetchOnWindowFocus: false,
+    ...(onlyKnown ? { staleTime: Infinity } : null),
     select,
   })
 }
@@ -362,6 +366,16 @@ export function useSettledQuestions(thread: ThreadView | undefined): readonly Se
     if (before.split(" ").some((id) => id && !now.has(id))) void queryClient.invalidateQueries({ queryKey: settledQuestionsKey(slug) })
   }, [openIds, queryClient, slug])
   return query.data ?? NO_SETTLED
+}
+
+/** The thread's answered questions as far as this tab already knows them, without asking the server for its
+ *  history: what a Send here wrote, and what a thread surface read before. For the questions view
+ *  (QuestionsFeed.tsx), which keeps a card answered there in place and has no use for older answers, and
+ *  which would otherwise read every thread on the board at once. Once something is cached the read is live:
+ *  the Send's own invalidation replaces the optimistic card with the server's, or takes it back when the
+ *  send was refused. `staleTime` keeps the first cached answer from refetching while the send is in flight. */
+export function useKnownSettledQuestions(slug: string | undefined): readonly SettledQuestion[] {
+  return useSettledQuestionsQuery(slug, selectSettled, true).data ?? NO_SETTLED
 }
 
 /** What each fence-asked question of the thread that closed WITHOUT an answer asked — read beside the

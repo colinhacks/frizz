@@ -82,10 +82,31 @@ function addressedThread(pathname: string, search: string): string | null {
   return parseStandaloneThreadPath(innerPath(pathname)) ?? threadParam(search)
 }
 
+/** The inner path of the questions view: the board with every open question in its pane (QuestionsFeed.tsx). */
+export const QUESTIONS_PATH = "/questions"
+
 /** The board view the store is showing, as an inner path. */
 function currentViewPath(): string {
   if (store.view.startsWith("status:")) return `/status/${encodeURIComponent(store.view.slice(7))}`
+  if (store.paneQuestions) return QUESTIONS_PATH
   return "/"
+}
+
+/**
+ * A board view's address on THIS page. The questions view is `/project/<slug>/questions` or `/console/questions`,
+ * and on the unprefixed launching project the prefixed shape once the board names its slug, as paneThreadPath
+ * does, rather than an unprefixed path that addresses whichever project started the server. A status list
+ * keeps the shape it always had.
+ */
+function boardViewHref(inner: string): string {
+  const boardSlug = store.board?.projectSlug
+  if (inner === QUESTIONS_PATH && basePath() === "" && boardSlug) return `${projectHref(boardSlug)}${inner}`
+  return queueDestination(inner)
+}
+
+/** The questions view's address on this page, for the links that open it. */
+export function questionsHref(): string {
+  return boardViewHref(QUESTIONS_PATH)
 }
 
 /** The thread the URL should name: the topmost thread layer, or a parked route still being settled. */
@@ -148,8 +169,9 @@ function paneThreadPath(slug: string): string {
 export function applyPath(path: string, search = ""): void {
   const status = path.match(/^\/status\/([^/]+)$/)
   const statusName = status ? decodeSegment(status[1]) : null
-  // Everything but a status list is the queue.
+  // Everything but a status list is the queue, the questions view included: it is the board's pane.
   store.view = statusName === null ? "todos" : `status:${statusName}`
+  store.paneQuestions = path === QUESTIONS_PATH
   // A thread's own path is that thread full screen; the query names one beside the sidebar.
   const fullScreen = parseStandaloneThreadPath(path)
   const slug = fullScreen ?? threadParam(search)
@@ -353,7 +375,7 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     // The pane's layout is written only where there is a pane: a drawer's address is its query alone.
     const pane = thread !== null && paneEnabled()
     const fullScreen = pane && paneProto.folded
-    const pathname = fullScreen ? paneThreadPath(thread) : queueDestination(currentViewPath())
+    const pathname = fullScreen ? paneThreadPath(thread) : boardViewHref(currentViewPath())
     const search = withPaneParams(currentSearch(), fullScreen ? null : thread, pane ? paneProto.artifacts : "default")
     if (pathname === location.pathname && search === currentSearch()) return
     // OPENING a thread pushes history — a URL naming a thread the address bar does not already name.

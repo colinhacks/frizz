@@ -150,3 +150,29 @@ function PhoneComposerSkeleton({ reveal }: { reveal: CSSProperties }) {
     </div>
   )
 }
+
+/**
+ * The questions view's feed while the chunk that draws its cards is on its way (QuestionsFeed.tsx): the header
+ * above it is real (ThreadPane.tsx QuestionsPane), so this is two groups' shapes, each a thread's title line
+ * over a question card, in the feed's own padding and spacing, fading out toward the bottom as the
+ * conversation's does.
+ */
+export function QuestionsFeedSkeleton() {
+  const reveal = useSkeletonReveal(THREAD_LOADER_LABEL)
+  return (
+    <div
+      role="status"
+      aria-label={THREAD_LOADER_LABEL}
+      data-questions-feed-skeleton
+      className="skeleton-reveal flex min-h-0 flex-1 flex-col gap-9 overflow-hidden px-8 pt-6 [mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
+      style={reveal}
+    >
+      {["48%", "62%"].map((title) => (
+        <div key={title} className="flex flex-col">
+          <div className="mb-2 flex h-5 items-center"><Bone className="h-2.5 rounded-full" style={{ width: title }} /></div>
+          <Bone className="h-[188px] rounded-xl" />
+        </div>
+      ))}
+    </div>
+  )
+}

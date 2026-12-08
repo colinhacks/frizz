@@ -417,6 +417,8 @@ function ThreadPageRoute() {
 // One element on every route, so a move between them is not a remount (BoardRoute).
 const boardChildren = [
   { index: true, element: <BoardRoute /> },
+  // The questions view: every open question in the pane (lib/router.ts QUESTIONS_PATH).
+  { path: "questions", element: <BoardRoute /> },
   { path: "status/:status", element: <BoardRoute /> },
   { path: "thread/:thread", element: <BoardRoute /> },
 ]
@@ -470,6 +472,7 @@ export const router = createBrowserRouter([
         path: CONSOLE_PATH,
         children: [
           { index: true, element: <ConsoleRoute /> },
+          { path: "questions", element: <ConsoleRoute /> },
           { path: "thread/:thread", element: <ConsoleRoute /> },
           { path: "status/:status", element: <ConsoleRoute /> },
         ],

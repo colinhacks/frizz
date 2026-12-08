@@ -300,10 +300,11 @@ Frizz used to run ONE SERVER PER PROJECT, each on its own port, so every URL was
 | --- | --- |
 | `/project/<p>` | the board (its queue) |
 | `/project/<p>?thread=<slug>` | the board with that thread open: in the pane beside the sidebar on a desktop board, in its drawer on a phone |
+| `/project/<p>/questions` | the questions view: every open question on the board as one feed in the pane (`QuestionsFeed.tsx`); a thread opened from it pushes `?thread=<slug>` on the board, and Back is the feed again |
 | `/project/<p>/status/<name>?thread=<slug>` | a status list with the thread's drawer over it |
 | `/project/<p>/thread/<slug>` | the thread full screen: on a desktop the board's pane with the sidebar put away, on a phone the full-screen page (`StandaloneThreadPage`) |
 | `…&artifacts=shown` / `…?artifacts=hidden` | the artifact rail shown or put away against what the window does by itself (shown from the three columns' width, `WIDE_MIN_PX` in `lib/breakpoints.ts`, up; put away below it) |
-| `/console?thread=<project>~<slug>` | the Console with that thread open beside its sidebar; `/console/thread/<project>~<slug>` is it full screen |
+| `/console?thread=<project>~<slug>` | the Console with that thread open beside its sidebar; `/console/thread/<project>~<slug>` is it full screen, and `/console/questions` its questions view, every project's |
 
 The router (`lib/router.ts`) writes the path from the board's view and the pane's fold, `?thread=` from the topmost thread layer, and `artifacts=` from the rail's choice (`lib/threadPane.ts`); `standaloneThreadHref` (`lib/standaloneThreadRoute.ts`) builds the full-screen address. Every route of a board renders the same `BoardRoute` (`routes.tsx`), which react-router reconciles in place, so putting the sidebar away moves the address without remounting the thread. Toggling either keeps the thread, so it replaces the history entry rather than pushing one. One old shape is still READ and replaced on arrival (`routes.tsx`): `…/thread/<slug>/full`, which was the full-screen page. `/console/thread/<key>` was the Console's drawer until 2026-11-07 and forwarded to its query until 2026-11-11, when it became the Console's full screen. A `/project/<p>/thread/<slug>` minted before 2026-11-07 meant the drawer and now opens full screen. A thread link in a transcript keeps the thread's path as its `href`, so a new tab opens the thread alone, while a plain click opens the drawer in place (`lib/thread-links.ts`).
 
