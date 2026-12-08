@@ -763,16 +763,23 @@ export interface FileWritingTool {
  */
 export function editedFileCount(tools: readonly FileWritingTool[]): number {
   const files = new Set<string>()
-  for (const tool of tools) {
-    for (const edit of tool.edits ?? (tool.edit ? [tool.edit] : [])) {
-      const file = edit.file.trim()
-      if (file && !UNRESOLVED_PLACEHOLDER.test(file)) files.add(file)
-    }
-    if (tool.edit || tool.edits?.length) continue
-    const detail = tool.detail?.trim()
-    if (detail && !UNRESOLVED_PLACEHOLDER.test(detail) && FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name))) files.add(detail)
-  }
+  for (const tool of tools) for (const file of editedFilesOf(tool)) files.add(file)
   return files.size
+}
+
+/** The files ONE call wrote, by editedFileCount's rule, each named as that count keys it. Its own function
+ *  so a turn's list of changed files (lib/turnChanges) groups by the very key the count counts, and the
+ *  number on its row is always the number of rows under it (2026-12-08). */
+export function editedFilesOf(tool: FileWritingTool): string[] {
+  const out: string[] = []
+  for (const edit of tool.edits ?? (tool.edit ? [tool.edit] : [])) {
+    const file = edit.file.trim()
+    if (file && !UNRESOLVED_PLACEHOLDER.test(file) && !out.includes(file)) out.push(file)
+  }
+  if (tool.edit || tool.edits?.length) return out
+  const detail = tool.detail?.trim()
+  if (detail && !UNRESOLVED_PLACEHOLDER.test(detail) && FILE_WRITING_TOOL_NAMES.has(normalizedToolName(tool.name))) out.push(detail)
+  return out
 }
 
 /**

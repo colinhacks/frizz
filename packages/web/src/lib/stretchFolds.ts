@@ -60,21 +60,33 @@ function hasWords(m: FoldMsg): boolean {
   return m.role === "assistant" && !m.kind && m.text.trim() !== "" && splitFenceBlocks(m.text).some((s) => s.kind === "prose")
 }
 
-/** Every range to fold, oldest first. A page that opens mid-stretch folds that stretch too: its sign-offs
- *  still answer the human's message, which is only further up. `closedOnly(i)`: message `i` names
- *  questions and every one was withdrawn or dismissed (lib/signOffs stretchSignOffs). */
-export function stretchFoldRanges(messages: readonly FoldMsg[], opts: { running: boolean; closedOnly?: (i: number) => boolean }): FoldRange[] {
+/** One stretch: the human turn that opens it (-1 when the page opens mid-stretch, its opener further up)
+ *  and its last message, inclusive. Shared with lib/turnChanges, which reads a stretch as one turn. */
+export interface Stretch {
+  start: number
+  end: number
+}
+
+/** Every stretch of a page, oldest first. */
+export function stretchBounds(messages: readonly HumanTurnLike[]): Stretch[] {
   const starts: number[] = messages.length > 0 && !isHumanTurn(messages[0]) ? [-1] : []
   messages.forEach((m, i) => {
     if (isHumanTurn(m)) starts.push(i)
   })
+  return starts.map((start, k) => ({ start, end: k + 1 < starts.length ? starts[k + 1] - 1 : messages.length - 1 }))
+}
+
+/** Every range to fold, oldest first. A page that opens mid-stretch folds that stretch too: its sign-offs
+ *  still answer the human's message, which is only further up. `closedOnly(i)`: message `i` names
+ *  questions and every one was withdrawn or dismissed (lib/signOffs stretchSignOffs). */
+export function stretchFoldRanges(messages: readonly FoldMsg[], opts: { running: boolean; closedOnly?: (i: number) => boolean }): FoldRange[] {
+  const stretches = stretchBounds(messages)
   const out: FoldRange[] = []
-  starts.forEach((start, k) => {
-    const end = k + 1 < starts.length ? starts[k + 1] - 1 : messages.length - 1
+  stretches.forEach(({ start, end }, k) => {
     const kept = stretchSignOffs(messages.slice(0, end + 1), start, opts.closedOnly)
     if (kept.length === 0) {
       // Typed past with no sign-off in it: the lead, then one hairline over the rest (see the header).
-      if (k + 1 === starts.length) return
+      if (k + 1 === stretches.length) return
       let lead = -1
       if (start >= 0) {
         for (let i = start + 1; i <= end; i++) {
@@ -98,7 +110,7 @@ export function stretchFoldRanges(messages: readonly FoldMsg[], opts: { running:
       if (at > from) out.push({ from, to: at - 1, ...(n === 0 && lead >= 0 ? { lead } : {}) })
       from = at + 1
     }
-    const live = opts.running && k === starts.length - 1
+    const live = opts.running && k === stretches.length - 1
     if (!live && from <= end) out.push({ from, to: end })
   })
   return out
