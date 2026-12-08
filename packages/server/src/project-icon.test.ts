@@ -815,3 +815,20 @@ test("a malformed Icon Composer file draws no NaN or Infinity", (t) => {
   assert.ok(!/NaN|Infinity/u.test(drawn), drawn)
   assert.equal(drawnLayers(drawn).length, 1)
 })
+
+test("an Icon Composer layer is sized from its own bytes, whatever name its link points at", (t) => {
+  // A 150×103 JPEG whose frame header sits past a 5 KB comment, linked from `mark.jpg` to a file with no
+  // extension: measured by the link's target, it was read with a PNG's header budget and drawn 1024 square.
+  const comment = Buffer.alloc(5000, 0x20)
+  const jpeg = Buffer.concat([
+    Buffer.from([0xff, 0xd8, 0xff, 0xfe, (comment.length + 2) >> 8, (comment.length + 2) & 0xff]),
+    comment,
+    Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 103, 0x00, 150, 0x03, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]),
+  ])
+  const root = project(t, "linked-jpeg", {
+    "AppIcon.icon/icon.json": JSON.stringify({ groups: [{ layers: [{ "image-name": "mark.jpg" }] }] }),
+    "AppIcon.icon/Assets/artwork": jpeg,
+  })
+  symlinkSync("artwork", join(root, "AppIcon.icon", "Assets", "mark.jpg"))
+  assert.match(iconComposerSvg(join(root, "AppIcon.icon"))!.toString("utf8"), /<image width="150" height="103" href="data:image\/jpeg;base64,/u)
+})

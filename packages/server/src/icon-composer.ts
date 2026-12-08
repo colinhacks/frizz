@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync, statSync } from "node:fs"
 import { basename, extname, join, sep } from "node:path"
-import { imageDimensions } from "./image-header.ts"
+import { imageBytesDimensions } from "./image-header.ts"
 
 // AN ICON COMPOSER FILE, flattened into one picture.
 //
@@ -63,18 +63,14 @@ export function isIconSource(path: string): boolean {
   }
 }
 
-/**
- * A bundle's file and the real path it was read from, or undefined: a regular file inside the bundle,
- * past any link, under `maxBytes`. Anything else read about the file reads that real path, never the
- * name again, which a link swapped in between could point at a FIFO.
- */
-function readBundleFile(bundle: string, name: string, maxBytes: number): { bytes: Buffer; real: string } | undefined {
+/** A bundle's file, or undefined: a regular file inside the bundle, past any link, under `maxBytes`. */
+function readBundleFile(bundle: string, name: string, maxBytes: number): Buffer | undefined {
   try {
     const real = realpathSync(join(bundle, name))
     if (!real.startsWith(realpathSync(bundle) + sep)) return undefined
     const stat = statSync(real)
     if (!stat.isFile() || stat.size > maxBytes) return undefined
-    return { bytes: readFileSync(real), real }
+    return readFileSync(real)
   } catch {
     return undefined
   }
@@ -186,7 +182,7 @@ const LAYER_TYPES: Record<string, string> = {
 export function iconComposerSvg(bundle: string): Buffer | undefined {
   let manifest: Json
   try {
-    const parsed: unknown = JSON.parse(readBundleFile(bundle, "icon.json", MANIFEST_MAX_BYTES)?.bytes.toString("utf8") ?? "")
+    const parsed: unknown = JSON.parse(readBundleFile(bundle, "icon.json", MANIFEST_MAX_BYTES)?.toString("utf8") ?? "")
     if (!isObject(parsed)) return undefined
     manifest = parsed
   } catch {
@@ -212,10 +208,11 @@ export function iconComposerSvg(bundle: string): Buffer | undefined {
       const name = typeof layer["image-name"] === "string" ? basename(layer["image-name"]) : undefined
       if (!name) return
       const relativePath = join("Assets", name)
-      const file = readBundleFile(bundle, relativePath, LAYER_MAX_BYTES)
-      if (!file || total + file.bytes.length > TOTAL_MAX_BYTES) return
-      const { bytes } = file
-      const dimensions = imageDimensions(file.real)
+      const bytes = readBundleFile(bundle, relativePath, LAYER_MAX_BYTES)
+      if (!bytes || total + bytes.length > TOTAL_MAX_BYTES) return
+      // Measured from the bytes already read, whole: never the file again, which a link could have
+      // swapped since, and never a header budget chosen by a name the link's target may not carry.
+      const dimensions = imageBytesDimensions(bytes)
       const width = dimensions?.width || CANVAS
       const height = dimensions?.height || CANVAS
       const prefix = `g${groupIndex}l${layerIndex}-`
