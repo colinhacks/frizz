@@ -118,8 +118,10 @@ test("the gear stands in one spot at the rail's foot on every surface, in either
               assert.ok(seen.railReload && seen.railReload.y === height - (labeled ? 78 : 100), `${where}: reload stands over the gear`)
               assert.equal(seen.rowGear, null, `${where}: the row draws no gear`)
               assert.equal(seen.rowReload, null, `${where}: the row draws no reload`)
-              // The breadcrumb stays beside the rail (maintainer 2026-12-04): only the gear and reload move.
-              assert.ok(seen.rowHouse, `${where}: the row keeps the house`)
+              // The breadcrumb stays beside the rail (maintainer 2026-12-04); the Console's lone house leaves it to
+              // the rail's head, the same link (2026-12-08).
+              if (name === "Console") assert.ok(!seen.rowHouse, `${where}: the house is the rail's, not the row's`)
+              else assert.ok(seen.rowHouse, `${where}: the row keeps the house`)
               if (name !== "Console") assert.ok(seen.rowCrumb, `${where}: the row keeps the project switcher`)
               await page.click("[data-rail-settings]")
             } else if (name === "full screen") {

@@ -220,22 +220,30 @@ test("the house goes to the grid even while the Console is the kept home", () =>
   }
 })
 
-// WHILE THE RAIL SHOWS, it holds Settings and reload at its foot (ProjectRail.tsx RailFoot), and the row keeps
-// its breadcrumb (maintainer 2026-12-04, after four days of the project's plain name there instead). The tests
-// above render the row without the rail (turned off, under 800px, a phone); this pins the other half, and that
-// the two never both draw the controls.
-test("while the rail shows, the row keeps its breadcrumb and drops the gear and reload to the rail's foot", () => {
+// WHILE THE RAIL SHOWS, it holds Settings and reload at its foot (ProjectRail.tsx RailFoot), and a board's row
+// keeps its breadcrumb (maintainer 2026-12-04, after four days of the project's plain name there instead). The
+// Console's row, the house alone, leaves it to the rail's own "Projects" head (2026-12-08). The tests above
+// render the row without the rail (turned off, under 800px, a phone); this pins the other half, and that the
+// two never both draw the controls.
+test("while the rail shows, a board keeps its breadcrumb, the Console leaves its house to the rail, and the gear and reload go to the rail's foot", () => {
   for (const onConsole of [false, true]) {
     const html = render("colinhacks/frizz", { projectName: "frizz", onConsole, rail: true })
     assert.match(html, /data-rail-shown="true"/)
     assert.doesNotMatch(html, /aria-label="Settings"/, "the gear is at the rail's foot")
     assert.doesNotMatch(html, /data-restart-frizz/, "reload is at the rail's foot")
-    assert.match(houseOf(html), /href="\/\?home=projects"/, "the house leads, as without the rail")
     assert.match(html, /class="mb-2\.5 flex h-6 min-w-0/)
-    if (onConsole) assert.doesNotMatch(html, /aria-label="Breadcrumb"/, "the Console's row is the house alone")
-    else {
+    if (onConsole) {
+      assert.doesNotMatch(html, /aria-label="Projects"/, "the Console's house is the rail's head")
+      assert.doesNotMatch(html, /aria-label="Breadcrumb"/, "the Console's row has no crumb")
+    } else {
+      assert.match(houseOf(html), /href="\/\?home=projects"/, "a board's crumb starts at the house")
       assert.match(html, /aria-label="Breadcrumb"/)
       assert.match(html, /data-project-crumb/, "the project is the crumb's switcher")
     }
+  }
+  // Hidden, the rail takes its house with it, so the row's comes back.
+  for (const onConsole of [false, true]) {
+    const html = render("colinhacks/frizz", { projectName: "frizz", onConsole, rail: false })
+    assert.match(houseOf(html), /href="\/\?home=projects"/, "the house leads while the rail is hidden")
   }
 })
