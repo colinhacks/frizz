@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { resetFrizzRoots } from "./frizz-paths.ts"
@@ -108,4 +108,29 @@ test("expanded secret patterns, narrowed .frizz carve-out, and case-insensitive 
   ]) {
     assert.equal(remoteReadablePath(path, [project]), null, path)
   }
+})
+
+test("a remote caller reads a removed worktree's file at its checkout copy, judged as asked and as mapped", (t) => {
+  const { put, project } = sandbox(t)
+  const landed = realpathSync(put("work/repo/src/app.ts"))
+  put("work/repo/.env")
+  const removed = (rest: string) => join(project, ".frizz", "worktrees", "gone-branch", rest)
+
+  assert.equal(remoteReadablePath(removed("src/app.ts"), [project]), landed)
+  // The mapped file is a secret: refused, as it is asked for directly.
+  assert.equal(remoteReadablePath(removed(".env"), [project]), null)
+  // The path as asked is judged too: `.claude/` is a dot-segment the policy refuses, whatever it maps to.
+  assert.equal(remoteReadablePath(join(project, ".claude", "worktrees", "gone", "src", "app.ts"), [project]), null)
+  // Missing from the checkout too: nothing to read.
+  assert.equal(remoteReadablePath(removed("src/missing.ts"), [project]), null)
+})
+
+test("a removed worktree's path is judged in its own project, whichever nested project holds the copy", (t) => {
+  const { put, project } = sandbox(t)
+  put("work/repo/child/src/app.ts")
+  const child = join(project, "child")
+  const asked = join(project, ".claude", "worktrees", "gone", "child", "src", "app.ts")
+  // The copy sits in the child project, but `.claude/` is refused in the parent the path was asked in.
+  assert.equal(remoteReadablePath(asked, [child, project]), null)
+  assert.equal(remoteReadablePath(asked, [project, child]), null)
 })
