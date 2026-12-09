@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ThreadView } from "@frizz/shared"
-import { feedsQuestions, oldestAsk, openQuestionCount, orderFeed } from "./questionsFeed.ts"
+import { feedCards, feedsQuestions, openQuestionCount } from "./questionsFeed.ts"
 
 const q = (id: string, askedAt: string) => ({ id, askedAt, spec: { question: id, kind: "question" } })
 const thread = (id: string, questions: ReturnType<typeof q>[], more: Partial<ThreadView> = {}) =>
@@ -17,15 +17,20 @@ test("the feed takes every open question but a Done thread's or a terminal sessi
   assert.equal(feedsQuestions(terminal), false)
   assert.equal(feedsQuestions(done), false)
   assert.equal(openQuestionCount([asks, none, terminal, done]), 2)
-  assert.equal(oldestAsk(asks), "2026-12-08T09:00:00Z")
+  assert.deepEqual(feedCards([asks, none, terminal, done], "fifo").map((c) => c.q.id), ["b", "a"])
 })
 
-test("the feed is in the queue's order setting, by each thread's first ask", () => {
-  const groups = () => [
-    { id: "late", askedAt: "2026-12-08T12:00:00Z" },
-    { id: "early", askedAt: "2026-12-08T08:00:00Z" },
-    { id: "mid", askedAt: "2026-12-08T10:00:00Z" },
+test("the feed is one card per question, in the queue's order setting, by when each was asked", () => {
+  const threads = () => [
+    thread("one", [q("late", "2026-12-08T12:00:00Z"), q("early", "2026-12-08T08:00:00Z")]),
+    thread("two", [q("mid", "2026-12-08T10:00:00Z")]),
   ]
-  assert.deepEqual(orderFeed(groups(), "fifo").map((g) => g.id), ["early", "mid", "late"])
-  assert.deepEqual(orderFeed(groups(), "lifo").map((g) => g.id), ["late", "mid", "early"])
+  assert.deepEqual(feedCards(threads(), "fifo").map((c) => c.q.id), ["early", "mid", "late"])
+  assert.deepEqual(feedCards(threads(), "lifo").map((c) => c.q.id), ["late", "mid", "early"])
+})
+
+test("questions one message asked together keep their asked order either way", () => {
+  const together = [thread("one", [q("first", "2026-12-08T09:00:00Z"), q("second", "2026-12-08T09:00:00Z")])]
+  assert.deepEqual(feedCards(together, "fifo").map((c) => c.q.id), ["first", "second"])
+  assert.deepEqual(feedCards(together, "lifo").map((c) => c.q.id), ["first", "second"])
 })

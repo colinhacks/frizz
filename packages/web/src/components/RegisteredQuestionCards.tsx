@@ -28,7 +28,7 @@ import { rpc } from "../api/rpc.ts"
 import { draftKey, draftStore, useDraftValues, useProjectDir } from "../lib/drafts.ts"
 import { clearSteered, markAnswered, markSteered } from "../lib/steering.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
-import type { BlockAnswer } from "../lib/questionBlocks.ts"
+import type { BlockAnswer, ParsedQuestion } from "../lib/questionBlocks.ts"
 import { arrivedQuestions, type ArrivalMessage } from "../lib/questionArrival.ts"
 import { questionFaultsKey, refusalSummary, withRefusedFences, type FaultMessage } from "../lib/questionFaults.ts"
 import { withQuestionOwners, type OwnerMessage } from "../lib/questionOwners.ts"
@@ -370,7 +370,7 @@ export function useSettledQuestions(thread: ThreadView | undefined): readonly Se
 
 /** The thread's answered questions as far as this tab already knows them, without asking the server for its
  *  history: what a Send here wrote, and what a thread surface read before. For the questions view
- *  (QuestionsFeed.tsx), which keeps a card answered there in place and has no use for older answers, and
+ *  (QuestionsFeed.tsx), which takes a card answered there out at once and has no use for older answers, and
  *  which would otherwise read every thread on the board at once. Once something is cached the read is live:
  *  the Send's own invalidation replaces the optimistic card with the server's, or takes it back when the
  *  send was refused. `staleTime` keeps the first cached answer from refetching while the send is in flight. */
@@ -658,7 +658,7 @@ export function RegisteredAnsweringProvider({ thread, children }: { thread: Thre
 /** The × that dismisses a registered question — the worker decides it itself. Never offered on a `danger`
  *  question: a generic close icon is not consent for something irreversible, and declining is a real
  *  option INSIDE that question. The server refuses one too, so this is the affordance and not the rule. */
-function DismissQuestion({ q, a }: { q: RegisteredQuestionView; a: RegisteredAnswering }) {
+export function DismissQuestion({ q, a }: { q: RegisteredQuestionView; a: RegisteredAnswering }) {
   if (q.spec.danger || a.readAndAnswerHost) return null
   return (
     <button
@@ -680,12 +680,15 @@ function DismissQuestion({ q, a }: { q: RegisteredQuestionView; a: RegisteredAns
 }
 
 /** ONE registered question's live questions inside its card: its root, then the follow-ups the staged
- *  answer opened, indented behind a rule and each opening and closing with the pick (FollowUps). */
-function LiveSection({ q, a }: { q: RegisteredQuestionView; a: RegisteredAnswering }) {
+ *  answer opened, indented behind a rule and each opening and closing with the pick (FollowUps).
+ *  `titled`: the card draws the root's question as its title (the questions view, QuestionsFeed.tsx), so
+ *  the body leaves it out; follow-ups keep theirs. */
+export function LiveSection({ q, a, titled = false }: { q: RegisteredQuestionView; a: RegisteredAnswering; titled?: boolean }) {
+  const untitle = (question: ParsedQuestion, path: string) => (titled && path === ROOT_PATH ? { ...question, contextMd: "" } : question)
   if (a.readAndAnswerHost && questionNeedsMachine(q.spec)) {
     return (
       <div className="flex min-w-0 flex-col gap-2">
-        <QuestionBody question={toParsedQuestion(q.spec).question} groupLabel="Question" />
+        <QuestionBody question={untitle(toParsedQuestion(q.spec).question, ROOT_PATH)} groupLabel="Question" />
         <ReadAndAnswerCardNote className="text-[12px] text-muted">This question has to be answered on {a.readAndAnswerHost}.</ReadAndAnswerCardNote>
       </div>
     )
@@ -694,7 +697,7 @@ function LiveSection({ q, a }: { q: RegisteredQuestionView; a: RegisteredAnsweri
   const body = (node: (typeof nodes)[number]) => (
     <QuestionBody
       key={node.path}
-      question={node.question}
+      question={untitle(node.question, node.path)}
       groupLabel={questionKindOf(node.question).label}
       interactive={{
         answer: a.answerFor(q, node.path),

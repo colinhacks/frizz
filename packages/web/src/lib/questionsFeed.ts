@@ -2,9 +2,9 @@ import { doneBandThread, type ThreadView } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 
 // THE QUESTIONS VIEW (maintainer 2026-12-08: "show all of the open questions in cards … a scrollable infinite
-// scroll thing"): every open question on the board, one feed in the pane, grouped under its thread. The feed
-// itself draws the cards and lives in the thread surfaces' lazy chunk (components/QuestionsFeed.tsx); what is
-// here is what the pane's header and its keys need before that chunk is in, and so stays in the entry.
+// scroll thing"): every open question on the board, one card each, in one feed in the pane. The feed itself
+// draws the cards and lives in the thread surfaces' lazy chunk (components/QuestionsFeed.tsx); what is here is
+// what the pane's header and its keys need before that chunk is in, and so stays in the entry.
 
 /** Does this thread's open questions belong in the feed? Every open one, standing or faded, since each is
  *  still owed an answer; not a Done thread's, which the human put away, nor a terminal session's, which
@@ -20,18 +20,24 @@ export function openQuestionCount(threads: readonly ThreadView[]): number {
   return n
 }
 
-/** When a thread's group was first asked, which places it in the feed. */
-export function oldestAsk(t: ThreadView): string {
-  let oldest = ""
-  for (const q of t.questions ?? []) if (oldest === "" || q.askedAt < oldest) oldest = q.askedAt
-  return oldest
+export type FeedQuestion = NonNullable<ThreadView["questions"]>[number]
+
+/** One card in the feed: an open question, and the thread that asked it. */
+export interface FeedCard {
+  t: ThreadView
+  q: FeedQuestion
 }
 
-/** The groups in feed order: the queue's order setting, applied to when each thread first asked. Stable for
- *  a group whose questions are all answered, since its first ask does not change. */
-export function orderFeed<G extends { askedAt: string; id: string }>(groups: G[], direction: QueueDirection): G[] {
+/** The feed's cards in the queue's order setting, applied to when each question was asked. Questions asked at
+ *  the same moment keep the order their thread asked them in. */
+export function feedCards(threads: readonly ThreadView[], direction: QueueDirection): FeedCard[] {
+  const cards: FeedCard[] = []
+  for (const t of threads) if (feedsQuestions(t)) for (const q of t.questions!) cards.push({ t, q })
   const sign = direction === "lifo" ? -1 : 1
-  return groups.sort((a, b) => (a.askedAt === b.askedAt ? a.id.localeCompare(b.id) : a.askedAt < b.askedAt ? -sign : sign))
+  // Array.prototype.sort is stable, so a tie inside one thread keeps the asked order.
+  return cards.sort((a, b) =>
+    a.q.askedAt !== b.q.askedAt ? (a.q.askedAt < b.q.askedAt ? -sign : sign) : a.t.id === b.t.id ? 0 : a.t.id.localeCompare(b.t.id),
+  )
 }
 
 // The feed steps from card to card on the pane's own keys (j/k, ⌥↑/⌥↓; ThreadPane.tsx) and on its header's

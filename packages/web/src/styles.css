@@ -1678,6 +1678,15 @@ a[href] {
 .card-md .md-body pre code {
   background: none;
 }
+/* …and in a CARD'S TITLE, which sits outside `.card-md` (the questions view sets the question there,
+   QuestionsFeed.tsx). The chip vanished into the card's fill as above, and its mono at the title's 600
+   read as a heavier word than the sans around it, so it steps down in weight and size. */
+[data-card-title] .md-inline code {
+  font-weight: 500;
+  font-size: 0.85em;
+  background: color-mix(in srgb, var(--color-fg) 9%, transparent);
+  padding: 0.1em 0.3em;
+}
 /* …and inside a CALLOUT, which sits on its own tinted fill (styles.css § Callouts): light's panel-2
    chip (#fafafa) on that fill was all but invisible. `:not(pre) >` so a fence inside one keeps no chip. */
 .md-body .md-callout :not(pre) > code {
