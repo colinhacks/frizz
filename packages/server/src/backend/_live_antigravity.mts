@@ -10,7 +10,8 @@
 // `AGY_LIVE_EFFORT=none` is for a model with no levels, such as an orchestrator.
 //
 // Scenarios: models, contract, tools, steer, wake, question, permission, profile, resume, cancel, and the
-// ones a restart or a race decides: restart, restart-answer, restart-card, stop-send, crash, steers, parallel.
+// ones a restart or a race decides: restart, restart-answer, restart-card, card-send, card-stop, stop-send, crash,
+// steers, parallel.
 // Exit 0 only when every check of every scenario run passed.
 
 import { execFileSync } from "node:child_process"
@@ -265,6 +266,36 @@ try {
     dump(t.sessionId)
     await c.bridge.endSession(t.threadSlug, t.sessionId)
     await c.bridge.shutdown()
+  }
+
+  if (runs("card-send")) {
+    console.log("card-send (a message sent while an approval is open)")
+    const t = thread()
+    const asking: AntigravityProfile = { ...CHEAP, permissionMode: "default" }
+    await r.bridge.spawnDispatch({ ...t, cwd, ...asking, prompt: "Run the shell command `echo asked` and reply with exactly what it printed.", userText: "run" })
+    ok("a card was raised", await until(() => pending(r, t.threadSlug, t.sessionId).length === 1, 60_000))
+    await r.bridge.followUp({ ...t, cwd, ...asking, text: "Also end your reply with the single word EXTRA." })
+    await sleep(3_000)
+    ok("the message is not refused while the card is open", count(t.sessionId, "provider-error") === 0)
+    answer(r, t.threadSlug, t.sessionId, "accept")
+    ok("turn ended", await untilIdle(r, t.threadSlug, t.sessionId))
+    ok("no error, and the message was answered", count(t.sessionId, "provider-error") === 0 && finalTexts(t.sessionId).some((text) => /EXTRA/.test(text ?? "")), JSON.stringify(finalTexts(t.sessionId)))
+    dump(t.sessionId)
+    await r.bridge.endSession(t.threadSlug, t.sessionId)
+  }
+
+  if (runs("card-stop")) {
+    console.log("card-stop (Stop while an approval is open)")
+    const t = thread()
+    const asking: AntigravityProfile = { ...CHEAP, permissionMode: "default" }
+    await r.bridge.spawnDispatch({ ...t, cwd, ...asking, prompt: "Run the shell command `echo asked` and reply with exactly what it printed.", userText: "run" })
+    ok("a card was raised", await until(() => pending(r, t.threadSlug, t.sessionId).length === 1, 60_000))
+    const t0 = Date.now()
+    await r.bridge.interruptTurn(t.threadSlug, t.sessionId)
+    const took = Date.now() - t0
+    ok("the agent acted on the cancel, rather than being ended", took < 5_000 && r.bridge.isAgentAlive(t.threadSlug, t.sessionId), `${took}ms`)
+    ok("the card is gone", pending(r, t.threadSlug, t.sessionId).length === 0)
+    await r.bridge.endSession(t.threadSlug, t.sessionId)
   }
 
   if (runs("restart-card")) {

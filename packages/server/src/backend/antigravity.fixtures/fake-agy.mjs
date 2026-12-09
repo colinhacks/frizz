@@ -16,6 +16,8 @@
 //   RUN: <cmd>    asks permission for `run_command <cmd>` and runs nothing; the reply says what was decided.
 //                 It asks under `--dangerously-skip-permissions` too, as agy 1.5.27 does when a `PreToolUse`
 //                 hook answers `ask`. With DELAY on an earlier line, it asks 200ms into the turn
+//   RUN2: <cmd>   the same, twice: the second ask follows the first call's closing frame at once, so a prompt
+//                 sent on that frame reaches the agent while it is asking again
 //   ASK           asks a two-question form through `elicitation/create`
 //   /compact      returns `end_turn` with no frames, as agy's own does
 //   ECHO <word>   a usage reading, then the answer "ECHO <word>": no tool, and a final text per turn
@@ -103,6 +105,9 @@ async function runPrompt(sessionId, s, prompt) {
   if (prompt.trim() === "/compact") return endTurn(sessionId, s, { stopReason: "end_turn" })
   const echo = /^ECHO (\S+)$/m.exec(prompt)?.[1]
   if (echo) {
+    // A model takes a moment to start. An answer sent at once can share one read with the return of the
+    // prompt this one followed, an interleaving the real agent's latency never produces.
+    await sleep(10)
     notify(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1000000 })
     notify(sessionId, { sessionUpdate: "agent_message_chunk", content: text(`ECHO ${echo}`) })
     return endTurn(sessionId, s, { stopReason: "end_turn" })
@@ -203,19 +208,23 @@ async function runPrompt(sessionId, s, prompt) {
     notify(sessionId, { sessionUpdate: "usage_update", used: 1700, size: 1000000 })
     return
   }
-  const run = /^RUN: (.+)$/m.exec(prompt)?.[1]
-  if (run) {
+  const runs = /^RUN(2?): (.+)$/m.exec(prompt)
+  if (runs) {
+    const run = runs[2]
     if (prompt.includes("DELAY")) await sleep(200)
-    // A call's id is its own: the bridge reads a second closing frame for one as a repeat, not a new call.
-    const callId = `call_run_${++callSeq}`
-    const toolCall = { toolCallId: callId, name: "run_command", title: run, kind: "execute", status: "pending", rawInput: { CommandLine: run, WaitMsBeforeAsync: 5000, toolSummary: "Running a command" } }
-    notify(sessionId, { sessionUpdate: "tool_call", ...toolCall, status: "in_progress" })
-    notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: "pending" })
-    const answer = await ask("session/request_permission", { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] })
-    const outcome = answer.result?.outcome
-    record({ permissionOutcome: outcome })
-    const allowed = outcome?.outcome === "selected" && outcome.optionId === "allow"
-    notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: allowed ? "completed" : "failed", rawOutput: allowed ? commandOutput("ran\r\n") : { output: "" } })
+    let allowed = false
+    for (let i = 0; i < (runs[1] ? 2 : 1); i++) {
+      // A call's id is its own: the bridge reads a second closing frame for one as a repeat, not a new call.
+      const callId = `call_run_${++callSeq}`
+      const toolCall = { toolCallId: callId, name: "run_command", title: run, kind: "execute", status: "pending", rawInput: { CommandLine: run, WaitMsBeforeAsync: 5000, toolSummary: "Running a command" } }
+      notify(sessionId, { sessionUpdate: "tool_call", ...toolCall, status: "in_progress" })
+      notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: "pending" })
+      const answer = await ask("session/request_permission", { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] })
+      const outcome = answer.result?.outcome
+      record({ permissionOutcome: outcome })
+      allowed = outcome?.outcome === "selected" && outcome.optionId === "allow"
+      notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: allowed ? "completed" : "failed", rawOutput: allowed ? commandOutput("ran\r\n") : { output: "" } })
+    }
     notify(sessionId, { sessionUpdate: "agent_message_chunk", content: text(allowed ? "ALLOWED" : "DENIED") })
     notify(sessionId, { sessionUpdate: "usage_update", used: 1200, size: 1000000 })
     return endTurn(sessionId, s, { stopReason: "end_turn" })

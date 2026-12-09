@@ -274,6 +274,27 @@ test("antigravity-bridge: a message sent while a card is open waits for its answ
   } finally { await teardown(r) }
 })
 
+test("antigravity-bridge: a held message the agent refuses because it asked again in between waits for that card too", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN2: ls -la", userText: "go" })
+    const first = await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO later" })
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: first.id, sessionEpoch: first.owner.sessionEpoch, capabilityRevision: first.owner.capabilityRevision, expectedRecordRevision: first.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await until("the second card", () => r.store.listPending(scope).some((c) => c.id !== first.id))
+    const second = r.store.listPending(scope)[0]!
+    // The first call's closing frame released the words, and they reached the agent as it asked again.
+    await until("the refused prompt", () => sent(r, "session/prompt").length === 2)
+    await sleep(100)
+    assert.equal(count(r, "provider-error"), 0, "a refusal on a card is not an error")
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: second.id, sessionEpoch: second.owner.sessionEpoch, capabilityRevision: second.owner.capabilityRevision, expectedRecordRevision: second.recordRevision, responseId: "resp-2", decisionId: "accept" })
+    await until("the held message's answer", () => finalTexts(r).includes("ECHO later"))
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN2: ls -la", "ECHO later", "ECHO later"])
+    assert.equal(count(r, "provider-error"), 0)
+    assert.equal(records(r).filter((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO later").length, 1, "written once")
+  } finally { await teardown(r) }
+})
+
 test("antigravity-bridge: a message held on a card through a stop gets a turn of its own after it", async () => {
   const r = rig()
   try {

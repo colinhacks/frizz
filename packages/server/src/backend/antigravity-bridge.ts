@@ -216,6 +216,9 @@ interface Live {
   cards: Map<string, PendingCard>
   /** Prompts written to the transcript but not yet sent, because a card was open when they came. */
   held: string[]
+  /** How many prompts the agent has refused and handed back to `held` since it was last released: each
+   *  goes back in the order it was sent, ahead of words typed after it. */
+  requeued: number
   tools: Map<string, ToolMeta>
   /** The slash commands the agent last listed for this session (`available_commands_update`). */
   commands: Array<{ name: string; description: string }>
@@ -425,7 +428,7 @@ export class AntigravityBridge {
     live = {
       slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
-      messageSeq: 0, cards: new Map(), held: [], tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
+      messageSeq: 0, cards: new Map(), held: [], requeued: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
     }
     const current = live
     void conn.exited.then(() => this.onExit(current))
@@ -602,6 +605,9 @@ export class AntigravityBridge {
     if (live.exited) return
     live.exited = true
     this.retireCards(live, "provider-cancelled")
+    // Words that waited on a card are in the transcript as sent, and the agent never read them.
+    const unread = live.held.splice(0).length
+    if (unread) live.writer.append({ kind: "provider-error", at: this.now(), error: { message: `${unread === 1 ? "The last message" : `The last ${unread} messages`} never reached the ${ANTIGRAVITY_LABEL} agent.`, details: "Send it again." } })
     const turn = live.turn
     // A turn with a prompt in flight is ended by that prompt's rejection (`awaitPrompt`). One the agent
     // started has no such request, so its ending is written here.
@@ -1006,6 +1012,7 @@ export class AntigravityBridge {
       live.turn = turn
       live.writer.append({ kind: "turn-start", at: turn.startedAt })
     }
+    live.requeued = 0
     for (const text of live.held.splice(0)) this.deliver(live, turn, text)
   }
 
@@ -1014,12 +1021,12 @@ export class AntigravityBridge {
     const compact = /^\/compact(?:\s|$)/.test(sendText.trimStart())
     if (compact) turn.compacting = true
     this.options.onStatusChange?.()
-    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact)
+    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact, sendText)
   }
 
   /** Wait for one `session/prompt`. Only the LAST one in flight ends the turn: an earlier one returns
    *  the moment a later one steers it, with the work still going. */
-  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean): Promise<void> {
+  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sendText?: string): Promise<void> {
     let raw: unknown
     let failure: unknown
     try { raw = await response } catch (err) { failure = err ?? new Error("prompt failed") }
@@ -1031,6 +1038,13 @@ export class AntigravityBridge {
       return
     }
     if (live.turn !== turn) return // already ended (a stop, the agent's exit)
+    // Refused because the agent is waiting on a card after all: one it raised after these words were sent,
+    // and before they reached it. They wait for that card like any others, instead of failing.
+    if (sendText !== undefined && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && live.cards.size && !turn.cancelRequested) {
+      if (compact) turn.compacting = false
+      live.held.splice(live.requeued++, 0, sendText)
+      return
+    }
     if (failure) {
       const abortedByUs = turn.cancelRequested && (failure instanceof AcpConnectionClosed || (failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL))
       if (abortedByUs) {
