@@ -25,6 +25,7 @@ import {
 } from "./antigravity-types.ts"
 import { frizzCliEnv, withFrizzCliOnPath, type FrizzCli } from "./types.ts"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
+import type { HibernationBlock } from "../thread-hibernation.ts"
 
 // The Antigravity backend's bridge: one `agy acp` child per thread, in the same detached daemon an ACP
 // agent gets (acp-daemon.ts), writing the thread's transcript itself (antigravity-transcript.ts). It
@@ -785,6 +786,40 @@ export class AntigravityBridge {
     const live = this.sessions.get(sessionId)
     if (live && live.slug === threadSlug && !live.exited && !live.conn.closed) return true
     return liveAcpDaemonRecord(this.options.stateDir, sessionId) !== null
+  }
+
+  /**
+   * Work in the agent that the board's telemetry cannot see, and that stopping the agent would end:
+   * why this thread may NOT hibernate right now, or `undefined`. Read only of an attachment this bridge
+   * holds, since a daemon nobody has reattached to has state no one has read (thread-hibernation.ts
+   * fails closed on every unknown). `resumeHandle` is the Antigravity session id pinned on the row,
+   * which the next input resumes; without it, a reopen would start a fresh session with no history.
+   */
+  hibernationHold(threadSlug: string, sessionId: string, resumeHandle: string | null | undefined): HibernationBlock | undefined {
+    if (this.closed) return "not-attached"
+    if (this.opening.has(sessionId) || this.ending.has(sessionId) || this.stopping.has(sessionId)) return "turn-in-flight"
+    const live = this.sessions.get(sessionId)
+    if (!live || live.slug !== threadSlug || live.exited || live.conn.closed || live.ending) return "not-attached"
+    if (!resumeHandle || resumeHandle !== live.agySessionId) return "no-resume-handle"
+    if (live.init.agentCapabilities?.sessionCapabilities?.resume === undefined) return "no-resume-handle"
+    if (live.turn) return "turn-in-flight"
+    if (live.cards.size > 0) return "awaiting-a-human"
+    if (live.held.length > 0) return "undelivered-input"
+    for (const tool of live.tools.values()) if (!tool.done) return tool.background ? "background-shells" : "turn-in-flight"
+    const calls = antigravityToolCalls(live.writer.path)
+    if (calls.open.some((call) => call.background)) return "background-shells"
+    if (calls.scheduled) return "agent-schedule"
+    if (calls.subAgentsMayRun) return "sub-agents"
+    return undefined
+  }
+
+  /** Hibernate: stop the agent of a session `hibernationHold` cleared, keeping the thread as it is. The
+   *  next input reopens it with `session/resume` (`open`), which restores the conversation and the
+   *  contract. Whether a daemon was there to stop. */
+  hibernate(threadSlug: string, sessionId: string): boolean {
+    if (!liveAcpDaemonRecord(this.options.stateDir, sessionId)) return false
+    this.releaseSession(threadSlug, sessionId)
+    return true
   }
 
   turnLiveness(threadSlug: string, sessionId: string): AntigravityTurnLiveness | undefined {

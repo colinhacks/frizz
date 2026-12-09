@@ -1,6 +1,6 @@
 import { claudeEditionIsNewer, claudeFamilyLabel, parseClaudeWireId, type ClaudeModel } from "@frizz/shared"
 import { hibernationVerdict, type HibernationBlock, type HibernationCandidate } from "../thread-hibernation.ts"
-import type { SessionRow, Storage } from "../storage.ts"
+import { isBrokerClaudeRow, type SessionRow, type Storage } from "../storage.ts"
 import type { SessionTelemetry } from "../tailer.ts"
 import { claudeBrokerRecordPath, liveBrokerRecord } from "./claude-broker-host.ts"
 
@@ -50,6 +50,8 @@ export function claudeModelStanding(observedModel: string | undefined, catalogue
  * about reclaiming MEMORY rather than safety: the idle TTL and the daemon's minimum age.
  */
 export function claudeModelUpgradeBlock(candidate: HibernationCandidate, nowMs: number): HibernationBlock | undefined {
+  // Hibernation answers for every backend that can give its process back; an upgrade is Claude's alone.
+  if (!isBrokerClaudeRow(candidate.row)) return "not-a-broker-thread"
   const verdict = hibernationVerdict(candidate, { nowMs, idleMs: 0, minDaemonAgeMs: 0 })
   return verdict.hibernate ? undefined : verdict.blockedBy
 }
@@ -88,7 +90,8 @@ export function claudeModelUpgradeRefusal(blockedBy: HibernationBlock): string {
     case "sub-agents": return "Wait for the thread's sub-agents to finish"
     case "background-shells": return "Wait for the thread's background shells to finish"
     case "undelivered-input": return "Wait for the last message to reach the worker"
-    case "not-a-broker-thread": return "Only a Claude thread Frizz runs can be upgraded"
+    case "not-a-broker-thread":
+    case "backend-cannot-hibernate": return "Only a Claude thread Frizz runs can be upgraded"
     case "archived": return "Reopen this thread before upgrading it"
     default: return "This thread's state cannot be read yet"
   }

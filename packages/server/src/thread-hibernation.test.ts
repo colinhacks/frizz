@@ -1,16 +1,20 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { Backend } from "@frizz/shared"
 import type { SessionRow } from "./storage.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import {
+  BACKEND_HIBERNATION,
   HIBERNATE_IDLE_MS,
   HIBERNATE_SWEEP_INTERVAL_MS,
   hibernateIdleMs,
   hibernateSweepIntervalMs,
   hibernationEnabled,
+  hibernatingBackendOf,
   hibernationVerdict,
   lastActivityMs,
   sweepHibernationOnce,
+  type HibernationBackendDeps,
   type HibernationCandidate,
 } from "./thread-hibernation.ts"
 
@@ -158,11 +162,51 @@ test("a freshly forked daemon is left alone however old its transcript is", () =
   assert.deepEqual(decide({ daemonStartedAtMs: Number.NaN }), { hibernate: false, blockedBy: "daemon-too-young" })
 })
 
-test("a row that is not a resting broker thread is not this sweep's business", () => {
-  assert.deepEqual(decide({ row: row({ backend: "codex", codex_runtime: "app-server" }) }), { hibernate: false, blockedBy: "not-a-broker-thread" })
+test("a row that is not a resting thread of a hibernating backend is not this sweep's business", () => {
+  assert.deepEqual(decide({ row: row({ backend: "codex", codex_runtime: "app-server" }) }), { hibernate: false, blockedBy: "backend-cannot-hibernate" })
+  assert.deepEqual(decide({ row: row({ backend: "opencode" }) }), { hibernate: false, blockedBy: "backend-cannot-hibernate" })
+  assert.deepEqual(decide({ row: row({ backend: "acp" }) }), { hibernate: false, blockedBy: "backend-cannot-hibernate" })
+  // A Claude row off the broker has no daemon whose death `resume: true` recovers.
+  assert.deepEqual(decide({ row: row({ claude_runtime: null }) }), { hibernate: false, blockedBy: "backend-cannot-hibernate" })
   assert.deepEqual(decide({ row: row({ state: "archived" }) }), { hibernate: false, blockedBy: "archived" })
   assert.deepEqual(decide({ row: row({ archived: 1 }) }), { hibernate: false, blockedBy: "archived" })
   assert.deepEqual(decide({ row: row({ exited: 1 }) }), { hibernate: false, blockedBy: "stopped" })
+})
+
+// ---- every backend answers ------------------------------------------------------------------------
+
+// The category this ends: a check written for one backend, so every other backend fell outside it with
+// nothing to say so. The table is typed over `Backend`; this pins the runtime side of the same promise.
+test("every backend declares whether it hibernates, with its reason", () => {
+  assert.deepEqual(Object.keys(BACKEND_HIBERNATION).sort(), [...Backend.options].sort())
+  for (const entry of Object.values(BACKEND_HIBERNATION)) {
+    const text = entry.hibernates ? entry.how : entry.why
+    assert.ok(text.length > 40, "each answer says how, or why not")
+  }
+  assert.equal(hibernatingBackendOf({ backend: "antigravity", claude_runtime: null }), "antigravity")
+  assert.equal(hibernatingBackendOf({ backend: "claude", claude_runtime: "broker" }), "claude")
+  assert.equal(hibernatingBackendOf({ backend: "codex", claude_runtime: null }), undefined)
+})
+
+test("an Antigravity thread resting past the threshold with nothing outstanding hibernates", () => {
+  const verdict = decide({ row: row({ backend: "antigravity", claude_runtime: null }) })
+  assert.equal(verdict.hibernate, true)
+})
+
+// The shared guards run first; the backend's own reading is asked only once they have all passed, since
+// it may read the transcript.
+test("the backend's own hold refuses, and is asked only after every shared guard passed", () => {
+  const agy = row({ backend: "antigravity", claude_runtime: null })
+  for (const held of ["sub-agents", "agent-schedule", "background-shells", "not-attached", "no-resume-handle"] as const) {
+    assert.deepEqual(decide({ row: agy, runtimeHold: () => held }), { hibernate: false, blockedBy: held })
+  }
+  let asked = 0
+  const hold = () => { asked++; return undefined }
+  decide({ row: agy, runtimeHold: hold, telemetry: tele({ turn: "in-flight" }) })
+  decide({ row: agy, runtimeHold: hold, telemetry: tele({ lastActivityAt: TEN_MINUTES_AGO }) })
+  assert.equal(asked, 0)
+  assert.equal(decide({ row: agy, runtimeHold: hold }).hibernate, true)
+  assert.equal(asked, 1)
 })
 
 // The newest of the three can only ever make a thread look MORE recently active, which is the safe
@@ -177,17 +221,29 @@ test("idle age takes the NEWEST activity reading, not just lastActivityAt", () =
 
 // ---- the sweep ------------------------------------------------------------------------------------
 
-function sweepDeps(over: Partial<Parameters<typeof sweepHibernationOnce>[0]> = {}) {
+type SweepOver = Partial<Omit<Parameters<typeof sweepHibernationOnce>[0], "backends">> & {
+  liveDaemons?: HibernationBackendDeps["liveDaemons"]
+  retire?: HibernationBackendDeps["retire"]
+  antigravity?: HibernationBackendDeps | null
+}
+
+function sweepDeps(over: SweepOver = {}) {
   const retired: { threadSlug: string; sessionId: string; reason: string }[] = []
+  const { liveDaemons, retire, antigravity, ...rest } = over
   const deps = {
-    liveDaemons: () => [{ sessionId: "sess-1", createdAt: new Date(DAEMON_STARTED).toISOString() }],
+    backends: {
+      claude: {
+        liveDaemons: liveDaemons ?? (() => [{ sessionId: "sess-1", createdAt: new Date(DAEMON_STARTED).toISOString() }]),
+        retire: retire ?? ((input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => { retired.push(input); return true }),
+      },
+      antigravity: antigravity ?? null,
+    },
     rows: () => [row()],
     telemetry: () => tele(),
     pendingInteractions: () => 0,
-    retire: (input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => { retired.push(input); return true },
     now: () => NOW,
     idleMs: HIBERNATE_IDLE_MS,
-    ...over,
+    ...rest,
   }
   return { deps, retired }
 }
@@ -228,6 +284,43 @@ test("an interaction store that throws blocks hibernation rather than reading as
 test("a retire that finds no live daemon is not counted as a hibernation", () => {
   const { deps } = sweepDeps({ retire: () => false })
   assert.deepEqual(sweepHibernationOnce(deps).hibernated, [])
+})
+
+// An ACP agent and an Antigravity agent live in the same daemon directory, so the Antigravity port
+// enumerates both. Each row is retired only through the port of its own backend.
+test("the sweep retires an Antigravity daemon through its own port, and never a plain ACP one", () => {
+  const agyRetired: string[] = []
+  const at = new Date(DAEMON_STARTED).toISOString()
+  const { deps, retired } = sweepDeps({
+    liveDaemons: () => [],
+    antigravity: {
+      liveDaemons: () => [{ sessionId: "agy-1", createdAt: at }, { sessionId: "acp-1", createdAt: at }],
+      retire: ({ threadSlug }) => { agyRetired.push(threadSlug); return true },
+      runtimeHold: () => undefined,
+    },
+    rows: () => [
+      row({ slug: "agy-thread", session_id: "agy-1", backend: "antigravity", claude_runtime: null }),
+      row({ slug: "acp-thread", session_id: "acp-1", backend: "acp", claude_runtime: null }),
+    ],
+  })
+  const result = sweepHibernationOnce(deps)
+  assert.deepEqual(result.hibernated.map((h) => h.slug), ["agy-thread"])
+  assert.deepEqual(result.blocked, [{ slug: "acp-thread", blockedBy: "backend-cannot-hibernate" }])
+  assert.deepEqual(agyRetired, ["agy-thread"])
+  assert.deepEqual(retired, [])
+})
+
+test("an Antigravity port's hold keeps its thread awake", () => {
+  const { deps } = sweepDeps({
+    liveDaemons: () => [],
+    antigravity: {
+      liveDaemons: () => [{ sessionId: "agy-1", createdAt: new Date(DAEMON_STARTED).toISOString() }],
+      retire: () => { throw new Error("must not retire") },
+      runtimeHold: () => "sub-agents",
+    },
+    rows: () => [row({ slug: "agy-thread", session_id: "agy-1", backend: "antigravity", claude_runtime: null })],
+  })
+  assert.deepEqual(sweepHibernationOnce(deps), { hibernated: [], blocked: [{ slug: "agy-thread", blockedBy: "sub-agents" }] })
 })
 
 test("the sweep reports why each thread was left alone", () => {

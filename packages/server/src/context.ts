@@ -1517,18 +1517,36 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // all of which route through the bridge's followUp) cold-resumes it with `resume: true`. Above the TTL
   // that resume costs no extra tokens, because the cache is already gone.
   //
-  // Wired here, after the tailer, because the sweep's whole safety predicate is read off it. Requires
-  // the bridge for the same reason: without one there is no daemon to retire.
+  // An Antigravity thread hibernates the same way (BACKEND_HIBERNATION in thread-hibernation.ts gives
+  // every backend's answer): its `agy acp` and daemon stop, and the next input `session/resume`s the
+  // session, which brings back the conversation and the contract.
+  //
+  // Wired here, after the tailer, because the sweep's whole safety predicate is read off it. A backend
+  // whose bridge is absent has no daemon to retire, so its port is null.
   // FRIZZ_HIBERNATE_OFF=1 disables it (mirrors FRIZZ_ORPHAN_REAPER_OFF); FRIZZ_HIBERNATE_IDLE_MINUTES
   // moves the threshold.
-  if (claudeBroker && hibernationEnabled()) {
+  if (hibernationEnabled()) {
     contextUnsubscribers.push(startThreadHibernator({
-      liveDaemons: () => liveBrokerRecords(project.stateDir).map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
+      backends: {
+        claude: claudeBroker
+          ? {
+              liveDaemons: () => liveBrokerRecords(project.stateDir).map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
+              retire: (input) => claudeBroker.retireDaemon(input),
+            }
+          : null,
+        antigravity: {
+          liveDaemons: () => liveAcpDaemonSessionIds(project.stateDir)
+            .map((sessionId) => liveAcpDaemonRecord(project.stateDir, sessionId))
+            .filter((r): r is NonNullable<typeof r> => r !== null)
+            .map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
+          retire: ({ threadSlug, sessionId }) => antigravityBridge.hibernate(threadSlug, sessionId),
+          runtimeHold: (row) => antigravityBridge.hibernationHold(row.slug, row.session_id, row.agent_session_id),
+        },
+      },
       rows: () => storage.allSessions(),
       telemetry: (slug) => tailer.get(slug),
       pendingInteractions: (threadSlug, sessionId) =>
         storage.interactions.listPending({ projectId: project.id, threadSlug, sessionId }).length,
-      retire: (input) => claudeBroker.retireDaemon(input),
       log: (m) => frizzLog.info("hibernate", m),
     }))
   }

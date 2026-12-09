@@ -1,13 +1,13 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import Database from "../sqlite.ts"
 import { createInteractionStore, type InteractionStore } from "../interaction-store.ts"
 import { newTailState } from "../tailer.ts"
-import { daemonAcpHost, liveAcpDaemonSessionIds, stopAcpDaemon } from "./acp-host.ts"
+import { daemonAcpHost, liveAcpDaemonRecord, liveAcpDaemonSessionIds, stopAcpDaemon } from "./acp-host.ts"
 import { spawnAcpChild } from "./acp-rpc.ts"
 import { parseAcpRecord, type AcpRecord } from "./acp-transcript.ts"
 import { createAntigravityBridge, runAntigravityUsage, type AntigravityBridge } from "./antigravity-bridge.ts"
@@ -433,6 +433,79 @@ test("antigravity-bridge: a follow-up after the agent has gone resumes the sessi
     assert.equal(sent(r, "session/new").length, 1)
     assert.equal(sent(r, "session/set_config_option").filter((f) => f.params.configId === "thought_level").length, 2)
     assert.deepEqual(records(r).slice(before).map((x) => x.kind), ["user-message", "turn-start", "reasoning", "tool-call", "tool-result", "assistant-text", "context-usage", "turn-end"], "no second header, no replayed history")
+  } finally { await teardown(r) }
+})
+
+// Hibernation (thread-hibernation.ts): an idle agent is stopped while its thread stays as it is, and
+// the next message resumes the session. The bridge says what only it can see that would forbid it.
+test("antigravity-bridge: a resting session hibernates, and the next message resumes it with nothing written about a stop", async () => {
+  const r = rig({ daemon: true })
+  try {
+    const first = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, prompt: "go", userText: "go" })
+    await untilIdle(r)
+    assert.equal(r.bridge.hibernationHold("t1", "s1", null), "no-resume-handle", "nothing pinned to resume")
+    assert.equal(r.bridge.hibernationHold("t1", "s1", "someone-else"), "no-resume-handle")
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), undefined)
+    const before = records(r).length
+    assert.equal(r.bridge.hibernate("t1", "s1"), true)
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId) !== undefined, true, "a session being stopped is not one to decide on")
+    await until("the daemon to stop", () => liveAcpDaemonRecord(r.stateDir, "s1") === null)
+    assert.equal(r.bridge.isAgentAlive("t1", "s1"), false)
+    assert.equal(r.bridge.hibernate("t1", "s1"), false, "no daemon left to stop")
+    await until("the stop to settle", () => r.bridge.hibernationHold("t1", "s1", first.agySessionId) === "not-attached")
+    assert.deepEqual(records(r).slice(before), [], "a hibernation writes nothing: no cancelled turn, no stopped agent")
+    const again = await r.bridge.followUp({ ...base, cwd: r.stateDir, agySessionId: first.agySessionId, text: "more" })
+    assert.deepEqual({ resumed: again.resumed, id: again.agySessionId }, { resumed: "resumed", id: first.agySessionId })
+    await untilIdle(r)
+    assert.equal(sent(r, "session/new").length, 1, "resumed, not replaced")
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a hibernation waits out a turn, a card, a running background command, an unreported sub-agent and a schedule", async () => {
+  const r = rig({ daemon: true })
+  try {
+    const first = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, prompt: "SLOW", userText: "SLOW" })
+    await untilTurn(r)
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), "turn-in-flight")
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "STOP_NOW" })
+    await untilIdle(r)
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId), undefined)
+
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ASK" })
+    await card(r)
+    assert.equal(r.bridge.hibernationHold("t1", "s1", first.agySessionId) !== undefined, true, "a card open on the turn")
+
+    // What the transcript alone says: a background command's call stays open until the command ends;
+    // a sub-agent's call returns at once, so one dispatched in the newest turn may still be working;
+    // and a schedule is a timer inside the agent.
+    const quiet = rig({ daemon: true, stateDir: mkdtempSync(join(tmpdir(), "agy-bridge-")) })
+    try {
+      const q = await quiet.bridge.spawnDispatch({ ...base, cwd: quiet.stateDir, prompt: "go", userText: "go" })
+      await untilIdle(quiet)
+      const qpath = antigravityTranscriptPath(quiet.stateDir, "s1")
+      const at = new Date().toISOString()
+      const add = (rec: Record<string, unknown>) => appendFileSync(qpath, JSON.stringify({ at, ...rec }) + "\n")
+      const hold = () => quiet.bridge.hibernationHold("t1", "s1", q.agySessionId)
+      add({ kind: "turn-start" })
+      add({ kind: "tool-call", id: "bg-1", name: "Bash", input: { command: "next dev", run_in_background: true } })
+      add({ kind: "turn-end", successful: true })
+      assert.equal(hold(), "background-shells")
+      add({ kind: "tool-result", id: "bg-1", text: "Command was terminated" })
+      assert.equal(hold(), undefined)
+      add({ kind: "turn-start" })
+      add({ kind: "tool-call", id: "sub-1", name: "Agent", input: { description: "review" } })
+      add({ kind: "tool-result", id: "sub-1", text: "" })
+      add({ kind: "turn-end", successful: true })
+      assert.equal(hold(), "sub-agents")
+      add({ kind: "turn-start" })
+      add({ kind: "turn-end", successful: true })
+      assert.equal(hold(), undefined, "a later turn is where its report would have landed")
+      add({ kind: "turn-start" })
+      add({ kind: "tool-call", id: "cron-1", name: "schedule", input: { CronExpression: "0 */6 * * *" } })
+      add({ kind: "tool-result", id: "cron-1", text: "" })
+      add({ kind: "turn-end", successful: true })
+      assert.equal(hold(), "agent-schedule")
+    } finally { await teardown(quiet) }
   } finally { await teardown(r) }
 })
 

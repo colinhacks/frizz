@@ -47,28 +47,52 @@ export interface AntigravityKnownCalls {
   settled: string[]
   /** Calls with no result yet. `inOpenTurn`: made in the turn the file leaves open. */
   open: Array<{ id: string; name: string; background: boolean; inOpenTurn: boolean }>
+  /** The agent armed a `schedule` of its own: a timer inside the `agy` process, which ends with it. */
+  scheduled: boolean
+  /** The newest turn dispatched a sub-agent (or messaged one), and no turn has started since. */
+  subAgentsMayRun: boolean
 }
+
+// What a hibernation would kill that a call's result does not show. Measured on this Mac's 105
+// Antigravity transcripts, 2026-12-09: a background `run_command` keeps its call open until the command
+// ends (open for up to 13 days, a dev server), so an open call is a running command. `invoke_subagent`
+// answers in about a second (42 of 42) and the child reports later, either into the turn that is still
+// running or as a turn the agent starts by itself; nothing names which child a report came from. So a
+// sub-agent dispatched in the newest turn may still be working until a later turn has started, which is
+// where its report would land. `send_message` wakes a child that already exists, so it counts as well.
+const SUB_AGENT_TOOLS = new Set(["Agent", "send_message"])
 
 /** The tool calls a transcript already holds. A bridge reattaching to a running agent starts from
  *  these: a call that spans the restart is settled where it was written, and a closing frame the daemon
  *  replays for a call that has its result is not a new call. */
 export function antigravityToolCalls(path: string): AntigravityKnownCalls {
   let text: string
-  try { text = readFileSync(path, "utf8") } catch { return { settled: [], open: [] } }
+  try { text = readFileSync(path, "utf8") } catch { return { settled: [], open: [], scheduled: false, subAgentsMayRun: false } }
   const settled: string[] = []
   const open = new Map<string, { id: string; name: string; background: boolean; turn: number }>()
   let turn = 0
   let turnOpen = false
+  let scheduled = false
+  let subAgentTurn = -1
   for (const line of text.split("\n")) {
     if (!line.includes('"tool-call"') && !line.includes('"tool-result"') && !line.includes('"turn-start"') && !line.includes('"turn-end"')) continue
     const rec = parseAcpRecord(line)
     if (!rec) continue
     if (rec.kind === "turn-start") { turn++; turnOpen = true }
     else if (rec.kind === "turn-end") turnOpen = false
-    else if (rec.kind === "tool-call") open.set(rec.id, { id: rec.id, name: rec.name, background: (rec.input as { run_in_background?: unknown } | null | undefined)?.run_in_background === true, turn })
+    else if (rec.kind === "tool-call") {
+      open.set(rec.id, { id: rec.id, name: rec.name, background: (rec.input as { run_in_background?: unknown } | null | undefined)?.run_in_background === true, turn })
+      if (rec.name === "schedule") scheduled = true
+      if (SUB_AGENT_TOOLS.has(rec.name)) subAgentTurn = turn
+    }
     else if (rec.kind === "tool-result") { open.delete(rec.id); settled.push(rec.id) }
   }
-  return { settled, open: [...open.values()].map(({ turn: madeIn, ...call }) => ({ ...call, inOpenTurn: turnOpen && madeIn === turn })) }
+  return {
+    settled,
+    open: [...open.values()].map(({ turn: madeIn, ...call }) => ({ ...call, inOpenTurn: turnOpen && madeIn === turn })),
+    scheduled,
+    subAgentsMayRun: subAgentTurn === turn,
+  }
 }
 
 // Gemini emits this literal placeholder as its entire thought chunk or as a leading line before real

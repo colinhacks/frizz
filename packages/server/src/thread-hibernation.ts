@@ -28,10 +28,59 @@
 // So every unknown — no telemetry, no transcript, an unparseable timestamp, an enumeration that threw —
 // is a REFUSAL to hibernate, and the predicate below is the union of every "this thread is busy"
 // reading frizz already has rather than the minimum that would look sufficient.
-import { isDirectSubAgent } from "@frizz/shared"
+import { isDirectSubAgent, type Backend } from "@frizz/shared"
 import { parseDeliveryLedger } from "./delivery-ledger.ts"
 import { isBrokerClaudeRow, type SessionRow } from "./storage.ts"
 import type { SessionTelemetry } from "./tailer.ts"
+
+// ---- Which backends hibernate, and how ----------------------------------------------------------
+//
+// EVERY backend answers here, and the type makes the answer compulsory: a backend added to `Backend`
+// without an entry fails typecheck, and one marked `hibernates: true` fails it again until the sweep is
+// handed its daemons and its teardown (`HibernationDeps.backends`). Until 2026-12-09 the sweep asked
+// "is this a broker Claude row?" and refused everything else, so a backend that was not Claude fell
+// outside hibernation with nothing to say so: every Antigravity thread held its `agy acp` (~190 MB) and
+// its daemon (~25 MB) until it was archived, 32 of them and ~6.9 GB on the maintainer's Mac on
+// 2026-12-08, nine idle for four to eight days.
+export type BackendHibernation =
+  | { readonly hibernates: true; readonly how: string }
+  | { readonly hibernates: false; readonly why: string }
+
+export const BACKEND_HIBERNATION = {
+  claude: {
+    hibernates: true,
+    how: "Retire the thread's broker daemon (the `claude` CLI and its MCP servers). The next input cold-resumes the transcript with `resume: true`.",
+  },
+  antigravity: {
+    hibernates: true,
+    how: "Stop the thread's ACP daemon and its `agy acp`. The next input opens a new one and `session/resume`s the pinned session, which restores the conversation and the appended contract (_live_antigravity.mts `resume`).",
+  },
+  acp: {
+    hibernates: false,
+    why: "Whether a stopped ACP agent can come back with its conversation is the agent's own `loadSession` capability, and no agent this backend runs has been checked restoring context through it.",
+  },
+  codex: {
+    hibernates: false,
+    why: "One `codex app-server` serves every Codex thread on the machine, so a resting thread holds no process of its own to give back (see the note at the bottom of this file).",
+  },
+  opencode: {
+    hibernates: false,
+    why: "An OpenCode thread is a session in the person's own `opencode` service, shared by every thread and every other OpenCode client; Frizz started no process for it.",
+  },
+} as const satisfies { readonly [B in Backend]: BackendHibernation }
+
+/** The backends whose resting threads give their process back. */
+export type HibernatingBackend = { [B in Backend]: (typeof BACKEND_HIBERNATION)[B] extends { hibernates: true } ? B : never }[Backend]
+
+/** The backend a row runs on, for this table. A Claude row only hibernates on the broker runtime: a
+ *  legacy one has no daemon to retire. */
+export function hibernatingBackendOf(row: Pick<SessionRow, "backend" | "claude_runtime">): HibernatingBackend | undefined {
+  const backend = (row.backend ?? "claude") as Backend
+  const entry = (BACKEND_HIBERNATION as Record<string, BackendHibernation>)[backend]
+  if (!entry?.hibernates) return undefined
+  if (backend === "claude" && !isBrokerClaudeRow(row)) return undefined
+  return backend as HibernatingBackend
+}
 
 /** The prompt-cache TTL. Above it a cold resume is free; below it, it is not. */
 export const HIBERNATE_IDLE_MS = 60 * 60_000
@@ -73,12 +122,20 @@ export interface HibernationCandidate {
   pendingInteractions: number
   /** BrokerRecord.createdAt for the daemon under consideration. */
   daemonStartedAtMs: number
+  /** The backend's own reading of work the telemetry above cannot see (an Antigravity sub-agent, a
+   *  schedule inside the agent), or why it cannot read it. Asked LAST, once nothing cheaper has refused:
+   *  it may read the transcript. Absent means the backend has nothing to add. */
+  runtimeHold?: () => HibernationBlock | undefined
 }
 
 /** Why a thread was left alone. A string rather than an enum because its only consumer is the log line
  *  an operator greps when they ask why nothing is being reclaimed. */
 export type HibernationBlock =
+  | "backend-cannot-hibernate"
   | "not-a-broker-thread"
+  | "not-attached"
+  | "no-resume-handle"
+  | "agent-schedule"
   | "archived"
   | "stopped"
   | "no-telemetry"
@@ -139,9 +196,9 @@ export function hibernationVerdict(
   opts: { nowMs: number; idleMs: number; minDaemonAgeMs?: number },
 ): HibernationVerdict {
   const { row, telemetry: tele } = candidate
-  // Only the broker owns a per-thread daemon whose death is recoverable by `resume: true`. A codex row
-  // shares one app-server daemon across every thread (see the note at the bottom of this file).
-  if (!isBrokerClaudeRow(row)) return { hibernate: false, blockedBy: "not-a-broker-thread" }
+  // Only a backend that runs a process per thread, and can bring the conversation back after it is
+  // gone, says yes in BACKEND_HIBERNATION.
+  if (!hibernatingBackendOf(row)) return { hibernate: false, blockedBy: "backend-cannot-hibernate" }
   // An archived or stopped row should have no daemon at all; one that does is a leak for
   // releaseSession/the orphan reaper to answer for, not a resting thread to reclaim.
   if (row.state === "archived" || row.archived === 1) return { hibernate: false, blockedBy: "archived" }
@@ -180,19 +237,30 @@ export function hibernationVerdict(
   if (Number.isNaN(last)) return { hibernate: false, blockedBy: "no-activity-timestamp" }
   const idle = opts.nowMs - last
   if (idle < opts.idleMs) return { hibernate: false, blockedBy: "not-idle-long-enough" }
+  const held = candidate.runtimeHold?.()
+  if (held) return { hibernate: false, blockedBy: held }
   return { hibernate: true, idleMs: idle }
 }
 
-export interface HibernationDeps {
-  /** Every live broker daemon under this project's state dir — the sweep's whole input set. */
+/** One hibernating backend's part in the sweep. */
+export interface HibernationBackendDeps {
+  /** Every live per-thread daemon this backend has under the project's state dir. */
   liveDaemons: () => { sessionId: string; createdAt: string }[]
+  /** Tear the daemon down. Returns whether a live one was actually retired. */
+  retire: (input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => boolean
+  /** HibernationCandidate.runtimeHold, for one row. */
+  runtimeHold?: (row: SessionRow) => HibernationBlock | undefined
+}
+
+export interface HibernationDeps {
+  /** Every backend that hibernates, by name: `null` when its bridge is not running here. A required
+   *  key, so a backend marked `hibernates: true` cannot be left out of the sweep by accident. */
+  backends: { readonly [B in HibernatingBackend]: HibernationBackendDeps | null }
   /** This project's registry rows, by session id. */
   rows: () => readonly SessionRow[]
   telemetry: (slug: string) => SessionTelemetry | undefined
   /** How many interactions still await a human on this exact session. */
   pendingInteractions: (slug: string, sessionId: string) => number
-  /** Tear the daemon down. Returns whether a live one was actually retired. */
-  retire: (input: { threadSlug: string; sessionId: string; reason: "hibernate" }) => boolean
   now?: () => number
   idleMs?: number
   minDaemonAgeMs?: number
@@ -214,10 +282,13 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
   const idleMs = deps.idleMs ?? hibernateIdleMs()
   const empty: HibernationResult = { hibernated: [], blocked: [] }
 
-  let daemons: { sessionId: string; createdAt: string }[]
+  const daemons: { backend: HibernatingBackend; port: HibernationBackendDeps; sessionId: string; createdAt: string }[] = []
   let rows: readonly SessionRow[]
   try {
-    daemons = deps.liveDaemons()
+    for (const [backend, port] of Object.entries(deps.backends) as [HibernatingBackend, HibernationBackendDeps | null][]) {
+      if (!port) continue
+      for (const daemon of port.liveDaemons()) daemons.push({ backend, port, ...daemon })
+    }
     rows = deps.rows()
   } catch {
     return empty // cannot see the board ⇒ touch nothing
@@ -232,8 +303,17 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
     // project's state dir would not be enumerated here, so this is a row that was hard-deleted out from
     // under a running daemon. That is the orphan reaper's business, not a rest to reclaim.
     if (!row) continue
+    // Daemons of one KIND can serve rows of several backends (an ACP agent and an Antigravity agent live
+    // in the same daemon directory). Each row is decided once, by the port of its own backend; a row of
+    // a backend that does not hibernate is reported as such, once.
+    const rowBackend = hibernatingBackendOf(row)
+    if (rowBackend !== daemon.backend) {
+      if (!rowBackend && !result.blocked.some((b) => b.slug === row.slug)) result.blocked.push({ slug: row.slug, blockedBy: "backend-cannot-hibernate" })
+      continue
+    }
     let verdict: HibernationVerdict
     try {
+      const runtimeHold = daemon.port.runtimeHold
       verdict = hibernationVerdict(
         {
           slug: row.slug,
@@ -243,6 +323,7 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
           // A store that cannot be read answers "there might be one", never "there is none".
           pendingInteractions: (() => { try { return deps.pendingInteractions(row.slug, daemon.sessionId) } catch { return 1 } })(),
           daemonStartedAtMs: instant(daemon.createdAt),
+          ...(runtimeHold ? { runtimeHold: () => runtimeHold(row) } : {}),
         },
         { nowMs, idleMs, minDaemonAgeMs: deps.minDaemonAgeMs },
       )
@@ -255,7 +336,7 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
     }
     let retired = false
     try {
-      retired = deps.retire({ threadSlug: row.slug, sessionId: daemon.sessionId, reason: "hibernate" })
+      retired = daemon.port.retire({ threadSlug: row.slug, sessionId: daemon.sessionId, reason: "hibernate" })
     } catch {
       continue
     }
@@ -266,7 +347,7 @@ export function sweepHibernationOnce(deps: HibernationDeps): HibernationResult {
       .map(({ slug, idleMs: ms }) => `${slug} (idle ${(ms / 3_600_000).toFixed(1)}h)`)
       .join(", ")
     deps.log?.(
-      `hibernate: retired ${result.hibernated.length} idle broker daemon(s); each wakes on its next input by cold-resuming its transcript: ${detail}`,
+      `hibernate: retired ${result.hibernated.length} idle worker daemon(s); each wakes on its next input by resuming its session: ${detail}`,
     )
   }
   return result
@@ -288,12 +369,12 @@ export function startThreadHibernator(deps: HibernationDeps & { intervalMs?: num
   return () => clearInterval(timer)
 }
 
-// ---- Why this is Claude-only ---------------------------------------------------------------------
+// ---- Why Codex does not hibernate ---------------------------------------------------------------
 //
 // A codex thread has the same 42 MB-per-daemon shape on paper and a different one in fact: ONE
 // `codex app-server` daemon serves every codex thread on the machine (three of them held 0.12 GB in the
-// same census, against 19 GB for the claude side), so there is no per-thread process to reclaim. The
-// per-thread cost that would matter — the model session inside it — has no teardown verb the bridge
-// exposes and no `resume: true` equivalent to bring one back on the next input; `resumeOwnedSession`
-// re-binds a thread the daemon still holds. Hibernating codex would therefore be a new mechanism, not
-// an extension of this one, and it would be aimed at 0.6% of the memory. Left undone on purpose.
+// same census, against 19 GB for the claude side; one held 113 MB for two open threads on 2026-12-09),
+// so there is no per-thread process to reclaim. The per-thread cost that would matter — the model
+// session inside it — has no teardown verb the bridge exposes; `resumeOwnedSession` re-binds a thread
+// the daemon still holds. Hibernating codex would therefore be a new mechanism, not an extension of
+// this one, and it would be aimed at a fraction of a percent of the memory. Left undone on purpose.
