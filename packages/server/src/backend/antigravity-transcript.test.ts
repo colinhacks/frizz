@@ -35,9 +35,9 @@ test("antigravity-transcript: the calls a file holds are those with a result and
         { id: "running-1", name: "Read", background: false, inOpenTurn: true },
       ],
       scheduled: false,
-      subAgentsMayRun: false,
+      unreportedSubAgentAt: null,
     })
-    assert.deepEqual(antigravityToolCalls(join(tmpdir(), "no-such-transcript.jsonl")), { settled: [], open: [], scheduled: false, subAgentsMayRun: false })
+    assert.deepEqual(antigravityToolCalls(join(tmpdir(), "no-such-transcript.jsonl")), { settled: [], open: [], scheduled: false, unreportedSubAgentAt: null })
   } finally { f.cleanup() }
 })
 
