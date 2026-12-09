@@ -78,7 +78,7 @@
 //     had no sign-off at all and folded nothing: 143 messages on one thread, under four questions asked at
 //     its 81st. Such a message is kept on the same terms as a rest's: a fence alone, or the standing fence
 //     again, keeps nothing.
-import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, SIGNOFF_NUDGE_MARKER, signalFenceOf, type TranscriptMessage } from "@frizz/shared"
+import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, carriesSignOffMarker, SIGNOFF_NUDGE_MARKER, signalFenceOf, stripSignOffMarker, type TranscriptMessage, type TranscriptPart } from "@frizz/shared"
 import { asksQuestion, parseSignalFence, restatesSignOff, signalFenceAlone, signalFenceText } from "./tailer.ts"
 
 /** What one rest said about the human: written for them, a quiet park, or no fence at all. */
@@ -274,11 +274,49 @@ export function signOffIndices(messages: readonly TranscriptMessage[]): number[]
   return [...out].sort((a, b) => a - b)
 }
 
+// THE WORKER'S OWN MARK OUTRANKS ALL OF THE ABOVE (2026-12-09). A worker now opens every message it
+// writes for the human with `<!-- frizz:sign-off -->` (shared sign-off-marker.ts), so from the first
+// message carrying it the marker decides: a marked message is a sign-off, and nothing else is. The reading
+// above guessed from fences, and a worker woken with nothing new that writes a line anyway reads like one
+// with something to say: on colinhacks/frizz#257's review a review wake brought the merge question back
+// under "Pullfrog found nothing new", which is a sign-off by every rule here, and the merge wake added
+// "I already recorded this merge; nothing new to report.", a bare rest. Both drew in view, the first with
+// the card a second time (maintainer: "i'm still seeing a lot of repeated questions...when a thread prints
+// one then gets bumps/awokedn a bunch of times"). Unmarked, both fold with the work now, and the question's
+// home stays in the sign-off that asked it (web lib/questionShadow placeQuestions). The web's other nets
+// still hold where a worker forgets the mark: no fold hides a question's home card, a picture or the done
+// card Mark as done rides on (ChatView).
+//
+// Messages before the first marker keep the reading above: a thread whose worker started on the contract
+// before the marker never writes one, and a resumed session keeps the prompt it started with.
+
+/** The marker read off every agent message, stripped from its text and from the block-ordered parts the
+ *  page draws it from (copy-on-write, as below): the indices of the messages carrying it, oldest first. */
+function declaredSignOffs(messages: TranscriptMessage[]): number[] {
+  const out: number[] = []
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]
+    if (m.role !== "assistant" || m.kind || !carriesSignOffMarker(m.text)) continue
+    const text = stripSignOffMarker(m.text)
+    const parts = m.parts.flatMap((p): TranscriptPart[] => {
+      if (p.kind !== "text") return [p]
+      const said = stripSignOffMarker(p.text)
+      return said.trim() ? [{ ...p, text: said }] : []
+    })
+    messages[i] = { ...m, text, parts }
+    // The marker alone says nothing to keep in view.
+    if (text.trim()) out.push(i)
+  }
+  return out
+}
+
 /** Stamp `signOff` on each message a rest signed off on, and clear it from any other. COPY-ON-WRITE: the
  *  Claude projection's messages belong to its retained fold, which outlives this read, so a message whose
  *  answer changes is replaced in the array rather than edited. The array itself is the caller's own. */
 export function projectSignOffs(messages: TranscriptMessage[]): TranscriptMessage[] {
-  const marked = new Set(signOffIndices(messages))
+  const declared = declaredSignOffs(messages)
+  const first = declared[0] ?? messages.length
+  const marked = new Set([...signOffIndices(messages.slice(0, first)), ...declared])
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i]
     const signs = marked.has(i)

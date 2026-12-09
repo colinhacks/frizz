@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
 import { carriesNetworkResumeWake } from "@frizz/shared"
-import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote } from "@frizz/shared"
+import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -3258,18 +3258,21 @@ export function applyRecord(state: TailState, rec: Record): void {
     // record ends the outage (below). A response cut off mid-stream keeps the outage and its bounce count.
     if (rec.isApiErrorMessage !== true && observedModel && observedModel !== "<synthetic>" && state.networkOutage) state.networkOutage = { ...state.networkOutage, answered: true }
     if (raw !== undefined) {
-      setAssistantPreview(state, raw)
+      // Read as the human reads it: the worker's sign-off marker is plumbing (shared sign-off-marker.ts),
+      // never the preview's first line, and a marked re-listing is still the re-listing.
+      const said = stripSignOffMarker(raw)
+      setAssistantPreview(state, said)
       // Track whether THIS (now the latest) assistant text carries an unanswered question fence.
-      state.lastAssistantHasQuestion = hasQuestionBlock(raw)
+      state.lastAssistantHasQuestion = hasQuestionBlock(said)
       // Same lifecycle for the stop-hook sentinel: it only means "nothing actionable" while it
       // is the FINAL word, so a later assistant text that omits it re-opens the loop by itself.
-      state.lastAssistantAllDone = saysAllDone(raw)
-      noteAssistantSignOff(state, raw)
-      state.lastAssistantFencesOnly = questionFencesOnly(raw)
+      state.lastAssistantAllDone = saysAllDone(said)
+      noteAssistantSignOff(state, said)
+      state.lastAssistantFencesOnly = questionFencesOnly(said)
       // Recompute the done/awaiting signal fence from THIS text — an assistant text with no fence
       // clears it (the fence only signals while it is the final message). Same lifecycle as the
       // question flag: set per assistant text, cleared by any user record below.
-      setSignalFence(state, raw)
+      setSignalFence(state, said)
       noteHandoff(state)
     }
     trackDispatches(state, rec) // register any background Agent dispatches + background shells
@@ -3392,7 +3395,8 @@ export function applyRecord(state: TailState, rec: Record): void {
 // the same derivation lands whichever event a backend carries the final answer on. Mirrors the
 // assistant-text arm of applyRecord — minus Claude's every-block fence recompute (a normalized
 // backend fences only on the final message; a codex `commentary` block must never excuse the thread).
-function applyFinalText(state: FoldState, text: string): void {
+function applyFinalText(state: FoldState, raw: string): void {
+  const text = stripSignOffMarker(raw)
   setAssistantPreview(state, text)
   state.lastAssistantHasQuestion = hasQuestionBlock(text)
   state.lastAssistantAllDone = saysAllDone(text)

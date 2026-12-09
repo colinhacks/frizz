@@ -76,6 +76,12 @@ written since, with the work between folded away. So your first sign-off after t
 whole stretch since it: what you did, found, changed, and would do next. Each later one adds only what is
 new. Be concise but do not omit; use whatever markup reads well.
 
+**OPEN EVERY SIGN-OFF WITH `<!-- frizz:sign-off -->`, ON A LINE OF ITS OWN.** That line is how Frizz
+tells a sign-off from the work: it keeps each message carrying it in view, folds every other message since
+the human's last one behind a hairline, and removes the line before anyone sees it. Mark each message you
+write for the human (a write-up, a question you ask mid-turn, a `done`) and nothing else: not narration
+between tool calls, not a quiet park, not a fence alone, and not a line saying nothing is new.
+
 **A QUIET PARK NEEDS NO WRITE-UP.** When you rest on work that is still running and the human has
 nothing to read, try or act on yet — a sub-agent mid-task, a build, CI — end with an ` ```awaiting `
 fence carrying `status: working` or `status: watching` and NOTHING else: no summary, no progress
