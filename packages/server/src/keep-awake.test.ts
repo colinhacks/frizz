@@ -1,7 +1,11 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { createKeepAwake, keepAwakeEnabled, keepAwakePlan, windowsKeepAwakeScript, RELEASE_GRACE_MS, type KeepAwakeChild } from "./keep-awake.ts"
+import { execFileSync } from "node:child_process"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createKeepAwake, keepAwakeEnabled, keepAwakePlan, linuxHoldScript, windowsKeepAwakeScript, RELEASE_GRACE_MS, type KeepAwakeChild } from "./keep-awake.ts"
 
 test("macOS holds idle sleep off with caffeinate, tied to the server's pid", () => {
   assert.deepEqual(keepAwakePlan("darwin", 4242), { command: "caffeinate", args: ["-i", "-w", "4242"] })
@@ -13,6 +17,31 @@ test("Linux inhibits idle only, through systemd-inhibit, and its loop ends with 
     command: "/usr/bin/systemd-inhibit",
     args: ["--what=idle", "--who=Frizz", "--why=A Frizz turn is running", "--mode=block", "sh", "-c", "while kill -0 4242 2>/dev/null; do sleep 30; done"],
   })
+})
+
+test("on GNOME the wait also runs under a session inhibitor for suspend, and falls back to the plain wait without a session", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-gsi-"))
+  try {
+    const calls = join(dir, "calls")
+    // A pid that is surely gone, so each wait returns at once.
+    const dead = 2 ** 22 + 1
+    const fake = (name: string, body: string) => {
+      const path = join(dir, name)
+      writeFileSync(path, `#!/bin/sh\necho "$0 $*" >> '${calls}'\n${body}\n`)
+      chmodSync(path, 0o755)
+      return path
+    }
+    // A session answers: the inhibitor runs the wait, which ends 0, so the fallback wait never runs.
+    const working = fake("gnome session inhibit", 'while [ "$1" != sh ]; do shift; done; exec "$@"')
+    execFileSync("sh", ["-c", linuxHoldScript(dead, working)])
+    assert.match(readFileSync(calls, "utf8"), /--app-id Frizz --reason A Frizz turn is running --inhibit suspend sh -c while kill -0 4194305/)
+    // No session bus: the inhibitor fails at once and the plain wait still runs, exiting 0 with the server gone.
+    const failing = fake("gsi-no-session", "exit 1")
+    execFileSync("sh", ["-c", linuxHoldScript(dead, failing)])
+    assert.equal(linuxHoldScript(dead, undefined), `while kill -0 ${dead} 2>/dev/null; do sleep 30; done`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test("Linux without systemd-inhibit holds nothing and says why", () => {

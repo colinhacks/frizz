@@ -94,10 +94,11 @@ test("the systemd unit restarts only on failure, kills only the board on stop, a
 
 test("the Windows launcher runs hidden and hands the exit code back to the task", () => {
   const script = windowsLauncherScript({ ...spec, program: ["C:\\Program Files\\nodejs\\node.exe", "C:\\npm\\npx-cli.js", "--yes", "frizz"] });
-  assert.match(script, /\.Run\("""C:\\Program Files\\nodejs\\node\.exe"" C:\\npm\\npx-cli\.js --yes frizz --no-app", 0, True\)/u);
-  assert.match(script, /^WScript\.Quit /mu);
+  assert.match(script, /^WScript\.Quit shell\.Run\("""C:\\Program Files\\nodejs\\node\.exe"" C:\\npm\\npx-cli\.js --yes frizz --no-app", 0, True\)\r$/mu);
+  // The installing shell's PATH, set before the launcher runs: a task starts with the account's own.
+  assert.match(script, /^env\("PATH"\) = "\/opt\/node\/bin:\/usr\/bin"\r$/mu);
   const tricky = windowsLauncherScript({ ...spec, program: ["C:\\a b\\", 'say "hi"', ""] });
-  assert.match(tricky, /\.Run\("""C:\\a b\\\\"" ""say \\""hi\\"""" """" --no-app", 0, True\)/u);
+  assert.match(tricky, /shell\.Run\("""C:\\a b\\\\"" ""say \\""hi\\"""" """" --no-app", 0, True\)/u);
   const task = windowsTaskXml("C:\\state\\frizz-service.vbs", "BOX\\a");
   assert.match(task, /<LogonTrigger>[\s\S]*<UserId>BOX\\a<\/UserId>/u);
   assert.match(task, /<RestartOnFailure>/u);
@@ -108,19 +109,17 @@ test("the Windows launcher runs hidden and hands the exit code back to the task"
 test("installing on macOS replaces a loaded agent rather than failing on it", async () => {
   const first = fake("darwin");
   await installService(spec.program, first.deps);
-  assert.deepEqual(first.calls, ["launchctl bootstrap gui/501 /home/a/Library/LaunchAgents/sh.frizz.board.plist"]);
-  const again = fake("darwin", { present: ["/home/a/Library/LaunchAgents/sh.frizz.board.plist"] });
+  const agent = join("/home/a", "Library", "LaunchAgents", "sh.frizz.board.plist");
+  assert.deepEqual(first.calls, [`launchctl bootstrap gui/501 ${agent}`]);
+  const again = fake("darwin", { present: [agent] });
   await installService(spec.program, again.deps);
-  assert.deepEqual(again.calls, [
-    "launchctl bootout gui/501/sh.frizz.board",
-    "launchctl bootstrap gui/501 /home/a/Library/LaunchAgents/sh.frizz.board.plist",
-  ]);
+  assert.deepEqual(again.calls, ["launchctl bootout gui/501/sh.frizz.board", `launchctl bootstrap gui/501 ${agent}`]);
 });
 
 test("installing on Linux enables the unit and says how to start it before a login", async () => {
   const { deps, calls, written } = fake("linux");
   const report = await installService(spec.program, deps);
-  assert.ok(written.has("/home/a/.config/systemd/user/frizz.service"));
+  assert.ok(written.has(join("/home/a", ".config", "systemd", "user", "frizz.service")));
   assert.deepEqual(calls.slice(0, 3), ["systemctl --user daemon-reload", "systemctl --user enable frizz.service", "systemctl --user restart frizz.service"]);
   assert.match(report.lines.at(-1)!, /^warning: logging out stops Frizz.*sudo loginctl enable-linger a$/u);
   const refused = fake("linux", { fail: (file, args) => file === "systemctl" && args[1] === "restart" });
@@ -130,9 +129,15 @@ test("installing on Linux enables the unit and says how to start it before a log
 test("on Windows an account refused a scheduled task gets the Startup folder instead", async () => {
   const task = fake("win32");
   const ok = await installService(spec.program, task.deps);
-  assert.match(ok.lines[0]!, /scheduled task "Frizz"/u);
+  assert.match(ok.lines[0]!, /scheduled task "Frizz-a"/u);
+  assert.equal(task.calls[0], `schtasks /Create /TN Frizz-a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
   const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
+  const launched: string[] = [];
+  refused.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
   const fallback = await installService(spec.program, refused.deps);
+  // Left running, never awaited: the script waits on the board for as long as it serves.
+  assert.equal(launched.length, 1);
+  assert.ok(!refused.calls.some((call) => call.startsWith("wscript")));
   assert.match(fallback.lines[0]!, /Access is denied\..*Startup folder/u);
   assert.ok([...refused.written.keys()].some((path) => path.endsWith(join("Startup", "Frizz.vbs"))));
 });
@@ -162,16 +167,38 @@ test("the service's PATH leaves out the directories only this run's npx or nub h
 });
 
 test("the service carries PATH and Frizz's data locations, and nothing else", () => {
-  assert.deepEqual(carriedEnvironment({ PATH: "/a", XDG_STATE_HOME: "/s", SECRET_TOKEN: "x", HOME: "/h" }), { PATH: "/a", XDG_STATE_HOME: "/s" });
+  assert.deepEqual(
+    carriedEnvironment({ PATH: "/a", XDG_STATE_HOME: "/s", SECRET_TOKEN: "x", HOME: "/h", FRIZZ_KEEP_AWAKE: "0" }, ":"),
+    { PATH: "/a", XDG_STATE_HOME: "/s", FRIZZ_KEEP_AWAKE: "0" },
+  );
 });
 
-test("npx runs Frizz again through the npm that started this launch; a global install runs its own bin", () => {
-  assert.deepEqual(
-    registryServiceProgram({ packageName: "frizz", bundle: "/b/frizz.js", globalInstall: false, execPath: "/n/node", env: { npm_execpath: "/n/lib/npm-cli.js" }, exists: () => true }),
-    ["/n/node", "/n/lib/npx-cli.js", "--yes", "frizz"],
-  );
-  assert.deepEqual(
-    registryServiceProgram({ packageName: "frizz", bundle: "/g/frizz.js", globalInstall: true, execPath: "/n/node", env: {} }),
-    ["/n/node", "/g/frizz.js"],
-  );
+test("npx only resolves the release on macOS and Linux, so the launcher is the process a stop signals", () => {
+  const npxCli = join("/n", "lib", "npx-cli.js");
+  const base = { packageName: "frizz", bundle: "/b/frizz.js", globalInstall: false, printLauncherFlag: "--_frizz-print-launcher", execPath: "/n/node", env: { npm_execpath: join("/n", "lib", "npm-cli.js") }, exists: () => true };
+  const [sh, dashC, script, name] = registryServiceProgram({ ...base, platform: "linux" });
+  assert.deepEqual([sh, dashC, name], ["/bin/sh", "-c", "frizz"]);
+  assert.equal(script, `launcher=$(/n/node ${npxCli} --yes frizz --_frizz-print-launcher | tail -n 1) && [ -n "$launcher" ] || exit 1; exec /n/node "$launcher" "$@"`);
+  assert.deepEqual(registryServiceProgram({ ...base, platform: "win32" }), ["/n/node", npxCli, "--yes", "frizz"]);
+  assert.deepEqual(registryServiceProgram({ ...base, globalInstall: true }), ["/n/node", "/b/frizz.js"]);
+});
+
+test("the shell the service runs execs the launcher npx resolved, with the service's own arguments", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-npx-"));
+  try {
+    // A stand-in npx that answers the launcher's path, and a stand-in node that prints what it was given.
+    const npx = join(dir, "npx");
+    writeFileSync(npx, `#!/bin/sh\necho "npm warn exec noise"\necho "${dir}/frizz launcher.js"\n`);
+    const node = join(dir, "node");
+    writeFileSync(node, `#!/bin/sh\nprintf '%s|' "$$" "$@"\n`);
+    execFileSync("chmod", ["+x", npx, node]);
+    const program = registryServiceProgram({ packageName: "frizz", bundle: "", globalInstall: false, printLauncherFlag: "--flag", platform: "linux", execPath: node, env: { PATH: dir } });
+    const out = execFileSync(program[0]!, [...program.slice(1), "--no-app"], { encoding: "utf8" });
+    assert.match(out, new RegExp(`^\\d+\\|${dir}/frizz launcher\\.js\\|--no-app\\|$`));
+    const broken = join(dir, "npx");
+    writeFileSync(broken, "#!/bin/sh\nexit 7\n");
+    assert.throws(() => execFileSync(program[0]!, [...program.slice(1), "--no-app"], { stdio: "ignore" }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

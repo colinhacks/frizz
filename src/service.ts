@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -32,13 +32,17 @@ import { frizzPaths } from "@frizz/server/frizz-paths";
 
 const execFileAsync = promisify(execFile);
 
-/** The launchd label and the Windows task name. frizz.sh is the product's own domain. */
+/** The launchd label. frizz.sh is the product's own domain. */
 export const SERVICE_LABEL = "sh.frizz.board";
-export const WINDOWS_TASK_NAME = "Frizz";
+/** Task Scheduler's names are one namespace for the whole machine, so each account's task carries its name. */
+export function windowsTaskName(env: NodeJS.ProcessEnv = process.env): string {
+  const user = (env.USERNAME ?? userInfo().username).replace(/[\\/:*?"<>|]/gu, "_");
+  return `Frizz-${user}`;
+}
 const SYSTEMD_UNIT = "frizz.service";
 
 /** The variables a service manager would not otherwise give the board: what finds the agents' CLIs, and where Frizz keeps its data. */
-const CARRIED_ENV = ["PATH", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
+const CARRIED_ENV = ["PATH", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "FRIZZ_KEEP_AWAKE"] as const;
 
 export interface ServiceSpec {
   /** The launcher to run, as argv: absolute program first. `--no-app` is added here, not by the caller. */
@@ -54,11 +58,19 @@ export interface ServiceSpec {
  * What the service runs for `npx frizz`: the same thing again, so each start resolves the release npm
  * serves, exactly as typing it would. A global install (`npm i -g frizz`) has a stable bin, so it runs
  * that. npx is found beside the npm that ran this launcher, else on PATH.
+ *
+ * On macOS and Linux npx only RESOLVES the release: the service manager signals its main process to stop
+ * the board, and npm does not pass a SIGTERM on to the bin it runs, so a board under `npx` survived its
+ * own uninstall and a reinstall joined it and exited. A shell asks npx for the path of the launcher it
+ * resolved (the flag an older launcher uses to hand over to a newer one, production.ts) and execs node on
+ * it, so the launcher IS the main process. Windows has no signal to lose and runs npx as is.
  */
 export function registryServiceProgram(options: {
   packageName: string;
   bundle: string;
   globalInstall: boolean;
+  printLauncherFlag: string;
+  platform?: NodeJS.Platform;
   execPath?: string;
   env?: NodeJS.ProcessEnv;
   exists?: (path: string) => boolean;
@@ -68,10 +80,18 @@ export function registryServiceProgram(options: {
   const exists = options.exists ?? existsSync;
   if (options.globalInstall) return [execPath, options.bundle];
   const besideNpm = env.npm_execpath ? join(dirname(env.npm_execpath), "npx-cli.js") : undefined;
-  if (besideNpm && exists(besideNpm)) return [execPath, besideNpm, "--yes", options.packageName];
-  const npx = findOnPath("npx", env);
-  if (npx) return [npx, "--yes", options.packageName];
-  throw new Error("could not find npx to run Frizz from; install Frizz with npm i -g frizz and run frizz --install-service");
+  const npxFound = findOnPath("npx", env);
+  const npx = besideNpm && exists(besideNpm) ? [execPath, besideNpm] : npxFound ? [npxFound] : undefined;
+  if (!npx) throw new Error("could not find npx to run Frizz from; install Frizz with npm i -g frizz and run frizz --install-service");
+  if ((options.platform ?? process.platform) === "win32") return [...npx, "--yes", options.packageName];
+  const resolve = [...npx, "--yes", options.packageName, options.printLauncherFlag].map(shellQuote).join(" ");
+  const script = `launcher=$(${resolve} | tail -n 1) && [ -n "$launcher" ] || exit 1; exec ${shellQuote(execPath)} "$launcher" "$@"`;
+  // "$0" is the name the shell reports itself as; the service's own arguments (`--no-app`) follow it.
+  return ["/bin/sh", "-c", script, options.packageName];
+}
+
+function shellQuote(value: string): string {
+  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 }
 
 /** What the service runs for a source checkout: the `frizz-dev` shim that started this launcher. */
@@ -217,8 +237,19 @@ function windowsQuote(value: string): string {
  * START, not one that exits non-zero, so nothing here promises a crashed board comes back on Windows.
  */
 export function windowsLauncherScript(spec: ServiceSpec): string {
-  const line = serviceArgv(spec).map(windowsQuote).join(" ").replace(/"/gu, '""');
-  return `' Starts Frizz with no console window. Written by \`frizz --install-service\`.\r\nWScript.Quit CreateObject("WScript.Shell").Run("${line}", 0, True)\r\n`;
+  const vbs = (value: string) => `"${value.replace(/"/gu, '""')}"`;
+  const line = serviceArgv(spec).map(windowsQuote).join(" ");
+  // A task or a Startup-folder entry starts with the account's stored environment, not the installing
+  // shell's, so the PATH that found node, npx or nub is set here before the launcher runs.
+  const env = Object.entries(spec.env).map(([key, value]) => `env(${vbs(key)}) = ${vbs(value)}`);
+  return [
+    "' Starts Frizz with no console window. Written by `frizz --install-service`.",
+    'Set shell = CreateObject("WScript.Shell")',
+    'Set env = shell.Environment("Process")',
+    ...env,
+    `WScript.Quit shell.Run(${vbs(line)}, 0, True)`,
+    "",
+  ].join("\r\n");
 }
 
 export function windowsTaskXml(scriptPath: string, userId: string): string {
@@ -269,6 +300,13 @@ export function windowsStartupPath(env: NodeJS.ProcessEnv, home: string): string
 
 export type Run = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 
+/** Start a program and leave it running, for the first launch of a Startup-folder entry. */
+export type Launch = (file: string, args: string[]) => void;
+
+const launch: Launch = (file, args) => {
+  spawn(file, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
+};
+
 const run: Run = async (file, args) => {
   const { stdout, stderr } = await execFileAsync(file, args, { windowsHide: true, encoding: "utf8" });
   return { stdout, stderr };
@@ -282,6 +320,7 @@ export interface ServiceDeps {
   /** Where Frizz keeps state; the Windows launcher script and the launchd log live here. */
   stateDir: string;
   run?: Run;
+  launch?: Launch;
   write?: (path: string, content: string) => void;
   remove?: (path: string) => void;
   exists?: (path: string) => boolean;
@@ -362,12 +401,13 @@ export async function installService(
     const user = env.USERDOMAIN && env.USERNAME ? `${env.USERDOMAIN}\\${env.USERNAME}` : userInfo().username;
     const xmlPath = join(deps.stateDir, "service", "frizz-task.xml");
     write(xmlPath, windowsTaskXml(script, user));
+    const task = windowsTaskName(env);
     try {
-      await exec("schtasks", ["/Create", "/TN", WINDOWS_TASK_NAME, "/XML", xmlPath, "/F"]);
-      await exec("schtasks", ["/Run", "/TN", WINDOWS_TASK_NAME]).catch(() => undefined);
+      await exec("schtasks", ["/Create", "/TN", task, "/XML", xmlPath, "/F"]);
+      await exec("schtasks", ["/Run", "/TN", task]).catch(() => undefined);
       return {
         lines: [
-          `installed the scheduled task "${WINDOWS_TASK_NAME}": Frizz starts at every sign-in`,
+          `installed the scheduled task "${task}": Frizz starts at every sign-in`,
           `launcher: ${script}`,
         ],
       };
@@ -376,7 +416,8 @@ export async function installService(
       // at all; what it cannot do is restart a crashed board, so say that.
       const startup = windowsStartupPath(env, home);
       write(startup, windowsLauncherScript(spec));
-      await exec("wscript.exe", ["//B", "//Nologo", startup]).catch(() => undefined);
+      // Started and left running: the script waits on the board for as long as it serves.
+      try { (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]); } catch { /* it starts at the next sign-in */ }
       return {
         lines: [
           `the scheduled task could not be created (${errorText(error)}), so Frizz starts from the Startup folder instead, at every sign-in`,
@@ -418,7 +459,7 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
 
   if (platform === "win32") {
     const startup = windowsStartupPath(env, home);
-    const task = await exec("schtasks", ["/Delete", "/TN", WINDOWS_TASK_NAME, "/F"]).then(() => true, () => false);
+    const task = await exec("schtasks", ["/Delete", "/TN", windowsTaskName(env), "/F"]).then(() => true, () => false);
     const hadStartup = exists(startup);
     if (hadStartup) remove(startup);
     remove(join(deps.stateDir, "service", "frizz-service.vbs"));

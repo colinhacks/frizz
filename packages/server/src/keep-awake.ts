@@ -17,8 +17,9 @@ import { log as frizzLog } from "./logging.ts"
 //   macOS    `caffeinate -i -w <pid>`: -i is PreventUserIdleSystemSleep (`pmset -g assertions` lists it,
 //            owned by caffeinate), -w ends it when the server's pid does.
 //   Linux    `systemd-inhibit --what=idle … sh -c 'while kill -0 <pid>; do sleep 30; done'`: the lock is
-//            held while systemd-inhibit lives, and the loop ends with the server. A machine without
-//            systemd-inhibit on PATH gets nothing, said once in the log.
+//            held while systemd-inhibit lives, and the loop ends with the server. On GNOME the loop also
+//            runs under `gnome-session-inhibit --inhibit suspend` (linuxHoldScript says why). A machine
+//            without systemd-inhibit on PATH gets nothing, said once in the log.
 //   Windows  PowerShell calling SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED), which holds
 //            for as long as its thread lives, polling the server's pid the same way.
 //
@@ -62,6 +63,24 @@ export function windowsKeepAwakeScript(pid: number): string {
   ].join("\n")
 }
 
+const LOGIND_IDLE = ["--what=idle", "--who=Frizz", "--why=A Frizz turn is running", "--mode=block"]
+
+/**
+ * What runs inside the logind lock on Linux. logind's idle lock is what systemd's own IdleAction and KDE
+ * honor, but GNOME's automatic suspend is its settings daemon's timer, which asks GNOME's SESSION for
+ * inhibitors and never logind's idle ones. So where `gnome-session-inhibit` exists, the wait also runs
+ * under a session inhibitor for `suspend`, which stops that timer and not a Suspend someone chooses. It
+ * needs the session's bus, which a board started at boot before anyone logs in does not have: then it
+ * fails at once and the plain wait runs, still inside the logind lock. The wait's own end (the server
+ * gone) exits 0, so it never falls through to a second wait.
+ */
+export function linuxHoldScript(pid: number, gnomeSessionInhibit: string | undefined): string {
+  const wait = `while kill -0 ${pid} 2>/dev/null; do sleep 30; done`
+  if (!gnomeSessionInhibit) return wait
+  const quoted = `'${gnomeSessionInhibit.replace(/'/g, `'\\''`)}'`
+  return `${quoted} --app-id Frizz --reason 'A Frizz turn is running' --inhibit suspend sh -c '${wait}' 2>/dev/null || ${wait}`
+}
+
 export function keepAwakePlan(
   platform: NodeJS.Platform,
   pid: number,
@@ -72,18 +91,7 @@ export function keepAwakePlan(
   if (platform === "linux") {
     const inhibit = which("systemd-inhibit")
     if (!inhibit) return { unavailable: "systemd-inhibit is not on PATH" }
-    return {
-      command: inhibit,
-      args: [
-        "--what=idle",
-        "--who=Frizz",
-        "--why=A Frizz turn is running",
-        "--mode=block",
-        "sh",
-        "-c",
-        `while kill -0 ${pid} 2>/dev/null; do sleep 30; done`,
-      ],
-    }
+    return { command: inhibit, args: [...LOGIND_IDLE, "sh", "-c", linuxHoldScript(pid, which("gnome-session-inhibit"))] }
   }
   if (platform === "win32") {
     return {

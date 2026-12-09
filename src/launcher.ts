@@ -505,8 +505,8 @@ Options:
   --sessions             list the devices holding a session on the already-running board
   --sign-out <id|all>    revoke one device's session, or every one of them
   --debug                stream the full event feed to the terminal instead of the compact readout
-  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler) and
-                         restart it if it crashes
+  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler);
+                         on macOS and Linux it is restarted if it crashes
   --uninstall-service    remove that service
   --status               report this workspace's stable server and artifact
   --stop                 stop this workspace's UI supervisor (agents keep running)

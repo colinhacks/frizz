@@ -143,8 +143,8 @@ Options:
   --link                 print a fresh single-use access link for the running board
   --sessions             list the devices signed in to the running board
   --sign-out <id|all>    sign one device out, or every one of them
-  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler) and
-                         restart it if it crashes
+  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler);
+                         on macOS and Linux it is restarted if it crashes
   --uninstall-service    remove that service
   --status               report the board running for this project: address, pid, version
   --stop                 stop the board running for this project (running agents keep going)
@@ -166,6 +166,7 @@ if (options.service) {
     packageName: PACKAGE_NAME,
     bundle: fileURLToPath(import.meta.url),
     globalInstall: process.env[GLOBAL_INSTALL_ENV] === "1" || isGlobalInstall(import.meta.dirname),
+    printLauncherFlag: PRODUCTION_PRINT_LAUNCHER_FLAG,
   }));
 }
 
