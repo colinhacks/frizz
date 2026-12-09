@@ -252,14 +252,15 @@ function LocalThreadComposerBox({
       return
     }
     const text = message.trim()
-    // The answers staged on the cards ride this send, on the desktop box only: the phone bar's answers
-    // go through its own sheet (PhoneQuestionCards), which this bar never registered a send for.
-    const answers = phoneBar ? null : registered?.take() ?? null
-    const fenced = phoneBar ? null : scope?.takeFenced() ?? null
-    // The ticks on the list ride this send on the phone too, and the list's own Send there is this same
-    // send (`scope.reply`, below), so whichever is pressed, the ticks and the words leave as one reply. A
-    // tick report is an ordinary follow-up, so it has none of the race that keeps the questions' answers
-    // on their own sheet (RegisteredAnswerSheet `ReviewFooter`).
+    // The answers staged on the cards ride this send on every surface, the phone bar's included: a phone
+    // picks them in its answer sheet (RegisteredAnswerSheet), whose Send is this same send (`scope.reply`,
+    // below), so the picks and the words typed here leave as one turn, as on the desktop. Until 2026-12-09
+    // the phone bar left them behind: its placeholder said "Add a note to send with your answer…" and the
+    // words went alone, a turn ahead of the answers.
+    const answers = registered?.take() ?? null
+    const fenced = scope?.takeFenced() ?? null
+    // The ticks on the list ride this send too, and the list's own Send on a phone is this same send, so
+    // whichever is pressed, the ticks and the words leave as one reply.
     const steps = stepsAnswer.take()
     const commentsWaiting = (transcriptComments?.comments.length ?? 0) > 0
     if (!text && !answers && !fenced && !steps && !commentsWaiting) return

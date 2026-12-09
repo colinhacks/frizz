@@ -114,3 +114,82 @@ test("a link in an option on the phone's answer sheet opens without picking the 
     await browser.close()
   }
 })
+
+// THE PHONE SENDS ITS ANSWERS AND ITS WORDS AS ONE TURN, AS THE DESKTOP DOES. Until 2026-12-09 the sheet's
+// Send called answerQuestions on its own and the bar's Send dropped the staged answers, so a note about the
+// answers reached the worker as a separate turn, ahead of them, though the bar's placeholder read "Add a
+// note to send with your answer…". Driven in the thread as a phone's drawer draws it (?phone=1), through
+// the bar's Answer; the fixture echoes every RPC it stubs onto the window.
+async function phoneThread(url: string) {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  await page.evaluateOnNewDocument(() => {
+    const w = window as unknown as { rpcs: unknown[] }
+    w.rpcs = []
+    window.addEventListener("fixture-rpc", (e) => w.rpcs.push((e as CustomEvent).detail))
+  })
+  await page.goto(`${url}/registered-question-fixture.html?font=sans&phone=1`, { waitUntil: "networkidle0" })
+  await page.waitForSelector("[data-phone-answer-open]")
+  await page.tap("[data-phone-answer-open]")
+  await page.waitForSelector("[data-answer-option] button")
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector("[data-answer-sheet]")
+    return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
+  })
+  // The fixture's one question: a tap on its first option (SQLite) moves the sheet to the review.
+  await page.tap("[data-answer-option] button")
+  await page.waitForSelector("[data-answer-review]")
+  const rpcs = () => page.evaluate(() => (window as unknown as { rpcs: Array<{ rpc: string; body: { message?: string; answers?: Array<{ chosen: string[] }> } }> }).rpcs)
+  return { browser, page, errors, rpcs }
+}
+
+test("a note written on the phone's answer review leaves with the answers, as one follow-up", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, rpcs } = await phoneThread(baseUrl!)
+  try {
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("Keep the JSON export too.")
+    await page.tap("[data-answer-send]")
+    await page.waitForFunction(() => (window as unknown as { rpcs: unknown[] }).rpcs.length > 0)
+    await new Promise((r) => setTimeout(r, 300))
+    const sent = await rpcs()
+    assert.equal(sent.length, 1, "one request")
+    assert.equal(sent[0].rpc, "followUp")
+    assert.equal(sent[0].body.message, "Keep the JSON export too.")
+    assert.deepEqual(sent[0].body.answers?.map((a) => a.chosen), [["SQLite"]])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("answers picked on the phone's sheet ride the bar's own Send with the words typed there", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, rpcs } = await phoneThread(baseUrl!)
+  try {
+    // Close the sheet with the pick staged, and reply from the bar instead.
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[data-answer-sheet]", { hidden: true })
+    await page.tap("[data-phone-answer-reply]")
+    await page.keyboard.type("SQLite, and keep the JSON export.")
+    await page.tap("[data-phone-send]")
+    await page.waitForFunction(() => (window as unknown as { rpcs: unknown[] }).rpcs.length > 0)
+    await new Promise((r) => setTimeout(r, 300))
+    const sent = await rpcs()
+    assert.equal(sent.length, 1, "one request")
+    assert.equal(sent[0].rpc, "followUp")
+    assert.equal(sent[0].body.message, "SQLite, and keep the JSON export.")
+    assert.deepEqual(sent[0].body.answers?.map((a) => a.chosen), [["SQLite"]])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

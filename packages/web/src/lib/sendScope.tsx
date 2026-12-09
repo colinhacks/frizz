@@ -103,11 +103,13 @@ export interface SendScope {
   composer: ComposerSendHandle
   /** The rest's recommended verb (Mark as done, Snooze), which Enter in an empty prompt box presses. */
   recommended: RecommendedActionHandle
-  /** The prompt box's send for the to-do list (AwaitingSteps), registered on EVERY surface, the phone bar's
-   *  included. On the desktop it is the same send as `composer`; the phone bar registers it alone, since
-   *  its cards' answers keep their own sheet. So a tick report and the words in the box always leave as
+  /** The prompt box's send for the to-do list (AwaitingSteps) and the phone's answer sheet
+   *  (RegisteredAnswerSheet), registered on EVERY surface, the phone bar's included. On the desktop it is
+   *  the same send as `composer`; the phone bar registers it alone, since its cards are read-only and
+   *  answer in the sheet. So a tick report, the staged answers and the words in the box always leave as
    *  one reply, through the one function that builds it (ThreadComposerBox `send`): until 2026-12-02 the
-   *  list's Send on a phone built a reply of its own and left the bar's words and attachment behind. */
+   *  list's Send on a phone built a reply of its own and left the bar's words and attachment behind, and
+   *  until 2026-12-09 the sheet's did the same with the answers. */
   reply: ComposerSendHandle
   /** How many fenced question blocks carry an answer. */
   fencedCount: number

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -6,6 +6,9 @@ import { answerSteps, answerSummary, firstOpenStep, oneLineDescription, plainInl
 import { nodeAnswered } from "../lib/registeredQuestion.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
+import { draftKey, useDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
+import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
+import { SendScopeContext, type ComposerSendHandle } from "../lib/sendScope.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
@@ -355,6 +358,8 @@ function StepFooter({ a, step, first, writing, onBack, onNext }: {
 function ReviewStep({ a, steps, onChange }: { a: RegisteredAnswering; steps: readonly AnswerStep[]; onChange: (key: string) => void }) {
   const rows = steps.map((s) => ({ s, said: answerSummary(s.spec, a.answerFor(s.q, s.path)) }))
   const count = rows.filter((r) => r.said !== null).length
+  // The review's Send is the prompt box's (ReviewFooter), so the note box exists only where there is one.
+  const replies = usePromptBoxReply() !== null
   return (
     <div data-answer-review>
       <div className="px-[18px] pb-3 pt-1 text-[17px] font-semibold leading-[23px] text-fg">
@@ -371,19 +376,61 @@ function ReviewStep({ a, steps, onChange }: { a: RegisteredAnswering; steps: rea
           </button>
         ))}
       </div>
+      {replies && a.slug && <ReviewNote slug={a.slug} />}
+    </div>
+  )
+}
+
+/** The prompt box's send, when the surface has one (lib/sendScope `reply`). */
+function usePromptBoxReply(): ComposerSendHandle | null {
+  const handle = useContext(SendScopeContext)?.reply ?? null
+  const present = useSyncExternalStore(handle?.subscribe ?? noSubscribe, handle?.present ?? absent, absent)
+  return present ? handle : null
+}
+const noSubscribe = () => () => {}
+const absent = () => false
+
+/** THE NOTE IS THE PROMPT BOX'S DRAFT, edited from here (the approved mockup drew it; the desktop's box
+ *  is the same note, its placeholder "Add a note to send with your answer…"). One draft, so words typed
+ *  in the bar before opening the sheet show here, and a note written here is still in the bar if the sheet
+ *  is closed unsent. Only the prose: attachment paths ride the draft's trailing lines (lib/imagePaths), and
+ *  are kept as they are. */
+function ReviewNote({ slug }: { slug: string }) {
+  const projectDir = useProjectDir()
+  const [draft, setDraft] = useDraft(draftKey.followUp(projectDir, slug, useThreadSessionId(slug)))
+  const { prose, attachments } = splitComposerValue(draft)
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) fitTextareaHeight(el, (collapsed) => collapsed.scrollHeight + collapsed.offsetHeight - collapsed.clientHeight)
+  }, [prose])
+  return (
+    <div className="px-[18px] pt-3">
+      <textarea
+        data-scroll-view="one"
+        ref={ref}
+        data-answer-note
+        data-1p-ignore
+        data-claims-escape
+        rows={1}
+        value={prose}
+        placeholder="Add a note…"
+        aria-label="Note to send with the answers"
+        onChange={(e) => setDraft(joinComposerValue(e.target.value, attachments.map((attachment) => attachment.path)))}
+        className="block max-h-[40vh] w-full resize-none overflow-y-auto rounded-[12px] border border-border-strong bg-bg px-3 py-[11px] text-[16px] leading-[22px] text-fg outline-none placeholder:text-faint focus:border-fg/40"
+      />
     </div>
   )
 }
 
 function ReviewFooter({ a, onSent }: { a: RegisteredAnswering; onSent: () => void }) {
+  const reply = usePromptBoxReply()
   const send = () => {
-    // THE ANSWERS GO EXACTLY AS THE DESKTOP SENDS THEM (one answerQuestions call over every staged
-    // answer). There is deliberately NO note field here, though the approved mockup drew one: the RPC has
-    // no field for it, folding it into an answer's text would change the answer, and sent as a follow-up
-    // it RACES the answers — the server stores them and the scheduler delivers them, while a follow-up
-    // goes straight to the worker, so the note reached the worker first on a seeded thread. A word about
-    // the answers is a reply, which the bar's keyboard button sends after them.
-    a.submit()
+    // THE PROMPT BOX'S SEND, as on the desktop: the staged answers and the box's words (the note above)
+    // leave as ONE turn, the server settling the answers and composing them above the note
+    // (FollowUpInput.answers). Until 2026-12-09 this called answerQuestions on its own and the words in the
+    // bar went as a separate reply; a surface with no prompt box still sends the answers alone.
+    if (!reply?.run()) a.submit()
     // Nothing advances after a send (unlike Done): the worker resumes on this thread.
     onSent()
   }
