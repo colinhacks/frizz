@@ -191,6 +191,9 @@ Options:
   --link                 print a fresh single-use access link for the running board
   --sessions             list the devices signed in to the running board
   --sign-out <id|all>    sign one device out, or every one of them
+  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler) and
+                         restart it if it crashes
+  --uninstall-service    remove that service
   --status               report the board running for this project: address, pid, version
   --stop                 stop the board running for this project (running agents keep going)
   --debug                stream the full event feed to the terminal instead of the compact readout
