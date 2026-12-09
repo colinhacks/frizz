@@ -252,8 +252,8 @@ test("the service runs node through a PATH link to the same binary, which surviv
       registryServiceProgram({ packageName: "frizz", bundle: "/g/frizz.js", globalInstall: true, printLauncherFlag: "--flag", execPath: join(cellar, "node"), env }),
       [join(bin, "node"), "/g/frizz.js"],
     );
-    // A relative entry that links to it is passed over: systemd refuses a relative ExecStart.
-    assert.equal(stableNodePath(join(cellar, "node"), { PATH: relative(process.cwd(), bin) }), join(cellar, "node"));
+    // A relative entry is resolved where install runs, so the service gets the link as an absolute path.
+    assert.equal(stableNodePath(join(cellar, "node"), { PATH: relative(process.cwd(), bin) }), join(bin, "node"));
     // Nothing on PATH links to it: the binary itself, as before.
     assert.equal(stableNodePath(join(cellar, "node"), { PATH: shim }), join(cellar, "node"));
   } finally {

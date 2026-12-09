@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
@@ -135,10 +135,9 @@ export function stableNodePath(execPath: string, env: NodeJS.ProcessEnv = proces
   if (!target) return execPath;
   const name = basename(execPath);
   for (const dir of stablePath(env.PATH ?? env.Path ?? "").split(delimiter)) {
-    // A relative entry names a different folder from wherever the service starts, and systemd refuses a
-    // relative ExecStart outright.
-    if (!isAbsolute(dir)) continue;
-    const candidate = join(dir, name);
+    // A relative entry is read against the folder install runs in, as the installing shell reads it: the
+    // service starts elsewhere, and systemd refuses a relative ExecStart outright.
+    const candidate = join(resolve(dir), name);
     if (real(candidate) === target) return candidate;
   }
   return execPath;
