@@ -31,22 +31,30 @@ export interface FencedTake {
   onRollback: () => void
 }
 
+export interface ComposerSendOptions {
+  /** The words are a reply and nothing else: a leading `/fork`, `/btw`, `/login` or `/logout` is sent as
+   *  text rather than run. For the phone answer sheet's note, which is written as a note on the answers
+   *  (RegisteredAnswerSheet), so a slash there must not turn the Send into a command that leaves them
+   *  unsent. */
+  literal?: boolean
+}
+
 /** The surface's prompt box, once mounted: the one send. A tiny external store rather than a ref, so a
  *  card can also ASK whether there is one (it decides whether the card still draws its own button). */
 export class ComposerSendHandle {
-  private send: (() => void) | null = null
+  private send: ((options?: ComposerSendOptions) => void) | null = null
   private listeners = createListeners()
   /** Called by the prompt box on mount with its send, and with null on unmount. */
-  set(send: (() => void) | null): void {
+  set(send: ((options?: ComposerSendOptions) => void) | null): void {
     if (this.send === send) return
     const had = this.send !== null
     this.send = send
     if (had !== (send !== null)) this.listeners.notify()
   }
   /** Send through the prompt box. False when there is none — the caller sends its own way. */
-  run(): boolean {
+  run(options?: ComposerSendOptions): boolean {
     if (!this.send) return false
-    this.send()
+    this.send(options)
     return true
   }
   present = (): boolean => this.send !== null

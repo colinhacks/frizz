@@ -25,7 +25,7 @@ import { PhoneDoneButton, PhoneSnoozeButton, phoneRestVerb } from "./PhoneDoneBu
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
-import { SendScopeContext, useRecommendedPresent } from "../lib/sendScope.tsx"
+import { SendScopeContext, useRecommendedPresent, type ComposerSendOptions } from "../lib/sendScope.tsx"
 import { useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
@@ -237,11 +237,12 @@ function LocalThreadComposerBox({
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
 
-  function send(interrupt = false) {
+  function send(interrupt = false, literal = false) {
     // `/fork` and `/btw` (lib/threadCommands) take the words after them, with the comments under them,
     // somewhere other than this turn, before anything staged is taken: the answers on the cards and the
-    // ticks on the to-do list answer THIS thread, so they stay for its next send.
-    const command = forkable ? parseThreadCommand(message) : null
+    // ticks on the to-do list answer THIS thread, so they stay for its next send. Not on a `literal` send
+    // (lib/sendScope ComposerSendOptions), whose words are a note on the answers whatever they start with.
+    const command = forkable && !literal ? parseThreadCommand(message) : null
     if (command) {
       if (!command.text && !(transcriptComments?.comments.length)) {
         showToast(command.name === "fork" ? "Type the fork's first message after /fork" : "Type the question after /btw")
@@ -267,7 +268,7 @@ function LocalThreadComposerBox({
     // `/login` / `/logout` are frizz-owned account actions for THIS thread's backend — invoked
     // locally, never delivered to the worker as a prompt (a leading slash is not a stable provider
     // command transport across the live-paste vs dead-resume lifecycles).
-    const alias = commentsWaiting ? null : parseAccountAlias(text)
+    const alias = commentsWaiting || literal ? null : parseAccountAlias(text)
     if (alias) {
       clearMessage()
       if (thread?.backend === "acp") {
@@ -438,9 +439,9 @@ function LocalThreadComposerBox({
   const composerHandle = phoneBar ? undefined : scope?.composer
   const replyHandle = scope?.reply
   useEffect(() => {
-    const run = () => {
+    const run = (options?: ComposerSendOptions) => {
       if (uploadingRef.current) showToast("An attachment is still uploading — send once it lands")
-      else sendRef.current()
+      else sendRef.current(false, options?.literal === true)
     }
     composerHandle?.set(run)
     replyHandle?.set(run)

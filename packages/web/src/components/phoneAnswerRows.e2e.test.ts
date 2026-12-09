@@ -193,3 +193,28 @@ test("answers picked on the phone's sheet ride the bar's own Send with the words
     await browser.close()
   }
 })
+
+// A NOTE IS A NOTE, WHATEVER IT STARTS WITH. The sheet's Send is the prompt box's, and the box runs a
+// leading `/login`, `/fork` or `/btw` as a command, which takes the send and leaves the answers unsent
+// (found by review on colinhacks/frizz#272). The sheet sends its note literally.
+test("a note that opens on a slash command still leaves with the answers, as words", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, rpcs } = await phoneThread(baseUrl!)
+  try {
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("/login")
+    await page.tap("[data-answer-send]")
+    await page.waitForFunction(() => (window as unknown as { rpcs: unknown[] }).rpcs.length > 0, { timeout: 5_000 })
+    await new Promise((r) => setTimeout(r, 300))
+    const sent = await rpcs()
+    assert.equal(sent.length, 1, "one request")
+    assert.equal(sent[0].rpc, "followUp")
+    assert.equal(sent[0].body.message, "/login")
+    assert.deepEqual(sent[0].body.answers?.map((a) => a.chosen), [["SQLite"]])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

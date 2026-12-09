@@ -429,8 +429,10 @@ function ReviewFooter({ a, onSent }: { a: RegisteredAnswering; onSent: () => voi
     // THE PROMPT BOX'S SEND, as on the desktop: the staged answers and the box's words (the note above)
     // leave as ONE turn, the server settling the answers and composing them above the note
     // (FollowUpInput.answers). Until 2026-12-09 this called answerQuestions on its own and the words in the
-    // bar went as a separate reply; a surface with no prompt box still sends the answers alone.
-    if (!reply?.run()) a.submit()
+    // bar went as a separate reply; a surface with no prompt box still sends the answers alone. LITERAL:
+    // the note is a note, so one that opens on `/login` or `/fork` is sent as words, never run as a
+    // command that would take the send and leave the answers behind.
+    if (!reply?.run({ literal: true })) a.submit()
     // Nothing advances after a send (unlike Done): the worker resumes on this thread.
     onSent()
   }
