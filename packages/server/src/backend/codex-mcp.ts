@@ -63,6 +63,9 @@ function serverTable(command: string, args: readonly string[], cwd: string, env?
  *
  * Returns a flat argv fragment: ["-c", "…", "-c", "…"]. Pure and exported so a regression cannot
  * silently stop mounting it — the shape is unit-pinned rather than only observable by running codex.
+ *
+ * Only ever after `app-server` (codexAppServerArgv). Codex 0.175 (#65357) rejects a `-c` key outside its
+ * legacy list on every other subcommand, and the top-level `default_tools_approval_mode` is not on it.
  */
 export function codexMcpConfigArgs(frizzMcp?: FrizzMcp, nodeBin: string = process.execPath): string[] {
   const args: string[] = []
