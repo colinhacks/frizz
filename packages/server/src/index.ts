@@ -61,6 +61,7 @@ import { createBootProgressPublisher, watchBootOpenNow, type BootRuntime } from 
 import { log as frizzLog } from "./logging.ts"
 import { CLAUDE_CODE_VERSION, CODEX_VERSION, claudeFloatEnabled, describeRuntime, resolveRuntimes, RUNTIMES_REGISTRY_ENV, runtimesRoot, shouldDeferRuntimes, type ResolvedRuntime, type ResolvedRuntimes, type ResolveRuntimesOptions } from "./runtimes.ts"
 import { createClaudeFloat, type ClaudeFloat } from "./claude-float.ts"
+import { startKeepAwake } from "./keep-awake.ts"
 import { runtimeVersionDir } from "./runtime-lease.ts"
 import { readClaudeModels } from "./backend/claude-models.ts"
 import { createTenantMap } from "./tenants.ts"
@@ -717,6 +718,9 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
   // Moves the server to newer Claude Code builds on its line while it serves (claude-float.ts). Started
   // after the runtimes phase for a provisioned Claude Code only; stopped with the announcements.
   let claudeFloat: ClaudeFloat | undefined
+  // The one idle-sleep assertion for the whole machine, held while a turn runs in any project
+  // (keep-awake.ts). Every tenant's board reports into it; let go by the "other projects" shutdown phase.
+  const keepAwake = startKeepAwake()
   // One process, N projects (tenants.ts). The launching project is adopted below once its own boot
   // phases have built it; anything opened later goes through activate(), which is where the
   // AppContext-seam error boundary lives.
@@ -813,6 +817,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
       teardownProject,
       openProject,
       launchProjectId: project.id,
+      keepAwake,
       get database() { return frizzDb?.db },
     },
     // Each project's app carries ITS OWN owner proof, so /health stays honest per project rather than
@@ -958,6 +963,8 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     await tenantPrime?.done
     stopProjectAnnouncements?.()
     claudeFloat?.stop()
+    // Let go before the boards stop: a server that is going away holds nothing awake.
+    keepAwake?.stop()
     // All at once (tenants.ts closeAll): this phase has one bound for every project it closes.
     await tenants.closeAll({ except: project.id })
   })
@@ -1199,6 +1206,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         teardownProject,
         openProject,
         launchProjectId: project.id,
+        keepAwake,
         startup: {
           afterPhase: (p) => {
             bootProgress(`context: ${p}`)

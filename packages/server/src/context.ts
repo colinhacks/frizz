@@ -104,6 +104,7 @@ import {
   type ShutdownDiagnostic,
 } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
+import type { KeepAwake } from "./keep-awake.ts"
 import { createQuestionFaultBook, createQuestionRegistrar, type QuestionFaultBook } from "./question-fences.ts"
 import { projectScopedEnvironment } from "./project-launch.ts"
 import { homedir, uptime } from "node:os"
@@ -414,6 +415,9 @@ export interface ContextOptions {
   openProject?: AppContext["openProject"]
   /** See AppContext.launchProjectId — supplied by the server, which knows which project launched it. */
   launchProjectId?: string
+  /** The server's one idle-sleep assertion (keep-awake.ts), which this project's board reports its running
+   *  turns to. Omitted ⇒ nothing is held, which is what a test's context wants. */
+  keepAwake?: Pick<KeepAwake, "report">
   /** Internal deterministic construction/rollback seam. */
   startup?: {
     afterPhase?: (phase: ContextStartupPhase) => void
@@ -1261,6 +1265,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     claudeBrokerDaemonAlive: claudeBroker ? (sessionId) => claudeBroker.isDaemonAlive(sessionId) : undefined,
     claudeBrokerLiveness: claudeBroker?.daemonLiveness ? () => claudeBroker.daemonLiveness!() : undefined,
     claudeModels: peekClaudeModels,
+    threadsWorking: opts.keepAwake ? (count) => opts.keepAwake!.report(project.id, count) : undefined,
   })
   resources.board = board
   // The pinned runtime's catalogue, resolved once so the board can say which threads run an older edition

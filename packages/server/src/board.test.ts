@@ -3,8 +3,8 @@ import assert from "node:assert/strict"
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { questionAnswerMessage, questionsCancelledWakeMessage, type InteractionRequest } from "@frizz/shared"
-import { deriveWaitStatus, githubWithRunReadings } from "./board.ts"
+import { questionAnswerMessage, questionsCancelledWakeMessage, type InteractionRequest, type ThreadView } from "@frizz/shared"
+import { deriveWaitStatus, githubWithRunReadings, threadWorking } from "./board.ts"
 import { runWatchLiveKeys } from "./awaiting.ts"
 import { ANSWER_IN_FLIGHT_EXCUSAL_MS, DELIVERY_IN_FLIGHT_SPIN_MS, answerAwaitingDelivery, deriveDeliveryInFlight, answersInFlight, answersReceivedAt, wakeQuestionAnswer, appServerTurnStalled, createBoard, deriveAwaitingBackground, deriveNeedsYou, degradeIfAwaitingAnswer, degradeIfNoTranscript, fenceWatchViews, hasDeclaredWait, hasParkedTimerWatch, hasRegisteredBackgroundPark, isBoardRelevantFrizzPath, registeredDoneFence, resolveLimitPause, resolveNetworkBlock, resolveSessionPermission, resolveSessionProfile, resolveSessionTitle, wakesOnItsOwn, type RegisteredWatch } from "./board.ts"
 import { Bus } from "./bus.ts"
@@ -2929,6 +2929,77 @@ test("board: runningSince is the instant a thread entered the Running band — k
     storage.close()
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("board: reports how many threads have work moving on every build, and 0 once it stops (keep-awake)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-board-turns-running-"))
+  const project: Project = { dir, id: "project-turns-running", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  // Broker rows, so the tailer's turn alone decides the runtime.
+  for (const slug of ["working", "asking", "resting", "archived"]) {
+    storage.upsertSession(row({ slug, session_id: `${slug}-session`, thread_name: `frizz-${slug}` }))
+    storage.setClaudeRuntime(slug, "broker")
+  }
+  storage.setState("archived", "archived")
+  const turns: Record<string, "in-flight" | "idle"> = { working: "in-flight", asking: "in-flight", resting: "idle", archived: "in-flight" }
+  const tailer = {
+    // A turn still in flight on an open question is not one: degradeIfAwaitingAnswer takes it to rest.
+    get: (slug: string) => tele({ turn: turns[slug], pendingQuestion: slug === "asking" }),
+    foreignIds: () => [],
+    subAgent: () => undefined,
+    forget: () => {},
+    start: () => {},
+    stop: () => {},
+    tick: () => {},
+  } satisfies Tailer
+  const reports: number[] = []
+  const board = createBoard(project, storage, new Bus(), tailer, "turns-running", { threadsWorking: (count) => reports.push(count) })
+  try {
+    const runtimes = Object.fromEntries(board.refresh().threads.map((t) => [t.id, t.runtime]))
+    assert.equal(runtimes.working, "running")
+    assert.notEqual(runtimes.asking, "running")
+    assert.deepEqual(reports, [1], "the working thread only: not the ask, the rest, or the archived row")
+
+    turns.resting = "in-flight"
+    board.refresh()
+    turns.working = "idle"
+    turns.resting = "idle"
+    board.refresh()
+    assert.deepEqual(reports, [1, 2, 0])
+
+    turns.working = "in-flight"
+    board.refresh()
+    await board.stop()
+    assert.deepEqual(reports, [1, 2, 0, 1, 0], "a stopped board counts nothing")
+  } finally {
+    await board.stop()
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("keep-awake counts a turn running and a rest with work still out, never a watching park or Done", () => {
+  const view = (over: Partial<ThreadView>): ThreadView => ({
+    id: "t", title: "t", status: "active", mechanism: null, humanBlocked: false, ready: false, dependsOn: [],
+    externalDeps: [], agents: [], errors: [], warnings: [], runtime: "turn-idle", unread: false,
+    archived: false, hasPlan: false, subAgents: [], bgShells: [], watches: [], questions: [],
+    pendingQuestion: false, kind: "session", state: "open", ...over,
+  }) as ThreadView
+  const child = (state: "running" | "done", depth = 1) => ({ id: "a1", state, depth }) as unknown as ThreadView["subAgents"][number]
+  const cases: Array<[string, Partial<ThreadView>, boolean]> = [
+    ["a turn running", { runtime: "running" }, true],
+    ["a turn spawning", { runtime: "spawning" }, true],
+    ["a bare rest", {}, false],
+    ["a `working` park the board believed", { waitStatus: "working" }, true],
+    ["a rest with a sub-agent still out, even a queued one", { needsYou: true, subAgents: [child("running")] }, true],
+    ["a rest whose sub-agent has returned", { subAgents: [child("done")] }, false],
+    ["a grandchild alone", { subAgents: [child("running", 2)] }, false],
+    ["a `watching` park, live sub-agent or not", { waitStatus: "watching", subAgents: [child("running")] }, false],
+    ["a permission prompt alone", { runtime: "perm-prompt" }, false],
+    ["a permission prompt with a sub-agent still out", { runtime: "perm-prompt", subAgents: [child("running")] }, true],
+    ["anything in Done", { state: "archived", runtime: "running" }, false],
+  ]
+  for (const [name, over, expected] of cases) assert.equal(threadWorking(view(over)), expected, name)
 })
 
 test("board: archivedAt is when the thread was marked done, shown only while it is archived", async () => {
