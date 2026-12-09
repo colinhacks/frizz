@@ -2931,6 +2931,53 @@ test("board: runningSince is the instant a thread entered the Running band — k
   }
 })
 
+test("board: reports how many threads have a turn running on every build, and 0 once it stops (keep-awake)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-board-turns-running-"))
+  const project: Project = { dir, id: "project-turns-running", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
+  const storage = createStorage(join(dir, "ui.db"), "p")
+  // Broker rows, so the tailer's turn alone decides the runtime.
+  for (const slug of ["working", "asking", "resting", "archived"]) {
+    storage.upsertSession(row({ slug, session_id: `${slug}-session`, thread_name: `frizz-${slug}` }))
+    storage.setClaudeRuntime(slug, "broker")
+  }
+  storage.setState("archived", "archived")
+  const turns: Record<string, "in-flight" | "idle"> = { working: "in-flight", asking: "in-flight", resting: "idle", archived: "in-flight" }
+  const tailer = {
+    // A turn still in flight on an open question is not one: degradeIfAwaitingAnswer takes it to rest.
+    get: (slug: string) => tele({ turn: turns[slug], pendingQuestion: slug === "asking" }),
+    foreignIds: () => [],
+    subAgent: () => undefined,
+    forget: () => {},
+    start: () => {},
+    stop: () => {},
+    tick: () => {},
+  } satisfies Tailer
+  const reports: number[] = []
+  const board = createBoard(project, storage, new Bus(), tailer, "turns-running", { turnsRunning: (count) => reports.push(count) })
+  try {
+    const runtimes = Object.fromEntries(board.refresh().threads.map((t) => [t.id, t.runtime]))
+    assert.equal(runtimes.working, "running")
+    assert.notEqual(runtimes.asking, "running")
+    assert.deepEqual(reports, [1], "the working thread only: not the ask, the rest, or the archived row")
+
+    turns.resting = "in-flight"
+    board.refresh()
+    turns.working = "idle"
+    turns.resting = "idle"
+    board.refresh()
+    assert.deepEqual(reports, [1, 2, 0])
+
+    turns.working = "in-flight"
+    board.refresh()
+    await board.stop()
+    assert.deepEqual(reports, [1, 2, 0, 1, 0], "a stopped board counts nothing")
+  } finally {
+    await board.stop()
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("board: archivedAt is when the thread was marked done, shown only while it is archived", async () => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-board-archived-at-"))
   const project: Project = { dir, id: "project-archived-at", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }

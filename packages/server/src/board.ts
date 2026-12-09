@@ -2958,6 +2958,9 @@ export interface BoardManagerDeps {
   claudeModels?: () => readonly ClaudeModel[] | undefined
   /** What a thread's latest question-fence sync refused (question-fences.ts QuestionFaultBook). */
   questionFaults?: (slug: string) => readonly QuestionFenceFault[] | undefined
+  /** How many of this board's threads have a turn running, after every build and 0 once it stops: the
+   *  server adds the projects up to hold the machine awake (keep-awake.ts). */
+  turnsRunning?: (count: number) => void
 }
 
 // A BOARD'S WATCHER IS ENDED IN TURN, AND NOBODY WAITS FOR IT.
@@ -3080,6 +3083,17 @@ export function createBoard(
       threads[i] = { ...t, runningSince: since ?? undefined }
     }
     runningPrimed = true
+  }
+
+  // A TURN RUNNING, for keep-awake.ts: the runtime every surface spins on, "running" or "spawning", which
+  // degradeIfAwaitingAnswer has already taken back to "turn-idle" for a thread owing the human an answer.
+  // Registered rows only (a terminal session is the human's own window, kept awake or not by them), and
+  // not an archived one: nothing in Done is shown as moving.
+  function reportTurnsRunning(threads: readonly ThreadView[]): void {
+    if (!deps.turnsRunning) return
+    let count = 0
+    for (const t of threads) if ((t.runtime === "running" || t.runtime === "spawning") && t.state !== "archived") count++
+    deps.turnsRunning(count)
   }
 
   // The file-backed migration cache is recomputed only on a full rebuild (the `.frizz` watcher catches
@@ -3280,6 +3294,7 @@ export function createBoard(
     }
     const sessionThreads = buildSessionThreads(assembledAtMs)
     stampRunningSince(sessionThreads, assembledAtMs)
+    reportTurnsRunning(sessionThreads)
     // REGISTERED ROWS ONLY reach these two, and that is the point rather than an oversight. A snooze
     // is a durable column on a row a foreign session does not have, and a needs-decision notification
     // is frizz telling you a WORKER is waiting on you — a terminal session is waiting on you in the
@@ -3583,6 +3598,8 @@ export function createBoard(
         // Rebuilds are registry reads only, but still drain them so a replacement generation never
         // publishes a stale delta after shutdown begins.
         await Promise.allSettled([...activeRebuilds])
+        // A closed project runs no turn the server can see, so it stops counting toward keep-awake.
+        deps.turnsRunning?.(0)
       })()
       return stopPromise
     },
