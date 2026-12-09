@@ -219,15 +219,16 @@
           // board opens on drew the last time it showed (lib/sidebarPresence.ts readPhoneRows, keyed by the phone's
           // scope and the list), and a full screen of them, fading toward the bar, for a list this browser has not
           // drawn. The list is the one MobileBoard opens on (lib/phoneTabMemory.ts initial): the entry's own, else
-          // the Queue for a row that showed asks, else the last list this browser tab showed, else the Queue.
+          // the Queue for a row that showed asks, else the last list this browser tab showed, else the Queue. The
+          // questions view's address always opens its tab (MobileBoard.tsx), whatever was remembered.
           const rows = [["72%","86%"],["58%","79%"],["66%","90%"],["49%","74%"],["61%","83%"],["54%","88%"],["68%","77%"]]
           let count = rows.length
           try {
-            const lists = ["queue", "running", "snoozed", "done"]
+            const lists = ["queue", "questions", "running", "snoozed", "done"]
             const entry = history.state || {}
             const remembered = (key, row) => ((JSON.parse(sessionStorage.getItem(key) || "[]") || []).find((r) => Array.isArray(r) && r[0] === row) || [])[1]
             const landing = entry.usr && entry.usr.phoneLanding === "asks" ? "queue" : null
-            const list = [remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
+            const list = [/\/questions\/?$/.test(path) ? "questions" : null, remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
             const stored = localStorage.getItem("frizz-phone-rows:" + (path.startsWith("/project/") ? path.split("/")[2] : "@console") + ":" + list)
             if (stored !== null && Number.isInteger(Number(stored)) && Number(stored) >= 0) count = Math.min(Number(stored), rows.length)
           } catch {}

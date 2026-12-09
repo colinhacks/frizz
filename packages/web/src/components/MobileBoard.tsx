@@ -811,28 +811,40 @@ function ShelfHead({ label, folded, asks = 0, onToggle }: { label: string; folde
  * `elevated` in the mockup, which is white in light mode, so the badge was a digit on a white disc on a
  * near-white bar (2026-11-29).
  */
-function BarTab({ tab, label, icon: Icon, active, badge, onClick }: {
+// A tab with an address of its own (Questions, `/questions`) is a link to it (AGENTS.md § A control that changes
+// the URL is a link), so a long-press opens it in a new tab; a plain tap stays the tab switch. The four lists have
+// no address and stay buttons (navigationLinks.guard.test.ts names why).
+function BarTab({ tab, label, icon: Icon, active, badge, href, onClick }: {
   tab: Tab
   label: string
   icon: LucideIcon
   active: boolean
   badge?: number
+  href?: string
   onClick: () => void
 }) {
-  return (
-    <button
-      type="button"
-      data-mobile-tab={tab}
-      aria-current={active ? "page" : undefined}
-      aria-label={badge ? `${label}, ${badge}` : label}
-      onClick={onClick}
-      className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 active:opacity-70 ${active ? "text-fg" : "text-muted"}`}
-    >
+  const props = {
+    "data-mobile-tab": tab,
+    "aria-current": active ? ("page" as const) : undefined,
+    "aria-label": badge ? `${label}, ${badge}` : label,
+    className: `flex min-w-0 flex-1 flex-col items-center justify-center gap-[3px] pt-1 active:opacity-70 ${active ? "text-fg" : "text-muted"}`,
+  }
+  const body = (
+    <>
       <span className="relative flex h-[26px] items-center justify-center">
         <Icon size={23} strokeWidth={active ? 2.1 : 1.8} />
         {badge !== undefined ? <PhoneTabBadge count={badge} /> : null}
       </span>
       <span className={`text-[10.5px] leading-[13px] tracking-[-0.005em] ${active ? "font-semibold" : ""}`}>{label}</span>
+    </>
+  )
+  return href ? (
+    <AppLink {...props} href={href} onNavigate={onClick}>
+      {body}
+    </AppLink>
+  ) : (
+    <button type="button" {...props} onClick={onClick}>
+      {body}
     </button>
   )
 }
@@ -1334,7 +1346,7 @@ export function MobileBoard() {
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
           <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={queueBadge} onClick={() => selectTab("queue")} />
           {questionsTab ? (
-            <BarTab tab="questions" label="Questions" icon={MessagesSquare} active={tab === "questions" && !statusView} badge={questionCount} onClick={() => selectTab("questions")} />
+            <BarTab tab="questions" label="Questions" icon={MessagesSquare} active={tab === "questions" && !statusView} badge={questionCount} href={questionsHref()} onClick={() => selectTab("questions")} />
           ) : null}
           <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={lists.running.length} onClick={() => selectTab("running")} />
           <BarTab tab="snoozed" label="Snoozed" icon={AlarmClock} active={tab === "snoozed" && !statusView} onClick={() => selectTab("snoozed")} />

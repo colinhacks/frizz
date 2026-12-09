@@ -29,7 +29,7 @@ const LINKS = new Set(["a", "AppLink", "Link"])
 // to give the browser until the click has done its work. Counted per file, so a new one fails.
 const NOT_A_LINK: Record<string, { handlers: number; why: string }> = {
   "components/CommandPalette.tsx": { handlers: 1, why: "an older outside session has no thread to link to until the click puts it on the board" },
-  "components/MobileBoard.tsx": { handlers: 4, why: "a phone tab (Queue, Running, Snoozed, Done) is the board's own state with no address; it moves the address only to leave a status list" },
+  "components/MobileBoard.tsx": { handlers: 4, why: "a phone tab (Queue, Running, Snoozed, Done) is the board's own state with no address; it moves the address only to leave a status list or the Questions tab, which is a link" },
 }
 
 const parse = (file: string, text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
