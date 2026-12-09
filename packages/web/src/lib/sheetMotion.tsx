@@ -153,6 +153,127 @@ export function keepMovedFocus(event: Event): void {
   if (active && active !== document.body) event.preventDefault()
 }
 
+// ── A layer's pages ─────────────────────────────────────────────────────────────────────────────────
+
+/** A layer moving from one page to the next: the new page settles, and a sheet's height eases, this long. */
+export const PAGE_CROSS_MS = 320
+/** The page that leaves fades a little sooner than the new one settles, so the two are never both legible. */
+export const PAGE_CROSS_OUT_MS = 180
+/** How far a page drifts sideways as it arrives or leaves: a hint of the direction, not a full push. */
+const PAGE_CROSS_SHIFT_PX = 28
+
+/**
+ * Which way a layer moves from the pages it has shown (`trail`, oldest first) to `next`: back to one it has
+ * shown, or on to a new one. Back returns the trail cut to that page; on adds `next` to it. Pure.
+ */
+export function stepPages(trail: readonly string[], next: string): { direction: "back" | "forward"; trail: string[] } {
+  const at = trail.indexOf(next)
+  if (at >= 0) return { direction: "back", trail: trail.slice(0, at + 1) }
+  return { direction: "forward", trail: [...trail, next] }
+}
+
+interface Outgoing {
+  ghost: HTMLElement
+  scrollTop: number
+  rect: DOMRect
+  height: number | undefined
+  direction: "back" | "forward"
+}
+
+/**
+ * THE MOVE FROM ONE PAGE OF A LAYER TO THE NEXT. A layer that pages swapped its content in one frame until
+ * 2026-12-09: the phone sheets (the ⋯ sheet's Snooze and Rename, a project's Rename and Remove, an answer's
+ * steps, the push sheet's project list and a project), the desktop's paging dialogs (a project's settings)
+ * and the changelog's list and release pages. The old page vanished as the new one appeared, and a bottom
+ * sheet jumped to the new page's height. Now the old page fades out over the new one, the new one fades in,
+ * each drifting a few pixels the way the layer went (on to a page it has not shown from the right, back to
+ * one it has from the left), and a layer passed as `resize` eases from the old page's height to the new.
+ *
+ * `pageKey` names the page, the same `scrollKey` that starts each page at its top. `scroller` finds the
+ * page's scroller, the box that is crossed: the old page is gone from the DOM by the time an effect runs, so
+ * its look is taken while the new page renders, as a copy of that scroller, inert and hidden from assistive
+ * tech, laid over the new one for the crossing (`data-page-leaving`) and then removed. A layer that sizes
+ * itself to its parts skips that copy (ui/Dialog's glide). The motion is the Web Animations API, so it writes
+ * no inline style for a swipe (useSheetDrag) or the layer's own CSS transitions to fight with, and a page that
+ * changes again mid-crossing starts from wherever the last had got to. Only an `active` layer crosses: one
+ * still arriving or already leaving just swaps. Under reduced motion the pages only cross-fade and nothing
+ * resizes.
+ */
+export function usePageCrossing(pageKey: string, { scroller, active, resize = null }: {
+  scroller: () => HTMLElement | null
+  active: boolean
+  resize?: HTMLElement | null
+}): void {
+  const [shown, setShown] = useState(pageKey)
+  const trail = useRef<string[]>([pageKey])
+  const outgoing = useRef<Outgoing | null>(null)
+  // The trail's last page is the one shown, so a render React runs twice steps once.
+  if (shown !== pageKey && trail.current[trail.current.length - 1] !== pageKey) {
+    const step = stepPages(trail.current, pageKey)
+    trail.current = step.trail
+    outgoing.current = null
+    // The old page, as it is on screen right now: the DOM still holds it while the new one renders.
+    const from = active ? scroller() : null
+    if (from && typeof from.animate === "function") {
+      const ghost = from.cloneNode(true) as HTMLElement
+      ghost.removeAttribute("data-scroll-view")
+      for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
+      outgoing.current = { ghost, scrollTop: from.scrollTop, rect: from.getBoundingClientRect(), height: resize?.getBoundingClientRect().height, direction: step.direction }
+    }
+  }
+  if (shown !== pageKey) setShown(pageKey)
+  const running = useRef<{ ghost: HTMLElement; animations: Animation[] } | null>(null)
+  useLayoutEffect(() => {
+    const out = outgoing.current
+    outgoing.current = null
+    const to = scroller()
+    if (!out || !to?.parentElement) return
+    // A crossing still running gives way to this one, from where it has got to.
+    if (running.current) {
+      for (const a of running.current.animations) a.cancel()
+      running.current.ghost.remove()
+      running.current = null
+    }
+    const { ghost, scrollTop, rect, height, direction } = out
+    const reduced = prefersReducedMotion()
+    ghost.setAttribute("aria-hidden", "true")
+    ghost.setAttribute("inert", "")
+    ghost.dataset.pageLeaving = ""
+    Object.assign(ghost.style, { position: "absolute", width: `${rect.width}px`, height: `${rect.height}px`, overflow: "hidden", pointerEvents: "none", margin: "0" })
+    // Beside the new page, in the old one's place: placed against whatever box it is positioned in.
+    to.after(ghost)
+    const box = (ghost.offsetParent ?? document.body).getBoundingClientRect()
+    const parent = ghost.offsetParent instanceof HTMLElement ? ghost.offsetParent : null
+    ghost.style.left = `${rect.left - box.left - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)}px`
+    ghost.style.top = `${rect.top - box.top - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0)}px`
+    ghost.scrollTop = scrollTop
+    const shift = reduced ? 0 : direction === "forward" ? PAGE_CROSS_SHIFT_PX : -PAGE_CROSS_SHIFT_PX
+    const animations: Animation[] = [
+      ghost.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" }),
+      to.animate([{ opacity: 0, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
+    ]
+    const end = resize?.getBoundingClientRect().height
+    if (resize && !reduced && height !== undefined && end !== undefined && Math.abs(end - height) > 1) {
+      animations.push(resize.animate([{ height: `${height}px` }, { height: `${end}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
+    }
+    const mine = { ghost, animations }
+    running.current = mine
+    void Promise.all(animations.map((a) => a.finished)).then(
+      () => {
+        if (running.current !== mine) return
+        ghost.remove()
+        running.current = null
+      },
+      // Cancelled: the next crossing has already taken the ghost away.
+      () => {},
+    )
+  }, [shown])
+  useEffect(() => () => {
+    running.current?.ghost.remove()
+    for (const a of running.current?.animations ?? []) a.cancel()
+  }, [])
+}
+
 // ── Dialogs ─────────────────────────────────────────────────────────────────────────────────────────
 
 /** A dialog in, and out a little quicker: the size of a popover's motion, not a sheet's (styles.css,

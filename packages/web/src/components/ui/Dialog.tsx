@@ -3,7 +3,7 @@ import { ChevronLeft, X } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
-import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../../lib/sheetMotion.tsx"
+import { keepMovedFocus, releaseFocusFrom, useDialogPhase, usePageCrossing } from "../../lib/sheetMotion.tsx"
 import { Z_DIALOG } from "../../lib/layers.ts"
 
 // Centered modal dialog on Radix. Dark scrim, elevated panel with a soft shadow and a titled
@@ -69,6 +69,8 @@ export function Dialog({
   // `style.height`), keeps it.
   const glides = style?.height === undefined && !/(^|[\s:])h-/.test(className)
   useGlideHeight(panel, glides)
+  // A new page crosses the old one, which the keyed body below has already dropped by the time an effect runs.
+  usePageCrossing(scrollKey ?? "one", { scroller: () => panel?.querySelector<HTMLElement>(":scope > [data-dialog-body]") ?? null, active: phase === "open" })
   // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
   const openerRef = useRef<Element | null>(null)
   useEffect(() => {
@@ -175,6 +177,8 @@ function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
       mutations.disconnect()
       mutations.observe(panel, { childList: true })
       for (const part of panel.children) {
+        // A page leaving (usePageCrossing) lies over the new one and is no part of the panel's height.
+        if (part instanceof HTMLElement && part.hasAttribute("data-page-leaving")) continue
         if (part instanceof HTMLElement && part.hasAttribute("data-dialog-body")) {
           mutations.observe(part, { childList: true })
           for (const child of part.children) resize.observe(child)
@@ -195,7 +199,7 @@ function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
       body = panel.querySelector<HTMLElement>(":scope > [data-dialog-body]")
       let natural = panel.offsetHeight - panel.clientHeight
       for (const part of panel.children) {
-        if (!(part instanceof HTMLElement)) continue
+        if (!(part instanceof HTMLElement) || part.hasAttribute("data-page-leaving")) continue
         natural += part === body ? contentHeight(part) : part.offsetHeight
       }
       const cap = Number.parseFloat(getComputedStyle(panel).maxHeight)

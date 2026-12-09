@@ -11,6 +11,7 @@ import { showToast } from "../store.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { panelWidthOn } from "../lib/overlaySurface.ts"
+import { prefersReducedMotion } from "../lib/sheet.ts"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING as COLLISION_MARGIN } from "./ui/Popover.tsx"
 import { useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { fetchThreadSkills } from "../lib/skillSources.ts"
@@ -93,6 +94,40 @@ export function GoalMark({ size = 12, viewBox = "0 0 24 24", strokeWidth = 2, cl
 //
 // The trigger renders ALWAYS, muted when nothing is armed — a control that only appears once its own
 // feature is on cannot be used to turn the feature on.
+/**
+ * A CLICK ON THE GLYPH GROWS THE PREVIEW INTO THE PANEL. The two are separate popovers, a reading the size of
+ * its words and a 46rem writing surface, so the click swapped one for the other in a frame (2026-12-09). The
+ * panel now opens from the preview's size: its clip starts at the preview's width and height, held at the
+ * corner both hang from (the bottom right, above the glyph), and opens to the whole panel while what is in
+ * it fades up. Sizes only, never positions, so it holds while Floating UI is still placing the panel. An
+ * opening with no preview before it (a click straight on the glyph) has nothing to grow from and opens as
+ * every popover does. Reduced motion: no growth, the fade alone.
+ */
+function useGrowFromPreview(mode: "closed" | "preview" | "full", panel: HTMLElement | null) {
+  const [was, setWas] = useState(mode)
+  const from = useRef<{ width: number; height: number } | null>(null)
+  if (was !== mode) {
+    // The preview is still on the page while the panel renders.
+    const preview = was === "preview" && mode === "full" ? document.querySelector<HTMLElement>("[data-recurring-preview]") : null
+    from.current = preview ? { width: preview.offsetWidth, height: preview.offsetHeight } : null
+    setWas(mode)
+  }
+  useLayoutEffect(() => {
+    const size = from.current
+    if (!size || !panel || typeof panel.animate !== "function") return
+    from.current = null
+    const fade = { duration: 200, easing: "ease-out" }
+    if (prefersReducedMotion()) {
+      panel.animate([{ opacity: 0 }, { opacity: 1 }], fade)
+      return
+    }
+    const top = Math.max(0, panel.offsetHeight - size.height)
+    const left = Math.max(0, panel.offsetWidth - size.width)
+    panel.animate([{ clipPath: `inset(${top}px 0 0 ${left}px round 8px)` }, { clipPath: "inset(0 0 0 0 round 8px)" }], { duration: 240, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
+    for (const part of panel.children) if (part instanceof HTMLElement) part.animate([{ opacity: 0 }, { opacity: 1 }], { ...fade, delay: 40, fill: "backwards" })
+  }, [was, panel])
+}
+
 export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
   // THREE STATES, not two: shut, the HOVER PREVIEW, and the full panel. A single boolean cannot hold
   // them, because the preview and the panel are the same anchored surface showing different things and
@@ -116,6 +151,8 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
   //
   // Measured when the panel opens rather than on mount, because a resize can move the box between openings.
   const open = mode !== "closed"
+  const [grown, setGrown] = useState<HTMLDivElement | null>(null)
+  useGrowFromPreview(mode, grown)
   const [bounds, setBounds] = useState<{ surface: Element; left: number; right: number; width: number; toBoxEnd: number } | null>(null)
   useLayoutEffect(() => {
     if (!open) return
@@ -262,6 +299,7 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
           // A WRITING SURFACE, so a real column of it: a 21rem cap made this a narrow strip for prose that
           // can run to 4000 characters. Its width is a share of the prompt box (see `bounds` above), and
           // the class is the fallback for the render before that first reading.
+          ref={setGrown}
           className="w-[min(46rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"
           style={bounds ? { width: bounds.width } : undefined}
           alignOffset={bounds ? -bounds.toBoxEnd : 0}

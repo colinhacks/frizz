@@ -220,3 +220,84 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
     await context.close()
   }
 })
+
+// A SHEET THAT PAGES MOVES BETWEEN ITS PAGES (lib/sheetMotion usePageCrossing), on sheet-motion-fixture.html
+// `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the panel's
+// height passes through the heights between the two pages rather than jumping, the old page is drawn over
+// the new one (inert, hidden from assistive tech) while it fades, and both settle where a sheet opened on
+// that page would.
+test("a sheet that pages eases to the new page's height and crosses the old page out, both ways", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage("?pages")
+  try {
+    const height = () => page.$eval(SHEET, (el) => Math.round(el.getBoundingClientRect().height))
+    const ghost = () => page.$eval(SHEET, (el) => {
+      const g = el.querySelector("[data-page-leaving]")
+      return g ? { hidden: g.getAttribute("aria-hidden"), inert: g.hasAttribute("inert") } : null
+    })
+    const list = await height()
+    await page.tap("[data-fixture-step]")
+    await sleep(90)
+    const mid = await height()
+    assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
+    await sleep(600)
+    const detail = await height()
+    assert.ok(detail > list + 200, `the project's page is taller (${list} → ${detail})`)
+    assert.ok(mid > list + 5 && mid < detail - 5, `mid-way the panel is between the pages, not at either (${list} → ${mid} → ${detail})`)
+    assert.equal(await ghost(), null, "the list's copy is gone once it has faded")
+    assert.equal(await page.$$eval("[data-fixture-commit]", (rows) => rows.length), 7)
+
+    await page.tap("[data-sheet-back]")
+    await sleep(90)
+    const back = await height()
+    assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
+    assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
+    await sleep(600)
+    assert.equal(await height(), list, "and the sheet settles at the list's own height")
+    assert.equal(await ghost(), null)
+    assert.equal(await page.$$eval("[data-fixture-step]", (rows) => rows.length), 2, "only the live list takes taps")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// The desktop's paging dialog crosses its pages the same way, and its own height glide (ui/Dialog
+// useGlideHeight) measures only the live page: the old page's copy lying over it adds nothing, so the
+// dialog lands on the new page's height each way.
+test("a paging dialog crosses its pages and glides to the live page's height, not the copy's", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  try {
+    await page.setViewport({ width: 1200, height: 900 })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?dialog`, { waitUntil: "networkidle0" })
+    await page.click("[data-open-dialog]")
+    await page.waitForSelector('[role=dialog][data-sheet-phase="open"]')
+    await sleep(300)
+    const PANEL = "[role=dialog]"
+    const height = () => page.$eval(PANEL, (el) => Math.round(el.getBoundingClientRect().height))
+    const ghost = () => page.$eval(PANEL, (el) => el.querySelector("[data-page-leaving]") !== null)
+    const list = await height()
+    await page.click("[data-fixture-step]")
+    await sleep(60)
+    assert.equal(await ghost(), true, "the list is drawn while it leaves")
+    await sleep(600)
+    assert.equal(await ghost(), false)
+    const icons = await height()
+    // Header 44 + six 44px rows: the copy of the one-row list would have added its own height on top.
+    assert.equal(icons - list, 5 * 44, `the dialog grew by the five rows it gained (${list} → ${icons})`)
+    await page.click("[data-dialog-back]")
+    await sleep(60)
+    assert.equal(await ghost(), true, "the icons are drawn while they leave")
+    await sleep(600)
+    assert.equal(await height(), list, "and back at the list's height")
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+})

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { DIALOG_IN_MS, DIALOG_OUT_MS, PAGE_IN_MS, PAGE_OUT_MS, releaseDismisses, SHEET_EASE, SHEET_FADE_MS, SHEET_IN_MS, SHEET_OUT_MS } from "./sheetMotion.tsx"
+import { DIALOG_IN_MS, DIALOG_OUT_MS, PAGE_IN_MS, PAGE_OUT_MS, releaseDismisses, SHEET_EASE, SHEET_FADE_MS, SHEET_IN_MS, SHEET_OUT_MS, stepPages } from "./sheetMotion.tsx"
 
 // The phone's sheets move on CSS (styles.css, "phone sheets") and on script (the swipe's release, the
 // Settings sheet), so the one set of timings is spelled twice. This holds the two together: the drift
@@ -54,4 +54,13 @@ test("a release closes past a quarter of the way down or on a flick, and a tap i
   assert.equal(releaseDismisses(30, 400, 0.8), true)
   // A fast twitch inside the slop is a tap that wobbled, not a flick.
   assert.equal(releaseDismisses(4, 400, 2), false)
+})
+
+test("a page the layer has shown is a step back, cutting the trail to it, and any other is a step on", () => {
+  assert.deepEqual(stepPages(["projects"], "hey-api"), { direction: "forward", trail: ["projects", "hey-api"] })
+  assert.deepEqual(stepPages(["projects", "hey-api"], "projects"), { direction: "back", trail: ["projects"] })
+  // The ⋯ sheet's Snooze → Custom, then straight back to the actions list.
+  assert.deepEqual(stepPages(["actions", "snooze", "snooze-custom"], "actions"), { direction: "back", trail: ["actions"] })
+  // An answer's steps, back one.
+  assert.deepEqual(stepPages(["q1", "q2", "q3"], "q2"), { direction: "back", trail: ["q1", "q2"] })
 })
