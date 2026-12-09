@@ -72,6 +72,9 @@ export interface AntigravityBridgeOptions {
   contractFor?: (threadSlug: string, sessionId: string) => string | undefined
   /** Called whenever a turn starts or ends, so the board can refresh without polling. */
   onStatusChange?: () => void
+  /** A session the bridge reopened by itself landed on another Antigravity session id (the old one could
+   *  not be resumed): the caller pins it, as it does with the id `followUp` returns. */
+  onSessionPinned?: (input: { threadSlug: string; sessionId: string; agySessionId: string }) => void
   now?: () => Date
   initializeTimeoutMs?: number
   /** How long streamed text sits before it is flushed as a transcript record. */
@@ -1090,6 +1093,7 @@ export class AntigravityBridge {
     if (!held.length || this.closed) return
     try {
       const { live: next } = await this.openOnce({ threadSlug: live.slug, sessionId: live.sessionId, cwd: live.cwd, agySessionId: live.agySessionId, ...live.wanted })
+      if (next.agySessionId !== live.agySessionId) this.options.onSessionPinned?.({ threadSlug: next.slug, sessionId: next.sessionId, agySessionId: next.agySessionId })
       next.held.push(...held)
       this.releaseHeld(next)
     } catch (err) {

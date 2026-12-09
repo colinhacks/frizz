@@ -21,7 +21,7 @@ import { opencodeToolCards } from "../transcript.ts"
 
 const FAKE = fileURLToPath(new URL("./antigravity.fixtures/fake-agy.mjs", import.meta.url))
 
-interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionStore; log: string; status: number; diagnostics: string[] }
+interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionStore; log: string; status: number; diagnostics: string[]; pinned: string[] }
 
 interface RigOptions {
   mode?: string; daemon?: boolean; stateDir?: string; installed?: boolean; quietMs?: number; idleMs?: number; cancelWaitMs?: number; contract?: string
@@ -34,7 +34,7 @@ function rig(opts: RigOptions = {}): Rig {
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), "agy-bridge-"))
   const log = join(stateDir, "agy-frames.jsonl")
   const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"))
-  const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], bridge: undefined as unknown as AntigravityBridge }
+  const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], pinned: [], bridge: undefined as unknown as AntigravityBridge }
   // The fake is "installed" as a node script: every launch is `node fake-agy.mjs <agy's own arguments>`.
   const asNode = <T extends { command: string; args: readonly string[] }>(o: T): T => ({ ...o, command: process.execPath, args: [FAKE, ...o.args] })
   r.bridge = createAntigravityBridge({
@@ -49,6 +49,7 @@ function rig(opts: RigOptions = {}): Rig {
     ...(opts.daemon ? { host: (o) => daemonAcpHost(asNode(o)) } : {}),
     contractFor: () => opts.contract ?? "THE CONTRACT",
     onStatusChange: () => { r.status++ },
+    onSessionPinned: ({ agySessionId }) => { r.pinned.push(agySessionId) },
     onDiagnostic: (d) => { if (d.kind !== "stderr") r.diagnostics.push(`${d.kind}: ${d.message}`) },
     flushMs: 20,
     quietMs: opts.quietMs ?? 150,
@@ -313,6 +314,22 @@ test("antigravity-bridge: a message held on a card reaches the agent restarted f
     assert.deepEqual(finalTexts(r), ["DENIED", "ECHO kept"])
     assert.equal(records(r).filter((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO kept").length, 1, "written once")
     assert.equal(count(r, "provider-error"), 0)
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a held message whose restart could not resume pins the fresh session it went to", async () => {
+  const r = rig({ mode: "no-resume" })
+  try {
+    const first = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO fresh" })
+    await r.bridge.setProfile("t1", "s1", { permissionMode: "bypassPermissions" })
+    await r.bridge.interruptTurn("t1", "s1")
+    await until("the held message's turn", () => finalTexts(r).length === 2)
+    const now = r.bridge.session("t1", "s1")?.agySessionId
+    assert.ok(now && now !== first.agySessionId, "a fresh session")
+    assert.deepEqual(r.pinned, [now])
+    assert.deepEqual(finalTexts(r).at(-1), "ECHO fresh")
   } finally { await teardown(r) }
 })
 
