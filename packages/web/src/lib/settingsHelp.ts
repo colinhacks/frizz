@@ -27,4 +27,5 @@ export const SETTINGS_DESCRIPTION = {
   notifications: "When work needs you while this window is hidden",
   localFileOpener: "Where a local file opens. Markdown still opens in Frizz's reader",
   childThreads: "Workers can start threads that report back to them instead of to you",
+  questionsRow: "A sidebar row that opens every open question in one list",
 } as const

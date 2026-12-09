@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { BoardSnapshot, ThreadView } from "@frizz/shared"
 import { store } from "../store.ts"
+import { prefs } from "../lib/prefs.ts"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { Sidebar } from "./Sidebar.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
@@ -64,7 +65,8 @@ const rules = (html: string) => html.match(/<hr/g)?.length ?? 0
 // pinned in the last test): what is below says how the bands rule each other.
 function bands(threads: ThreadView[]) {
   const html = rail(threads)
-  const rule = html.indexOf("<hr", html.indexOf("data-questions-row"))
+  const row = html.indexOf("data-questions-row")
+  const rule = row === -1 ? -1 : html.indexOf("<hr", row)
   return rule === -1 ? html : html.slice(html.indexOf(">", rule) + 1)
 }
 
@@ -108,9 +110,21 @@ test("the Console keeps its grouping chip with no queue, and loses only the orde
   assert.match(chips(true), /data-rail-view-chip="order"/)
 })
 
-test("the Questions row heads the list, ruled off from whatever follows and from nothing", () => {
+test("the Questions row is off by default, and leaves the list as it was", () => {
+  assert.equal(prefs.questionsRow, false)
   const html = rail([snoozed("parked")])
-  assert.ok(html.indexOf("data-questions-row") < html.indexOf("Snoozed"))
-  assert.equal(rules(html), 1)
-  assert.equal(rules(rail([])), 0)
+  assert.doesNotMatch(html, /data-questions-row/)
+  assert.equal(rules(html), 0)
+})
+
+test("turned on, the Questions row heads the list, ruled off from whatever follows and from nothing", () => {
+  prefs.questionsRow = true
+  try {
+    const html = rail([snoozed("parked")])
+    assert.ok(html.indexOf("data-questions-row") < html.indexOf("Snoozed"))
+    assert.equal(rules(html), 1)
+    assert.equal(rules(rail([])), 0)
+  } finally {
+    prefs.questionsRow = false
+  }
 })
