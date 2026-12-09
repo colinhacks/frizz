@@ -244,52 +244,59 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
       running.current.ghost.remove()
       running.current = null
     }
-    const { ghost, scrollTop, at, height, direction } = out
-    const reduced = prefersReducedMotion()
-    ghost.setAttribute("aria-hidden", "true")
-    ghost.setAttribute("inert", "")
-    ghost.dataset.pageLeaving = ""
-    Object.assign(ghost.style, { position: "absolute", width: `${at.width}px`, height: `${at.height}px`, overflow: "hidden", pointerEvents: "none", margin: "0" })
-    // Beside the new page, in the old one's place in the box holding both: a bottom sheet's panel has already
-    // taken the new page's height, so the old page's place on the screen is not where it will be drawn.
-    to.after(ghost)
-    // A copy that joins the page replays any CSS entrance its page had (a page fading in on its own): it
-    // leaves from where that page was, finished.
-    for (const a of ghost.getAnimations({ subtree: true })) a.finish()
-    const box = (ghost.offsetParent ?? document.body).getBoundingClientRect()
-    const holder = to.parentElement.getBoundingClientRect()
-    const rect = { left: holder.left + at.left, top: holder.top + at.top }
-    const parent = ghost.offsetParent instanceof HTMLElement ? ghost.offsetParent : null
-    ghost.style.left = `${rect.left - box.left - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)}px`
-    ghost.style.top = `${rect.top - box.top - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0)}px`
-    ghost.scrollTop = scrollTop
-    const shift = reduced ? 0 : direction === "forward" ? PAGE_CROSS_SHIFT_PX : -PAGE_CROSS_SHIFT_PX
-    const animations: Animation[] = [
-      ghost.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" }),
-      // The new page drifts in from the first frame, and shows a beat later, once the old one is mostly gone.
-      to.animate([{ transform: `translateX(${shift}px)` }, { transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
-      to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }),
-    ]
-    const end = resize?.getBoundingClientRect().height
-    if (resize && !reduced && height !== undefined && end !== undefined && Math.abs(end - height) > 1) {
-      animations.push(resize.animate([{ height: `${height}px` }, { height: `${end}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
+    try {
+      running.current = cross(out, to, resize)
+    } catch (error) {
+      // Motion is never worth a broken layer: the new page is already in place, so drop the copy and stop.
+      out.ghost.remove()
+      console.warn("[frizz] page crossing skipped", error)
     }
-    const mine = { ghost, animations }
-    running.current = mine
-    void Promise.all(animations.map((a) => a.finished)).then(
-      () => {
-        if (running.current !== mine) return
-        ghost.remove()
-        running.current = null
-      },
-      // Cancelled: the next crossing has already taken the ghost away.
-      () => {},
-    )
   }, [shown])
   useEffect(() => () => {
     running.current?.ghost.remove()
     for (const a of running.current?.animations ?? []) a.cancel()
   }, [])
+}
+
+/** Lays the old page's copy over `to` and starts the crossing (usePageCrossing). */
+function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null): { ghost: HTMLElement; animations: Animation[] } {
+  const holderEl = to.parentElement!
+  const { ghost, scrollTop, at, height, direction } = out
+  const reduced = prefersReducedMotion()
+  ghost.setAttribute("aria-hidden", "true")
+  ghost.setAttribute("inert", "")
+  ghost.dataset.pageLeaving = ""
+  Object.assign(ghost.style, { position: "absolute", width: `${at.width}px`, height: `${at.height}px`, overflow: "hidden", pointerEvents: "none", margin: "0" })
+  // Beside the new page, in the old one's place in the box holding both: a bottom sheet's panel has already
+  // taken the new page's height, so the old page's place on the screen is not where it will be drawn.
+  to.after(ghost)
+  // A copy that joins the page replays any CSS entrance its page had (a page fading in on its own): it
+  // leaves from where that page was, finished. One that never ends (a spinner) cannot be finished, and
+  // `finish` throws on it: it spins on in the copy as it did on the page.
+  for (const a of ghost.getAnimations({ subtree: true })) {
+    if (Number.isFinite(a.effect?.getComputedTiming().endTime ?? Number.POSITIVE_INFINITY)) a.finish()
+  }
+  const box = (ghost.offsetParent ?? document.body).getBoundingClientRect()
+  const holder = holderEl.getBoundingClientRect()
+  const rect = { left: holder.left + at.left, top: holder.top + at.top }
+  const parent = ghost.offsetParent instanceof HTMLElement ? ghost.offsetParent : null
+  ghost.style.left = `${rect.left - box.left - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)}px`
+  ghost.style.top = `${rect.top - box.top - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0)}px`
+  ghost.scrollTop = scrollTop
+  const shift = reduced ? 0 : direction === "forward" ? PAGE_CROSS_SHIFT_PX : -PAGE_CROSS_SHIFT_PX
+  const animations: Animation[] = [
+    ghost.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" }),
+    // The new page drifts in from the first frame, and shows a beat later, once the old one is mostly gone.
+    to.animate([{ transform: `translateX(${shift}px)` }, { transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
+    to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }),
+  ]
+  const end = resize?.getBoundingClientRect().height
+  if (resize && !reduced && height !== undefined && end !== undefined && Math.abs(end - height) > 1) {
+    animations.push(resize.animate([{ height: `${height}px` }, { height: `${end}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
+  }
+  // The copy goes once the crossing is over. Cancelled, by the next crossing, which has taken it already.
+  void Promise.all(animations.map((a) => a.finished)).then(() => ghost.remove(), () => {})
+  return { ghost, animations }
 }
 
 // ── Dialogs ─────────────────────────────────────────────────────────────────────────────────────────

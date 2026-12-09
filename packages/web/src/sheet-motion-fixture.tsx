@@ -74,7 +74,11 @@ function PagesFixture() {
           <MobileBottomSheet title="Paging sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}>
             {page === "list" ? (
               <>
-                <div className="px-[18px] pb-2 text-[18px] font-semibold">Unpushed</div>
+                {/* A spinner, as a push in flight draws: an animation that never ends, which the leaving copy keeps. */}
+                <div className="flex items-center gap-2 px-[18px] pb-2 text-[18px] font-semibold">
+                  Unpushed
+                  <span data-fixture-spinner className="inline-block size-3 animate-spin rounded-full border-2 border-fg border-t-transparent" />
+                </div>
                 {["Hey API", "Hinalo"].map((name) => (
                   <button type="button" key={name} data-fixture-step className="block h-[56px] w-full px-[18px] text-left" onClick={() => setPage("detail")}>
                     {name}
