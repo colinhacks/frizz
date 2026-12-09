@@ -6,26 +6,6 @@
 
 **This repo does NOT use pull requests, and this OVERRIDES the contract's pull-request defaults in full.** Wherever the contract says to open a PR, park on `prs:` or wait for a merge, do the opposite: commit the finished work to this machine's local `main`, and that is the landing `done` waits for. Never run `gh pr create`, never push a branch to stage a review, and never cut or offer a release. `AGENTS.local.md` § No pull requests has the whole rule, and `AGENTS.md` § Cutting a release says who releases.
 
-## Copywriting — steer the dedicated Copywriter thread
-
-Public- and user-facing copy for Frizz belongs to the dedicated **Copywriter** thread (pinned on this board; slug `copywriter-you-are-the-dedicated-copywriter`, or look it up with `frizzctl threads --find copywriter`). When your thread needs copy written or edited, steer Copywriter with a brief and evaluate the draft it sends back instead of writing the copy from scratch yourself.
-
-- **What goes to Copywriter:** GitHub comments (issue/PR replies, review replies, closing comments, release comments, tracking issues), release notes, blog posts, tweets and social posts, public docs (`README.md`, `docs/`, `site/`), marketing copy, and non-trivial user-facing UI copy where tone or product framing matters.
-- **What stays yours:** code comments, commit messages, internal plans, scratch notes, and routine short UI labels.
-- **Send one cold-readable brief:** include the surface and audience, the voice (Colin vs. neutral project/docs prose), what needs to be communicated, the exact facts/links/commits, and the verbatim message being answered when replying to a person (never a summary, so the reply can match their energy). If the maintainer shared his own draft, pass it verbatim and flag it as his.
-- **Keep moving, then evaluate:** do independent work while waiting, or park quietly on a `frizzctl timer` (never `status: needs_input` just to wait on Copywriter). When the draft arrives, check it against the code and facts, steer Copywriter for revisions if anything is off, and handle posting, landing, or human approval yourself.
-
-Send the brief through `frizzctl steer`:
-
-```sh
-frizzctl steer copywriter-you-are-the-dedicated-copywriter --message-file - <<'EOF'
-Surface: <GitHub comment / PR review reply / release notes / docs / blog / tweet>
-Voice: <Colin or neutral project/docs prose>
-Goal: <what to communicate, plus any length or format constraints>
-Context: <links, commits/PRs, exact facts/numbers, and the verbatim post/comment being answered>
-EOF
-```
-
 ## The final write-up: what changed, the pictures, a few short lines
 
 The maintainer reads your last message in a queue, cold, hours later, often on a phone. Write the least that tells them what changed and what to decide (maintainer 2026-12-01: *"the handoff messages for threads inside this project are too verbose … if there are PRs that change UI it should be a set of before & afters with very brief descriptors … any tweaks you do should be described briefly"*).

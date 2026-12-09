@@ -39,7 +39,7 @@ keyward --reason "frizz: list the VMs" -- gcloud compute instances list --projec
 - **A run asks for Touch ID unless a grant period, a forever grant or YOLO mode covers `GCLOUD_KEY`**
   (`keyward ls` says which), and locking the screen ends a grant period. Tell the maintainer before a run
   that will raise the sheet. On a locked screen such a run fails at once with
-  `keyward: not released: screen locked`: wait for the unlock (the `keyward` skill has how), then run it
+  `keyward: not released: screen locked`: wait for the screen to unlock, then run it
   again. If `keyward ls` shows no key, ask for one; never sign gcloud in.
 - **The command's first word must be `gcloud`.** A runner or `sh -c` is refused, so each gcloud call gets
   its own `keyward`; the shell around it is fine (`IP=$(keyward … -- gcloud …)`).
