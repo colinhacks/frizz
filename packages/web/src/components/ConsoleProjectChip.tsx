@@ -1,12 +1,10 @@
-import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import { useMemo, type ReactNode } from "react"
-import { ArrowUpRight, ChevronDown } from "lucide-react"
+import { ChevronDown } from "lucide-react"
 import type { ProjectCard } from "@frizz/shared"
-import { projectHref } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
 import { consoleDispatchProject, pickConsoleDispatchProject, useConsoleDispatchPick } from "../lib/consoleDispatchProject.ts"
-import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
+import { ProjectMenu } from "./ProjectMenu.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { CheckRow } from "./ui/CheckRow.tsx"
 
@@ -22,8 +20,8 @@ import { CheckRow } from "./ui/CheckRow.tsx"
 // it wouldn't bump [Describe the task] down to a new line. It would kind of be an inline chip"). The composer
 // places it and indents the first line by its width (Composer's `lead`). The same day it had stood first in the
 // box's bottom row, then on a row of its own above the text in either top corner ("These are all pretty bad");
-// from 2026-11-06 it stood just outside the box, in the status row's crumb. Its menu picks that project, and
-// each row also opens the project in a new tab.
+// from 2026-11-06 it stood just outside the box, in the status row's crumb. Its menu is the breadcrumb's
+// (ProjectMenu.tsx, 2026-12-08): a plain click on a row picks that project, and ⌘-click opens it in a new tab.
 
 /** `enabled` false (a project's own page) reads nothing and names no project. `chip` stands inline in a prompt
  *  box. The phone's new-thread page draws no chip: its header's title is the project (PhoneProjectTitle and
@@ -52,99 +50,44 @@ const INLINE_CHIP =
  *  project in its header instead (PhoneProjectTitle), and whose board draws no prompt box. */
 function ProjectChip({ project, projects, onPick }: { project: ProjectCard; projects: ProjectCard[]; onPick: (slug: string) => void }) {
   return (
-    <RadixDropdown.Root modal={false}>
-      <RadixDropdown.Trigger asChild>
-        <button
-          type="button"
-          aria-label={`Project: ${project.name}`}
-          title={`${project.name}: the project a new thread runs in`}
-          data-console-project-chip={project.slug}
-          className={INLINE_CHIP}
-        >
-          {/* `shrink-0`: the square sizes itself by inline style, and a truncating name beside it squeezed it to 10px. */}
-          <span className="shrink-0">
-            <ProjectSquare project={project} size={18} />
-          </span>
-          {/* Half a pixel up in sans (`leading-4`, 12.5px): puts lowercase names like `frizz` (+0.25px on x-height)
-              and mixed-case descenders like `Pullfrog` (0.00px) optically centred in the 22px pill. */}
-          <span className="min-w-0 -translate-y-[0.5px] truncate">{project.name}</span>
-          {/* Lucide's 12px chevron paints the middle 6px (3px dead space a side); `-ml-[3px]` hands the near
-              dead space back so the gap after the name matches the 6px after the square, and `pr-[3px]` on
-              the chip leaves 6px of ink clearance to the right border. */}
-          <ChevronDown
-            aria-hidden
-            size={12}
-            className="-ml-[3px] shrink-0 text-muted-70 transition-[color,transform] group-hover:text-fg/80 group-data-[state=open]:rotate-180 group-data-[state=open]:text-fg"
-          />
-        </button>
-      </RadixDropdown.Trigger>
-      <RadixDropdown.Portal>
-        {/* `alignOffset` puts the menu's squares under the chip's: a row's square stands 13px inside the menu
-            (its 1px border, 6px of padding and the row's own 6px), and the chip's 2px inside it. The width cap
-            gives a long name the room the crumb's menu does (ProjectCrumb.tsx), plus the rail's 36px. The left
-            collision margin is the smaller one so that offset survives a box against the window's edge: when
-            the chip stood in the status row, in the one-thread pane up to
-            1440px, it started 12px in, the menu 5px, and a margin of 8 pushed the menu 3px right of the chip's
-            square. */}
-        <RadixDropdown.Content
-          align="start"
-          alignOffset={-11}
-          side="bottom"
-          sideOffset={5}
-          collisionPadding={{ top: 8, right: 8, bottom: 8, left: 4 }}
-          className={`${OPAQUE_PORTAL_SURFACE_CLASS} relative flex min-w-[200px] max-w-[316px] overflow-hidden rounded-lg`}
-        >
-          {/* THE RAIL: the new-tab arrows stand in a strip of their own down the menu's right edge, past one
-              hairline from top to bottom (maintainer 2026-11-06, choosing it from fifteen treatments). With the
-              arrow at the end of each row and the row's fill running under it, every arrow read as the row's own
-              end, as if a click anywhere opened a new tab. The strip sits outside the scroller, so it spans the
-              menu however far the list scrolls. */}
-          <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-9 border-l border-border bg-[color-mix(in_oklab,var(--color-inset)_35%,transparent)]" />
-          {/* `[overflow-y:auto]` and not Tailwind's `overflow-y-auto`, which styles.css gives a stable scrollbar
-              gutter: 7px of empty room on the right of a list that rarely scrolls, so its rows stood 14px from the
-              right edge and 7px from the left. With the scrollbar hidden too, a long list still scrolls by wheel
-              and by the arrow keys, and the arrows stay over the rail. */}
-          <RadixDropdown.RadioGroup
-            data-scroll-view="one"
-            value={project.slug}
-            onValueChange={onPick}
-            className="scrollbar-none max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] min-w-0 flex-1 p-1.5 pr-[42px] [overflow-y:auto]"
-          >
-            {projects.map((p) => (
-              // TWO MENU ITEMS ON ONE ROW, so the arrow keys reach the link as they reach the row, and the
-              // browser opens the link on its own click, as it does the crumb's "Open on GitHub". Each lights
-              // alone. The chosen project is the filled row, with no check: a check at the row's far end stood
-              // beside the arrow as a second unrelated mark.
-              <div key={p.id} className="group/row flex items-center">
-                <RadixDropdown.RadioItem
-                  value={p.slug}
-                  data-console-project-option={p.slug}
-                  className="flex h-[26px] min-w-0 flex-1 cursor-pointer items-center gap-2 rounded pl-1.5 pr-2 text-[12.5px] text-fg outline-none data-[highlighted]:bg-panel-2 data-[state=checked]:bg-panel-2 data-[state=checked]:font-medium"
-                >
-                  <ProjectSquare project={p} size={16} />
-                  <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                </RadixDropdown.RadioItem>
-                {/* The cell is the rail's width and hangs into it by a negative margin, 6px clear of the row; its
-                    lit square is drawn inside it. */}
-                <RadixDropdown.Item asChild textValue="">
-                  <a
-                    href={projectHref(p.slug)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Open ${p.name} in a new tab`}
-                    title="Open in a new tab"
-                    data-console-project-open={p.slug}
-                    className="relative z-[1] -mr-[42px] ml-1.5 flex h-[26px] w-9 shrink-0 cursor-pointer items-center justify-center text-muted-70 no-underline outline-none before:absolute before:inset-x-[7px] before:inset-y-[3px] before:rounded before:content-[''] group-hover/row:text-muted data-[highlighted]:text-fg data-[highlighted]:before:bg-hover-strong"
-                  >
-                    <ArrowUpRight aria-hidden size={14} className="relative" />
-                  </a>
-                </RadixDropdown.Item>
-              </div>
-            ))}
-          </RadixDropdown.RadioGroup>
-        </RadixDropdown.Content>
-      </RadixDropdown.Portal>
-    </RadixDropdown.Root>
+    // `alignOffset` puts the menu's squares under the chip's: a row's square stands 13px inside the menu (its
+    // 1px border, 6px of padding and the row's own 6px), and the chip's 2px inside it. The left collision margin
+    // is the smaller one so that offset survives a box against the window's edge: when the chip stood in the
+    // status row, in the one-thread pane up to 1440px, it started 12px in, the menu 5px, and a margin of 8
+    // pushed the menu 3px right of the chip's square.
+    <ProjectMenu
+      label="Project for a new thread"
+      projects={projects}
+      current={project.slug}
+      onPick={onPick}
+      alignOffset={-11}
+      sideOffset={5}
+      collisionPadding={{ top: 8, right: 8, bottom: 8, left: 4 }}
+    >
+      <button
+        type="button"
+        aria-label={`Project: ${project.name}`}
+        title={`${project.name}: the project a new thread runs in`}
+        data-console-project-chip={project.slug}
+        className={INLINE_CHIP}
+      >
+        {/* `shrink-0`: the square sizes itself by inline style, and a truncating name beside it squeezed it to 10px. */}
+        <span className="shrink-0">
+          <ProjectSquare project={project} size={18} />
+        </span>
+        {/* Half a pixel up in sans (`leading-4`, 12.5px): puts lowercase names like `frizz` (+0.25px on x-height)
+            and mixed-case descenders like `Pullfrog` (0.00px) optically centred in the 22px pill. */}
+        <span className="min-w-0 -translate-y-[0.5px] truncate">{project.name}</span>
+        {/* Lucide's 12px chevron paints the middle 6px (3px dead space a side); `-ml-[3px]` hands the near
+            dead space back so the gap after the name matches the 6px after the square, and `pr-[3px]` on
+            the chip leaves 6px of ink clearance to the right border. */}
+        <ChevronDown
+          aria-hidden
+          size={12}
+          className="-ml-[3px] shrink-0 text-muted-70 transition-[color,transform] group-hover:text-fg/80 group-data-[state=open]:rotate-180 group-data-[state=open]:text-fg"
+        />
+      </button>
+    </ProjectMenu>
   )
 }
 

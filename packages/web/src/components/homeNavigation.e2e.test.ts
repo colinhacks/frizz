@@ -143,7 +143,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
     opened.on("pageerror", (e) => errors.push(String(e)))
     await onGrid(opened)
     await opened.waitForFunction((key) => localStorage.getItem(key) === "projects" && location.search === "", { timeout: 5_000 }, KEY)
-    assert.equal(await at(page), "/console", "a ⌘-click does not navigate the tab it was made in")
+    // The Console writes its grouping into its own address (lib/consoleBoard.ts, `group=`), so the path is the reading.
+    assert.equal(await page.evaluate(() => location.pathname), "/console", "a ⌘-click does not navigate the tab it was made in")
     await opened.close()
 
     // A plain click on the house lands on the grid at a plain `/`, and keeps the grid as home.
@@ -163,8 +164,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
     await page.waitForSelector(boardHouse)
     // With the rail off, the project crumb's menu is the board's other way to the Console: its first row.
     await page.click("[data-project-crumb]")
-    await page.waitForSelector("[data-project-crumb-menu] [data-project-crumb-console]")
-    assert.equal(await page.$eval("[data-project-crumb-console]", (a) => a.getAttribute("href")), "/console")
+    await page.waitForSelector("[data-project-menu] [data-project-menu-console]")
+    assert.equal(await page.$eval("[data-project-menu-console]", (a) => a.getAttribute("href")), "/console")
     await page.keyboard.press("Escape")
     await page.click(boardHouse)
     await onGrid(page)
@@ -175,8 +176,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
     await page.goto(`${baseUrl}/console`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-console-project-chip]")
     await page.click("[data-console-project-chip]")
-    await page.waitForSelector(`[data-console-project-option="${added.slug}"]`)
-    await page.click(`[data-console-project-option="${added.slug}"]`)
+    await page.waitForSelector(`[data-project-menu-option="${added.slug}"]`)
+    await page.click(`[data-project-menu-option="${added.slug}"]`)
     await page.waitForFunction((slug) => document.querySelector("[data-console-project-chip]")?.getAttribute("data-console-project-chip") === slug, { timeout: 5_000 }, added.slug)
     await page.click("[data-composer-box] textarea")
     await page.keyboard.type("[script ending=done paras=1] Write the README")
@@ -206,8 +207,8 @@ test("no switcher: the grid links to the Console once there are two projects, an
       // Nor do the crumb's menu and the rail offer it.
       await page.goto(`${baseUrl}/project/${home.slug}`, { waitUntil: "networkidle2" })
       await page.click("[data-project-crumb]")
-      await page.waitForSelector(`[data-project-crumb-option="${home.slug}"]`)
-      assert.equal(await page.$("[data-project-crumb-console]"), null, "one project: no All projects row")
+      await page.waitForSelector(`[data-project-menu-option="${home.slug}"]`)
+      assert.equal(await page.$("[data-project-menu-console]"), null, "one project: no All projects row")
       await api.mutate("settingsSet", { ...settings, projectRail: true })
       await page.reload({ waitUntil: "networkidle2" })
       await page.waitForSelector(`[data-project-rail] a[href="/project/${home.slug}"]`, { visible: true })

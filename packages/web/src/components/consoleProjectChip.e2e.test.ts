@@ -4,10 +4,10 @@ import test from "node:test"
 // THE CONSOLE'S PROJECT CHIP (ConsoleProjectChip.tsx): inline at the start of the prompt box's first line, the
 // placeholder and the prompt following it on that line (maintainer 2026-11-15: "a chip in the upper left, but it
 // wouldn't bump [Describe the task] down to a new line. It would kind of be an inline chip"). It stood in the
-// status row above the box from 2026-11-06 to 2026-11-15, which is now the house and the icons. Clicking a row
-// of its menu picks the project a prompt goes to. Each row's arrow, in a rail down the menu's right edge, opens
-// that project in a new tab, and that must not move the pick: the two sit on one line, and a pick nobody meant sends the next thread to
-// the wrong project.
+// status row above the box from 2026-11-06 to 2026-11-15, which is now the house and the icons. Its menu is the
+// breadcrumb's (ProjectMenu.tsx, 2026-12-08). A plain click on a row picks the project a prompt goes to; every
+// row is a link to its project, so ⌘-click opens it in a new tab, and that must not move the pick: a pick nobody
+// meant sends the next thread to the wrong project.
 //
 // Real server, two projects and the built-in Home (nothing is dispatched):
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<throwaway repo> --also-project=<another>
@@ -17,7 +17,7 @@ const baseUrl = process.env.FRIZZ_CONSOLE_PROJECT_CHIP_E2E_URL
 const CHIP = "[data-console-project-chip]"
 const PICK_KEY = "frizz:console-dispatch-project"
 
-test("the chip stands inline at the start of the prompt box's text, and its menu picks a project or opens one in a new tab", { skip: !baseUrl, timeout: 120_000 }, async () => {
+test("the chip stands inline at the start of the prompt box's text, and its menu picks a project or ⌘-click opens one in a new tab", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   // The Console lists the projects the server has opened, and a server opens one on its first read.
@@ -67,57 +67,50 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
 
     const shown = () => page.$eval(CHIP, (el) => el.getAttribute("data-console-project-chip")!)
     const start = await shown()
+    const OPTION = "[data-project-menu] [data-project-menu-option]"
+    const option = (slug: string) => `[data-project-menu-option="${slug}"]`
     const openMenu = async () => {
       await page.click(CHIP)
-      await page.waitForSelector("[data-console-project-option]")
+      await page.waitForSelector(OPTION)
     }
-    const closed = () => page.waitForFunction(() => !document.querySelector("[data-console-project-option]"), { timeout: 5_000 })
+    const closed = () => page.waitForFunction((o) => !document.querySelector(o), { timeout: 5_000 }, OPTION)
 
     await openMenu()
-    const slugs = await page.$$eval("[data-console-project-option]", (rows) => rows.map((r) => r.getAttribute("data-console-project-option")!))
+    const slugs = await page.$$eval(OPTION, (rows) => rows.map((r) => r.getAttribute("data-project-menu-option")!))
     // Every open project, the built-in Home among them, which a fresh server registers.
     assert.equal(slugs.length, projects.length)
     const other = slugs.find((slug) => slug !== start)!
-    const link = `a[data-console-project-open="${other}"]`
-    assert.deepEqual(await page.$eval(link, (a) => ({ href: a.getAttribute("href"), target: a.getAttribute("target"), label: a.getAttribute("aria-label") })), {
+    // Each row is a link to its project, opened in place by nothing: a plain click picks.
+    assert.deepEqual(await page.$eval(option(other), (a) => ({ tag: a.tagName, href: a.getAttribute("href"), target: a.getAttribute("target") })), {
+      tag: "A",
       href: `/project/${other}`,
-      target: "_blank",
-      label: await page.$eval(`[data-console-project-option="${other}"] .truncate`, (name) => `Open ${name.textContent} in a new tab`),
+      target: null,
     })
 
-    // The layout chosen on 2026-11-06: the picked row is filled with no check, every row stands as far from
-    // the menu's left edge as from the rail's hairline, the squares sit under the chip's, and the arrows stand
-    // in a rail that runs the menu's full height.
-    const layout = await page.evaluate((chip) => {
-      const rows = [...document.querySelectorAll("[data-console-project-option]")]
-      const menu = rows[0].closest('[role="menu"]')!
-      const m = menu.getBoundingClientRect()
-      const rail = menu.querySelector(':scope > [aria-hidden="true"]')!.getBoundingClientRect()
+    // The breadcrumb's menu (2026-12-08): the picked row checked and nothing else marked, no All projects row
+    // and no new-tab column, the squares under the chip's, and the breadcrumb's width.
+    const layout = await page.evaluate((chip, o) => {
+      const rows = [...document.querySelectorAll(o)]
+      const menu = rows[0].closest("[data-project-menu]")!
       const chipSquare = document.querySelector(chip)!.firstElementChild!.getBoundingClientRect()
-      const border = parseFloat(getComputedStyle(menu).borderLeftWidth)
+      // A check is drawn on every row and shown on one: Home's square draws its glyph as an svg too.
+      const checks = rows.filter((r) => [...r.querySelectorAll("svg.lucide-check")].some((svg) => getComputedStyle(svg).visibility === "visible"))
       return {
-        checked: rows.filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.getAttribute("data-console-project-option")),
-        // Marks beside the square, not in it: Home's square draws its glyph as an svg.
-        marks: rows.reduce((n, r) => n + [...r.querySelectorAll("svg")].filter((svg) => !svg.closest("[data-home-project-icon]")).length, 0),
-        evenSides: rows.every((r) => Math.abs(r.getBoundingClientRect().left - m.left - border - (rail.left - r.getBoundingClientRect().right)) < 0.5),
+        checked: rows.filter((r) => r.getAttribute("aria-checked") === "true").map((r) => r.getAttribute("data-project-menu-option")),
+        checks: checks.map((r) => r.getAttribute("data-project-menu-option")),
+        allProjects: menu.querySelector("[data-project-menu-console]") !== null,
+        newTabLinks: menu.querySelectorAll('a[target="_blank"]').length,
         squaresUnderChip: rows.every((r) => Math.abs(r.firstElementChild!.getBoundingClientRect().left - chipSquare.left) < 0.5),
-        railFullHeight: Math.abs(rail.top - m.top - border) < 0.5 && Math.abs(m.bottom - border - rail.bottom) < 0.5,
-        arrowsInRail: [...document.querySelectorAll("[data-console-project-open]")].every((a) => {
-          const b = a.getBoundingClientRect()
-          return b.left >= rail.left - 0.5 && b.right <= rail.right + 0.5
-        }),
+        width: menu.getBoundingClientRect().width,
       }
-    }, CHIP)
-    assert.deepEqual(layout, { checked: [start], marks: 0, evenSides: true, squaresUnderChip: true, railFullHeight: true, arrowsInRail: true })
+    }, CHIP, OPTION)
+    assert.deepEqual(layout, { checked: [start], checks: [start], allProjects: false, newTabLinks: 0, squaresUnderChip: true, width: 272 })
 
-    // The pointer on an arrow lights the arrow alone, never its row.
-    await page.hover(link)
-    await page.waitForFunction((s) => document.querySelector(s)?.hasAttribute("data-highlighted"), { timeout: 3_000 }, link)
-    assert.equal(await page.$eval(`[data-console-project-option="${other}"]`, (row) => getComputedStyle(row).backgroundColor), "rgba(0, 0, 0, 0)")
-
-    // The icon opens the other project in a new tab, closes the menu and leaves the pick alone.
+    // ⌘-click opens the other project in a new tab, closes the menu and leaves the pick alone.
     const before = new Set(browser.targets())
-    await page.click(link)
+    await page.keyboard.down("Meta")
+    await page.click(option(other))
+    await page.keyboard.up("Meta")
     const target = await browser.waitForTarget((t) => t.type() === "page" && !before.has(t), { timeout: 10_000 })
     assert.equal(new URL(target.url()).pathname, `/project/${other}`)
     await (await target.page())!.close()
@@ -126,25 +119,29 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
     await closed()
     assert.equal(await shown(), start, "opening a project does not pick it")
     assert.notEqual(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
+    assert.equal(new URL(page.url()).pathname, "/console", "and the page stays where it was")
 
-    // The arrow keys reach the icon, because it is a menu item of its own.
+    // The arrow keys walk the rows, and Enter picks the one they reach.
     await openMenu()
     const focused = (selector: string) => page.waitForFunction((s) => document.activeElement?.matches(s), { timeout: 3_000 }, selector)
     await page.keyboard.press("ArrowDown")
-    await focused(`[data-console-project-option="${slugs[0]}"]`)
+    await focused(option(slugs[0]))
     await page.keyboard.press("ArrowDown")
-    await focused(`a[data-console-project-open="${slugs[0]}"]`)
-    await page.keyboard.press("ArrowDown")
-    await focused(`[data-console-project-option="${slugs[1]}"]`)
-    await page.keyboard.press("Escape")
+    await focused(option(slugs[1]))
+    const viaKeys = slugs[1]
+    await page.keyboard.press("Enter")
+    await page.waitForSelector(`${CHIP}[data-console-project-chip="${viaKeys}"]`)
     await closed()
+    assert.equal(new URL(page.url()).pathname, "/console", "Enter picks; it goes nowhere")
 
     // The row picks: the chip follows, and the choice is remembered.
+    const clicked = viaKeys === other ? start : other
     await openMenu()
-    await page.click(`[data-console-project-option="${other}"]`)
-    await page.waitForSelector(`${CHIP}[data-console-project-chip="${other}"]`)
+    await page.click(option(clicked))
+    await page.waitForSelector(`${CHIP}[data-console-project-chip="${clicked}"]`)
     await closed()
-    assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), other)
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), PICK_KEY), clicked)
+    assert.equal(new URL(page.url()).pathname, "/console")
 
     // The dialog's box carries the chip inline too, on the same pick.
     await page.evaluate(async () => {
@@ -152,7 +149,7 @@ test("the chip stands inline at the start of the prompt box's text, and its menu
       const { openNewThread } = await import(/* @vite-ignore */ store)
       openNewThread()
     })
-    await page.waitForSelector(`[role="dialog"] ${CHIP}[data-console-project-chip="${other}"]`)
+    await page.waitForSelector(`[role="dialog"] ${CHIP}[data-console-project-chip="${clicked}"]`)
     assert.equal(await page.evaluate((chip) => {
       const text = document.querySelector('[role="dialog"] [data-composer-box] textarea')!
       const own = document.querySelector(`[role="dialog"] ${chip}`)!.getBoundingClientRect()

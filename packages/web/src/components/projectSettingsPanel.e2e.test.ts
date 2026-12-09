@@ -4,8 +4,8 @@ import test from "node:test"
 // A PROJECT'S SETTINGS PANEL HOLDS WHAT IT IS SET TO (ProjectActions.tsx). The rail's right-click menu and the
 // Projects page's tile open it; it lists each setting with its value on its row, a row steps into its page
 // in place and ‹ comes back, and Remove project… is the panel's foot. The status row's crumb is a switcher
-// with one way out, to the repo, which stays in view however many projects there are: the switcher scrolls
-// in a band of its own (ProjectCrumb.tsx). On the launcher's unprefixed pages (`/status/active`), whose
+// with one way out, to the repo, which stays in view however many projects there are: it stands below the
+// one list that scrolls, All projects and the projects alike (ProjectMenu.tsx). On the launcher's unprefixed pages (`/status/active`), whose
 // address names no project, a phone's title still opens the launcher's sheet, and removing the launcher
 // there leaves for the Projects page (ProjectActions.tsx useSlugInView); the grid, which keeps the last
 // board's feed, is no board in view. The test adds the launcher back at its end.
@@ -43,27 +43,25 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     await page.goto(`${baseUrl}/project/${app.slug}`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-project-crumb]", { visible: true })
     await page.click("[data-project-crumb]")
-    await page.waitForSelector("[data-project-crumb-github]", { visible: true })
-    const fit = await page.$eval("[data-project-crumb-menu]", (menu) => {
+    await page.waitForSelector("[data-project-menu-github]", { visible: true })
+    const fit = await page.$eval("[data-project-menu]", (menu) => {
       const box = menu.getBoundingClientRect()
-      const band = menu.querySelector("[data-project-crumb-projects]")!
+      const list = menu.querySelector("[data-project-menu-list]")!
+      const github = menu.querySelector("[data-project-menu-github]")!
+      const r = github.getBoundingClientRect()
       return {
-        rows: [...menu.querySelectorAll("[data-project-crumb-github], [data-project-crumb-action]")].map((row) => {
-          const r = row.getBoundingClientRect()
-          return { row: row.getAttribute("data-project-crumb-action") ?? "github", inside: r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5 }
-        }),
-        github: menu.querySelector("[data-project-crumb-github]")?.textContent?.trim(),
-        bandScrolls: band.scrollHeight > band.clientHeight,
-        current: (() => { const r = band.querySelector('[aria-current="page"]')!.getBoundingClientRect(), b = band.getBoundingClientRect(); return r.top >= b.top - 0.5 && r.bottom <= b.bottom + 0.5 })(),
+        github: github.textContent?.trim(),
+        githubInside: r.top >= box.top - 0.5 && r.bottom <= box.bottom + 0.5,
+        githubBelowList: !list.contains(github) && r.top >= list.getBoundingClientRect().bottom - 0.5,
+        // All projects is the list's first row and scrolls with it, rather than standing pinned above it.
+        allProjectsFirst: list.querySelector("a")?.hasAttribute("data-project-menu-console") ?? false,
+        current: (() => { const c = list.querySelector('[aria-current="page"]')!.getBoundingClientRect(), b = list.getBoundingClientRect(); return c.top >= b.top - 0.5 && c.bottom <= b.bottom + 0.5 })(),
       }
     })
-    assert.deepEqual(fit.rows, [{ row: "github", inside: true }])
-    assert.equal(fit.github, "Open acme/app on GitHub")
-    assert.equal(fit.bandScrolls, true, "eight projects overflow the switcher's band, not the menu")
-    assert.equal(fit.current, true, "the band opens with the project in view showing")
+    assert.deepEqual(fit, { github: "Open acme/app on GitHub", githubInside: true, githubBelowList: true, allProjectsFirst: true, current: true })
 
     await page.keyboard.press("Escape")
-    await page.waitForSelector("[data-project-crumb-menu]", { hidden: true })
+    await page.waitForSelector("[data-project-menu]", { hidden: true })
 
     // THE PANEL, from the rail's right-click on the project in view: each setting with its value, Remove at the
     // foot.
