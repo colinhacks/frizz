@@ -133,5 +133,44 @@ function DialogPagesFixture() {
   )
 }
 
+// `?swap`: a flow that draws a DIFFERENT dialog for each step, as Schedules (list, then form) or a project's
+// settings and then its notes folder do, swapped in one <SheetPresence>: the form grows out of the list.
+function DialogSwapFixture() {
+  const [view, setView] = useState<"closed" | "list" | "form">("closed")
+  return (
+    <div className="min-h-screen bg-bg p-4 text-fg">
+      <button type="button" data-open-dialog className="rounded border border-border-strong px-3 py-2" onClick={() => setView("list")}>
+        Open
+      </button>
+      {/* A component per step, as the real flows have: React swaps one dialog for the other rather than updating one. */}
+      <SheetPresence>
+        {view === "list" ? <SwapList close={() => setView("closed")} next={() => setView("form")} /> : view === "form" ? <SwapForm close={() => setView("closed")} back={() => setView("list")} /> : null}
+      </SheetPresence>
+    </div>
+  )
+}
+
+function SwapList({ close, next }: { close: () => void; next: () => void }) {
+  return (
+    <Dialog open onOpenChange={close} title="Schedules" className="w-[440px] max-h-[82vh]">
+      <button type="button" data-fixture-step className="block h-[44px] w-full px-4 text-left" onClick={next}>
+        New schedule
+      </button>
+    </Dialog>
+  )
+}
+
+function SwapForm({ close, back }: { close: () => void; back: () => void }) {
+  return (
+    <Dialog open onOpenChange={close} title="New schedule" onBack={back} className="w-[640px] max-h-[82vh]">
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} data-fixture-field className="h-[44px] px-4 py-3">
+          Field {i + 1}
+        </div>
+      ))}
+    </Dialog>
+  )
+}
+
 const mode = new URLSearchParams(location.search)
-createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : <Fixture />)
+createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : mode.has("swap") ? <DialogSwapFixture /> : <Fixture />)

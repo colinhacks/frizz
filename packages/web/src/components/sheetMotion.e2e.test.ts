@@ -314,3 +314,54 @@ test("a paging dialog crosses its pages and glides to the live page's height, no
     await context.close()
   }
 })
+
+// One dialog swapped for another (a list, then its form) keeps its scrim and grows from the old panel's size
+// into its own (ui/Dialog useMorphFromDropped), with the old contents fading out over it, rather than changing
+// size in one frame.
+test("a dialog swapped for another grows out of it, the scrim never dipping", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
+  try {
+    await page.setViewport({ width: 1200, height: 900 })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?swap`, { waitUntil: "networkidle0" })
+    await page.click("[data-open-dialog]")
+    await page.waitForSelector('[role=dialog][data-sheet-phase="open"]')
+    await sleep(300)
+    const size = () => page.$eval("[role=dialog]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { w: Math.round(r.width), h: Math.round(r.height), ghost: el.querySelector("[data-page-leaving]") !== null, scrim: getComputedStyle(document.querySelector(".dialog-scrim")!).opacity }
+    })
+    const list = await size()
+    await page.click("[data-fixture-step]")
+    await sleep(80)
+    const mid = await size()
+    await sleep(600)
+    const form = await size()
+    assert.equal(form.w, 640)
+    assert.ok(form.h > list.h + 200, `the form is taller (${list.h} → ${form.h})`)
+    assert.ok(mid.w > list.w + 5 && mid.w < form.w - 5, `mid-way the width is between the two (${list.w} → ${mid.w} → ${form.w})`)
+    assert.ok(mid.h > list.h + 5 && mid.h < form.h - 5, `and so is the height (${list.h} → ${mid.h} → ${form.h})`)
+    assert.equal(mid.ghost, true, "the list's contents are drawn while they fade")
+    assert.equal(mid.scrim, "1", "the scrim stays as it was")
+    assert.equal(form.ghost, false)
+    assert.equal(await page.$$eval("[role=dialog]", (d) => d.length), 1, "one dialog, not two")
+
+    await page.click("[data-dialog-back]")
+    await sleep(80)
+    const back = await size()
+    assert.ok(back.w < form.w - 5 && back.w > list.w + 5, `back, it shrinks through the sizes between (${form.w} → ${back.w} → ${list.w})`)
+    await sleep(600)
+    const end = await size()
+    assert.deepEqual([end.w, end.h, end.ghost], [list.w, list.h, false], "and lands on the list's own size")
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+})

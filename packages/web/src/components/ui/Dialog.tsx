@@ -3,7 +3,8 @@ import { ChevronLeft, X } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
-import { keepMovedFocus, releaseFocusFrom, useDialogPhase, usePageCrossing } from "../../lib/sheetMotion.tsx"
+import { keepMovedFocus, PAGE_CROSS_FADE_DELAY_MS, PAGE_CROSS_MS, PAGE_CROSS_OUT_MS, releaseFocusFrom, SHEET_EASE, useDialogPhase, usePageCrossing, type SheetPhase } from "../../lib/sheetMotion.tsx"
+import { prefersReducedMotion } from "../../lib/sheet.ts"
 import { Z_DIALOG } from "../../lib/layers.ts"
 
 // Centered modal dialog on Radix. Dark scrim, elevated panel with a soft shadow and a titled
@@ -71,6 +72,7 @@ export function Dialog({
   useGlideHeight(panel, glides)
   // A new page crosses the old one, which the keyed body below has already dropped by the time an effect runs.
   usePageCrossing(scrollKey ?? "one", { scroller: () => panel?.querySelector<HTMLElement>(":scope > [data-dialog-body]") ?? null, active: phase === "open" })
+  useMorphFromDropped(panel, phase)
   // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
   const openerRef = useRef<Element | null>(null)
   useEffect(() => {
@@ -147,6 +149,71 @@ export function Dialog({
       </RadixDialog.Portal>
     </RadixDialog.Root>
   )
+}
+
+/** An open dialog dropped in the commit now running, as it last stood (useMorphFromDropped). */
+let droppedPanel: { width: number; height: number; parts: HTMLElement[] } | null = null
+
+/**
+ * ONE DIALOG SWAPPED FOR ANOTHER GROWS OR SHRINKS INTO IT. A flow that draws a different dialog for each step
+ * (a list, then its form; a project's settings, then its notes folder's browser) already keeps the scrim and
+ * puts the new panel in the old one's place (lib/sheetMotion useDialogPhase), but the panel changed size in
+ * one frame and its contents cut. Now the dialog that arrives starts at the size of the one it replaced and
+ * eases to its own, still centered, while a copy of the old contents fades out over it and its own fade up:
+ * the same crossing a dialog's own pages make (usePageCrossing). Reduced motion: the contents cross-fade and
+ * the size does not ease.
+ *
+ * The old dialog is measured and copied as it unmounts: its layout effect's cleanup runs before React takes
+ * its panel out of the page. The new one finds it in its first layout effect, which runs after every
+ * removal of the same commit, and uses it once its panel is drawn (Radix's portal draws it a pass later).
+ */
+function useMorphFromDropped(panel: HTMLDivElement | null, phase: SheetPhase) {
+  const phaseRef = useRef(phase)
+  phaseRef.current = phase
+  const panelRef = useRef(panel)
+  panelRef.current = panel
+  const from = useRef<typeof droppedPanel>(null)
+  useLayoutEffect(() => {
+    from.current = droppedPanel
+    droppedPanel = null
+    return () => {
+      const el = panelRef.current
+      if (!el || phaseRef.current === "leaving") return
+      const rect = el.getBoundingClientRect()
+      const mine = { width: rect.width, height: rect.height, parts: [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !c.hasAttribute("data-page-leaving")).map((c) => c.cloneNode(true) as HTMLElement) }
+      droppedPanel = mine
+      queueMicrotask(() => {
+        if (droppedPanel === mine) droppedPanel = null
+      })
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const old = from.current
+    if (!old || !panel || typeof panel.animate !== "function") return
+    from.current = null
+    try {
+      const reduced = prefersReducedMotion()
+      const ghost = document.createElement("div")
+      ghost.append(...old.parts)
+      for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
+      ghost.setAttribute("aria-hidden", "true")
+      ghost.setAttribute("inert", "")
+      ghost.dataset.pageLeaving = ""
+      Object.assign(ghost.style, { position: "absolute", left: "0", top: "0", width: `${old.width}px`, height: `${old.height}px`, display: "flex", flexDirection: "column", overflow: "hidden", pointerEvents: "none" })
+      const parts = [...panel.children].filter((c): c is HTMLElement => c instanceof HTMLElement)
+      panel.append(ghost)
+      const animations = [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" })]
+      for (const part of parts) animations.push(part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }))
+      const now = panel.getBoundingClientRect()
+      if (!reduced && (Math.abs(now.width - old.width) > 1 || Math.abs(now.height - old.height) > 1)) {
+        animations.push(panel.animate([{ width: `${old.width}px`, height: `${old.height}px` }, { width: `${now.width}px`, height: `${now.height}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
+      }
+      void Promise.all(animations.map((a) => a.finished)).then(() => ghost.remove(), () => ghost.remove())
+    } catch (error) {
+      panel.querySelector(":scope > [data-page-leaving]")?.remove()
+      console.warn("[frizz] dialog morph skipped", error)
+    }
+  }, [panel])
 }
 
 /**

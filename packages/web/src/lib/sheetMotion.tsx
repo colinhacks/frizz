@@ -160,7 +160,7 @@ export const PAGE_CROSS_MS = 320
 /** The page that leaves fades a little sooner than the new one settles, so the two are never both legible. */
 export const PAGE_CROSS_OUT_MS = 140
 /** How long the new page waits, clear, before it fades up. */
-const PAGE_CROSS_FADE_DELAY_MS = 60
+export const PAGE_CROSS_FADE_DELAY_MS = 60
 /** How far a page drifts sideways as it arrives or leaves: a hint of the direction, not a full push. */
 const PAGE_CROSS_SHIFT_PX = 28
 
