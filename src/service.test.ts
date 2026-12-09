@@ -3,7 +3,7 @@ import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseCliArgs } from "./launcher.ts";
 import {
   carriedEnvironment,
@@ -15,6 +15,7 @@ import {
   systemdUnit,
   uninstallService,
   windowsLauncherScript,
+  taskAccount,
   windowsTaskName,
   windowsTaskXml,
   type ServiceDeps,
@@ -138,16 +139,19 @@ test("on Windows an account refused a scheduled task gets the Startup folder ins
   const ok = await installService(spec.program, task.deps);
   assert.match(ok.lines[0]!, /scheduled task "Frizz-BOX\+a"/u);
   assert.notEqual(windowsTaskName("SALES\\WEST-ALEX"), windowsTaskName("SALES-WEST\\ALEX"));
+  // With a SID from whoami, the task is named by it, so a name read differently at uninstall finds it.
+  assert.equal(windowsTaskName(taskAccount({ name: "BOX\\José", userId: "S-1-5-21-1-2-3-1001" })), "Frizz-S-1-5-21-1-2-3-1001");
+  assert.equal(taskAccount({ name: "BOX\\a", userId: "BOX\\a" }), "BOX\\a");
   assert.equal(task.calls[1], `schtasks /Create /TN Frizz-BOX+a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
   // Over OpenSSH outside a domain USERDOMAIN names the workgroup, which schtasks cannot map to an
   // account, so the account and its SID come from whoami, and uninstall finds the same task.
   const ssh = fake("win32", { whoami: '"box\\a","S-1-5-21-1-2-3-1001"\r\n' });
   ssh.deps.env = { ...ssh.deps.env, USERDOMAIN: "WORKGROUP" };
-  assert.match((await installService(spec.program, ssh.deps)).lines[0]!, /scheduled task "Frizz-box\+a"/u);
+  assert.match((await installService(spec.program, ssh.deps)).lines[0]!, /scheduled task "Frizz-S-1-5-21-1-2-3-1001"/u);
   const taskXml = ssh.written.get(join(ssh.deps.stateDir, "service", "frizz-task.xml"))!;
   assert.equal(taskXml.match(/<UserId>S-1-5-21-1-2-3-1001<\/UserId>/gu)?.length, 2);
   await uninstallService(ssh.deps);
-  assert.ok(ssh.calls.includes("schtasks /Delete /TN Frizz-box+a /F"));
+  assert.ok(ssh.calls.includes("schtasks /Delete /TN Frizz-S-1-5-21-1-2-3-1001 /F"));
   const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
   const launched: string[] = [];
   refused.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
@@ -240,6 +244,8 @@ test("the service runs node through a PATH link to the same binary, which surviv
       registryServiceProgram({ packageName: "frizz", bundle: "/g/frizz.js", globalInstall: true, printLauncherFlag: "--flag", execPath: join(cellar, "node"), env }),
       [join(bin, "node"), "/g/frizz.js"],
     );
+    // A relative entry that links to it is passed over: systemd refuses a relative ExecStart.
+    assert.equal(stableNodePath(join(cellar, "node"), { PATH: relative(process.cwd(), bin) }), join(cellar, "node"));
     // Nothing on PATH links to it: the binary itself, as before.
     assert.equal(stableNodePath(join(cellar, "node"), { PATH: shim }), join(cellar, "node"));
   } finally {

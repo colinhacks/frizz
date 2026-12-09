@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { basename, delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
@@ -49,6 +49,16 @@ export function windowsTaskName(account: string): string {
  * account comes from `whoami`. The SID is ASCII whatever code page whoami prints in. The environment
  * is the fallback for a machine where whoami cannot run.
  */
+/**
+ * What names the task: the SID when whoami gave one, since it is the one reading of the account that
+ * cannot change between install and uninstall. The account's NAME can: whoami prints it in the console's
+ * code page, and the fallback reads USERDOMAIN, so a name that read differently at uninstall would leave
+ * the task registered behind a launcher script already deleted.
+ */
+export function taskAccount(account: { name: string; userId: string }): string {
+  return /^S-1-[\d-]+$/u.test(account.userId) ? account.userId : account.name;
+}
+
 export async function windowsAccount(exec: Run, env: NodeJS.ProcessEnv): Promise<{ name: string; userId: string }> {
   const out = await exec("whoami", ["/user", "/fo", "csv", "/nh"]).then((r) => r.stdout, () => "");
   const found = /^"([^"]+)","(S-1-[\d-]+)"\s*$/mu.exec(out);
@@ -125,6 +135,9 @@ export function stableNodePath(execPath: string, env: NodeJS.ProcessEnv = proces
   if (!target) return execPath;
   const name = basename(execPath);
   for (const dir of stablePath(env.PATH ?? env.Path ?? "").split(delimiter)) {
+    // A relative entry names a different folder from wherever the service starts, and systemd refuses a
+    // relative ExecStart outright.
+    if (!isAbsolute(dir)) continue;
     const candidate = join(dir, name);
     if (real(candidate) === target) return candidate;
   }
@@ -448,7 +461,7 @@ export async function installService(
     const account = await windowsAccount(exec, env);
     const xmlPath = join(deps.stateDir, "service", "frizz-task.xml");
     write(xmlPath, windowsTaskXml(script, account.userId));
-    const task = windowsTaskName(account.name);
+    const task = windowsTaskName(taskAccount(account));
     try {
       await exec("schtasks", ["/Create", "/TN", task, "/XML", xmlPath, "/F"]);
       await exec("schtasks", ["/Run", "/TN", task]).catch(() => undefined);
@@ -506,8 +519,7 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
 
   if (platform === "win32") {
     const startup = windowsStartupPath(env, home);
-    const { name } = await windowsAccount(exec, env);
-    const task = await exec("schtasks", ["/Delete", "/TN", windowsTaskName(name), "/F"]).then(() => true, () => false);
+    const task = await exec("schtasks", ["/Delete", "/TN", windowsTaskName(taskAccount(await windowsAccount(exec, env))), "/F"]).then(() => true, () => false);
     const hadStartup = exists(startup);
     if (hadStartup) remove(startup);
     remove(join(deps.stateDir, "service", "frizz-service.vbs"));
