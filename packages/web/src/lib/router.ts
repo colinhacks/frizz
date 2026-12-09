@@ -110,9 +110,11 @@ function boardViewHref(inner: string): string {
   return queueDestination(inner)
 }
 
-/** The questions view's address on this page, for the links that open it. */
+/** The questions view's address on this page, for the links that open it: with the page's label filter, which the
+ *  move in place keeps (withPaneParams), so a new tab lands on the same filtered view. */
 export function questionsHref(): string {
-  return boardViewHref(QUESTIONS_PATH)
+  const filter = labelsQuery(labelFilter.labels)
+  return `${boardViewHref(QUESTIONS_PATH)}${filter ? `?${filter}` : ""}`
 }
 
 /** The thread the URL should name: the topmost thread layer, or a parked route still being settled. */

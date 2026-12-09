@@ -985,6 +985,9 @@ test("on the unprefixed launching project the questions view takes its project's
     await settle()
     assert.deepEqual(writes, ["/project/acme/questions"])
     assert.equal(questionsHref(), "/project/acme/questions")
+    // A link names the address its click lands on, the page's label filter included, so a new tab keeps it.
+    labelFilter.labels = ["infra", "ops"]
+    assert.equal(questionsHref(), "/project/acme/questions?labels=infra,ops")
   } finally {
     stop()
     restore()
