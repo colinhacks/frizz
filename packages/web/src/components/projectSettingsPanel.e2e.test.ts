@@ -115,7 +115,8 @@ test("every desktop door opens the project's settings panel, whose rows reach th
     assert.ok(last)
     await page.goto(`${baseUrl}/project/${last.slug}`, { waitUntil: "networkidle2" })
     await page.waitForSelector("[data-status-row] [data-project-crumb]", { visible: true })
-    await page.click('[data-status-row] a[aria-label="Projects"]')
+    // The rail is on at this width, so the house is its head: the row draws none beside it (StatusRow.tsx).
+    await page.click("[data-rail-home]")
     await page.waitForSelector(`[data-home-tile="${last.slug}"]`, { visible: true })
     await page.waitForFunction(() => location.pathname === "/" && location.search === "")
     await page.evaluate(() => history.replaceState({ ...history.state, probe: 1 }, ""))

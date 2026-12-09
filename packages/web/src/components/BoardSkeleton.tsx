@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react"
 import { PROMPT_BOX_CORNER } from "../lib/iconRhythm.ts"
 import { useInPaneSidebar } from "../lib/threadPane.ts"
+import { useProjectRailShowing } from "../lib/projectRail.ts"
 import { Bone, PROJECT_LOADER_LABEL, useSkeletonReveal } from "./Skeleton.tsx"
 import { SIDEBAR_COLUMN_CLASS } from "./Sidebar.tsx"
 
@@ -94,11 +95,13 @@ export function FirstTaskSkeleton() {
   )
 }
 
-/** StatusRow's 24px line: the home mark and the project's crumb at the left, the GitHub door at the right. */
+/** StatusRow's 24px line: the home mark (only while the rail, which carries its own, is hidden) and the
+ *  project's crumb at the left, the GitHub door at the right. */
 function StatusRowSkeleton({ reveal }: { reveal: CSSProperties }) {
+  const rail = useProjectRailShowing()
   return (
     <div className="skeleton-reveal mb-2.5 flex h-6 items-center gap-3" style={reveal}>
-      <Bone className="size-3.5 rounded-[4px]" />
+      {!rail && <Bone className="size-3.5 rounded-[4px]" />}
       <Bone className="h-2 w-[104px] rounded-full" />
       <Bone className="ml-auto size-3.5 rounded-[4px]" />
     </div>
