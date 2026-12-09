@@ -3,6 +3,7 @@ import { useSnapshot } from "valtio"
 import { MessagesSquare } from "lucide-react"
 import { useBoardThreads } from "../hooks.ts"
 import { store } from "../store.ts"
+import { prefs } from "../lib/prefs.ts"
 import { questionsHref, spaNavigate } from "../lib/router.ts"
 import { openQuestionCount } from "../lib/questionsFeed.ts"
 import { useIsMobile } from "../lib/mobile.ts"
@@ -17,6 +18,10 @@ import { onCapBand } from "./ui/CheckRow.tsx"
 // It is drawn whether or not anything is open (AGENTS.md § Controls stay put): with no question it is grayed
 // and still opens the feed, which says so. Not on a phone, which has no pane to show the feed in.
 //
+// OPT-IN, off by default (maintainer 2026-12-08: "make the questions row opt-in for now … I'm not sure if
+// it's gonna be good or not"): Settings › Experiments › Questions row (lib/prefs.ts). Off, it draws
+// nothing, rule included, so the list is what it was before the row existed.
+//
 // Its count is every open question the feed draws, faded ones included, so it can exceed the Queue's: a
 // thread asking three questions is one Queue row and three here, and a question the human typed past stays
 // owed without queuing its thread.
@@ -25,7 +30,8 @@ export function QuestionsRow({ followed }: { /** Something is drawn below, so a 
   const threads = useBoardThreads()
   const count = useMemo(() => openQuestionCount(threads), [threads])
   const phone = useIsMobile()
-  if (phone) return null
+  const enabled = useSnapshot(prefs).questionsRow
+  if (phone || !enabled) return null
   const active = snap.paneQuestions && snap.paneSlug === null && snap.routeThreadSlug === null
   const none = count === 0
   return (

@@ -32,7 +32,7 @@ test("settings maps each contextual explanation to a help control", () => {
 // the phone page explained nothing; none is left in the drawer.
 test("settings rows explain themselves in a line under the name, not behind a tooltip", () => {
   assert.doesNotMatch(source, /SettingsField|LabelWithHelp|SETTINGS_HELP/)
-  for (const key of ["threadWidth", "projectRail", "wrapCode", "queueOrder", "snoozeLength", "dictation", "notifications", "localFileOpener", "childThreads"]) {
+  for (const key of ["threadWidth", "projectRail", "wrapCode", "queueOrder", "snoozeLength", "dictation", "notifications", "localFileOpener", "childThreads", "questionsRow"]) {
     assert.match(helpSource, new RegExp(`\\b${key}: "`), `missing description: ${key}`)
     assert.match(source, new RegExp(`description=\\{SETTINGS_DESCRIPTION\\.${key}\\}`), `row without its description: ${key}`)
   }
@@ -90,7 +90,7 @@ test("the drawer is one untabbed list of interface preferences, with no project 
   const groups = [...body.matchAll(/<SettingsGroup label="([^"]+)"/g)].map((m) => m[1])
   assert.deepEqual(groups, ["Status", "Usage", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
   const rows = [...body.matchAll(/setting="([^"]+)"/g)].map((m) => m[1])
-  assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "queue-show", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads"])
+  assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "queue-show", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads", "questions-row"])
   assert.equal([...source.matchAll(/<SettingsBody\b/g)].length, 1, "both surfaces draw the one body")
   // The GitHub row reads its own RPCs and does not wait for the server settings draft.
   assert.match(body, /<GithubAccountRow phone=\{phone\} \/>/)
