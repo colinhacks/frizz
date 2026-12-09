@@ -72,6 +72,9 @@ export interface AntigravityBridgeOptions {
   contractFor?: (threadSlug: string, sessionId: string) => string | undefined
   /** Called whenever a turn starts or ends, so the board can refresh without polling. */
   onStatusChange?: () => void
+  /** A session the bridge reopened by itself landed on another Antigravity session id (the old one could
+   *  not be resumed): the caller pins it, as it does with the id `followUp` returns. */
+  onSessionPinned?: (input: { threadSlug: string; sessionId: string; agySessionId: string }) => void
   now?: () => Date
   initializeTimeoutMs?: number
   /** How long streamed text sits before it is flushed as a transcript record. */
@@ -190,6 +193,10 @@ interface ToolMeta {
   turn?: Turn
 }
 
+/** agy's refusal of a prompt sent while it waits on a card (1.5.27): "the running prompt is waiting for a
+ *  permission or question answer; answer it or send session/cancel, then send this prompt again". */
+const CARD_WAIT_REFUSAL = /waiting for a permission or question answer/i
+
 interface Live {
   slug: string
   sessionId: string
@@ -211,6 +218,14 @@ interface Live {
   turn?: Turn
   messageSeq: number
   cards: Map<string, PendingCard>
+  /** Prompts written to the transcript but not yet sent, because a card was open when they came. */
+  held: string[]
+  /** How many prompts the agent has refused and handed back to `held` since it was last released: each
+   *  goes back in the order it was sent, ahead of words typed after it. */
+  requeued: number
+  /** Cards raised on this attachment, ever: a prompt refused after one was raised since it was sent was
+   *  refused for that card, even when the card has closed by the time the refusal arrives. */
+  cardsRaised: number
   tools: Map<string, ToolMeta>
   /** The slash commands the agent last listed for this session (`available_commands_update`). */
   commands: Array<{ name: string; description: string }>
@@ -395,8 +410,8 @@ export class AntigravityBridge {
       },
       onNotification: (method, params) => {
         if (method !== "session/update") return
-        if (isReady && live) this.handleNotification(live, params)
-        else held.push(() => this.handleNotification(live!, params))
+        if (isReady && live) { this.handleNotification(live, params); this.releaseHeld(live) }
+        else held.push(() => { this.handleNotification(live!, params); this.releaseHeld(live!) })
       },
       onDiagnostic: (d) => this.diagnostic(slug, d.kind, d.message),
       requestTimeoutMs: this.options.initializeTimeoutMs ?? 60_000,
@@ -420,7 +435,7 @@ export class AntigravityBridge {
     live = {
       slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
-      messageSeq: 0, cards: new Map(), tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
+      messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
     }
     const current = live
     void conn.exited.then(() => this.onExit(current))
@@ -597,6 +612,9 @@ export class AntigravityBridge {
     if (live.exited) return
     live.exited = true
     this.retireCards(live, "provider-cancelled")
+    // Words that waited on a card are in the transcript as sent, and the agent never read them.
+    const unread = live.held.splice(0).length
+    if (unread) live.writer.append({ kind: "provider-error", at: this.now(), error: { message: `${unread === 1 ? "The last message" : `The last ${unread} messages`} never reached the ${ANTIGRAVITY_LABEL} agent.`, details: "Send it again." } })
     const turn = live.turn
     // A turn with a prompt in flight is ended by that prompt's rejection (`awaitPrompt`). One the agent
     // started has no such request, so its ending is written here.
@@ -653,6 +671,9 @@ export class AntigravityBridge {
     if (!live || live.slug !== threadSlug || !turn) return { interrupted: false }
     turn.cancelRequested = true
     live.conn.notify("session/cancel", { sessionId: live.agySessionId })
+    // ACP has the client answer every open request `cancelled` along with the cancel; one left open keeps
+    // the agent waiting on it, and the stop then runs out its wait and ends the agent.
+    this.retireCards(live, "user-cancelled")
     // A turn the agent started has no prompt whose return would end it: give the cancel a moment to
     // land (a cancelled call reports `failed` within a couple of seconds), then end it here.
     if (turn.outstanding === 0) {
@@ -974,22 +995,45 @@ export class AntigravityBridge {
       this.nextMessage(live, turn)
       live.writer.append({ kind: "user-message", at, text: recordText, synthetic: false })
       if (turn.autonomous) { turn.autonomous = false; this.clearTimers(turn) }
+      // An agent waiting on a card refuses a prompt (agy: -32603 "the running prompt is waiting for a
+      // permission or question answer"), so the words wait until the card is settled (`releaseHeld`).
+      if (live.cards.size || live.held.length) { live.held.push(sendText); this.options.onStatusChange?.(); return }
     } else {
       turn = this.newTurn(live, false)
       live.turn = turn
       live.writer.append({ kind: "user-message", at: turn.startedAt, text: recordText, synthetic: false })
       live.writer.append({ kind: "turn-start", at: turn.startedAt })
     }
+    this.deliver(live, turn, sendText)
+  }
+
+  /** Send what waited on a card once none is open and the agent has spoken since (its answer to the card
+   *  is then in), joining the running turn. A turn that ended meanwhile is followed by one of their own;
+   *  a turn being stopped is left to end first, as `followUp` does with a message sent during a stop. */
+  private releaseHeld(live: Live): void {
+    if (!live.held.length || live.cards.size || live.exited || live.ending || live.detaching || live.conn.closed) return
+    if (live.turn?.cancelRequested) return
+    let turn = live.turn
+    if (!turn) {
+      turn = this.newTurn(live, false)
+      live.turn = turn
+      live.writer.append({ kind: "turn-start", at: turn.startedAt })
+    }
+    live.requeued = 0
+    for (const text of live.held.splice(0)) this.deliver(live, turn, text)
+  }
+
+  private deliver(live: Live, turn: Turn, sendText: string): void {
     turn.outstanding++
     const compact = /^\/compact(?:\s|$)/.test(sendText.trimStart())
     if (compact) turn.compacting = true
     this.options.onStatusChange?.()
-    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact)
+    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact, { text: sendText, cardsRaised: live.cardsRaised })
   }
 
   /** Wait for one `session/prompt`. Only the LAST one in flight ends the turn: an earlier one returns
    *  the moment a later one steers it, with the work still going. */
-  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean): Promise<void> {
+  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sent?: { text: string; cardsRaised: number }): Promise<void> {
     let raw: unknown
     let failure: unknown
     try { raw = await response } catch (err) { failure = err ?? new Error("prompt failed") }
@@ -1001,6 +1045,17 @@ export class AntigravityBridge {
       return
     }
     if (live.turn !== turn) return // already ended (a stop, the agent's exit)
+    // Refused because the agent was waiting on a card after all: one it raised after these words were sent,
+    // and before they reached it. They wait for that card like any others, instead of failing, and go out
+    // at once if it has closed already. -32603 is also agy's code for any internal failure, so a card that
+    // has closed counts only beside agy's own words for the refusal; under a stop it is the cancel's abort.
+    if (sent && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && !turn.cancelRequested
+      && (live.cards.size || (live.cardsRaised !== sent.cardsRaised && CARD_WAIT_REFUSAL.test(failure.error.message)))) {
+      if (compact) turn.compacting = false
+      live.held.splice(live.requeued++, 0, sent.text)
+      this.releaseHeld(live)
+      return
+    }
     if (failure) {
       const abortedByUs = turn.cancelRequested && (failure instanceof AcpConnectionClosed || (failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL))
       if (abortedByUs) {
@@ -1051,7 +1106,25 @@ export class AntigravityBridge {
     turn.finish()
     this.options.onStatusChange?.()
     // The mode changed to or from Bypass while this turn ran: restart on the right launch flag now.
-    if (live.restartOwed && !live.ending && !live.exited) void this.endSession(live.slug, live.sessionId)
+    if (live.restartOwed && !live.ending && !live.exited) void this.restartForFlag(live)
+    else this.releaseHeld(live)
+  }
+
+  /** Restart on the launch flag the thread's mode now needs. What waited on a card goes to the reopened
+   *  session as a turn of its own: its words are in the transcript already, and are not written again. */
+  private async restartForFlag(live: Live): Promise<void> {
+    const held = live.held.splice(0)
+    await this.endSession(live.slug, live.sessionId)
+    if (!held.length || this.closed) return
+    try {
+      const { live: next } = await this.openOnce({ threadSlug: live.slug, sessionId: live.sessionId, cwd: live.cwd, agySessionId: live.agySessionId, ...live.wanted })
+      if (next.agySessionId !== live.agySessionId) this.options.onSessionPinned?.({ threadSlug: next.slug, sessionId: next.sessionId, agySessionId: next.agySessionId })
+      next.held.push(...held)
+      this.releaseHeld(next)
+    } catch (err) {
+      this.diagnostic(live.slug, "restart", `could not reopen the session for a held message: ${(err as Error).message}`)
+      live.writer.append({ kind: "provider-error", at: this.now(), error: { message: clip((err as Error).message, 2_000), details: "The agent did not read this message. Send it again to restart the agent." } })
+    }
   }
 
   private clearTimers(turn: Turn): void {
@@ -1313,6 +1386,15 @@ export class AntigravityBridge {
     const command = antigravityCommandLine(toolName(parsed.data.toolCall), parsed.data.toolCall.rawInput)
     const allow = options.find((o) => o.kind === "allow_once")
     if (command && allow && isPlainFrizzctlCommand(command)) return Promise.resolve({ outcome: { outcome: "selected", optionId: allow.optionId } })
+    // Bypass asks nothing, and the launch flag alone does not make it so: agy 1.5.27 under it still asked
+    // for every `update_steps` and `manage_task` call on a machine whose `~/.gemini/config/hooks.json`
+    // answers `ask` to every `PreToolUse` (Orca installs that hook), and each one stalled the thread.
+    // It is the RUNNING agent's flag that decides: a move to Bypass mid-turn takes effect at the restart
+    // after the turn, so a card raised before then is still asked.
+    if (allow && live.bypass) {
+      this.diagnostic(live.slug, "permission", `approved ${toolName(parsed.data.toolCall) ?? "a tool call"} under Bypass`)
+      return Promise.resolve({ outcome: { outcome: "selected", optionId: allow.optionId } })
+    }
     const store = this.options.interactions
     if (!store) { this.diagnostic(live.slug, "permission", "no interaction store; denying the request"); return Promise.resolve(failClosed) }
     const built = buildAcpPermissionInteraction(antigravityPermissionParams(parsed.data), { projectId: this.options.projectId, threadSlug: live.slug, sessionId: live.sessionId, cwd: live.cwd }, { id: "antigravity", label: ANTIGRAVITY_LABEL, provider: "antigravity" })
@@ -1323,6 +1405,7 @@ export class AntigravityBridge {
       return Promise.resolve(failClosed)
     }
     return new Promise<AcpRequestPermissionResult>((resolve) => {
+      live.cardsRaised++
       live.cards.set(id, { kind: "permission", resolve, optionByDecision: built.optionByDecision, scope: this.scope(live) })
       this.options.onStatusChange?.()
     })
@@ -1343,6 +1426,7 @@ export class AntigravityBridge {
       return Promise.resolve(cancel)
     }
     return new Promise<AntigravityElicitationResult>((resolve) => {
+      live.cardsRaised++
       live.cards.set(id, { kind: "question", resolve, params: parsed.data, fields: built.fields, ...(parsed.data.toolCallId ? { toolCallId: parsed.data.toolCallId } : {}), scope: this.scope(live) })
       this.options.onStatusChange?.()
     })
@@ -1350,7 +1434,7 @@ export class AntigravityBridge {
 
   /** Cancel every open card for a session that can no longer answer one, answering the agent for each.
    *  Hygiene, so it never throws. */
-  private retireCards(live: Live, reason: "turn-ended" | "provider-cancelled"): void {
+  private retireCards(live: Live, reason: "turn-ended" | "provider-cancelled" | "user-cancelled"): void {
     if (!live.cards.size) return
     const pending = [...live.cards.values()]
     live.cards.clear()
