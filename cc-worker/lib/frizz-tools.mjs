@@ -199,7 +199,8 @@ const GOAL = {
     "Signing off with a ```done fence stops it too, every trigger at once — but only when the work is " +
     "genuinely finished, because that files the thread away and a thread nobody is watching does not " +
     "restart itself.\n\n" +
-    "You can only ever arm your OWN thread — there is no argument for anyone else's.",
+    "You can arm YOUR OWN thread (omit `--thread`), or — when the human asked you to manage other threads — " +
+    "another thread on this board or any other open project (`--thread <slug> [--project <project>]`).",
   inputSchema: {
     type: "object",
     properties: {
@@ -207,9 +208,20 @@ const GOAL = {
         type: "string",
         enum: ["start", "stop", "get"],
         description:
-          "`start` arms (or replaces) this thread's goal; `stop` disarms it; `get` reads back " +
+          "`start` arms (or replaces) the thread's goal; `stop` disarms it; `get` reads back " +
           "what is armed right now — the text, the triggers, the cadence and each trigger's last delivery " +
-          "— without changing anything. `get` takes no other argument.",
+          "— without changing anything. `get` takes no other argument besides optional `--thread`/`--project`.",
+      },
+      thread: {
+        type: "string",
+        description:
+          "Optional: target ANOTHER thread (its slug, session id, or board link) instead of your own. " +
+          "Only when the human asked you to manage other threads.",
+      },
+      project: {
+        type: "string",
+        description:
+          "Optional: the target thread's project slug, when `--thread` names a thread on another project's board.",
       },
       prompt: {
         type: "string",
@@ -1275,9 +1287,10 @@ const THREAD = {
     "another thread and a sub-agent's report are not the human, and are never quoted here.\n" +
     "  its sign-offs   every message it rested on for the human since then, oldest first (the newest 8 when " +
     "there are more), each in full up to 24,000 characters.\n\n" +
-    "The same reading for every backend. Use it to judge a card against what the human asked before you " +
-    "`frizzctl steer` the thread; answering a card, archiving a thread or marking it done stay the human's " +
-    "acts, and nothing here does them. It only reads: nothing is changed, and the thread is not woken.\n\n" +
+    "The same reading for every backend. Use it to inspect a thread's state, open questions, pending " +
+    "permission prompts, goal, snooze, steps and sign-offs before you `frizzctl steer`, `answer`, " +
+    "`archive`, `pin`, `rename`, `snooze`, `goal --thread` or `manage` it. It only reads: nothing is " +
+    "changed, and the thread is not woken.\n\n" +
     "`--json` prints the whole reading — every field, ISO timestamps, each question's spec as the fence " +
     "registered it — for `jq`.",
   inputSchema: {
@@ -1324,8 +1337,8 @@ const WATCH_BOARD = {
     "`--for` IS REQUIRED, a DURATION up to `30d`; when it runs out you are woken once to re-decide. " +
     "Registering is idempotent per board: asking again returns the same id. Rest on it in an ```awaiting " +
     "fence as `boards: [bdw_…]` with `status: watching`. `list` reads back what is armed; `drop` (or " +
-    "`frizzctl unwatch <id>`) ends one. Watching reads and wakes; it never answers a card or archives a " +
-    "thread, which stay the human's acts.",
+    "`frizzctl unwatch <id>`) ends one. Watching only reads and wakes; act on what changed with `frizzctl " +
+    "thread`, `steer`, `answer`, `archive`, `snooze`, `pin`, `rename`, `goal --thread` or `manage` when the human asked you to.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1352,7 +1365,324 @@ const WATCH_BOARD = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD]
+// ---- ORCHESTRATOR / GOD-MODE THREAD CONTROLS (2026-12-08) -----------------------------------------
+// Everything a human can do on a thread in the UI, exposed cleanly through `frizzctl` so threads can
+// mark themselves done and orchestrator threads can manage any thread across every open project.
+
+const PROJECTS = {
+  name: "projects",
+  description:
+    "LIST EVERY PROJECT THIS FRIZZ SERVES — its slug, display name, folder path, whether it is open, " +
+    "and its current queue/active/snoozed/done counts.\n\n" +
+    "Use the slug in the first column with `--project <slug>` on `threads`, `thread`, `steer`, " +
+    "`watch-board`, `spawn-thread`, `archive`, `pin`, `rename`, `snooze`, `goal`, `answer` and `manage`. " +
+    "`--json` prints the raw listing for `jq`. Read-only.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      json: { type: "boolean", description: "Print the project list as JSON instead of text." },
+    },
+    required: [],
+  },
+}
+
+const ARCHIVE = {
+  name: "archive",
+  description:
+    "MARK A THREAD DONE (archive it) — your own thread OR another thread in any open project — or " +
+    "`--reopen` an archived thread.\n\n" +
+    "ON YOUR OWN THREAD (omit `<target>` or pass `self`): schedules this thread to be marked done once " +
+    "this turn ends, cleanly after your final message lands (stopping the worker and filing under Done, " +
+    "just like `frizzctl done --archive`, without requiring a done-card body; if you already ran `frizzctl " +
+    "done`, that done card is kept). Refused while open questions or armed watches remain unless `--force` " +
+    "is passed (which withdraws/drops them). ONLY when the human told this thread to mark itself done.\n\n" +
+    "ON ANOTHER THREAD (`frizzctl archive <slug> [--project <p>]`): marks it done immediately, the same " +
+    "act as the UI's Mark as done button. If that thread is mid-turn or still has live sub-agents or " +
+    "shells, this refuses (exit 2) naming what is running; pass `--force` to stop it and mark it done. " +
+    "Pass `--leave-pinned` to keep a pinned thread pinned. Pass `--reopen` to move a Done thread back to " +
+    "open. Only touch other threads when the human asked you to manage them.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "The thread to mark done (or reopen): its slug, session id, or board link. Omit or pass `self` for your own thread.",
+      },
+      project: {
+        type: "string",
+        description: "Another project's slug, when `<target>` lives on another board and was not given as a link.",
+      },
+      force: {
+        type: "boolean",
+        description: "On another thread: stop a running turn / live sub-agents or shells and archive immediately. On your own thread: withdraw open questions and drop armed watches before archiving at rest.",
+      },
+      leave_pinned: {
+        type: "boolean",
+        description: "Remember to leave the thread pinned when marking it done.",
+      },
+      reopen: {
+        type: "boolean",
+        description: "Reopen an archived (Done) thread back to open instead of archiving it.",
+      },
+    },
+    required: [],
+  },
+}
+
+const PIN = {
+  name: "pin",
+  description:
+    "PIN OR UNPIN A THREAD on the board — your own thread (omit `<target>` or pass `self`) or another " +
+    "thread in any open project. Pass `--off` to unpin. Pinning lifts a thread into the Pinned band at " +
+    "the top of the rail (and outranks Done until unpinned). Only touch other threads when the human " +
+    "asked you to manage them.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "The thread to pin/unpin: its slug, session id, or board link. Omit or pass `self` for your own thread.",
+      },
+      project: {
+        type: "string",
+        description: "Another project's slug, when `<target>` lives on another board.",
+      },
+      off: {
+        type: "boolean",
+        description: "Unpin the thread instead of pinning it.",
+      },
+    },
+    required: [],
+  },
+}
+
+const RENAME = {
+  name: "rename",
+  description:
+    "RENAME A THREAD on the board — human-level rename (overrides auto-titlers and locks the name, " +
+    "identical to the UI's Rename). Works on any thread in any open project, or pass `self` (or omit " +
+    "`<target>` with `--title`) for your own thread. Ordinary workers naming their own thread should keep " +
+    "using `frizzctl title`, which yields to human renames; use `rename` when the human asked you to " +
+    "rename threads.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "The thread to rename: its slug, session id, or board link. Pass `self` (or omit with `--title`) for your own thread.",
+      },
+      title: {
+        type: "string",
+        description: "Required. The new display title (1-200 characters).",
+      },
+      project: {
+        type: "string",
+        description: "Another project's slug, when `<target>` lives on another board.",
+      },
+    },
+    required: ["title"],
+  },
+}
+
+const SNOOZE = {
+  name: "snooze",
+  description:
+    "SNOOZE OR WAKE A THREAD on the board — your own thread (omit `<target>` or pass `self`) or another " +
+    "thread in any open project.\n\n" +
+    "Give exactly one of:\n" +
+    "  --for <duration>     snooze for a duration from now (`30m`, `2h`, `3d`)\n" +
+    "  --until <ISO>        snooze until an exact future ISO-8601 instant (`2026-12-09T17:00:00Z`)\n" +
+    "  --until-activity     snooze a rested thread until its background work or watches return\n" +
+    "  --off                wake now (clear any timed or activity snooze without sending a message)\n\n" +
+    "Add `--prompt` with `--for` or `--until` to turn the snooze into a SCHEDULED BUMP that wakes the " +
+    "thread with that text at the deadline.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "The thread to snooze or wake: its slug, session id, or board link. Omit or pass `self` for your own thread.",
+      },
+      project: {
+        type: "string",
+        description: "Another project's slug, when `<target>` lives on another board.",
+      },
+      for: {
+        type: "string",
+        description: "Snooze for this duration from now (`30m`, `2h`, `1d`). Mutually exclusive with `--until`, `--until-activity` and `--off`.",
+      },
+      until: {
+        type: "string",
+        description: "Snooze until this exact future ISO-8601 UTC timestamp. Mutually exclusive with `--for`, `--until-activity` and `--off`.",
+      },
+      until_activity: {
+        type: "boolean",
+        description: "Snooze a rested thread until its own background work/watches wake it (same as UI's Until activity).",
+      },
+      off: {
+        type: "boolean",
+        description: "Wake the thread now, clearing any wall-clock snooze, scheduled prompt, or activity snooze.",
+      },
+      prompt: {
+        type: "string",
+        description: "Optional scheduled wake-up prompt (with `--for` or `--until`): delivered to the thread when the snooze expires.",
+      },
+    },
+    required: [],
+  },
+}
+
+const ANSWER = {
+  name: "answer",
+  description:
+    "ANSWER OR DISMISS OPEN QUESTION CARDS on another thread, OR CHECK/UNCHECK ITS `steps:` TO-DO LIST " +
+    "— across any open project, identical to clicking the card in the UI. Settling a question card removes " +
+    "it from the human's queue and wakes the thread with the structured answer.\n\n" +
+    "Inspect open question ids/handles, options, follow-ups and step ids first with `frizzctl thread <slug>`.\n\n" +
+    "  Answer one question:   frizzctl answer <slug> --question <id> --option \"SQLite\"\n" +
+    "  Multi-choice:          frizzctl answer <slug> --question <id> --options '[\"A\",\"B\"]'\n" +
+    "  Free text / note:      frizzctl answer <slug> --question <id> --text \"@frizzhq\"\n" +
+    "  Several at once:       frizzctl answer <slug> --answers '[{\"questionId\":\"q1\",\"chosen\":[\"Yes\"]}]'\n" +
+    "  Dismiss question(s):   frizzctl answer <slug> --question <id> --dismiss\n" +
+    "  Tick a human step:     frizzctl answer <slug> --step <id-or-number> [--undone]\n\n" +
+    "Secret questions (`kind: secret`) are always refused (only the human holds credentials). Danger " +
+    "questions (`danger: true`) cannot be dismissed and require `bypassPermissions` plus `--danger` to answer.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "Required. The thread whose question card or step to act on: its slug, session id, or board link.",
+      },
+      project: {
+        type: "string",
+        description: "Another project's slug, when `<target>` lives on another board.",
+      },
+      question: {
+        type: "string",
+        description: "The open question's `id:` (fence handle) or `qst_…` id, for answering or dismissing one question.",
+      },
+      option: {
+        type: "string",
+        description: "One option label to pick on `--question` (exact label as shown by `frizzctl thread`).",
+      },
+      options: {
+        type: "array",
+        items: { type: "string" },
+        description: "JSON array of option labels to pick on a `multi` question.",
+      },
+      text: {
+        type: "string",
+        description: "Free-text answer for a `text` question, or a note alongside `--option`.",
+      },
+      follow_ups: {
+        type: "array",
+        items: { type: "object" },
+        description: "JSON array of follow-up answers (`[{\"questionId\":\"<handle>\",\"chosen\":[...],\"text\":\"...\"}]`) under the chosen option.",
+      },
+      answers: {
+        type: "array",
+        items: { type: "object" },
+        description: "JSON array of answers (`[{\"questionId\":\"<id>\",\"chosen\":[...],\"text\":\"...\",\"followUps\":[...]}]`) to submit several questions in one atomic wake.",
+      },
+      dismiss: {
+        type: "boolean",
+        description: "Dismiss the named question (`--question` or `--ids`) instead of answering it. Refused on `danger: true` questions.",
+      },
+      ids: {
+        type: "array",
+        items: { type: "string" },
+        description: "With `--dismiss`: JSON array of question ids/handles to dismiss together.",
+      },
+      danger: {
+        type: "boolean",
+        description: "Explicit confirmation required to answer a `danger: true` (irreversible) question; requires `bypassPermissions`.",
+      },
+      step: {
+        type: "string",
+        description: "Check (or with `--undone`, uncheck) a box on the thread's `steps:` list, by step id, 1-based index, or exact text.",
+      },
+      undone: {
+        type: "boolean",
+        description: "With `--step`: uncheck the step instead of checking it.",
+      },
+    },
+    required: ["target"],
+  },
+}
+
+const MANAGE = {
+  name: "manage",
+  description:
+    "FULL UI THREAD CONTROLS for orchestrator threads, across every open project:\n\n" +
+    "  reopen <target>                             Reopen an archived (Done) thread\n" +
+    "  stop <target>                               Interrupt/stop another thread's running worker\n" +
+    "  compact <target>                            Compact a resting thread's context\n" +
+    "  fork <target> --prompt <text>               Fork a Claude thread into a new thread (optional --title, --model, --effort)\n" +
+    "  profile <target> --model <m> [--effort <e>] Change a thread's model and effort level\n" +
+    "  permission <target> <mode>                  Change a thread's permission mode (`plan|default|acceptEdits|auto|bypassPermissions`)\n" +
+    "  approve <target> <id> [--decision <d>]      Approve a pending permission prompt (`bypassPermissions` required)\n" +
+    "  deny <target> <id> [--decision <d>]         Deny or cancel a pending permission prompt (`bypassPermissions` required)\n" +
+    "  forget <target>                             Hard-delete a stalled or exited phantom thread\n" +
+    "  stop-op <target> <id>                       Stop a running monitor (`cmw_…`) or background op/sub-agent\n\n" +
+    "A narrowed thread cannot mutate a looser thread on the same harness or escalate any thread's " +
+    "permission mode looser than its own. `approve` and `deny` require `bypassPermissions`. Pass " +
+    "`--project <slug>` (or a full thread link) for a thread on another board.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["reopen", "stop", "compact", "fork", "profile", "permission", "approve", "deny", "forget", "stop_op"],
+        description: "Which control to perform (`stop-op` is accepted for `stop_op`).",
+      },
+      target: {
+        type: "string",
+        description: "The target thread: its slug, session id, or board link (`self` works for `profile`, `permission`, `fork`).",
+      },
+      project: {
+        type: "string",
+        description: "Another project's slug, when `<target>` lives on another board.",
+      },
+      prompt: {
+        type: "string",
+        description: "For `fork`: the task/prompt for the forked thread.",
+      },
+      title: {
+        type: "string",
+        description: "For `fork`: optional title for the forked thread.",
+      },
+      model: {
+        type: "string",
+        description: "For `profile` (required) or `fork` (optional): model id/slug (`frizzctl models` lists them).",
+      },
+      effort: {
+        type: "string",
+        description: "For `profile` or `fork`: reasoning effort / thinking level.",
+      },
+      mode: {
+        type: "string",
+        enum: ["plan", "default", "acceptEdits", "auto", "bypassPermissions"],
+        description: "For `permission`: target permission mode.",
+      },
+      id: {
+        type: "string",
+        description: "For `approve` / `deny`: pending interaction id (from `frizzctl thread`). For `stop-op`: monitor (`cmw_…`) or background op id.",
+      },
+      decision: {
+        type: "string",
+        description: "For `approve` / `deny`: optional explicit decision id (defaults to the interaction's primary approve/deny decision).",
+      },
+      values: {
+        type: "object",
+        description: "For `approve`: optional JSON map of form field values if the interaction carries form fields.",
+      },
+    },
+    required: ["action", "target"],
+  },
+}
+
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1383,6 +1713,13 @@ const HANDLERS = {
   [THREAD.name]: thread,
   [WATCH_BOARD.name]: watchBoard,
   [MODELS.name]: models,
+  [PROJECTS.name]: projects,
+  [ARCHIVE.name]: archive,
+  [PIN.name]: pin,
+  [RENAME.name]: rename,
+  [SNOOZE.name]: snooze,
+  [ANSWER.name]: answer,
+  [MANAGE.name]: manage,
 }
 
 // The slug out of whatever a worker has in hand for a thread: the slug itself, the `[title](/thread/<slug>)`
@@ -1655,12 +1992,22 @@ function threadReport(r, nowMs) {
         : r.queue.waitStatus === "watching"
           ? "Out of the queue: parked on something outside the thread."
           : "Not in the human's queue."
+  const profile = [t.backend, t.model ? `${t.model}${r.effort ? ` (${r.effort})` : ""}` : "", r.permissionMode].filter(Boolean).join(" ")
   const lines = [
-    `«${t.title}» (\`${t.slug}\`)${where} — ${t.band}, runtime ${t.runtime}${t.backend ? `, ${t.backend}${t.model ? ` ${t.model}` : ""}` : ""}${t.pinned ? ", pinned" : ""}.`,
+    `«${t.title}» (\`${t.slug}\`)${where} — ${t.band}, runtime ${t.runtime}${profile ? `, ${profile}` : ""}${t.pinned ? ", pinned" : ""}.`,
     queue,
   ]
   const facts = threadFacts(t, nowMs)
   if (facts) lines.push(facts)
+  if (r.snoozePrompt) lines.push(`Scheduled snooze prompt: ${r.snoozePrompt}`)
+  if (r.goal) {
+    const triggers = [
+      r.goal.stopHook ? "on rest" : null,
+      r.goal.heartbeat ? `every ${cadenceLabel(r.goal.intervalSeconds) ?? "?"}` : null,
+      r.goal.postCompaction ? "post-compaction" : null,
+    ].filter(Boolean)
+    lines.push("", `Goal (${triggers.length ? triggers.join(", ") : "paused"}):`, indented(r.goal.prompt, "  "))
+  }
 
   const reg = r.registrations
   const held = [
@@ -1671,6 +2018,14 @@ function threadReport(r, nowMs) {
     ...reg.links.map((/** @type {any} */ l) => `  link ${l.id}  ${l.label}: ${l.target}`),
   ]
   lines.push("", held.length ? `What it holds:\n${held.join("\n")}` : "It holds nothing: no sub-agents, shells, watches, child threads or links.")
+
+  if (Array.isArray(r.interactions) && r.interactions.length) {
+    lines.push("", `${plural(r.interactions.length, "pending permission prompt")}:`)
+    for (const i of r.interactions) {
+      const decs = (i.decisions ?? []).map((/** @type {any} */ d) => `${d.id} (${d.semantic}: ${d.label})`).join(", ")
+      lines.push(`  ${i.id}  [${i.kind}] ${i.title}${i.message ? `\n    ${i.message}` : ""}${decs ? `\n    decisions: ${decs}` : ""}`)
+    }
+  }
 
   if (r.questions.length) {
     lines.push("", `${plural(r.questions.length, "open question")}:`)
@@ -1684,7 +2039,7 @@ function threadReport(r, nowMs) {
     const open = r.steps.filter((/** @type {any} */ s) => !s.done).length
     lines.push("", `Steps handed to the human (${open} of ${r.steps.length} still open):`)
     for (const step of r.steps) {
-      lines.push(`  [${step.done ? "x" : " "}] ${step.text}`)
+      lines.push(`  [${step.done ? "x" : " "}] ${step.id ? `\`${step.id}\` ` : ""}${step.text}`)
       if (step.body) lines.push(indented(step.body, "      "))
     }
   }
@@ -1705,7 +2060,8 @@ function threadReport(r, nowMs) {
     }
   } else if (!r.transcriptUnavailable) lines.push("", `No sign-off ${since}.`)
 
-  lines.push("", `Message it with \`frizzctl steer ${t.slug}${own ? "" : ` --project ${r.project.slug}`}\`. \`--json\` prints every field.`)
+  const projFlag = own ? "" : ` --project ${r.project.slug}`
+  lines.push("", `Act on it with \`frizzctl steer|answer|archive|pin|rename|snooze|manage ${t.slug}${projFlag}\`. \`--json\` prints every field.`)
   return lines.join("\n")
 }
 
@@ -2692,13 +3048,340 @@ function goalReport(rp) {
   return `${head}\n\nThe text, verbatim:\n\n${rp.prompt}`
 }
 
-/** The `goal` handler: arm, disarm, or READ BACK this thread's re-prompt.
+/** Parse an optional thread target (slug, `self`, markdown link, board URL, or `<project>~<slug>` key)
+ *  and optional `--project` flag.
+ * @param {unknown} rawTarget @param {unknown} rawProject @returns {{ target: string | undefined, project: string }} */
+function parseThreadTarget(rawTarget, rawProject) {
+  const raw = typeof rawTarget === "string" ? rawTarget.trim() : ""
+  const rawProj = typeof rawProject === "string" ? rawProject.trim() : ""
+  const named = rawProj ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProj)?.[1] ?? rawProj) : ""
+  if (!raw || raw === "self") return { target: raw === "self" ? "self" : undefined, project: named }
+  const linkedThread = THREAD_LINK.exec(raw)
+  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
+  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
+  const target = keyed ? keyed[2] : linkedSlug
+  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
+  if (named && linked && decodeURIComponent(linked) !== named) {
+    throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
+  }
+  const project = named || (linked ? decodeURIComponent(linked) : "")
+  return { target, project }
+}
+
+/** Call `controlThread` on our own project's router, which verifies our identity and routes locally or across projects.
+ * @param {string | undefined} target @param {string} project @param {Record<string, unknown>} command */
+async function callControl(target, project, command) {
+  const body = {
+    from: threadSlug(),
+    ...(target ? { target } : {}),
+    ...(project ? { project } : {}),
+    command,
+  }
+  const result = (await callRpc("controlThread", body))?.result
+  if (!result || typeof result.ok !== "boolean") {
+    throw new Error(`controlThread returned an unexpected response: ${JSON.stringify(result)?.slice(0, 300)}`)
+  }
+  return result
+}
+
+/** Format a CompletionHold refusal for `frizzctl archive <slug>`. @param {any} result @param {string} project */
+function formatArchiveHold(result, project) {
+  const hold = result.hold ?? {}
+  const reasons = []
+  if (hold.turnInFlight) reasons.push("a turn is currently running")
+  for (const a of hold.subAgents ?? []) reasons.push(`sub-agent running: ${a.label}`)
+  for (const s of hold.bgShells ?? []) reasons.push(`background shell running: ${s.label}`)
+  const why = reasons.length ? `:\n${reasons.map((r) => `  - ${r}`).join("\n")}` : "."
+  const projFlag = project ? ` --project ${project}` : ""
+  return `NOT marked done — «${result.title}» (\`${result.slug}\`) still has active work${why}\n\nRe-run with \`frizzctl archive ${result.slug}${projFlag} --force\` to stop it and mark it done.`
+}
+
+/** `frizzctl projects`: list all registered projects on this Frizz, with open status and board counts.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function projects(args) {
+  const [listPayload, countsPayload] = await Promise.all([
+    queryRpc("projectsList"),
+    queryRpc("projectsRailCounts").catch(() => null),
+  ])
+  const cards = Array.isArray(listPayload?.result) ? listPayload.result : []
+  const counts = countsPayload?.result && typeof countsPayload.result === "object" ? countsPayload.result : {}
+  if (args.json === true) return JSON.stringify({ projects: cards, counts }, null, 2)
+  if (!cards.length) return "No projects registered in this Frizz."
+  const own = projectSegment()
+  const lines = cards.map((/** @type {any} */ p) => {
+    const c = counts[p.id]
+    const where = p.id === own ? "  (this project)" : ""
+    const status = c
+      ? `${c.needsYou ?? 0} rested, ${c.running ?? 0} active`
+      : p.open ? "open" : "closed"
+    return `  ${p.slug}  ${p.name}${where} — ${status}\n    ${p.dir}`
+  })
+  return `${plural(cards.length, "project")} on this Frizz:\n\n${lines.join("\n")}\n\nList a project's threads with \`frizzctl threads <slug>\`. \`--json\` prints raw JSON.`
+}
+
+/** `frizzctl archive`: mark this thread (at rest) or another thread done, or `--reopen` a Done thread.
+ * @param {Record<string, unknown>} args @returns {Promise<string | Refused>} */
+async function archive(args) {
+  const { target, project } = parseThreadTarget(args.target, args.project)
+  if (args.reopen === true) {
+    if (!target || target === "self") throw new Error("`--reopen` takes the slug (or link) of an archived thread")
+    const result = await callControl(target, project, { action: "reopen" })
+    return result.summary
+  }
+  const command = {
+    action: "archive",
+    ...(args.force === true ? { force: true } : {}),
+    ...(args.leave_pinned === true ? { leavePinned: true } : {}),
+  }
+  const result = await callControl(target, project, command)
+  if (!result.ok) {
+    if (result.needsConfirmation) return new Refused(formatArchiveHold(result, result.project ?? project))
+    const questions = (result.blockingQuestions ?? []).map((/** @type {any} */ q) => ({ id: q.id, question: q.question }))
+    const watches = (result.blockingWatches ?? []).map((/** @type {any} */ w) => `  ${w.id}  ${w.what}`)
+    const parts = ["NOT archived. This thread still holds work open."]
+    if (questions.length) parts.push(doneOpenQuestionsRefusal(questions))
+    if (watches.length) {
+      parts.push(
+        `${watches.length} registration${watches.length === 1 ? "" : "s"} still armed:\n${watches.join("\n")}\n` +
+        "Drop them with `frizzctl unwatch <id>`, or pass `frizzctl archive --force` to withdraw/drop them and archive at rest.",
+      )
+    }
+    return new Refused(parts.join("\n\n"))
+  }
+  if (result.scheduledAtRest) {
+    return `${result.summary} Your final message is the last thing the human reads, so write it now; a new question or wait before this turn ends calls the archive off.`
+  }
+  return result.summary
+}
+
+/** `frizzctl pin`: pin or unpin (`--off`) this thread or another thread.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function pin(args) {
+  const { target, project } = parseThreadTarget(args.target, args.project)
+  const result = await callControl(target, project, { action: "pin", pinned: args.off !== true })
+  return result.summary
+}
+
+/** `frizzctl rename`: human-level rename of any thread (or `self`).
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function rename(args) {
+  const titleText = typeof args.title === "string" ? args.title.trim() : ""
+  if (!titleText) throw new Error("`title` is required — e.g. `frizzctl rename <slug> \"New thread title\"` or `frizzctl rename --title \"New title\"`")
+  const { target, project } = parseThreadTarget(args.target, args.project)
+  const result = await callControl(target, project, { action: "rename", title: titleText })
+  return result.summary
+}
+
+/** `frizzctl snooze`: snooze a thread (timed, scheduled bump, `--until-activity`) or wake it (`--off`).
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function snooze(args) {
+  const { target, project } = parseThreadTarget(args.target, args.project)
+  const hasFor = typeof args.for === "string" && args.for.trim() !== ""
+  const hasUntil = typeof args.until === "string" && args.until.trim() !== ""
+  const untilActivity = args.until_activity === true
+  const off = args.off === true
+  const modes = Number(hasFor) + Number(hasUntil) + Number(untilActivity) + Number(off)
+  if (modes === 0) throw new Error("give one of `--for <duration>`, `--until <ISO>`, `--until-activity`, or `--off` (wake now)")
+  if (modes > 1) throw new Error("give only ONE of `--for`, `--until`, `--until-activity`, and `--off`")
+  const promptText = typeof args.prompt === "string" && args.prompt.trim() ? args.prompt.trim() : undefined
+  if (promptText && (untilActivity || off)) throw new Error("`--prompt` only goes with `--for` or `--until`")
+  if (off) {
+    const result = await callControl(target, project, { action: "snooze", until: null, prompt: null })
+    return result.summary
+  }
+  if (untilActivity) {
+    const result = await callControl(target, project, { action: "snooze", untilActivity: true })
+    return result.summary
+  }
+  let untilIso
+  if (hasFor) {
+    const secs = durationSeconds(String(args.for))
+    if (secs === null || secs <= 0) {
+      throw new Error(`\`--for ${String(args.for).trim()}\` is not a duration — give a number with its unit, like \`30m\`, \`2h\` or \`3d\``)
+    }
+    untilIso = new Date(Date.now() + secs * 1000).toISOString()
+  } else {
+    const ms = Date.parse(String(args.until))
+    if (!Number.isFinite(ms)) throw new Error("`--until` must be an ISO-8601 instant, e.g. `2026-12-09T17:00:00Z`")
+    if (ms <= Date.now()) throw new Error("`--until` must be in the future")
+    untilIso = new Date(ms).toISOString()
+  }
+  const result = await callControl(target, project, {
+    action: "snooze",
+    until: untilIso,
+    ...(promptText ? { prompt: promptText } : {}),
+  })
+  return result.summary
+}
+
+/** `frizzctl answer`: answer or `--dismiss` open question cards on another thread, or check/uncheck a `--step`.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function answer(args) {
+  const rawTarget = typeof args.target === "string" ? args.target.trim() : ""
+  if (!rawTarget) throw new Error("`target` is required — the slug or link of the thread whose card or step to act on")
+  const { target, project } = parseThreadTarget(rawTarget, args.project)
+  const step = typeof args.step === "string" ? args.step.trim() : ""
+  if (step) {
+    if (args.question || args.answers || args.dismiss || args.ids) {
+      throw new Error("`--step` ticks a human to-do step and does not combine with question flags (`--question`, `--answers`, `--dismiss`)")
+    }
+    const result = await callControl(target, project, { action: "step", id: step, done: args.undone !== true })
+    return result.summary
+  }
+  if (args.dismiss === true) {
+    /** @type {string[]} */
+    const ids = []
+    if (typeof args.question === "string" && args.question.trim()) ids.push(args.question.trim())
+    if (Array.isArray(args.ids)) {
+      for (const id of args.ids) if (typeof id === "string" && id.trim()) ids.push(id.trim())
+    }
+    if (!ids.length) throw new Error("`--dismiss` needs `--question <id>` or `--ids '[\"<id>\"]'`")
+    const result = await callControl(target, project, { action: "dismiss", ids })
+    const remaining = Array.isArray(result.openQuestions) && result.openQuestions.length
+      ? `\n\nStill open on «${result.title}»:\n${result.openQuestions.map((/** @type {any} */ q) => `  ${q.handle ?? q.id}  ${q.question}`).join("\n")}`
+      : `\n\nNo open questions left on «${result.title}».`
+    return `${result.summary}${remaining}`
+  }
+  /** @type {any[]} */
+  let answers = []
+  if (Array.isArray(args.answers)) {
+    answers = args.answers
+  } else {
+    const qid = typeof args.question === "string" ? args.question.trim() : ""
+    if (!qid) throw new Error("give `--question <id>` (with `--option`/`--options`/`--text`), `--answers '[...]'`, `--dismiss`, or `--step <id>`")
+    /** @type {string[]} */
+    const chosen = []
+    if (typeof args.option === "string" && args.option.trim()) chosen.push(args.option.trim())
+    if (Array.isArray(args.options)) {
+      for (const opt of args.options) if (typeof opt === "string" && opt.trim()) chosen.push(opt.trim())
+    }
+    const text = typeof args.text === "string" && args.text.trim() ? args.text.trim() : undefined
+    const followUps = Array.isArray(args.follow_ups) ? args.follow_ups : undefined
+    if (!chosen.length && !text) throw new Error("give `--option`, `--options`, or `--text` to answer the question")
+    answers = [{ questionId: qid, ...(chosen.length ? { chosen } : {}), ...(text ? { text } : {}), ...(followUps?.length ? { followUps } : {}) }]
+  }
+  const result = await callControl(target, project, {
+    action: "answer",
+    answers,
+    ...(args.danger === true ? { allowDanger: true } : {}),
+  })
+  const remaining = Array.isArray(result.openQuestions) && result.openQuestions.length
+    ? `\n\nStill open on «${result.title}»:\n${result.openQuestions.map((/** @type {any} */ q) => `  ${q.handle ?? q.id}  ${q.question}`).join("\n")}`
+    : `\n\nNo open questions left on «${result.title}».`
+  return `${result.summary}${remaining}`
+}
+
+/** `frizzctl manage`: full UI thread controls (reopen, stop, compact, fork, profile, permission, approve, deny, forget, stop-op).
+ * @param {Record<string, unknown>} args @returns {Promise<string | Refused>} */
+async function manage(args) {
+  const action = actionOf("manage", args.action)
+  const rawTarget = typeof args.target === "string" ? args.target.trim() : ""
+  if (!rawTarget) throw new Error("`target` is required — the thread's slug, session id, or board link (or `self` where supported)")
+  const { target, project } = parseThreadTarget(rawTarget, args.project)
+  if (action === "reopen") return (await callControl(target, project, { action: "reopen" })).summary
+  if (action === "stop") return (await callControl(target, project, { action: "stop" })).summary
+  if (action === "compact") return (await callControl(target, project, { action: "compact" })).summary
+  if (action === "forget") return (await callControl(target, project, { action: "forget" })).summary
+  if (action === "fork") {
+    const prompt = typeof args.prompt === "string" ? args.prompt.trim() : ""
+    if (!prompt) throw new Error("`--prompt` is required for `manage fork`")
+    const titleText = typeof args.title === "string" && args.title.trim() ? args.title.trim() : undefined
+    const model = typeof args.model === "string" && args.model.trim() ? args.model.trim() : undefined
+    const effort = typeof args.effort === "string" && args.effort.trim() ? args.effort.trim() : undefined
+    const result = await callControl(target, project, {
+      action: "fork",
+      prompt,
+      ...(titleText ? { title: titleText } : {}),
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+    })
+    const forkedSlug = result.forkedSlug ?? ""
+    const href = result.project ? `/project/${result.project}/thread/${forkedSlug}` : `/thread/${forkedSlug}`
+    return `${result.summary}${forkedSlug ? `\n\nLink: [${result.title}](${href})` : ""}`
+  }
+  if (action === "profile") {
+    const model = typeof args.model === "string" ? args.model.trim() : ""
+    if (!model) throw new Error("`--model` is required for `manage profile` (`frizzctl models` lists available models)")
+    const effort = typeof args.effort === "string" && args.effort.trim() ? args.effort.trim() : undefined
+    return (await callControl(target, project, { action: "profile", model, ...(effort ? { effort } : {}) })).summary
+  }
+  if (action === "permission") {
+    const mode = typeof args.mode === "string" ? args.mode.trim() : ""
+    if (!mode) throw new Error("`mode` is required for `manage permission` (`plan`, `default`, `acceptEdits`, `auto`, or `bypassPermissions`)")
+    return (await callControl(target, project, { action: "permission", mode })).summary
+  }
+  if (action === "approve" || action === "deny") {
+    const id = typeof args.id === "string" ? args.id.trim() : ""
+    if (!id) throw new Error(`\`id\` is required for \`manage ${action}\` — \`frizzctl thread <slug>\` lists pending interaction ids`)
+    const decision = typeof args.decision === "string" && args.decision.trim() ? args.decision.trim() : undefined
+    const values = action === "approve" && args.values && typeof args.values === "object" && !Array.isArray(args.values) ? args.values : undefined
+    return (await callControl(target, project, {
+      action,
+      interactionId: id,
+      ...(decision ? { decisionId: decision } : {}),
+      ...(values ? { values } : {}),
+    })).summary
+  }
+  if (action === "stop_op") {
+    const id = typeof args.id === "string" ? args.id.trim() : ""
+    if (!id) throw new Error("`id` is required for `manage stop-op` — the monitor (`cmw_…`) or background op id from `frizzctl thread <slug>`")
+    const result = await callControl(target, project, { action: "stop_op", id })
+    const note = result.note ? `\n\n${result.note}` : ""
+    return `${result.summary}${note}`
+  }
+  throw new Error("`action` must be one of reopen, stop, compact, fork, profile, permission, approve, deny, forget, stop-op")
+}
+
+/** The `goal` handler: arm, disarm, or READ BACK this thread's (or another thread's) re-prompt.
  * @param {Record<string, unknown>} args @returns {Promise<string>} */
 async function goal(args) {
   const slug = threadSlug()
   const action = actionOf("goal", args.action)
   if (action !== "start" && action !== "stop" && action !== "get") {
     throw new Error("`action` must be one of \"start\", \"stop\" or \"get\"")
+  }
+  const hasOther = (typeof args.thread === "string" && args.thread.trim() !== "") || (typeof args.project === "string" && args.project.trim() !== "")
+  if (hasOther) {
+    const { target, project } = parseThreadTarget(args.thread, args.project)
+    if (!target) throw new Error("`--thread <slug>` is required when `--project` is given")
+    if (action === "get") {
+      const result = await callControl(target, project, { action: "goal", subaction: "get" })
+      if (!result.recurringPrompt) return result.summary
+      return `Goal on «${result.title}» (\`${result.slug}\`):\n\n${goalReport(result.recurringPrompt)}`
+    }
+    if (action === "stop") {
+      return (await callControl(target, project, { action: "goal", subaction: "stop" })).summary
+    }
+    const prompt = typeof args.prompt === "string" ? args.prompt.trim() : ""
+    if (!prompt) throw new Error("`prompt` is required to start a goal — it is the text the thread will be sent on every trigger")
+    const hasHeartbeat = args.heartbeat_seconds !== undefined && args.heartbeat_seconds !== null
+    let interval
+    if (hasHeartbeat) {
+      interval = typeof args.heartbeat_seconds === "number" ? Math.round(args.heartbeat_seconds) : NaN
+      if (!Number.isFinite(interval)) throw new Error("`heartbeat_seconds` must be a number of seconds")
+      if (interval < MIN_INTERVAL_SECONDS || interval > MAX_INTERVAL_SECONDS) {
+        throw new Error(`\`heartbeat_seconds\` must be between ${MIN_INTERVAL_SECONDS} and ${MAX_INTERVAL_SECONDS}`)
+      }
+    }
+    const postCompaction = args.post_compaction === true
+    const stopHook = typeof args.stop_hook === "boolean" ? args.stop_hook : !hasHeartbeat && !postCompaction
+    const heartbeat = hasHeartbeat
+    if (!stopHook && !heartbeat && !postCompaction) {
+      throw new Error("at least one is required: `--stop-hook`, `--heartbeat-seconds <n>`, `--post-compaction`, or any combination")
+    }
+    const result = await callControl(target, project, {
+      action: "goal",
+      subaction: "start",
+      prompt,
+      stopHook,
+      heartbeat,
+      postCompaction,
+      ...(heartbeat ? { intervalSeconds: interval } : {}),
+    })
+    const superseded = result.replaced
+      ? `\n\nReplaced existing goal:\n\n${goalReport(result.replaced)}`
+      : ""
+    return `${result.summary}${superseded}`
   }
 
   if (action === "get") {
@@ -3643,12 +4326,13 @@ const CLI = {
   },
   goal: {
     group: "Waiting",
-    summary: "Arm, read back or stop the text Frizz re-sends this thread",
+    summary: "Arm, read back or stop a thread's Goal (this thread, or `--thread <slug>`)",
     positional: ["action"],
     alias: { drop: "stop", remove: "stop", rm: "stop", cancel: "stop", status: "get" },
     examples: [
       "frizzctl goal get",
       "frizzctl goal start --post-compaction --no-stop-hook --prompt-file resume-prompt.md",
+      "frizzctl goal start --thread fix-login --prompt \"Keep iterating until CI is green\"",
       "frizzctl goal stop",
     ],
   },
@@ -3750,6 +4434,88 @@ const CLI = {
       "frizzctl models acp",
       "frizzctl models acp:cursor",
       "frizzctl models opencode --json",
+    ],
+  },
+  projects: {
+    group: "Other threads",
+    summary: "List all registered projects on this Frizz, with open status and board counts",
+    examples: ["frizzctl projects", "frizzctl projects --json"],
+  },
+  archive: {
+    group: "Other threads",
+    summary: "Mark this thread (at rest) or another thread done, or --reopen a Done thread",
+    positional: ["target"],
+    examples: [
+      "frizzctl archive",
+      "frizzctl archive fix-the-resolver-cache",
+      "frizzctl archive fix-the-resolver-cache --force",
+      "frizzctl archive fix-the-resolver-cache --reopen",
+    ],
+  },
+  pin: {
+    group: "Other threads",
+    summary: "Pin or unpin (--off) a thread on the board (this thread or another)",
+    positional: ["target"],
+    examples: ["frizzctl pin", "frizzctl pin fix-the-resolver-cache", "frizzctl pin fix-the-resolver-cache --off"],
+  },
+  rename: {
+    group: "Other threads",
+    summary: "Rename a thread on the board (human-level title, any project)",
+    positional: ["target", "title"],
+    examples: [
+      'frizzctl rename fix-the-resolver-cache "Fix resolver cache collision"',
+      'frizzctl rename self "Orchestrator: triage queue"',
+    ],
+  },
+  snooze: {
+    group: "Other threads",
+    summary: "Snooze a thread (timed, scheduled bump, --until-activity) or wake it (--off)",
+    positional: ["target"],
+    examples: [
+      "frizzctl snooze fix-the-resolver-cache --for 2h",
+      'frizzctl snooze fix-the-resolver-cache --for 1h --prompt "Check if CI is green"',
+      "frizzctl snooze fix-the-resolver-cache --until-activity",
+      "frizzctl snooze fix-the-resolver-cache --off",
+    ],
+  },
+  answer: {
+    group: "Other threads",
+    summary: "Answer or --dismiss open question cards on another thread, or check its --step",
+    positional: ["target"],
+    examples: [
+      'frizzctl answer fix-the-resolver-cache --question merge-it --option "Merge it"',
+      "frizzctl answer fix-the-resolver-cache --question merge-it --dismiss",
+      "frizzctl answer fix-the-resolver-cache --step 1",
+    ],
+  },
+  manage: {
+    group: "Other threads",
+    summary: "Control a thread: reopen, stop, compact, fork, profile, permission, approve, deny, forget, stop-op",
+    positional: ["action"],
+    alias: { "stop-op": "stop_op", interrupt: "stop", kill: "stop", model: "profile", perm: "permission", delete: "forget" },
+    then: {
+      reopen: ["target"],
+      stop: ["target"],
+      compact: ["target"],
+      fork: ["target"],
+      profile: ["target"],
+      permission: ["target", "mode"],
+      approve: ["target", "id"],
+      deny: ["target", "id"],
+      forget: ["target"],
+      stop_op: ["target", "id"],
+    },
+    examples: [
+      "frizzctl manage reopen fix-the-resolver-cache",
+      "frizzctl manage stop fix-the-resolver-cache",
+      "frizzctl manage compact fix-the-resolver-cache",
+      'frizzctl manage fork fix-the-resolver-cache --prompt "Try the SQLite approach instead"',
+      "frizzctl manage profile fix-the-resolver-cache --model opus --effort high",
+      "frizzctl manage permission fix-the-resolver-cache auto",
+      "frizzctl manage approve fix-the-resolver-cache int_abc123",
+      "frizzctl manage deny fix-the-resolver-cache int_abc123",
+      "frizzctl manage forget stalled-phantom",
+      "frizzctl manage stop-op fix-the-resolver-cache cmw_abc123",
     ],
   },
 }

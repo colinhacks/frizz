@@ -2089,7 +2089,7 @@ export function registeredDoneFence(
   humanTypedAt: string | undefined,
   awaitingAt?: string,
 ): FenceView | undefined {
-  if (!done) return undefined
+  if (!done || !done.body.trim()) return undefined
   const userAt = humanTypedAt ? Date.parse(humanTypedAt) : Number.NaN
   if (Number.isFinite(userAt) && userAt > done.doneAt) return undefined
   const parkedAt = awaitingAt ? Date.parse(awaitingAt) : Number.NaN

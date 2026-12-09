@@ -1,6 +1,6 @@
 import { parse as parseYaml } from "yaml"
 import { z } from "zod"
-import { InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug } from "./interactions.ts"
+import { InteractionDecisionSemantic, InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug, InteractionValues } from "./interactions.ts"
 import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
 import { ThreadSlug } from "./thread-slug.ts"
 import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
@@ -7034,7 +7034,27 @@ export const ThreadReading = z.object({
   /** Every open question, with the card's whole spec. */
   questions: z.array(ThreadReadingQuestion),
   /** Its `steps:` list for the human, each box as the human last left it. */
-  steps: z.array(z.object({ text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
+  steps: z.array(z.object({ id: z.string(), text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
+  /** Current model effort / thinking level, when the thread carries one. */
+  effort: z.string().optional(),
+  /** Current permission mode, when recorded on the thread. */
+  permissionMode: PermissionMode.optional(),
+  /** Current armed Goal (recurring prompt), when one is set. */
+  goal: ThreadRecurringPrompt.optional(),
+  /** Current scheduled snooze prompt, when the thread is snoozed with a wake-up bump. */
+  snoozePrompt: z.string().optional(),
+  /** Pending permission / input interactions waiting for approval on this thread. */
+  interactions: z.array(z.object({
+    id: z.string(),
+    kind: z.string(),
+    title: z.string(),
+    message: z.string().optional(),
+    decisions: z.array(z.object({
+      id: z.string(),
+      semantic: InteractionDecisionSemantic,
+      label: z.string(),
+    }).strict()),
+  }).strict()).optional(),
   /** The last message the human typed to it (Frizz's wakes, other threads and sub-agents are not the human). */
   lastHuman: ThreadReadingMessage.optional(),
   /** Its sign-offs since then, oldest first: the messages it rested on for the human. */
@@ -7045,6 +7065,152 @@ export const ThreadReading = z.object({
   transcriptUnavailable: z.string().optional(),
 }).strict()
 export type ThreadReading = z.infer<typeof ThreadReading>
+
+// ── `controlThread`: orchestrator / thread-management controls (2026-12-08) ──────────────────────────
+// One worker-facing RPC for every board/thread action a human performs in the UI — archiving/marking
+// done (self at turn end, or another thread immediately), reopening, pinning, renaming, snoozing/waking,
+// setting goals, answering/dismissing question cards, checking human steps, stopping, compacting,
+// forking, changing model/effort or permission mode, approving/denying pending permission prompts,
+// forgetting stalled threads, and stopping monitors or background ops. Works across every open project.
+
+export interface ControlQuestionAnswer {
+  questionId: string
+  chosen?: string[]
+  text?: string
+  followUps?: ControlQuestionAnswer[]
+}
+
+export const ControlQuestionAnswerSchema: z.ZodType<ControlQuestionAnswer> = z.lazy(() => z.object({
+  questionId: z.string().trim().min(1).max(200),
+  chosen: z.array(z.string().max(400)).optional(),
+  text: z.string().max(8000).optional(),
+  followUps: z.array(ControlQuestionAnswerSchema).optional(),
+}).strict())
+
+export const ControlThreadAction = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("archive"),
+    force: z.boolean().optional(),
+    leavePinned: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("reopen"),
+  }).strict(),
+  z.object({
+    action: z.literal("pin"),
+    pinned: z.boolean(),
+  }).strict(),
+  z.object({
+    action: z.literal("rename"),
+    title: z.string().trim().min(1).max(200),
+  }).strict(),
+  z.object({
+    action: z.literal("snooze"),
+    until: SnoozeUntil.nullable().optional(),
+    prompt: SnoozePrompt.nullable().optional(),
+    untilActivity: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("goal"),
+    subaction: z.enum(["get", "start", "stop"]),
+    prompt: RecurringPromptText.nullable().optional(),
+    stopHook: z.boolean().optional(),
+    heartbeat: z.boolean().optional(),
+    postCompaction: z.boolean().optional(),
+    intervalSeconds: RecurringIntervalSeconds.optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("answer"),
+    answers: z.array(ControlQuestionAnswerSchema).min(1),
+    allowDanger: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("dismiss"),
+    ids: z.array(z.string().trim().min(1).max(200)).min(1),
+  }).strict(),
+  z.object({
+    action: z.literal("step"),
+    id: z.string().trim().min(1).max(128),
+    done: z.boolean(),
+  }).strict(),
+  z.object({
+    action: z.literal("stop"),
+  }).strict(),
+  z.object({
+    action: z.literal("compact"),
+  }).strict(),
+  z.object({
+    action: z.literal("fork"),
+    prompt: z.string().trim().min(1),
+    title: z.string().trim().min(1).max(200).optional(),
+    model: z.string().trim().min(1).max(200).optional(),
+    effort: z.string().trim().min(1).max(100).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("profile"),
+    model: z.string().trim().min(1).max(200),
+    effort: z.string().trim().min(1).max(100).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("permission"),
+    mode: PermissionMode,
+  }).strict(),
+  z.object({
+    action: z.literal("approve"),
+    interactionId: InteractionOpaqueId,
+    decisionId: z.string().trim().min(1).max(128).optional(),
+    values: InteractionValues.optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("deny"),
+    interactionId: InteractionOpaqueId,
+    decisionId: z.string().trim().min(1).max(128).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("forget"),
+  }).strict(),
+  z.object({
+    action: z.literal("stop_op"),
+    id: z.string().trim().min(1).max(200),
+  }).strict(),
+])
+export type ControlThreadAction = z.infer<typeof ControlThreadAction>
+
+export const ControlThreadInput = z.object({
+  /** The calling thread's slug (read from the worker's env, never supplied by the model). */
+  from: ThreadSlug,
+  /** Target thread slug or session id; omitted or `"self"` acts on the calling thread itself. */
+  target: z.string().trim().min(1).max(256).optional(),
+  /** Target project slug/id when acting on another project's board. */
+  project: z.string().trim().min(1).optional(),
+  command: ControlThreadAction,
+}).strict()
+export type ControlThreadInput = z.infer<typeof ControlThreadInput>
+
+export const ControlThreadResult = z.object({
+  ok: z.boolean(),
+  slug: z.string(),
+  title: z.string(),
+  project: z.string().optional(),
+  self: z.boolean().optional(),
+  summary: z.string(),
+  scheduledAtRest: z.boolean().optional(),
+  needsConfirmation: z.boolean().optional(),
+  hold: CompletionHold.optional(),
+  blockingQuestions: z.array(z.object({ id: z.string(), question: z.string() }).strict()).optional(),
+  blockingWatches: z.array(z.object({ id: z.string(), what: z.string() }).strict()).optional(),
+  recurringPrompt: ThreadRecurringPrompt.nullable().optional(),
+  replaced: ThreadRecurringPrompt.nullable().optional(),
+  answered: z.array(z.string()).optional(),
+  dismissed: z.array(z.string()).optional(),
+  openQuestions: z.array(z.object({ id: z.string(), handle: z.string().optional(), question: z.string() }).strict()).optional(),
+  forkedSlug: z.string().optional(),
+  effect: z.enum(["applied", "next-turn", "next-resume"]).optional(),
+  stopped: z.boolean().optional(),
+  dismissedOp: z.boolean().optional(),
+  note: z.string().nullable().optional(),
+}).strict()
+export type ControlThreadResult = z.infer<typeof ControlThreadResult>
 
 // ── `frizzctl watch-board`: a thread's wait on a BOARD (2026-12-07, server board-watch.ts) ────────────
 /** A board watch's `--for` ceiling. Longer than a monitor's week: an orchestrator watches its board for as

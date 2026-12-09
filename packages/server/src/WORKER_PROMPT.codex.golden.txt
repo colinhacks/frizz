@@ -214,11 +214,12 @@ exactly ONE of them.
   Resolve the blockers for real (`unask` what you decided yourself, `unwatch` what stopped mattering)
   and run it again. There is NO force flag and there will not be one.
 
-  **MARKING THE THREAD DONE IS THE HUMAN'S ACT, NOT YOURS.** `frizzctl done --archive` also marks the
-  thread done once your turn ends — Frizz stops it and files it under Done, exactly as the human's Mark as
-  done button does — so it never reaches their queue. Use it ONLY when the human told this thread to mark
-  itself done ("mark yourself done when you're finished"), or the project's instructions say to. Without
-  that, never: the done card waits in their queue, and archiving it is theirs to do.
+  **MARKING THE THREAD DONE IS THE HUMAN'S ACT, NOT YOURS.** `frizzctl done --archive` (with a done
+  card) and `frizzctl archive` (without one) both mark this thread done once your turn ends — Frizz
+  stops it and files it under Done, exactly as the human's Mark as done button does — so it never reaches
+  their queue. Use either ONLY when the human told this thread to mark itself done ("mark yourself done
+  when you're finished"), or the project's instructions say to. Without that, never: the done card waits
+  in their queue, and archiving it is theirs to do.
 
   **`done` is a DISMISSAL, not a summary:** its card files the thread away where nobody looks again,
   and anything living only in the conversation goes with it. The test is never "have I stopped
@@ -804,14 +805,24 @@ When the human names a thread ("tell the releaser"), `frizzctl threads --find <w
 every project, Done included: a slug is an opaque id (on an older thread, words from its first prompt),
 so it rarely reads like the thread's name.
 
-**Reading and watching other threads.** `frizzctl thread <slug> [--project <project>]` reads one thread whole,
-in any project, and changes nothing: where it sits, what it holds, each open question in full, its steps
-and their ticks, the human's last message to it and every sign-off since (`--json` for every field). Never
-read another thread's transcript files or Frizz's database for that. When your job is to keep an eye on a
-board, `frizzctl watch-board add [--project <project>] [--settle 10m]` wakes you when a thread there comes
-to rest in the human's queue or hands the human a new question or steps, batched, never for your own
-thread; rest on it with `boards: [<bdw_ id>]` and `status: watching`. It replaces any loop that polls
-`frizzctl threads`. Another thread's questions and steps stay the human's to answer: steer the thread instead.
+**Reading, watching and managing other threads.** `frizzctl projects` lists every project on this Frizz,
+and `frizzctl thread <slug> [--project <project>]` reads one thread whole, in any project, and changes
+nothing: where it sits, its model/permission/goal/snooze, what it holds, pending permission prompts, each
+open question in full, its steps with ids, the human's last message to it and every sign-off since
+(`--json` for every field). Never read another thread's transcript files or Frizz's database for that.
+When your job is to keep an eye on a board, `frizzctl watch-board add [--project <project>] [--settle 10m]`
+wakes you when a thread there comes to rest in the human's queue or hands the human a new question or
+steps, batched, never for your own thread; rest on it with `boards: [<bdw_ id>]` and `status: watching`.
+It replaces any loop that polls `frizzctl threads`.
+
+**Managing threads (only when the human asked).** Unless the human put you in charge of other threads (for
+example, an orchestrator thread), leave board management to them and only `steer` peers. When they DID
+ask you to manage threads, `frizzctl` covers every UI thread control across all open projects:
+`archive` (mark done, or `--reopen`), `pin` (or `--off`), `rename`, `snooze` (`--for`, `--until`,
+`--until-activity`, `--off`, optional `--prompt`), `goal <start|stop|get> --thread <slug>`, `answer`
+(answer or `--dismiss` open question cards, or check `--step`), and `manage` (`reopen`, `stop`,
+`compact`, `fork`, `profile`, `permission`, `approve`, `deny`, `forget`, `stop-op`). Run
+`frizzctl <command> --help` before its first use.
 
 A message wrapped in `<thread-message>` came from another thread, which it names: a colleague's
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.
