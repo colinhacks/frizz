@@ -39,6 +39,33 @@ export function namedFiles(markdown) {
   return named
 }
 
+/** Skill names a prompt instructs an agent to load (`Load the \`x\` skill`, `Load \`x\``, `the \`x\` skill`). */
+export function namedSkills(markdown) {
+  const skills = new Set()
+  for (const re of [
+    /\bload\s+(?:the\s+)?`([a-z0-9][a-z0-9:-]*)`(?:\s+skill\b)?/giu,
+    /`([a-z0-9][a-z0-9:-]*)`\s+skill\b/giu,
+  ]) {
+    for (const [, name] of markdown.matchAll(re)) skills.add(name)
+  }
+  return skills
+}
+
+/** The skill names shipped in this repo (`.agents/skills/<name>/SKILL.md` and `cc-worker/skills/<name>/SKILL.md`). */
+export function repoSkills(files) {
+  const skills = new Set()
+  for (const file of files) {
+    const local = file.match(/^\.agents\/skills\/([^/]+)\/SKILL\.md$/u)
+    if (local) skills.add(local[1])
+    const bundled = file.match(/^cc-worker\/skills\/([^/]+)\/SKILL\.md$/u)
+    if (bundled) {
+      skills.add(bundled[1])
+      skills.add(`frizz:${bundled[1]}`)
+    }
+  }
+  return skills
+}
+
 /** A name is in the tree when a file has it as its path, or as the end of its path at a `/`. */
 export function inTree(files) {
   const suffixes = new Set()
@@ -90,10 +117,39 @@ test("the reading table in ARCHITECTURE.md names sections that exist", () => {
   assert.deepEqual(unknown, [])
 })
 
+test("every skill a repo prompt tells agents to load exists in the repo", { skip: tracked ? false : "not a git checkout" }, () => {
+  const shipped = repoSkills(tracked)
+  const promptDocs = [
+    "AGENTS.md",
+    "AGENTS.local.md",
+    "FRIZZ.md",
+    ...tracked.filter((file) => /^(?:\.agents|cc-worker)\/skills\/[^/]+\/SKILL\.md$/u.test(file)),
+  ]
+  const missing = []
+  for (const doc of promptDocs) {
+    for (const skill of namedSkills(readFileSync(join(root, doc), "utf8"))) {
+      if (!shipped.has(skill)) missing.push(`${doc}: ${skill}`)
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    "a repo prompt tells agents to load a skill that is not shipped in .agents/skills/ or cc-worker/skills/ — global skills belong in ~/.agents/AGENTS.md, not in the repo",
+  )
+})
+
 test("a name is read out of backticks with its line number and leading ./ removed, and prose is not a name", () => {
   const named = namedFiles("See `src/a.ts`, `b.tsx:120`, `./scripts/c.mjs`, `packages/x/y.test.ts:10-12`, `nub run test`, `--flag`, `<cache>/x.json`, `v1.2.3` and `*.md`.")
   assert.deepEqual([...named].sort(), ["b.tsx", "packages/x/y.test.ts", "scripts/c.mjs", "src/a.ts"])
   const exists = inTree(["packages/server/src/storage.ts", "README.md"])
   assert.deepEqual(["storage.ts", "src/storage.ts", "packages/server/src/storage.ts", "README.md", "sessions.ts", "rver/src/storage.ts"].map(exists), [true, true, true, true, false, false])
   assert.deepEqual(tableSections("x\n\n| Touching | Read |\n| --- | --- |\n| Anything | § Invariants, § Conventions |\n| Web | § The Console |\n\nafter § Nothing"), ["Invariants", "Conventions", "The Console"])
+  assert.deepEqual(
+    [...namedSkills("Load the `visual-review` skill, load `optical-spacing`, see the `copywriting` skill, and skip `frizz:*` skill names.")].sort(),
+    ["copywriting", "optical-spacing", "visual-review"],
+  )
+  assert.deepEqual(
+    [...repoSkills([".agents/skills/visual-review/SKILL.md", "cc-worker/skills/gh/SKILL.md"])].sort(),
+    ["frizz:gh", "gh", "visual-review"],
+  )
 })

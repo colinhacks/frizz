@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Is either bundled runtime behind its vendor's latest release?
+// Is any pinned runtime behind its vendor's latest release?
 //
 //   nub scripts/check-runtime-pins.mjs            a human-readable verdict
 //   nub scripts/check-runtime-pins.mjs --json     the same thing for a script to read
 //
-// Frizz pins ONE Claude Code and ONE Codex (packages/server/src/runtimes.ts) and provisions that exact
-// binary from the vendor's own npm package. A stale pin is not a conservative one — it is a broken
+// Frizz pins ONE Claude Code, ONE Codex and ONE OpenCode (packages/server/src/runtimes.ts) and provisions
+// that exact binary from the vendor's own npm package. OpenCode's pin is fetched only on a machine with no
+// OpenCode of its own (backend/opencode-service.ts), and Antigravity has no pin at all: Frizz takes
+// whatever Google's manifest names as latest (backend/antigravity-runtime.ts), so there is nothing here
+// to watch for it. A stale pin is not a conservative one — it is a broken
 // worker: the first provisioned Claude Code refused the default model outright because a model's
 // minimum CLI is enforced server-side, and the 0.146 Codex pin could never offer gpt-6-astra because
 // the catalogue server omits a model from clients below its `minimal_client_version`. So the pin has
@@ -36,11 +39,11 @@
 // package manager.
 //
 // EXIT CODES, so a caller can branch without parsing prose:
-//   0   both pins are current
+//   0   every pin is current
 //   10  at least one pin is behind (`behind` in the JSON says which; `eligible` says which may move now)
 //   1   the check itself failed (network, registry, a shape that moved)
 
-import { CLAUDE_AGENT_SDK_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION } from "../packages/server/src/runtimes.ts"
+import { CLAUDE_AGENT_SDK_VERSION, CLAUDE_CODE_VERSION, CODEX_VERSION, OPENCODE_VERSION } from "../packages/server/src/runtimes.ts"
 
 const REGISTRY = process.env.FRIZZ_NPM_REGISTRY ?? "https://registry.npmjs.org"
 const json = process.argv.includes("--json")
@@ -52,6 +55,11 @@ const CLAUDE_PLATFORMS = [
   "win32-x64", "win32-arm64",
 ]
 const CODEX_PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64"]
+/** OpenCode's: Windows is `windows`, and every x64 takes the `-baseline` build (runtimes.ts opencodePlatformKey). */
+const OPENCODE_PLATFORMS = [
+  "darwin-arm64", "darwin-x64-baseline", "linux-x64-baseline", "linux-x64-baseline-musl", "linux-arm64", "linux-arm64-musl",
+  "windows-x64-baseline", "windows-arm64",
+]
 
 async function registry(path) {
   const response = await fetch(`${REGISTRY}/${path}`)
@@ -164,9 +172,33 @@ async function codexLine() {
   }
 }
 
+async function opencodeLine() {
+  const latest = await registry("@opencode%2Fcli/latest")
+  const version = latest.version
+  if (typeof version !== "string") throw new Error("@opencode/cli's manifest no longer carries a version")
+  const behind = compare(OPENCODE_VERSION, version) < 0
+  // One package per platform, versioned like the CLI, as Claude's are.
+  const [missing, age] = behind
+    ? await Promise.all([
+        Promise.all(OPENCODE_PLATFORMS.map(async (p) => (await published(`@opencode/cli-${p}`, version)) ? null : p)).then((r) => r.filter(Boolean)),
+        npmPublishedAt("@opencode/cli", version).then(ageVerdict),
+      ])
+    : [[], ageVerdict(undefined)]
+  return {
+    backend: "opencode",
+    pinned: OPENCODE_VERSION,
+    latest: version,
+    pinnedSdk: OPENCODE_VERSION,
+    latestSdk: version,
+    behind,
+    unpublishedPlatforms: missing,
+    ...age,
+  }
+}
+
 let lines
 try {
-  lines = await Promise.all([claudeLine(), codexLine()])
+  lines = await Promise.all([claudeLine(), codexLine(), opencodeLine()])
 } catch (err) {
   const message = err instanceof Error ? err.message : String(err)
   if (json) console.log(JSON.stringify({ ok: false, error: message }, null, 2))
@@ -190,8 +222,8 @@ if (json) {
   }, null, 2))
 } else {
   for (const line of lines) {
-    console.log(`${line.behind ? "→" : "✓"} ${line.backend.padEnd(6)} pinned ${line.pinned}`)
-    console.log(`  ${" ".repeat(7)}latest ${line.latest}`)
+    console.log(`${line.behind ? "→" : "✓"} ${line.backend.padEnd(8)} pinned ${line.pinned}`)
+    console.log(`  ${" ".repeat(9)}latest ${line.latest}`)
     if (!line.behind) continue
     if (line.unpublishedPlatforms.length > 0) {
       console.log(`  ⚠ NOT YET PUBLISHED for ${line.unpublishedPlatforms.join(", ")} — provisioning would fail there; wait for the tarballs`)
@@ -200,7 +232,7 @@ if (json) {
     if (line.unpublishedPlatforms.length > 0) console.log(`  HOLD — ${age}, but not every platform is published yet`)
     else console.log(`  ready to bump (${age}${line.belowFloor ? ", inside the 24h age gate — the install excludes it" : ""})`)
   }
-  if (behind.length === 0) console.log("\nboth pins are current.")
+  if (behind.length === 0) console.log("\nevery pin is current.")
   else if (eligible.length === 0) console.log(`\n${behind.map((l) => l.backend).join(" and ")} behind, but waiting on platform tarballs — re-check shortly.`)
   else console.log(`\nbump now: ${eligible.map((l) => l.backend).join(", ")} — see plans/runtime-pin-bumps.md for what each bump requires.`)
 }

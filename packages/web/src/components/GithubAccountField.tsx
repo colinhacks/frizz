@@ -7,6 +7,7 @@ import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { SETTINGS_DESCRIPTION } from "../lib/settingsHelp.ts"
 import { SettingsAction, SettingsRow } from "./SettingsParts.tsx"
 import { ExternalMark } from "./ui/ExternalMark.tsx"
+import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 
 // Settings → Account → GitHub: FRIZZ'S OWN read-only GitHub sign-in (server: github-credential.ts), the one the
 // PR and issue watchers, the GitHub cards and the issue picker read with. It replaced the operator's
@@ -82,7 +83,7 @@ export function GithubAccountRow({ phone }: { phone: boolean }) {
   const { account, start, cancel, signOut, startError } = useGithubSignIn()
   const data = account.data
   if (!data) {
-    return <SettingsRow phone={phone} setting="github" label="GitHub" description={account.isError ? "Couldn't read the GitHub sign-in" : "Loading…"} />
+    return <SettingsRow phone={phone} setting="github" label="GitHub" description={account.isError ? "Couldn't read the GitHub sign-in" : <AccountLineSkeleton />} />
   }
 
   if (data.signedIn) {
@@ -168,5 +169,19 @@ function DeviceCode({ code, url, onCancel }: { code: string; url: string; onCanc
         <span className="ml-auto whitespace-nowrap text-[12px] text-muted">Waiting for GitHub…</span>
       </div>
     </div>
+  )
+}
+
+// THE ACCOUNT'S LINE ON ITS WAY: a bone on the description's line, which a placeholder shows only past its
+// first 250ms (AGENTS.md § Loading states). It read "Loading…", which the local read replaced three frames
+// after Settings opened.
+const ACCOUNT_LOADER_LABEL = "Loading the GitHub sign-in"
+
+function AccountLineSkeleton() {
+  const reveal = useSkeletonReveal(ACCOUNT_LOADER_LABEL)
+  return (
+    <span role="status" aria-label={ACCOUNT_LOADER_LABEL} className="skeleton-reveal flex h-[1lh] items-center" style={reveal}>
+      <Bone className="h-2 w-40 max-w-full rounded-full" />
+    </span>
   )
 }

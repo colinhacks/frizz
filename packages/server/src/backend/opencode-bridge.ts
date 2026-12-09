@@ -8,7 +8,7 @@ import { log } from "../logging.ts"
 import { parseAcpRecord } from "./acp-transcript.ts"
 import { OpencodeHttpError, type ModelRef, type OpencodeClient } from "./opencode-client.ts"
 import { OpencodeHub, sharedOpencodeHub, type OpencodeHubListener } from "./opencode-hub.ts"
-import { OPENCODE_MIN_VERSION, opencodeNativeAvailable, opencodeVersionAtLeast } from "./opencode-service.ts"
+import { OPENCODE_MIN_VERSION, discoverOpencodeService, ensureOpencodeBinary, opencodeCommandHint, opencodeNativeAvailable, opencodeVersionAtLeast, resolveOpencode } from "./opencode-service.ts"
 import { OpencodeTranscriptWriter, opencodeChildTranscriptPath, opencodeTranscriptPath, type OpencodeSubAgentRecord } from "./opencode-transcript.ts"
 import {
   asArray, asNumber, asObject, asString, errorMessage, eventSessionId, frizzToolShape, hasOpencodeSlashCandidate, opencodeRulesOf, opencodeSessionRules, opencodeSkillAllowed, opencodeSkillsOf, opencodeSlashSkills, subagentResultText, toolContentText,
@@ -82,7 +82,8 @@ export interface OpencodeThreadRef { threadSlug: string; sessionId: string; cwd:
 export interface OpencodeTurnLiveness { sessionLive: boolean; turnActive: boolean; queued: number }
 
 const DENIED_FEEDBACK = "The person using Frizz denied this call. Do not retry it: adapt, or say what is blocked in your final message."
-const AUTH_HINT = "OpenCode needs a provider login: run `opencode auth login`, then send again."
+/** `command` is how this machine runs OpenCode in a terminal (opencode-service.ts opencodeCommandHint). */
+const authHint = (command: string): string => `OpenCode needs a provider login: run \`${command} auth login\`, then send again.`
 
 function clip(text: string, max: number): string { return text.length > max ? `${text.slice(0, max - 1)}…` : text }
 function isoFrom(ms: unknown, fallback: string): string { return typeof ms === "number" && Number.isFinite(ms) ? new Date(ms).toISOString() : fallback }
@@ -250,7 +251,7 @@ class SessionStream {
     // A failed execution repeats the error of the step that failed it.
     if (this.lastError === e.message) return
     this.lastError = e.message
-    const message = e.authNeeded ? `${AUTH_HINT}\n\n${e.message}` : e.message
+    const message = e.authNeeded ? `${authHint(opencodeCommandHint())}\n\n${e.message}` : e.message
     this.writer.append({ kind: "provider-error", at, oc, error: { message: clip(message, 2_000), ...(e.code ? { code: e.code } : {}), ...(e.retryAfterMs !== undefined ? { retryAfterMs: e.retryAfterMs } : {}) } })
     this.hooks.onError?.(message)
   }
@@ -1477,10 +1478,34 @@ export class OpencodeBridge implements OpencodeHubListener {
     return { sessionLive: this.hub.client !== undefined, turnActive: live.stream.turnOpen, queued: live.pendingSends.size }
   }
 
+  /**
+   * Bring down Frizz's own OpenCode when this machine has to start a service from it and it is not on
+   * disk yet (opencode-service.ts). Dispatch calls it before any thread state exists, so a failed download
+   * leaves no trace and the composer's toast shows the download. Nothing to do when a service is already
+   * running, whoever started it.
+   */
+  async prepare(): Promise<void> {
+    if (this.hub.client) return
+    const resolved = await resolveOpencode(this.env)
+    if (resolved.source !== "pinned" || resolved.onDisk) return
+    if (await discoverOpencodeService(this.env)) return
+    try {
+      await ensureOpencodeBinary(this.env)
+    } catch (err) {
+      throw new Error(`Could not download OpenCode: ${(err as Error).message}`)
+    }
+  }
+
   /** What the composer's picker shows. Starts the service, so only the picker for OpenCode asks. */
   async models(cwd: string): Promise<OpencodeModels> {
     const available = await opencodeNativeAvailable(this.env)
     if (!available.available) return { available: false, ...(available.version ? { version: available.version } : {}), models: [], ...(available.reason ? { error: available.reason } : {}) }
+    // Frizz's own copy, not fetched yet, and no service running that could answer: the list waits for the
+    // first thread, which brings OpenCode down under the composer's toast. A picker never starts a download.
+    if (!this.hub.client) {
+      const resolved = await resolveOpencode(this.env)
+      if (resolved.source === "pinned" && !resolved.onDisk && !(await discoverOpencodeService(this.env))) return { available: true, version: resolved.version, models: [] }
+    }
     try {
       const client = await this.connect()
       const [models, fallback] = await Promise.all([withStartupRetry(() => client.models(cwd)), withStartupRetry(() => client.defaultModel(cwd)).catch(() => undefined)])

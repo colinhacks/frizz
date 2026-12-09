@@ -273,6 +273,24 @@ test("acp-bridge: an open card is cancelled — and the agent answered cancelled
   } finally { await teardown(r) }
 })
 
+test("acp-bridge: stopping a turn answers its open card cancelled, so the agent ends the prompt at once", async () => {
+  const log = join(mkdtempSync(join(tmpdir(), "acp-log-")), "agent.jsonl")
+  const r = rig("ask-permission", { agentLog: log })
+  try {
+    await r.bridge.spawnDispatch({ threadSlug: "t1", sessionId: "s1", cwd: r.stateDir, agentId: "fake", prompt: "go", userText: "go" })
+    const scope = { projectId: "proj-1", threadSlug: "t1", sessionId: "s1" }
+    let pending = r.store.listPending(scope)
+    for (let i = 0; i < 100 && pending.length === 0; i++) { await new Promise((res) => setTimeout(res, 20)); pending = r.store.listPending(scope) }
+    assert.equal(pending.length, 1)
+    const started = Date.now()
+    assert.deepEqual(await r.bridge.interruptTurn("t1", "s1"), { interrupted: true })
+    assert.ok(Date.now() - started < 5_000, "the prompt returned on the cancelled answer, not on the stop's timeout")
+    assert.equal(r.store.listPending(scope).length, 0)
+    const outcomes = readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((f) => f.permissionOutcome)
+    assert.deepEqual(outcomes.map((f) => f.permissionOutcome), [{ outcome: "cancelled" }])
+  } finally { await teardown(r) }
+})
+
 test("acp-bridge: after the session is gone, a follow-up re-opens it with session/load when the agent can", async () => {
   const r = rig()
   try {

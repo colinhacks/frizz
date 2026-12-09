@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react"
+import { ChevronDown, ChevronUp, Inbox, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react"
 import { useSnapshot } from "valtio"
 import type { ThreadView as ThreadRow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { displayTitle, isPinned, orderQueue, queued } from "../groups.ts"
-import { useBoard, useQueueCards, useThreadSnapshot, warmTranscript } from "../hooks.ts"
+import { useBoard, useBoardThreads, useQueueCards, useThreadSnapshot, warmTranscript } from "../hooks.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { consoleCardOrder, useConsoleGroup } from "../lib/consoleBoard.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
@@ -25,7 +25,8 @@ import {
 import { store } from "../store.ts"
 import { ErrorBoundary } from "./ErrorBoundary.tsx"
 import { MissingThread } from "./MissingThread.tsx"
-import { SidePane, ThreadView } from "./lazySurfaces.tsx"
+import { QuestionsFeed, SidePane, ThreadView } from "./lazySurfaces.tsx"
+import { openQuestionCount, stepQuestionsFeed } from "../lib/questionsFeed.ts"
 import { ThreadPageZone } from "./ThreadPageZone.tsx"
 import { LastActive } from "./LastActive.tsx"
 import { EdgeKnob } from "./EdgeKnob.tsx"
@@ -138,18 +139,20 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       // ⌥↑/⌥↓ step from anywhere, a text field included, unless something took the key first: a focused
       // rail square, or a pinned row, moves itself on the same chord (ProjectRail.tsx, Sidebar.tsx), and
       // until 2026-11-30 the pane stepped as well, under the square being moved.
+      // In the questions view the same keys step from card to card (QuestionsFeed.tsx).
+      const move = (delta: 1 | -1) => (questionsInPane() ? stepQuestionsFeed(delta) : stepPane(delta))
       if (step !== 0 && e.altKey) {
         if (e.defaultPrevented) return
         e.preventDefault()
-        stepPane(step)
+        move(step)
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
       if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread || store.showShortcuts) return
       const target = e.target
       if (targetOwnsKeys(target)) return
-      if (step !== 0) stepPane(step)
-      else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !(target instanceof HTMLButtonElement)) openFirstQueued()
+      if (step !== 0) move(step)
+      else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !questionsInPane() && !(target instanceof HTMLButtonElement)) openFirstQueued()
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -218,7 +221,13 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         {/* A thread URL still settling draws its column already, loader and all (App.tsx lays the pane out
             before the board on such a landing): the board's arrival then puts the same slug in the pane, so
             the column is not remounted and its loader stays where it stood. */}
-        {shownSlug ? <PaneThread key={shownSlug} slug={shownSlug} parked={slug === null} folded={folded} wide={wide} threadPx={threadPx} /> : <PaneEmpty queue={queue} />}
+        {shownSlug ? (
+          <PaneThread key={shownSlug} slug={shownSlug} parked={slug === null} folded={folded} wide={wide} threadPx={threadPx} />
+        ) : snap.paneQuestions ? (
+          <QuestionsPane threadPx={threadPx} />
+        ) : (
+          <PaneEmpty queue={queue} />
+        )}
       </main>
     </div>
   )
@@ -411,6 +420,59 @@ function PaneEdgeToggle({ side, hidden, onToggle }: { side: "left" | "right"; hi
         side === "left" ? "-left-[12.5px] [view-transition-name:pane-edge-left]" : "-right-[12.5px] [view-transition-name:pane-edge-right]"
       }`}
     />
+  )
+}
+
+/** Is the pane showing the questions view: its address, with no thread open in it or on its way? */
+function questionsInPane(): boolean {
+  return store.paneQuestions && store.paneSlug === null && store.routeThreadSlug === null
+}
+
+// THE QUESTIONS VIEW, in the pane where a thread stands: every open question on the board as one feed
+// (QuestionsFeed.tsx, from the thread surfaces' chunk), under a header the board can draw at once. The column
+// stands where the thread's does and as wide, and the artifact rail's room beside it stays empty, so opening a
+// thread from it moves nothing but the column's content.
+function QuestionsPane({ threadPx }: { threadPx: number }) {
+  const n = openQuestionCount(useBoardThreads())
+  return (
+    <div className="flex h-full w-full">
+      <div
+        data-pane-questions
+        className="flex h-full w-full min-w-0 flex-col overflow-clip border-x border-border bg-panel"
+        style={{ maxWidth: threadPx }}
+      >
+        <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border px-3">
+          <h2 className="min-w-0 flex-1 truncate pl-1.5 text-[15px] font-semibold text-fg">
+            {n === 0 ? "No open questions" : n === 1 ? "1 question" : `${n} questions`}
+          </h2>
+          <span className="flex shrink-0 items-center text-muted-60">
+            <FeedStep delta={-1} />
+            <FeedStep delta={1} />
+          </span>
+        </div>
+        <QuestionsFeed />
+      </div>
+    </div>
+  )
+}
+
+function FeedStep({ delta }: { delta: 1 | -1 }) {
+  const keys = useShortcutContext()
+  const label = delta === 1 ? "Next question" : "Previous question"
+  const Icon = delta === 1 ? ChevronDown : ChevronUp
+  const hint = shortcutHint(delta === 1 ? "queueNext" : "queuePrevious", keys)
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={hint ? `${label} (${hint})` : label}
+      data-questions-feed-step={delta === 1 ? "next" : "previous"}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => stepQuestionsFeed(delta)}
+      className="flex size-7 items-center justify-center rounded-md outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:bg-hover"
+    >
+      <Icon size={16} />
+    </button>
   )
 }
 

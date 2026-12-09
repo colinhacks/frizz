@@ -9,6 +9,7 @@ import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { DrawerField } from "./ui/DrawerField.tsx"
 import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { BLOCK_RADIUS } from "./TranscriptCard.tsx"
+import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 
 /**
  * A TIMER'S DRAWER (2026-11-12). Its row opened nothing until then, while a shell's and a monitor's each
@@ -91,9 +92,9 @@ export function TimerSheet({
                         </DrawerField>
                       ) : null}
                     </>
-                  ) : (
-                    <p className="text-[13px] text-muted-60">{query.isLoading ? "Loading…" : ""}</p>
-                  )}
+                  ) : query.isLoading ? (
+                    <TimerReadingsSkeleton />
+                  ) : null}
                 </div>
                 <DrawerField label="Prompt">
                   <InsetCopyBlock text={timer?.prompt ?? null} label="Copy prompt">
@@ -102,7 +103,9 @@ export function TimerSheet({
                     {timer ? (
                       <div data-timer-prompt className={`md-body ${BLOCK_RADIUS} border border-border bg-inset py-3 pl-4 pr-9 text-[13px]`} dangerouslySetInnerHTML={inner} />
                     ) : (
-                      <div data-timer-prompt className={`${BLOCK_RADIUS} border border-border bg-inset px-4 py-3 text-[12px] text-muted-60`}>{query.isLoading ? "Loading…" : ""}</div>
+                      <div data-timer-prompt className={`${BLOCK_RADIUS} border border-border bg-inset py-3 pl-4 pr-9 text-[13px]`}>
+                        {query.isLoading ? <TimerPromptSkeleton /> : null}
+                      </div>
                     )}
                   </InsetCopyBlock>
                 </DrawerField>
@@ -117,6 +120,34 @@ export function TimerSheet({
 
 // A reading under a field label: when it fires, when it was set.
 const READING_CLASS = "text-[13px] text-fg/85"
+
+// THE TIMER ON ITS WAY: its Fires and Set readings and its prompt's first lines, in the places they land, in
+// the type they are set in (AGENTS.md § Loading states). They were a "Loading…" line in each place, which a
+// local read replaced two frames later; a placeholder shows nothing for its first 250ms, so it never shows
+// on a read that fast, and draws bones on one that is not.
+const TIMER_LOADER_LABEL = "Loading timer"
+
+function TimerReadingsSkeleton() {
+  const reveal = useSkeletonReveal(TIMER_LOADER_LABEL)
+  return (["Fires", "Set"] as const).map((label, i) => (
+    <div key={label} role={i === 0 ? "status" : undefined} aria-label={i === 0 ? TIMER_LOADER_LABEL : undefined} className="skeleton-reveal" style={reveal}>
+      <DrawerField label={label}>
+        <span className={`flex h-[1lh] items-center ${READING_CLASS}`}><Bone className="h-2.5 rounded-full" style={{ width: i === 0 ? 88 : 56 }} /></span>
+      </DrawerField>
+    </div>
+  ))
+}
+
+function TimerPromptSkeleton() {
+  const reveal = useSkeletonReveal(TIMER_LOADER_LABEL)
+  return (
+    <div className="skeleton-reveal leading-relaxed" style={reveal}>
+      {["94%", "61%"].map((width) => (
+        <span key={width} className="flex h-[1lh] items-center"><Bone className="h-2.5 rounded-full" style={{ width }} /></span>
+      ))}
+    </div>
+  )
+}
 
 /** "3:45 PM" today, "Fri 3:45 PM" within the week, "Nov 20, 3:45 PM" past that — in the reader's locale. */
 function clockTime(ms: number, now: number): string {

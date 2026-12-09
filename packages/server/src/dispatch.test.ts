@@ -981,6 +981,7 @@ test("antigravity dispatch normalizes bare model ids, infers backend from `antig
       calls.push({ modelId: input.modelId, effort: input.effort, permissionMode: input.permissionMode })
       return { agySessionId: `agy-${calls.length}`, model: input.modelId ?? "gemini-4-neon", effort: input.effort ?? undefined }
     },
+    prepare: async () => "/usr/local/bin/agy",
     releaseSession: () => {},
   } as unknown as AntigravityBridge
   const dispatcher = createDispatcher({
@@ -1010,6 +1011,29 @@ test("antigravity dispatch normalizes bare model ids, infers backend from `antig
   assert.equal(storage.getSession(third.slug)?.model, "antigravity:")
 })
 
+test("OpenCode and Antigravity are fetched before any thread exists, so a failed download leaves nothing behind", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-provision-dispatch-"))
+  const storage = createStorage(join(dir, "ui.db"), "proj-provision")
+  t.after(() => {
+    storage.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const spawned: string[] = []
+  const failing = (what: string) => async () => { throw new Error(`Could not download ${what}: offline`) }
+  const dispatcher = createDispatcher({
+    project: { dir, id: "proj-provision", name: "proj", label: "proj", stateDir: dir, cwdSlug: "proj" },
+    storage,
+    board: { rebuild: async () => ({ threads: [] }) } as unknown as BoardManager,
+    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, model: "opus", effort: "high" }),
+    opencodeBridge: { prepare: failing("OpenCode"), spawnDispatch: async () => { spawned.push("opencode"); return { opencodeSessionId: "oc-1" } }, releaseSession: () => {} } as never,
+    antigravityBridge: { prepare: failing("Antigravity"), spawnDispatch: async () => { spawned.push("antigravity"); return { agySessionId: "agy-1" } }, releaseSession: () => {} } as unknown as AntigravityBridge,
+  })
+  await assert.rejects(dispatcher.dispatch({ prompt: "OC", backend: "opencode" }, { backend: "opencode" }), /Could not download OpenCode: offline/)
+  await assert.rejects(dispatcher.dispatch({ prompt: "agy", backend: "antigravity" }, { backend: "antigravity" }), /Could not download Antigravity: offline/)
+  assert.deepEqual(spawned, [])
+  assert.equal(storage.allSessions().length, 0)
+})
+
 test("acp and opencode dispatch normalize bare model ids, infer backend from prefix, and never inherit Claude's settings.model", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "frizz-acp-oc-dispatch-"))
   const storage = createStorage(join(dir, "ui.db"), "proj-acp-oc")
@@ -1036,6 +1060,7 @@ test("acp and opencode dispatch normalize bare model ids, infer backend from pre
         ocCalls.push({ model: input.model })
         return { opencodeSessionId: `oc-${ocCalls.length}` }
       },
+      prepare: async () => {},
       releaseSession: () => {},
     } as never,
   })

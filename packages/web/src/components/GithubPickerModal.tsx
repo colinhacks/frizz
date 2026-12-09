@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
-import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation } from "@tanstack/react-query"
+import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowUpRight, CircleCheck, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Github, Inbox, Loader2, MessageSquare } from "lucide-react"
 import { type DispatchInput, type DispatchProfileSnapshot, type GithubBatchInput, type GithubItem } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
@@ -11,6 +11,7 @@ import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { ExternalMark } from "./ui/ExternalMark.tsx"
 import { Checkbox } from "./ui/Checkbox.tsx"
 import { GithubPromptPopover } from "./GithubPromptPopover.tsx"
+import { githubPromptDefaultsQuery } from "./GithubPromptField.tsx"
 import { SETTINGS_WRITE_KEY } from "../hooks/useSettingsAutosave.tsx"
 import { useDispatchProfile } from "../hooks/useDispatchProfile.ts"
 import { dispatchProfileGroups, dispatchProfileUpdate, dispatchProfileValue } from "../lib/dispatchPreferences.ts"
@@ -59,6 +60,9 @@ export function GithubPickerModal({ onClose }: { onClose: () => void }) {
 function GithubPicker({ onClose }: { onClose: () => void }) {
   const status = useGithubStatus()
   const phone = useIsMobile()
+  const queryClient = useQueryClient()
+  // The settings panel's default prompt, read now so the panel opens at its full height (GithubPromptField.tsx).
+  useEffect(() => void queryClient.prefetchQuery(githubPromptDefaultsQuery), [queryClient])
   // The footer row, which the settings panel hangs off (GithubPromptPopover says why).
   const footerRef = useRef<HTMLDivElement>(null)
   // ON A PHONE IT IS A PAGE WHOSE START SITS ON THE BOTTOM EDGE, and starting a batch raises a toast while it is
@@ -74,7 +78,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
   // below writes it, so choosing here also becomes the composer's next default (one profile, not a
   // picker-local copy that silently diverges). A Codex cache refresh can invalidate the saved pair
   // while the picker is open; the final revalidation below then fails closed rather than downgrading.
-  const { resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, loadError, saveProfile } = useDispatchProfile()
+  const { resolved, codexList, claudeList, acpList, firstGroup, signedOut, opencode, acp, antigravity, notInstalled, recheckInstalled, loadError, saveProfile } = useDispatchProfile()
   // A settings write still in flight — the triage prompt just edited in the settings panel, a
   // compaction window picked in the selector — must land before a batch that would read it.
   const savingSettings = useIsMutating({ mutationKey: [...SETTINGS_WRITE_KEY] }) > 0
@@ -433,6 +437,8 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
               <ProfileGridSelector
                 groups={profileGroups}
                 agentSettings
+                notInstalled={notInstalled}
+                onOpen={recheckInstalled}
                 value={resolved ? dispatchProfileValue(resolved) : undefined}
                 onValueChange={(selection) => saveProfile(dispatchProfileUpdate(selection))}
                 placeholder={loadError ? "Profile unavailable" : "Profile loading…"}

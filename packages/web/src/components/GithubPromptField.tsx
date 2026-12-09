@@ -22,6 +22,17 @@ const GH_PROMPT_TOKENS: { token: string; gloss: string }[] = [
 // from the server, the single source of truth) so the user edits from the real prompt; a stored
 // override supersedes it. Empty override = default.
 //
+/**
+ * The shipped prompt, which changes only with a new server. Read as the GitHub picker opens
+ * (GithubPickerModal), so its settings panel opens on the 14-row box rather than on "Loading defaults…",
+ * which grew by about 250px a moment later.
+ */
+export const githubPromptDefaultsQuery = {
+  queryKey: ["githubPromptDefaults"],
+  queryFn: () => rpc.githubPromptDefaults(),
+  staleTime: Infinity,
+}
+
 // ONE editor, not two. Issue and PR had a box each until 2026-08-15; the two prompts said much the same
 // thing, so "make triage more skeptical" meant the same edit twice and a pair that drifted apart.
 export function GithubPromptEditor({
@@ -33,7 +44,7 @@ export function GithubPromptEditor({
   onChange: (next: Settings, opts?: { debounce?: boolean }) => void
   rows?: number
 }) {
-  const defaults = useQuery({ queryKey: ["githubPromptDefaults"], queryFn: () => rpc.githubPromptDefaults() })
+  const defaults = useQuery(githubPromptDefaultsQuery)
   if (!defaults.data) return <div className="text-[12px] text-muted">Loading defaults…</div>
   return (
     <GithubPromptField

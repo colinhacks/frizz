@@ -15,13 +15,40 @@ export const PROVIDER_LABEL: Record<AccountBackend, string> = {
   codex: "Codex",
 }
 
+// What a dispatch may wait on a download for: the two runtimes a boot can leave for their first thread,
+// and OpenCode and Antigravity, which Frizz fetches on their first thread where the machine has none.
+export type DownloadingBackend = AccountBackend | "opencode" | "antigravity"
+const DOWNLOAD_LABEL: Record<DownloadingBackend, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity" }
+
 // The toast over a dispatch whose runtime is coming down, from what runtimes.ts reports. Undefined for
 // everything but the download itself: resolving the package takes a moment and needs no words.
-export function runtimeDownloadNote(backend: AccountBackend, progress: string | undefined): string | undefined {
+export function runtimeDownloadNote(backend: DownloadingBackend, progress: string | undefined): string | undefined {
   if (!progress?.startsWith("downloading")) return undefined
-  const label = backend === "claude" ? "Claude Code" : "Codex"
+  const label = DOWNLOAD_LABEL[backend]
   const detail = progress.slice("downloading".length).replace(/^[, ]+/u, "")
   return detail ? `Downloading ${label}: ${detail}` : `Downloading ${label}…`
+}
+
+/** What `/login` on an OpenCode or Antigravity thread says: they sign in through their own CLI, run as
+ *  `command` (the server's answer: the bare name, or the full path of the copy Frizz fetched). */
+export function agentSignInNote(backend: "opencode" | "antigravity", command: string | undefined): string {
+  return backend === "opencode"
+    ? `OpenCode signs in through its own CLI: run \`${command ?? "opencode"} auth login\``
+    : `Antigravity signs in through its own CLI: run \`${command ?? "agy"}\` and sign in there`
+}
+
+/** Ask the server how this machine runs OpenCode or Antigravity in a terminal, for agentSignInNote.
+ *  Undefined when it cannot say, and the note falls back to the bare name. */
+export async function agentCommand(
+  api: { acpAgents(): Promise<Array<{ id: string; command: string }>>; antigravityModels(input: { installedOnly: true }): Promise<{ command?: string }> },
+  backend: "opencode" | "antigravity",
+): Promise<string | undefined> {
+  try {
+    if (backend === "opencode") return (await api.acpAgents()).find((agent) => agent.id === "opencode")?.command
+    return (await api.antigravityModels({ installedOnly: true })).command
+  } catch {
+    return undefined
+  }
 }
 
 // `/login` and `/logout` are FRIZZ-OWNED aliases for the typed provider account actions — they are

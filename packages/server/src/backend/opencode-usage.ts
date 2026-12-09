@@ -89,7 +89,8 @@ export class OpencodeUsageReader {
 
   private async readNow(): Promise<OpencodeUsage> {
     const env = this.options.env ?? process.env
-    const bin = resolveOpencodeBinary(env)
+    // Frizz's own copy counts once it is on disk; a reading never fetches it.
+    const bin = await resolveOpencodeBinary(env)
     if (!bin) return { status: "unavailable", detail: "OpenCode is not installed" }
     let printed: string
     try {

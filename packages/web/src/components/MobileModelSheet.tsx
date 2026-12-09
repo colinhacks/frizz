@@ -1,6 +1,6 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import { ChevronDown, Loader2 } from "lucide-react"
+import { ArrowUpRight, ChevronDown, Loader2 } from "lucide-react"
 import {
   profileGridAllOptions,
   profileGridDisplayParts,
@@ -16,6 +16,7 @@ import {
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
 import { effortLabel } from "../lib/options.ts"
+import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
@@ -124,12 +125,14 @@ export function MobileModelSheet({
   onValueChange,
   onClose,
   upgrade,
+  notInstalled = [],
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
   onValueChange: (selection: ProfileGridSelection) => void
   onClose: () => void
   upgrade?: ProfileGridUpgrade
+  notInstalled?: readonly NotInstalledAgent[]
 }) {
   const [draft, setDraft] = useState<Partial<ProfileGridSelection>>(() => ({ ...value }))
   // Which groups are open: a grid group's "Other models", a dropdown group's whole list. Each opens on
@@ -427,6 +430,28 @@ export function MobileModelSheet({
                   <GroupMarks group={group} />
                 </div>
               )
+              // An always-named agent this machine lacks: its install link where its models would be
+              // (ProfileGridSelector InstallLinkRow).
+              if (group.install) {
+                // One font, the sheet's own; the command Frizz looks for is the desktop tooltip's to name.
+                const body = group.install.homepage
+                  ? (
+                    <>
+                      <span className="min-w-0 flex-1 truncate">Install</span>
+                      <ArrowUpRight aria-hidden size={16} style={onCapBand(16)} className="shrink-0" />
+                    </>
+                  )
+                  : <span className="min-w-0 flex-1 truncate">Not on PATH</span>
+                const installRow = "flex min-h-[48px] w-full items-baseline gap-3 px-[18px] py-3 text-[15.5px] text-muted no-underline"
+                return (
+                  <div key={group.id} className={gi > 0 ? "border-t border-border" : ""}>
+                    {heading}
+                    {group.install.homepage
+                      ? <a data-mobile-model-install={group.id} href={group.install.homepage} target="_blank" rel="noopener noreferrer" className={`${installRow} active:bg-hover`}>{body}</a>
+                      : <div data-mobile-model-install={group.id} className={installRow}>{body}</div>}
+                  </div>
+                )
+              }
               if (group.layout === "dropdown") {
                 // The desktop trigger's model: the checked one when this group holds it, else the group's
                 // configured model (ProfileGridDropdownRow).
@@ -494,6 +519,7 @@ export function MobileModelSheet({
             {groups.every((group) => profileGridAllOptions(group).length === 0) && (
               <div className="px-[18px] py-3 text-[14px] text-muted [font-variant-caps:normal]">No models available</div>
             )}
+            {notInstalled.length > 0 && <NotInstalledSection agents={notInstalled} />}
           </div>
           {/* A thread whose model has a newer edition says so under the list, where it stays in view. */}
           {upgrade && (
@@ -527,13 +553,52 @@ export function MobileModelSheet({
   )
 }
 
+// The desktop menu's foot row (ProfileGridSelector NotInstalledRow) on the phone: the same line, folded
+// like a group's "Other models", opening onto each agent linked to its install page.
+function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div data-mobile-model-not-installed className="border-t border-border">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+        className="flex min-h-[44px] w-full items-center px-[18px] text-left active:bg-hover"
+      >
+        <span className="flex min-w-0 flex-1 items-baseline gap-3 text-[14px] text-muted">
+          <span className="min-w-0 flex-1 truncate">{OTHER_AGENTS_LABEL}</span>
+          <ChevronDown aria-hidden size={16} style={onCapBand(16)} className={`${CHEVRON_TRIM} shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
+        </span>
+      </button>
+      {open && (
+        <ul aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className="pb-2">
+          {agents.map((agent) => {
+            const body = (
+              <>
+                <span className="min-w-0 flex-1 truncate">{agent.label}</span>
+                <ArrowUpRight aria-hidden size={16} style={onCapBand(16)} className="shrink-0 text-muted" />
+              </>
+            )
+            return (
+              <li key={agent.id}>
+                <a href={agent.homepage} target="_blank" rel="noopener noreferrer" className="flex min-h-[44px] w-full items-baseline gap-3 px-[18px] py-3 text-[15px] text-fg/90 no-underline active:bg-hover">{body}</a>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // What the desktop menu writes beside the provider's name, on the group's heading here. Under the group's last
 // model it read as that model's caption.
 function GroupMarks({ group }: { group: ProfileGridGroup }) {
   return (
     <>
-      {group.experimental && <ExperimentalChip className="shrink-0" />}
       {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
+      {/* Right-justified, as on the desktop menu. A missing agent says nothing beside its name: its Install row does. */}
+      {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
     </>
   )
 }
@@ -553,6 +618,8 @@ export function PhoneProfileSelector({
   disabled = false,
   runningModelLabel,
   upgrade,
+  notInstalled,
+  onOpen,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -564,6 +631,8 @@ export function PhoneProfileSelector({
   disabled?: boolean
   runningModelLabel?: string
   upgrade?: ProfileGridUpgrade
+  notInstalled?: readonly NotInstalledAgent[]
+  onOpen?: () => void
 }) {
   const [open, setOpenState] = useState(false)
   // Inside the thread bar's toolbar, keep the bar open while the sheet is up (PhoneBarHoldContext).
@@ -596,6 +665,7 @@ export function PhoneProfileSelector({
           // A sheet opened with the keyboard up closes the keyboard first (the approved design).
           if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
           setOpen(true)
+          onOpen?.()
         }}
         // 32px of chip, 44px of target.
         className="relative inline-flex h-[32px] min-w-0 max-w-full shrink items-center gap-[5px] rounded-full border border-border-strong bg-bg px-[11px] text-[13.5px] font-medium text-fg after:absolute after:inset-x-0 after:-inset-y-[6px] after:content-[''] active:bg-hover disabled:opacity-45"
@@ -617,6 +687,7 @@ export function PhoneProfileSelector({
             onValueChange={onValueChange}
             onClose={() => setOpen(false)}
             upgrade={upgrade}
+            notInstalled={notInstalled}
           />
         )}
       </SheetPresence>

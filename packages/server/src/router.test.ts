@@ -2500,6 +2500,9 @@ function antigravityHarness(turn: "idle" | "in-flight" = "idle") {
     models: async (_cwd: string, opts: unknown) => { calls.push(["models", opts]); return { available: true, models: [{ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", efforts: ["low"] }] } },
     quota: async (_cwd: string, opts: unknown) => { calls.push(["quota", opts]); return { status: "ok" as const, windows: [{ key: "gemini-weekly", label: "Gemini", usedPercent: 21, models: ["gemini-3.8-flash", ""] }] } },
     bin: () => "/usr/local/bin/agy" as string | undefined,
+    // The real bridge also counts an `agy` it can fetch; this one has only what `bin` names.
+    available: () => bridge.bin() !== undefined,
+    command: () => "agy",
     isEnding: () => false,
     isAgentAlive: () => true,
     turnLiveness: () => ({ sessionLive: true, turnActive: turn === "in-flight", autonomous: false }),
@@ -2606,10 +2609,10 @@ test("an Antigravity thread's slash commands are its agent's, and its models are
     const skills = await h.router.threadSkills.handler({ input: { slug } })
     assert.deepEqual(skills.skills.map((skill: { name: string }) => skill.name), ["compact"])
     // Whether agy is installed is answered without starting it; the list itself is the bridge's probe.
-    assert.deepEqual(await h.router.antigravityModels.handler({ input: { installedOnly: true } }), { available: true, models: [] })
+    assert.deepEqual(await h.router.antigravityModels.handler({ input: { installedOnly: true } }), { available: true, command: "agy", models: [] })
     assert.equal(calls.some(([name]) => name === "models"), false)
     bridge.bin = () => undefined
-    assert.deepEqual(await h.router.antigravityModels.handler({ input: { installedOnly: true } }), { available: false, models: [] })
+    assert.deepEqual(await h.router.antigravityModels.handler({ input: { installedOnly: true } }), { available: false, command: "agy", models: [] })
     const listed = await h.router.antigravityModels.handler({ input: { refresh: true } })
     assert.deepEqual(calls.at(-1), ["models", { refresh: true }])
     assert.equal(listed.models[0]!.id, "gemini-3.8-flash")

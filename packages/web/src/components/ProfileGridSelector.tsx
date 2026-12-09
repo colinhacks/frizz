@@ -1,5 +1,5 @@
 import * as RadixMenu from "@radix-ui/react-dropdown-menu"
-import { Check, ChevronDown, Loader2 } from "lucide-react"
+import { ArrowUpRight, Check, ChevronDown, Loader2 } from "lucide-react"
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import {
   moveProfileGridSelection,
@@ -35,6 +35,7 @@ import { PhoneProfileSelector } from "./MobileModelSheet.tsx"
 import { PROMPT_CONTROL_CELL, usePromptControlCell } from "./ui/PromptControlGroup.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { useIsMobile } from "../lib/mobile.ts"
+import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
 // picking candidate A of the version mockups: "a grade-out version after the model name in the left
@@ -104,6 +105,11 @@ type ProfileGridSelectorProps = {
   // stands alone on a panel's surface (the GitHub picker's settings) rather than in a row of controls.
   // The default transparent trigger with a half-strength border vanished into a popover's fill.
   field?: boolean
+  // The agents Frizz can run that this machine has not installed (lib/notInstalledAgents.ts), named in one
+  // quiet row at the menu's foot. The dispatch surfaces pass it; a live thread cannot change agent.
+  notInstalled?: readonly NotInstalledAgent[]
+  // Called each time the menu (or the phone's sheet) opens.
+  onOpen?: () => void
 }
 
 // ONE selector, two presentations. Below the phone breakpoint the grid popover gives way to a chip and
@@ -132,6 +138,8 @@ function DesktopProfileGridSelector({
   runningModelLabel,
   upgrade,
   field = false,
+  notInstalled = [],
+  onOpen,
 }: ProfileGridSelectorProps) {
   const joined = usePromptControlCell()
   const [open, setOpen] = useState(false)
@@ -246,6 +254,7 @@ function DesktopProfileGridSelector({
         if (next) {
           unregisterOpenRef.current = registerOpenSelect(dismissTopLayer)
           for (const group of groups) if (group.layout !== "dropdown") group.onRequestOptions?.()
+          onOpen?.()
         } else setSettingsGroup(null)
       }}
     >
@@ -295,7 +304,6 @@ function DesktopProfileGridSelector({
                 <div className="profile-grid-header sticky left-0 flex items-baseline justify-between gap-4 px-1.5 pb-1 pt-1 first:pt-0.5">
                   <RadixMenu.Label className="flex items-baseline gap-1.5 text-left font-medium tracking-[0.07em] text-muted-55">
                     {group.label}
-                    {group.experimental && <ExperimentalChip className="shrink-0" />}
                     {/* A signed-out provider's models were listed like any other's, and the first sign of
                         it was the sign-in at Send. In the heading's own line and its own small capitals,
                         at the regular weight, so the name stays the louder of the two. In ordinary case
@@ -306,6 +314,9 @@ function DesktopProfileGridSelector({
                       </span>
                     )}
                   </RadixMenu.Label>
+                  {/* At the heading's far end, where Claude Code's and Codex's settings gear sits (maintainer
+                      2026-12-08: "the experimental chip should be right justified"). */}
+                  {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
                   {agentSettings && (group.id === "claude" || group.id === "codex") && (
                     <AgentSettingsPopover
                       backend={group.id}
@@ -315,7 +326,9 @@ function DesktopProfileGridSelector({
                   )}
                 </div>
               )}
-              {group.layout === "dropdown" ? (
+              {group.install ? (
+                <InstallLinkRow label={group.label} install={group.install} typography={typography} />
+              ) : group.layout === "dropdown" ? (
                 <ProfileGridDropdownRow
                   group={group}
                   value={value}
@@ -492,6 +505,12 @@ function DesktopProfileGridSelector({
           ))}
           {selections.length === 0 && (
             <div className="px-2 py-1.5 text-muted-60">No profiles available</div>
+          )}
+          {notInstalled.length > 0 && (
+            <>
+              <RadixMenu.Separator className="my-1 h-px bg-border" />
+              <NotInstalledRow agents={notInstalled} typography={typography} />
+            </>
           )}
           {upgrade && (
             <>
@@ -752,6 +771,75 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
             </RadixMenu.SubContent>
           </RadixMenu.Portal>
         </RadixMenu.Sub>
+      )}
+    </div>
+  )
+}
+
+// An always-named agent this machine lacks (ProfileGridGroup.install): one muted cell under its grayed name,
+// where its models would be, linking to its install page. One font, the menu's own: the command Frizz looks
+// for on PATH is in the tooltip, not set beside the word in code type (maintainer 2026-12-08: "Why is install
+// in a different font than the name of the thing itself?").
+function InstallLinkRow({ label, install, typography }: {
+  label: string
+  install: NonNullable<ProfileGridGroup["install"]>
+  typography: string
+}) {
+  const cell = `${PROFILE_GRID_CELL_CLASS} w-max gap-[3px]`
+  return (
+    <div className="py-0.5 pl-[1px]">
+      {install.homepage ? (
+        <RadixMenu.Item asChild className={`${cell} no-underline`}>
+          <a data-profile-grid-install="" href={install.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${label}. Frizz runs ${install.command} from PATH`}>
+            Install
+            <ArrowUpRight aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+          </a>
+        </RadixMenu.Item>
+      ) : (
+        // An operator's own entry has no page to send anyone to.
+        <div data-profile-grid-install="" className={`${cell} cursor-default`} title={`Frizz runs ${install.command} from PATH`}>Not on PATH</div>
+      )}
+    </div>
+  )
+}
+
+// The menu's foot: the ACP agents Frizz supports that this machine lacks, folded under one quiet "Other
+// agents" heading that opens in place, as a pane of the menu itself (maintainer 2026-12-08: "should be like a
+// whole pane that expands. Not a dropdown"). Each links to its install page; the command Frizz looks for is
+// in its tooltip. Folded by default, so the grid above never grows by rows the operator cannot pick.
+function NotInstalledRow({ agents, typography }: {
+  agents: readonly NotInstalledAgent[]
+  typography: string
+}) {
+  const [open, setOpen] = useState(false)
+  const item = `flex min-w-0 cursor-pointer select-none items-center gap-[3px] rounded-md px-1.5 py-1 text-left text-fg/90 no-underline outline-none data-[highlighted]:bg-panel-2 data-[highlighted]:text-fg ${typography}`
+  return (
+    <div data-profile-grid-not-installed="">
+      <RadixMenu.Item
+        aria-expanded={open}
+        // Opening the pane keeps the menu open: it is part of the menu, not a choice.
+        onSelect={(event) => {
+          event.preventDefault()
+          setOpen((was) => !was)
+        }}
+        className="flex w-max max-w-full cursor-pointer select-none items-baseline gap-[3px] rounded px-1.5 pb-1 pt-1 text-left font-medium tracking-[0.07em] text-muted-55 outline-none data-[highlighted]:text-fg"
+      >
+        {OTHER_AGENTS_LABEL}
+        {/* On a baseline row the 12px box sits on the baseline, so its ink rode 2px above the petite caps' band
+            (measured dark and light, dsf 4, 2026-12-08); lowered 2.5px it reads on the band. */}
+        <ChevronDown aria-hidden="true" size={12} className={`shrink-0 translate-y-[2.5px] text-fg/55 transition-transform ${open ? "rotate-180" : ""}`} />
+      </RadixMenu.Item>
+      {open && (
+        <RadixMenu.Group aria-label={`${OTHER_AGENTS_LABEL}, not installed`} className="grid grid-cols-2 gap-x-2">
+          {agents.map((agent) => (
+            <RadixMenu.Item key={agent.id} asChild className={item}>
+              <a href={agent.homepage} target="_blank" rel="noopener noreferrer" title={`Install ${agent.label}. Frizz runs ${agent.command} from PATH`}>
+                <span className="min-w-0 truncate">{agent.label}</span>
+                <ArrowUpRight aria-hidden="true" size={12} className="shrink-0 translate-y-[0.5px] text-fg/55" />
+              </a>
+            </RadixMenu.Item>
+          ))}
+        </RadixMenu.Group>
       )}
     </div>
   )

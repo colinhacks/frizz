@@ -16,7 +16,7 @@ import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { draftKey, mergeIntoDraft, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { noteFailedDraftOrigin, takeSupersededFailure } from "../lib/failedDelivery.ts"
-import { parseAccountAlias } from "../lib/signIn.ts"
+import { agentCommand, agentSignInNote, parseAccountAlias } from "../lib/signIn.ts"
 import { useEagerFollowUp, type EagerFollowUpCallbacks } from "../lib/eagerComposerSubmission.ts"
 import { backendFollowUps } from "@frizz/shared"
 import { canInterruptAndSend } from "../lib/composerKeyboard.ts"
@@ -25,7 +25,7 @@ import { PhoneDoneButton, PhoneSnoozeButton, phoneRestVerb } from "./PhoneDoneBu
 import { RecurringPromptControl } from "./RecurringPromptControl.tsx"
 import type { PhoneBarApi } from "./Composer.tsx"
 import { RegisteredAnsweringContext } from "./RegisteredQuestionCards.tsx"
-import { SendScopeContext, useRecommendedPresent } from "../lib/sendScope.tsx"
+import { SendScopeContext, useRecommendedPresent, type ComposerSendOptions } from "../lib/sendScope.tsx"
 import { useStepsAnswer } from "../lib/stepsAnswer.ts"
 import { sendPlaceholder, setSendMode, useSendMode } from "../lib/sendMode.ts"
 import { QueueDismissContext, RestSnoozeInBarContext } from "../lib/threadContexts.ts"
@@ -237,11 +237,12 @@ function LocalThreadComposerBox({
   // threads the lifecycle verbs in the header serve. The phone reaches it from the header's ⋯ sheet.
   const goal = thread && thread.kind === "session" && thread.foreign !== true ? <RecurringPromptControl thread={thread as ThreadView} /> : undefined
 
-  function send(interrupt = false) {
+  function send(interrupt = false, literal = false) {
     // `/fork` and `/btw` (lib/threadCommands) take the words after them, with the comments under them,
     // somewhere other than this turn, before anything staged is taken: the answers on the cards and the
-    // ticks on the to-do list answer THIS thread, so they stay for its next send.
-    const command = forkable ? parseThreadCommand(message) : null
+    // ticks on the to-do list answer THIS thread, so they stay for its next send. Not on a `literal` send
+    // (lib/sendScope ComposerSendOptions), whose words are a note on the answers whatever they start with.
+    const command = forkable && !literal ? parseThreadCommand(message) : null
     if (command) {
       if (!command.text && !(transcriptComments?.comments.length)) {
         showToast(command.name === "fork" ? "Type the fork's first message after /fork" : "Type the question after /btw")
@@ -252,33 +253,32 @@ function LocalThreadComposerBox({
       return
     }
     const text = message.trim()
-    // The answers staged on the cards ride this send, on the desktop box only: the phone bar's answers
-    // go through its own sheet (PhoneQuestionCards), which this bar never registered a send for.
-    const answers = phoneBar ? null : registered?.take() ?? null
-    const fenced = phoneBar ? null : scope?.takeFenced() ?? null
-    // The ticks on the list ride this send on the phone too, and the list's own Send there is this same
-    // send (`scope.reply`, below), so whichever is pressed, the ticks and the words leave as one reply. A
-    // tick report is an ordinary follow-up, so it has none of the race that keeps the questions' answers
-    // on their own sheet (RegisteredAnswerSheet `ReviewFooter`).
+    // The answers staged on the cards ride this send on every surface, the phone bar's included: a phone
+    // picks them in its answer sheet (RegisteredAnswerSheet), whose Send is this same send (`scope.reply`,
+    // below), so the picks and the words typed here leave as one turn, as on the desktop. Until 2026-12-09
+    // the phone bar left them behind: its placeholder said "Add a note to send with your answer…" and the
+    // words went alone, a turn ahead of the answers.
+    const answers = registered?.take() ?? null
+    const fenced = scope?.takeFenced() ?? null
+    // The ticks on the list ride this send too, and the list's own Send on a phone is this same send, so
+    // whichever is pressed, the ticks and the words leave as one reply.
     const steps = stepsAnswer.take()
     const commentsWaiting = (transcriptComments?.comments.length ?? 0) > 0
     if (!text && !answers && !fenced && !steps && !commentsWaiting) return
     // `/login` / `/logout` are frizz-owned account actions for THIS thread's backend — invoked
     // locally, never delivered to the worker as a prompt (a leading slash is not a stable provider
     // command transport across the live-paste vs dead-resume lifecycles).
-    const alias = commentsWaiting ? null : parseAccountAlias(text)
+    const alias = commentsWaiting || literal ? null : parseAccountAlias(text)
     if (alias) {
       clearMessage()
       if (thread?.backend === "acp") {
         showToast("An ACP agent signs in through its own CLI — Frizz holds no account for it")
         return
       }
-      if (thread?.backend === "opencode") {
-        showToast("OpenCode signs in through its own CLI: run `opencode auth login`")
-        return
-      }
-      if (thread?.backend === "antigravity") {
-        showToast("Antigravity signs in through its own CLI: run `agy` and sign in there")
+      if (thread?.backend === "opencode" || thread?.backend === "antigravity") {
+        // Either may be the copy Frizz fetched, which is on nobody's PATH, so the server names the command.
+        const backend = thread.backend
+        void agentCommand(rpc, backend).then((command) => showToast(agentSignInNote(backend, command)))
         return
       }
       const backend: AccountBackend = thread?.backend === "codex" ? "codex" : "claude"
@@ -439,9 +439,9 @@ function LocalThreadComposerBox({
   const composerHandle = phoneBar ? undefined : scope?.composer
   const replyHandle = scope?.reply
   useEffect(() => {
-    const run = () => {
+    const run = (options?: ComposerSendOptions) => {
       if (uploadingRef.current) showToast("An attachment is still uploading — send once it lands")
-      else sendRef.current()
+      else sendRef.current(false, options?.literal === true)
     }
     composerHandle?.set(run)
     replyHandle?.set(run)

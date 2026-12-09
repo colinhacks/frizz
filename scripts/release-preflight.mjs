@@ -26,7 +26,7 @@
 //               unchanged (scripts/lib/shell-bundle-diff.mjs)
 //   lockfile    the pnpm that release.yml pins accepts the lockfile as frozen
 //   ci          the checks GitHub ran on this commit
-//   pins        the bundled Claude Code and Codex are current (scripts/check-runtime-pins.mjs)
+//   pins        the bundled Claude Code, Codex and OpenCode are current (scripts/check-runtime-pins.mjs)
 //   approvals   both release environments still require the maintainer and admit `release` only
 //   notes       every version served since the rule has a GitHub release
 //   ships       what is on this commit and not yet on `release`, by kind
@@ -336,10 +336,13 @@ async function main(argv) {
     const result = spawnSync("nub", [path.join(here, "check-runtime-pins.mjs"), "--json"], { cwd: root, env, encoding: "utf8", timeout: 120_000 });
     const report = JSON.parse(result.stdout);
     if (!report.ok) throw new Error(report.error);
-    if (report.behind.length === 0) return say("✓", "pins", `${report.runtimes.map((line) => `${line.backend} ${line.pinned}`).join(" and ")} are the latest`);
+    if (report.behind.length === 0) return say("✓", "pins", `${report.runtimes.map((line) => `${line.backend} ${line.pinned}`).join(", ")} are the latest`);
     for (const line of report.runtimes.filter((entry) => entry.behind)) {
       const waiting = line.unpublishedPlatforms.length > 0;
-      say(waiting ? "!" : "✖", "pins", `${line.backend} is pinned at ${line.pinned} and ${line.latest} is out${waiting ? `, not yet published for ${line.unpublishedPlatforms.join(", ")}` : ": bump it and land the bump first (plans/runtime-pin-bumps.md)"}`);
+      // OpenCode ships every couple of days and its pin runs only where the machine has no OpenCode of its
+      // own, so a release does not wait on it: it warns, and the releaser bumps it when the probe passes.
+      const blocks = !waiting && line.backend !== "opencode";
+      say(blocks ? "✖" : "!", "pins", `${line.backend} is pinned at ${line.pinned} and ${line.latest} is out${waiting ? `, not yet published for ${line.unpublishedPlatforms.join(", ")}` : blocks ? ": bump it and land the bump first (plans/runtime-pin-bumps.md)" : ": bump it when the live probe passes on it (plans/runtime-pin-bumps.md)"}`);
     }
   });
 

@@ -265,19 +265,19 @@ DOM, not by reasoning about it.
 
 ---
 
-## Rule 4b — HORIZONTAL rhythm is the same problem, and it has its own skill
+## Rule 4b — HORIZONTAL rhythm is the same problem
 
 Everything above measures ink to place a mark VERTICALLY against text. The identical box-vs-ink gap
 opens sideways the moment two marks sit next to each other: `gap` spaces boxes, and a bare glyph in a
 hover square carries several px of dead space that a bordered or filled button does not. One uniform
 `gap-1.5` drew ink distances from 5.78px to 20.50px on a single footer strip.
 
-**Load `optical-spacing` whenever you set or judge the spacing of a ROW of controls** — an icon strip,
+**Measure horizontal ink gaps with `scripts/ink-gaps.mjs` whenever you set or judge the spacing of a ROW of controls** — an icon strip,
 a button rail, a footer of mixed glyphs and pills, or any "the spacing looks inconsistent" report on a
-strip whose CSS is provably uniform. It carries the ink-gap instrument (this file's `ink-pixels.mjs`
-scans one center row and cannot measure gaps — the repo's copy is `scripts/ink-gaps.mjs`), the
-negative-margin fix, and the pen-width rule for matching perceived WEIGHT, which no color token can
-fix. It is a GLOBAL skill, so it is available outside this repo too.
+strip whose CSS is provably uniform. (This file's `ink-pixels.mjs` scans one center row and cannot
+measure gaps; `scripts/ink-gaps.mjs` unions every row of each mark's clip and reports adjacent ink gaps
+plus mean ink contrast.) Trim excess box padding with negative margins on individual marks, and match
+perceived stroke WEIGHT, which no color token can fix.
 
 ---
 
@@ -310,7 +310,7 @@ Useful geometry assertions to run alongside the ink measurement:
 - [ ] Screenshot captured at a scale where the detail is judgeable, and **read back and critiqued by you**
 - [ ] Narrow-width shot too; no overlap, clipping, or escape
 - [ ] Every icon-beside-text pair ink-measured, corrected per glyph, residual re-measured to ~0
-- [ ] If the change is a ROW of marks, its horizontal rhythm measured too — `optical-spacing`
+- [ ] If the change is a ROW of marks, its horizontal rhythm measured too (`scripts/ink-gaps.mjs`)
 - [ ] Corrections in `em`, proven to scale by re-measuring at a different size
 - [ ] New glyph tone/size compared against the sibling it sits beside (computed values, not eyeball)
 - [ ] If the pattern exists in a real product, the real one was measured and mirrored

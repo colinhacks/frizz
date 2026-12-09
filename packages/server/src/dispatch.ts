@@ -1286,6 +1286,10 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
           throw new Error(`Could not download ${kind === "claude" ? "Claude Code" : "Codex"}: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
+      // OpenCode and Antigravity come down here too, on a machine with none of its own (Frizz fetches
+      // them on their first thread, never at boot): each bridge says whether it has to.
+      if (kind === "opencode") await deps.opencodeBridge?.prepare()
+      if (kind === "antigravity") await deps.antigravityBridge?.prepare()
       // Codex needs the `codex` executable, not just a credential. Probe it here, in the same
       // zero-trace window as the auth preflight, so a missing binary fails with an actionable message
       // BEFORE any scratchpad/registry state is created — instead of proceeding to a deep app-server

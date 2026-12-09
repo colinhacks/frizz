@@ -5,7 +5,7 @@ import { Link, useLocation } from "react-router"
 import { CountBadge, countBadgeWidth } from "./CountBadge.tsx"
 import { pauseWhileOffscreen } from "../lib/offscreenPause.ts"
 import { isGridAddress } from "../lib/router.ts"
-import type { ProjectCard, ProjectRailCounts, Settings } from "@frizz/shared"
+import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { activeBandThread, boardAskThread, boardQueuedThread, PROJECT_ICON_EXTENSIONS } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
@@ -39,8 +39,7 @@ import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
 import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
-import { useProjectRailCanStand, useProjectRailLabeled, useProjectRailShowing, type ProjectRailStyle } from "../lib/projectRail.ts"
-import { settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
+import { useProjectRailCanStand, useProjectRailLabeled, useProjectRailShowing, useSetProjectRailShown, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { EdgeKnob } from "./EdgeKnob.tsx"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
@@ -716,7 +715,13 @@ export function useProjectIconChange(project: ProjectCard): {
   // cancelled pick fires nothing at all, so the next pick simply replaces it.
   const afterUpload = useRef<(() => void) | null>(null)
   const queryClient = useQueryClient()
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["projectsList"] })
+  // The icon list too (ProjectChoices.tsx), which is keyed on the icon's bytes and fresh for 30s: an upload of
+  // the very file already pinned from the repository keeps that key, and would leave the list ticking the
+  // pinned row and ignoring a tap on it (Pullfrog on colinhacks/frizz#269).
+  const invalidate = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["projectsList"] }),
+    queryClient.invalidateQueries({ queryKey: ["projectIconChoices", project.id] }),
+  ])
   // A toast, not an inline line: the menu has closed by the time a pick or an upload fails, and the
   // project's icon cell has no room for a paragraph.
   const report = (cause: unknown) => showToast(cause instanceof Error ? cause.message : String(cause), { duration: 7000 })
@@ -1206,9 +1211,6 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
   )
 }
 
-/** This page's settings entry: what the rail reads (lib/projectRail.ts) and what the toggle below writes. */
-const SETTINGS_KEY = settingsQuery(undefined).queryKey
-
 /**
  * SHOW OR HIDE THE PROJECT SIDEBAR (maintainer 2026-12-07: "We should probably add some way to hide the
  * project sidebar"): the knob on its line that every column hides with (EdgeKnob.tsx), wherever the rail
@@ -1218,18 +1220,13 @@ const SETTINGS_KEY = settingsQuery(undefined).queryKey
  * edge, the line the rail would stand on, with the dot inside the window and the open knob 2px in from it.
  * It led the status row for a day (maintainer 2026-12-08: "shouldn't be to the upper left of the prompt box").
  *
- * It flips the machine setting Settings' "Project sidebar" sets, and Off keeps the style for when the rail
- * comes back. It writes the latest settings the cache holds, read at the click, never a draft held since it
- * mounted: every save is a WHOLE Settings object, and a draft seeded an hour ago would put back everything
- * changed in Settings since. The rail reads the same cache entry, so it is written first and the rail goes
- * on the click, not a round trip later.
+ * It shows or hides the rail on THIS page, and the address says so (lib/projectRail.ts PROJECTS_PARAM), so a
+ * reload, Back or a copied link keeps it. Settings' "Project sidebar" is what every page starts from, and the
+ * knob leaves it alone: it flipped that machine setting until 2026-12-08, which hid the rail in every tab.
  */
 export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
   const canStand = useProjectRailCanStand()
-  const queryClient = useQueryClient()
-  // Both places are the layout's, outside every <ProjectScope>, so its saves and the entry it writes are this
-  // page's, the same `["settingsGet"]` the rail reads.
-  const { queue } = useSettingsAutosave()
+  const setShown = useSetProjectRailShown()
   if (!canStand) return null
   return (
     <EdgeKnob
@@ -1237,13 +1234,7 @@ export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
       label={shown ? "Hide project sidebar" : "Show project sidebar"}
       side="right"
       data-project-rail-toggle={shown ? "shown" : "hidden"}
-      onToggle={() => {
-        const current = queryClient.getQueryData<Settings>(SETTINGS_KEY)
-        if (!current) return
-        const next = { ...current, projectRail: !shown }
-        queryClient.setQueryData<Settings>(SETTINGS_KEY, next)
-        queue(next)
-      }}
+      onToggle={() => setShown(!shown)}
       // Shown, the dot is centered on the nav's border, its outermost pixel, as the pane's knobs are on theirs,
       // but the button reaches only OUTWARD, 13px over the page: inside the line stand the rail's own rows and
       // squares, each of which owns the column's full width (railSettings.e2e.test.ts scanColumn), and a click

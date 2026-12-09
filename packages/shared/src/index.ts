@@ -150,7 +150,9 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // GPT-5.5 alone while the browser's fallback included the current generation, so an older Codex app
 // rewriting the machine-wide cache made a model visible in one tab and unavailable in another.
 // Keep the order/defaults in step with the pinned runtime's catalogue when that runtime moves.
-// Re-read from codex-cli 0.174.0 on 2026-12-03: the served catalogue now hides gpt-5.6-sol and
+// Re-read from codex-cli 0.175.0 on 2026-12-08: identical in every field to 0.174.0's, and 0.175.0 compiles
+// in the same bundled list as 0.174.0.
+// 0.174.0's of 2026-12-03: the served catalogue now hides gpt-5.6-sol and
 // gpt-5.6-terra (visibility "hide", so the live picker drops them too), which is why the mirror no longer
 // lists them. The account is served that, not the build: 0.173.0 refreshed to the same list that day, and
 // 0.174.0 compiles in the same bundled list as 0.173.0. Every other row is as before.
@@ -168,7 +170,7 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // cache's display names are hyphenated except Terra's; the mirror keeps them all spaced); defaults vary
 // by model generation. gpt-5.5, hidden since 0.161.0 (visibility "hide", so the live picker dropped it
 // too), has been gone from the catalogue since 0.163.0, which is why the mirror does not list it.
-export const CODEX_MODELS_FALLBACK_VERSION = "0.174.0"
+export const CODEX_MODELS_FALLBACK_VERSION = "0.175.0"
 export const CODEX_MODELS_FALLBACK: CodexModel[] = [
   { slug: "gpt-6.2-sol", displayName: "GPT-6.2 Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
   { slug: "gpt-6.2-astra", displayName: "GPT-6.2 Astra", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
@@ -181,16 +183,24 @@ export const CODEX_MODELS_FALLBACK: CodexModel[] = [
 ]
 
 // An Agent Client Protocol agent Frizz can launch (server/backend/acp-agents.ts). `available` means
-// its executable was found on the server's PATH; the composer lists only those, as `acp:<id>` models.
+// its executable was found on the server's PATH, or, for OpenCode, that Frizz fetches its own copy on the
+// first thread (`provisioned`); the composer lists only those.
 export const AcpAgent = z.object({
   id: z.string(),
   label: z.string(),
+  // How to run it in a terminal: the name looked up on PATH, or the full path of the copy Frizz fetched.
   command: z.string(),
   available: z.boolean(),
+  // Available only because Frizz fetches its own OpenCode (server/backend/opencode-service.ts): nobody
+  // installed one here, so it is not what a machine with no saved profile opens on.
+  provisioned: z.boolean().optional(),
   // True when this agent runs on Frizz's native backend here instead (OpenCode at or above the minimum
   // version): the composer lists it there and not among the ACP agents, and an existing `acp:<id>` thread
   // stays on ACP and keeps its label from this entry.
   native: z.boolean().optional(),
+  // The vendor's page for installing it, which the model menu links an agent this machine lacks to.
+  // Absent on an operator's own `settings.acpAgents` entry.
+  homepage: z.string().optional(),
 })
 export type AcpAgent = z.infer<typeof AcpAgent>
 
@@ -270,10 +280,18 @@ export const AntigravityModel = z.object({
   defaultEffort: z.string().optional(),
 })
 export type AntigravityModel = z.infer<typeof AntigravityModel>
+/** The Antigravity CLI's executable, which the server looks for on PATH and the model menu names when it is missing. */
+export const ANTIGRAVITY_COMMAND = "agy"
+/** Where the Antigravity CLI (`agy`) is installed from: the server's not-installed error and the model
+ *  menu's list of agents this machine lacks both point here. */
+export const ANTIGRAVITY_INSTALL_URL = "https://antigravity.google/docs/cli"
 /** What the composer learns about Antigravity on this machine: whether `agy` is installed, what the
  *  signed-in account's plan offers, and why the list is empty when it is. */
 export const AntigravityModels = z.object({
+  /** `agy` is on this machine, or Frizz fetches Google's build on the first thread. */
   available: z.boolean(),
+  /** How to run this machine's `agy` in a terminal, to sign in: `agy`, or the full path of Frizz's copy. */
+  command: z.string().optional(),
   version: z.string().optional(),
   defaultModel: z.string().optional(),
   /** The plan the account is on, in Antigravity's words ("Google AI Pro"). */
@@ -282,8 +300,9 @@ export const AntigravityModels = z.object({
   error: z.string().optional(),
 })
 export type AntigravityModels = z.infer<typeof AntigravityModels>
-/** `installedOnly` asks whether `agy` is on the server's PATH and nothing else: the answer starts no CLI
- *  and lists no models, so a model menu may ask it on every open. */
+/** `installedOnly` asks whether Antigravity can run here (`agy` on the server's PATH or in its runtimes, or
+ *  fetchable on the first thread) and nothing else: the answer starts no CLI and lists no models, so a model
+ *  menu may ask it on every open. */
 export const AntigravityModelsInput = z.object({ refresh: z.boolean().optional(), installedOnly: z.boolean().optional() }).strict()
 export type AntigravityModelsInput = z.infer<typeof AntigravityModelsInput>
 /** `force` skips the server's held reading: the gauge's click, never its poll. */

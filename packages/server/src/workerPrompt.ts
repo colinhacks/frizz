@@ -1107,6 +1107,13 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 //     three credential asks under one setup, belong together, and without the sentence the rule asks for
 //     filler prose between them.
 //
+// EVERY QUESTION IS SELF-CONTAINED (2026-12-08). Maintainer, asking for a queue that shows every open
+// question as a card: *"we need to really tweak the prompting to make it clear that every question block
+// should be self-contained."* That queue draws each card under its thread's title and nothing else, so a
+// card that leans on the message around it ("the diffs are above", "this PR", a lane named mid-effort)
+// cannot be answered there. "Each question must stand alone" said it in a clause; this is its own heading,
+// with the three places a card leaks named. Not yet measured on real models.
+//
 // A RECOMMENDATION SAYS WHY, IN ITS OWN TEXT (2026-11-23). Maintainer: *"Despite Frizz confidently adding a
 // recommended chip to lots of question answers, I feel like it rarely does a good job of explaining why
 // certain things are recommended or not … The model needs to justify its recommendations. It can be
@@ -1198,11 +1205,19 @@ upload: ECONNRESET after 100ms (attempt 1 of 5)
 \`\`\`
 \`\`\`\`
 
-Each question must stand alone: the specific question on ONE line, options each with a one-line
-trade-off, and enough context to answer cold. The card lists the options in the order you
-give them, so put the one you would take FIRST and mark it \`recommended: true\`; mark exactly one —
-except on a \`multi\`, where the mark goes on EVERY option you would tick, since one mark alone reads
-as "pick only this".
+**EVERY QUESTION IS SELF-CONTAINED: THE CARD IS ALL THE HUMAN HAS WHEN THEY ANSWER IT.** Frizz gathers
+every thread's open questions into one queue the human answers top to bottom, each card under nothing but
+its thread's title: not your message, not your transcript, not your other cards. So the \`question:\` line
+names its subject outright (\`acme/app#391\`, the settings store, the nightly digest; never "this PR", "the
+fix" or "it"), the context below the \`---\` carries every fact the choice turns on, and each option says
+what happens if it is picked. Nothing in the card points outside it: not "above", not "as discussed", not
+"the second approach", not a name you coined while working. Read it as someone who has never seen this
+thread would. If they could not answer it from the card alone, it is not finished.
+
+The specific question goes on ONE line, and each option carries a one-line trade-off. The card lists the
+options in the order you give them, so put the one you would take FIRST and mark it
+\`recommended: true\`; mark exactly one — except on a \`multi\`, where the mark goes on EVERY option you
+would tick, since one mark alone reads as "pick only this".
 
 **A RECOMMENDATION SAYS WHY, IN ITS OWN TEXT.** A recommended option's \`description\` justifies it: what
 makes it beat the others here — the fact, the cost or the risk that tips it, in the human's terms, in a

@@ -13,7 +13,11 @@
 // A prompt's text picks what the turn does:
 //   SLOW          streams numbers until cancelled, or until a later prompt says STOP_NOW
 //   BACKGROUND    starts a daemon command, ends the turn, then reports the command and speaks UNPROMPTED
-//   RUN: <cmd>    asks permission for `run_command <cmd>` and runs nothing; the reply says what was decided
+//   RUN: <cmd>    asks permission for `run_command <cmd>` and runs nothing; the reply says what was decided.
+//                 It asks under `--dangerously-skip-permissions` too, as agy 1.5.27 does when a `PreToolUse`
+//                 hook answers `ask`. With DELAY on an earlier line, it asks 200ms into the turn
+//   RUN2: <cmd>   the same, twice: the second ask follows the first call's closing frame at once, so a prompt
+//                 sent on that frame reaches the agent while it is asking again
 //   ASK           asks a two-question form through `elicitation/create`
 //   /compact      returns `end_turn` with no frames, as agy's own does
 //   ECHO <word>   a usage reading, then the answer "ECHO <word>": no tool, and a final text per turn
@@ -26,7 +30,9 @@
 //   anything else a thought, one `run_command`, the answer "PONG", a usage reading
 //
 // A prompt that arrives while another is in flight STEERS it: the earlier prompt's response returns at
-// once and the later one's is the turn's end.
+// once and the later one's is the turn's end. One that arrives while a permission or question waits on
+// its answer is refused with -32603, in agy 1.5.27's words; 300ms late when the prompt says LATE, and
+// as a different internal failure, 300ms late, when it says BROKEN.
 //
 // FAKE_AGY_LOG, when set, receives one JSON line per inbound frame (and one for the launch arguments), so
 // a test can assert what the bridge actually sent.
@@ -58,10 +64,12 @@ if (process.argv[2] === "-p") {
 
 let nextOutId = 1
 const pendingOut = new Map()
+let asking = 0
 const ask = (method, params) => {
   const id = `agy-${nextOutId++}`
+  asking++
   out({ jsonrpc: "2.0", id, method, params })
-  return new Promise((resolve) => pendingOut.set(id, resolve))
+  return new Promise((resolve) => pendingOut.set(id, (answer) => { asking--; resolve(answer) }))
 }
 
 // The free plan's shape: one Gemini model with thinking levels, one third-party model with none.
@@ -98,6 +106,9 @@ async function runPrompt(sessionId, s, prompt) {
   if (prompt.trim() === "/compact") return endTurn(sessionId, s, { stopReason: "end_turn" })
   const echo = /^ECHO (\S+)$/m.exec(prompt)?.[1]
   if (echo) {
+    // A model takes a moment to start. An answer sent at once can share one read with the return of the
+    // prompt this one followed, an interleaving the real agent's latency never produces.
+    await sleep(10)
     notify(sessionId, { sessionUpdate: "usage_update", used: 1000, size: 1000000 })
     notify(sessionId, { sessionUpdate: "agent_message_chunk", content: text(`ECHO ${echo}`) })
     return endTurn(sessionId, s, { stopReason: "end_turn" })
@@ -198,18 +209,23 @@ async function runPrompt(sessionId, s, prompt) {
     notify(sessionId, { sessionUpdate: "usage_update", used: 1700, size: 1000000 })
     return
   }
-  const run = /^RUN: (.+)$/m.exec(prompt)?.[1]
-  if (run) {
-    // A call's id is its own: the bridge reads a second closing frame for one as a repeat, not a new call.
-    const callId = `call_run_${++callSeq}`
-    const toolCall = { toolCallId: callId, name: "run_command", title: run, kind: "execute", status: "pending", rawInput: { CommandLine: run, WaitMsBeforeAsync: 5000, toolSummary: "Running a command" } }
-    notify(sessionId, { sessionUpdate: "tool_call", ...toolCall, status: "in_progress" })
-    notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: "pending" })
-    const answer = await ask("session/request_permission", { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] })
-    const outcome = answer.result?.outcome
-    record({ permissionOutcome: outcome })
-    const allowed = outcome?.outcome === "selected" && outcome.optionId === "allow"
-    notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: allowed ? "completed" : "failed", rawOutput: allowed ? commandOutput("ran\r\n") : { output: "" } })
+  const runs = /^RUN(2?): (.+)$/m.exec(prompt)
+  if (runs) {
+    const run = runs[2]
+    if (prompt.includes("DELAY")) await sleep(200)
+    let allowed = false
+    for (let i = 0; i < (runs[1] ? 2 : 1); i++) {
+      // A call's id is its own: the bridge reads a second closing frame for one as a repeat, not a new call.
+      const callId = `call_run_${++callSeq}`
+      const toolCall = { toolCallId: callId, name: "run_command", title: run, kind: "execute", status: "pending", rawInput: { CommandLine: run, WaitMsBeforeAsync: 5000, toolSummary: "Running a command" } }
+      notify(sessionId, { sessionUpdate: "tool_call", ...toolCall, status: "in_progress" })
+      notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: "pending" })
+      const answer = await ask("session/request_permission", { sessionId, toolCall, options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] })
+      const outcome = answer.result?.outcome
+      record({ permissionOutcome: outcome })
+      allowed = outcome?.outcome === "selected" && outcome.optionId === "allow"
+      notify(sessionId, { sessionUpdate: "tool_call_update", toolCallId: callId, name: "run_command", status: allowed ? "completed" : "failed", rawOutput: allowed ? commandOutput("ran\r\n") : { output: "" } })
+    }
     notify(sessionId, { sessionUpdate: "agent_message_chunk", content: text(allowed ? "ALLOWED" : "DENIED") })
     notify(sessionId, { sessionUpdate: "usage_update", used: 1200, size: 1000000 })
     return endTurn(sessionId, s, { stopReason: "end_turn" })
@@ -313,6 +329,17 @@ async function handle(msg) {
       const s = sessions.get(p.sessionId)
       if (!s) return fail(-32602, "unknown session")
       const prompt = (p.prompt ?? []).map((b) => b.text ?? "").join("")
+      if (s.promptId !== undefined && asking && prompt.includes("BROKEN")) {
+        // An internal failure of another kind, under the same code, after the card has closed.
+        await sleep(300)
+        return fail(-32603, "model stream error")
+      }
+      if (s.promptId !== undefined && asking && prompt.includes("LATE")) {
+        // The refusal lags: the card it was refused for can close before it arrives.
+        await sleep(300)
+        return fail(-32603, `Can't add this prompt to session ${p.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
+      }
+      if (s.promptId !== undefined && asking) return fail(-32603, `Can't add this prompt to session ${p.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
       if (s.promptId !== undefined) {
         // A steer: the earlier prompt returns now, the work goes on, and this prompt's response ends it.
         out({ jsonrpc: "2.0", id: s.promptId, result: { stopReason: "end_turn" } })

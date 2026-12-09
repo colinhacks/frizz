@@ -1,10 +1,11 @@
 import { spawn as spawnProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import type { AntigravityModel, AntigravityModels, PermissionMode, ProviderQuota } from "@frizz/shared"
+import { ANTIGRAVITY_INSTALL_URL, type AntigravityModel, type AntigravityModels, type PermissionMode, type ProviderQuota } from "@frizz/shared"
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import { log } from "../logging.ts"
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
-import { findOnPath } from "./acp-agents.ts"
+import { leaseRuntime } from "../runtime-lease.ts"
+import { antigravityCommand, antigravityProvisionable, ensureAntigravityBin, resolveAntigravityBin } from "./antigravity-runtime.ts"
 import { buildAcpPermissionInteraction } from "./acp-bridge.ts"
 import { daemonAcpHost, directAcpHost, liveAcpDaemonRecord, stopAcpDaemon, type AcpHost } from "./acp-host.ts"
 import { AcpConnection, AcpConnectionClosed, AcpRemoteError, AcpRequestError, spawnAcpChild, type AcpSpawn } from "./acp-rpc.ts"
@@ -60,7 +61,8 @@ export interface AntigravityBridgeOptions {
   interactions?: InteractionStore
   /** The operator's environment; filtered through inheritWorkerEnvironment before the child sees it. */
   env?: NodeJS.ProcessEnv
-  /** Where `agy` is. Default: found on PATH at each open. */
+  /** Where `agy` is. Default: the person's own on PATH, else the copy Frizz fetched (antigravity-runtime.ts),
+   *  resolved at each open; with neither, the first open fetches one. A test that names a bin fetches nothing. */
   bin?: () => string | undefined
   /** Test seam: a plain child per open, no daemon, no reattach (wrapped as `directAcpHost`). */
   spawn?: AcpSpawn
@@ -70,6 +72,9 @@ export interface AntigravityBridgeOptions {
   contractFor?: (threadSlug: string, sessionId: string) => string | undefined
   /** Called whenever a turn starts or ends, so the board can refresh without polling. */
   onStatusChange?: () => void
+  /** A session the bridge reopened by itself landed on another Antigravity session id (the old one could
+   *  not be resumed): the caller pins it, as it does with the id `followUp` returns. */
+  onSessionPinned?: (input: { threadSlug: string; sessionId: string; agySessionId: string }) => void
   now?: () => Date
   initializeTimeoutMs?: number
   /** How long streamed text sits before it is flushed as a transcript record. */
@@ -188,6 +193,10 @@ interface ToolMeta {
   turn?: Turn
 }
 
+/** agy's refusal of a prompt sent while it waits on a card (1.5.27): "the running prompt is waiting for a
+ *  permission or question answer; answer it or send session/cancel, then send this prompt again". */
+const CARD_WAIT_REFUSAL = /waiting for a permission or question answer/i
+
 interface Live {
   slug: string
   sessionId: string
@@ -209,6 +218,14 @@ interface Live {
   turn?: Turn
   messageSeq: number
   cards: Map<string, PendingCard>
+  /** Prompts written to the transcript but not yet sent, because a card was open when they came. */
+  held: string[]
+  /** How many prompts the agent has refused and handed back to `held` since it was last released: each
+   *  goes back in the order it was sent, ahead of words typed after it. */
+  requeued: number
+  /** Cards raised on this attachment, ever: a prompt refused after one was raised since it was sent was
+   *  refused for that card, even when the card has closed by the time the refusal arrives. */
+  cardsRaised: number
   tools: Map<string, ToolMeta>
   /** The slash commands the agent last listed for this session (`available_commands_update`). */
   commands: Array<{ name: string; description: string }>
@@ -225,7 +242,9 @@ interface Live {
   restartOwed: boolean
 }
 
-const AUTH_HINT = `${ANTIGRAVITY_LABEL} needs a sign-in first: run \`agy\` in a terminal and sign in, then send this again. `
+/** What to tell someone signed out. `command` is how they run this `agy` in a terminal: `agy`, or the full
+ *  path of the copy Frizz fetched, which is on nobody's PATH. */
+const authHint = (command: string): string => `${ANTIGRAVITY_LABEL} needs a sign-in first: run \`${command}\` in a terminal and sign in, then send this again. `
 const MODEL_CACHE_MS = 10 * 60_000
 // Every limit `agy` reports is a weekly one, so a reading is held five minutes; the gauge's click skips
 // the hold. A refresh that fails keeps the last reading for half an hour before it says so.
@@ -313,15 +332,43 @@ export class AntigravityBridge {
     if (kind !== "stderr") log.debug("antigravity", `[${slug}] ${kind}: ${message}`)
   }
 
-  /** Where `agy` is, or undefined when it is not installed. */
+  /** Where `agy` is on this machine now, or undefined when there is none yet. Fetches nothing. */
   bin(): string | undefined {
-    return this.options.bin ? this.options.bin() : findOnPath(ANTIGRAVITY_COMMAND, this.options.env ?? process.env)
+    return this.options.bin ? this.options.bin() : resolveAntigravityBin(this.env())?.bin
   }
 
-  private requireBin(): string {
-    const bin = this.bin()
-    if (!bin) throw new Error(`${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH. Install the Antigravity CLI (https://antigravity.google/docs/cli), sign in by running \`agy\`, and send this again.`)
-    return bin
+  /** Whether Antigravity can run here: an `agy` is on this machine, or Frizz can fetch one on its first thread. */
+  available(): boolean {
+    return this.bin() !== undefined || this.provisionable()
+  }
+
+  /** No `agy` yet, and the first thread fetches one. */
+  private provisionable(): boolean {
+    return !this.options.bin && antigravityProvisionable(this.env())
+  }
+
+  private env(): NodeJS.ProcessEnv {
+    return this.options.env ?? process.env
+  }
+
+  /** How someone runs this machine's `agy` in a terminal, for a sign-in hint. */
+  command(): string {
+    return this.options.bin ? ANTIGRAVITY_COMMAND : antigravityCommand(resolveAntigravityBin(this.env()))
+  }
+
+  /** The `agy` to run, fetched first when this machine has none (antigravity-runtime.ts). Dispatch calls it
+   *  before any thread state exists, so a failed download leaves no trace and the composer's toast shows it. */
+  async prepare(): Promise<string> {
+    const named = this.bin()
+    if (named || !this.provisionable()) {
+      if (!named) throw new Error(`${ANTIGRAVITY_LABEL} is not installed: \`${ANTIGRAVITY_COMMAND}\` is not on PATH. Install the Antigravity CLI (${ANTIGRAVITY_INSTALL_URL}), sign in by running \`${ANTIGRAVITY_COMMAND}\`, and send this again.`)
+      return named
+    }
+    try {
+      return (await ensureAntigravityBin(this.env())).bin
+    } catch (err) {
+      throw new Error(`Could not download ${ANTIGRAVITY_LABEL}: ${(err as Error).message}`)
+    }
   }
 
   private host(): AcpHost {
@@ -340,10 +387,13 @@ export class AntigravityBridge {
    *  thread's profile on it. Throws an actionable error on any failure and leaves nothing behind. */
   private async open(input: AntigravityOpenInput): Promise<{ live: Live; resumed: "resumed" | "fresh" | "reattached" }> {
     const { threadSlug: slug, sessionId, cwd } = input
-    const bin = this.requireBin()
+    const bin = await this.prepare()
     await this.sessionEnded(sessionId)
     const bypass = input.permissionMode === "bypassPermissions"
     const attachment = await this.host()({ stateDir: this.options.stateDir, threadSlug: slug, sessionId, command: bin, args: antigravityLaunchArgs(input.permissionMode), cwd, env: this.workerEnv(slug) })
+    // The daemon outlives this server and runs `agy` out of the copy's directory, so it leases it: a newer
+    // copy's sweep leaves this one while the agent lives. Nothing for an `agy` on PATH.
+    leaseRuntime(bin, "antigravity-agent", attachment.daemonPid)
     const writer = new AcpTranscriptWriter(antigravityTranscriptPath(this.options.stateDir, sessionId))
     // Read BEFORE this open writes anything: a turn the previous runtime left open in the file.
     const turnLeftOpen = acpTurnOpen(writer.path)
@@ -360,8 +410,8 @@ export class AntigravityBridge {
       },
       onNotification: (method, params) => {
         if (method !== "session/update") return
-        if (isReady && live) this.handleNotification(live, params)
-        else held.push(() => this.handleNotification(live!, params))
+        if (isReady && live) { this.handleNotification(live, params); this.releaseHeld(live) }
+        else held.push(() => { this.handleNotification(live!, params); this.releaseHeld(live!) })
       },
       onDiagnostic: (d) => this.diagnostic(slug, d.kind, d.message),
       requestTimeoutMs: this.options.initializeTimeoutMs ?? 60_000,
@@ -385,7 +435,7 @@ export class AntigravityBridge {
     live = {
       slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
-      messageSeq: 0, cards: new Map(), tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
+      messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
     }
     const current = live
     void conn.exited.then(() => this.onExit(current))
@@ -446,7 +496,7 @@ export class AntigravityBridge {
     // A turn left open by an agent that is gone will never be closed by it.
     if (turnLeftOpen) this.closeAbandonedTurn(writer)
 
-    const authError = (err: AcpRemoteError): Error => new Error(`${AUTH_HINT}(${err.error.message})`)
+    const authError = (err: AcpRemoteError): Error => new Error(`${authHint(this.command())}(${err.error.message})`)
     let resumed: "resumed" | "fresh" = "fresh"
     if (input.agySessionId && init.agentCapabilities?.sessionCapabilities?.resume !== undefined) {
       try {
@@ -562,6 +612,9 @@ export class AntigravityBridge {
     if (live.exited) return
     live.exited = true
     this.retireCards(live, "provider-cancelled")
+    // Words that waited on a card are in the transcript as sent, and the agent never read them.
+    const unread = live.held.splice(0).length
+    if (unread) live.writer.append({ kind: "provider-error", at: this.now(), error: { message: `${unread === 1 ? "The last message" : `The last ${unread} messages`} never reached the ${ANTIGRAVITY_LABEL} agent.`, details: "Send it again." } })
     const turn = live.turn
     // A turn with a prompt in flight is ended by that prompt's rejection (`awaitPrompt`). One the agent
     // started has no such request, so its ending is written here.
@@ -618,6 +671,9 @@ export class AntigravityBridge {
     if (!live || live.slug !== threadSlug || !turn) return { interrupted: false }
     turn.cancelRequested = true
     live.conn.notify("session/cancel", { sessionId: live.agySessionId })
+    // ACP has the client answer every open request `cancelled` along with the cancel; one left open keeps
+    // the agent waiting on it, and the stop then runs out its wait and ends the agent.
+    this.retireCards(live, "user-cancelled")
     // A turn the agent started has no prompt whose return would end it: give the cancel a moment to
     // land (a cancelled call reports `failed` within a couple of seconds), then end it here.
     if (turn.outstanding === 0) {
@@ -793,6 +849,9 @@ export class AntigravityBridge {
    *  tokens. Cached for ten minutes; a probe that cannot open a session yields an empty list with the
    *  reason, never a throw, so the composer says what to do, and that answer is held half a minute. */
   models(cwd: string, opts: { refresh?: boolean } = {}): Promise<AntigravityModels> {
+    // Not fetched yet: the list has to wait for the first thread, and asking never starts a download. Not
+    // held either, so the list reads as soon as that thread has brought `agy` down.
+    if (!this.bin() && this.provisionable()) return Promise.resolve({ available: true, models: [] })
     if (this.modelCache && !opts.refresh && Date.now() - this.modelCache.at < MODEL_CACHE_MS) return Promise.resolve(this.modelCache.value)
     if (this.modelFailure && !opts.refresh && Date.now() - this.modelFailure.at < MODEL_FAILURE_MS) return Promise.resolve(this.modelFailure.value)
     if (this.modelProbe) return this.modelProbe
@@ -849,7 +908,7 @@ export class AntigravityBridge {
       return { available: true, ...(version ? { version } : {}), ...(defaultModel ? { defaultModel } : {}), ...(tier?.name ? { tier: tier.name } : {}), models }
     } catch (err) {
       const message = err instanceof AcpRemoteError && err.error.code === ACP_ERROR_AUTH_REQUIRED
-        ? `${ANTIGRAVITY_LABEL} is not signed in. Run \`agy\` in a terminal and sign in.`
+        ? `${ANTIGRAVITY_LABEL} is not signed in. Run \`${this.command()}\` in a terminal and sign in.`
         : `${ANTIGRAVITY_LABEL}: ${(err as Error).message}`
       return empty(message, version)
     } finally {
@@ -936,22 +995,45 @@ export class AntigravityBridge {
       this.nextMessage(live, turn)
       live.writer.append({ kind: "user-message", at, text: recordText, synthetic: false })
       if (turn.autonomous) { turn.autonomous = false; this.clearTimers(turn) }
+      // An agent waiting on a card refuses a prompt (agy: -32603 "the running prompt is waiting for a
+      // permission or question answer"), so the words wait until the card is settled (`releaseHeld`).
+      if (live.cards.size || live.held.length) { live.held.push(sendText); this.options.onStatusChange?.(); return }
     } else {
       turn = this.newTurn(live, false)
       live.turn = turn
       live.writer.append({ kind: "user-message", at: turn.startedAt, text: recordText, synthetic: false })
       live.writer.append({ kind: "turn-start", at: turn.startedAt })
     }
+    this.deliver(live, turn, sendText)
+  }
+
+  /** Send what waited on a card once none is open and the agent has spoken since (its answer to the card
+   *  is then in), joining the running turn. A turn that ended meanwhile is followed by one of their own;
+   *  a turn being stopped is left to end first, as `followUp` does with a message sent during a stop. */
+  private releaseHeld(live: Live): void {
+    if (!live.held.length || live.cards.size || live.exited || live.ending || live.detaching || live.conn.closed) return
+    if (live.turn?.cancelRequested) return
+    let turn = live.turn
+    if (!turn) {
+      turn = this.newTurn(live, false)
+      live.turn = turn
+      live.writer.append({ kind: "turn-start", at: turn.startedAt })
+    }
+    live.requeued = 0
+    for (const text of live.held.splice(0)) this.deliver(live, turn, text)
+  }
+
+  private deliver(live: Live, turn: Turn, sendText: string): void {
     turn.outstanding++
     const compact = /^\/compact(?:\s|$)/.test(sendText.trimStart())
     if (compact) turn.compacting = true
     this.options.onStatusChange?.()
-    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact)
+    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact, { text: sendText, cardsRaised: live.cardsRaised })
   }
 
   /** Wait for one `session/prompt`. Only the LAST one in flight ends the turn: an earlier one returns
    *  the moment a later one steers it, with the work still going. */
-  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean): Promise<void> {
+  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sent?: { text: string; cardsRaised: number }): Promise<void> {
     let raw: unknown
     let failure: unknown
     try { raw = await response } catch (err) { failure = err ?? new Error("prompt failed") }
@@ -963,6 +1045,17 @@ export class AntigravityBridge {
       return
     }
     if (live.turn !== turn) return // already ended (a stop, the agent's exit)
+    // Refused because the agent was waiting on a card after all: one it raised after these words were sent,
+    // and before they reached it. They wait for that card like any others, instead of failing, and go out
+    // at once if it has closed already. -32603 is also agy's code for any internal failure, so a card that
+    // has closed counts only beside agy's own words for the refusal; under a stop it is the cancel's abort.
+    if (sent && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && !turn.cancelRequested
+      && (live.cards.size || (live.cardsRaised !== sent.cardsRaised && CARD_WAIT_REFUSAL.test(failure.error.message)))) {
+      if (compact) turn.compacting = false
+      live.held.splice(live.requeued++, 0, sent.text)
+      this.releaseHeld(live)
+      return
+    }
     if (failure) {
       const abortedByUs = turn.cancelRequested && (failure instanceof AcpConnectionClosed || (failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL))
       if (abortedByUs) {
@@ -970,7 +1063,7 @@ export class AntigravityBridge {
         return
       }
       const message = failure instanceof AcpRemoteError
-        ? (failure.error.code === ACP_ERROR_AUTH_REQUIRED ? `${AUTH_HINT}(${failure.error.message})` : failure.error.message)
+        ? (failure.error.code === ACP_ERROR_AUTH_REQUIRED ? `${authHint(this.command())}(${failure.error.message})` : failure.error.message)
         : (failure as Error).message
       const unread = failure instanceof AcpConnectionClosed && !turn.heard
       this.flushThought(live)
@@ -1013,7 +1106,25 @@ export class AntigravityBridge {
     turn.finish()
     this.options.onStatusChange?.()
     // The mode changed to or from Bypass while this turn ran: restart on the right launch flag now.
-    if (live.restartOwed && !live.ending && !live.exited) void this.endSession(live.slug, live.sessionId)
+    if (live.restartOwed && !live.ending && !live.exited) void this.restartForFlag(live)
+    else this.releaseHeld(live)
+  }
+
+  /** Restart on the launch flag the thread's mode now needs. What waited on a card goes to the reopened
+   *  session as a turn of its own: its words are in the transcript already, and are not written again. */
+  private async restartForFlag(live: Live): Promise<void> {
+    const held = live.held.splice(0)
+    await this.endSession(live.slug, live.sessionId)
+    if (!held.length || this.closed) return
+    try {
+      const { live: next } = await this.openOnce({ threadSlug: live.slug, sessionId: live.sessionId, cwd: live.cwd, agySessionId: live.agySessionId, ...live.wanted })
+      if (next.agySessionId !== live.agySessionId) this.options.onSessionPinned?.({ threadSlug: next.slug, sessionId: next.sessionId, agySessionId: next.agySessionId })
+      next.held.push(...held)
+      this.releaseHeld(next)
+    } catch (err) {
+      this.diagnostic(live.slug, "restart", `could not reopen the session for a held message: ${(err as Error).message}`)
+      live.writer.append({ kind: "provider-error", at: this.now(), error: { message: clip((err as Error).message, 2_000), details: "The agent did not read this message. Send it again to restart the agent." } })
+    }
   }
 
   private clearTimers(turn: Turn): void {
@@ -1275,6 +1386,15 @@ export class AntigravityBridge {
     const command = antigravityCommandLine(toolName(parsed.data.toolCall), parsed.data.toolCall.rawInput)
     const allow = options.find((o) => o.kind === "allow_once")
     if (command && allow && isPlainFrizzctlCommand(command)) return Promise.resolve({ outcome: { outcome: "selected", optionId: allow.optionId } })
+    // Bypass asks nothing, and the launch flag alone does not make it so: agy 1.5.27 under it still asked
+    // for every `update_steps` and `manage_task` call on a machine whose `~/.gemini/config/hooks.json`
+    // answers `ask` to every `PreToolUse` (Orca installs that hook), and each one stalled the thread.
+    // It is the RUNNING agent's flag that decides: a move to Bypass mid-turn takes effect at the restart
+    // after the turn, so a card raised before then is still asked.
+    if (allow && live.bypass) {
+      this.diagnostic(live.slug, "permission", `approved ${toolName(parsed.data.toolCall) ?? "a tool call"} under Bypass`)
+      return Promise.resolve({ outcome: { outcome: "selected", optionId: allow.optionId } })
+    }
     const store = this.options.interactions
     if (!store) { this.diagnostic(live.slug, "permission", "no interaction store; denying the request"); return Promise.resolve(failClosed) }
     const built = buildAcpPermissionInteraction(antigravityPermissionParams(parsed.data), { projectId: this.options.projectId, threadSlug: live.slug, sessionId: live.sessionId, cwd: live.cwd }, { id: "antigravity", label: ANTIGRAVITY_LABEL, provider: "antigravity" })
@@ -1285,6 +1405,7 @@ export class AntigravityBridge {
       return Promise.resolve(failClosed)
     }
     return new Promise<AcpRequestPermissionResult>((resolve) => {
+      live.cardsRaised++
       live.cards.set(id, { kind: "permission", resolve, optionByDecision: built.optionByDecision, scope: this.scope(live) })
       this.options.onStatusChange?.()
     })
@@ -1305,6 +1426,7 @@ export class AntigravityBridge {
       return Promise.resolve(cancel)
     }
     return new Promise<AntigravityElicitationResult>((resolve) => {
+      live.cardsRaised++
       live.cards.set(id, { kind: "question", resolve, params: parsed.data, fields: built.fields, ...(parsed.data.toolCallId ? { toolCallId: parsed.data.toolCallId } : {}), scope: this.scope(live) })
       this.options.onStatusChange?.()
     })
@@ -1312,7 +1434,7 @@ export class AntigravityBridge {
 
   /** Cancel every open card for a session that can no longer answer one, answering the agent for each.
    *  Hygiene, so it never throws. */
-  private retireCards(live: Live, reason: "turn-ended" | "provider-cancelled"): void {
+  private retireCards(live: Live, reason: "turn-ended" | "provider-cancelled" | "user-cancelled"): void {
     if (!live.cards.size) return
     const pending = [...live.cards.values()]
     live.cards.clear()

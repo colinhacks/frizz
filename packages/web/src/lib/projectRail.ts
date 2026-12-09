@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { useEffect } from "react"
-import { useLocation } from "react-router"
+import { useEffect, useLayoutEffect } from "react"
+import { useLocation, useNavigate, useNavigationType } from "react-router"
+import { proxy, useSnapshot } from "valtio"
 import type { ProjectCard } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { innerPath, isConsolePath } from "./base-path.ts"
@@ -9,6 +10,7 @@ import { useMediaQuery } from "./mediaQuery.ts"
 import { useIsMobile } from "./mobile.ts"
 import { isGridAddress } from "./router.ts"
 import { parseStandaloneThreadPath } from "./standaloneThreadRoute.ts"
+import { withQueryParam } from "./queryParam.ts"
 
 /**
  * The last answer the server gave, so the FIRST paint can be the right one.
@@ -49,7 +51,8 @@ function writeMirror(on: boolean, style: ProjectRailStyle) {
 }
 
 /**
- * Whether the permanent project rail is showing.
+ * Whether the permanent project rail is showing: the page's choice where the reader made one with the
+ * rail's knob, and the setting otherwise (ProjectRailChoice below).
  *
  * ONE definition, because two surfaces depend on it and they must never both be absent: the rail
  * itself, and the status bar's home crumb, which exists precisely to be the way back when the rail
@@ -72,7 +75,98 @@ function writeMirror(on: boolean, style: ProjectRailStyle) {
  * settings.ts), so the previous project's answer is the right placeholder, not merely a tolerable one.
  */
 export function useProjectRailVisible(): boolean {
-  return useProjectRailSetting().on
+  return railShownBy(useSnapshot(page, { sync: true }).choice, useProjectRailSetting().on)
+}
+
+// SHOWING OR HIDING THE RAIL IS IN THE ADDRESS (maintainer 2026-12-08: "the sidebar visibility should be like
+// tracked in the URL"), as the thread sidebar and the artifacts are (lib/threadPane.ts). The knob on the rail's
+// edge (ProjectRail.tsx ProjectRailEdgeToggle) puts `projects=hidden` or `projects=shown` on the address when
+// the reader chose against the setting, and takes it off when the choice matches it, so a reload, Back, a
+// copied link and a second tab all open the page as it was being read. Settings' "Project sidebar" is the
+// default every page starts from, and the knob no longer changes it: until this it flipped that machine
+// setting, so hiding the rail in one tab hid it in every tab and every browser.
+//
+// THE CHOICE RIDES ALONG. No link in the app spells the parameter, so a move inside the page (a thread, a
+// project, the Console) carries the page's choice onto the address it lands on (useProjectRailAddress).
+// Only an address that came from outside the page says otherwise by leaving it out: a load, or Back and
+// Forward to an entry with no parameter, which is the setting. The grid and a phone never draw the rail, so
+// their addresses say nothing either way and the choice rides through them untouched.
+
+/** The query parameter that says the reader chose to show or hide the project rail on this page. */
+export const PROJECTS_PARAM = "projects"
+
+/** The page's choice about the rail: the setting's, or the reader's against it. */
+export type ProjectRailChoice = "default" | "shown" | "hidden"
+
+/** The choice an address's query states, or null when it states none. */
+export function projectsParam(search: string): ProjectRailChoice | null {
+  const value = new URLSearchParams(search).get(PROJECTS_PARAM)
+  return value === "shown" || value === "hidden" ? value : null
+}
+
+/** `search` stating `choice` ("default": no parameter), every other part kept as it is spelled. */
+export function withProjectsParam(search: string, choice: ProjectRailChoice): string {
+  return withQueryParam(search, PROJECTS_PARAM, choice === "default" ? null : choice)
+}
+
+/** Is the rail shown under `choice`, with the setting on or off? */
+export function railShownBy(choice: ProjectRailChoice, settingOn: boolean): boolean {
+  return choice === "default" ? settingOn : choice === "shown"
+}
+
+/** The choice that shows the rail (or not) against the setting: none at all when the setting already does. */
+export function projectRailChoice(shown: boolean, settingOn: boolean): ProjectRailChoice {
+  return shown === settingOn ? "default" : shown ? "shown" : "hidden"
+}
+
+/**
+ * The choice a page holds once it lands on an address. `speaks`: the rail could stand there (not the grid,
+ * not a phone). `popped`: the page arrived by a load, Back or Forward rather than a move of its own.
+ */
+export function choiceOnArrival(search: string, speaks: boolean, popped: boolean, held: ProjectRailChoice): ProjectRailChoice {
+  if (!speaks) return held
+  return projectsParam(search) ?? (popped ? "default" : held)
+}
+
+const page = proxy<{ choice: ProjectRailChoice }>({ choice: typeof location === "undefined" ? "default" : (projectsParam(location.search) ?? "default") })
+
+/** Show or hide the rail on this page, against the setting or back to it. */
+export function useSetProjectRailShown(): (shown: boolean) => void {
+  const settingOn = useProjectRailSetting().on
+  return (shown) => {
+    page.choice = projectRailChoice(shown, settingOn)
+  }
+}
+
+/** Back to the setting on this page: Settings' "Project sidebar" was just changed, and should show. */
+export function resetProjectRailChoice(): void {
+  page.choice = "default"
+}
+
+/**
+ * Keep the page's choice and its address agreeing. RootLayout (routes.tsx) calls it, once, under every page.
+ * The address is read on arrival (choiceOnArrival), and written whenever the two differ: after the knob, and
+ * after a move whose link did not carry the parameter. Layout effects, so the rail drawn on arrival is the
+ * one the address says before anything paints, and the choice is in the address before the next move reads it.
+ */
+export function useProjectRailAddress(): void {
+  const location = useLocation()
+  const popped = useNavigationType() === "POP"
+  const navigate = useNavigate()
+  const phone = useIsMobile()
+  const choice = useSnapshot(page, { sync: true }).choice
+  const speaks = !phone && routeShowsRail(location.pathname, location.search, phone)
+  useLayoutEffect(() => {
+    page.choice = choiceOnArrival(location.search, speaks, popped, page.choice)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only an arrival is read here; the knob's choice is the next effect's
+  }, [location.key])
+  useLayoutEffect(() => {
+    if (!speaks || (projectsParam(location.search) ?? "default") === page.choice) return
+    navigate(
+      { pathname: location.pathname, search: withProjectsParam(location.search, page.choice), hash: location.hash },
+      { replace: true, state: location.state },
+    )
+  }, [location, speaks, choice, navigate])
 }
 
 /** Whether the rail is on, and how it draws: the server's answer, or the mirror's until it arrives. */

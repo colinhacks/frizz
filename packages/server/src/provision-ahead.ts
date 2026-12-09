@@ -24,7 +24,7 @@ export const PROVISION_RUNTIMES_ONLY_ENV = "FRIZZ_PROVISION_RUNTIMES_ONLY"
 
 export type ProvisionAheadEvent =
   | { type: "plan"; runtimes: Partial<Record<"claude" | "codex", { label: string; present: boolean }>> }
-  | ({ type: "download" } & import("./runtimes.ts").RuntimeDownload)
+  | ({ type: "download" } & import("./runtimes.ts").RuntimeDownload<import("./runtimes.ts").RuntimeBackend>)
   | { type: "done" }
   | { type: "error"; message: string }
 

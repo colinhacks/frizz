@@ -119,6 +119,10 @@ export const store = proxy({
   // THE ONE-THREAD PANE: the thread the board's right-hand column shows, chosen by a sidebar row or by
   // moving through the queue. Null is the prompt to open the first item (ThreadPane.tsx).
   paneSlug: null as string | null,
+  // THE QUESTIONS VIEW: with no thread in the pane, the pane draws every open question on the board as one
+  // feed (QuestionsFeed.tsx). The board's `/questions` path, written and read by lib/router.ts; opening a
+  // thread leaves it (showInPane), and Back returns to it.
+  paneQuestions: false,
   // The slug whose BOARD surface (the pane or a thread drawer) is currently wearing
   // `view-transition-name: thread-chat`, so the /full page's thread column has somewhere to morph
   // back into when the fullscreen page is left for the board (browser Back, or the collapse icon).
@@ -346,6 +350,7 @@ export function showInPane(slug: string): void {
   const open = store.drawers.filter((d) => !d.closing).map((d) => d.id)
   if (open.length) closeDrawersById(open)
   store.paneSlug = slug
+  store.paneQuestions = false
 }
 
 // Open a sub-agent's transcript as a new drawer layer OVER whatever's on top (typically the thread it
@@ -767,6 +772,7 @@ export function resetProjectState() {
   store.composerContext = {}
   store.routeThreadSlug = null
   store.paneSlug = null
+  store.paneQuestions = false
   store.socketTranscriptFallbacks = {}
   store.showSettings = false
   store.showShortcuts = false

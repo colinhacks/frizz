@@ -15,10 +15,11 @@ import { CONSOLE_PATH, innerPath } from "./lib/base-path.ts"
 import { bindConsole, feedIsBoundTo, feedIsConsole, leaveConsole, rebindProject } from "./api/socket.ts"
 import { keepConsoleFeedOn } from "./api/consoleFeed.ts"
 import { noteStandaloneThreadRender, primeFullscreenReturn, resetProjectState, store } from "./store.ts"
-import { RAIL_WIDTH_QUERY, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
+import { RAIL_WIDTH_QUERY, useProjectRailAddress, useProjectRailOnPage, useProjectRailServerAnswer, useProjectRailStyle, useProjectRailVisible } from "./lib/projectRail.ts"
 import { ownedByThisPage } from "./lib/projectOwnership.ts"
 import { choseProjects, PROJECTS_HREF, setHomeView, useHomeView, withoutProjectsChoice } from "./lib/homeView.ts"
 import { useConsoleFeedProjects, useKeptConsoleFeedProjects } from "./lib/consoleProjects.ts"
+import { useConsoleGroupAddress } from "./lib/consoleBoard.ts"
 import { useIsMobile } from "./lib/mobile.ts"
 import { useMediaQuery } from "./lib/mediaQuery.ts"
 import { opensLastBoard, phoneHome, projectsPageFrom, projectsPageState, rememberedPhoneScope } from "./lib/phoneScope.ts"
@@ -54,6 +55,8 @@ export const PROJECT_PATH = "/project/:slug"
 
 function RootLayout() {
   useRegisterNavigate()
+  // Shown or hidden by the rail's knob, the page says so in its address, through every move (lib/projectRail.ts).
+  useProjectRailAddress()
   // ONE decision drives the column AND the space reserved for it. They were separate — the rail was
   // conditional while every page kept an unconditional `pl-[57px]` — so turning the rail off left a
   // 57px lane of nothing down the left of every board. A hidden rail has to be gone from the layout,
@@ -345,6 +348,8 @@ function ConsoleRoute() {
   // Which projects the feed connects to: the server's open ones, in rail order (lib/consoleProjects.ts).
   useConsoleFeedProjects()
   useRouteToStore()
+  // Grouped by project or by status, the Console says which in its address (lib/consoleBoard.ts).
+  useConsoleGroupAddress()
   // Arriving here by any door makes the Console the home that is kept — the grid's Console link, a
   // bookmark, a link — so a bare `/` comes back to it. The houses do not: they always go to the grid
   // (lib/homeView.ts).
@@ -419,6 +424,8 @@ function ThreadPageRoute() {
 // One element on every route, so a move between them is not a remount (BoardRoute).
 const boardChildren = [
   { index: true, element: <BoardRoute /> },
+  // The questions view: every open question in the pane (lib/router.ts QUESTIONS_PATH).
+  { path: "questions", element: <BoardRoute /> },
   { path: "status/:status", element: <BoardRoute /> },
   { path: "thread/:thread", element: <BoardRoute /> },
 ]
@@ -472,6 +479,7 @@ export const router = createBrowserRouter([
         path: CONSOLE_PATH,
         children: [
           { index: true, element: <ConsoleRoute /> },
+          { path: "questions", element: <ConsoleRoute /> },
           { path: "thread/:thread", element: <ConsoleRoute /> },
           { path: "status/:status", element: <ConsoleRoute /> },
         ],

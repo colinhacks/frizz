@@ -10,9 +10,24 @@ import { CodeBody } from "./CodeBody.tsx"
 import { DrawerField } from "./ui/DrawerField.tsx"
 import { InsetCopyBlock } from "./ui/InsetCopyBlock.tsx"
 import { LiveDot } from "./LiveDot.tsx"
+import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 
 // Shared by the command block and its no-command fallback so the two cannot drift apart.
 const commandBlockClass = `font-mono-keep overflow-x-auto whitespace-pre-wrap break-words ${BLOCK_RADIUS} border border-border bg-bg/75 px-4 py-2.5 text-[12px] leading-relaxed text-fg/85`
+
+// THE COMMAND ON ITS WAY: a bone on the command block's first line, which a placeholder shows only past its
+// first 250ms (AGENTS.md § Loading states). It read "Loading…", and the output box under it read "No output
+// yet." until the read landed, a claim made before anything was known; the box now waits empty.
+const SHELL_LOADER_LABEL = "Loading the command"
+
+function CommandLineSkeleton() {
+  const reveal = useSkeletonReveal(SHELL_LOADER_LABEL)
+  return (
+    <span role="status" aria-label={SHELL_LOADER_LABEL} className="skeleton-reveal flex h-[1lh] items-center" style={reveal}>
+      <Bone className="h-2.5 w-3/5 rounded-full" />
+    </span>
+  )
+}
 
 export function BackgroundShellSheet({
   id,
@@ -281,7 +296,7 @@ function OutputSheet({
                     {command ? (
                       <CodeBody {...attr("command")} text={command} language="bash" className={commandBlockClass} />
                     ) : (
-                      <pre {...attr("command")} className={commandBlockClass}>{loading ? "Loading…" : noCommandText}</pre>
+                      <pre {...attr("command")} className={commandBlockClass}>{loading ? <CommandLineSkeleton /> : noCommandText}</pre>
                     )}
                   </InsetCopyBlock>
                   {/* Helper text under the value, as a form's: "this" is the command just above it. A line
@@ -303,7 +318,7 @@ function OutputSheet({
                     <pre {...attr("output")} className={`font-mono-keep min-h-40 whitespace-pre-wrap break-words ${BLOCK_RADIUS} border border-border bg-inset px-4 py-3 text-[12px] leading-relaxed text-fg/85`}>{output}</pre>
                   ) : (
                     <div {...attr("output")} className={`flex min-h-40 items-center justify-center ${BLOCK_RADIUS} border border-border bg-inset px-4 text-center text-[12px] text-muted-60`}>
-                      {emptyText}
+                      {loading ? null : emptyText}
                     </div>
                   )}
                 </DrawerField>
