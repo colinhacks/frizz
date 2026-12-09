@@ -171,6 +171,28 @@ test("on Windows an account refused a scheduled task gets the Startup folder ins
   assert.ok([...refused.written.keys()].some((path) => path.endsWith(join("Startup", "Frizz.vbs"))));
 });
 
+test("on Windows a task that will not delete keeps its record for the next try, and a lost record never adds a second sign-in entry", async () => {
+  const sid = '"box\\a","S-1-5-21-1-2-3-1001"\r\n';
+  const name = (deps: ServiceDeps) => join(deps.stateDir, "service", "frizz-task-name.txt");
+  // /Delete fails while the task is still there: uninstall throws and keeps the record.
+  const busy = fake("win32", { whoami: sid, fail: (file, args) => file === "schtasks" && args[0] === "/Delete" });
+  await installService(spec.program, busy.deps);
+  await assert.rejects(uninstallService(busy.deps), /could not remove scheduled task "Frizz-S-1-5-21-1-2-3-1001"/u);
+  assert.equal(busy.deps.exists!(name(busy.deps)), true);
+  // /Delete fails because the task is already gone (/Query fails too): that is a clean uninstall.
+  const gone = fake("win32", { whoami: sid, fail: (file, args) => file === "schtasks" && (args[0] === "/Delete" || args[0] === "/Query") });
+  await installService(spec.program, gone.deps);
+  await uninstallService(gone.deps);
+  assert.equal(gone.deps.exists!(name(gone.deps)), false);
+  // The task registers but its record cannot be written: no Startup-folder entry beside it.
+  const lost = fake("win32", { whoami: sid });
+  const write = lost.deps.write!;
+  lost.deps.write = (path, content) => { if (path.endsWith("frizz-task-name.txt")) throw new Error("disk full"); write(path, content); };
+  const report = await installService(spec.program, lost.deps);
+  assert.match(report.lines[0]!, /installed scheduled task/u);
+  assert.ok(![...lost.written.keys()].some((path) => path.endsWith("Frizz.vbs")));
+});
+
 test("uninstalling with nothing installed says so and runs nothing", async () => {
   for (const platform of ["darwin", "linux"] as const) {
     const { deps, calls } = fake(platform);

@@ -472,17 +472,22 @@ export async function installService(
     const task = windowsTaskName(taskAccount(account));
     try {
       await exec("schtasks", ["/Create", "/TN", task, "/XML", xmlPath, "/F"]);
-      // Kept for uninstall, which deletes the task by this name rather than looking the account up again:
-      // a lookup that answers differently then (whoami failing, a name in another code page) would miss it.
-      write(windowsTaskNamePath(deps.stateDir), task);
-      await exec("schtasks", ["/Run", "/TN", task]).catch(() => undefined);
-      return {
-        lines: [
-          `installed scheduled task "${task}" (starts Frizz at sign-in)`,
-          `launcher: ${script}`,
-        ],
-      };
     } catch (error) {
+      return startupFallback(error);
+    }
+    // Kept for uninstall, which deletes the task by this name rather than looking the account up again:
+    // a lookup that answers differently then (whoami failing, a name in another code page) would miss it.
+    // Outside the fallback: the task IS registered, and a second entry in the Startup folder would start
+    // two boards at sign-in. Without the record, uninstall falls back to the lookup.
+    try { write(windowsTaskNamePath(deps.stateDir), task); } catch { /* uninstall looks the account up */ }
+    await exec("schtasks", ["/Run", "/TN", task]).catch(() => undefined);
+    return {
+      lines: [
+        `installed scheduled task "${task}" (starts Frizz at sign-in)`,
+        `launcher: ${script}`,
+      ],
+    };
+    function startupFallback(error: unknown): ServiceReport {
       // Some accounts may not create a task with a logon trigger. The Startup folder needs no permission
       // at all; what it cannot do is restart a crashed board, so say that.
       const startup = windowsStartupPath(env, home);
@@ -532,7 +537,12 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
     const startup = windowsStartupPath(env, home);
     const recorded = (deps.read ?? readText)(windowsTaskNamePath(deps.stateDir))?.trim();
     const name = recorded || windowsTaskName(taskAccount(await windowsAccount(exec, env)));
-    const task = await exec("schtasks", ["/Delete", "/TN", name, "/F"]).then(() => true, () => false);
+    const deleted = await exec("schtasks", ["/Delete", "/TN", name, "/F"]).then(() => undefined, (error: unknown) => error ?? new Error("schtasks /Delete failed"));
+    // A delete that failed on a task that is still there (Task Scheduler busy, access refused) keeps every
+    // file, the recorded name above all, so the next uninstall can find the task again.
+    if (deleted && (await exec("schtasks", ["/Query", "/TN", name]).then(() => true, () => false)))
+      throw new Error(`could not remove scheduled task "${name}": ${errorText(deleted)}`);
+    const task = !deleted;
     const hadStartup = exists(startup);
     if (hadStartup) remove(startup);
     remove(join(deps.stateDir, "service", "frizz-service.vbs"));
