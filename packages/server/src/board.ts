@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -1833,6 +1833,21 @@ export function deriveWaitStatus(
   return namedShell || registeredShell ? "working" : "watching"
 }
 
+// WORK MOVING, for keep-awake.ts: what the board itself reads as moving, so the machine stays out of idle
+// sleep exactly while something would stall in it. A turn running ("running" or "spawning", which
+// degradeIfAwaitingAnswer has already taken back to "turn-idle" for a thread owing the human an answer),
+// and a REST WITH WORK STILL OUT, which is where a worker leaves most long jobs: a live sub-agent, or a
+// `working` park the board believed (deriveWaitStatus: a child thread, a shell the fence names, CI that is
+// running). A `watching` park holds nothing, live sub-agent or not: its worker said the wait is on the
+// world, and that can be a day-long poll. A background shell the fence does not name holds nothing
+// either: it is as likely a dev server nobody tore down. Nor does anything in Done.
+export function threadWorking(t: ThreadView): boolean {
+  if (t.state === "archived") return false
+  if (t.runtime === "running" || t.runtime === "spawning") return true
+  if (t.waitStatus === "watching") return false
+  return t.waitStatus === "working" || hasLiveSubAgents(t)
+}
+
 // A REGISTERED session thread's view (id = row.slug). Runtime via the shared deriveRuntime (transport-aware);
 // telemetry fields mirror the legacy path; title provenance is resolved before the snapshot is emitted.
 export function resolveSessionProfile(
@@ -2959,6 +2974,9 @@ export interface BoardManagerDeps {
   claudeModels?: () => readonly ClaudeModel[] | undefined
   /** What a thread's latest question-fence sync refused (question-fences.ts QuestionFaultBook). */
   questionFaults?: (slug: string) => readonly QuestionFenceFault[] | undefined
+  /** How many of this board's threads have work moving (threadWorking), after every build and 0 once it
+   *  stops: the server adds the projects up to hold the machine awake (keep-awake.ts). */
+  threadsWorking?: (count: number) => void
 }
 
 // A BOARD'S WATCHER IS ENDED IN TURN, AND NOBODY WAITS FOR IT.
@@ -3081,6 +3099,14 @@ export function createBoard(
       threads[i] = { ...t, runningSince: since ?? undefined }
     }
     runningPrimed = true
+  }
+
+  // Registered rows only: a terminal session is the human's own window, kept awake or not by them.
+  function reportThreadsWorking(threads: readonly ThreadView[]): void {
+    if (!deps.threadsWorking) return
+    let count = 0
+    for (const t of threads) if (threadWorking(t)) count++
+    deps.threadsWorking(count)
   }
 
   // The file-backed migration cache is recomputed only on a full rebuild (the `.frizz` watcher catches
@@ -3281,6 +3307,7 @@ export function createBoard(
     }
     const sessionThreads = buildSessionThreads(assembledAtMs)
     stampRunningSince(sessionThreads, assembledAtMs)
+    reportThreadsWorking(sessionThreads)
     // REGISTERED ROWS ONLY reach these two, and that is the point rather than an oversight. A snooze
     // is a durable column on a row a foreign session does not have, and a needs-decision notification
     // is frizz telling you a WORKER is waiting on you — a terminal session is waiting on you in the
@@ -3585,6 +3612,8 @@ export function createBoard(
         // Rebuilds are registry reads only, but still drain them so a replacement generation never
         // publishes a stale delta after shutdown begins.
         await Promise.allSettled([...activeRebuilds])
+        // A closed project runs no turn the server can see, so it stops counting toward keep-awake.
+        deps.threadsWorking?.(0)
       })()
       return stopPromise
     },
