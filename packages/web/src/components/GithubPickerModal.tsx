@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
 import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, ArrowUpRight, Check, CircleCheck, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Github, Inbox, Loader2, MessageSquare } from "lucide-react"
+import { ArrowLeft, ArrowUpRight, CircleCheck, CircleDot, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Github, Inbox, Loader2, MessageSquare } from "lucide-react"
 import { type DispatchInput, type DispatchProfileSnapshot, type GithubBatchInput, type GithubItem } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
@@ -9,6 +9,7 @@ import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { ExperimentalChip } from "./ui/ExperimentalChip.tsx"
 import { SegmentedControl } from "./ui/SegmentedControl.tsx"
 import { ExternalMark } from "./ui/ExternalMark.tsx"
+import { Checkbox } from "./ui/Checkbox.tsx"
 import { GithubPromptPopover } from "./GithubPromptPopover.tsx"
 import { githubPromptDefaultsQuery } from "./GithubPromptField.tsx"
 import { SETTINGS_WRITE_KEY } from "../hooks/useSettingsAutosave.tsx"
@@ -625,22 +626,6 @@ function Row({ item, checked, onActivate }: { item: GithubItem; checked: boolean
         {item.reactions ? <Badge emoji="👍" n={item.reactions} label="reactions" /> : null}
       </span>
     </div>
-  )
-}
-
-// The shared rounded-rect checkbox — same 15px rounded-[4px] box family as Sidebar's StatusBox. Checked
-// fills with `fg` (the app's primary-action color, e.g. "Send answers") + a dark check; unchecked is a
-// quiet muted outline that brightens on row hover. Deliberately NOT the accent — yellow is reserved for
-// the "needs you" rail signal, not selection.
-function Checkbox({ checked }: { checked: boolean }) {
-  return (
-    <span
-      className={`inline-flex h-[15px] w-[15px] items-center justify-center rounded-[4px] border transition-colors ${
-        checked ? "border-fg bg-fg" : "border-muted/45 group-hover:border-muted/80"
-      }`}
-    >
-      {checked && <Check size={11} strokeWidth={3} className="text-bg" />}
-    </span>
   )
 }
 

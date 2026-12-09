@@ -3,6 +3,7 @@ import { store, topThreadSlug, closeDrawersById, closeLayersDisplacedBy, paneEna
 import { basePath, innerPath, outerPath, projectHref } from "./base-path.ts"
 import { parseStandaloneThreadPath, threadPageIsStandalone } from "./standaloneThreadRoute.ts"
 import { ARTIFACTS_PARAM, artifactsParam, paneProto, type PaneArtifacts } from "./threadPane.ts"
+import { adoptLabelsParam, labelFilter, labelsParam, labelsQuery, LABELS_PARAM } from "./labelFilter.ts"
 
 // URL ⇄ state sync, SPA-style. A board's URL is its VIEW in the path — `/` (the board) or
 // `/status/<status>` (URL-only lists) — and the thread open on it in the QUERY: `?thread=<slug>`
@@ -57,21 +58,26 @@ export function isGridAddress(pathname: string, search: string): boolean {
  * address bar.
  */
 export function withThreadParam(search: string, slug: string | null): string {
-  return withPaneParams(search, slug, null)
+  return withPaneParams(search, slug, null, null)
 }
 
 /**
- * `search` naming `slug` beside the sidebar (null: no thread parameter) and the artifact rail's choice
- * (null or "default": no parameter), every other parameter kept. Spelled by hand, as withThreadParam is.
+ * `search` naming `slug` beside the sidebar (null: no thread parameter), the artifact rail's choice (null
+ * or "default": no parameter) and the sidebar's label filter (null: the one `search` names), every other
+ * parameter kept. Spelled by hand, as withThreadParam is: the filter keeps its comma (lib/labelFilter.ts),
+ * which URLSearchParams' serializer would write as `%2C`.
  */
-function withPaneParams(search: string, slug: string | null, artifacts: PaneArtifacts | null): string {
+function withPaneParams(search: string, slug: string | null, artifacts: PaneArtifacts | null, labels: readonly string[] | null): string {
   const params = new URLSearchParams(search)
   params.delete(THREAD_PARAM)
+  params.delete(LABELS_PARAM)
   if (artifacts !== null) params.delete(ARTIFACTS_PARAM)
   const rest = params.toString()
+  const filter = labelsQuery(labels ?? labelsParam(search))
   const parts = [
     ...(slug ? [`${THREAD_PARAM}=${encodeURIComponent(slug)}`] : []),
     ...(artifacts && artifacts !== "default" ? [`${ARTIFACTS_PARAM}=${artifacts}`] : []),
+    ...(filter ? [filter] : []),
     ...(rest ? [rest] : []),
   ]
   return parts.length ? `?${parts.join("&")}` : ""
@@ -235,7 +241,7 @@ export function applyPath(path: string, search = ""): void {
 // and it fires on the very render the board lands — the same render that replaces App's boot spinner
 // with the board, so the thread and the page around it appear together.
 export function primeRoute(path = location.pathname, search = currentSearch()): void {
-  applyLocation(path, search)
+  applyLocation(path, search, true)
 }
 
 // THE ADDRESS THE STORE HAS CAUGHT UP WITH: the last one applied to it, as the address bar spells it.
@@ -288,18 +294,21 @@ export function openInPlace(slug: string): void {
  * address and Back left the board (2026-12-03, Pullfrog on colinhacks/frizz#177; mobileThreadBack.e2e).
  * The sync's own write is the address it applied, so it is left alone.
  */
-export function routerSettled(pathname: string, search: string): void {
+export function routerSettled(pathname: string, search: string, popped = false): void {
   const address = `${pathname}${search}`
   if (address === appliedAddress || address !== landedAddress) return
-  applyLocation(pathname, search)
+  applyLocation(pathname, search, popped)
 }
 
 /**
  * URL → store, for a location the router has landed on: the address bar's own path (not the inner one)
- * and query. The route tree calls this on every change of either (routes.tsx useRouteToStore).
+ * and query. The route tree calls this on every change of either (routes.tsx useRouteToStore). `popped`:
+ * the page arrived by a load, Back or Forward rather than a move of its own, which only the sidebar's label
+ * filter reads (lib/labelFilter.ts).
  */
-export function applyLocation(pathname: string, search: string): void {
+export function applyLocation(pathname: string, search: string, popped = false): void {
   appliedAddress = landedAddress = `${pathname}${search}`
+  adoptLabelsParam(search, basePath(pathname), popped)
   applyPath(innerPath(pathname), search)
   // A store write the sync held while the address bar was ahead of the store may have nothing left to
   // notify it, so it runs once now that the two agree.
@@ -376,7 +385,7 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
     const pane = thread !== null && paneEnabled()
     const fullScreen = pane && paneProto.folded
     const pathname = fullScreen ? paneThreadPath(thread) : boardViewHref(currentViewPath())
-    const search = withPaneParams(currentSearch(), fullScreen ? null : thread, pane ? paneProto.artifacts : "default")
+    const search = withPaneParams(currentSearch(), fullScreen ? null : thread, pane ? paneProto.artifacts : "default", labelFilter.labels)
     if (pathname === location.pathname && search === currentSearch()) return
     // OPENING a thread pushes history — a URL naming a thread the address bar does not already name.
     // Unwinding, non-thread transitions and a rewrite that keeps the thread (the unprefixed `/?thread=x`
@@ -391,10 +400,12 @@ export function startRouter(navigate: (path: string, options: { replace: boolean
   }
   const stopStore = subscribe(store, sync)
   const stopPane = subscribe(paneProto, sync)
+  const stopLabels = subscribe(labelFilter, sync)
   resync = sync
   return () => {
     stopStore()
     stopPane()
+    stopLabels()
     if (resync === sync) resync = null
   }
 }

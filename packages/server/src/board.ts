@@ -9,7 +9,7 @@ import { dirname, join } from "node:path"
 import watcher from "@parcel/watcher"
 import type { AwaitingItemKind, BoardDelta, BoardSnapshot, ClaudeModel, ThreadView, RuntimeState, ThreadRecurringPrompt, ProviderError } from "@frizz/shared"
 import { standingQuestions, type QuestionFenceFault } from "./question-fences.ts"
-import { AskedQuestionSchema, BoardDiffer, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
+import { AskedQuestionSchema, BoardDiffer, boardLabelCatalog, normalizeThreadLabel, sortThreadLabels, catchUpDeltas, activeBandThreadAt, doneBandThread, githubReadingStale, PermissionMode, SnoozeUntil, ThreadSlug, awaitingNeedsInput, formatElapsed, awaitingStatus, awaitingSteps, restsOnOwedSteps, isDirectSubAgent, hasLiveSubAgents, splitDoneFrontmatter, elideArchivedDoneFence, needsInputRequired, nameQuestionAnswer, questionAnswerMessage, questionsCancelledWakeMessage, type AskedQuestion, type NamedQuestionAnswer, type PermissionMode as PermissionModeValue, type QuestionAnswer, type QuestionDismissal } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { isHeadlessRow, isBrokerClaudeRow, sessionTitleLocked, type ThreadQuestionRow } from "./storage.ts"
@@ -2104,7 +2104,7 @@ export function registeredDoneFence(
   humanTypedAt: string | undefined,
   awaitingAt?: string,
 ): FenceView | undefined {
-  if (!done) return undefined
+  if (!done || !done.body.trim()) return undefined
   const userAt = humanTypedAt ? Date.parse(humanTypedAt) : Number.NaN
   if (Number.isFinite(userAt) && userAt > done.doneAt) return undefined
   const parkedAt = awaitingAt ? Date.parse(awaitingAt) : Number.NaN
@@ -2594,6 +2594,7 @@ function sessionThreadView(
     snoozePrompt: snoozedUntil ? row.snooze_prompt ?? undefined : undefined,
     pinnedAt: row.pinned_at ?? undefined,
     leavePinned: row.leave_pinned_at ? true as const : undefined,
+    labels: parseLabels(row.labels),
     parentSlug,
     forkedFrom: row.forked_at && row.fork_cut_at
       ? { ...(row.forked_from_slug && storage.getSession(row.forked_from_slug) ? { slug: row.forked_from_slug } : {}), at: row.forked_at, cutAt: row.fork_cut_at }
@@ -3329,6 +3330,7 @@ export function createBoard(
       warnings: [],
       errorItems: [],
       doneCount,
+      labels: boardLabelCatalog(threads),
     }
   }
 
@@ -3616,4 +3618,22 @@ export function createBoard(
       return stopPromise
     },
   }
+}
+
+/** SessionRow.labels as the board carries them: folded, sorted, each once, or absent for none. A column a
+ *  hand edit or an older build left unreadable reads as no labels rather than failing the board. */
+export function parseLabels(raw: string | null | undefined): string[] | undefined {
+  if (!raw) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(parsed)) return undefined
+  const labels = sortThreadLabels(parsed.flatMap((name) => {
+    const label = typeof name === "string" ? normalizeThreadLabel(name) : null
+    return label ? [label] : []
+  }))
+  return labels.length > 0 ? labels : undefined
 }

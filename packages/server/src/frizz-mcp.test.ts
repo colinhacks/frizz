@@ -70,7 +70,7 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     rpc.send({ jsonrpc: "2.0", method: "notifications/initialized" })
     rpc.send({ jsonrpc: "2.0", id: 2, method: "tools/list" })
     const list = await rpc.next(2)
-    assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), ["spawn_thread", "goal", "timer", "watch_pr", "watch", "unwatch", "ask", "unask", "done", "title", "activity", "link", "unlink", "watch_issue", "secret", "steer", "watch_command", "monitor", "threads", "spawn_child", "mcp", "worktree", "models", "watch_run", "takeover", "thread", "watch_board"])
+    assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), ["spawn_thread", "goal", "timer", "watch_pr", "watch", "unwatch", "ask", "unask", "done", "title", "activity", "link", "unlink", "watch_issue", "secret", "steer", "watch_command", "monitor", "threads", "spawn_child", "mcp", "worktree", "models", "watch_run", "takeover", "thread", "watch_board", "projects", "archive", "pin", "rename", "snooze", "answer", "manage", "label"])
     assert.deepEqual(list.result.tools.find((t: { name: string }) => t.name === "link").inputSchema.required, ["label", "target"])
     assert.deepEqual(list.result.tools.find((t: { name: string }) => t.name === "unlink").inputSchema.required, ["id"])
     for (const required of ["prompt", "model"]) {
@@ -84,7 +84,7 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     assert.deepEqual(list.result.tools[1].inputSchema.required, ["action"])
     assert.deepEqual(
       Object.keys(list.result.tools[1].inputSchema.properties).sort(),
-      ["action", "heartbeat_seconds", "post_compaction", "prompt", "stop_hook"],
+      ["action", "heartbeat_seconds", "post_compaction", "project", "prompt", "stop_hook", "thread"],
     )
     // The READ action is part of the advertised surface, not just the handler — a worker only reaches for
     // what `tools/list` shows it, and writing blind is what having no read at all produced.
@@ -144,7 +144,10 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     // `wch_…` id of any watch holding one. It takes NOTHING: there is no thread parameter and no filter,
     // because the only correct answer is "everything you have running", and a worker that has lost its
     // ids cannot be trusted to name them.
-    assert.equal(list.result.tools.length, 27)
+    assert.equal(list.result.tools.length, 35)
+    // `label` (2026-12-08), appended last: an action, the names, and `thread` for another thread of this project.
+    assert.deepEqual(list.result.tools[34].inputSchema.required, ["action"])
+    assert.deepEqual(Object.keys(list.result.tools[34].inputSchema.properties), ["action", "labels", "thread"])
     // `thread` and `watch_board` (2026-12-07), appended last. `thread` reads any thread, so it takes the
     // thread to read; `watch_board` waits for the CALLING thread and so takes no thread parameter at all.
     assert.deepEqual(list.result.tools[25].inputSchema.required, ["slug"])
@@ -165,7 +168,7 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     // `threads` (2026-11-03) — a READ of any board, so nothing is required, and no caller parameter at all.
     assert.equal(list.result.tools[18].name, "threads")
     assert.deepEqual(list.result.tools[18].inputSchema.required, [])
-    assert.deepEqual(Object.keys(list.result.tools[18].inputSchema.properties), ["project", "all", "find", "json"])
+    assert.deepEqual(Object.keys(list.result.tools[18].inputSchema.properties), ["project", "all", "find", "label", "json"])
     assert.deepEqual(list.result.tools[10].inputSchema.required, [])
     assert.deepEqual(Object.keys(list.result.tools[10].inputSchema.properties), [])
     // `watch_issue` — the issue twin of `watch_pr`, same shape: `action` alone is required, and NO thread
@@ -941,9 +944,9 @@ test("`timer` refuses a bad delay, a missing/doubled instant and a missing id wi
   }
 })
 
-// A model can choose the TEXT of a goal but never the THREAD. The tool takes no thread parameter,
-// so the only way it could act on someone else's is if a supplied argument leaked into the body.
-test("`goal` ignores any thread the caller tries to name — the slug comes from the env alone", async () => {
+// Own-thread `goal` ignores an invented `slug` argument; targeting another thread via `thread` goes
+// through `controlThread` with `from` stamped from the env alone.
+test("`goal` stamps the caller from the env alone — invented `slug` is ignored, and `thread` routes through `controlThread`", async () => {
   const seen: Array<{ url: string; body: any }> = []
   const http = createServer((req, res) => {
     let body = ""
@@ -951,7 +954,7 @@ test("`goal` ignores any thread the caller tries to name — the slug comes from
     req.on("end", () => {
       seen.push({ url: req.url ?? "", body: JSON.parse(body || "{}") })
       res.writeHead(200, { "content-type": "application/json" })
-      res.end(JSON.stringify({ result: null }))
+      res.end(JSON.stringify({ result: (req.url ?? "").includes("controlThread") ? { ok: true, slug: "someone-else", title: "Other", summary: "Armed." } : null }))
     })
   })
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))
@@ -964,10 +967,21 @@ test("`goal` ignores any thread the caller tries to name — the slug comes from
     await rpc.next(1)
     rpc.send({
       jsonrpc: "2.0", id: 2, method: "tools/call",
-      params: { name: "goal", arguments: { action: "start", prompt: "p", slug: "someone-else", thread: "someone-else" } },
+      params: { name: "goal", arguments: { action: "start", prompt: "p", slug: "someone-else" } },
     })
     await rpc.next(2)
     assert.equal(seen.at(-1)!.body.slug, "owning-thread", "an invented slug argument must not reach the server")
+
+    rpc.send({
+      jsonrpc: "2.0", id: 3, method: "tools/call",
+      params: { name: "goal", arguments: { action: "start", prompt: "p", thread: "someone-else", project: "nub" } },
+    })
+    await rpc.next(3)
+    assert.match(seen.at(-1)!.url, /\/rpc\/controlThread$/)
+    assert.equal(seen.at(-1)!.body.from, "owning-thread", "caller identity comes from the env alone")
+    assert.equal(seen.at(-1)!.body.target, "someone-else")
+    assert.equal(seen.at(-1)!.body.project, "nub")
+    assert.equal(seen.at(-1)!.body.command.action, "goal")
   } finally {
     rpc.kill()
     http.close()

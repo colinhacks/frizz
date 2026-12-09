@@ -271,4 +271,4 @@ open until the verifier releases it, and a restart of the stack by pid.
 - **`real-subsystem-harness`** — for behavior no browser can reach (broker socket, pty, migrations).
 - **`frizz-artifact-e2e`** — this stack runs `startServer({dev:true})` = SOURCE. A green run here does NOT
   prove the promoted artifact works. For packaging, detached daemons, spawn/exec paths, use that skill.
-- **`visual-review`** / **`optical-spacing`** — how to judge what you captured.
+- **`visual-review`** — how to judge what you captured (with `scripts/ink-gaps.mjs` for horizontal ink gaps).

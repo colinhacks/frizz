@@ -1,8 +1,9 @@
 import { parse as parseYaml } from "yaml"
 import { z } from "zod"
-import { InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug } from "./interactions.ts"
+import { InteractionDecisionSemantic, InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug, InteractionValues } from "./interactions.ts"
 import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
 import { ThreadSlug } from "./thread-slug.ts"
+import { BoardLabel } from "./thread-labels.ts"
 import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
 
 export * from "./attachments.ts"
@@ -4950,6 +4951,9 @@ export const ThreadView = z.object({
   // The human answered "Leave pinned" to Mark as done's pin question once, so Done on this thread keeps
   // its pin without asking again (absent = ask).
   leavePinned: z.literal(true).optional(),
+  // The thread's LABELS (thread-labels.ts), alphabetical, each folded to its one spelling. Absent = none.
+  // Written by the header's label picker and `frizzctl label`, never inferred.
+  labels: z.array(z.string()).optional(),
   /** CHILD THREADS (Settings.childThreads): the thread that spawned this one with `frizzctl spawn-child`.
    *  Present only while that thread still exists. A child is never a row of its own on the board — not in
    *  any band, the queue, a count or a badge — and is drawn under its parent instead, unless it stands at a
@@ -5843,6 +5847,10 @@ export const BoardSnapshot = z.object({
   // rest with `boardDone({ before })` as its Done list is scrolled. `count` is how many were left out.
   // A thread that names a left-out one (a link, a route) is read with `boardThreads`. Absent: nothing was.
   olderDone: z.object({ before: DoneCursor, count: z.number().int().min(0) }).optional(),
+  // EVERY LABEL a thread of this project carries, with its count (thread-labels.ts boardLabelCatalog),
+  // counted on the server's whole board like `doneCount`, so the sidebar's label filter offers a label whose
+  // only threads are Done ones this page has not read yet. Optional so a pre-restart server keeps working.
+  labels: z.array(BoardLabel).optional(),
 })
 export type BoardSnapshot = z.infer<typeof BoardSnapshot>
 
@@ -6891,6 +6899,8 @@ export const ThreadListing = z.object({
   model: z.string().optional(),
   /** The human pinned it to the top of this board's sidebar. */
   pinned: z.literal(true).optional(),
+  /** Its labels (thread-labels.ts), alphabetical. */
+  labels: z.array(z.string()).optional(),
   /** The caption of the tool call in flight, while a turn is running ("Running the focused tests"). */
   doing: z.string().optional(),
   /** The first line of its newest message — the verdict line of a handoff. Capped. */
@@ -6931,6 +6941,8 @@ export const ListThreadsInput = z.object({
   project: z.string().trim().min(1).optional(),
   /** Include the Done band (archived threads), which on a long-lived board is nearly every thread. */
   all: z.boolean().optional(),
+  /** Only the threads carrying this label (folded as thread-labels.ts folds it). `all` still decides Done. */
+  label: z.string().trim().min(1).optional(),
 }).strict()
 export type ListThreadsInput = z.infer<typeof ListThreadsInput>
 
@@ -7034,7 +7046,27 @@ export const ThreadReading = z.object({
   /** Every open question, with the card's whole spec. */
   questions: z.array(ThreadReadingQuestion),
   /** Its `steps:` list for the human, each box as the human last left it. */
-  steps: z.array(z.object({ text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
+  steps: z.array(z.object({ id: z.string(), text: z.string(), body: z.string().optional(), done: z.boolean() }).strict()),
+  /** Current model effort / thinking level, when the thread carries one. */
+  effort: z.string().optional(),
+  /** Current permission mode, when recorded on the thread. */
+  permissionMode: PermissionMode.optional(),
+  /** Current armed Goal (recurring prompt), when one is set. */
+  goal: ThreadRecurringPrompt.optional(),
+  /** Current scheduled snooze prompt, when the thread is snoozed with a wake-up bump. */
+  snoozePrompt: z.string().optional(),
+  /** Pending permission / input interactions waiting for approval on this thread. */
+  interactions: z.array(z.object({
+    id: z.string(),
+    kind: z.string(),
+    title: z.string(),
+    message: z.string().optional(),
+    decisions: z.array(z.object({
+      id: z.string(),
+      semantic: InteractionDecisionSemantic,
+      label: z.string(),
+    }).strict()),
+  }).strict()).optional(),
   /** The last message the human typed to it (Frizz's wakes, other threads and sub-agents are not the human). */
   lastHuman: ThreadReadingMessage.optional(),
   /** Its sign-offs since then, oldest first: the messages it rested on for the human. */
@@ -7045,6 +7077,152 @@ export const ThreadReading = z.object({
   transcriptUnavailable: z.string().optional(),
 }).strict()
 export type ThreadReading = z.infer<typeof ThreadReading>
+
+// ── `controlThread`: orchestrator / thread-management controls (2026-12-08) ──────────────────────────
+// One worker-facing RPC for every board/thread action a human performs in the UI — archiving/marking
+// done (self at turn end, or another thread immediately), reopening, pinning, renaming, snoozing/waking,
+// setting goals, answering/dismissing question cards, checking human steps, stopping, compacting,
+// forking, changing model/effort or permission mode, approving/denying pending permission prompts,
+// forgetting stalled threads, and stopping monitors or background ops. Works across every open project.
+
+export interface ControlQuestionAnswer {
+  questionId: string
+  chosen?: string[]
+  text?: string
+  followUps?: ControlQuestionAnswer[]
+}
+
+export const ControlQuestionAnswerSchema: z.ZodType<ControlQuestionAnswer> = z.lazy(() => z.object({
+  questionId: z.string().trim().min(1).max(200),
+  chosen: z.array(z.string().max(400)).optional(),
+  text: z.string().max(8000).optional(),
+  followUps: z.array(ControlQuestionAnswerSchema).optional(),
+}).strict())
+
+export const ControlThreadAction = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("archive"),
+    force: z.boolean().optional(),
+    leavePinned: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("reopen"),
+  }).strict(),
+  z.object({
+    action: z.literal("pin"),
+    pinned: z.boolean(),
+  }).strict(),
+  z.object({
+    action: z.literal("rename"),
+    title: z.string().trim().min(1).max(200),
+  }).strict(),
+  z.object({
+    action: z.literal("snooze"),
+    until: SnoozeUntil.nullable().optional(),
+    prompt: SnoozePrompt.nullable().optional(),
+    untilActivity: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("goal"),
+    subaction: z.enum(["get", "start", "stop"]),
+    prompt: RecurringPromptText.nullable().optional(),
+    stopHook: z.boolean().optional(),
+    heartbeat: z.boolean().optional(),
+    postCompaction: z.boolean().optional(),
+    intervalSeconds: RecurringIntervalSeconds.optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("answer"),
+    answers: z.array(ControlQuestionAnswerSchema).min(1),
+    allowDanger: z.boolean().optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("dismiss"),
+    ids: z.array(z.string().trim().min(1).max(200)).min(1),
+  }).strict(),
+  z.object({
+    action: z.literal("step"),
+    id: z.string().trim().min(1).max(128),
+    done: z.boolean(),
+  }).strict(),
+  z.object({
+    action: z.literal("stop"),
+  }).strict(),
+  z.object({
+    action: z.literal("compact"),
+  }).strict(),
+  z.object({
+    action: z.literal("fork"),
+    prompt: z.string().trim().min(1),
+    title: z.string().trim().min(1).max(200).optional(),
+    model: z.string().trim().min(1).max(200).optional(),
+    effort: z.string().trim().min(1).max(100).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("profile"),
+    model: z.string().trim().min(1).max(200),
+    effort: z.string().trim().min(1).max(100).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("permission"),
+    mode: PermissionMode,
+  }).strict(),
+  z.object({
+    action: z.literal("approve"),
+    interactionId: InteractionOpaqueId,
+    decisionId: z.string().trim().min(1).max(128).optional(),
+    values: InteractionValues.optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("deny"),
+    interactionId: InteractionOpaqueId,
+    decisionId: z.string().trim().min(1).max(128).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal("forget"),
+  }).strict(),
+  z.object({
+    action: z.literal("stop_op"),
+    id: z.string().trim().min(1).max(200),
+  }).strict(),
+])
+export type ControlThreadAction = z.infer<typeof ControlThreadAction>
+
+export const ControlThreadInput = z.object({
+  /** The calling thread's slug (read from the worker's env, never supplied by the model). */
+  from: ThreadSlug,
+  /** Target thread slug or session id; omitted or `"self"` acts on the calling thread itself. */
+  target: z.string().trim().min(1).max(256).optional(),
+  /** Target project slug/id when acting on another project's board. */
+  project: z.string().trim().min(1).optional(),
+  command: ControlThreadAction,
+}).strict()
+export type ControlThreadInput = z.infer<typeof ControlThreadInput>
+
+export const ControlThreadResult = z.object({
+  ok: z.boolean(),
+  slug: z.string(),
+  title: z.string(),
+  project: z.string().optional(),
+  self: z.boolean().optional(),
+  summary: z.string(),
+  scheduledAtRest: z.boolean().optional(),
+  needsConfirmation: z.boolean().optional(),
+  hold: CompletionHold.optional(),
+  blockingQuestions: z.array(z.object({ id: z.string(), question: z.string() }).strict()).optional(),
+  blockingWatches: z.array(z.object({ id: z.string(), what: z.string() }).strict()).optional(),
+  recurringPrompt: ThreadRecurringPrompt.nullable().optional(),
+  replaced: ThreadRecurringPrompt.nullable().optional(),
+  answered: z.array(z.string()).optional(),
+  dismissed: z.array(z.string()).optional(),
+  openQuestions: z.array(z.object({ id: z.string(), handle: z.string().optional(), question: z.string() }).strict()).optional(),
+  forkedSlug: z.string().optional(),
+  effect: z.enum(["applied", "next-turn", "next-resume"]).optional(),
+  stopped: z.boolean().optional(),
+  dismissedOp: z.boolean().optional(),
+  note: z.string().nullable().optional(),
+}).strict()
+export type ControlThreadResult = z.infer<typeof ControlThreadResult>
 
 // ── `frizzctl watch-board`: a thread's wait on a BOARD (2026-12-07, server board-watch.ts) ────────────
 /** A board watch's `--for` ceiling. Longer than a monitor's week: an orchestrator watches its board for as
@@ -7095,6 +7273,144 @@ export const ListOwnBoardWatchesInput = z.object({ slug: ThreadSlug }).strict()
 export type ListOwnBoardWatchesInput = z.infer<typeof ListOwnBoardWatchesInput>
 export const OwnBoardWatchesResult = z.object({ watches: z.array(BoardWatchView) }).strict()
 export type OwnBoardWatchesResult = z.infer<typeof OwnBoardWatchesResult>
+
+/** One thread's news in a `frizzctl watch-board` pass, passed from server `diffBoard` to the wake formatter. */
+export interface BoardChange {
+  slug: string
+  title: string
+  /** It came to rest with a card in the human's queue: when, and what the card is. */
+  rested?: { at: string; what: string }
+  /** Questions registered since the last report, by the worker's id when it gave one. */
+  questions: { id: string; question: string }[]
+  /** Steps handed to the human since the last report, still unticked. */
+  steps: string[]
+  /** The first line of its newest message, for the wake. */
+  lastLine?: string
+}
+
+/** The wake a board watch sends for one pass's changes. Lives here beside `parseBoardWatchWake` so the
+ *  chat always renders a hairline instead of falling through to the raw-prose card. `board` is how the
+ *  watched board is named (typically `` `slug` ``), and `project` the `--project` a command for one of its
+ *  threads needs (absent for the watcher's own board). */
+export function boardWatchWakeMessage(input: { id: string; board: string; project?: string; changes: readonly BoardChange[]; nowMs: number }): string {
+  const ago = (iso: string) => {
+    const s = Math.max(0, Math.round((input.nowMs - Date.parse(iso)) / 1000))
+    if (s < 60) return `${s}s`
+    const m = Math.floor(s / 60)
+    if (m < 60) return `${m}m`
+    const h = Math.floor(m / 60)
+    return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+  }
+  const flag = input.project ? ` --project ${input.project}` : ""
+  const n = input.changes.length
+  const lines = [`Board watch ${input.id} on the ${input.board} board: ${n === 1 ? "a thread" : `${n} threads`} changed for the human.`, ""]
+  for (const c of input.changes) {
+    const what: string[] = []
+    if (c.rested) what.push(`came to rest in the human's queue ${ago(c.rested.at)} ago: ${c.rested.what}`)
+    for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
+    if (c.steps.length) {
+      // A rest's clause already counts its steps ("hands over 2 steps"), so it names them alone.
+      const named = c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")
+      const one = c.steps.length === 1
+      what.push(c.rested ? `${one ? "the step" : "the steps"}: ${named}` : `handed the human ${one ? "a step" : `${c.steps.length} steps`}: ${named}`)
+    }
+    lines.push(`- «${c.title}» (\`${c.slug}\`) ${what.join("; ")}.`)
+    if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
+  }
+  lines.push(
+    "",
+    `Read one whole with \`frizzctl thread <slug>${flag}\`, and message it with \`frizzctl steer <slug>${flag}\`. ` +
+    `The watch stays armed; \`frizzctl watch-board drop ${input.id}\` ends it.`,
+  )
+  return lines.join("\n")
+}
+
+/** The wake a board watch sends when its `for` runs out. */
+export function boardWatchExpiredWakeMessage(input: { id: string; board: string }): string {
+  return (
+    `Board watch ${input.id} on the ${input.board} board ran out of time and is no longer armed, so nothing on that ` +
+    "board will wake you now. Register it again with `frizzctl watch-board add` if you still mean to watch it."
+  )
+}
+
+/** One changed thread parsed back out of `boardWatchWakeMessage`, for the chat's divider disclosure. */
+export interface BoardWatchWakeItem {
+  slug: string
+  title: string
+  /** Plain-text description of what changed on this thread, backticks stripped. */
+  detail: string
+  /** Optional quoted first line of the thread's newest message, backticks stripped. */
+  quote?: string
+}
+
+/** A board watch's wake, read back for the chat's hairline divider (`FrizzWake`). */
+export type BoardWatchWake =
+  | {
+      kind: "changes"
+      id: string
+      /** The watched board's slug (`kyber`), without surrounding backticks. */
+      board: string
+      /** Present when the wake named `--project <slug>` (watching another project's board). */
+      project?: string
+      count: number
+      items: BoardWatchWakeItem[]
+    }
+  | {
+      kind: "expired"
+      id: string
+      /** The watched board's slug, or undefined when the board had left ("the watched board"). */
+      board?: string
+    }
+
+const BOARD_WATCH_CHANGES_HEAD = /^Board watch (bdw_[a-z0-9]+) on the (?:`([^`\n]+)`|(\S+)) board: (a thread|(\d+) threads) changed for the human\.$/
+const BOARD_WATCH_EXPIRED_HEAD = /^Board watch (bdw_[a-z0-9]+) on the (?:`([^`\n]+)`|(\S+)) board ran out of time and is no longer armed, so nothing on that board will wake you now\./
+const BOARD_WATCH_ITEM_LINE = /^- «(.+?)» \(`([^`\s]+)`\) (.+)$/
+const BOARD_WATCH_TRAILER_LINE = /^Read one whole with `frizzctl thread <slug>(?: --project ([^`\s]+))?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop (bdw_[a-z0-9]+)` ends it\.$/
+const BOARD_WATCH_TRAILER_TAIL = /\n+Read one whole with `frizzctl thread <slug>(?: --project [^`\s]+)?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop bdw_[a-z0-9]+` ends it\.[ \t]*$/
+const BOARD_WATCH_EXPIRED_TRAILER = " Register it again with `frizzctl watch-board add` if you still mean to watch it."
+
+/** A board watch's wake, read back — changed threads or expiry — or null. Handles both unstripped wakes
+ *  and wakes whose trailer / clock line was already removed by the server's display projection. */
+export function parseBoardWatchWake(text: string): BoardWatchWake | null {
+  const trimmed = stripWakeTimeHeader(text.trim()).trim()
+  const expired = BOARD_WATCH_EXPIRED_HEAD.exec(trimmed)
+  if (expired) {
+    const quoted = expired[2]
+    const bare = expired[3]
+    const board = quoted ?? (bare && bare !== "watched" ? bare : undefined)
+    return { kind: "expired", id: expired[1], ...(board ? { board } : {}) }
+  }
+  const lines = trimmed.split("\n")
+  const head = BOARD_WATCH_CHANGES_HEAD.exec(lines[0] ?? "")
+  if (!head) return null
+  const id = head[1]
+  const board = head[2] ?? head[3]!
+  const count = head[5] ? Number(head[5]) : 1
+  let project: string | undefined
+  const items: BoardWatchWakeItem[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!
+    const item = BOARD_WATCH_ITEM_LINE.exec(line)
+    if (item) {
+      // Clean trailing `?.` / `!.` from questions/exclamations followed by the formatter's period.
+      const detail = unfence(item[3]).replace(/([?!])\.$/, "$1")
+      items.push({ title: item[1], slug: item[2], detail })
+      continue
+    }
+    if (line.startsWith("  > ") && items.length > 0 && items[items.length - 1]!.quote === undefined) {
+      const quote = unfence(line.slice(4).trim()).replace(/\*\*([^*]+)\*\*/g, "$1")
+      if (quote) items[items.length - 1]!.quote = quote
+      continue
+    }
+    const trailer = BOARD_WATCH_TRAILER_LINE.exec(line)
+    if (trailer) {
+      if (trailer[1]) project = trailer[1]
+      continue
+    }
+  }
+  if (items.length === 0) return null
+  return { kind: "changes", id, board, ...(project ? { project } : {}), count, items }
+}
 
 export const SetOwnThreadTimerResult = z.object({
   id: z.string(),
@@ -7487,6 +7803,16 @@ export function stripWakeTrailer(text: string): string {
     const head = text.slice(0, at).trimEnd()
     // A wake whose whole body IS the trailer keeps it. Nothing composes one today, but showing an empty
     // bubble is a worse failure than showing the boilerplate, and it is one line to make impossible.
+    return head === "" ? text : head
+  }
+  // Board-watch wakes carry the watch's own `bdw_…` id (and optional `--project`) in their trailer, so they
+  // match by shape rather than a fixed constant. Both leave the head line intact for `parseBoardWatchWake`.
+  if (BOARD_WATCH_TRAILER_TAIL.test(text)) {
+    const head = text.replace(BOARD_WATCH_TRAILER_TAIL, "").trimEnd()
+    return head === "" ? text : head
+  }
+  if (text.endsWith(BOARD_WATCH_EXPIRED_TRAILER) && BOARD_WATCH_EXPIRED_HEAD.test(text.trimStart())) {
+    const head = text.slice(0, -BOARD_WATCH_EXPIRED_TRAILER.length).trimEnd()
     return head === "" ? text : head
   }
   return text
@@ -8603,6 +8929,7 @@ export type BoardDeltasResult = z.infer<typeof BoardDeltasResult>
 // Pure delta engine + client apply/decision helpers (kept in a sibling module, re-exported here so
 // `@frizz/shared` stays the single entry point).
 export * from "./boot-view.ts"
+export * from "./thread-labels.ts"
 export * from "./claim.ts"
 export * from "./claude-editions.ts"
 export * from "./code-fences.ts"

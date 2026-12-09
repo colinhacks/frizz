@@ -6,7 +6,8 @@ import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourgl
 import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
-import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
+import { useBoardLabels, useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
+import { dealShownOrder, useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
@@ -132,9 +133,18 @@ export function Sidebar() {
   // board is the Done band. Walking it through useBoard()'s tracking view on every render was most of
   // what a send's click handler spent on a board of 1,000 Done threads.
   const boardThreads = useBoardThreads()
-  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
+  const unfiltered = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
+  // THE LABEL FILTER (lib/threadLabels.ts, the chip at the rail's top): every band below is drawn from the
+  // threads carrying one of the picked labels, Pinned through External, and so are their counts.
+  const labelCatalog = useBoardLabels()
+  const labelFilter = useLabelFilter()
+  const filtering = labelFilter.length > 0
+  const all = useLabelFiltered(unfiltered, labelFilter)
   const queueOrder = useSnapshot(prefs).queueOrder
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
+  // A drag in a filtered Pinned band deals the rows it shows back into their slots (dealShownOrder).
+  const pinnedOrder = useMemo(() => (filtering ? sectionThreads(unfiltered, queueOrder).pinned.map((t) => t.id) : []), [filtering, unfiltered, queueOrder])
+  const reorderFilteredPins = useCallback((ids: readonly string[]) => reorderBoardPins(dealShownOrder(pinnedOrder, ids)), [pinnedOrder])
   // Its own partition, deliberately NOT a SectionKey: sectionThreads drops external rows entirely, and
   // that stays true — an external session must never be able to land in Active, Snoozed or Done by
   // accident. This band is the only place they render, and they leave it by being STEERED, not by
@@ -151,7 +161,10 @@ export function Sidebar() {
   // The board holds only the newest Done threads (lib/doneHistory.ts): the band draws them down to the
   // oldest it is sure of and reads older pages as it is scrolled, and its count is the server's.
   const done = useDoneList(sections.inactive, boardThreads)
-  const doneTotal = useDoneTotal(sections.inactive.length, boardThreads)
+  // Filtered, the band counts the rows it has read: the server counts the whole Done band, not one label's
+  // share of it, and the list reads older pages as it is scrolled, as it does unfiltered.
+  const doneTotalUnfiltered = useDoneTotal(sections.inactive.length, boardThreads)
+  const doneTotal = filtering ? done.rows.length : doneTotalUnfiltered
   // The two bands of the Active section: RESTED is the cue, the threads waiting on the human; RUNNING
   // the rows that are not.
   const { running, rested } = useMemo(() => partitionActive(activeThreads), [activeThreads])
@@ -165,7 +178,8 @@ export function Sidebar() {
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — see StartingRow.
   // The board's ids are only gathered while one is pending.
   const pending = usePendingDispatches(useProjectScope())
-  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, dispatchMatchIds(all))), [pending, all])
+  // A thread being dispatched carries no label yet, so a filtered rail leaves its row out as it would the thread.
+  const starting = useMemo(() => (pending.length === 0 || filtering ? [] : unlandedDispatches(pending, dispatchMatchIds(unfiltered))), [pending, unfiltered, filtering])
   const runningCount = running.length + starting.length
   const openCount = activeThreads.length + starting.length
   // A rule separates a band from the one above it, so the first band drawn has none: under the prompt
@@ -228,7 +242,8 @@ export function Sidebar() {
         <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "" : "max-columns:overflow-y-visible"}`}>
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
-          <RailViewChips queued={rested.length > 0} />
+          {/* The label chip once the board has a label to filter by, or a filter to clear. */}
+          <RailViewChips queued={rested.length > 0} labels={labelCatalog.length > 0 || filtering ? { catalog: labelCatalog, filter: labelFilter } : undefined} />
           {/* THE QUESTIONS VIEW'S DOOR, the list's first row (QuestionsRow.tsx); it rules itself off from
               whatever follows, so the bands below keep their own rules as if it were not there. */}
           <QuestionsRow followed={sections.pinned.length > 0 || openCount > 0 || heldThreads.length > 0 || doneTotal > 0 || externalSessions.length > 0} />
@@ -256,7 +271,7 @@ export function Sidebar() {
           {sections.pinned.length > 0 && (
             <section aria-label="Pinned">
               <SectionHeader label="Pinned" count={sections.pinned.length} />
-              <PinnedBand threads={sections.pinned} railRef={railRef} activeId={activeId} />
+              <PinnedBand threads={sections.pinned} railRef={railRef} activeId={activeId} onReorder={filtering ? reorderFilteredPins : undefined} />
               {/* The separating rule is drawn only when the Rested/Active section actually follows:
                   Snoozed, Done and External each draw their OWN rule above themselves, so drawing one
                   here too would double it whenever that section is empty. */}

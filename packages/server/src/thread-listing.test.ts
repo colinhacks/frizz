@@ -89,6 +89,20 @@ test("every thread lands in the band the sidebar draws it in, newest first, Done
   assert.deepEqual(all.threads.filter((t) => t.band === "done").map((t) => t.slug), ["new-archived", "old-archived"], "newest archived first")
 })
 
+test("a label narrows the listing and its counts, and each row carries its labels", () => {
+  const board = [
+    thread("bug-open", { needsYou: true, labels: ["bug", "ui"], lastActivityAt: at(60_000) }),
+    thread("docs-open", { needsYou: true, labels: ["docs"], lastActivityAt: at(120_000) }),
+    thread("bug-done", { state: "archived", labels: ["bug"], archivedAt: at(3600_000) }),
+  ]
+  const open = listBoardThreads(board, PROJECT, { nowMs: NOW, label: "Bug" })
+  assert.deepEqual(open.threads.map((t) => [t.slug, t.labels]), [["bug-open", ["bug", "ui"]]])
+  assert.equal(open.counts.done, 1, "Done is counted for the label alone")
+  assert.equal(open.counts.rested, 1)
+  const all = listBoardThreads(board, PROJECT, { nowMs: NOW, label: "bug", all: true })
+  assert.deepEqual(all.threads.map((t) => t.slug), ["bug-open", "bug-done"])
+})
+
 test("each row carries the shown title and the facts behind its band", () => {
   const rows = new Map(listBoardThreads(BOARD, PROJECT, { nowMs: NOW }).threads.map((t) => [t.slug, t]))
   assert.equal(rows.get("named-by-worker")?.title, "Frizz CLI thread listing command", "the worker's own name beats the prompt chop")

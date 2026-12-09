@@ -99,6 +99,9 @@ export interface SessionRow {
   // somebody says 'leave pinned,' it should remember that forever for that particular thread").
   // Written by completeThread alone, and nothing clears it: an unpin and a later re-pin keep it too.
   leave_pinned_at?: string | null
+  // The thread's LABELS (shared thread-labels.ts), a JSON array of folded names, alphabetical (null/absent =
+  // none). The human's and the workers' to write (the header's picker, `frizzctl label`), never inferred.
+  labels?: string | null
   // When the thread was marked done: stamped by every write that archives it (setState, setStateIfCurrent,
   // completeIfCurrent), kept if it was already archived, and cleared on reopen. The Done band's order
   // (ThreadView.archivedAt). NULL on a row archived before the column existed (2026-10-23).
@@ -978,6 +981,9 @@ export interface Storage {
   // band spans projects — shared PlacePinnedThreadsInput). Only a slug already pinned is written, so a
   // reorder can never pin anything.
   placePins(pins: readonly { slug: string; at: string }[]): void
+  // The thread's labels, whole (SessionRow.labels): an empty list clears the column. Unguarded like the
+  // pin: the RPC folds and merges the names (router editThreadLabels), and a label outlives a re-dispatch.
+  setLabels(slug: string, labels: readonly string[]): void
   // Arm/clear the awaiting-background event-snooze. Session-guarded like the park above. `restedAt` is
   // the rest instant the card is snoozed FOR; the board re-surfaces it once rested_at moves past this.
   setBgSnoozeRestedAtIfCurrent(slug: string, sessionId: string, generation: number, restedAt: string | null): boolean
@@ -1477,6 +1483,8 @@ export const STORAGE_SCHEMA = `
       held_releases TEXT,
       -- SessionRow.leave_pinned_at. Also in the ALTER list below.
       leave_pinned_at TEXT,
+      -- SessionRow.labels. Also in the ALTER list below.
+      labels TEXT,
       -- FORKS (SessionRow.forked_from_slug / forked_at). Also in the ALTER list below.
       forked_from_slug TEXT,
       forked_at TEXT,
@@ -1887,7 +1895,7 @@ export function ensureStorageSchema(db: Database): void {
   // a file that already exists, and every live install predates any column below — so each rides one
   // additive ALTER here, exactly the stack the schema comment above says the unified file was born
   // without. Keep the list append-only; the try/catch is the "already there" case.
-  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT"]) {
+  for (const column of ["pinned_at TEXT", "acp_agent TEXT", "worker_surface TEXT", "console_pinned_at TEXT", "archived_at TEXT", "running_since TEXT", "parent_slug TEXT", "child_reported_at TEXT", "held_releases TEXT", "leave_pinned_at TEXT", "forked_from_slug TEXT", "forked_at TEXT", "fork_cut_at TEXT", "continued_from_slug TEXT", "continued_at TEXT", "continued_moves TEXT", "labels TEXT"]) {
     try {
       db.exec(`ALTER TABLE session ADD COLUMN ${column}`)
     } catch {
@@ -2359,6 +2367,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     })
   })
   const leavePinnedAtStmt = scope.prepare("UPDATE session SET leave_pinned_at = ? WHERE project_id = @project_id AND slug = ?")
+  const labelsStmt = scope.prepare("UPDATE session SET labels = ? WHERE project_id = @project_id AND slug = ?")
   const placePinStmt = scope.prepare(
     "UPDATE session SET pinned_at = ? WHERE project_id = @project_id AND slug = ? AND pinned_at IS NOT NULL",
   )
@@ -3791,6 +3800,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     reorderPinned: (slugs) => reorderPinned(slugs),
     setLeavePinnedAt: (slug, at) => void leavePinnedAtStmt.run(at, slug),
     placePins: (pins) => placePins(pins),
+    setLabels: (slug, labels) => void labelsStmt.run(labels.length > 0 ? JSON.stringify(labels) : null, slug),
     setBgSnoozeRestedAtIfCurrent: (slug, sessionId, generation, restedAt) =>
       bgSnoozeRestedAtIfCurrentStmt.run(restedAt, slug, sessionId, generation).changes === 1,
     setRecurringPromptIfCurrent: (slug, sessionId, generation, write) =>

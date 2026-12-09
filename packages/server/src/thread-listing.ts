@@ -4,6 +4,7 @@ import {
   futureSnoozedUntil,
   hasStandingQuestion,
   isDirectSubAgent,
+  normalizeThreadLabel,
   SPINNING_UP_TITLE,
   threadBandAt,
   UNTITLED_THREAD_TITLE,
@@ -43,6 +44,7 @@ export function threadListing(t: ThreadView, nowMs: number, children: readonly T
     ...(t.backend ? { backend: t.backend } : {}),
     ...(t.model ? { model: t.model } : {}),
     ...(t.pinnedAt ? { pinned: true as const } : {}),
+    ...(t.labels?.length ? { labels: [...t.labels] } : {}),
     ...(inFlight && t.liveTool ? { doing: t.liveTool.desc?.trim() || t.liveTool.name } : {}),
     ...(lastLine ? { lastLine: lastLine.length > LAST_LINE_MAX ? `${lastLine.slice(0, LAST_LINE_MAX - 1)}…` : lastLine } : {}),
     ...(t.lastFence ? { fence: t.lastFence.kind } : {}),
@@ -82,13 +84,16 @@ function recency(row: ThreadListing): number {
 export function listBoardThreads(
   threads: readonly ThreadView[],
   project: ListThreadsResult["project"],
-  opts: { all?: boolean; nowMs?: number } = {},
+  opts: { all?: boolean; nowMs?: number; label?: string } = {},
 ): ListThreadsResult {
   const nowMs = opts.nowMs ?? Date.now()
   const counts = { rested: 0, active: 0, snoozed: 0, done: 0 }
   const rows: ThreadListing[] = []
   const childrenOf = openChildren(threads)
+  // A label narrows the counts too, so "2 more in Done" is about the label's threads and not the board's.
+  const label = opts.label === undefined ? undefined : (normalizeThreadLabel(opts.label) ?? opts.label)
   for (const t of threads) {
+    if (label !== undefined && !t.labels?.includes(label)) continue
     const row = threadListing(t, nowMs, childrenOf.get(t.id))
     if (!row) continue
     counts[row.band] += 1

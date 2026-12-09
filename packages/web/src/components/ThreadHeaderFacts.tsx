@@ -14,6 +14,7 @@ import { useThreadSnapshot } from "../hooks.ts"
 import { useShownTitle } from "../lib/pendingRename.ts"
 import { openThread } from "../store.ts"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
+import { ThreadLabelPills } from "./ThreadLabels.tsx"
 
 // A THREAD HEADER'S SECOND LINE: the facts about the thread as a whole, in words — "Last active 2m ago ·
 // ◔ 74% context". The queue card and the thread header (drawer and /full) both render it, so the two
@@ -34,6 +35,7 @@ export function ThreadHeaderFacts({ thread }: { thread: ThreadView }) {
       lastActiveAt={lastActiveLabelAt(thread)}
       fallbackAt={thread.spawnedAt}
       reading={hasContextReading(thread) ? <ContextMeter thread={thread} /> : null}
+      tail={<ThreadLabelPills thread={thread} />}
     />
   )
 }
@@ -66,12 +68,15 @@ export function HeaderFacts({
   lastActiveAt,
   fallbackAt,
   reading,
+  tail,
   ...data
 }: {
   lead?: ReactNode
   lastActiveAt: string | undefined
   fallbackAt?: string
   reading?: ReactNode
+  /** What the line ends on: a thread's label pills (ThreadLabels.tsx), which draw nothing when it has none. */
+  tail?: ReactNode
 } & { [attribute: `data-${string}`]: boolean | string | undefined }) {
   return (
     <div {...data} className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] leading-tight text-muted-75 empty:hidden">
@@ -90,6 +95,7 @@ export function HeaderFacts({
           {reading}
         </>
       ) : null}
+      {tail}
     </div>
   )
 }

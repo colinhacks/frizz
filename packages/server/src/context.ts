@@ -4,6 +4,8 @@ import {
   PermissionMode,
   wakeDeliveryToken,
   type CodexModel,
+  type ControlThreadAction,
+  type ControlThreadResult,
   type DispatchInput,
   type DispatchPreferences,
   type SetDispatchPreferenceInput,
@@ -177,6 +179,15 @@ export type ThreadInbox = (sent: { from: ThreadMessageSender; to: string; messag
 /** One thread of this project, read for another thread (router `readThread`, `frizzctl thread`); undefined when
  *  the project has no thread by that slug or session id. */
 export type ThreadReader = (slug: string) => Promise<ThreadReading | undefined>
+/** Run a thread-control action on one of THIS project's threads for a caller in this or another project
+ *  (`controlThread`, `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`). */
+export type ThreadController = (req: {
+  from: ThreadMessageSender
+  target: string
+  self: boolean
+  sender?: ThreadPermission
+  command: ControlThreadAction
+}) => Promise<ControlThreadResult>
 export type ThreadSpawner = (spawn: { from: ThreadMessageSender; input: DispatchInput; spawner?: ThreadPermission }) => Promise<{ slug: string; sessionId: string }>
 
 export interface AppContext {
@@ -271,7 +282,7 @@ export interface AppContext {
    * project nobody has opened has no honest count, and this deliberately does not activate one to get
    * it. Absent under a test context or a one-project server, which read as "only this project".
    */
-  activeTenants?: () => ReadonlyArray<{ project: Project; board: BoardManager; storage?: Storage; threadInbox?: ThreadInbox; threadSpawner?: ThreadSpawner; threadReader?: ThreadReader }>
+  activeTenants?: () => ReadonlyArray<{ project: Project; board: BoardManager; storage?: Storage; threadInbox?: ThreadInbox; threadSpawner?: ThreadSpawner; threadReader?: ThreadReader; threadController?: ThreadController }>
   /**
    * The RECEIVING half of `frizzctl steer` for this project's threads — how a worker in ANOTHER project
    * delivers into one of them (router `steerThread`, which reaches it through activeTenants). Bound by
@@ -292,6 +303,12 @@ export interface AppContext {
    * reading is this project's own board view and transcript; absent until this project's router is built.
    */
   threadReader?: ThreadReader
+  /**
+   * CONTROLLING one of this project's threads for a thread on ANY project (router `controlThread`,
+   * `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`), reached through activeTenants.
+   * Bound by createRouter beside threadInbox; absent until this project's router is built.
+   */
+  threadController?: ThreadController
   /**
    * Open a registered project this process has not opened yet, the way a request addressed to it would
    * (index.ts `routeToTenant`); resolves whether it is open now. For `frizzctl spawn-thread --project`,

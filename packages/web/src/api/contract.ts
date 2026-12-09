@@ -108,6 +108,8 @@ import type {
   FindThreadsResult,
   ReadThreadInput,
   ThreadReading,
+  ControlThreadInput,
+  ControlThreadResult,
   AddOwnBoardWatchInput,
   AddOwnBoardWatchResult,
   DropOwnBoardWatchInput,
@@ -116,6 +118,8 @@ import type {
   OwnBoardWatchesResult,
   OwnThreadTimersResult,
   SetThreadPinnedInput,
+  EditThreadLabelsInput,
+  EditThreadLabelsResult,
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
@@ -343,6 +347,7 @@ export interface Api {
   setThreadSnooze(input: SetThreadSnoozeInput): Promise<void>
   // Pin/unpin the thread out of the rail's band system (the pinned band at the top of the rail).
   setThreadPinned(input: SetThreadPinnedInput): Promise<void>
+  editThreadLabels(input: EditThreadLabelsInput): Promise<EditThreadLabelsResult>
   // The pinned band's new order after a drag, top first.
   reorderPinnedThreads(input: ReorderPinnedThreadsInput): Promise<void>
   // One project's share of a drag in All projects' pinned band: its moved threads' new instants.
@@ -432,6 +437,8 @@ export interface Api {
   findThreads(input: FindThreadsInput): Promise<FindThreadsResult>
   // `frizzctl thread`: one thread read whole, for an orchestrator thread (server thread-reading.ts).
   readThread(input: ReadThreadInput): Promise<ThreadReading>
+  // `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`: thread-management controls across projects.
+  controlThread(input: ControlThreadInput): Promise<ControlThreadResult>
   // `frizzctl watch-board`: a worker's wait on a board (server board-watch.ts).
   addOwnBoardWatch(input: AddOwnBoardWatchInput): Promise<AddOwnBoardWatchResult>
   dropOwnBoardWatch(input: DropOwnBoardWatchInput): Promise<DropOwnBoardWatchResult>
@@ -636,6 +643,7 @@ export const PROCEDURES = {
   completeThread: "mutation",
   setThreadSnooze: "mutation",
   setThreadPinned: "mutation",
+  editThreadLabels: "mutation",
   reorderPinnedThreads: "mutation",
   placePinnedThreads: "mutation",
   setThreadRecurringPrompt: "mutation",
@@ -679,6 +687,7 @@ export const PROCEDURES = {
   listThreads: "mutation",
   findThreads: "mutation",
   readThread: "mutation",
+  controlThread: "mutation",
   addOwnBoardWatch: "mutation",
   dropOwnBoardWatch: "mutation",
   listOwnBoardWatches: "mutation",

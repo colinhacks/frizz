@@ -48,6 +48,11 @@ export interface Prefs {
   // still has a somewhat opinionated max width"). Three fixed steps, never a dragged width: the px are in
   // lib/fullLayout.ts THREAD_WIDTH_PX. Per browser, because the right width is the screen's.
   threadWidth: ThreadWidth
+  // The Questions row at the head of the sidebar's list, the door to the questions view
+  // (components/QuestionsRow.tsx). An experiment, so OFF by default (maintainer 2026-12-08: "make the
+  // questions row opt-in for now … I'm not sure if it's gonna be good or not"); the view itself stays at
+  // its address either way.
+  questionsRow: boolean
 }
 
 export type ThreadWidth = "standard" | "wide" | "widest"
@@ -91,6 +96,7 @@ export function parseStoredPrefs(raw: string | null): Prefs {
     wrapCode: true,
     mcpIgnored: {},
     threadWidth: "standard",
+    questionsRow: false,
   }
   try {
     if (!raw) return fallback
@@ -109,6 +115,7 @@ export function parseStoredPrefs(raw: string | null): Prefs {
       wrapCode: typeof stored.wrapCode === "boolean" ? stored.wrapCode : fallback.wrapCode,
       mcpIgnored: stringRecord(stored.mcpIgnored),
       threadWidth: isThreadWidth(stored.threadWidth) ? stored.threadWidth : fallback.threadWidth,
+      questionsRow: typeof stored.questionsRow === "boolean" ? stored.questionsRow : fallback.questionsRow,
     }
   } catch {
     return fallback

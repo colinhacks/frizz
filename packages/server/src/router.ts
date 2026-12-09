@@ -75,6 +75,10 @@ import {
   ListThreadsResult,
   ReadThreadInput,
   ThreadReading,
+  ControlThreadInput,
+  ControlThreadResult,
+  type ControlQuestionAnswer,
+  type ControlThreadAction,
   AddOwnBoardWatchInput,
   AddOwnBoardWatchResult,
   DropOwnBoardWatchInput,
@@ -103,6 +107,12 @@ import {
   TIMER_MAX_ARMED,
   type ThreadTimerView,
   SetThreadPinnedInput,
+  EditThreadLabelsInput,
+  EditThreadLabelsResult,
+  THREAD_LABELS_PER_THREAD,
+  normalizeThreadLabel,
+  sortThreadLabels,
+  threadLabelProblem,
   ReorderPinnedThreadsInput,
   PlacePinnedThreadsInput,
   SetThreadSnoozeInput,
@@ -255,7 +265,7 @@ import {
   AcpAgentModels,
   AcpAgentModelsInput,
 } from "@frizz/shared"
-import { type AppContext, type ThreadInbox, type ThreadPermission, type ThreadSpawner } from "./context.ts"
+import { type AppContext, type ThreadController, type ThreadInbox, type ThreadPermission, type ThreadSpawner } from "./context.ts"
 import { rearmSecretsIn, secretFilePath, serveSecret } from "./secret-files.ts"
 import { monitorEndedLabel, monitorOutputPath, monitorStatusOf } from "./command-watch.ts"
 import { listAcpAgents, resolveAcpAgent } from "./backend/acp-agents.ts"
@@ -265,7 +275,7 @@ import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./ru
 import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
-import { appServerTurnStalled, doneEndsAt, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
+import { appServerTurnStalled, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
 import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
@@ -1563,7 +1573,10 @@ export function createRouter(ctx: AppContext) {
     } catch (err) {
       unavailable = err instanceof Error ? err.message : String(err)
     }
-    return threadReading(view, projectRef(ctx.project), { nowMs: Date.now(), board: threads, messages, unavailable })
+    const interactions = row && ctx.interactions
+      ? ctx.interactions.listPending({ projectId: ctx.project.id, threadSlug: row.slug, sessionId: row.session_id })
+      : undefined
+    return threadReading(view, projectRef(ctx.project), { nowMs: Date.now(), board: threads, messages, unavailable, interactions })
   }
 
   /** A thread's armed board watches, as `frizzctl watch-board` reads them back. */
@@ -1634,6 +1647,107 @@ export function createRouter(ctx: AppContext) {
       `no thread \`${to}\` in this project or any other open one. Pass the slug exactly as a thread link names ` +
       "it (`/thread/<slug>`), or the thread's full link, which names its project too",
     )
+  }
+
+  function resolveControlTarget(to: string, project: string | undefined): { project: string; controller: ThreadController } | undefined {
+    const reachable = (open: OpenProject) => {
+      if (!open.threadController) {
+        throw new RpcRefusal(`project \`${projectSlugOf(open.project.id)}\` is open in Frizz but not accepting thread controls yet; retry in a moment`)
+      }
+      return { project: projectSlugOf(open.project.id), controller: open.threadController }
+    }
+    if (project) {
+      const open = openProjectNamed(project, "none of its threads can be controlled from here")
+      if (!open) {
+        if (!threadNamed(ctx.storage, to)) throw new RpcRefusal(`no thread \`${to}\` in this project (\`${project}\`)`)
+        return undefined
+      }
+      if (!open.storage || !threadNamed(open.storage, to)) {
+        throw new RpcRefusal(`no thread \`${to}\` in project \`${projectSlugOf(open.project.id)}\`. Pass the slug exactly as a thread link names it (\`/thread/<slug>\`)`)
+      }
+      return reachable(open)
+    }
+    if (threadNamed(ctx.storage, to)) return undefined
+    const holders = otherOpenProjects().filter((open) => open.storage && threadNamed(open.storage, to))
+    if (holders.length === 1) return reachable(holders[0]!)
+    if (holders.length > 1) {
+      throw new RpcRefusal(
+        `no thread \`${to}\` in this project, and ${holders.length} other projects have one ` +
+        `(${holders.map((open) => `\`${projectSlugOf(open.project.id)}\``).join(", ")}). Pass \`--project <slug>\` to say which`,
+      )
+    }
+    throw new RpcRefusal(
+      `no thread \`${to}\` in this project or any other open one. Pass the slug exactly as a thread link names ` +
+      "it (`/thread/<slug>`), or the thread's full link, which names its project too",
+    )
+  }
+
+  function buildControlledQuestionAnswer(
+    input: ControlQuestionAnswer,
+    spec: AskedQuestion,
+    resolvedId: string,
+    opts: { allowDanger: boolean; callerIsBypass: boolean; callerMode: string },
+  ): QuestionAnswer {
+    const label = spec.handle ?? resolvedId
+    if (spec.secret) {
+      throw new RpcRefusal(`question \`${label}\` is a secret request (credentials only the human holds) and cannot be answered by another thread`)
+    }
+    if (spec.danger) {
+      if (!opts.callerIsBypass) {
+        throw new RpcRefusal(`question \`${label}\` is marked danger (irreversible) and cannot be answered from \`${opts.callerMode}\` mode; requires \`bypassPermissions\` and \`--danger\``)
+      }
+      if (!opts.allowDanger) {
+        throw new RpcRefusal(`question \`${label}\` is marked danger (irreversible). Re-run with \`--danger\` to confirm answering it`)
+      }
+    }
+    const rawChosen = (input.chosen ?? []).map((c) => c.trim()).filter(Boolean)
+    const chosen: string[] = []
+    if (rawChosen.length > 0) {
+      const options = spec.options ?? []
+      if (options.length === 0) {
+        throw new RpcRefusal(`question \`${label}\` is free text with no options; pass \`--text\` instead`)
+      }
+      if (spec.kind !== "multi" && rawChosen.length > 1) {
+        throw new RpcRefusal(`question \`${label}\` is single-choice; pick one option, not ${rawChosen.length}`)
+      }
+      for (const want of rawChosen) {
+        const hit = options.find((o) => o.label === want) ?? options.find((o) => o.label.toLowerCase() === want.toLowerCase())
+        if (!hit) {
+          throw new RpcRefusal(`question \`${label}\` has no option ${JSON.stringify(want)}. Valid options: ${options.map((o) => JSON.stringify(o.label)).join(", ")}`)
+        }
+        if (!chosen.includes(hit.label)) chosen.push(hit.label)
+      }
+    }
+    const text = input.text?.trim() ? input.text.trim() : undefined
+    if (chosen.length === 0 && !text) {
+      throw new RpcRefusal(`provide \`--option\` / \`--options\` or \`--text\` to answer question \`${label}\``)
+    }
+    let followUps: QuestionAnswer[] | undefined
+    if (input.followUps && input.followUps.length > 0) {
+      const availableFollowUps = (spec.options ?? [])
+        .filter((o) => chosen.includes(o.label))
+        .flatMap((o) => o.followUps ?? [])
+      followUps = input.followUps.map((f) => {
+        const want = f.questionId.trim().toLowerCase()
+        const match = availableFollowUps.find((cand) => cand.handle?.toLowerCase() === want || cand.question.trim().toLowerCase() === want)
+        if (!match) {
+          const names = availableFollowUps.map((cand) => `\`${cand.handle ?? cand.question}\``).join(", ")
+          throw new RpcRefusal(
+            availableFollowUps.length
+              ? `no follow-up \`${f.questionId}\` under the chosen option(s) of \`${label}\`. Available follow-ups: ${names}`
+              : `the chosen option(s) of \`${label}\` have no follow-up questions`,
+          )
+        }
+        return buildControlledQuestionAnswer(f, match, match.handle ?? match.question, opts)
+      })
+    }
+    return {
+      questionId: resolvedId,
+      question: spec.question,
+      chosen,
+      ...(text ? { text } : {}),
+      ...(followUps && followUps.length > 0 ? { followUps } : {}),
+    }
   }
 
   // THE FOLLOW-UP DELIVERY, shared by the operator's `followUp` and a worker's `steerThread` (one thread
@@ -2499,7 +2613,15 @@ export function createRouter(ctx: AppContext) {
     if (!row || !done?.archiveAtRest || row.state === "archived" || row.archived === 1) return settleSelfArchive(slug)
     const tele = ctx.tailer.get(slug)
     if (!tele) return
-    if (!registeredDoneFence(done, doneEndsAt(tele), tele.lastFence?.kind === "awaiting" ? tele.lastAssistantAt : undefined)) {
+    const bareArchive = !done.body.trim()
+    if (bareArchive) {
+      const userAt = doneEndsAt(tele) ? Date.parse(doneEndsAt(tele)!) : Number.NaN
+      const parkedAt = tele.lastFence?.kind === "awaiting" && tele.lastAssistantAt ? Date.parse(tele.lastAssistantAt) : Number.NaN
+      if ((Number.isFinite(userAt) && userAt > done.doneAt) || (Number.isFinite(parkedAt) && parkedAt > done.doneAt)) {
+        ctx.storage.clearThreadDone(slug)
+        return settleSelfArchive(slug)
+      }
+    } else if (!registeredDoneFence(done, doneEndsAt(tele), tele.lastFence?.kind === "awaiting" ? tele.lastAssistantAt : undefined)) {
       return settleSelfArchive(slug)
     }
     // The rest must be one the worker reached AFTER the command: a tool result is always answered by
@@ -2514,11 +2636,13 @@ export function createRouter(ctx: AppContext) {
     try {
       await completeThreadAsDone(row, true)
       settleSelfArchive(slug)
+      if (bareArchive) ctx.storage.clearThreadDone(slug)
     } catch (err) {
       // The done card stays for the human's own Mark as done; retrying a refusal every sweep would only
       // log it again.
       frizzLog.warn("server", `${slug}: frizzctl done --archive could not archive the thread: ${err instanceof Error ? err.message : String(err)}`)
       settleSelfArchive(slug)
+      if (bareArchive) ctx.storage.clearThreadDone(slug)
       ctx.board.refresh()
     } finally {
       selfArchiving.delete(slug)
@@ -3343,7 +3467,7 @@ export function createRouter(ctx: AppContext) {
     return await gitGithubRemote(ctx.project.dir)
   }
 
-  return {
+  const procedures = {
     board: query({
       output: BoardSnapshot,
       handler: () => ctx.board.snapshot(),
@@ -5138,6 +5262,33 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // THREAD LABELS (shared thread-labels.ts): add and remove names on one thread. The header's label picker
+    // and `frizzctl label` both call this, so a worker labels its own thread or another one of this project
+    // through the same gate as the human. Every name is folded to its one spelling first, and a name that
+    // folds to nothing refuses the whole edit rather than dropping silently: the caller typed it on purpose.
+    // No archived refusal and no session guard, like the pin: a label is about the WORK, so a Done thread
+    // keeps and takes labels, and a re-dispatch keeps them.
+    editThreadLabels: mutation({
+      input: EditThreadLabelsInput,
+      output: EditThreadLabelsResult,
+      handler: async ({ input }) => {
+        const row = ctx.storage.getSession(input.slug)
+        if (!row) throw new RpcRefusal(`thread ${input.slug} is not a thread of this project`)
+        const fold = (names: readonly string[] | undefined): string[] => (names ?? []).map((raw) => {
+          const label = normalizeThreadLabel(raw)
+          if (!label) throw new RpcRefusal(threadLabelProblem(raw))
+          return label
+        })
+        const add = fold(input.add)
+        const remove = new Set(fold(input.remove))
+        const labels = sortThreadLabels([...(parseLabels(row.labels) ?? []), ...add].filter((label) => !remove.has(label)))
+        if (labels.length > THREAD_LABELS_PER_THREAD) throw new RpcRefusal(`a thread can carry at most ${THREAD_LABELS_PER_THREAD} labels`)
+        ctx.storage.setLabels(input.slug, labels)
+        ctx.board.refresh()
+        return { slug: input.slug, title: row.title?.trim() || input.slug, labels }
+      },
+    }),
+
     // A drag in the pinned band: the band's new order, top first. Storage re-deals the pin instants the
     // band is sorted by (storage.ts reorderPinned), so the order survives a reload and reaches every tab
     // and the phone board through the same board refresh a pin does.
@@ -5439,7 +5590,7 @@ export function createRouter(ctx: AppContext) {
         const open = input.project ? openProjectNamed(input.project, "its threads cannot be listed from here") : undefined
         const project = open?.project ?? ctx.project
         const { threads } = await (open?.board ?? ctx.board).snapshot()
-        return listBoardThreads(threads, projectRef(project), { all: input.all })
+        return listBoardThreads(threads, projectRef(project), { all: input.all, label: input.label })
       },
     }),
 
@@ -5462,6 +5613,61 @@ export function createRouter(ctx: AppContext) {
           )
         }
         return reading
+      },
+    }),
+
+    // `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`: every UI thread-management action
+    // exposed to threads (self or another thread, across any open project). Verified against the caller's
+    // own permission mode so a narrowed thread cannot escalate permissions or mutate a looser thread.
+    controlThread: mutation({
+      input: ControlThreadInput,
+      output: ControlThreadResult,
+      handler: async ({ input }) => {
+        const sender = ctx.storage.getSession(input.from)
+        if (!sender) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+        const senderPerm = threadPermissionOf(sender)
+        const selfProject = projectSlugOf(ctx.project.id)
+        const wantsSelf = (!input.target || input.target === "self") && !input.project
+        if (wantsSelf) {
+          return executeThreadControl({
+            from: { slug: sender.slug, title: threadTitleOf(sender) },
+            target: sender.slug,
+            self: true,
+            sender: senderPerm,
+            command: input.command,
+          })
+        }
+        const wanted = input.target && input.target !== "self" ? input.target : sender.slug
+        const known = threadNamed(ctx.storage, wanted) || otherOpenProjects().some((open) => open.storage && threadNamed(open.storage, wanted))
+        if (!known) {
+          const { matches } = findBoardThreads(wanted, await searchableBoards(), { limit: 5 })
+          if (matches.length) {
+            const named = matches.map((m) => `\`${m.slug}\` «${m.title}» (${m.project.slug === selfProject ? "this project" : `project \`${m.project.slug}\``}, ${m.band})`)
+            throw new RpcRefusal(
+              `no thread has the slug \`${wanted}\`, so nothing changed. Threads whose name matches it: ${named.join("; ")}. ` +
+              "Pass the slug of the one you mean, with `--project <slug>` for a thread on another project",
+            )
+          }
+        }
+        const remote = resolveControlTarget(wanted, input.project)
+        if (!remote) {
+          const local = threadNamed(ctx.storage, wanted)
+          return executeThreadControl({
+            from: { slug: sender.slug, title: threadTitleOf(sender) },
+            target: local?.slug ?? wanted,
+            self: local?.slug === sender.slug,
+            sender: senderPerm,
+            command: input.command,
+          })
+        }
+        const receipt = await remote.controller({
+          from: { slug: sender.slug, title: threadTitleOf(sender), project: selfProject },
+          target: wanted,
+          self: false,
+          sender: senderPerm,
+          command: input.command,
+        })
+        return { ...receipt, project: remote.project }
       },
     }),
 
@@ -7496,6 +7702,493 @@ export function createRouter(ctx: AppContext) {
       },
     }),
   }
+
+  const executeThreadControl: ThreadController = async ({ from, target, self, sender, command }) => {
+    const row = threadNamed(ctx.storage, target)
+    if (!row) throw new RpcRefusal(`no thread \`${target}\` in this project`)
+    const title = threadTitleOf(row)
+    const isReadOnly = command.action === "goal" && command.subaction === "get"
+    const targetPerm = threadPermissionOf(row)
+    if (!self && !isReadOnly && sender?.permissionMode && targetPerm.permissionMode && sender.backend === targetPerm.backend && permissionIsTighter(sender.permissionMode, targetPerm.permissionMode)) {
+      throw new RpcRefusal(
+        `cannot ${command.action} «${title}» (\`${row.slug}\`): this thread runs in \`${sender.permissionMode}\` permission mode, tighter than the target's \`${targetPerm.permissionMode}\``,
+      )
+    }
+
+    const wrapRefusal = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn()
+      } catch (err) {
+        if (err instanceof RpcRefusal) throw err
+        throw new RpcRefusal(err instanceof Error ? err.message : String(err))
+      }
+    }
+
+    return audit(
+      "controlThread",
+      {
+        project: thisProject,
+        thread: row.slug,
+        detail: {
+          action: command.action,
+          self,
+          by: { thread: from.slug, ...(from.project ? { project: from.project } : {}) },
+          ...(command.action === "permission" ? { mode: command.mode } : {}),
+          ...(command.action === "pin" ? { pinned: command.pinned } : {}),
+          ...(command.action === "goal" ? { subaction: command.subaction } : {}),
+        },
+      },
+      async (): Promise<ControlThreadResult> => {
+        switch (command.action) {
+          case "archive": {
+            if (self) {
+              const blockers = doneBlockers(row.slug)
+              if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0) {
+                if (!command.force) {
+                  return {
+                    ok: false,
+                    slug: row.slug,
+                    title,
+                    self: true,
+                    summary: "This thread still holds open questions or armed watches.",
+                    blockingQuestions: blockers.blockingQuestions,
+                    blockingWatches: blockers.blockingWatches,
+                  }
+                }
+                const now = Date.now()
+                for (const q of ctx.storage.listThreadQuestions(row.slug, { openOnly: true })) {
+                  ctx.storage.withdrawThreadQuestion(row.slug, q.id, now)
+                }
+                for (const w of ctx.storage.listThreadWatches(row.slug, { armedOnly: true })) {
+                  ctx.storage.dropThreadWatch(row.slug, w.id, now)
+                }
+                for (const p of ctx.storage.listPrWatches(row.slug, { armedOnly: true })) {
+                  ctx.storage.settlePrWatch(p.id, now)
+                }
+                for (const c of ctx.storage.listCommandWatches(row.slug, { armedOnly: true })) {
+                  ctx.storage.settleCommandWatch(c.id, "cancelled", now)
+                }
+                for (const t of ctx.storage.listThreadTimers(row.slug, { armedOnly: true })) {
+                  ctx.storage.cancelThreadTimer(row.slug, t.id, now)
+                }
+                for (const b of ctx.storage.listBoardWatches(row.slug, { armedOnly: true })) {
+                  ctx.storage.dropBoardWatch(row.slug, b.id, now)
+                }
+              }
+              if (command.leavePinned && !row.leave_pinned_at) {
+                ctx.storage.setLeavePinnedAt(row.slug, new Date().toISOString())
+              }
+              const existing = ctx.storage.getThreadDone(row.slug)
+              ctx.storage.markThreadDone(row.slug, existing?.body ?? "", Date.now(), true)
+              watchSelfArchive(row.slug)
+              ctx.board.refresh()
+              return {
+                ok: true,
+                slug: row.slug,
+                title,
+                self: true,
+                scheduledAtRest: true,
+                summary: `Scheduled «${title}» (\`${row.slug}\`) to be marked done when this turn ends.`,
+              }
+            }
+            if (row.state === "archived" || row.archived === 1) {
+              return { ok: true, slug: row.slug, title, summary: `«${title}» (\`${row.slug}\`) is already marked done.` }
+            }
+            const res = await wrapRefusal(() => completeThreadAsDone(row, command.force === true, command.leavePinned))
+            if (res.needsConfirmation) {
+              return {
+                ok: false,
+                slug: row.slug,
+                title,
+                needsConfirmation: true,
+                ...(res.hold ? { hold: res.hold } : {}),
+                summary: `«${title}» (\`${row.slug}\`) still has active work; pass \`--force\` to stop it and mark it done.`,
+              }
+            }
+            return { ok: true, slug: row.slug, title, summary: `Marked «${title}» (\`${row.slug}\`) as done.` }
+          }
+
+          case "reopen": {
+            if (row.state !== "archived" && row.archived !== 1) {
+              return { ok: true, slug: row.slug, title, ...(self ? { self: true } : {}), summary: `«${title}» (\`${row.slug}\`) is already open.` }
+            }
+            await wrapRefusal(() => procedures.setThreadState.handler({ input: { slug: row.slug, state: "open" } }))
+            return { ok: true, slug: row.slug, title, ...(self ? { self: true } : {}), summary: `Reopened «${title}» (\`${row.slug}\`).` }
+          }
+
+          case "pin": {
+            await wrapRefusal(() => procedures.setThreadPinned.handler({ input: { slug: row.slug, sessionId: row.session_id, pinned: command.pinned } }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              ...(self ? { self: true } : {}),
+              summary: command.pinned ? `Pinned «${title}» (\`${row.slug}\`).` : `Unpinned «${title}» (\`${row.slug}\`).`,
+            }
+          }
+
+          case "rename": {
+            await wrapRefusal(() => procedures.renameThread.handler({ input: { slug: row.slug, title: command.title } }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title: command.title,
+              ...(self ? { self: true } : {}),
+              summary: `Renamed \`${row.slug}\` to «${command.title}».`,
+            }
+          }
+
+          case "snooze": {
+            if (command.untilActivity) {
+              if (self) throw new RpcRefusal("Cannot snooze your own thread until activity mid-turn — use an ```awaiting fence or a timed `--for` snooze instead")
+              await wrapRefusal(() => procedures.snoozeAwaitingBackground.handler({ input: { slug: row.slug, sessionId: row.session_id } }))
+              return { ok: true, slug: row.slug, title, summary: `Snoozed «${title}» (\`${row.slug}\`) until its background activity returns.` }
+            }
+            const until = command.until ?? null
+            const prompt = until ? (command.prompt ?? null) : null
+            await wrapRefusal(() => procedures.setThreadSnooze.handler({ input: { slug: row.slug, sessionId: row.session_id, until, prompt } }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              ...(self ? { self: true } : {}),
+              summary: until
+                ? `Snoozed «${title}» (\`${row.slug}\`) until ${until}${prompt ? " (with a scheduled prompt)" : ""}.`
+                : `Woke «${title}» (\`${row.slug}\`) from snooze.`,
+            }
+          }
+
+          case "goal": {
+            if (command.subaction === "get") {
+              const rp = resolveRecurringPrompt(row) ?? null
+              return {
+                ok: true,
+                slug: row.slug,
+                title,
+                ...(self ? { self: true } : {}),
+                recurringPrompt: rp,
+                summary: rp ? `Goal is armed on «${title}» (\`${row.slug}\`).` : `No goal is armed on «${title}» (\`${row.slug}\`).`,
+              }
+            }
+            if (command.subaction === "stop") {
+              await wrapRefusal(() => procedures.setOwnThreadRecurringPrompt.handler({
+                input: { slug: row.slug, prompt: null, stopHook: false, heartbeat: false, postCompaction: false },
+              }))
+              return {
+                ok: true,
+                slug: row.slug,
+                title,
+                ...(self ? { self: true } : {}),
+                recurringPrompt: null,
+                summary: `Stopped the goal on «${title}» (\`${row.slug}\`).`,
+              }
+            }
+            const stopHook = command.stopHook === true
+            const heartbeat = command.heartbeat === true
+            const postCompaction = command.postCompaction === true
+            const res = await wrapRefusal(() => procedures.setOwnThreadRecurringPrompt.handler({
+              input: {
+                slug: row.slug,
+                prompt: command.prompt ?? null,
+                stopHook,
+                heartbeat,
+                postCompaction,
+                ...(heartbeat && command.intervalSeconds !== undefined ? { intervalSeconds: command.intervalSeconds } : {}),
+              },
+            }))
+            const updated = ctx.storage.getSession(row.slug)
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              ...(self ? { self: true } : {}),
+              recurringPrompt: updated ? (resolveRecurringPrompt(updated) ?? null) : null,
+              replaced: res.replaced,
+              summary: `Armed the goal on «${title}» (\`${row.slug}\`).`,
+            }
+          }
+
+          case "answer": {
+            if (self) throw new RpcRefusal("Cannot answer your own open question — decide it yourself and run `frizzctl unask <id>`")
+            catchUpQuestionFences(row.slug)
+            const callerIsBypass = sender?.permissionMode === "bypassPermissions"
+            const callerMode = sender?.permissionMode ?? "unknown"
+            const resolved: QuestionAnswer[] = []
+            for (const ans of command.answers) {
+              const qRow = findOwnQuestion(row.slug, ans.questionId)
+              if (!qRow) {
+                const open = openQuestionViews(row.slug).map((q) => `\`${q.handle ?? q.id}\``)
+                throw new RpcRefusal(
+                  open.length
+                    ? `no question \`${ans.questionId}\` on «${title}». Open questions: ${open.join(", ")}`
+                    : `no open questions on «${title}» (\`${row.slug}\`)`,
+                )
+              }
+              if (qRow.state !== "open") {
+                throw new RpcRefusal(`question \`${qRow.handle ?? qRow.id}\` on «${title}» is already ${qRow.state}`)
+              }
+              const spec = parseQuestionSpec(qRow.spec)
+              if (!spec) throw new RpcRefusal(`question \`${qRow.handle ?? qRow.id}\` could not be parsed`)
+              resolved.push(buildControlledQuestionAnswer(ans, spec, qRow.id, {
+                allowDanger: command.allowDanger === true,
+                callerIsBypass,
+                callerMode,
+              }))
+            }
+            const res = await wrapRefusal(() => procedures.answerQuestions.handler({ input: { slug: row.slug, answers: resolved } }))
+            const openQuestions = res.open.map((q) => ({ id: q.id, ...(q.handle ? { handle: q.handle } : {}), question: q.spec.question }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              answered: res.answered,
+              openQuestions,
+              summary: `Answered ${res.answered.length} question${res.answered.length === 1 ? "" : "s"} on «${title}» (\`${row.slug}\`).`,
+            }
+          }
+
+          case "dismiss": {
+            if (self) throw new RpcRefusal("Cannot dismiss your own question — withdraw it with `frizzctl unask <id>` instead")
+            catchUpQuestionFences(row.slug)
+            const ids: string[] = []
+            for (const rawId of command.ids) {
+              const qRow = findOwnQuestion(row.slug, rawId)
+              if (!qRow) {
+                const open = openQuestionViews(row.slug).map((q) => `\`${q.handle ?? q.id}\``)
+                throw new RpcRefusal(
+                  open.length
+                    ? `no question \`${rawId}\` on «${title}». Open questions: ${open.join(", ")}`
+                    : `no open questions on «${title}» (\`${row.slug}\`)`,
+                )
+              }
+              if (qRow.state !== "open") {
+                throw new RpcRefusal(`question \`${qRow.handle ?? qRow.id}\` on «${title}» is already ${qRow.state}`)
+              }
+              const spec = parseQuestionSpec(qRow.spec)
+              if (spec?.danger) {
+                throw new RpcRefusal(`question \`${qRow.handle ?? qRow.id}\` is marked danger and cannot be dismissed; answer it explicitly with one of its options`)
+              }
+              ids.push(qRow.id)
+            }
+            const res = await wrapRefusal(() => procedures.dismissQuestions.handler({ input: { slug: row.slug, ids } }))
+            const openQuestions = res.open.map((q) => ({ id: q.id, ...(q.handle ? { handle: q.handle } : {}), question: q.spec.question }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              dismissed: res.dismissed,
+              openQuestions,
+              summary: `Dismissed ${res.dismissed.length} question${res.dismissed.length === 1 ? "" : "s"} on «${title}» (\`${row.slug}\`).`,
+            }
+          }
+
+          case "step": {
+            const view = (await ctx.board.snapshot()).threads.find((t) => t.id === row.slug)
+            const todos = view?.humanTodos ?? []
+            const byId = todos.find((s) => s.id === command.id)
+            const byIndex = !byId && /^\d+$/.test(command.id) ? todos[Number(command.id) - 1] : undefined
+            const byText = !byId && !byIndex
+              ? (() => {
+                  const hits = todos.filter((s) => s.text.trim().toLowerCase() === command.id.trim().toLowerCase())
+                  return hits.length === 1 ? hits[0] : undefined
+                })()
+              : undefined
+            const matched = byId ?? byIndex ?? byText
+            if (!matched) {
+              const list = todos.map((s, idx) => `${idx + 1}. \`${s.id}\` [${s.done ? "x" : " "}] ${s.text}`)
+              throw new RpcRefusal(
+                list.length
+                  ? `no step \`${command.id}\` on «${title}». Current steps:\n${list.join("\n")}`
+                  : `«${title}» (\`${row.slug}\`) has no human steps`,
+              )
+            }
+            await wrapRefusal(() => procedures.setHumanTodo.handler({ input: { slug: row.slug, id: matched.id, done: command.done } }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              ...(self ? { self: true } : {}),
+              summary: `${command.done ? "Checked" : "Unchecked"} step «${matched.text}» (\`${matched.id}\`) on «${title}» (\`${row.slug}\`).`,
+            }
+          }
+
+          case "stop": {
+            if (self) throw new RpcRefusal("Cannot stop your own running turn with `stop` — simply come to rest")
+            await wrapRefusal(() => procedures.killAgent.handler({ input: { slug: row.slug } }))
+            return { ok: true, slug: row.slug, title, summary: `Stopped the running worker on «${title}» (\`${row.slug}\`).` }
+          }
+
+          case "compact": {
+            if (self) throw new RpcRefusal("Cannot compact your own thread mid-turn")
+            await wrapRefusal(() => procedures.compactThread.handler({ input: { slug: row.slug, sessionId: row.session_id } }))
+            return { ok: true, slug: row.slug, title, summary: `Started compaction on «${title}» (\`${row.slug}\`).` }
+          }
+
+          case "fork": {
+            const forked = await wrapRefusal(() => procedures.forkThread.handler({
+              input: {
+                slug: row.slug,
+                prompt: command.prompt,
+                ...(command.title ? { title: command.title } : {}),
+                ...(command.model ? { model: command.model } : {}),
+                ...(command.effort ? { effort: command.effort as ForkThreadInput["effort"] } : {}),
+              },
+            }))
+            const forkedRow = ctx.storage.getSession(forked.slug)
+            const forkedTitle = forkedRow ? threadTitleOf(forkedRow) : (command.title ?? forked.slug)
+            return {
+              ok: true,
+              slug: row.slug,
+              title: forkedTitle,
+              forkedSlug: forked.slug,
+              summary: `Forked «${title}» (\`${row.slug}\`) into new thread «${forkedTitle}» (\`${forked.slug}\`).`,
+            }
+          }
+
+          case "profile": {
+            const res = await wrapRefusal(() => procedures.setThreadProfile.handler({
+              input: { slug: row.slug, model: command.model, ...(command.effort ? { effort: command.effort } : {}) },
+            }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              ...(self ? { self: true } : {}),
+              effect: res.effect,
+              summary: `Updated profile on «${title}» (\`${row.slug}\`) to \`${command.model}\`${command.effort ? ` (${command.effort})` : ""} (${res.effect}).`,
+            }
+          }
+
+          case "permission": {
+            if (sender?.permissionMode) {
+              const sameHarness = sender.backend === targetPerm.backend
+              if (sameHarness && permissionIsTighter(sender.permissionMode, command.mode)) {
+                throw new RpcRefusal(`cannot set permission mode to \`${command.mode}\`: this thread runs in tighter \`${sender.permissionMode}\` mode`)
+              }
+              if (!sameHarness && command.mode === "bypassPermissions" && sender.permissionMode !== "bypassPermissions") {
+                throw new RpcRefusal(`cannot set permission mode to \`bypassPermissions\`: this thread runs in \`${sender.permissionMode}\` mode, not \`bypassPermissions\``)
+              }
+            }
+            const res = await wrapRefusal(() => procedures.setThreadPermission.handler({
+              input: { slug: row.slug, permissionMode: command.mode },
+            }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              ...(self ? { self: true } : {}),
+              effect: res.effect,
+              summary: `Set permission mode on «${title}» (\`${row.slug}\`) to \`${command.mode}\` (${res.effect}).`,
+            }
+          }
+
+          case "approve":
+          case "deny": {
+            if (self) throw new RpcRefusal(`Cannot ${command.action} a permission prompt on your own thread`)
+            if (sender?.permissionMode !== "bypassPermissions") {
+              throw new RpcRefusal(`cannot ${command.action} a permission prompt from \`${sender?.permissionMode ?? "unknown"}\` mode; requires \`bypassPermissions\``)
+            }
+            if (!ctx.interactions) throw new RpcRefusal("Interaction store is not available on this server")
+            const scope = { projectId: ctx.project.id, threadSlug: row.slug, sessionId: row.session_id }
+            const interaction = ctx.interactions.get(scope, command.interactionId)
+            if (!interaction) {
+              const pending = ctx.interactions.listPending(scope).map((i) => `\`${i.id}\` (${i.payload.title})`)
+              throw new RpcRefusal(
+                pending.length
+                  ? `no interaction \`${command.interactionId}\` on «${title}». Pending: ${pending.join(", ")}`
+                  : `no pending permission prompts on «${title}» (\`${row.slug}\`)`,
+              )
+            }
+            if (interaction.lifecycle !== "pending") {
+              throw new RpcRefusal(`interaction \`${interaction.id}\` on «${title}» is already ${interaction.lifecycle}`)
+            }
+            const wantApprove = command.action === "approve"
+            const decision = command.decisionId
+              ? interaction.allowedDecisions.find((d) => d.id === command.decisionId)
+              : interaction.allowedDecisions.find((d) =>
+                  wantApprove
+                    ? d.semantic === "approve" || d.semantic === "accept"
+                    : d.semantic === "deny" || d.semantic === "decline" || d.semantic === "cancel",
+                )
+            if (!decision) {
+              if (!wantApprove && !command.decisionId && !ctx.interactions.providerDelivery(scope, interaction.id)) {
+                await wrapRefusal(() => procedures.interactionCancel.handler({
+                  input: {
+                    slug: row.slug,
+                    sessionId: row.session_id,
+                    interactionId: interaction.id,
+                    sessionEpoch: interaction.owner.sessionEpoch,
+                    capabilityRevision: interaction.owner.capabilityRevision,
+                    expectedRecordRevision: interaction.recordRevision,
+                  },
+                }))
+                return { ok: true, slug: row.slug, title, summary: `Cancelled interaction \`${interaction.id}\` (${interaction.payload.title}) on «${title}».` }
+              }
+              const advertised = interaction.allowedDecisions.map((d) => `\`${d.id}\` (${d.semantic}: ${d.label})`).join(", ")
+              throw new RpcRefusal(`no matching decision for \`${command.action}\` on interaction \`${interaction.id}\`. Available decisions: ${advertised}`)
+            }
+            const resolved = await wrapRefusal(() => procedures.interactionResolve.handler({
+              input: {
+                slug: row.slug,
+                sessionId: row.session_id,
+                interactionId: interaction.id,
+                sessionEpoch: interaction.owner.sessionEpoch,
+                capabilityRevision: interaction.owner.capabilityRevision,
+                expectedRecordRevision: interaction.recordRevision,
+                responseId: `ctl_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+                decisionId: decision.id,
+                ...(command.action === "approve" && command.values ? { values: command.values } : {}),
+              },
+            }))
+            return {
+              ok: true,
+              slug: row.slug,
+              title,
+              summary: `${wantApprove ? "Approved" : "Denied"} interaction \`${interaction.id}\` (${interaction.payload.title}) on «${title}» via \`${decision.id}\` (${resolved.effect}).`,
+            }
+          }
+
+          case "forget": {
+            if (self) throw new RpcRefusal("Cannot forget your own live thread — use `frizzctl archive` instead")
+            await wrapRefusal(() => procedures.forgetThread.handler({ input: { slug: row.slug } }))
+            return { ok: true, slug: row.slug, title, summary: `Forgot thread «${title}» (\`${row.slug}\`).` }
+          }
+
+          case "stop_op": {
+            if (command.id.startsWith("cmw_")) {
+              const res = await wrapRefusal(() => procedures.stopMonitor.handler({ input: { slug: row.slug, id: command.id } }))
+              return {
+                ok: res.stopped,
+                slug: row.slug,
+                title,
+                stopped: res.stopped,
+                summary: res.stopped
+                  ? `Stopped monitor \`${command.id}\` on «${title}» (\`${row.slug}\`).`
+                  : `No running monitor \`${command.id}\` on «${title}» (\`${row.slug}\`).`,
+              }
+            }
+            const res = await wrapRefusal(() => procedures.stopBackgroundOp.handler({ input: { slug: row.slug, id: command.id } }))
+            return {
+              ok: res.stopped || res.dismissed,
+              slug: row.slug,
+              title,
+              stopped: res.stopped,
+              dismissedOp: res.dismissed,
+              note: res.note,
+              summary: res.stopped
+                ? `Stopped background op \`${command.id}\` on «${title}» (\`${row.slug}\`)${res.descendantsStopped ? ` (+${res.descendantsStopped} descendant${res.descendantsStopped === 1 ? "" : "s"})` : ""}.`
+                : res.dismissed
+                  ? `Dismissed background op \`${command.id}\` on «${title}» (\`${row.slug}\`).`
+                  : `No live background op \`${command.id}\` on «${title}» (\`${row.slug}\`).`,
+            }
+          }
+        }
+      },
+    )
+  }
+  ctx.threadController = executeThreadControl
+
+  return procedures
 }
 
 export type AppRouter = ReturnType<typeof createRouter>

@@ -1,6 +1,6 @@
 ---
 name: headless-browser
-description: Drive a local page in Chrome and capture it WITHOUT putting a window on the maintainer's screen — `scripts/shot.mjs` (isolated headless puppeteer, screenshot + in-page evaluate + page-error report) as the default, Chrome DevTools MCP when you must genuinely drive rather than photograph, plus the browser process hygiene that keeps concurrent agents from killing each other's runs, why a headless run stalls while the Mac's display sleeps (`Runtime.callFunctionOn timed out`, screenshots that never return), and the rules for embedding screenshots so Frizz actually renders them. Load this whenever you need to SEE a page — proving something renders, responsive/overflow checks, console and network inspection, capturing evidence for a handoff, or any change judged by eye. Popping a visible browser is the single most disruptive thing an agent does here and is never necessary. Pair with `frizz-stack` for something to point it at, and `visual-review` / `optical-spacing` for how to JUDGE the shot.
+description: Drive a local page in Chrome and capture it WITHOUT putting a window on the maintainer's screen — `scripts/shot.mjs` (isolated headless puppeteer, screenshot + in-page evaluate + page-error report) as the default, Chrome DevTools MCP when you must genuinely drive rather than photograph, plus the browser process hygiene that keeps concurrent agents from killing each other's runs, why a headless run stalls while the Mac's display sleeps (`Runtime.callFunctionOn timed out`, screenshots that never return), and the rules for embedding screenshots so Frizz actually renders them. Load this whenever you need to SEE a page — proving something renders, responsive/overflow checks, console and network inspection, capturing evidence for a handoff, or any change judged by eye. Popping a visible browser is the single most disruptive thing an agent does here and is never necessary. Pair with `frizz-stack` for something to point it at, and `visual-review` (plus `scripts/ink-gaps.mjs` for horizontal rhythm) for how to JUDGE the shot.
 version: 0.1.0
 metadata:
   internal: true
@@ -155,4 +155,4 @@ coverage you didn't have.
   UI change: it carries the ink-measurement routine for icon-beside-text alignment (every glyph is off by
   a different amount, so one shared nudge cannot fix a cluster) and the baseline-probe bug that inflates a
   real 1.2px error into a plausible 3.5px one.
-- **`optical-spacing`** — the same law sideways, for the ink gaps in a row of controls.
+- **`scripts/ink-gaps.mjs`** — the same law sideways, measuring ink gaps in a row of controls.

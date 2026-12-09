@@ -69,7 +69,7 @@ test("a reading carries the card's whole spec, whether the human typed past it, 
   assert.equal(reading.thread.band, "rested")
   assert.deepEqual(reading.queue, { queued: true, card: true, plainReport: false })
   assert.deepEqual(reading.questions, [{ id: "qst_1", handle: "cap", askedAt: at(3000_000), standing: false, spec: view.questions[0]!.spec }])
-  assert.deepEqual(reading.steps, [{ text: "Approve the deploy", done: true }])
+  assert.deepEqual(reading.steps, [{ id: "s1", text: "Approve the deploy", done: true }])
   assert.deepEqual(reading.registrations.shells, [{ id: "bz1", label: "Running the suite", since: at(60_000) }])
   assert.equal(reading.lastHuman?.text, "Actually use exponential backoff, capped at five tries.")
   assert.equal(reading.signOffs.length, 2)

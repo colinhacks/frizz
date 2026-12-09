@@ -1,4 +1,6 @@
-import { boardQueuedThread, displayTitle, drawnUnderParent, type ThreadView } from "@frizz/shared"
+import { boardQueuedThread, boardWatchExpiredWakeMessage, boardWatchWakeMessage, displayTitle, drawnUnderParent, type BoardChange, type ThreadView } from "@frizz/shared"
+
+export { boardWatchExpiredWakeMessage, boardWatchWakeMessage, type BoardChange }
 
 // BOARD WATCHES — `frizzctl watch-board` (2026-12-07), scheduler SOURCE 19. A thread's wait on a BOARD: it
 // is woken when a thread there comes to rest in the human's queue, or hands the human a new question or a
@@ -19,19 +21,6 @@ import { boardQueuedThread, displayTitle, drawnUnderParent, type ThreadView } fr
  *  question and step ids it reported. Ids that leave the board leave the cursor, so it stays bounded. */
 export interface BoardWatchCursor {
   threads: Record<string, { rest?: string; questions?: string[]; steps?: string[] }>
-}
-
-export interface BoardChange {
-  slug: string
-  title: string
-  /** It came to rest with a card in the human's queue: when, and what the card is. */
-  rested?: { at: string; what: string }
-  /** Questions registered since the last report, by the worker's id when it gave one. */
-  questions: { id: string; question: string }[]
-  /** Steps handed to the human since the last report, still unticked. */
-  steps: string[]
-  /** The first line of its newest message, for the wake. */
-  lastLine?: string
 }
 
 export function parseBoardWatchCursor(raw: string | null | undefined): BoardWatchCursor {
@@ -134,47 +123,4 @@ export function diffBoard(
     }
   }
   return { changes, cursor: { threads: next } }
-}
-
-/** The wake a watch sends for one pass's changes. `board` is how the watched board is named, and `project`
- *  the `--project` a command for one of its threads needs (absent for the watcher's own board). */
-export function boardWatchWakeMessage(input: { id: string; board: string; project?: string; changes: readonly BoardChange[]; nowMs: number }): string {
-  const ago = (iso: string) => {
-    const s = Math.max(0, Math.round((input.nowMs - Date.parse(iso)) / 1000))
-    if (s < 60) return `${s}s`
-    const m = Math.floor(s / 60)
-    if (m < 60) return `${m}m`
-    const h = Math.floor(m / 60)
-    return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
-  }
-  const flag = input.project ? ` --project ${input.project}` : ""
-  const n = input.changes.length
-  const lines = [`Board watch ${input.id} on the ${input.board} board: ${n === 1 ? "a thread" : `${n} threads`} changed for the human.`, ""]
-  for (const c of input.changes) {
-    const what: string[] = []
-    if (c.rested) what.push(`came to rest in the human's queue ${ago(c.rested.at)} ago: ${c.rested.what}`)
-    for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
-    if (c.steps.length) {
-      // A rest's clause already counts its steps ("hands over 2 steps"), so it names them alone.
-      const named = c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")
-      const one = c.steps.length === 1
-      what.push(c.rested ? `${one ? "the step" : "the steps"}: ${named}` : `handed the human ${one ? "a step" : `${c.steps.length} steps`}: ${named}`)
-    }
-    lines.push(`- «${c.title}» (\`${c.slug}\`) ${what.join("; ")}.`)
-    if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
-  }
-  lines.push(
-    "",
-    `Read one whole with \`frizzctl thread <slug>${flag}\`, and message it with \`frizzctl steer <slug>${flag}\`. ` +
-    `The watch stays armed; \`frizzctl watch-board drop ${input.id}\` ends it.`,
-  )
-  return lines.join("\n")
-}
-
-/** The wake a watch sends when its `for` runs out. */
-export function boardWatchExpiredWakeMessage(input: { id: string; board: string }): string {
-  return (
-    `Board watch ${input.id} on the ${input.board} board ran out of time and is no longer armed, so nothing on that ` +
-    "board will wake you now. Register it again with `frizzctl watch-board add` if you still mean to watch it."
-  )
 }

@@ -11,6 +11,8 @@ import { showToast } from "../store.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { panelWidthOn } from "../lib/overlaySurface.ts"
+import { prefersReducedMotion } from "../lib/sheet.ts"
+import { clipFrom } from "../lib/sheetMotion.tsx"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING as COLLISION_MARGIN } from "./ui/Popover.tsx"
 import { useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { fetchThreadSkills } from "../lib/skillSources.ts"
@@ -93,6 +95,66 @@ export function GoalMark({ size = 12, viewBox = "0 0 24 24", strokeWidth = 2, cl
 //
 // The trigger renders ALWAYS, muted when nothing is armed — a control that only appears once its own
 // feature is on cannot be used to turn the feature on.
+/**
+ * A CLICK ON THE GLYPH GROWS THE PREVIEW INTO THE PANEL. The two are separate popovers, a reading the size of
+ * its words and a 46rem writing surface, so the click swapped one for the other in a frame (2026-12-09). The
+ * panel now opens from where the preview was drawn: its clip starts on the preview's own box and opens to
+ * the whole panel while what is in it fades up.
+ *
+ * The two are placed apart (the preview ends at the glyph, the panel at the prompt box's edge), and Floating
+ * UI places the panel a frame or two after it mounts, so the growth waits, unseen, until the panel holds
+ * still, and then reads both boxes on the screen. A panel placed away from the preview (flipped below the
+ * glyph for want of room above) has nothing to grow from and fades in instead. An opening with no preview
+ * before it opens as every popover does. Reduced motion: the fade alone.
+ */
+function useGrowFromPreview(mode: "closed" | "preview" | "full", panel: HTMLElement | null) {
+  const [was, setWas] = useState(mode)
+  const from = useRef<DOMRect | null>(null)
+  if (was !== mode) {
+    // The preview is still on the page while the panel renders.
+    const preview = was === "preview" && mode === "full" ? document.querySelector<HTMLElement>("[data-recurring-preview]") : null
+    from.current = preview ? preview.getBoundingClientRect() : null
+    setWas(mode)
+  }
+  useLayoutEffect(() => {
+    const start = from.current
+    if (!start || !panel || typeof panel.animate !== "function") return
+    from.current = null
+    const hold = panel.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1000 })
+    let frame = 0
+    let last: DOMRect | null = null
+    let tries = 0
+    const settle = () => {
+      const now = panel.getBoundingClientRect()
+      const still = last !== null && Math.abs(now.left - last.left) < 0.5 && Math.abs(now.top - last.top) < 0.5
+      last = now
+      if (!still && ++tries < 8) {
+        frame = requestAnimationFrame(settle)
+        return
+      }
+      hold.cancel()
+      grow(panel, start, now)
+    }
+    frame = requestAnimationFrame(settle)
+    return () => {
+      cancelAnimationFrame(frame)
+      hold.cancel()
+    }
+  }, [was, panel])
+}
+
+/** Opens `panel`, resting at `to`, from the box `from` it replaces, or fades it in where the two hardly meet. */
+function grow(panel: HTMLElement, from: DOMRect, to: DOMRect) {
+  const fade = { duration: 200, easing: "ease-out" }
+  const inset = clipFrom(from, to)
+  if (prefersReducedMotion() || inset === null) {
+    panel.animate([{ opacity: 0 }, { opacity: 1 }], fade)
+    return
+  }
+  panel.animate([{ clipPath: `inset(${inset} round 8px)` }, { clipPath: "inset(0 0 0 0 round 8px)" }], { duration: 240, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
+  for (const part of panel.children) if (part instanceof HTMLElement) part.animate([{ opacity: 0 }, { opacity: 1 }], { ...fade, delay: 40, fill: "backwards" })
+}
+
 export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
   // THREE STATES, not two: shut, the HOVER PREVIEW, and the full panel. A single boolean cannot hold
   // them, because the preview and the panel are the same anchored surface showing different things and
@@ -116,6 +178,8 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
   //
   // Measured when the panel opens rather than on mount, because a resize can move the box between openings.
   const open = mode !== "closed"
+  const [grown, setGrown] = useState<HTMLDivElement | null>(null)
+  useGrowFromPreview(mode, grown)
   const [bounds, setBounds] = useState<{ surface: Element; left: number; right: number; width: number; toBoxEnd: number } | null>(null)
   useLayoutEffect(() => {
     if (!open) return
@@ -262,6 +326,7 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
           // A WRITING SURFACE, so a real column of it: a 21rem cap made this a narrow strip for prose that
           // can run to 4000 characters. Its width is a share of the prompt box (see `bounds` above), and
           // the class is the fallback for the render before that first reading.
+          ref={setGrown}
           className="w-[min(46rem,calc(100vw-1.5rem))] p-3 text-[11px] leading-relaxed text-fg"
           style={bounds ? { width: bounds.width } : undefined}
           alignOffset={bounds ? -bounds.toBoxEnd : 0}

@@ -118,7 +118,7 @@ A review thread verifies the pull request, pushes its own tweaks to the PR's bra
 - A commit touching `.github/` or the paths that run as code on this Mac (§ No pull requests, above).
 - Every close and every comment to an author. A pull request that breaks a rule written in `AGENTS.md` still goes to him on a card that recommends closing it; nothing is closed or posted until he answers.
 
-**Who the contributors are, and how to write to them.** The Copywriter thread drafts every comment in the maintainer's voice; tell it who the author is.
+**Who the contributors are, and how to write to them.** Match the tone to the contributor when drafting a comment:
 
 - `mrlubos`: Lubos (Hey API), a collaborator with write access and most of the pull requests, and a friend of the maintainer. Short and direct: no praise opener, no effusive thanks (maintainer 2026-12-01).
 - `amikofalvy`: Andrew Mikofalvy (Inkeep), a collaborator and regular contributor. Direct, with a plain thanks.

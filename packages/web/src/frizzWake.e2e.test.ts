@@ -93,8 +93,8 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
         // row can do without leave whole, and what stays is the news and the PR it is about.
         const reads = (start: string) => result.hairlines.some((line) => line.reads.startsWith(start))
         const readings = width < 500
-          ? ["Wait over · expand ·", "« Running the update harness against the built shell and server » finished ·", "comment #756 ·", "review comment #587 ·", "CI passed #761 · 2h ago", "PR merged #756 ·", "Watcher expired #777 ·", "Watch expired ·", "Weekly limit reset ·", "Fable 5 → Opus ·", "1 question cancelled ·", "Timer · expand ·", "Passed · expand ·", "Expired · expand ·", "Stopped · expand ·", "« Audit the auth flow » stopped ·", "« Fix the cache collision » stopped ·"]
-          : ["Wait over — its work finished · Click to expand ·", "Background task « Running the update harness against the built shell and server » finished ·", "New comment from @colinhacks on nubjs/nub#756 ·", "New review comment from @pullfrog on nubjs/nub#587 ·", "CI passed on nubjs/nub#761 · 7 checks green ·", "PR merged on nubjs/nub#756 ·", "Watcher expired on nubjs/nub#777 ·", "Watch expired on a background shell ·", "Weekly usage limit reset — resuming ·", "Fable 5 limit — switched to Opus ·", "1 question cancelled — the worker decides it itself ·", "Timer · Click to expand ·", "Monitor « node screen-unlocked.mjs » passed · Click to expand ·", "Monitor « gh run view 18273645 --exit-status » stopped by Frizz · Click to expand ·", "Sub-agent « Audit the auth flow » stopped by the interrupt ·", "Sub-agent « Survey the dev server readouts » stopped by the interrupt ·"]
+          ? ["Wait over · expand ·", "« Running the update harness against the built shell and server » finished ·", "comment #756 ·", "review comment #587 ·", "CI passed #761 · 2h ago", "PR merged #756 ·", "Watcher expired #777 ·", "Watch expired ·", "Weekly limit reset ·", "Fable 5 → Opus ·", "1 question cancelled ·", "Timer · expand ·", "Passed · expand ·", "Expired · expand ·", "Stopped · expand ·", "« Audit the auth flow » stopped ·", "« Fix the cache collision » stopped ·", "Board · expand ·"]
+          : ["Wait over — its work finished · Click to expand ·", "Background task « Running the update harness against the built shell and server » finished ·", "New comment from @colinhacks on nubjs/nub#756 ·", "New review comment from @pullfrog on nubjs/nub#587 ·", "CI passed on nubjs/nub#761 · 7 checks green ·", "PR merged on nubjs/nub#756 ·", "Watcher expired on nubjs/nub#777 ·", "Watch expired on a background shell ·", "Weekly usage limit reset — resuming ·", "Fable 5 limit — switched to Opus ·", "1 question cancelled — the worker decides it itself ·", "Timer · Click to expand ·", "Monitor « node screen-unlocked.mjs » passed · Click to expand ·", "Monitor « gh run view 18273645 --exit-status » stopped by Frizz · Click to expand ·", "Sub-agent « Audit the auth flow » stopped by the interrupt ·", "Sub-agent « Survey the dev server readouts » stopped by the interrupt ·", "kyber board: « Evaluating IVM for Kyber live queries » · Click to expand ·", "reylo board — 2 threads changed · Click to expand ·", "Board watch expired on kyber ·", "Board watch expired ·"]
         for (const reading of readings) assert.ok(reads(reading), `${width}px ${font}: no hairline reads "${reading}…", got ${result.hairlines.map((line) => line.reads).join(" | ")}`)
         // THE REPORTED DELIVERY: a park ending beside the shell that ended it. Two hairlines, in the
         // order they were queued, and none of the envelope — not its lead, not the scheduler's reason
@@ -183,6 +183,33 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
         assert.match(ended, /gh: HTTP 502: Bad Gateway/)
         assert.match(await disclosed("w30"), /Frizz stopped it after 30 events\. It printed 30 events inside 10m/)
         assert.match(await disclosed("w32"), /You stopped it from the board after 4 events\./)
+        // A BOARD WATCH (`frizzctl watch-board`): hairlines, none of the worker's commands, and the
+        // changed threads with real links inside the disclosure.
+        const boardWakes = await page.evaluate(() => ["w33", "w34", "w35", "w36"].map((id) => {
+          const el = document.querySelector(`[data-frizz-msg="${id}"]`)!
+          return { id, divider: el.matches("[data-wake-divider]") || !!el.querySelector("[data-wake-divider]"), card: !!el.querySelector(".md-body"), text: el.textContent ?? "" }
+        }))
+        for (const wake of boardWakes) {
+          assert.ok(wake.divider && !wake.card, `${wake.id} is a hairline`)
+          assert.doesNotMatch(wake.text, /frizzctl|bdw_|Read one whole|watch stays armed|Register it again/, wake.id)
+        }
+        await page.click('[data-frizz-msg="w33"] [data-wake-divider]')
+        const w33Open = await page.$eval('[data-frizz-msg="w33"]', (el) => ({
+          text: el.textContent ?? "",
+          href: el.querySelector("a")?.getAttribute("href"),
+        }))
+        await page.click('[data-frizz-msg="w33"] [data-wake-divider]')
+        assert.equal(w33Open.href, "/project/kyber/thread/787d19e9-bc66-41e9-9bbe-7d4a92871b80")
+        assert.match(w33Open.text, /Evaluating IVM for Kyber live queries — new question ivm-direction: Which direction should Kyber take on IVM/)
+        assert.match(w33Open.text, /On main of kyber, incorporating general-purpose IVM/)
+        assert.doesNotMatch(w33Open.text, /frizzctl|bdw_/)
+        await page.click('[data-frizz-msg="w34"] [data-wake-divider]')
+        const w34Links = await page.$$eval('[data-frizz-msg="w34"] a', (els) => els.map((a) => [a.textContent, a.getAttribute("href")]))
+        await page.click('[data-frizz-msg="w34"] [data-wake-divider]')
+        assert.deepEqual(w34Links, [
+          ["Fix the cache collision", "/project/reylo/thread/fix-cache"],
+          ["Cut the 0.14 release", "/project/reylo/thread/cut-release"],
+        ])
         // Several children are several hairlines, one each, in the order the note named them.
         assert.deepEqual(await page.$$eval('[data-frizz-msg="w26"] [data-wake-divider]', (els) => els.map((el) => el.querySelector("[title]")?.getAttribute("title"))), ["Survey the dev server readouts", "Fix the cache collision", "Review the diff"])
         assert.deepEqual(result.headings, ["What it carries"])

@@ -2,7 +2,7 @@
 import "./lib/historyEntryKey.ts"
 import { useEffect, useLayoutEffect, useState } from "react"
 import { useSnapshot } from "valtio"
-import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useParams, useRevalidator, useRouteError } from "react-router"
+import { Navigate, Outlet, createBrowserRouter, useLocation, useNavigate, useNavigationType, useParams, useRevalidator, useRouteError } from "react-router"
 import { App } from "./App.tsx"
 import { RootErrorPage } from "./components/ErrorBoundary.tsx"
 import { ProjectGrid } from "./components/ProjectGrid.tsx"
@@ -377,8 +377,10 @@ function ConsoleRoute() {
  */
 function useRouteToStore() {
   const location = useLocation()
+  const popped = useNavigationType() === "POP"
   useEffect(() => {
-    applyLocation(location.pathname, location.search)
+    applyLocation(location.pathname, location.search, popped)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- an arrival is a new address; how it came is read with it
   }, [location.pathname, location.search])
 }
 
@@ -492,5 +494,5 @@ export const router = createBrowserRouter([
 // renders it (lib/router.ts routerSettled). It lands before its render does, so this is the one place
 // that sees one the render never shows.
 router.subscribe((state) => {
-  if (state.navigation.state === "idle") routerSettled(state.location.pathname, state.location.search)
+  if (state.navigation.state === "idle") routerSettled(state.location.pathname, state.location.search, state.historyAction === "POP")
 })

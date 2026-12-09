@@ -414,3 +414,54 @@ test("the op counts stand midway between the dock's rule and the prompt box", { 
     await browser.close()
   }
 })
+
+// A CLICK ON THE GOAL GLYPH GROWS THE PANEL OUT OF ITS PREVIEW (RecurringPromptControl useGrowFromPreview): the
+// first frame the panel shows, its clip is the preview's own box on the screen, wherever each was placed
+// (colinhacks/frizz#275 review: the clip had started 119px right of the preview, at the panel's corner).
+test("the Goal panel opens from the box its preview was drawn in", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless({ protocolTimeout: 30_000 })
+  try {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1100, height: 800, deviceScaleFactor: 1 })
+    await page.goto(`${baseUrl}/queue-ops-spacing-fixture.html?agents=1&links=1&watches=1`, { waitUntil: "networkidle0" })
+    await page.evaluate(() => { document.documentElement.dataset.font = "sans" })
+    await page.hover("[data-recurring-prompt]")
+    await page.waitForSelector("[data-recurring-preview]")
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const preview = await page.$eval("[data-recurring-preview]", (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    // Every frame of the opening, from the click: where the panel is, the clip its growth STARTS from (its first
+    // keyframe, so a slow frame that lands mid-growth reads the same), and how visible it is.
+    const frames = page.evaluate(() => new Promise<{ start: string | null; clip: string; opacity: number; rect: DOMRect }[]>((resolve) => {
+      const out: { start: string | null; clip: string; opacity: number; rect: DOMRect }[] = []
+      const tick = () => {
+        const panel = document.querySelector("[data-radix-popper-content-wrapper] textarea")?.closest("[data-radix-popper-content-wrapper]")?.firstElementChild
+        if (panel) {
+          const style = getComputedStyle(panel)
+          const growth = panel.getAnimations().find((a) => a.effect instanceof KeyframeEffect && "clipPath" in (a.effect.getKeyframes()[0] ?? {}))
+          const start = growth ? String((growth.effect as KeyframeEffect).getKeyframes()[0].clipPath) : null
+          out.push({ start, clip: style.clipPath, opacity: Number(style.opacity), rect: panel.getBoundingClientRect().toJSON() as DOMRect })
+        }
+        if (out.length < 40) requestAnimationFrame(tick)
+        else resolve(out)
+      }
+      requestAnimationFrame(tick)
+    }))
+    await page.click("[data-recurring-prompt]")
+    const seen = (await frames).filter((f) => f.opacity > 0)
+    assert.ok(seen.length, "the panel showed")
+    const first = seen.find((f) => f.start !== null)
+    assert.ok(first, "it opens by growing, not by fading")
+    const inset = /inset\(([\d.]+)px ([\d.]+)px ([\d.]+)px ([\d.]+)px/.exec(first.start!)
+    assert.ok(inset, `its growth starts clipped (${first.start})`)
+    const [top, right, bottom, left] = inset.slice(1).map(Number)
+    const box = { left: first.rect.left + left, top: first.rect.top + top, right: first.rect.right - right, bottom: first.rect.bottom - bottom }
+    for (const side of ["left", "top", "right", "bottom"] as const) {
+      assert.ok(Math.abs(box[side] - preview[side]) <= 2, `the clip's ${side} is the preview's (${box[side]} vs ${preview[side]})`)
+    }
+    assert.ok(seen.every((f) => Math.abs(f.rect.left - first.rect.left) < 0.5 && Math.abs(f.rect.top - first.rect.top) < 0.5), "the panel does not move while it grows")
+    assert.equal(seen[seen.length - 1].clip, "none", "and it opens to the whole panel")
+  } finally {
+    await browser.close()
+  }
+})

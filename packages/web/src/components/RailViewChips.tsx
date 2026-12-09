@@ -1,9 +1,12 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
 import type { ReactNode } from "react"
 import { useSnapshot } from "valtio"
-import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3 } from "lucide-react"
+import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag } from "lucide-react"
+import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
+import { setLabelFilter, toggleLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
+import { LABEL_ROW, LabelDotStack, LabelRowCheck, LabelRowDot } from "./ThreadLabels.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 
@@ -61,14 +64,99 @@ const GROUP_CHOICES: Choice<ConsoleGroup>[] = [
  * Pinned, Snoozed and Done each keep their own order, groups.ts), so with no queue it is a control with
  * nothing under it, and it goes. The Console's grouping chip stays: it also picks which bands are drawn.
  */
-export function RailViewChips({ group, queued }: { group?: ConsoleGroup; queued: boolean }) {
+export function RailViewChips({ group, queued, labels }: { group?: ConsoleGroup; queued: boolean; labels?: { catalog: readonly BoardLabel[]; filter: readonly string[] } }) {
   const order = useSnapshot(prefs).queueOrder
-  if (!group && !queued) return null
+  if (!group && !queued && !labels) return null
   return (
     <div role="group" aria-label="Arrange the list" data-rail-view-chips className="mb-3 flex min-w-0 shrink-0 items-center gap-1.5 pl-5">
       {group ? <ViewChip kind="group" name="Group" value={group} choices={GROUP_CHOICES} onPick={setConsoleGroup} /> : null}
+      {/* THE LABEL FILTER (lib/threadLabels.ts) goes first, so the order chip after it can come and go with the
+          queue without moving it. */}
+      {labels ? <LabelFilterChip catalog={labels.catalog} filter={labels.filter} /> : null}
       {queued ? <ViewChip kind="order" name="Queue order" value={order} choices={ORDER_CHOICES} onPick={(v) => (prefs.queueOrder = v)} /> : null}
     </div>
+  )
+}
+
+/**
+ * THE SIDEBAR'S LABEL FILTER: a chip that names the labels the rail is narrowed to, and opens a menu that
+ * checks any number of them (a thread shows when it carries any one). Every band narrows with it, Pinned
+ * through Done. A board draws it once any thread carries a label (Sidebar.tsx), and a board that has never
+ * used one keeps the rail it had: nothing above the first band (Sidebar.emptyBands.test.ts).
+ */
+function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; filter: readonly string[] }) {
+  const labelStyle = useLabelStyle()
+  // A label the filter still holds after its last thread dropped it stays listed, at 0, so it can be unchecked.
+  const listed = [...catalog, ...filter.filter((name) => !catalog.some((l) => l.name === name)).map((name) => ({ name, count: 0 }))]
+  const trigger = (
+    <button
+      type="button"
+      aria-label={filter.length ? `Labels: ${filter.join(", ")}` : "Filter by label"}
+      data-rail-view-chip="labels"
+      data-filtered={filter.length > 0 || undefined}
+      className={`${CHIP} data-[filtered]:border-fg/25 data-[filtered]:bg-hover-strong`}
+    >
+      {/* MEASURED 2026-12-08 (sans, dark and light): lucide's Tag paints nearer its box's edges than the order
+          chip's arrows, so it takes no `-mr-[1.5px]` (tag → word 7.0px of ink, as theirs read), and its ink sat
+          0.75px below the word's cap band, so it is lifted that much. */}
+      <span className="flex shrink-0 items-center text-muted-70">
+        <Tag size={13} aria-hidden className="-translate-y-[0.75px]" />
+      </span>
+      {/* The stack, MEASURED 2026-12-08 (sans, dark and light): on the chip's `gap-1.5` it stands 6.5px of ink
+          from the tag, as the order chip's arrows from their word, and stood 6.6px from the chevron, where the
+          other chips read 8.4 word → chevron, so it takes 1.75px more there (8.6). Its ink centers on the chip,
+          0.25px below the tag's. */}
+      {filter.length === 0 ? <span className="min-w-0 truncate">Labels</span> : <LabelDotStack names={filter} labelStyle={labelStyle} className="mr-[1.75px]" />}
+      <ChevronDown aria-hidden size={13} className="-ml-[1.5px] shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />
+    </button>
+  )
+  return (
+    <RadixDropdown.Root modal={false}>
+      <RadixDropdown.Trigger asChild>{trigger}</RadixDropdown.Trigger>
+      <RadixDropdown.Portal>
+        <RadixDropdown.Content
+          align="start"
+          side="bottom"
+          sideOffset={5}
+          collisionPadding={8}
+          data-label-filter-menu
+          data-scroll-view="one"
+          className={`${OPAQUE_PORTAL_SURFACE_CLASS} max-h-[min(420px,var(--radix-dropdown-menu-content-available-height))] min-w-[200px] overflow-y-auto rounded-lg p-1.5`}
+        >
+          {listed.map((label) => {
+            const on = filter.includes(label.name)
+            return (
+              <RadixDropdown.CheckboxItem
+                key={label.name}
+                checked={on}
+                // Several labels are picked in one visit, so a pick leaves the menu open.
+                onSelect={(e) => e.preventDefault()}
+                onCheckedChange={() => toggleLabelFilter(label.name)}
+                data-label-filter-option={label.name}
+                className={`${LABEL_ROW} ${on ? "text-fg" : "text-fg/80"}`}
+              >
+                <LabelRowCheck checked={on} />
+                <LabelRowDot name={label.name} labelStyle={labelStyle} />
+                <span className="min-w-0 flex-1 truncate">{label.name}</span>
+                <span className="shrink-0 tabular-nums text-[11.5px] text-muted-60">{label.count}</span>
+              </RadixDropdown.CheckboxItem>
+            )
+          })}
+          {filter.length > 0 ? (
+            <>
+              <RadixDropdown.Separator className="mx-1 my-1.5 h-px bg-border/60" />
+              <RadixDropdown.Item
+                onSelect={() => setLabelFilter([])}
+                data-label-filter-clear
+                className={`${LABEL_ROW} text-fg/80`}
+              >
+                <span className="min-w-0 flex-1 truncate">Show every thread</span>
+              </RadixDropdown.Item>
+            </>
+          ) : null}
+        </RadixDropdown.Content>
+      </RadixDropdown.Portal>
+    </RadixDropdown.Root>
   )
 }
 

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { ChevronLeft } from "lucide-react"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useKeyboardInset } from "../lib/keyboardInset.ts"
-import { keepMovedFocus, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { keepMovedFocus, usePageCrossing, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 
 // THE PHONE'S BOTTOM SHEET, on Radix Dialog rather than a hand-rolled fixed div, for one reason that
@@ -58,10 +58,12 @@ export function MobileBottomSheet({
   const requestCloseRef = useRef(onRequestClose)
   requestCloseRef.current = onRequestClose
   useSheetDrag(content, scrim, () => requestCloseRef.current())
-  const scrollerRef = useRef<HTMLDivElement>(null)
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  // The old page is taken before the scroll resets, so it leaves from where it was read.
+  usePageCrossing(scrollKey, { scroller: () => scroller, active: phase === "open", resize: content })
   useLayoutEffect(() => {
-    if (scrollerRef.current) scrollerRef.current.scrollTop = 0
-  }, [scrollKey])
+    if (scroller) scroller.scrollTop = 0
+  }, [scrollKey, scroller])
   const dataProps = dataAttr ? { [dataAttr]: "" } : {}
   return (
     <RadixDialog.Root open={phase !== "leaving"} onOpenChange={(open) => { if (!open) onRequestClose() }}>
@@ -86,7 +88,7 @@ export function MobileBottomSheet({
         >
           <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
           <div aria-hidden className="mx-auto mt-[6px] mb-[6px] h-[5px] w-[36px] shrink-0 rounded-full bg-muted/35" />
-          <div ref={scrollerRef} data-scroll-view={scrollKey} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+          <div ref={setScroller} data-scroll-view={scrollKey} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
           {footer}
         </RadixDialog.Content>
       </RadixDialog.Portal>

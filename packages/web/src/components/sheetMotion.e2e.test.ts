@@ -220,3 +220,202 @@ test("a field tapped while the phone's new-thread page slides away keeps the foc
     await context.close()
   }
 })
+
+// A SHEET THAT PAGES MOVES BETWEEN ITS PAGES (lib/sheetMotion usePageCrossing), on sheet-motion-fixture.html
+// `?pages`: a short list whose row steps on to a taller page, and that page's ‹ back. Each way the panel's
+// height passes through the heights between the two pages rather than jumping, the old page is drawn over
+// the new one (inert, hidden from assistive tech) while it fades, and both settle where a sheet opened on
+// that page would.
+test("a sheet that pages eases to the new page's height and crosses the old page out, both ways", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage("?pages")
+  try {
+    const height = () => page.$eval(SHEET, (el) => Math.round(el.getBoundingClientRect().height))
+    const ghost = () => page.$eval(SHEET, (el) => {
+      const g = el.querySelector("[data-page-leaving]")
+      return g ? { hidden: g.getAttribute("aria-hidden"), inert: g.hasAttribute("inert") } : null
+    })
+    // The copy lies over the live page's scroller while the panel resizes: the same top (each drifts sideways).
+    const over = () => page.$eval(SHEET, (el) => {
+      const g = el.querySelector("[data-page-leaving]")!.getBoundingClientRect()
+      const live = el.querySelector("[data-scroll-view]")!.getBoundingClientRect()
+      return Math.round(g.top - live.top)
+    })
+    const list = await height()
+    await page.tap("[data-fixture-step]")
+    await sleep(90)
+    const mid = await height()
+    assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
+    assert.equal(await over(), 0, "over the new page, where the list was in the panel")
+    await sleep(600)
+    const detail = await height()
+    assert.ok(detail > list + 200, `the project's page is taller (${list} → ${detail})`)
+    assert.ok(mid > list + 5 && mid < detail - 5, `mid-way the panel is between the pages, not at either (${list} → ${mid} → ${detail})`)
+    assert.equal(await ghost(), null, "the list's copy is gone once it has faded")
+    assert.equal(await page.$$eval("[data-fixture-commit]", (rows) => rows.length), 7)
+
+    await page.tap("[data-sheet-back]")
+    await sleep(90)
+    const back = await height()
+    assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
+    assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
+    assert.equal(await over(), 0, "over the list, where the project's page was")
+    await sleep(600)
+    assert.equal(await height(), list, "and the sheet settles at the list's own height")
+    assert.equal(await ghost(), null)
+    assert.equal(await page.$$eval("[data-fixture-step]", (rows) => rows.length), 2, "only the live list takes taps")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// The desktop's paging dialog crosses its pages the same way, and its own height glide (ui/Dialog
+// useGlideHeight) measures only the live page: the old page's copy lying over it adds nothing, so the
+// dialog lands on the new page's height each way.
+test("a paging dialog crosses its pages and glides to the live page's height, not the copy's", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  try {
+    await page.setViewport({ width: 1200, height: 900 })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?dialog`, { waitUntil: "networkidle0" })
+    await page.click("[data-open-dialog]")
+    await page.waitForSelector('[role=dialog][data-sheet-phase="open"]')
+    await sleep(300)
+    const PANEL = "[role=dialog]"
+    const height = () => page.$eval(PANEL, (el) => Math.round(el.getBoundingClientRect().height))
+    const ghost = () => page.$eval(PANEL, (el) => el.querySelector("[data-page-leaving]") !== null)
+    const list = await height()
+    // Where the glide is headed, read while the copy is still on screen.
+    const target = () => page.$eval(PANEL, (el) => Math.round(Number.parseFloat((el as HTMLElement).style.height)))
+    await page.click("[data-fixture-step]")
+    await sleep(60)
+    assert.equal(await ghost(), true, "the list is drawn while it leaves")
+    const heading = await target()
+    await sleep(600)
+    assert.equal(await ghost(), false)
+    const icons = await height()
+    // Header 44 + six 44px rows: the copy of the one-row list would have added its own height on top.
+    assert.equal(icons - list, 5 * 44, `the dialog grew by the five rows it gained (${list} → ${icons})`)
+    assert.equal(heading, icons, "it glided straight there, never past it to make room for the copy")
+    await page.click("[data-dialog-back]")
+    await sleep(60)
+    assert.equal(await ghost(), true, "the icons are drawn while they leave")
+    assert.equal(await target(), list, "and straight back down")
+    await sleep(600)
+    assert.equal(await height(), list, "and back at the list's height")
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+})
+
+// One dialog swapped for another (a list, then its form) keeps its scrim and grows from the old panel's size
+// into its own (ui/Dialog useMorphFromDropped), with the old contents fading out over it, rather than changing
+// size in one frame.
+test("a dialog swapped for another grows out of it, the scrim never dipping", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()) })
+  try {
+    await page.setViewport({ width: 1200, height: 900 })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?swap`, { waitUntil: "networkidle0" })
+    await page.click("[data-open-dialog]")
+    await page.waitForSelector('[role=dialog][data-sheet-phase="open"]')
+    await sleep(300)
+    const size = () => page.$eval("[role=dialog]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { w: Math.round(r.width), h: Math.round(r.height), ghost: el.querySelector("[data-page-leaving]") !== null, scrim: getComputedStyle(document.querySelector(".dialog-scrim")!).opacity }
+    })
+    const list = await size()
+    await page.click("[data-fixture-step]")
+    await sleep(80)
+    const mid = await size()
+    await sleep(600)
+    const form = await size()
+    assert.equal(form.w, 640)
+    assert.ok(form.h > list.h + 200, `the form is taller (${list.h} → ${form.h})`)
+    assert.ok(mid.w > list.w + 5 && mid.w < form.w - 5, `mid-way the width is between the two (${list.w} → ${mid.w} → ${form.w})`)
+    assert.ok(mid.h > list.h + 5 && mid.h < form.h - 5, `and so is the height (${list.h} → ${mid.h} → ${form.h})`)
+    assert.equal(mid.ghost, true, "the list's contents are drawn while they fade")
+    assert.equal(mid.scrim, "1", "the scrim stays as it was")
+    assert.equal(form.ghost, false)
+    assert.equal(await page.$$eval("[role=dialog]", (d) => d.length), 1, "one dialog, not two")
+
+    await page.click("[data-dialog-back]")
+    await sleep(80)
+    const back = await size()
+    assert.ok(back.w < form.w - 5 && back.w > list.w + 5, `back, it shrinks through the sizes between (${form.w} → ${back.w} → ${list.w})`)
+    await sleep(600)
+    const end = await size()
+    assert.deepEqual([end.w, end.h, end.ghost], [list.w, list.h, false], "and lands on the list's own size")
+    assert.deepEqual(errors, [])
+  } finally {
+    await context.close()
+  }
+})
+
+// Turning back while a page is still arriving hands over what was on screen: the copy of the page that was
+// arriving starts as faint as it was, rather than fully drawn (colinhacks/frizz#275 review).
+test("a page turned back from before it has arrived leaves as faint as it was", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage("?pages")
+  try {
+    await page.tap("[data-fixture-step]")
+    await sleep(30)
+    // Read in one frame with Back, so a loaded machine changes how far the page got, never what is asserted.
+    const { arriving, copies } = await page.$eval(SHEET, async (sheet) => {
+      const arriving = Number(getComputedStyle(sheet.querySelector("[data-scroll-view]:not([data-page-leaving])")!).opacity)
+      ;(sheet.querySelector("[data-sheet-back]") as HTMLElement).click()
+      await new Promise(requestAnimationFrame)
+      // The project's page is the copy holding its Back button; the list's own copy may still be fading beside it.
+      return { arriving, copies: [...sheet.querySelectorAll("[data-page-leaving]:has([data-sheet-back])")].map((el) => Number(getComputedStyle(el).opacity)) }
+    })
+    assert.ok(arriving < 0.9, `the project's page is still arriving when Back is pressed (${arriving})`)
+    assert.equal(copies.length, 1, "the project's page is drawn while it leaves")
+    assert.ok(copies[0] <= arriving + 0.1, `the project's page leaves from where it was (${arriving} → ${copies[0]})`)
+    await sleep(800)
+    assert.equal(await page.$$eval(`${SHEET} [data-page-leaving]`, (els) => els.length), 0, "every copy is gone once it has faded")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// A dialog swapped for another leaves from where its body was scrolled, not from its top.
+test("a swapped dialog's leaving copy keeps its scroll", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  try {
+    await page.setViewport({ width: 1200, height: 700 })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?swap&long`, { waitUntil: "networkidle0" })
+    await page.click("[data-open-dialog]")
+    await page.waitForSelector('[role=dialog][data-sheet-phase="open"]')
+    await sleep(300)
+    const read = await page.$eval("[role=dialog] [data-dialog-body]", (el) => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop
+    })
+    assert.ok(read > 200, `the list scrolls (${read})`)
+    // Clicked where it is, without scrolling it into view first.
+    await page.$eval("[data-fixture-step]", (el) => (el as HTMLElement).click())
+    const copy = await page.$eval("[role=dialog] [data-page-leaving] [data-dialog-body]", (el) => el.scrollTop)
+    assert.equal(copy, read, "the copy is as far down as the list was")
+  } finally {
+    await context.close()
+  }
+})
