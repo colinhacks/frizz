@@ -156,6 +156,14 @@ function SwapList({ close, next }: { close: () => void; next: () => void }) {
       <button type="button" data-fixture-step className="block h-[44px] w-full px-4 text-left" onClick={next}>
         New schedule
       </button>
+      {/* `&long`: a list that scrolls, so the copy that leaves must leave from where it was read. */}
+      {new URLSearchParams(location.search).has("long")
+        ? Array.from({ length: 30 }, (_, i) => (
+            <div key={i} data-fixture-schedule className="h-[44px] px-4 py-3">
+              Schedule {i + 1}
+            </div>
+          ))
+        : null}
     </Dialog>
   )
 }

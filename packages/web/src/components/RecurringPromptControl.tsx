@@ -12,6 +12,7 @@ import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { focusInTap } from "../lib/focusInTap.ts"
 import { panelWidthOn } from "../lib/overlaySurface.ts"
 import { prefersReducedMotion } from "../lib/sheet.ts"
+import { clipFrom } from "../lib/sheetMotion.tsx"
 import { Popover, PopoverAnchor, PopoverContent, POPOVER_COLLISION_PADDING as COLLISION_MARGIN } from "./ui/Popover.tsx"
 import { useSlashTypeahead } from "./SlashTypeahead.tsx"
 import { fetchThreadSkills } from "../lib/skillSources.ts"
@@ -97,35 +98,61 @@ export function GoalMark({ size = 12, viewBox = "0 0 24 24", strokeWidth = 2, cl
 /**
  * A CLICK ON THE GLYPH GROWS THE PREVIEW INTO THE PANEL. The two are separate popovers, a reading the size of
  * its words and a 46rem writing surface, so the click swapped one for the other in a frame (2026-12-09). The
- * panel now opens from the preview's size: its clip starts at the preview's width and height, held at the
- * corner both hang from (the bottom right, above the glyph), and opens to the whole panel while what is in
- * it fades up. Sizes only, never positions, so it holds while Floating UI is still placing the panel. An
- * opening with no preview before it (a click straight on the glyph) has nothing to grow from and opens as
- * every popover does. Reduced motion: no growth, the fade alone.
+ * panel now opens from where the preview was drawn: its clip starts on the preview's own box and opens to
+ * the whole panel while what is in it fades up.
+ *
+ * The two are placed apart (the preview ends at the glyph, the panel at the prompt box's edge), and Floating
+ * UI places the panel a frame or two after it mounts, so the growth waits, unseen, until the panel holds
+ * still, and then reads both boxes on the screen. A panel placed away from the preview (flipped below the
+ * glyph for want of room above) has nothing to grow from and fades in instead. An opening with no preview
+ * before it opens as every popover does. Reduced motion: the fade alone.
  */
 function useGrowFromPreview(mode: "closed" | "preview" | "full", panel: HTMLElement | null) {
   const [was, setWas] = useState(mode)
-  const from = useRef<{ width: number; height: number } | null>(null)
+  const from = useRef<DOMRect | null>(null)
   if (was !== mode) {
     // The preview is still on the page while the panel renders.
     const preview = was === "preview" && mode === "full" ? document.querySelector<HTMLElement>("[data-recurring-preview]") : null
-    from.current = preview ? { width: preview.offsetWidth, height: preview.offsetHeight } : null
+    from.current = preview ? preview.getBoundingClientRect() : null
     setWas(mode)
   }
   useLayoutEffect(() => {
-    const size = from.current
-    if (!size || !panel || typeof panel.animate !== "function") return
+    const start = from.current
+    if (!start || !panel || typeof panel.animate !== "function") return
     from.current = null
-    const fade = { duration: 200, easing: "ease-out" }
-    if (prefersReducedMotion()) {
-      panel.animate([{ opacity: 0 }, { opacity: 1 }], fade)
-      return
+    const hold = panel.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1000 })
+    let frame = 0
+    let last: DOMRect | null = null
+    let tries = 0
+    const settle = () => {
+      const now = panel.getBoundingClientRect()
+      const still = last !== null && Math.abs(now.left - last.left) < 0.5 && Math.abs(now.top - last.top) < 0.5
+      last = now
+      if (!still && ++tries < 8) {
+        frame = requestAnimationFrame(settle)
+        return
+      }
+      hold.cancel()
+      grow(panel, start, now)
     }
-    const top = Math.max(0, panel.offsetHeight - size.height)
-    const left = Math.max(0, panel.offsetWidth - size.width)
-    panel.animate([{ clipPath: `inset(${top}px 0 0 ${left}px round 8px)` }, { clipPath: "inset(0 0 0 0 round 8px)" }], { duration: 240, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
-    for (const part of panel.children) if (part instanceof HTMLElement) part.animate([{ opacity: 0 }, { opacity: 1 }], { ...fade, delay: 40, fill: "backwards" })
+    frame = requestAnimationFrame(settle)
+    return () => {
+      cancelAnimationFrame(frame)
+      hold.cancel()
+    }
   }, [was, panel])
+}
+
+/** Opens `panel`, resting at `to`, from the box `from` it replaces, or fades it in where the two hardly meet. */
+function grow(panel: HTMLElement, from: DOMRect, to: DOMRect) {
+  const fade = { duration: 200, easing: "ease-out" }
+  const inset = clipFrom(from, to)
+  if (prefersReducedMotion() || inset === null) {
+    panel.animate([{ opacity: 0 }, { opacity: 1 }], fade)
+    return
+  }
+  panel.animate([{ clipPath: `inset(${inset} round 8px)` }, { clipPath: "inset(0 0 0 0 round 8px)" }], { duration: 240, easing: "cubic-bezier(0.16, 1, 0.3, 1)" })
+  for (const part of panel.children) if (part instanceof HTMLElement) part.animate([{ opacity: 0 }, { opacity: 1 }], { ...fade, delay: 40, fill: "backwards" })
 }
 
 export function RecurringPromptControl({ thread }: { thread: ThreadView }) {

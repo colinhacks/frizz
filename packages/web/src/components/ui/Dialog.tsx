@@ -152,7 +152,7 @@ export function Dialog({
 }
 
 /** An open dialog dropped in the commit now running, as it last stood (useMorphFromDropped). */
-let droppedPanel: { width: number; height: number; parts: HTMLElement[] } | null = null
+let droppedPanel: { width: number; height: number; inner: { width: number; height: number }; parts: { el: HTMLElement; scrollTop: number }[] } | null = null
 
 /**
  * ONE DIALOG SWAPPED FOR ANOTHER GROWS OR SHRINKS INTO IT. A flow that draws a different dialog for each step
@@ -180,7 +180,7 @@ function useMorphFromDropped(panel: HTMLDivElement | null, phase: SheetPhase) {
       const el = panelRef.current
       if (!el || phaseRef.current === "leaving") return
       const rect = el.getBoundingClientRect()
-      const mine = { width: rect.width, height: rect.height, parts: [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !c.hasAttribute("data-page-leaving")).map((c) => c.cloneNode(true) as HTMLElement) }
+      const mine = { width: rect.width, height: rect.height, inner: { width: el.clientWidth, height: el.clientHeight }, parts: [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !c.hasAttribute("data-page-leaving")).map((c) => ({ el: c.cloneNode(true) as HTMLElement, scrollTop: c.scrollTop })) }
       droppedPanel = mine
       queueMicrotask(() => {
         if (droppedPanel === mine) droppedPanel = null
@@ -194,14 +194,17 @@ function useMorphFromDropped(panel: HTMLDivElement | null, phase: SheetPhase) {
     try {
       const reduced = prefersReducedMotion()
       const ghost = document.createElement("div")
-      ghost.append(...old.parts)
+      ghost.append(...old.parts.map((part) => part.el))
       for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
       ghost.setAttribute("aria-hidden", "true")
       ghost.setAttribute("inert", "")
       ghost.dataset.pageLeaving = ""
-      Object.assign(ghost.style, { position: "absolute", left: "0", top: "0", width: `${old.width}px`, height: `${old.height}px`, display: "flex", flexDirection: "column", overflow: "hidden", pointerEvents: "none" })
+      // Inside the panel's border, as its parts were: a box a border taller let a scrolled body sit lower.
+      Object.assign(ghost.style, { position: "absolute", left: "0", top: "0", width: `${old.inner.width}px`, height: `${old.inner.height}px`, display: "flex", flexDirection: "column", overflow: "hidden", pointerEvents: "none" })
       const parts = [...panel.children].filter((c): c is HTMLElement => c instanceof HTMLElement)
       panel.append(ghost)
+      // Each part as far down as it was read: a body scrolled to its foot leaves from its foot, not its top.
+      for (const part of old.parts) part.el.scrollTop = part.scrollTop
       const animations = [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" })]
       for (const part of parts) animations.push(part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }))
       const now = panel.getBoundingClientRect()

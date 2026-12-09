@@ -365,3 +365,57 @@ test("a dialog swapped for another grows out of it, the scrim never dipping", { 
     await context.close()
   }
 })
+
+// Turning back while a page is still arriving hands over what was on screen: the copy of the page that was
+// arriving starts as faint as it was, rather than fully drawn (colinhacks/frizz#275 review).
+test("a page turned back from before it has arrived leaves as faint as it was", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { page, errors, close } = await openPage("?pages")
+  try {
+    await page.tap("[data-fixture-step]")
+    await sleep(30)
+    // Read in one frame with Back, so a loaded machine changes how far the page got, never what is asserted.
+    const { arriving, copies } = await page.$eval(SHEET, async (sheet) => {
+      const arriving = Number(getComputedStyle(sheet.querySelector("[data-scroll-view]:not([data-page-leaving])")!).opacity)
+      ;(sheet.querySelector("[data-sheet-back]") as HTMLElement).click()
+      await new Promise(requestAnimationFrame)
+      // The project's page is the copy holding its Back button; the list's own copy may still be fading beside it.
+      return { arriving, copies: [...sheet.querySelectorAll("[data-page-leaving]:has([data-sheet-back])")].map((el) => Number(getComputedStyle(el).opacity)) }
+    })
+    assert.ok(arriving < 0.9, `the project's page is still arriving when Back is pressed (${arriving})`)
+    assert.equal(copies.length, 1, "the project's page is drawn while it leaves")
+    assert.ok(copies[0] <= arriving + 0.1, `the project's page leaves from where it was (${arriving} → ${copies[0]})`)
+    await sleep(800)
+    assert.equal(await page.$$eval(`${SHEET} [data-page-leaving]`, (els) => els.length), 0, "every copy is gone once it has faded")
+    assert.deepEqual(errors, [])
+  } finally {
+    await close()
+  }
+})
+
+// A dialog swapped for another leaves from where its body was scrolled, not from its top.
+test("a swapped dialog's leaving copy keeps its scroll", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  if (!sharedBrowser) {
+    const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+    sharedBrowser = await launchHeadless({ protocolTimeout: 30_000 })
+  }
+  const context = await sharedBrowser.createBrowserContext()
+  const page = await context.newPage()
+  try {
+    await page.setViewport({ width: 1200, height: 700 })
+    await page.goto(`${baseUrl}/sheet-motion-fixture.html?swap&long`, { waitUntil: "networkidle0" })
+    await page.click("[data-open-dialog]")
+    await page.waitForSelector('[role=dialog][data-sheet-phase="open"]')
+    await sleep(300)
+    const read = await page.$eval("[role=dialog] [data-dialog-body]", (el) => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop
+    })
+    assert.ok(read > 200, `the list scrolls (${read})`)
+    // Clicked where it is, without scrolling it into view first.
+    await page.$eval("[data-fixture-step]", (el) => (el as HTMLElement).click())
+    const copy = await page.$eval("[role=dialog] [data-page-leaving] [data-dialog-body]", (el) => el.scrollTop)
+    assert.equal(copy, read, "the copy is as far down as the list was")
+  } finally {
+    await context.close()
+  }
+})

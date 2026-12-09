@@ -181,6 +181,8 @@ interface Outgoing {
   at: { left: number; top: number; width: number; height: number }
   height: number | undefined
   direction: "back" | "forward"
+  /** How visible the old page was: one still fading in when the layer turned back leaves from there. */
+  opacity: number
 }
 
 /**
@@ -228,7 +230,7 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
       const ghost = from.cloneNode(true) as HTMLElement
       ghost.removeAttribute("data-scroll-view")
       for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
-      outgoing.current = { ghost, scrollTop: from.scrollTop, at: placeIn(from), height: resize?.getBoundingClientRect().height, direction: step.direction }
+      outgoing.current = { ghost, scrollTop: from.scrollTop, at: placeIn(from), height: resize?.getBoundingClientRect().height, direction: step.direction, opacity: Number.parseFloat(getComputedStyle(from).opacity) || 0 }
     }
   }
   if (shown !== pageKey) setShown(pageKey)
@@ -238,10 +240,10 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
     outgoing.current = null
     const to = scroller()
     if (!out || !to?.parentElement) return
-    // A crossing still running gives way to this one, from where it has got to.
+    // A crossing still running gives way to this one, from where it has got to. Its copy finishes fading on
+    // its own: taken away at once, a page that was still half on screen vanished in one frame.
     if (running.current) {
       for (const a of running.current.animations) a.cancel()
-      running.current.ghost.remove()
       running.current = null
     }
     try {
@@ -261,7 +263,7 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
 /** Lays the old page's copy over `to` and starts the crossing (usePageCrossing). */
 function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null): { ghost: HTMLElement; animations: Animation[] } {
   const holderEl = to.parentElement!
-  const { ghost, scrollTop, at, height, direction } = out
+  const { ghost, scrollTop, at, height, direction, opacity } = out
   const reduced = prefersReducedMotion()
   ghost.setAttribute("aria-hidden", "true")
   ghost.setAttribute("inert", "")
@@ -285,7 +287,6 @@ function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null): { gh
   ghost.scrollTop = scrollTop
   const shift = reduced ? 0 : direction === "forward" ? PAGE_CROSS_SHIFT_PX : -PAGE_CROSS_SHIFT_PX
   const animations: Animation[] = [
-    ghost.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" }),
     // The new page drifts in from the first frame, and shows a beat later, once the old one is mostly gone.
     to.animate([{ transform: `translateX(${shift}px)` }, { transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
     to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }),
@@ -294,9 +295,23 @@ function cross(out: Outgoing, to: HTMLElement, resize: HTMLElement | null): { gh
   if (resize && !reduced && height !== undefined && end !== undefined && Math.abs(end - height) > 1) {
     animations.push(resize.animate([{ height: `${height}px` }, { height: `${end}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
   }
-  // The copy goes once the crossing is over. Cancelled, by the next crossing, which has taken it already.
-  void Promise.all(animations.map((a) => a.finished)).then(() => ghost.remove(), () => {})
+  // The copy fades from as visible as its page was, and goes once it has: a later crossing leaves it to.
+  const fade = ghost.animate([{ opacity, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" })
+  void fade.finished.then(() => ghost.remove(), () => ghost.remove())
   return { ghost, animations }
+}
+
+type Box = { left: number; top: number; right: number; bottom: number; width: number; height: number }
+
+/**
+ * The clip that shows only `from` of a layer resting at `to`, as a CSS `inset()`, for a layer that grows out of
+ * the one it replaces (the Goal panel out of its preview). Null when the two hardly meet, under 60% of `from`
+ * inside `to` (a panel flipped to the glyph's other side): there is nothing to grow from, so it fades. Pure.
+ */
+export function clipFrom(from: Box, to: Box): string | null {
+  const overlap = Math.max(0, Math.min(from.right, to.right) - Math.max(from.left, to.left)) * Math.max(0, Math.min(from.bottom, to.bottom) - Math.max(from.top, to.top))
+  if (overlap < 0.6 * from.width * from.height) return null
+  return [from.top - to.top, to.right - from.right, to.bottom - from.bottom, from.left - to.left].map((n) => `${Math.max(0, Math.round(n))}px`).join(" ")
 }
 
 // ── Dialogs ─────────────────────────────────────────────────────────────────────────────────────────
