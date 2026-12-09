@@ -31,7 +31,7 @@
 //
 // A prompt that arrives while another is in flight STEERS it: the earlier prompt's response returns at
 // once and the later one's is the turn's end. One that arrives while a permission or question waits on
-// its answer is refused with -32603, in agy 1.5.27's words.
+// its answer is refused with -32603, in agy 1.5.27's words; 300ms late when the prompt says LATE.
 //
 // FAKE_AGY_LOG, when set, receives one JSON line per inbound frame (and one for the launch arguments), so
 // a test can assert what the bridge actually sent.
@@ -328,6 +328,11 @@ async function handle(msg) {
       const s = sessions.get(p.sessionId)
       if (!s) return fail(-32602, "unknown session")
       const prompt = (p.prompt ?? []).map((b) => b.text ?? "").join("")
+      if (s.promptId !== undefined && asking && prompt.includes("LATE")) {
+        // The refusal lags: the card it was refused for can close before it arrives.
+        await sleep(300)
+        return fail(-32603, `Can't add this prompt to session ${p.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
+      }
       if (s.promptId !== undefined && asking) return fail(-32603, `Can't add this prompt to session ${p.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
       if (s.promptId !== undefined) {
         // A steer: the earlier prompt returns now, the work goes on, and this prompt's response ends it.

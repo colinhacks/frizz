@@ -295,6 +295,23 @@ test("antigravity-bridge: a held message the agent refuses because it asked agai
   } finally { await teardown(r) }
 })
 
+test("antigravity-bridge: a refusal that arrives after its card has closed sends the held message at once", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN2: ls -la", userText: "go" })
+    const first = await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO LATE" })
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: first.id, sessionEpoch: first.owner.sessionEpoch, capabilityRevision: first.owner.capabilityRevision, expectedRecordRevision: first.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await until("the second card", () => r.store.listPending(scope).some((c) => c.id !== first.id))
+    const second = r.store.listPending(scope)[0]!
+    // Answered before the refusal of the words sent as the first card closed comes back.
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: second.id, sessionEpoch: second.owner.sessionEpoch, capabilityRevision: second.owner.capabilityRevision, expectedRecordRevision: second.recordRevision, responseId: "resp-2", decisionId: "accept" })
+    await until("the held message's answer", () => finalTexts(r).includes("ECHO LATE"))
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN2: ls -la", "ECHO LATE", "ECHO LATE"])
+    assert.equal(count(r, "provider-error"), 0)
+  } finally { await teardown(r) }
+})
+
 test("antigravity-bridge: a message held on a card through a stop gets a turn of its own after it", async () => {
   const r = rig()
   try {

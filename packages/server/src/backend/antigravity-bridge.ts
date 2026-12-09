@@ -219,6 +219,9 @@ interface Live {
   /** How many prompts the agent has refused and handed back to `held` since it was last released: each
    *  goes back in the order it was sent, ahead of words typed after it. */
   requeued: number
+  /** Cards raised on this attachment, ever: a prompt refused after one was raised since it was sent was
+   *  refused for that card, even when the card has closed by the time the refusal arrives. */
+  cardsRaised: number
   tools: Map<string, ToolMeta>
   /** The slash commands the agent last listed for this session (`available_commands_update`). */
   commands: Array<{ name: string; description: string }>
@@ -428,7 +431,7 @@ export class AntigravityBridge {
     live = {
       slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
-      messageSeq: 0, cards: new Map(), held: [], requeued: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
+      messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
     }
     const current = live
     void conn.exited.then(() => this.onExit(current))
@@ -1021,12 +1024,12 @@ export class AntigravityBridge {
     const compact = /^\/compact(?:\s|$)/.test(sendText.trimStart())
     if (compact) turn.compacting = true
     this.options.onStatusChange?.()
-    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact, sendText)
+    void this.awaitPrompt(live, turn, live.conn.requestOpenEnded("session/prompt", { sessionId: live.agySessionId, prompt: [{ type: "text", text: sendText }] }), compact, { text: sendText, cardsRaised: live.cardsRaised })
   }
 
   /** Wait for one `session/prompt`. Only the LAST one in flight ends the turn: an earlier one returns
    *  the moment a later one steers it, with the work still going. */
-  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sendText?: string): Promise<void> {
+  private async awaitPrompt(live: Live, turn: Turn, response: Promise<unknown>, compact: boolean, sent?: { text: string; cardsRaised: number }): Promise<void> {
     let raw: unknown
     let failure: unknown
     try { raw = await response } catch (err) { failure = err ?? new Error("prompt failed") }
@@ -1038,11 +1041,13 @@ export class AntigravityBridge {
       return
     }
     if (live.turn !== turn) return // already ended (a stop, the agent's exit)
-    // Refused because the agent is waiting on a card after all: one it raised after these words were sent,
-    // and before they reached it. They wait for that card like any others, instead of failing.
-    if (sendText !== undefined && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && live.cards.size && !turn.cancelRequested) {
+    // Refused because the agent was waiting on a card after all: one it raised after these words were sent,
+    // and before they reached it. They wait for that card like any others, instead of failing, and go out
+    // at once if it has closed already. (Under a stop the same code is the cancel's abort, so not there.)
+    if (sent && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && !turn.cancelRequested && (live.cards.size || live.cardsRaised !== sent.cardsRaised)) {
       if (compact) turn.compacting = false
-      live.held.splice(live.requeued++, 0, sendText)
+      live.held.splice(live.requeued++, 0, sent.text)
+      this.releaseHeld(live)
       return
     }
     if (failure) {
@@ -1394,6 +1399,7 @@ export class AntigravityBridge {
       return Promise.resolve(failClosed)
     }
     return new Promise<AcpRequestPermissionResult>((resolve) => {
+      live.cardsRaised++
       live.cards.set(id, { kind: "permission", resolve, optionByDecision: built.optionByDecision, scope: this.scope(live) })
       this.options.onStatusChange?.()
     })
@@ -1414,6 +1420,7 @@ export class AntigravityBridge {
       return Promise.resolve(cancel)
     }
     return new Promise<AntigravityElicitationResult>((resolve) => {
+      live.cardsRaised++
       live.cards.set(id, { kind: "question", resolve, params: parsed.data, fields: built.fields, ...(parsed.data.toolCallId ? { toolCallId: parsed.data.toolCallId } : {}), scope: this.scope(live) })
       this.options.onStatusChange?.()
     })
