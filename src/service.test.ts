@@ -129,8 +129,8 @@ test("installing on Linux enables the unit and says how to start it before a log
 test("on Windows an account refused a scheduled task gets the Startup folder instead", async () => {
   const task = fake("win32");
   const ok = await installService(spec.program, task.deps);
-  assert.match(ok.lines[0]!, /scheduled task "Frizz-a"/u);
-  assert.equal(task.calls[0], `schtasks /Create /TN Frizz-a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
+  assert.match(ok.lines[0]!, /scheduled task "Frizz-BOX-a"/u);
+  assert.equal(task.calls[0], `schtasks /Create /TN Frizz-BOX-a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
   const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
   const launched: string[] = [];
   refused.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
@@ -178,7 +178,9 @@ test("npx only resolves the release on macOS and Linux, so the launcher is the p
   const base = { packageName: "frizz", bundle: "/b/frizz.js", globalInstall: false, printLauncherFlag: "--_frizz-print-launcher", execPath: "/n/node", env: { npm_execpath: join("/n", "lib", "npm-cli.js") }, exists: () => true };
   const [sh, dashC, script, name] = registryServiceProgram({ ...base, platform: "linux" });
   assert.deepEqual([sh, dashC, name], ["/bin/sh", "-c", "frizz"]);
-  assert.equal(script, `launcher=$(/n/node ${npxCli} --yes frizz --_frizz-print-launcher | tail -n 1) && [ -n "$launcher" ] || exit 1; exec /n/node "$launcher" "$@"`);
+  // Quoted when the host's path syntax gives it backslashes (a Windows host running the Linux case).
+  const quotedCli = /^[\w@%+=:,./-]+$/u.test(npxCli) ? npxCli : `'${npxCli}'`;
+  assert.equal(script, `launcher=$(/n/node ${quotedCli} --yes frizz --_frizz-print-launcher | tail -n 1) && [ -n "$launcher" ] || exit 1; exec /n/node "$launcher" "$@"`);
   assert.deepEqual(registryServiceProgram({ ...base, platform: "win32" }), ["/n/node", npxCli, "--yes", "frizz"]);
   assert.deepEqual(registryServiceProgram({ ...base, globalInstall: true }), ["/n/node", "/b/frizz.js"]);
 });

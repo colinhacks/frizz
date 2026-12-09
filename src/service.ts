@@ -36,8 +36,9 @@ const execFileAsync = promisify(execFile);
 export const SERVICE_LABEL = "sh.frizz.board";
 /** Task Scheduler's names are one namespace for the whole machine, so each account's task carries its name. */
 export function windowsTaskName(env: NodeJS.ProcessEnv = process.env): string {
-  const user = (env.USERNAME ?? userInfo().username).replace(/[\\/:*?"<>|]/gu, "_");
-  return `Frizz-${user}`;
+  // The domain too: `PC\\alex` and `DOMAIN\\alex` are two accounts with one user name.
+  const account = [env.USERDOMAIN, env.USERNAME ?? userInfo().username].filter(Boolean).join("-");
+  return `Frizz-${account.replace(/[\\/:*?"<>|]/gu, "_")}`;
 }
 const SYSTEMD_UNIT = "frizz.service";
 
@@ -328,8 +329,11 @@ export interface ServiceDeps {
 
 function writeFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  // schtasks reads a task definition as the UTF-16 its declaration names, with a byte-order mark.
-  writeFileSync(path, path.endsWith(".xml") ? Buffer.from(`\ufeff${content}`, "utf16le") : content);
+  // schtasks reads a task definition as the UTF-16 its declaration names, with a byte-order mark, and
+  // Windows Script Host reads a script without one in the system's ANSI code page, which turns a PATH entry
+  // like C:\\Users\\José\\bin into JosÃ©. Both get UTF-16LE with a BOM.
+  const unicode = path.endsWith(".xml") || path.endsWith(".vbs");
+  writeFileSync(path, unicode ? Buffer.from(`\ufeff${content}`, "utf16le") : content);
 }
 
 function errorText(error: unknown): string {

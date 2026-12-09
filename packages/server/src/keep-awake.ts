@@ -135,9 +135,24 @@ export interface KeepAwake {
 }
 
 function defaultSpawn(command: string, args: string[]): KeepAwakeChild {
-  // Not detached: it belongs to the server and is told to end with it (the pid it watches). No output
-  // to read, and no console window on Windows.
-  return spawnChild(command, args, { stdio: "ignore", windowsHide: true })
+  // No output to read, and no console window on Windows. Each holder is told to end with the server (the
+  // pid it watches); what lets it go while the server lives is the kill below.
+  //
+  // On Linux the holder is a TREE: systemd-inhibit, its shell, and gnome-session-inhibit under that, each
+  // holding a lock of its own. systemd-inhibit does not pass a SIGTERM on to its child, so killing it alone
+  // left GNOME's inhibitor held until the server exited. The holder gets its own process group instead,
+  // and releasing signals the whole group.
+  const group = process.platform !== "win32"
+  const child = spawnChild(command, args, { stdio: "ignore", windowsHide: true, detached: group })
+  return {
+    kill: () => {
+      if (group && child.pid) {
+        try { return process.kill(-child.pid, "SIGTERM") } catch { /* already gone: fall through */ }
+      }
+      return child.kill()
+    },
+    once: (event: "error" | "exit", listener: (...args: never[]) => void) => child.once(event, listener),
+  } as KeepAwakeChild
 }
 
 export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {

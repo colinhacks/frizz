@@ -231,3 +231,20 @@ test("our own kill's exit is not mistaken for the holder dying", () => {
   h.keepAwake.report("a", 1)
   assert.equal(h.children.length, 2)
 })
+
+test("releasing ends the holder's whole tree, not only its first process", { skip: process.platform === "win32" }, async () => {
+  // The shape of the Linux holder: an outer process whose child holds a lock of its own, and which does
+  // not pass a SIGTERM on (systemd-inhibit with gnome-session-inhibit under it). `sleep 3017` stands for
+  // the inner holder; a kill of the outer process alone leaves it running.
+  const marker = `sleep ${3000 + (process.pid % 1000)}`
+  const alive = () => {
+    try { return execFileSync("pgrep", ["-f", `^${marker}$`], { encoding: "utf8" }).trim() !== "" } catch { return false }
+  }
+  const keepAwake = createKeepAwake({ plan: { command: "sh", args: ["-c", `${marker} & wait`] }, log: { info() {}, warn() {} } })
+  keepAwake.report("p", 1)
+  for (let i = 0; i < 50 && !alive(); i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(alive(), true, "the inner holder started")
+  keepAwake.stop()
+  for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(alive(), false, "the inner holder is gone once released")
+})
