@@ -1078,8 +1078,24 @@ export class AntigravityBridge {
     turn.finish()
     this.options.onStatusChange?.()
     // The mode changed to or from Bypass while this turn ran: restart on the right launch flag now.
-    if (live.restartOwed && !live.ending && !live.exited) void this.endSession(live.slug, live.sessionId)
+    if (live.restartOwed && !live.ending && !live.exited) void this.restartForFlag(live)
     else this.releaseHeld(live)
+  }
+
+  /** Restart on the launch flag the thread's mode now needs. What waited on a card goes to the reopened
+   *  session as a turn of its own: its words are in the transcript already, and are not written again. */
+  private async restartForFlag(live: Live): Promise<void> {
+    const held = live.held.splice(0)
+    await this.endSession(live.slug, live.sessionId)
+    if (!held.length || this.closed) return
+    try {
+      const { live: next } = await this.openOnce({ threadSlug: live.slug, sessionId: live.sessionId, cwd: live.cwd, agySessionId: live.agySessionId, ...live.wanted })
+      next.held.push(...held)
+      this.releaseHeld(next)
+    } catch (err) {
+      this.diagnostic(live.slug, "restart", `could not reopen the session for a held message: ${(err as Error).message}`)
+      live.writer.append({ kind: "provider-error", at: this.now(), error: { message: clip((err as Error).message, 2_000), details: "The agent did not read this message. Send it again to restart the agent." } })
+    }
   }
 
   private clearTimers(turn: Turn): void {
@@ -1344,7 +1360,9 @@ export class AntigravityBridge {
     // Bypass asks nothing, and the launch flag alone does not make it so: agy 1.5.27 under it still asked
     // for every `update_steps` and `manage_task` call on a machine whose `~/.gemini/config/hooks.json`
     // answers `ask` to every `PreToolUse` (Orca installs that hook), and each one stalled the thread.
-    if (allow && live.wanted.permissionMode === "bypassPermissions") {
+    // It is the RUNNING agent's flag that decides: a move to Bypass mid-turn takes effect at the restart
+    // after the turn, so a card raised before then is still asked.
+    if (allow && live.bypass) {
       this.diagnostic(live.slug, "permission", `approved ${toolName(parsed.data.toolCall) ?? "a tool call"} under Bypass`)
       return Promise.resolve({ outcome: { outcome: "selected", optionId: allow.optionId } })
     }

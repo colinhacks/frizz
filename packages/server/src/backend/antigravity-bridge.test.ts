@@ -288,6 +288,34 @@ test("antigravity-bridge: a message held on a card through a stop gets a turn of
   } finally { await teardown(r) }
 })
 
+test("antigravity-bridge: a move to Bypass mid-turn still asks within that turn, until the restart after it", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "DELAY\nRUN: ls -la", userText: "go" })
+    await untilTurn(r)
+    assert.equal((await r.bridge.setProfile("t1", "s1", { permissionMode: "bypassPermissions" })).restarting, true)
+    const pending = await card(r)
+    assert.equal(pending.provider.kind, "antigravity")
+    assert.equal(frames(r).some((f) => f.permissionOutcome), false, "nothing answered the request for the human")
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a message held on a card reaches the agent restarted for a move to Bypass", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO kept" })
+    assert.equal((await r.bridge.setProfile("t1", "s1", { permissionMode: "bypassPermissions" })).restarting, true)
+    await r.bridge.interruptTurn("t1", "s1")
+    await until("the held message's turn", () => finalTexts(r).length === 2)
+    assert.deepEqual(frames(r).filter((f) => f.argv).map((f) => f.argv), [["acp"], ["acp", "--dangerously-skip-permissions"]])
+    assert.deepEqual(finalTexts(r), ["DENIED", "ECHO kept"])
+    assert.equal(records(r).filter((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO kept").length, 1, "written once")
+    assert.equal(count(r, "provider-error"), 0)
+  } finally { await teardown(r) }
+})
+
 test("antigravity-bridge: ask_question becomes a question card, and its answer goes back in the form's own terms", async () => {
   const r = rig()
   try {

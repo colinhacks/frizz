@@ -15,7 +15,7 @@
 //   BACKGROUND    starts a daemon command, ends the turn, then reports the command and speaks UNPROMPTED
 //   RUN: <cmd>    asks permission for `run_command <cmd>` and runs nothing; the reply says what was decided.
 //                 It asks under `--dangerously-skip-permissions` too, as agy 1.5.27 does when a `PreToolUse`
-//                 hook answers `ask`
+//                 hook answers `ask`. With DELAY on an earlier line, it asks 200ms into the turn
 //   ASK           asks a two-question form through `elicitation/create`
 //   /compact      returns `end_turn` with no frames, as agy's own does
 //   ECHO <word>   a usage reading, then the answer "ECHO <word>": no tool, and a final text per turn
@@ -205,6 +205,7 @@ async function runPrompt(sessionId, s, prompt) {
   }
   const run = /^RUN: (.+)$/m.exec(prompt)?.[1]
   if (run) {
+    if (prompt.includes("DELAY")) await sleep(200)
     // A call's id is its own: the bridge reads a second closing frame for one as a repeat, not a new call.
     const callId = `call_run_${++callSeq}`
     const toolCall = { toolCallId: callId, name: "run_command", title: run, kind: "execute", status: "pending", rawInput: { CommandLine: run, WaitMsBeforeAsync: 5000, toolSummary: "Running a command" } }
