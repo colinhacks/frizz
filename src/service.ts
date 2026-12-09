@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -350,6 +350,14 @@ export function windowsTaskXml(scriptPath: string, userId: string): string {
 `;
 }
 
+export function windowsTaskNamePath(stateDir: string): string {
+  return join(stateDir, "service", "frizz-task-name.txt");
+}
+
+function readText(path: string): string | undefined {
+  try { return readFileSync(path, "utf8"); } catch { return undefined; }
+}
+
 export function windowsStartupPath(env: NodeJS.ProcessEnv, home: string): string {
   const appData = env.APPDATA ?? join(home, "AppData", "Roaming");
   return join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Frizz.vbs");
@@ -381,6 +389,7 @@ export interface ServiceDeps {
   write?: (path: string, content: string) => void;
   remove?: (path: string) => void;
   exists?: (path: string) => boolean;
+  read?: (path: string) => string | undefined;
 }
 
 function writeFile(path: string, content: string): void {
@@ -464,6 +473,9 @@ export async function installService(
     const task = windowsTaskName(taskAccount(account));
     try {
       await exec("schtasks", ["/Create", "/TN", task, "/XML", xmlPath, "/F"]);
+      // Kept for uninstall, which deletes the task by this name rather than looking the account up again:
+      // a lookup that answers differently then (whoami failing, a name in another code page) would miss it.
+      write(windowsTaskNamePath(deps.stateDir), task);
       await exec("schtasks", ["/Run", "/TN", task]).catch(() => undefined);
       return {
         lines: [
@@ -519,11 +531,14 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
 
   if (platform === "win32") {
     const startup = windowsStartupPath(env, home);
-    const task = await exec("schtasks", ["/Delete", "/TN", windowsTaskName(taskAccount(await windowsAccount(exec, env))), "/F"]).then(() => true, () => false);
+    const recorded = (deps.read ?? readText)(windowsTaskNamePath(deps.stateDir))?.trim();
+    const name = recorded || windowsTaskName(taskAccount(await windowsAccount(exec, env)));
+    const task = await exec("schtasks", ["/Delete", "/TN", name, "/F"]).then(() => true, () => false);
     const hadStartup = exists(startup);
     if (hadStartup) remove(startup);
     remove(join(deps.stateDir, "service", "frizz-service.vbs"));
     remove(join(deps.stateDir, "service", "frizz-task.xml"));
+    remove(windowsTaskNamePath(deps.stateDir));
     if (!task && !hadStartup) return { lines: ["no Frizz service is installed"] };
     // Deleting a task does not end the process it started; `frizz --stop` does.
     return { lines: ["removed Frizz service; it will no longer start at sign-in (run frizz --stop to stop a running board)"] };

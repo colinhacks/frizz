@@ -47,6 +47,7 @@ function fake(platform: NodeJS.Platform, options: { fail?: (file: string, args: 
     write: (path, content) => { written.set(path, content); present.add(path); },
     remove: (path) => { removed.push(path); present.delete(path); },
     exists: (path) => present.has(path),
+    read: (path) => (present.has(path) ? written.get(path) : undefined),
   };
   return { deps, calls, written, removed };
 }
@@ -150,8 +151,15 @@ test("on Windows an account refused a scheduled task gets the Startup folder ins
   assert.match((await installService(spec.program, ssh.deps)).lines[0]!, /scheduled task "Frizz-S-1-5-21-1-2-3-1001"/u);
   const taskXml = ssh.written.get(join(ssh.deps.stateDir, "service", "frizz-task.xml"))!;
   assert.equal(taskXml.match(/<UserId>S-1-5-21-1-2-3-1001<\/UserId>/gu)?.length, 2);
+  // whoami fails at uninstall: the name recorded at install still finds the task.
+  ssh.deps.run = async (file, args) => {
+    ssh.calls.push([file, ...args].join(" "));
+    if (file === "whoami") throw new Error("whoami is not available");
+    return { stdout: "", stderr: "" };
+  };
   await uninstallService(ssh.deps);
   assert.ok(ssh.calls.includes("schtasks /Delete /TN Frizz-S-1-5-21-1-2-3-1001 /F"));
+  assert.equal(ssh.deps.exists!(join(ssh.deps.stateDir, "service", "frizz-task-name.txt")), false);
   const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
   const launched: string[] = [];
   refused.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
