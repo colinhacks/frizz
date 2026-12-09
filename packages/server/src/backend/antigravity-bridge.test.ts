@@ -312,6 +312,22 @@ test("antigravity-bridge: a refusal that arrives after its card has closed sends
   } finally { await teardown(r) }
 })
 
+test("antigravity-bridge: another internal failure after the card closed is an error, not a resend", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN2: ls -la", userText: "go" })
+    const first = await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO BROKEN" })
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: first.id, sessionEpoch: first.owner.sessionEpoch, capabilityRevision: first.owner.capabilityRevision, expectedRecordRevision: first.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await until("the second card", () => r.store.listPending(scope).some((c) => c.id !== first.id))
+    const second = r.store.listPending(scope)[0]!
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: second.id, sessionEpoch: second.owner.sessionEpoch, capabilityRevision: second.owner.capabilityRevision, expectedRecordRevision: second.recordRevision, responseId: "resp-2", decisionId: "accept" })
+    await until("the error", () => count(r, "provider-error") === 1)
+    await untilIdle(r)
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN2: ls -la", "ECHO BROKEN"])
+  } finally { await teardown(r) }
+})
+
 test("antigravity-bridge: a message held on a card through a stop gets a turn of its own after it", async () => {
   const r = rig()
   try {

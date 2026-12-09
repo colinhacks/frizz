@@ -31,7 +31,8 @@
 //
 // A prompt that arrives while another is in flight STEERS it: the earlier prompt's response returns at
 // once and the later one's is the turn's end. One that arrives while a permission or question waits on
-// its answer is refused with -32603, in agy 1.5.27's words; 300ms late when the prompt says LATE.
+// its answer is refused with -32603, in agy 1.5.27's words; 300ms late when the prompt says LATE, and
+// as a different internal failure, 300ms late, when it says BROKEN.
 //
 // FAKE_AGY_LOG, when set, receives one JSON line per inbound frame (and one for the launch arguments), so
 // a test can assert what the bridge actually sent.
@@ -328,6 +329,11 @@ async function handle(msg) {
       const s = sessions.get(p.sessionId)
       if (!s) return fail(-32602, "unknown session")
       const prompt = (p.prompt ?? []).map((b) => b.text ?? "").join("")
+      if (s.promptId !== undefined && asking && prompt.includes("BROKEN")) {
+        // An internal failure of another kind, under the same code, after the card has closed.
+        await sleep(300)
+        return fail(-32603, "model stream error")
+      }
       if (s.promptId !== undefined && asking && prompt.includes("LATE")) {
         // The refusal lags: the card it was refused for can close before it arrives.
         await sleep(300)

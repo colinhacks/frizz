@@ -193,6 +193,10 @@ interface ToolMeta {
   turn?: Turn
 }
 
+/** agy's refusal of a prompt sent while it waits on a card (1.5.27): "the running prompt is waiting for a
+ *  permission or question answer; answer it or send session/cancel, then send this prompt again". */
+const CARD_WAIT_REFUSAL = /waiting for a permission or question answer/i
+
 interface Live {
   slug: string
   sessionId: string
@@ -1043,8 +1047,10 @@ export class AntigravityBridge {
     if (live.turn !== turn) return // already ended (a stop, the agent's exit)
     // Refused because the agent was waiting on a card after all: one it raised after these words were sent,
     // and before they reached it. They wait for that card like any others, instead of failing, and go out
-    // at once if it has closed already. (Under a stop the same code is the cancel's abort, so not there.)
-    if (sent && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && !turn.cancelRequested && (live.cards.size || live.cardsRaised !== sent.cardsRaised)) {
+    // at once if it has closed already. -32603 is also agy's code for any internal failure, so a card that
+    // has closed counts only beside agy's own words for the refusal; under a stop it is the cancel's abort.
+    if (sent && failure instanceof AcpRemoteError && failure.error.code === ACP_ERROR_INTERNAL && !turn.cancelRequested
+      && (live.cards.size || (live.cardsRaised !== sent.cardsRaised && CARD_WAIT_REFUSAL.test(failure.error.message)))) {
       if (compact) turn.compacting = false
       live.held.splice(live.requeued++, 0, sent.text)
       this.releaseHeld(live)
