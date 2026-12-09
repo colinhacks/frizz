@@ -754,9 +754,9 @@ function DoneMore({ list }: { list: DoneList }) {
 }
 
 /** What a filtered list says when no thread in it carries a picked label: "No threads labeled bug or design." */
-export function filteredEmptyLine(labels: readonly string[]): string {
+export function filteredEmptyLine(labels: readonly string[], what = "threads"): string {
   const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} or ${labels[labels.length - 1]}` : labels[0]
-  return `No threads labeled ${names}.`
+  return `No ${what} labeled ${names}.`
 }
 
 function EmptyBand({ label }: { label: string }) {
@@ -1042,7 +1042,8 @@ export function MobileBoard() {
   // switch cannot file one project's list under the next one's address, and by the list, which is the one a
   // reload of this entry opens on.
   const boardScope = onConsole ? CONSOLE_SCOPE : (board?.projectSlug ?? null)
-  const listLength = board && rows ? Math.min(shownRows.reduce((n, list) => n + (list?.length ?? 0), 0), PHONE_BOARD_SKELETON_ROWS.length) : null
+  // The Questions tab draws cards, not rows: it files its count of them, so a reload of an empty feed draws none.
+  const listLength = board && tab === "questions" && !statusView ? Math.min(questionCount, PHONE_BOARD_SKELETON_ROWS.length) : board && rows ? Math.min(shownRows.reduce((n, list) => n + (list?.length ?? 0), 0), PHONE_BOARD_SKELETON_ROWS.length) : null
   useEffect(() => {
     if (boardScope !== null && listLength !== null) writePhoneRows(boardScope, tab, listLength)
   }, [boardScope, tab, listLength])
@@ -1262,7 +1263,7 @@ export function MobileBoard() {
         ) : !board ? null : tab === "questions" ? (
           <>
             <QuestionsFeed phone />
-            {questionCount === 0 ? <EmptyBand label={filtering ? filteredEmptyLine(labelFilter) : "No open questions."} /> : null}
+            {questionCount === 0 ? <EmptyBand label={filtering ? filteredEmptyLine(labelFilter, "open questions") : "No open questions."} /> : null}
           </>
         ) : tab === "queue" ? (
           <>
