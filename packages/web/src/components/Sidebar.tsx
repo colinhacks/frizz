@@ -6,8 +6,8 @@ import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourgl
 import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
-import { useBoardLabels, useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
-import { dealShownOrder, useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
+import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
+import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered } from "../lib/threadLabels.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
@@ -136,7 +136,7 @@ export function Sidebar() {
   const unfiltered = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
   // THE LABEL FILTER (lib/threadLabels.ts, the chip at the rail's top): every band below is drawn from the
   // threads carrying one of the picked labels, Pinned through External, and so are their counts.
-  const labelCatalog = useBoardLabels()
+  const labelControl = useLabelFilterControl()
   const labelFilter = useLabelFilter()
   const filtering = labelFilter.length > 0
   const all = useLabelFiltered(unfiltered, labelFilter)
@@ -243,7 +243,7 @@ export function Sidebar() {
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           {/* The label chip once the board has a label to filter by, or a filter to clear. */}
-          <RailViewChips queued={rested.length > 0} labels={labelCatalog.length > 0 || filtering ? { catalog: labelCatalog, filter: labelFilter } : undefined} />
+          <RailViewChips queued={rested.length > 0} labels={labelControl} />
           {/* THE QUESTIONS VIEW'S DOOR, the list's first row (QuestionsRow.tsx); it rules itself off from
               whatever follows, so the bands below keep their own rules as if it were not there. */}
           <QuestionsRow followed={sections.pinned.length > 0 || openCount > 0 || heldThreads.length > 0 || doneTotal > 0 || externalSessions.length > 0} />

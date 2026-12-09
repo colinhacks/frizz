@@ -29,7 +29,7 @@ const SETTINGS_KEY = "settings"
  * hypothetical: the first run of this change wrote `notifications: false` into the maintainer's own
  * settings, which would have quietly turned their desktop notifications off.
  */
-const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads"] as const
+const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels"] as const
 type MachineSettings = Pick<Settings, (typeof MACHINE_KEYS)[number]>
 const MachineSettingsRecord = Settings.partial()
 
@@ -104,6 +104,8 @@ export const defaultSettings = (): Settings => ({
   projectRailStyle: "labeled",
   // An experiment, off until the operator turns it on — see the schema.
   childThreads: false,
+  // An experiment too, off until turned on — see the schema.
+  threadLabels: false,
 })
 
 // What a project with no stored `permissionMode` starts in on THIS machine, when that is not the shipped

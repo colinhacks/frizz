@@ -7,6 +7,7 @@ let settings: Record<string, unknown> = {
   projectRail: false,
   projectRailStyle: "labeled",
   childThreads: false,
+  threadLabels: false,
 }
 
 // Every settingsSet ATTEMPT the drawer makes, in order, with the millisecond it arrived. The autosave

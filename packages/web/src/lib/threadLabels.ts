@@ -1,7 +1,9 @@
-import { useCallback, useMemo } from "react"
+import { useCallback, useEffect, useMemo } from "react"
 import { useSnapshot } from "valtio"
 import type { CSSProperties } from "react"
-import type { ThreadView } from "@frizz/shared"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import type { BoardLabel, ThreadView } from "@frizz/shared"
+import { rpc } from "../api/rpc.ts"
 import { useBoardLabels } from "../hooks.ts"
 import { labelFilter, orderedLabels } from "./labelFilter.ts"
 
@@ -56,11 +58,56 @@ export function useLabelStyle(): (name: string) => CSSProperties {
   return useCallback((name: string) => ({ "--label-h": String(hues.get(name) ?? labelHue(name)) }) as CSSProperties, [hues])
 }
 
+// LABELS ARE AN EXPERIMENT (Settings.threadLabels, 2026-12-09; maintainer: "make labels opt-in"): off, which
+// is the default, no surface draws a label, the picker or the filter, and an address's `labels=` filters
+// nothing. The machine setting is read from the cache entry the Settings drawer saves into, so a flip shows at
+// once, and mirrored in this browser so a reload draws the first frame as the last answer did, as the project
+// rail's is (lib/projectRail.ts).
+const ENABLED_MIRROR_KEY = "frizz-thread-labels"
+
+function readEnabledMirror(): boolean {
+  try {
+    return localStorage.getItem(ENABLED_MIRROR_KEY) === "on"
+  } catch {
+    return false
+  }
+}
+
+/** Whether labels are switched on (Settings › Experiments › Labels). */
+export function useLabelsEnabled(): boolean {
+  const settings = useQuery({ queryKey: ["settingsGet"], queryFn: () => rpc.settingsGet(), placeholderData: keepPreviousData })
+  const on = settings.data?.threadLabels
+  useEffect(() => {
+    if (on === undefined) return
+    try {
+      localStorage.setItem(ENABLED_MIRROR_KEY, on ? "on" : "off")
+    } catch {
+      // storage unavailable: the next load waits for the server's answer
+    }
+  }, [on])
+  return on ?? readEnabledMirror()
+}
+
 // THE SIDEBAR'S LABEL FILTER lives in the address (lib/labelFilter.ts): read and set here.
 
-/** The labels this page's rail is filtered to, reactive. */
+/** The labels this page's rail is filtered to, reactive. None while labels are switched off. */
 export function useLabelFilter(): readonly string[] {
-  return useSnapshot(labelFilter).labels
+  const labels = useSnapshot(labelFilter).labels
+  return useLabelsEnabled() ? labels : NO_FILTER
+}
+
+const NO_FILTER: readonly string[] = []
+
+/**
+ * What a board's label filter control draws (the sidebar's chip, RailViewChips.tsx, and the phone's tag,
+ * MobileLabels.tsx): the board's labels and the filter, or nothing while labels are switched off, or while no
+ * thread carries one and nothing is filtered, so a board that has never used a label keeps the rail it had.
+ */
+export function useLabelFilterControl(): { catalog: readonly BoardLabel[]; filter: readonly string[] } | undefined {
+  const enabled = useLabelsEnabled()
+  const catalog = useBoardLabels()
+  const filter = useLabelFilter()
+  return enabled && (catalog.length > 0 || filter.length > 0) ? { catalog, filter } : undefined
 }
 
 /** Narrow the rail to `labels` (none: every thread). The router writes it into the address. */

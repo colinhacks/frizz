@@ -1,10 +1,9 @@
 import { useRef, useState, type CSSProperties } from "react"
 import { Plus, Tag } from "lucide-react"
 import type { BoardLabel, ThreadView } from "@frizz/shared"
-import { useBoardLabels } from "../hooks.ts"
 import { useBackDismiss } from "../lib/backDismiss.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
-import { setLabelFilter, useLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
+import { setLabelFilter, useLabelFilterControl, useLabelStyle } from "../lib/threadLabels.ts"
 import { MobileBottomSheet, SheetPageTitle } from "./MobileBottomSheet.tsx"
 import { PHONE_HEADER_HIT_Y } from "./PhoneSettingsButton.tsx"
 import { editThreadLabel, LabelDotStack, useLabelChoices } from "./ThreadLabels.tsx"
@@ -101,17 +100,21 @@ export function ThreadLabelsPage({ thread, back }: { thread: ThreadView; back: (
   )
 }
 
+const NO_LABELS: readonly BoardLabel[] = []
+const NO_LABELS_PICKED: readonly string[] = []
+
 /**
  * THE PHONE BOARD'S LABEL FILTER: a tag in the header, beside the search, on a board where any thread carries
  * a label (as the sidebar's chip is), followed by the picked labels' dots while the board is narrowed. It opens
  * a sheet of every label on the board with its count.
  */
 export function PhoneLabelFilter() {
-  const catalog = useBoardLabels()
-  const filter = useLabelFilter()
+  const control = useLabelFilterControl()
   const labelStyle = useLabelStyle()
   const [open, setOpen] = useState(false)
-  if (catalog.length === 0 && filter.length === 0 && !open) return null
+  if (!control && !open) return null
+  const catalog = control?.catalog ?? NO_LABELS
+  const filter = control?.filter ?? NO_LABELS_PICKED
   return (
     <>
       <button

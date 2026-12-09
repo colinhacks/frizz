@@ -2,8 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHT
 import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
-import { useBoardLabels, useBoardThreads } from "../hooks.ts"
-import { dealShownOrder, useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
+import { useBoardThreads } from "../hooks.ts"
+import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered } from "../lib/threadLabels.ts"
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -93,7 +93,7 @@ export function ConsoleSidebar() {
   const unfiltered = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
   // THE LABEL FILTER, as on a project's board (Sidebar.tsx): every band below is drawn from the threads
   // carrying one of the picked labels, in any project, and so are their counts.
-  const labelCatalog = useBoardLabels()
+  const labelControl = useLabelFilterControl()
   const labelFilter = useLabelFilter()
   const filtering = labelFilter.length > 0
   const all = useLabelFiltered(unfiltered, labelFilter)
@@ -198,7 +198,7 @@ export function ConsoleSidebar() {
             reaches 7px past the column, its scrollbar standing in the gap beside it, and the rows take the
             7px back. */}
         <div ref={railRef} data-sidebar-rail data-scroll-view={group} className={`-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 ${inPane ? "" : "max-columns:mr-0 max-columns:overflow-y-visible"}`}>
-          <RailViewChips group={group} queued={queueRows.length > 0} labels={labelCatalog.length > 0 || filtering ? { catalog: labelCatalog, filter: labelFilter } : undefined} />
+          <RailViewChips group={group} queued={queueRows.length > 0} labels={labelControl} />
           {/* Every project's questions, as on a project's board (QuestionsRow.tsx). */}
           <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>
             <QuestionsRow followed={!nothingOpen || blocks.length > 0 || snoozed.length > 0 || doneTotal > 0} />
