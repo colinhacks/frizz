@@ -124,3 +124,13 @@ test("a remote caller reads a removed worktree's file at its checkout copy, judg
   // Missing from the checkout too: nothing to read.
   assert.equal(remoteReadablePath(removed("src/missing.ts"), [project]), null)
 })
+
+test("a removed worktree's path is judged in its own project, whichever nested project holds the copy", (t) => {
+  const { put, project } = sandbox(t)
+  put("work/repo/child/src/app.ts")
+  const child = join(project, "child")
+  const asked = join(project, ".claude", "worktrees", "gone", "child", "src", "app.ts")
+  // The copy sits in the child project, but `.claude/` is refused in the parent the path was asked in.
+  assert.equal(remoteReadablePath(asked, [child, project]), null)
+  assert.equal(remoteReadablePath(asked, [project, child]), null)
+})

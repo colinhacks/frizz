@@ -142,5 +142,15 @@ export function remoteReadablePath(rawPath: string, projectDirs: readonly string
       if (samePrefixPath(asked, base) && refusedBelow(base, asked)) return null
     }
   }
+  // A mapped path is judged under every project it was asked in, not only the one holding its copy: with
+  // nested projects the copy can sit in a child the asked path never passed through.
+  if (target !== raw) {
+    const asked = resolve(raw)
+    for (const dir of projectDirs) {
+      for (const base of new Set([dir, realOrNull(dir) ?? dir])) {
+        if (samePrefixPath(asked, base) && refusedBelow(base, asked)) return null
+      }
+    }
+  }
   return real
 }
