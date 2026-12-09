@@ -21,6 +21,7 @@ const DESKTOP_ONLY = [
   "dictation", // the phone's prompt box draws no microphone
   "local-file-links", // picks an app on the machine running Frizz, not the phone
   "project-rail", // the phone has no rail
+  "questions-row", // the row opens the questions view in the pane, which a phone does not have
   "storage", // the desktop drawer has no pages, so it shows the one reading worth a glance; the phone's Connected row carries the same free space and opens a page with the rest
   "thread-width", // a phone is narrower than the narrowest width
 ]
