@@ -40,14 +40,15 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // repo link the right end used to be) — and the right end is the row's controls: reload, the GitHub
 // picker's door (GithubTrigger.tsx), and settings last, in the corner.
 //
-// WHILE THE PROJECT RAIL SHOWS, THE RAIL HOLDS THE HOUSE, RELOAD AND SETTINGS, AND THE CRUMB STAYS:
+// WHILE THE PROJECT RAIL SHOWS, THE RAIL HOLDS RELOAD AND SETTINGS, AND THE BREADCRUMB STAYS (2026-12-04):
 //
-//   frizz ▾                                                                          GitHub
+//   ⌂ / frizz ▾                                                                      GitHub
 //
-// The house and its slash go too (2026-12-08): the rail's own head is the same "Projects" link to the grid,
-// at the same height a column away, so the row's house read as a second home button beside it. The Console's
-// row, which is the house alone, is then empty at its left. Hidden, the rail takes its house with it, and the
-// row's comes back, so the grid is always one click away.
+// The Console's row, which is the house alone, drops it beside the rail (2026-12-08): the rail's own head is
+// the same "Projects" link to the grid, so a lone house above the prompt box read as a second home button.
+// The row keeps its height, so the prompt box does not move when the rail is toggled. A board keeps its whole
+// crumb, house included: there the house is the crumb's first step, not a button of its own. Hidden, the rail
+// takes its house with it, and the Console's comes back, so the grid is always one click away.
 //
 // The gear and reload moved to the rail's foot (ProjectRail.tsx RailFoot), because this row rides a column
 // that centers and resizes with the window and the pane, so a gear at its right end was never in the same
@@ -115,7 +116,7 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
       // never moves with the setting.
       className="mb-2.5 flex h-6 min-w-0 items-center gap-3 text-[12px]"
     >
-      {onConsole ? (rail ? null : <HomeLink />) : <Breadcrumb house={!rail} />}
+      {onConsole ? (rail ? null : <HomeLink />) : <Breadcrumb />}
       {/* THE ICONS, right-justified, with settings in the corner. Each is shrink-0, so the crumb gives way
           before any of them does. */}
       <div className="ml-auto flex shrink-0 items-center gap-3">
@@ -159,7 +160,7 @@ function useProjectName(): { name: string | null; identity: ReturnType<typeof pr
 }
 
 /** The way out and this project, as a dropdown: a project board's alone (above). */
-function Breadcrumb({ house }: { house: boolean }) {
+function Breadcrumb() {
   const board = useBoard()
   const { name, identity } = useProjectName()
   // Host-STRICT: the board carries `githubRepo` only when the origin remote is github.com (see
@@ -171,12 +172,8 @@ function Breadcrumb({ house }: { house: boolean }) {
 
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2.5">
-      {house && (
-        <>
-          <HomeLink />
-          <span aria-hidden="true" className="shrink-0 select-none text-muted-45">/</span>
-        </>
-      )}
+      <HomeLink />
+      <span aria-hidden="true" className="shrink-0 select-none text-muted-45">/</span>
       <span
         className="flex min-w-0 items-center"
         data-project-identity-state={identity.state}
