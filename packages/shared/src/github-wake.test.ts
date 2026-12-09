@@ -5,7 +5,10 @@ import {
   commandWatchCancelledWakeMessage,
   commandWatchExpiredWakeMessage,
   commandWatchPassedWakeMessage,
+  boardWatchExpiredWakeMessage,
+  boardWatchWakeMessage,
   formatGithubWakeSteer,
+  parseBoardWatchWake,
   interruptEndedSubAgentsMessage,
   parseCommandWatchWake,
   parseInterruptEndedWake,
@@ -573,6 +576,7 @@ test("parsePrWatchExpiredWake: the lapsed watcher's ref is the whole of what a r
 const RECOGNIZERS = [
   parseShellDoneWake, parseTimerWake, parseLimitResumeWake, parseLimitModelSwitchWake, parsePrWatchWake, parseGithubWakeSteer,
   parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parseOwnWatchExpiredWake, parsePrWatchStateWake, parseQuestionsCancelledWake,
+  parseBoardWatchWake,
 ] as const
 
 const COMPOSED: [string, string][] = [
@@ -596,6 +600,11 @@ const COMPOSED: [string, string][] = [
   ["own shell watch lapsed", ownWatchExpiredWakeMessage("shell", "bzvtnt3ig")],
   ["own sub-agent watch lapsed", ownWatchExpiredWakeMessage("agent", "a01b2d20b32feab11")],
   ["questions cancelled", questionsCancelledWakeMessage(2)],
+  ["board watch changes", boardWatchWakeMessage({
+    id: "bdw_b7234c3d43c5", board: "`kyber`", nowMs: Date.parse("2026-12-08T23:12:00Z"),
+    changes: [{ slug: "787d19e9", title: "Evaluating IVM", questions: [{ id: "ivm-direction", question: "Which direction?" }], steps: [], lastLine: "On `main`, not the right move." }],
+  })],
+  ["board watch expired", boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })],
 ]
 
 test("every wake frizz composes is recognized by a parser — none may reach the verbatim fallback", () => {
@@ -926,4 +935,75 @@ test("parseGithubWakeSteer strips javascript:, data:, and off-repo URLs (H9)", (
     items: [{ label: "comment", actor: "alice", bot: false, url: "https://github.com/acme/app/pull/1#issuecomment-42" }],
   })
   assert.equal(parseGithubWakeSteer(valid)?.items[0]?.url, "https://github.com/acme/app/pull/1#issuecomment-42")
+})
+
+// ---- BOARD-WATCH WAKES (`frizzctl watch-board`, 2026-12-08) -----------------------------------------
+test("parseBoardWatchWake: single and multi-thread changes round-trip, with or without trailer and clock", () => {
+  const now = Date.parse("2026-12-08T23:12:00.000Z")
+  const singleWake = boardWatchWakeMessage({
+    id: "bdw_b7234c3d43c5",
+    board: "`kyber`",
+    nowMs: now,
+    changes: [{
+      slug: "787d19e9-bc66-41e9-9bbe-7d4a92871b80",
+      title: "Evaluating IVM for Kyber live queries",
+      questions: [{ id: "ivm-direction", question: "Which direction should Kyber take on IVM?" }],
+      steps: [],
+      lastLine: "On `main` of `kyber`, incorporating general-purpose IVM is not the right move.",
+    }],
+  })
+  const wantSingle = {
+    kind: "changes" as const,
+    id: "bdw_b7234c3d43c5",
+    board: "kyber",
+    count: 1,
+    items: [{
+      slug: "787d19e9-bc66-41e9-9bbe-7d4a92871b80",
+      title: "Evaluating IVM for Kyber live queries",
+      detail: "new question ivm-direction: Which direction should Kyber take on IVM?",
+      quote: "On main of kyber, incorporating general-purpose IVM is not the right move.",
+    }],
+  }
+  assert.deepEqual(parseBoardWatchWake(singleWake), wantSingle)
+  assert.deepEqual(parseBoardWatchWake(`${singleWake}\n\n${wakeTimeHeader(now, "2026-12-08T23:00:00.000Z")}`), wantSingle)
+  const stripped = stripWakeTrailer(singleWake)
+  assert.doesNotMatch(stripped, /frizzctl|watch-board drop/)
+  assert.deepEqual(parseBoardWatchWake(stripped), wantSingle)
+
+  const multiWake = boardWatchWakeMessage({
+    id: "bdw_1a2b3c4d",
+    board: "`reylo`",
+    project: "reylo",
+    nowMs: now,
+    changes: [
+      { slug: "fix-cache", title: "Fix the cache", rested: { at: "2026-12-08T23:00:00.000Z", what: "asks a question" }, questions: [{ id: "merge-it", question: "Merge it?" }], steps: [] },
+      { slug: "cut-release", title: "Cut release", questions: [], steps: ["Approve sign-in"] },
+    ],
+  })
+  assert.deepEqual(parseBoardWatchWake(multiWake), {
+    kind: "changes",
+    id: "bdw_1a2b3c4d",
+    board: "reylo",
+    project: "reylo",
+    count: 2,
+    items: [
+      { slug: "fix-cache", title: "Fix the cache", detail: "came to rest in the human's queue 12m ago: asks a question; new question merge-it: Merge it?" },
+      { slug: "cut-release", title: "Cut release", detail: "handed the human a step: “Approve sign-in”." },
+    ],
+  })
+  assert.doesNotMatch(stripWakeTrailer(multiWake), /frizzctl/)
+  assert.equal(parseBoardWatchWake(stripWakeTrailer(multiWake))?.kind, "changes")
+})
+
+test("parseBoardWatchWake: expiry round-trips for named and gone boards, and prose does not match", () => {
+  const named = boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })
+  assert.deepEqual(parseBoardWatchWake(named), { kind: "expired", id: "bdw_b7234c3d43c5", board: "kyber" })
+  assert.doesNotMatch(stripWakeTrailer(named), /frizzctl/)
+  assert.deepEqual(parseBoardWatchWake(stripWakeTrailer(named)), { kind: "expired", id: "bdw_b7234c3d43c5", board: "kyber" })
+
+  const gone = boardWatchExpiredWakeMessage({ id: "bdw_00000000", board: "watched" })
+  assert.deepEqual(parseBoardWatchWake(gone), { kind: "expired", id: "bdw_00000000" })
+
+  assert.equal(parseBoardWatchWake("Why did Board watch bdw_1 on the `kyber` board show up?"), null)
+  assert.equal(parseBoardWatchWake("Board watch bdw_1 on the `kyber` board: a thread changed for the human."), null)
 })

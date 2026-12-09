@@ -7274,6 +7274,144 @@ export type ListOwnBoardWatchesInput = z.infer<typeof ListOwnBoardWatchesInput>
 export const OwnBoardWatchesResult = z.object({ watches: z.array(BoardWatchView) }).strict()
 export type OwnBoardWatchesResult = z.infer<typeof OwnBoardWatchesResult>
 
+/** One thread's news in a `frizzctl watch-board` pass, passed from server `diffBoard` to the wake formatter. */
+export interface BoardChange {
+  slug: string
+  title: string
+  /** It came to rest with a card in the human's queue: when, and what the card is. */
+  rested?: { at: string; what: string }
+  /** Questions registered since the last report, by the worker's id when it gave one. */
+  questions: { id: string; question: string }[]
+  /** Steps handed to the human since the last report, still unticked. */
+  steps: string[]
+  /** The first line of its newest message, for the wake. */
+  lastLine?: string
+}
+
+/** The wake a board watch sends for one pass's changes. Lives here beside `parseBoardWatchWake` so the
+ *  chat always renders a hairline instead of falling through to the raw-prose card. `board` is how the
+ *  watched board is named (typically `` `slug` ``), and `project` the `--project` a command for one of its
+ *  threads needs (absent for the watcher's own board). */
+export function boardWatchWakeMessage(input: { id: string; board: string; project?: string; changes: readonly BoardChange[]; nowMs: number }): string {
+  const ago = (iso: string) => {
+    const s = Math.max(0, Math.round((input.nowMs - Date.parse(iso)) / 1000))
+    if (s < 60) return `${s}s`
+    const m = Math.floor(s / 60)
+    if (m < 60) return `${m}m`
+    const h = Math.floor(m / 60)
+    return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+  }
+  const flag = input.project ? ` --project ${input.project}` : ""
+  const n = input.changes.length
+  const lines = [`Board watch ${input.id} on the ${input.board} board: ${n === 1 ? "a thread" : `${n} threads`} changed for the human.`, ""]
+  for (const c of input.changes) {
+    const what: string[] = []
+    if (c.rested) what.push(`came to rest in the human's queue ${ago(c.rested.at)} ago: ${c.rested.what}`)
+    for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
+    if (c.steps.length) {
+      // A rest's clause already counts its steps ("hands over 2 steps"), so it names them alone.
+      const named = c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")
+      const one = c.steps.length === 1
+      what.push(c.rested ? `${one ? "the step" : "the steps"}: ${named}` : `handed the human ${one ? "a step" : `${c.steps.length} steps`}: ${named}`)
+    }
+    lines.push(`- «${c.title}» (\`${c.slug}\`) ${what.join("; ")}.`)
+    if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
+  }
+  lines.push(
+    "",
+    `Read one whole with \`frizzctl thread <slug>${flag}\`, and message it with \`frizzctl steer <slug>${flag}\`. ` +
+    `The watch stays armed; \`frizzctl watch-board drop ${input.id}\` ends it.`,
+  )
+  return lines.join("\n")
+}
+
+/** The wake a board watch sends when its `for` runs out. */
+export function boardWatchExpiredWakeMessage(input: { id: string; board: string }): string {
+  return (
+    `Board watch ${input.id} on the ${input.board} board ran out of time and is no longer armed, so nothing on that ` +
+    "board will wake you now. Register it again with `frizzctl watch-board add` if you still mean to watch it."
+  )
+}
+
+/** One changed thread parsed back out of `boardWatchWakeMessage`, for the chat's divider disclosure. */
+export interface BoardWatchWakeItem {
+  slug: string
+  title: string
+  /** Plain-text description of what changed on this thread, backticks stripped. */
+  detail: string
+  /** Optional quoted first line of the thread's newest message, backticks stripped. */
+  quote?: string
+}
+
+/** A board watch's wake, read back for the chat's hairline divider (`FrizzWake`). */
+export type BoardWatchWake =
+  | {
+      kind: "changes"
+      id: string
+      /** The watched board's slug (`kyber`), without surrounding backticks. */
+      board: string
+      /** Present when the wake named `--project <slug>` (watching another project's board). */
+      project?: string
+      count: number
+      items: BoardWatchWakeItem[]
+    }
+  | {
+      kind: "expired"
+      id: string
+      /** The watched board's slug, or undefined when the board had left ("the watched board"). */
+      board?: string
+    }
+
+const BOARD_WATCH_CHANGES_HEAD = /^Board watch (bdw_[a-z0-9]+) on the (?:`([^`\n]+)`|(\S+)) board: (a thread|(\d+) threads) changed for the human\.$/
+const BOARD_WATCH_EXPIRED_HEAD = /^Board watch (bdw_[a-z0-9]+) on the (?:`([^`\n]+)`|(\S+)) board ran out of time and is no longer armed, so nothing on that board will wake you now\./
+const BOARD_WATCH_ITEM_LINE = /^- «(.+?)» \(`([^`\s]+)`\) (.+)$/
+const BOARD_WATCH_TRAILER_LINE = /^Read one whole with `frizzctl thread <slug>(?: --project ([^`\s]+))?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop (bdw_[a-z0-9]+)` ends it\.$/
+const BOARD_WATCH_TRAILER_TAIL = /\n+Read one whole with `frizzctl thread <slug>(?: --project [^`\s]+)?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop bdw_[a-z0-9]+` ends it\.[ \t]*$/
+const BOARD_WATCH_EXPIRED_TRAILER = " Register it again with `frizzctl watch-board add` if you still mean to watch it."
+
+/** A board watch's wake, read back — changed threads or expiry — or null. Handles both unstripped wakes
+ *  and wakes whose trailer / clock line was already removed by the server's display projection. */
+export function parseBoardWatchWake(text: string): BoardWatchWake | null {
+  const trimmed = stripWakeTimeHeader(text.trim()).trim()
+  const expired = BOARD_WATCH_EXPIRED_HEAD.exec(trimmed)
+  if (expired) {
+    const quoted = expired[2]
+    const bare = expired[3]
+    const board = quoted ?? (bare && bare !== "watched" ? bare : undefined)
+    return { kind: "expired", id: expired[1], ...(board ? { board } : {}) }
+  }
+  const lines = trimmed.split("\n")
+  const head = BOARD_WATCH_CHANGES_HEAD.exec(lines[0] ?? "")
+  if (!head) return null
+  const id = head[1]
+  const board = head[2] ?? head[3]!
+  const count = head[5] ? Number(head[5]) : 1
+  let project: string | undefined
+  const items: BoardWatchWakeItem[] = []
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]!
+    const item = BOARD_WATCH_ITEM_LINE.exec(line)
+    if (item) {
+      // Clean trailing `?.` / `!.` from questions/exclamations followed by the formatter's period.
+      const detail = unfence(item[3]).replace(/([?!])\.$/, "$1")
+      items.push({ title: item[1], slug: item[2], detail })
+      continue
+    }
+    if (line.startsWith("  > ") && items.length > 0 && items[items.length - 1]!.quote === undefined) {
+      const quote = unfence(line.slice(4).trim()).replace(/\*\*([^*]+)\*\*/g, "$1")
+      if (quote) items[items.length - 1]!.quote = quote
+      continue
+    }
+    const trailer = BOARD_WATCH_TRAILER_LINE.exec(line)
+    if (trailer) {
+      if (trailer[1]) project = trailer[1]
+      continue
+    }
+  }
+  if (items.length === 0) return null
+  return { kind: "changes", id, board, ...(project ? { project } : {}), count, items }
+}
+
 export const SetOwnThreadTimerResult = z.object({
   id: z.string(),
   fireAt: z.string(),
@@ -7665,6 +7803,16 @@ export function stripWakeTrailer(text: string): string {
     const head = text.slice(0, at).trimEnd()
     // A wake whose whole body IS the trailer keeps it. Nothing composes one today, but showing an empty
     // bubble is a worse failure than showing the boilerplate, and it is one line to make impossible.
+    return head === "" ? text : head
+  }
+  // Board-watch wakes carry the watch's own `bdw_…` id (and optional `--project`) in their trailer, so they
+  // match by shape rather than a fixed constant. Both leave the head line intact for `parseBoardWatchWake`.
+  if (BOARD_WATCH_TRAILER_TAIL.test(text)) {
+    const head = text.replace(BOARD_WATCH_TRAILER_TAIL, "").trimEnd()
+    return head === "" ? text : head
+  }
+  if (text.endsWith(BOARD_WATCH_EXPIRED_TRAILER) && BOARD_WATCH_EXPIRED_HEAD.test(text.trimStart())) {
+    const head = text.slice(0, -BOARD_WATCH_EXPIRED_TRAILER.length).trimEnd()
     return head === "" ? text : head
   }
   return text

@@ -30,14 +30,15 @@
 // shell has a body; and three marks on one row that all looked clickable (an underlined title, an
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
-import { AlarmClock, Bell, Bot, Github, Globe, Hourglass, MessageCircleOff, Power, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { AlarmClock, Bell, Bot, Eye, Github, Globe, Hourglass, MessageCircleOff, Power, Radio, RefreshCw, TerminalSquare } from "lucide-react"
+import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseBoardWatchWake, type BoardWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
 import { RecurringPromptLine } from "./RecurringPromptLine.tsx"
 import { VSpace } from "./rhythm.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_NARROW_ONLY, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
+import { projectHref } from "../lib/base-path.ts"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runRefUrl } from "../lib/runWatch.ts"
 import { wakeCardTitle } from "../lib/githubWakeCard.ts"
@@ -113,6 +114,8 @@ export function FrizzWake({ steer: served, text, sourceId, at }: { steer?: Githu
   if (command) return <CommandWatchDivider wake={command} sourceId={sourceId} at={at} />
   const monitor = parseMonitorWake(text)
   if (monitor) return <MonitorDivider wake={monitor} sourceId={sourceId} at={at} />
+  const board = parseBoardWatchWake(text)
+  if (board) return <BoardWatchDivider wake={board} sourceId={sourceId} at={at} />
   const interrupted = parseInterruptEndedWake(text)
   if (interrupted) return <InterruptEndedDivider agents={interrupted.agents} sourceId={sourceId} at={at} />
   // The ONE wake on the registered-question path frizz writes in its own voice. Its sibling — the human's
@@ -562,6 +565,72 @@ function MonitorDivider({ wake, sourceId, at }: { wake: MonitorWake; sourceId?: 
           {wake.command !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.command}</div>}
           <div>{wake.summary}</div>
           {wake.output !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.output}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- THE BOARD-WATCH HAIRLINE ----------------------------------------------------------------------
+// A `frizzctl watch-board` (2026-12-07): an orchestrator thread watching a board for threads that
+// changed for the human (came to rest in the queue, asked a question, or handed over steps), and
+// expiry when its `for` runs out. Its formatters stayed in packages/server with no parser in
+// @frizz/shared until 2026-12-08, so every wake fell through to the raw-prose card and dumped its
+// `frizzctl thread` / `frizzctl steer` / `frizzctl watch-board drop` instructions at the operator.
+//
+// Changes wear an expandable hairline, like a monitor event: one changed thread names the board and
+// thread on a wide row (count alone on a narrow row, so the title is never squeezed to «»); several
+// threads give the count. Clicking opens the changed threads with clickable links and their summary,
+// dropping every agent-facing command. Expiry is a plain one-line hairline, like a lapsed PR watch.
+function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourceId?: string; at?: string }) {
+  const [open, setOpen] = useState(false)
+  const bodyId = useId()
+  if (wake.kind === "expired") {
+    const label = wake.board ? `Board watch expired on ${wake.board}` : "Board watch expired"
+    return (
+      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={label} at={at}>
+        <span className={`min-w-0 truncate ${WAKE_DIVIDER_WIDE_ONLY}`}>{label}</span>
+        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>Watch expired</span>
+      </WakeDivider>
+    )
+  }
+  const count = `${wake.count} ${wake.count === 1 ? "thread" : "threads"}`
+  const only = wake.items.length === 1 && wake.count === 1 ? wake.items[0] : null
+  const boardSlug = wake.project ?? wake.board
+  return (
+    <div data-frizz-msg={sourceId} className="flex flex-col">
+      <WakeDivider
+        icon={Eye}
+        marker="event"
+        at={at}
+        onClick={() => setOpen((v) => !v)}
+        ariaExpanded={open}
+        ariaControls={bodyId}
+        ariaLabel={`${open ? "Collapse" : "Expand"} board watch update on ${wake.board}`}
+      >
+        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>Board</span>
+        {only ? (
+          <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
+            <DividerQuotedTitle lead={`${wake.board} board:`} title={only.title} leadStays />
+          </span>
+        ) : (
+          <span className={`min-w-0 truncate ${WAKE_DIVIDER_WIDE_ONLY}`}>
+            {`${wake.board} board — ${count} changed`}
+          </span>
+        )}
+        <DividerHint open={open} />
+      </WakeDivider>
+      {open && (
+        <div id={bodyId} className="mt-1.5 flex flex-col gap-2 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
+          {wake.items.map((item) => (
+            <div key={item.slug} className="flex flex-col gap-0.5">
+              <div>
+                <a href={`${projectHref(boardSlug)}/thread/${item.slug}`} className={`font-medium text-fg/85 ${DIVIDER_LINK}`}>{item.title}</a>
+                {` — ${item.detail}`}
+              </div>
+              {item.quote && <div className="text-[12px] text-muted/80">{item.quote}</div>}
+            </div>
+          ))}
         </div>
       )}
     </div>

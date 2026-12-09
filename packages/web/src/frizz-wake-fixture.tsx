@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { COMMAND_WATCH_FALLBACK, MONITOR_FLOOD_REASON, MONITOR_STOPPED_BY_HUMAN_REASON, monitorCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, commandWatchCancelledWakeMessage, commandWatchExpiredWakeMessage, commandWatchPassedWakeMessage, formatGithubWakeSteer, interruptEndedSubAgentsMessage, limitModelSwitchSteer, limitResumeSteer, mergedWakeMessage, networkResumeSteer, restartResumeSteer, ownWatchExpiredWakeMessage, parkExpiredWakeMessage, parkFinishedWakeMessage, PR_WATCH_ARMED_TRAILER, prWatchExpiredWakeMessage, prWatchGoneWakeMessage, prWatchWakeMessage, questionsCancelledWakeMessage, restPromptMessage, shellDoneMessage, timerPromptMessage } from "@frizz/shared"
+import { COMMAND_WATCH_FALLBACK, MONITOR_FLOOD_REASON, MONITOR_STOPPED_BY_HUMAN_REASON, boardWatchExpiredWakeMessage, boardWatchWakeMessage, monitorCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, commandWatchCancelledWakeMessage, commandWatchExpiredWakeMessage, commandWatchPassedWakeMessage, formatGithubWakeSteer, interruptEndedSubAgentsMessage, limitModelSwitchSteer, limitResumeSteer, mergedWakeMessage, networkResumeSteer, restartResumeSteer, ownWatchExpiredWakeMessage, parkExpiredWakeMessage, parkFinishedWakeMessage, PR_WATCH_ARMED_TRAILER, prWatchExpiredWakeMessage, prWatchGoneWakeMessage, prWatchWakeMessage, questionsCancelledWakeMessage, restPromptMessage, shellDoneMessage, timerPromptMessage } from "@frizz/shared"
 import type { ChatMessage } from "./hooks.ts"
 import { Message } from "./components/ChatView.tsx"
 import "./styles.css"
@@ -181,6 +181,33 @@ const messages: ChatMessage[] = [
   // hairline per child, the way each child's own completion is drawn.
   wake("w25", interruptEndedSubAgentsMessage([{ taskId: "abc9b9b5f0da4c677", label: "Audit the auth flow" }])),
   wake("w26", interruptEndedSubAgentsMessage([{ taskId: "a1", label: "Survey the dev server readouts" }, { taskId: "a2", label: "Fix the cache collision" }, { label: "Review the diff" }])),
+  // A BOARD WATCH (`frizzctl watch-board`, 2026-12-07): an orchestrator watching a board for threads
+  // that changed for the human, and expiry when its `for` runs out. Fell through to the raw-prose card
+  // until 2026-12-08 because its formatters stayed in packages/server with no parser in @frizz/shared.
+  wake("w33", boardWatchWakeMessage({
+    id: "bdw_b7234c3d43c5",
+    board: "`kyber`",
+    nowMs: heldAt,
+    changes: [{
+      slug: "787d19e9-bc66-41e9-9bbe-7d4a92871b80",
+      title: "Evaluating IVM for Kyber live queries",
+      questions: [{ id: "ivm-direction", question: "Which direction should Kyber take on IVM and broader incremental query support?" }],
+      steps: [],
+      lastLine: "On `main` of `kyber`, incorporating general-purpose IVM is probably not the right move — mostly because Kyber already solves query coverage.",
+    }],
+  })),
+  wake("w34", boardWatchWakeMessage({
+    id: "bdw_1a2b3c4d5e6f",
+    board: "`reylo`",
+    project: "reylo",
+    nowMs: heldAt,
+    changes: [
+      { slug: "fix-cache", title: "Fix the cache collision", rested: { at: new Date(heldAt - 12 * 60_000).toISOString(), what: "asks a question" }, questions: [{ id: "merge-it", question: "Merge it?" }], steps: [], lastLine: "**Needs you** — pick one." },
+      { slug: "cut-release", title: "Cut the 0.14 release", questions: [], steps: ["Approve the npm sign-in"] },
+    ],
+  })),
+  wake("w35", boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })),
+  wake("w36", boardWatchExpiredWakeMessage({ id: "bdw_000000000000", board: "watched" })),
   // THE PR ITSELF MOVING — a conflict, a label, a reviewer requested. Same watcher and the same class of
   // event as the two hairlines above, and the clauses of one poll stay on ONE line: a label edit must
   // not be given the weight of a red build.
