@@ -151,7 +151,7 @@ function defaultSpawn(command: string, args: string[]): KeepAwakeChild {
       }
       return child.kill()
     },
-    once: (event: "error" | "exit", listener: (...args: never[]) => void) => child.once(event, listener),
+    once: (event: "error" | "exit", listener: (...args: any[]) => void) => child.once(event, listener),
   } as KeepAwakeChild
 }
 
