@@ -84,7 +84,8 @@ export function resolveLocalFile(rawPath: string, roots: readonly LocalFileRoot[
   let real: string
   try { real = nativeRealpath(rawPath) } catch {
     const landed = removedWorktreeCounterpart(rawPath)
-    try { real = nativeRealpath(landed ?? rawPath) } catch { throw new Error("Local file was not found") }
+    if (!landed) throw new Error("Local file was not found")
+    try { real = nativeRealpath(landed) } catch { throw new Error("Local file was not found") }
   }
   if (!roots.some((root) => typeof root === "string" ? isUnder(real, root) : root(real))) throw new Error("Local file is outside Frizz's trusted roots")
   try {

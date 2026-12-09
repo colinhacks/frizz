@@ -476,9 +476,13 @@ test("a watch attaches exactly where the read is allowed, and a decoy .md arms n
   assert.throws(() => resolveWatchableLocalFile(join(outside, "other.ts"), [root]), /trusted roots/)
 })
 
-test("a file in a removed worktree reads from the project checkout; one deleted in a live worktree stays gone", () => {
+test("a file in a removed worktree reads from the project checkout; one deleted in a live worktree stays gone", (t) => {
   const project = realpathSync(mkdtempSync(join(tmpdir(), "frizz-local-worktree-")))
   const outside = realpathSync(mkdtempSync(join(tmpdir(), "frizz-local-worktree-outside-")))
+  t.after(() => {
+    rmSync(project, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  })
   mkdirSync(join(project, "src"), { recursive: true })
   writeFileSync(join(project, "src", "app.ts"), "landed\n")
   writeFileSync(join(project, "notes.md"), "# Notes\n")
