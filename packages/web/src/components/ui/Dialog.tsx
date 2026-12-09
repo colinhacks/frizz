@@ -231,7 +231,10 @@ function contentHeight(body: HTMLElement): number {
   let bottom = 0
   for (const child of body.children) {
     if (!(child instanceof HTMLElement)) continue
-    bottom = Math.max(bottom, child.offsetTop - body.offsetTop + child.offsetHeight + Number.parseFloat(getComputedStyle(child).marginBottom))
+    // A body that moves (a page arriving, lib/sheetMotion usePageCrossing) carries a transform, which makes it
+    // its children's offset parent: their offsetTop is then from the body already.
+    const top = child.offsetParent === body ? child.offsetTop : child.offsetTop - body.offsetTop
+    bottom = Math.max(bottom, top + child.offsetHeight + Number.parseFloat(getComputedStyle(child).marginBottom))
   }
   return bottom || body.scrollHeight
 }
