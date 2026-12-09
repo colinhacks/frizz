@@ -36,8 +36,11 @@ const execFileAsync = promisify(execFile);
 export const SERVICE_LABEL = "sh.frizz.board";
 /** Task Scheduler's names are one namespace for the whole machine, so each account's task carries its name. */
 export function windowsTaskName(env: NodeJS.ProcessEnv = process.env): string {
-  // The domain too: `PC\\alex` and `DOMAIN\\alex` are two accounts with one user name.
-  const account = [env.USERDOMAIN, env.USERNAME ?? userInfo().username].filter(Boolean).join("-");
+  // The domain too: `PC\\alex` and `DOMAIN\\alex` are two accounts with one user name. Joined by `+`,
+  // which a Windows user name cannot contain, so the split is unambiguous whatever the domain holds:
+  // `SALES\\WEST-ALEX` and `SALES-WEST\\ALEX` stay two names.
+  const user = env.USERNAME ?? userInfo().username;
+  const account = env.USERDOMAIN ? `${env.USERDOMAIN}+${user}` : user;
   return `Frizz-${account.replace(/[\\/:*?"<>|]/gu, "_")}`;
 }
 const SYSTEMD_UNIT = "frizz.service";

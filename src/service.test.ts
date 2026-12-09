@@ -14,6 +14,7 @@ import {
   systemdUnit,
   uninstallService,
   windowsLauncherScript,
+  windowsTaskName,
   windowsTaskXml,
   type ServiceDeps,
 } from "./service.ts";
@@ -129,8 +130,9 @@ test("installing on Linux enables the unit and says how to start it before a log
 test("on Windows an account refused a scheduled task gets the Startup folder instead", async () => {
   const task = fake("win32");
   const ok = await installService(spec.program, task.deps);
-  assert.match(ok.lines[0]!, /scheduled task "Frizz-BOX-a"/u);
-  assert.equal(task.calls[0], `schtasks /Create /TN Frizz-BOX-a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
+  assert.match(ok.lines[0]!, /scheduled task "Frizz-BOX\+a"/u);
+  assert.notEqual(windowsTaskName({ USERDOMAIN: "SALES", USERNAME: "WEST-ALEX" }), windowsTaskName({ USERDOMAIN: "SALES-WEST", USERNAME: "ALEX" }));
+  assert.equal(task.calls[0], `schtasks /Create /TN Frizz-BOX+a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
   const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
   const launched: string[] = [];
   refused.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
