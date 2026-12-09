@@ -589,6 +589,16 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.childThreads}
           control={<SettingsSwitch phone={phone} label="Child threads" checked={draft?.childThreads ?? false} disabled={!draft} onChange={(childThreads) => draft && update({ ...draft, childThreads })} />}
         />
+        {/* On the phone too: a phone labels a thread from its ⋯ sheet and filters its board (MobileLabels.tsx).
+            Machine-level (Settings.threadLabels), so one switch turns them on in every browser. */}
+        <SettingsRow
+          phone={phone}
+          setting="thread-labels"
+          onPress={draft ? () => update({ ...draft, threadLabels: !draft.threadLabels }) : undefined}
+          label="Labels"
+          description={SETTINGS_DESCRIPTION.threadLabels}
+          control={<SettingsSwitch phone={phone} label="Labels" checked={draft?.threadLabels ?? false} disabled={!draft} onChange={(threadLabels) => draft && update({ ...draft, threadLabels })} />}
+        />
         {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
             on a desktop (QuestionsRow.tsx) and a tab in the bar on a phone (MobileBoard.tsx). */}
         <SettingsRow

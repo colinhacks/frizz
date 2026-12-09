@@ -28,4 +28,5 @@ export const SETTINGS_DESCRIPTION = {
   localFileOpener: "Where a local file opens. Markdown still opens in Frizz's reader",
   childThreads: "Workers can start threads that report back to them instead of to you",
   questionsRow: "Every open question in one list, from a row atop the sidebar or a tab on a phone",
+  threadLabels: "Label threads and filter by label",
 } as const

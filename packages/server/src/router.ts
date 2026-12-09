@@ -5272,6 +5272,8 @@ export function createRouter(ctx: AppContext) {
       input: EditThreadLabelsInput,
       output: EditThreadLabelsResult,
       handler: async ({ input }) => {
+        // An experiment (Settings.threadLabels): off, no surface draws a label, so none is set either.
+        if (!ctx.getSettings().threadLabels) throw new RpcRefusal("labels are an experiment that is switched off on this machine (Settings → Experiments → Labels)")
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`thread ${input.slug} is not a thread of this project`)
         const fold = (names: readonly string[] | undefined): string[] => (names ?? []).map((raw) => {

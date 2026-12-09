@@ -6184,6 +6184,15 @@ export const Settings = z.object({
    * Machine-level, like the rail: whether to try an experiment is the person's call, not the repo's.
    */
   childThreads: z.boolean(),
+  /**
+   * THREAD LABELS, an experiment (2026-12-09). On, threads carry labels as GitHub issues do: the thread's
+   * header and its phone ⋯ sheet set them, `frizzctl label` sets them from a worker, and the sidebar and the
+   * phone board filter by them. Off (the default), no surface draws a label or the filter, and a label edit
+   * refuses. Labels already set are kept either way, so turning it back on shows them again.
+   *
+   * Machine-level, like `childThreads`: one switch for every browser and phone.
+   */
+  threadLabels: z.boolean(),
   // There is no `font` key any more. The interface rendered in one of two type families as a machine
   // setting until 2026-09-19 (maintainer: "let's drop monospace as an option"); every surface is sans
   // now, and index.html pins `data-font="sans"` on <html> directly. Settings is a non-strict object,
@@ -8935,6 +8944,7 @@ export * from "./claude-editions.ts"
 export * from "./code-fences.ts"
 export * from "./question-fence.ts"
 export * from "./signal-fence.ts"
+export * from "./sign-off-marker.ts"
 export * from "./delta.ts"
 export * from "./wire-patch.ts"
 export * from "./fence-head.ts"

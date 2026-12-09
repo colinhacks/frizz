@@ -90,7 +90,7 @@ test("the drawer is one untabbed list of interface preferences, with no project 
   const groups = [...body.matchAll(/<SettingsGroup label="([^"]+)"/g)].map((m) => m[1])
   assert.deepEqual(groups, ["Status", "Usage", "Account", "Appearance", "Queue", "Prompt box", "Notifications", "Files", "Experiments"])
   const rows = [...body.matchAll(/setting="([^"]+)"/g)].map((m) => m[1])
-  assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "queue-show", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads", "questions-row"])
+  assert.deepEqual(rows, ["theme", "palette", "thread-width", "project-rail", "wrap-code", "queue-order", "queue-show", "snooze-length", "dictation", "notifications", "local-file-links", "child-threads", "thread-labels", "questions-row"])
   assert.equal([...source.matchAll(/<SettingsBody\b/g)].length, 1, "both surfaces draw the one body")
   // The GitHub row reads its own RPCs and does not wait for the server settings draft.
   assert.match(body, /<GithubAccountRow phone=\{phone\} \/>/)

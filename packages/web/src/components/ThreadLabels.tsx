@@ -5,7 +5,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardLabels } from "../hooks.ts"
 import { HEADER_ICON_CLASS } from "../lib/headerIcon.ts"
 import { createListeners } from "../lib/listeners.ts"
-import { useLabelStyle } from "../lib/threadLabels.ts"
+import { useLabelsEnabled, useLabelStyle } from "../lib/threadLabels.ts"
 import { showToast } from "../store.ts"
 import { Tooltip } from "./Tooltip.tsx"
 import { Checkbox } from "./ui/Checkbox.tsx"
@@ -33,7 +33,9 @@ export function LabelPill({ name }: { name: string }) {
 /** The pills a thread's facts line ends on. Nothing at all for a thread with no labels. */
 export function ThreadLabelPills({ thread }: { thread: ThreadView }) {
   const labels = useShownLabels(thread)
-  if (labels.length === 0) return null
+  // Labels are an experiment: off, the header draws none (lib/threadLabels.ts useLabelsEnabled).
+  const enabled = useLabelsEnabled()
+  if (!enabled || labels.length === 0) return null
   return (
     // Centered on the facts line as it is: a pill's word sits within 0.4px of the baseline of the words beside
     // it, and its box 0.6px above their cap band (measured 2026-12-08, sans 11px, both themes). A 1px lift
@@ -91,9 +93,11 @@ export async function editThreadLabel(thread: ThreadView, name: string, on: bool
   }
 }
 
-/** The tag in a thread's action strip, and the picker it opens. Drawn on every thread Frizz runs. */
+/** The tag in a thread's action strip, and the picker it opens. Drawn on every thread Frizz runs, while labels are on. */
 export function LabelPickerButton({ thread }: { thread: ThreadView }) {
   const [open, setOpen] = useState(false)
+  const enabled = useLabelsEnabled()
+  if (!enabled) return null
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip label="Labels">

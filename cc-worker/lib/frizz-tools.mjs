@@ -1213,7 +1213,9 @@ const LABEL = {
     "label the board already has (`frizzctl label list` prints them) rather than coining a near-duplicate.\n\n" +
     "Names are folded to lower case with their spaces collapsed, at most 32 characters and no commas. Several " +
     "names at once are several words (`frizzctl label add bug ui`), or one comma-separated `--labels`; quote a " +
-    "name with a space in it.",
+    "name with a space in it.\n\n" +
+    "Labels are an experiment the operator turns on (Settings → Experiments → Labels). While it is off, `add` and " +
+    "`remove` refuse and say so: tell the human rather than retrying.",
   inputSchema: {
     type: "object",
     properties: {

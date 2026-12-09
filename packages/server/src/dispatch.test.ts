@@ -988,7 +988,7 @@ test("antigravity dispatch normalizes bare model ids, infers backend from `antig
     project: { dir, id: "proj-agy", name: "proj", label: "proj", stateDir: dir, cwdSlug: "proj" },
     storage,
     board: { rebuild: async () => ({ threads: [] }) } as unknown as BoardManager,
-    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, model: "opus", effort: "high" }),
+    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, threadLabels: false, model: "opus", effort: "high" }),
     antigravityBridge,
   })
 
@@ -1024,7 +1024,7 @@ test("OpenCode and Antigravity are fetched before any thread exists, so a failed
     project: { dir, id: "proj-provision", name: "proj", label: "proj", stateDir: dir, cwdSlug: "proj" },
     storage,
     board: { rebuild: async () => ({ threads: [] }) } as unknown as BoardManager,
-    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, model: "opus", effort: "high" }),
+    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, threadLabels: false, model: "opus", effort: "high" }),
     opencodeBridge: { prepare: failing("OpenCode"), spawnDispatch: async () => { spawned.push("opencode"); return { opencodeSessionId: "oc-1" } }, releaseSession: () => {} } as never,
     antigravityBridge: { prepare: failing("Antigravity"), spawnDispatch: async () => { spawned.push("antigravity"); return { agySessionId: "agy-1" } }, releaseSession: () => {} } as unknown as AntigravityBridge,
   })
@@ -1047,7 +1047,7 @@ test("acp and opencode dispatch normalize bare model ids, infer backend from pre
     project: { dir, id: "proj-acp-oc", name: "proj", label: "proj", stateDir: dir, cwdSlug: "proj" },
     storage,
     board: { rebuild: async () => ({ threads: [] }) } as unknown as BoardManager,
-    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, model: "opus", effort: "high" }),
+    getSettings: () => Settings.parse({ permissionMode: "auto", notifications: false, projectRail: false, projectRailStyle: "labeled", childThreads: false, threadLabels: false, model: "opus", effort: "high" }),
     acpBridge: {
       spawnDispatch: async (input: { agentId: string; modelId?: string }) => {
         acpCalls.push({ agentId: input.agentId, modelId: input.modelId })

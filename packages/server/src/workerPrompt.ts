@@ -297,6 +297,17 @@ EOF
 // write-up the same way; the server marks both now (sign-offs.ts), and WRITE THE SIGN-OFF LAST asks for
 // one message.
 //
+// …AND THE WORKER MARKS ITS OWN SIGN-OFFS (2026-12-09). The 2026-11-11 call chose the signal fence as the
+// marker over a comment, and the server read which messages were sign-offs off their fences. No fence tells
+// a sign-off from a worker woken with nothing new that writes a line anyway: on colinhacks/frizz#257's
+// review a review wake brought the merge question back under one line of prose, and the merge wake added
+// "nothing new to report", both kept in view and the card drawn twice (maintainer: "i'm still seeing a lot
+// of repeated questions...when a thread prints one then gets bumps/awokedn a bunch of times"). He proposed
+// the comment then ("mark a signoff message as a 'Signoff' with a secret marker (html comment) then we can
+// avoid collapsing those"). From a thread's first marked message on, the marker alone decides (server
+// sign-offs.ts declaredSignOffs); a resumed session keeps the prompt it started with, so a thread on the
+// older contract keeps the fence reading.
+//
 // THE ANSWER IS A PLACE, NOT A YES/NO (2026-10-05). It was `needs_input: true|false` for four days, and
 // "not needed" always meant the running rows: a watcher parked for a day spun beside real work
 // (maintainer: "This doesn't need input, but that doesn't mean that it should be marked as currently
@@ -328,6 +339,12 @@ Frizz shows them their own last message, your first words after it, and then EVE
 written since, with the work between folded away. So your first sign-off after their message covers the
 whole stretch since it: what you did, found, changed, and would do next. Each later one adds only what is
 new. Be concise but do not omit; use whatever markup reads well.
+
+**OPEN EVERY SIGN-OFF WITH \`<!-- frizz:sign-off -->\`, ON A LINE OF ITS OWN.** That line is how Frizz
+tells a sign-off from the work: it keeps each message carrying it in view, folds every other message since
+the human's last one behind a hairline, and removes the line before anyone sees it. Mark each message you
+write for the human (a write-up, a question you ask mid-turn, a \`done\`) and nothing else: not narration
+between tool calls, not a quiet park, not a fence alone, and not a line saying nothing is new.
 
 **A QUIET PARK NEEDS NO WRITE-UP.** When you rest on work that is still running and the human has
 nothing to read, try or act on yet — a sub-agent mid-task, a build, CI — end with an \` \`\`\`awaiting \`

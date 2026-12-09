@@ -2,7 +2,7 @@
 // Claude projection so the `rest` dividers, wake flags and coalesced tool calls are the ones a page carries.
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { BURIED_ANSWERS_HEADER, SIGNOFF_NUDGE_MESSAGE, wakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
+import { BURIED_ANSWERS_HEADER, SIGN_OFF_MARKER, SIGNOFF_NUDGE_MESSAGE, wakeDeliveryToken, type TranscriptMessage } from "@frizz/shared"
 import { parseTranscript } from "./transcript.ts"
 import { projectSignOffs, readRestMessage, signOffIndices } from "./sign-offs.ts"
 
@@ -273,4 +273,37 @@ test("a `frizzctl done` quoted in a heredoc or in prose is no registration", () 
     const run = project(human("Fix it."), narrate("The cache keys on the normalized id now; `npm test` is green.", command), toolResult(`t${ids}`), rest("The write-up is above."))
     assert.deepEqual(marked(run), ["The cache keys on the normalized id now; `npm test` is green.", "The write-up is above."], command)
   }
+})
+
+// colinhacks/frizz#257's review thread (2026-12-09): the worker asked to merge, a review wake brought the
+// question back under a line of prose, and the merge wake said nothing was new. By the reading above both
+// rests are sign-offs, the first drawing the card again. A worker that marks its sign-offs says which ones
+// are, and from its first mark nothing else is.
+const kept = (msgs: TranscriptMessage[]) => projectSignOffs([...msgs]).flatMap((m) => (m.signOff ? [m.text.split("\n")[0]] : []))
+test("from a thread's first marked message on, the marker alone says what is a sign-off", () => {
+  const ask = `[acme/app#257](https://github.com/acme/app/pull/257) closes the phone palette with a ×.\n\n\`\`\`question\nid: merge-close\nkind: choice\nquestion: Merge acme/app#257?\noptions:\n  - Merge it\n  - Close it\n\`\`\``
+  const relist = "Pullfrog's review found no new issues, so the merge is still yours.\n\n```question\nid: merge-close\n```"
+  const nothing = "CI is green again on acme/app#257; nothing new to report."
+  const unmarked = project(human("Add a way out of the phone palette."), narrate("Reading the palette."), rest(ask), wake("New review on acme/app#257"), rest(relist), wake("CI passed"), rest(nothing))
+  assert.deepEqual(kept(unmarked), [ask.split("\n")[0], relist.split("\n")[0], nothing])
+  const msgs = project(human("Add a way out of the phone palette."), narrate("Reading the palette."), rest(`${SIGN_OFF_MARKER}\n${ask}`), wake("New review on acme/app#257"), rest(relist), wake("CI passed"), rest(nothing))
+  assert.deepEqual(kept(msgs), [ask.split("\n")[0]])
+  // The marker is gone from what any page carries: the text, and the parts a page draws it from.
+  assert.ok(projectSignOffs([...msgs]).every((m) => !m.text.includes("frizz:sign-off") && m.parts.every((p) => p.kind !== "text" || !p.text.includes("frizz:sign-off"))))
+  // A later sign-off the worker marks is kept beside it, wherever the marker sits; one it forgot is not.
+  const later = project(human("Go."), rest(`${SIGN_OFF_MARKER}\n${ask}`), wake("CI failed"), narrate("Fixing the snapshot."), rest(`The snapshot is fixed and CI is green.\n\n${fence("awaiting", "prs: [acme/app#257]\nstatus: needs_input\nfor: 7d")}\n${SIGN_OFF_MARKER}`), wake("Review"), rest(NEEDS_INPUT))
+  assert.deepEqual(kept(later), [ask.split("\n")[0], "The snapshot is fixed and CI is green."])
+  // A narration line the worker marks is its word too: it was written for the human.
+  assert.deepEqual(kept(project(human("Go."), narrate(`${SIGN_OFF_MARKER}\nThe benchmark is in: SQLite wins.`), toolResult(`t${ids}`), rest(QUIET))), ["The benchmark is in: SQLite wins."])
+  // The marker alone keeps nothing, and is stripped all the same.
+  assert.deepEqual(kept(project(human("Go."), rest(`${SIGN_OFF_MARKER}\n${QUIET}`), rest(SIGN_OFF_MARKER))), ["```awaiting"])
+})
+
+test("before a thread's first marked message, the reading above still decides", () => {
+  // A stretch the worker signed off before it marked anything keeps that sign-off; the next is the marker's.
+  const msgs = project(human("Fix it."), rest(NEEDS_INPUT), human("Also the other one."), rest(`${SIGN_OFF_MARKER}\nThe other one is fixed too.`), wake("CI passed"), rest("Still green."))
+  assert.deepEqual(kept(msgs), [NEEDS_INPUT.split("\n")[0], "The other one is fixed too."])
+  // A marker quoted mid-sentence or in a code sample marks nothing, so the thread has not started marking.
+  const quoted = project(human("How do sign-offs work?"), rest(`Each one opens with \`${SIGN_OFF_MARKER}\`.\n\n\`\`\`md\n${SIGN_OFF_MARKER}\n**Fixed** — …\n\`\`\`\n\n${fence("done", "- Explained the marker.")}`), wake("CI passed"), rest(NEEDS_INPUT))
+  assert.deepEqual(kept(quoted), ["Each one opens with `<!-- frizz:sign-off -->`.", NEEDS_INPUT.split("\n")[0]])
 })

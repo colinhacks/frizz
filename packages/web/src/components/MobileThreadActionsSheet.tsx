@@ -46,6 +46,7 @@ import { StateButton } from "./ThreadLifecycle.tsx"
 import { CheckMark } from "./ui/CheckRow.tsx"
 import { ThreadLabelDots, ThreadLabelsPage } from "./MobileLabels.tsx"
 import { useShownLabels } from "./ThreadLabels.tsx"
+import { useLabelsEnabled } from "../lib/threadLabels.ts"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
@@ -167,6 +168,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const restart = offersRestartWorker(thread, devBuild)
   const modelEffort = useModelEffortLabel(thread)
   const labels = useShownLabels(thread)
+  const labelsOn = useLabelsEnabled()
   const context = contextLine(thread.context)
   const foot = [context, underHeader?.modelInView ? null : modelEffort].filter(Boolean).join(" · ")
 
@@ -206,8 +208,9 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
           onClick={() => setView("goal")}
         />
       )}
-      {/* The header's tag on a desktop (HeaderActions, ThreadLabels.tsx): the thread's labels as their dots. */}
-      {owned && (
+      {/* The header's tag on a desktop (HeaderActions, ThreadLabels.tsx): the thread's labels as their dots.
+          Labels are an experiment (lib/threadLabels.ts useLabelsEnabled). */}
+      {owned && labelsOn && (
         <ActionRow data="labels" icon={<Tag size={19} />} label="Labels" mark={<ThreadLabelDots names={labels} />} chevron onClick={() => setView("labels")} />
       )}
       {todos.length > 0 && (
