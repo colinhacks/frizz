@@ -11,6 +11,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { BackStep } from "../lib/backDismiss.ts"
 import { releaseTitle, useChangelogNav, type ChangelogNav, type Product } from "../lib/changelogNav.ts"
 import { mdToHtml } from "../lib/markdown.ts"
+import { usePageCrossing } from "../lib/sheetMotion.tsx"
 import { Sheet } from "./ui/Sheet.tsx"
 import { SheetHeader } from "./ui/SheetHeader.tsx"
 import { ExternalMark } from "./ui/ExternalMark.tsx"
@@ -71,6 +72,9 @@ export function ChangelogView({ nav }: { nav: ChangelogNav }) {
   // A release's page opens at its top, and the list keeps its place across one: back lands where the reader
   // left it. A package switch starts its list at the top.
   const listTop = useRef(0)
+  // The list and a release cross as pages (lib/sheetMotion usePageCrossing); a package switch does not, its
+  // control is on the page and moves on its own.
+  usePageCrossing(nav.release ?? "list", { scroller: () => scroller.current, active: true })
 
   useLayoutEffect(() => {
     const el = scroller.current
