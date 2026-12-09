@@ -9,10 +9,11 @@ import { prefs } from "../lib/prefs.ts"
 import { PRIMER } from "../lib/primer.ts"
 import { PLUG_GLYPH, PLUG_MARK } from "../lib/iconRhythm.ts"
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
-import type { MarkPanel } from "./AgentMarks.tsx"
 
 // THE PLUG: the MCP servers of the agent a prompt box talks to, and their sign-ins. It stands beside that
-// box's model chip (AgentMarks.tsx), since the servers it lists are the selected agent's.
+// box's model chip (AgentMarks.tsx), since the servers it lists are the selected agent's. The usage gauge stood
+// beside it until 2026-12-09, when it moved to the rail's foot (QuotaBar.tsx): the card it opens reads every
+// provider, where this menu reads one agent's servers.
 // A thread's box asks about the thread (its live session when one runs, else what its next session would
 // get); the new-thread box asks about the agent its model chip picks. The server decides where a reading
 // comes from (packages/server/src/mcp-status.ts).
@@ -38,13 +39,13 @@ export function mcpTargetKey(target: McpTarget): string {
 
 const ignoreKey = (backend: string, server: string) => `${backend}:${server}`
 
-export function McpPlug(props: { target: McpTarget; side: "top" | "bottom"; panel: MarkPanel }) {
+export function McpPlug(props: { target: McpTarget; side: "top" | "bottom" }) {
   // Its readings can start a probe and its sign-ins are this machine's, so a read-and-answer session has no plug.
   return useReadAndAnswerHost() ? null : <LocalMcpPlug {...props} />
 }
 
-function LocalMcpPlug({ target, side, panel }: { target: McpTarget; side: "top" | "bottom"; panel: MarkPanel }) {
-  const { open, setOpen, shutNeighbour } = panel
+function LocalMcpPlug({ target, side }: { target: McpTarget; side: "top" | "bottom" }) {
+  const [open, setOpen] = useState(false)
   const key = mcpTargetKey(target)
   const status = useQuery({
     queryKey: ["mcpStatus", key],
@@ -82,8 +83,6 @@ function LocalMcpPlug({ target, side, panel }: { target: McpTarget; side: "top" 
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          // The pointer on the plug is off the gauge, whose panel would otherwise wait out its grace, lit.
-          onPointerEnter={shutNeighbour}
           // The paperclip's hover fill and tone at the chip's height (lib/iconRhythm.ts AGENT_MARKS), held in its
           // hover state while the menu is open, like a pressed toolbar button.
           className={PLUG_MARK}

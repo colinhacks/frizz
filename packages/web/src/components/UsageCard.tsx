@@ -15,7 +15,7 @@ import {
 import { ProviderMark } from "./ProviderMark.tsx"
 
 // THE USAGE CARD: what each provider the user works with has left, one block per provider. The phone's
-// Settings draws it as its Usage group and the desktop's gauge opens it as its panel, so the two read the
+// Settings draws it as its Usage group and the desktop's usage gauge opens it as its panel, so the two read the
 // same numbers the same way. Which providers it shows, and how it opens at its full height before a reading
 // lands, is lib/usage.ts.
 //
@@ -296,8 +296,8 @@ type AccountSpan = (typeof ACCOUNT_COLUMNS)[number]["span"]
 
 /**
  * One account's reading in each column: the tightest window of that span. Weekly takes the general cap and
- * a per-model weekly cap only when it binds `family`, the model the prompt box has selected (`weekly-opus` on
- * an Opus box), by the gauge's own test (lib/quotaGauge.ts scopedElsewhere). With no model, as in the phone's
+ * a per-model weekly cap only when it binds `family`, the model new threads start on (`weekly-opus` while that
+ * is Opus), by the gauge's own test (lib/quotaGauge.ts scopedElsewhere). With no model, as in the phone's
  * Settings, it is the general cap alone; the per-model caps keep their own rows above the list.
  */
 export function accountCells(windows: readonly QuotaWindow[], family: string | undefined): Partial<Record<AccountSpan, QuotaWindow>> {

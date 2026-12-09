@@ -8,6 +8,7 @@ import { projectIdentity } from "./Sidebar.tsx"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
+import { QuotaGauge } from "./QuotaBar.tsx"
 import { RuntimeDownloadChips } from "./RuntimeDownloadChips.tsx"
 import { ProjectCrumb } from "./ProjectCrumb.tsx"
 import { useSlugInView } from "./ProjectActions.tsx"
@@ -20,7 +21,7 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // THE STATUS ROW — one loose line along the TOP OF THE PROMPT BOX: where you are at the left, the
 // controls at the right.
 //
-//   ⌂ / frizz ▾                                                             ↻  GitHub  ⚙
+//   ⌂ / frizz ▾                                                          ◔  ↻  GitHub  ⚙
 //
 // It rides the dispatch composer wherever that composer is: the sidebar's own top on a normal board,
 // the Console's sidebar, and the centered first-task box on a brand-new project (FirstTaskView), which
@@ -40,7 +41,7 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // repo link the right end used to be) — and the right end is the row's controls: reload, the GitHub
 // picker's door (GithubTrigger.tsx), and settings last, in the corner.
 //
-// WHILE THE PROJECT RAIL SHOWS, THE RAIL HOLDS RELOAD AND SETTINGS, AND THE BREADCRUMB STAYS (2026-12-04):
+// WHILE THE PROJECT RAIL SHOWS, THE RAIL HOLDS USAGE, RELOAD AND SETTINGS, AND THE BREADCRUMB STAYS (2026-12-04):
 //
 //   ⌂ / frizz ▾                                                                      GitHub
 //
@@ -57,11 +58,16 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // "even with the project sidebar, I like having the breadcrumbs at the upper left"), and the repo link
 // rides the GitHub picker's modal and the crumb's menu, as it does without the rail.
 //
-// WHERE THE RAIL DOES NOT SHOW — turned off, under 800px, a phone — reload and the gear stay here too, so
-// navigation is never gone. lib/projectRail.ts useProjectRailShowing is the one answer both read.
+// WHERE THE RAIL DOES NOT SHOW — turned off, under 800px, a phone — usage, reload and the gear stay here too,
+// so navigation is never gone. lib/projectRail.ts useProjectRailShowing is the one answer both read.
 //
-// NOTHING HERE DEPENDS ON THE SELECTED MODEL. The usage gauge and the MCP plug rode this row until 2026-11-06,
-// when they moved beside the model chip they answer to (AgentMarks.tsx).
+// THE USAGE GAUGE COMES BACK WITH RELOAD AND THE GEAR (2026-12-09). It rode this row until 2026-11-06, then
+// stood beside each prompt box's model chip, and now stands at the rail's foot (QuotaBar.tsx), so where the rail
+// does not show it is here, first of the three:
+//
+//   ⌂ / frizz ▾                                                          ◔  ↻  GitHub  ⚙
+//
+// The MCP plug stays beside the model chip: the servers it lists are the selected agent's (AgentMarks.tsx).
 //
 // No dividers. The row had two while one run of icons held both the door out and the in-app buttons;
 // the slash is the breadcrumb's own separator, and the space between the two ends is the other.
@@ -124,6 +130,7 @@ export function StatusRow({ onConsole = false, railShown }: { onConsole?: boolea
         {/* A runtime the board opened without ("Open Frizz now"), still downloading: nothing otherwise. */}
         <RuntimeDownloadChips />
         {/* At the rail's foot while the rail shows (ProjectRail.tsx RailFoot): never in both places. */}
+        {!rail && <QuotaGauge />}
         {!rail && <RestartFrizzButton />}
         {/* Not on the Console: the picker it opens is one project's, mounted by that project's page. */}
         {!onConsole && <GithubTrigger />}

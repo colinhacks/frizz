@@ -383,9 +383,9 @@ export function SettingsBody({
   return (
     <>
       {/* The readings lead. The desktop's status row under the prompt box carries the connection and the
-          version, and its gauge beside the model chip opens the same usage card, so its Status group holds
-          what nothing else on the page shows: the disk and the changelog. The phone has none of those, and
-          these are what it opens Settings to check. */}
+          version, and its usage gauge (at the rail's foot, or in that row) opens the same usage card, so its
+          Status group holds what nothing else on the page shows: the disk and the changelog. The phone has none
+          of those, and these are what it opens Settings to check. */}
       <SettingsGroup label="Status" phone={phone}>
         {phone ? <StatusRows offerUpdate={offerUpdate} /> : (
           <>

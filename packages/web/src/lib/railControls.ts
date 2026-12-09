@@ -1,7 +1,7 @@
 // THE PROJECT RAIL'S CONTROL SQUARE: the house at its head, and from 2026-11-30 the reload button and
-// the Settings gear at its foot. Here rather than in ProjectRail.tsx because RestartFrizzButton draws one
-// too, and ProjectRail renders RestartFrizzButton, so an import the other way would be a cycle (the same
-// reason lib/statusRow.ts exists for the row's square).
+// the Settings gear at its foot, with the usage gauge over them from 2026-12-09. Here rather than in
+// ProjectRail.tsx because RestartFrizzButton and QuotaGauge draw one too, and ProjectRail renders both, so an
+// import the other way would be a cycle (the same reason lib/statusRow.ts exists for the row's square).
 //
 // The project squares' own shape, 40px at `rounded-[30%]`, so a control reads as one more slot in the same
 // column rather than a button bolted onto it. The house was 36px with an 8px corner until 2026-10-11, a
@@ -46,11 +46,12 @@ export const RAIL_HIT_SQUARE = "before:absolute before:inset-x-0 before:-inset-y
 // Add a project: the 12px above it, and down through the foot's hairline. Each inset is 1.5px longer than
 // the head's because a `::before` is placed from the PADDING box, and this square's dotted border is 1.5px.
 export const RAIL_HIT_ADD = "before:absolute before:-inset-x-[9.5px] before:-top-[13.5px] before:-bottom-[12.5px]"
-// Reload, the foot's first control when it shows: up to the hairline, and half the gap to the gear.
-export const RAIL_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-top-2.5 before:-bottom-1"
-// The gear: half the gap to reload, or up to the hairline when reload is not drawn, and down to the
-// window's bottom edge.
-export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-1 first:before:-top-2.5 before:-bottom-3"
+// Usage, the foot's first control (components/QuotaBar.tsx): up to the hairline, and half the gap to reload.
+export const RAIL_HIT_USAGE = "before:absolute before:-inset-x-2 before:-top-2.5 before:-bottom-1"
+// Reload: half the gap to usage above it and to the gear below it.
+export const RAIL_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-inset-y-1"
+// The gear: half the gap to reload, and down to the window's bottom edge.
+export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-1 before:-bottom-3"
 
 /**
  * A row of the labeled project sidebar: a 20px mark and its name, the way a dashboard's sidebar reads
@@ -97,10 +98,12 @@ export const SIDEBAR_HOUSE_NUDGE = "translate-y-[0.3px]"
  * 12px, or across a hairline lands on the nearest row instead of on nothing. Each `before:` reaches exactly
  * to its neighbour's: the head over the window's top 12px and down through the 8px and the rule under it;
  * a band row 1px each way into the 2px gaps, the first up into the band's `pt-2` and the last down into its
- * `pb-1.5`; the updater's wrapper up through the foot's rule and the 8px either side of it; Settings down to
- * the window's bottom edge. The band clips at its own box, so a scrolled row's reach never covers the head.
+ * `pb-1.5`; Usage up through the foot's rule and the 8px either side of it; the updater's wrapper 1px each way;
+ * Settings down to the window's bottom edge. The band clips at its own box, so a scrolled row's reach never
+ * covers the head.
  */
 export const SIDEBAR_HIT_HEAD = "z-[1] before:absolute before:-inset-x-2 before:-top-3 before:-bottom-[9px]"
 export const SIDEBAR_HIT_BAND = "before:absolute before:-inset-x-2 before:-inset-y-px first:before:-top-2 last:before:-bottom-1.5"
-export const SIDEBAR_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-top-[17px] before:-bottom-px"
+export const SIDEBAR_HIT_USAGE = "before:absolute before:-inset-x-2 before:-top-[17px] before:-bottom-px"
+export const SIDEBAR_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-inset-y-px"
 export const SIDEBAR_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-px before:-bottom-3"

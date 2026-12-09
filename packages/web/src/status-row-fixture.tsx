@@ -10,20 +10,20 @@ import "./styles.css"
 // breadcrumb, reload, GitHub and settings on one line.
 //
 // It renders over the real new-thread form, because the row's two ends are supposed to land on that box's
-// border and a row measured in a void cannot show that. The form holds the real agent marks, the gauge and
-// the plug: quotaGaugeHover.e2e.test.ts drives their hover and panels here, and agentMarksWidth.e2e.test.ts
-// their line at the column's narrowest.
+// border and a row measured in a void cannot show that. The row holds the usage gauge while the rail is hidden
+// (the default here): quotaGaugeHover.e2e.test.ts drives its hover and panel. The form holds the plug beside its
+// model chip: agentMarksWidth.e2e.test.ts measures their line at the column's narrowest.
 //
 // Query params drive the states worth eyeballing:
 //   ?model=opus|sonnet|codex|long|acp — the model the prompt box has selected, which picks the gauge's
-//                       provider and, for Claude, its model's own weekly cap. acp: no gauge at all.
+//                       provider and, for Claude, its model's own weekly cap. acp: an empty dial.
 //                       long: a Codex model with a name too long for the chip at 272px.
 //   ?remaining=<0-100> — every window at this much left, to step the needle across the dial
 //   ?state=low        — Claude in the amber warn zone, Codex critical
 //   ?state=weeklywall — a HEALTHY 5h window behind a nearly-spent weekly one: the gauge reads the weekly
 //   ?state=opuswall   — Opus's own weekly cap nearly spent, the general ones healthy: the gauge reads it
 //                       for Opus and ignores it for Sonnet
-//   ?state=signedout  — Codex signed out, which renders NO gauge while a Codex model is selected
+//   ?state=signedout  — Codex signed out, which empties the dial while a Codex model is selected
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
 //   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, one spent on
 //                       its weekly and one on its 5h, one spent with no reading, one bound by a low weekly,
@@ -39,8 +39,8 @@ import "./styles.css"
 //   ?download=live|stalled|connecting — a runtime the board opened without ("Open Frizz now"), still
 //                                    downloading: the chip before the update button.
 //   ?update=preparing|installing   — an update downloading ahead of its restart: the button's ring.
-//   ?rail=on                       — the row while the project rail shows: the breadcrumb, no reload, no
-//                                    gear (both at the rail's foot).
+//   ?rail=on                       — the row while the project rail shows: the breadcrumb, no usage, no
+//                                    reload, no gear (all three at the rail's foot).
 //   ?font=mono                     — the stylesheet still keys its sans rules on html[data-font]; the
 //                                    product pins sans, so mono is only for the day that attribute goes.
 

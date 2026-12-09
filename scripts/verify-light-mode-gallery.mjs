@@ -81,8 +81,12 @@ try {
     })
     assert.equal(await page.$eval('[data-github-prompt-menu] textarea', el => getComputedStyle(el.parentElement).borderTopColor), groupFrame, 'Triage prompt and tab group share one border tone')
     await load('first-run')
-    await page.waitForSelector('[data-quota-gauge]')
+    await page.waitForSelector('[data-status-row]')
     await shot('first-run')
+    // The usage gauge stands in the status row wherever the project rail does not, which the status-row fixture
+    // pins (no `?rail=on`); the first-run screen follows the live rail setting.
+    await load('status-row')
+    await page.waitForSelector('[data-quota-gauge]')
     await page.click('[data-quota-gauge]')
     await page.waitForSelector('[data-quota-panel]')
     await shot('quota')

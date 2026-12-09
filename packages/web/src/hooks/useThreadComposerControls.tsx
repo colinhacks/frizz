@@ -352,13 +352,9 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
               agent can take a message without losing its sub-agents. OpenCode and Antigravity carried a Stop
               of their own from 2026-11-06 until 2026-11-24 (maintainer: "Claude and Codex don't have this and
               don't seem to really need this"). */}
-          {/* Up: this box sits at the bottom of its surface. An ACP agent reports no quota, so no gauge;
-              OpenCode reports no limits, so its mark is today's spend (QuotaBar.tsx). */}
-          <AgentMarks
-            gauge={backend === "acp" ? undefined : { backend, model }}
-            mcp={{ slug }}
-            side="top"
-          />
+          {/* Up: this box sits at the bottom of its surface. No usage gauge: that is the machine's, at the rail's
+              foot or in the status row (QuotaBar.tsx), and its card reads every provider in use. */}
+          <AgentMarks mcp={{ slug }} side="top" />
         </div>
         {/* Not for Antigravity: its change lands on the live session at once, and its model is a slug no
             one should read (`antigravity:gemini-3.8-flash`). The selector shows the pending pick itself. */}

@@ -161,19 +161,21 @@ test("the row's gap is 12px of INK: one flex gap, and every icon square trimmed 
   // --dsf=4 --pad=0`, sans): with the rail hidden, house → slash 10.00, slash → crumb 9.91, reload → GitHub
   // 11.50, GitHub → settings 12.75, all as before; with the rail showing (`?rail=on`), a download chip →
   // GitHub 11.72.
-  assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 2, "home and settings")
+  assert.equal(html.match(/class="-mx-1\.5 inline-flex h-6 w-6/g)?.length, 3, "home, usage and settings")
   // The home square takes STATUS_ROW_ACTION's trim and NOTHING more. An extra `-ml-px` once REPLACED the
   // trim (`margin-left` outranks `margin-inline`) and left the house 5px inside the composer's border.
   assert.doesNotMatch(html, /-ml-px/)
 })
 
-test("usage and MCP are not on the row: they answer to the model chip, and stand beside it", () => {
-  // Maintainer 2026-11-06: "put the agent-specific icons to the right of the chip". AgentMarks.test.ts has
-  // where they went.
+test("usage stands on the row while the rail is hidden, and MCP never does", () => {
+  // The usage gauge is the machine's, at the rail's foot or here (QuotaBar.tsx, 2026-12-09); the plug answers to
+  // the model chip and stands beside it (AgentMarks.tsx).
   for (const onConsole of [false, true]) {
     const html = render("colinhacks/frizz", { onConsole })
-    assert.doesNotMatch(html, /data-quota-gauge|data-fuel-gauge/)
+    assert.match(html, /data-quota-gauge=/)
+    assert.ok(html.indexOf("data-quota-gauge") < html.indexOf("data-restart-frizz"), "usage leads the icons, as it leads the rail's foot")
     assert.doesNotMatch(html, /data-mcp-plug/)
+    assert.doesNotMatch(render("colinhacks/frizz", { onConsole, rail: true }), /data-quota-gauge/, "never in both places")
   }
 })
 
@@ -225,12 +227,13 @@ test("the house goes to the grid even while the Console is the kept home", () =>
 // Console's row, the house alone, leaves it to the rail's own "Projects" head (2026-12-08). The tests above
 // render the row without the rail (turned off, under 800px, a phone); this pins the other half, and that the
 // two never both draw the controls.
-test("while the rail shows, a board keeps its breadcrumb, the Console leaves its house to the rail, and the gear and reload go to the rail's foot", () => {
+test("while the rail shows, a board keeps its breadcrumb, the Console leaves its house to the rail, and usage, reload and the gear go to the rail's foot", () => {
   for (const onConsole of [false, true]) {
     const html = render("colinhacks/frizz", { projectName: "frizz", onConsole, rail: true })
     assert.match(html, /data-rail-shown="true"/)
     assert.doesNotMatch(html, /aria-label="Settings"/, "the gear is at the rail's foot")
     assert.doesNotMatch(html, /data-restart-frizz/, "reload is at the rail's foot")
+    assert.doesNotMatch(html, /data-quota-gauge/, "usage is at the rail's foot")
     assert.match(html, /class="mb-2\.5 flex h-6 min-w-0/)
     if (onConsole) {
       assert.doesNotMatch(html, /aria-label="Projects"/, "the Console's house is the rail's head")

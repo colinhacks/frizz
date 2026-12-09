@@ -53,10 +53,10 @@ import type { SendMode } from "./sendMode.ts"
  *
  *    before    paperclip 13 x 14, 67.2 · Goal 13 x 13, 76.9 · mic 10 x 14, 48.4 · plug 10 x 15, 48.7
  *    now       paperclip 11 x 12, 52.0 · Goal 11 x 11, 59.4 · mic  9 x 12, 40.2
- *              plug 12 x 12, 42.9 · gauge 13 x 11.5, 39.9 (both drawn smaller since: GAUGE_GLYPH)
+ *              plug 12 x 12, 42.9 (drawn smaller since: PLUG_GLYPH)
  *
  *  The Goal and the paperclip keep the most mass because they are drawn with the most line, and with the pen
- *  fixed a smaller size barely changes that (the paperclip at 12px: 50.8). What the five share is their height.
+ *  fixed a smaller size barely changes that (the paperclip at 12px: 50.8). What the four share is their height.
  *
  *  The pen is the 1.17px every 14px lucide glyph in the status row already paints. The send arrow keeps its
  *  own 1.46px: it sits inside a filled button, where it is read against the fill. */
@@ -76,20 +76,18 @@ export const PAPERCLIP_GLYPH = markGlyph(12.5)
 export const GOAL_GLYPH = markGlyph(12.5)
 export const MIC_GLYPH = markGlyph(13)
 
-/** THE GAUGE AND THE PLUG ARE SIZED BY THE OUTLINE THEY ENCLOSE (maintainer 2026-11-07: "the quota gauge seems
- *  a lot visually bigger than the microphone icon and the paperclip icon"). Matching heights left them the two
- *  biggest marks in the box: a round dial and a diagonal plug wrap far more area than a paperclip or a
- *  microphone of the same height. Convex-hull area of all the ink, faint included, in square px at a real 4x,
- *  each mark isolated, the dial reading 83%:
+/** THE PLUG IS SIZED BY THE OUTLINE IT ENCLOSES (maintainer 2026-11-07: "the quota gauge seems a lot visually
+ *  bigger than the microphone icon and the paperclip icon"). Matching heights left the gauge and the plug, which
+ *  stood beside the model chip together until 2026-12-09, the two biggest marks in the box: a round dial and a
+ *  diagonal plug wrap far more area than a paperclip or a microphone of the same height. Convex-hull area of all
+ *  the ink in square px at a real 4x, each mark isolated:
  *
- *    before    gauge 125 (13 x 11.5) · plug 105 (12 x 12) · paperclip 87 (11 x 12) · mic 77 (9 x 12)
- *    now       gauge 102 (11.75 x 10.25) · plug 89 (11 x 11.25)
+ *    before    plug 105 (12 x 12) · paperclip 87 (11 x 12) · mic 77 (9 x 12)
+ *    now       plug 89 (11 x 11.25)
  *
- *  The plug now encloses the paperclip's area. The dial still encloses more, but the faint track (42% opacity)
- *  is part of that ring, and on the real footer, with a full tank lighting all of it, a dial drawn at the
- *  paperclip's 12.5px reads as the paperclip's size; at 11.75px it read smaller than the microphone. The pen is
- *  the one pen, so neither mark gets lighter as it shrinks. */
-export const GAUGE_GLYPH = markGlyph(12.5)
+ *  The plug now encloses the paperclip's area. The pen is the one pen, so it gets no lighter as it shrinks. The
+ *  gauge now stands among the status row's and the rail's own glyphs, drawn at their size in lucide's grid
+ *  (components/QuotaBar.tsx FuelGauge). */
 /** THE PLUG IS DIAGONAL (maintainer 2026-11-06: "I like the diagonal plug"). Upright it paints a tall sliver
  *  beside the round gauge; turned 45° it is as wide as it is tall. Prongs up and to the right: at -45° it read
  *  as a slashed "off" icon. Turning it leaves its ink up and right of the box's centre, which the translate
@@ -124,25 +122,16 @@ export const PROMPT_FOOTER_ROW = "min-h-[31px] pb-[7px] pl-[7px]"
 /** A rail mark's square (the Goal, the paperclip, the microphone, the plain send): the chip's height and corner. */
 export const RAIL_MARK_SQUARE = "h-6 w-6 rounded-md"
 
-/** THE AGENT'S MARKS beside the model chip (components/AgentMarks.tsx): the paperclip's hover fill and tone at the
- *  chip's own 24px height and 6px corner, trimmed onto its ink so the row's one gap is a distance of ink: the
- *  rail's ~14.5px (RAIL_BOX_GAP), so one distance runs between every mark in the box.
+/** THE AGENT'S MARKS beside the model chip (components/AgentMarks.tsx), which is the MCP plug alone since the usage
+ *  gauge left for the rail's foot (2026-12-09): the paperclip's hover fill and tone at the chip's own 24px height
+ *  and 6px corner, trimmed onto its ink.
  *
- *  EACH IS THE RAIL'S 24PX SQUARE (maintainer 2026-11-11: "These icon buttons are the only ones that are not square
- *  on the entire website"), AND ITS TAP TARGET REACHES 2PX PAST EACH SIDE, SO NEIGHBOURS' TARGETS OVERLAP AND THERE
- *  IS NO DEAD GAP BETWEEN THEM (maintainer 2026-11-09: "a little overlap is fine ... there's a gap between them,
- *  which means that the tap target is just unnecessarily small"). At that ink distance the two squares stand 2.3px
- *  apart and their targets share a 1.7px band, where the later in the DOM, the plug, takes the pointer. The
- *  targets stood 2.3px apart for two days after both were seen lit at once, which shrank both and fixed the wrong
- *  thing: the fault was two lit at once, which AgentMarks.tsx now rules out. Until 2026-11-11 the reach came from
- *  a 28px-wide box, which drew its fill 28 x 24; the `before:` reach is invisible, so the fill is the square.
- *
- *  THE FILL FADES IN AND GOES OUT AT ONCE. Fading out while the neighbour fades in is two lit at once for 150ms,
- *  so the fill's transition lives on the lit states alone. `data-quiet` is a mark standing down while its
- *  neighbour's panel is open: it takes no hover (AgentMarks.tsx). */
-export const AGENT_MARKS = "ml-[9px] flex shrink-0 items-center gap-[15px] empty:hidden"
-const AGENT_MARK = `icon-focus-outline relative flex ${RAIL_MARK_SQUARE} shrink-0 items-center justify-center text-muted outline-none before:absolute before:inset-y-0 before:-inset-x-[2px] transition-[color] not-data-[quiet]:hover:bg-hover-strong not-data-[quiet]:hover:text-fg not-data-[quiet]:hover:transition-[color,background-color] aria-expanded:bg-hover-strong aria-expanded:text-fg aria-expanded:transition-[color,background-color]`
-export const GAUGE_MARK = `-mx-[6.2px] ${AGENT_MARK}`
+ *  IT IS THE RAIL'S 24PX SQUARE (maintainer 2026-11-11: "These icon buttons are the only ones that are not square
+ *  on the entire website"), AND ITS TAP TARGET REACHES 2PX PAST EACH SIDE (maintainer 2026-11-09: "the tap target
+ *  is just unnecessarily small"). The `before:` reach is invisible, so the fill is the square. Its fill fades in
+ *  and goes out at once, the lit states alone carrying the transition, as it did while a neighbour could light. */
+export const AGENT_MARKS = "ml-[9px] flex shrink-0 items-center empty:hidden"
+const AGENT_MARK = `icon-focus-outline relative flex ${RAIL_MARK_SQUARE} shrink-0 items-center justify-center text-muted outline-none before:absolute before:inset-y-0 before:-inset-x-[2px] transition-[color] hover:bg-hover-strong hover:text-fg hover:transition-[color,background-color] aria-expanded:bg-hover-strong aria-expanded:text-fg aria-expanded:transition-[color,background-color]`
 export const PLUG_MARK = `-mx-[6.5px] ${AGENT_MARK}`
 
 /** THE RAIL, right to left: send, the microphone (only where on-device dictation exists — see

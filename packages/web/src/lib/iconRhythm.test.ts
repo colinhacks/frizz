@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { AGENT_MARKS, composerRail, GAUGE_GLYPH, GAUGE_MARK, GOAL_GLYPH, markGlyph, MIC_GLYPH, PAPERCLIP_GLYPH, PLUG_GLYPH, PLUG_MARK, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_ROW_INSET, RAIL_MARK_SQUARE, SEND_SPLIT_LABEL_WIDTH, sendSplitWidth } from "./iconRhythm.ts"
+import { composerRail, GOAL_GLYPH, markGlyph, MIC_GLYPH, PAPERCLIP_GLYPH, PLUG_GLYPH, PLUG_MARK, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_ROW_INSET, RAIL_MARK_SQUARE, SEND_SPLIT_LABEL_WIDTH, sendSplitWidth } from "./iconRhythm.ts"
 
 // Measured with scripts/ink-gaps.mjs (the table's comment in iconRhythm.ts).
 test("without a microphone the rail keeps its measured offsets", () => {
@@ -32,24 +32,18 @@ const painted = (glyph: { size: number; strokeWidth: number; viewBox?: string })
 
 test("every bare mark in the prompt box paints one pen", () => {
   const row14 = 2 * (14 / 24)
-  for (const glyph of [PAPERCLIP_GLYPH, GOAL_GLYPH, MIC_GLYPH, PLUG_GLYPH, GAUGE_GLYPH]) {
+  for (const glyph of [PAPERCLIP_GLYPH, GOAL_GLYPH, MIC_GLYPH, PLUG_GLYPH]) {
     assert.ok(Math.abs(painted(glyph) - row14) < 1e-9, `${JSON.stringify(glyph)} paints ${painted(glyph)}`)
   }
 })
 
-// Every pixel between the gauge and the plug belongs to one of them, so neither target gives up width to a gap
-// (maintainer 2026-11-09: "there's a gap between them, which means that the tap target is just unnecessarily
-// small"). "A little" is pinned too: each square reaches its trim past the footprint the row's gap is measured
-// between, and its target reaches a little further than its square. The squares themselves are the rail's
-// (maintainer 2026-11-11: "These icon buttons are the only ones that are not square on the entire website").
-// That only one is lit at a time is agentMarksOneLit.e2e.test.ts's to prove.
-test("the agent's marks are squares whose tap targets overlap a little, so there is no dead gap between them", () => {
+// The plug beside the model chip is the rail's square (maintainer 2026-11-11: "These icon buttons are the only ones
+// that are not square on the entire website"), and its target reaches a little past it.
+test("the agent's mark is the rail's square, with a target a little wider than its fill", () => {
   const px = (classes: string, utility: string) => Number(new RegExp(`(?:^| )${utility}\\[([\\d.]+)px\\]`).exec(classes)![1])
-  for (const mark of [GAUGE_MARK, PLUG_MARK]) assert.ok(` ${mark} `.includes(` ${RAIL_MARK_SQUARE} `), `${mark} draws the rail's square`)
-  const squares = px(AGENT_MARKS, "gap-") - px(GAUGE_MARK, "-mx-") - px(PLUG_MARK, "-mx-")
-  const targets = squares - px(GAUGE_MARK, "before:-inset-x-") - px(PLUG_MARK, "before:-inset-x-")
-  assert.ok(targets <= 0, `the gauge's and the plug's targets stand ${targets}px apart`)
-  assert.ok(targets >= -4, `the gauge's and the plug's targets overlap by ${-targets}px`)
+  assert.ok(` ${PLUG_MARK} `.includes(` ${RAIL_MARK_SQUARE} `), "the plug draws the rail's square")
+  const reach = px(PLUG_MARK, "before:-inset-x-")
+  assert.ok(reach > 0 && reach <= 4, `the plug's target reaches ${reach}px past its square`)
 })
 
 test("a scaled glyph keeps an even box and its ink centred in it", () => {

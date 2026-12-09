@@ -8,7 +8,8 @@ export type { LastUsed } from "./usageKept.ts"
 // WHICH PROVIDERS THE USAGE CARD SHOWS, AND WHAT IT SHOWS BEFORE THE FIRST READING (2026-12-01).
 //
 // The card (components/UsageCard.tsx) is the one reading of what each provider has left: the phone's
-// Settings draws it in a Usage group, and the desktop's gauge beside the model chip opens it as its panel.
+// Settings draws it in a Usage group, and the desktop's usage gauge, at the rail's foot or in the status row
+// (components/QuotaBar.tsx), opens it as its panel.
 // It replaced two designs of one reading, the phone's list of Claude and Codex meters and the gauge's own
 // breakdown (colinhacks/frizz#142), whose author found the phone showing Codex, which they never use, and not
 // OpenCode, which they do, and the list jumping when it loaded.

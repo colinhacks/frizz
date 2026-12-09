@@ -1,7 +1,7 @@
 import type { QuotaWindow } from "@frizz/shared"
 
 // THE FUEL GAUGE's arithmetic (components/QuotaBar.tsx QuotaGauge): which of a provider's quota windows
-// it reads for the model the prompt box has selected, and where on its dial that reading lands. Pure, so
+// it reads for the model new threads start on, and where on its dial that reading lands. Pure, so
 // both halves are pinned by a test rather than by eye.
 
 /**

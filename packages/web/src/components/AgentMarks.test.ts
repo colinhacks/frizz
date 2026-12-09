@@ -27,46 +27,15 @@ function client(options: { quota?: boolean; backend?: "claude" | "codex" | "acp"
 const render = <P extends {}>(element: FunctionComponent<P>, props: P, queries = client()) =>
   renderToStaticMarkup(createElement(QueryClientProvider, { client: queries }, createElement(element, props)))
 
-test("a new-thread box's gauge follows the model its chip has selected", () => {
-  const claude = render(NewThreadAgentMarks, {}, client({ backend: "claude" }))
-  assert.match(claude, /data-quota-gauge="claude"/)
-  assert.match(claude, /data-remaining="83"/)
-  assert.match(claude, /aria-label="Claude quota for Opus: 83% remaining in the 5h window"/)
-
-  const codex = render(NewThreadAgentMarks, {}, client({ backend: "codex" }))
-  assert.match(codex, /data-quota-gauge="codex"/)
-  assert.match(codex, /data-remaining="59"/)
-
-  // An ACP agent reports no quota, so there is nothing to gauge.
-  assert.doesNotMatch(render(NewThreadAgentMarks, {}, client({ backend: "acp" })), /data-quota-gauge/)
+test("the marks beside the model chip carry the plug and no usage gauge", () => {
+  // The gauge stands at the rail's foot and, where the rail does not show, the status row (QuotaBar.test.ts).
+  for (const html of [render(NewThreadAgentMarks, {}), render(AgentMarks, { mcp: { slug: "a-thread" }, side: "top" })]) {
+    assert.doesNotMatch(html, /data-quota-gauge|data-fuel-gauge/)
+  }
+  assert.match(render(AgentMarks, { mcp: { slug: "a-thread" }, side: "top" }), /data-mcp-plug/)
 })
 
-test("a thread's gauge reads the thread's own model, whatever the new-thread chip has selected", () => {
-  const html = render(AgentMarks, { gauge: { backend: "claude", model: "claude-fable-5-1" }, side: "top" }, client({ backend: "codex" }))
-  assert.match(html, /data-quota-gauge="claude"/)
-  assert.match(html, /data-quota-window="weekly-fable"/, "Fable's own weekly cap is nearly spent, so it is the reading")
-  assert.match(html, /data-remaining="10"/)
-})
-
-test("the gauge is a dial whose needle and lit arc stand at the reading", () => {
-  const html = render(NewThreadAgentMarks, {})
-  const gauge = html.slice(html.indexOf("data-fuel-gauge"))
-  assert.match(gauge, /data-gauge-track=""/)
-  assert.match(gauge, /data-gauge-level=""/)
-  assert.match(gauge, /data-gauge-needle=""/)
-  assert.match(gauge, /data-gauge-hub=""/)
-})
-
-test("a provider with NO DATA renders no gauge at all", () => {
-  // "if there's no data available for a given agent, then it should just be entirely hidden instead of
-  // showing an em dash" (maintainer 2026-08-19). An em dash spent a readout's worth of space saying a
-  // readout was missing.
-  const none = render(NewThreadAgentMarks, {}, client({ quota: false }))
-  assert.doesNotMatch(none, /data-quota-gauge/)
-  assert.doesNotMatch(none, /—/, "no em dash anywhere")
-})
-
-test("the marks' wrapper draws nothing when neither mark has anything to show", () => {
+test("the marks' wrapper draws nothing when the plug has nothing to ask", () => {
   // It carries a margin, so an empty one would still push whatever follows it.
   const html = render(AgentMarks, { side: "top" })
   assert.match(html, /<div data-agent-marks="" class="[^"]*empty:hidden[^"]*"><\/div>/)

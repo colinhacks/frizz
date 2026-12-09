@@ -44,6 +44,7 @@ import { EdgeKnob } from "./EdgeKnob.tsx"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
 import { useShortcutContext } from "../lib/shortcutContext.ts"
 import { RestartFrizzButton } from "./RestartFrizzButton.tsx"
+import { QuotaGauge } from "./QuotaBar.tsx"
 
 // THE PROJECT RAIL — every project on this machine as one icon square, always on screen.
 //
@@ -1259,18 +1260,20 @@ export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
 }
 
 /**
- * THE RAIL'S FOOT: reload, then Settings, pinned under the scrolling band as the house is pinned over it.
+ * THE RAIL'S FOOT: usage, reload, then Settings, pinned under the scrolling band as the house is pinned over it.
  *
  * The gear is LAST, in the window's bottom-left corner. Reload sits above it and is always drawn
- * (RestartFrizzButton), grayed while there is nothing to install. A hairline sets the two apart from the list, as the one under the
- * house does at the top, so the column reads house │ projects │ controls.
+ * (RestartFrizzButton), grayed while there is nothing to install, and the usage gauge above that (QuotaBar.tsx),
+ * which is always drawn too. All three are the machine's, not a project's. A hairline sets them apart from the
+ * list, as the one under the house does at the top, so the column reads house │ projects │ controls.
  *
  * Rendered only while the rail actually shows. The rail stays MOUNTED below 800px and on a phone (hidden
  * by its classes, so a narrower window does not rebuild it), and those are the widths where the status
- * row draws its own reload and gear; drawing them here too would mount a second update control, with its
- * own click state and its own failure card, inside a hidden column. It stays mounted on the `/` grid too
- * (routes.tsx RootLayout hides its wrapper), and there the foot must be gone for another reason: the
- * reload button's panels are portaled, so a failure card opened here would float over the grid.
+ * row draws its own usage, reload and gear; drawing them here too would mount a second update control, with
+ * its own click state and its own failure card, and a second quota poll, inside a hidden column. It stays
+ * mounted on the `/` grid too (routes.tsx RootLayout hides its wrapper), and there the foot must be gone for
+ * another reason: the reload button's and the gauge's panels are portaled, so a card opened here would float
+ * over the grid.
  *
  * The gear opens Settings through the store, which App hosts. Every page that draws a showing rail is an
  * App page — a board, the Console, a thread full screen — since the rail is hidden on the `/` grid and on a
@@ -1286,6 +1289,7 @@ function RailFoot({ labeled }: { labeled: boolean }) {
     <div data-rail-foot className={`flex w-full shrink-0 flex-col ${labeled ? "px-2" : "items-center"}`}>
       <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "my-2 w-full" : "my-2.5 w-6"}`} />
       <div className={labeled ? "flex w-full flex-col gap-0.5" : "flex flex-col items-center gap-2"}>
+        <QuotaGauge placement={labeled ? "sidebar" : "rail"} />
         <RestartFrizzButton placement={labeled ? "sidebar" : "rail"} />
         {/* Labeled, the tooltip is for the shortcut: the row already says "Settings". */}
         <Tooltip side="right" label="Settings" shortcut={shortcutHint("settings", keys)}>
