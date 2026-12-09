@@ -49,8 +49,9 @@ export interface AntigravityKnownCalls {
   open: Array<{ id: string; name: string; background: boolean; inOpenTurn: boolean }>
   /** The agent armed a `schedule` of its own: a timer inside the `agy` process, which ends with it. */
   scheduled: boolean
-  /** The newest turn dispatched a sub-agent (or messaged one), and no turn has started since. */
-  subAgentsMayRun: boolean
+  /** When the newest sub-agent dispatch (or message to one) was made, if no turn the agent started by
+   *  itself, which is where a report lands, has begun since; otherwise null. */
+  unreportedSubAgentAt: string | null
 }
 
 // What a hibernation would kill that a call's result does not show. Measured on this Mac's 105
@@ -58,8 +59,10 @@ export interface AntigravityKnownCalls {
 // ends (open for up to 13 days, a dev server), so an open call is a running command. `invoke_subagent`
 // answers in about a second (42 of 42) and the child reports later, either into the turn that is still
 // running or as a turn the agent starts by itself; nothing names which child a report came from. So a
-// sub-agent dispatched in the newest turn may still be working until a later turn has started, which is
-// where its report would land. `send_message` wakes a child that already exists, so it counts as well.
+// sub-agent may still be working until a turn the agent started by itself follows its dispatch: a turn
+// the person started proves nothing about it. With several children, the first report clears them all,
+// the one reading this file cannot tell apart. `send_message` wakes a child that already exists, so it
+// counts as a dispatch.
 const SUB_AGENT_TOOLS = new Set(["Agent", "send_message"])
 
 /** The tool calls a transcript already holds. A bridge reattaching to a running agent starts from
@@ -67,23 +70,27 @@ const SUB_AGENT_TOOLS = new Set(["Agent", "send_message"])
  *  replays for a call that has its result is not a new call. */
 export function antigravityToolCalls(path: string): AntigravityKnownCalls {
   let text: string
-  try { text = readFileSync(path, "utf8") } catch { return { settled: [], open: [], scheduled: false, subAgentsMayRun: false } }
+  try { text = readFileSync(path, "utf8") } catch { return { settled: [], open: [], scheduled: false, unreportedSubAgentAt: null } }
   const settled: string[] = []
   const open = new Map<string, { id: string; name: string; background: boolean; turn: number }>()
   let turn = 0
   let turnOpen = false
   let scheduled = false
-  let subAgentTurn = -1
+  let subAgentAt: string | null = null
+  let woken = false
   for (const line of text.split("\n")) {
-    if (!line.includes('"tool-call"') && !line.includes('"tool-result"') && !line.includes('"turn-start"') && !line.includes('"turn-end"')) continue
+    if (!line.includes('"tool-call"') && !line.includes('"tool-result"') && !line.includes('"turn-start"') && !line.includes('"turn-end"') && !line.includes('"synthetic"')) continue
     const rec = parseAcpRecord(line)
     if (!rec) continue
-    if (rec.kind === "turn-start") { turn++; turnOpen = true }
+    // The bridge writes a synthetic user message right before the turn-start of a turn the agent began.
+    if (rec.kind === "user-message") { woken = (rec as { synthetic?: unknown }).synthetic === true; continue }
+    if (rec.kind === "turn-start") { turn++; turnOpen = true; if (woken) subAgentAt = null; woken = false }
     else if (rec.kind === "turn-end") turnOpen = false
     else if (rec.kind === "tool-call") {
       open.set(rec.id, { id: rec.id, name: rec.name, background: (rec.input as { run_in_background?: unknown } | null | undefined)?.run_in_background === true, turn })
       if (rec.name === "schedule") scheduled = true
-      if (SUB_AGENT_TOOLS.has(rec.name)) subAgentTurn = turn
+      // A dispatch with no readable time still holds: the bridge reads an unparseable instant as recent.
+      if (SUB_AGENT_TOOLS.has(rec.name)) subAgentAt = rec.at ?? ""
     }
     else if (rec.kind === "tool-result") { open.delete(rec.id); settled.push(rec.id) }
   }
@@ -91,7 +98,7 @@ export function antigravityToolCalls(path: string): AntigravityKnownCalls {
     settled,
     open: [...open.values()].map(({ turn: madeIn, ...call }) => ({ ...call, inOpenTurn: turnOpen && madeIn === turn })),
     scheduled,
-    subAgentsMayRun: subAgentTurn === turn,
+    unreportedSubAgentAt: subAgentAt,
   }
 }
 

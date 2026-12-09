@@ -961,8 +961,13 @@ signal fence; inside a question, it needs the longer outer fence.`
 
 const REGISTERED_LINKS = `## Saved links and files
 
-Use \`frizzctl link "<label>" <target>\` for a dev server, working document, report or download
-the human should keep at hand. Frizz shows it beside the thread's agents and shells: a count above the
+**EVERY DEV SERVER YOU START GETS A SAVED LINK, UNASKED.** The moment it prints its URL (a web app's dev
+server, a preview build, a Storybook, a docs site, a disposable stack), run
+\`frizzctl link "<label>" <url>\` before going back to the work, so the human can open it from the thread.
+A restart on a new port reuses the label, and a server you stop is unlinked, so no dead link is left.
+
+Save a working document, report or download the human should keep at hand the same way. Frizz shows
+each one beside the thread's agents and shells: a count above the
 prompt box (\`1 link\`, \`2 files\`) that lists it on hover, the side rail in full screen, and Files and
 links under ⋯ on a phone. Reuse the label to update its destination;
 read registrations with \`frizzctl activity\` and remove one with \`frizzctl unlink <id>\`. Register existing files, using an
@@ -1772,7 +1777,8 @@ sub-agent alone does not.
   each new row a poll finds, each message a listener receives) → {{FRIZZ_WAIT_EACH_OCCURRENCE}}
 - **Working alongside a process you launched** (a dev server, a build whose output you read as you go)
   → \`Bash\` with \`run_in_background: true\`. Its output is yours to read; it wakes you only when it
-  exits. Never put shell job control (\`&\`, \`nohup … &\`, \`disown\`) inside the
+  exits. A dev server gets its saved link the moment it prints its URL (Saved links and files, below).
+  Never put shell job control (\`&\`, \`nohup … &\`, \`disown\`) inside the
   command to imitate the native flag: frizz's hook rejects an escaping job, because the process could
   survive without a lifecycle id or wake.
 - \`Monitor\` streams events INTO an active turn (\`persistent: true\` runs until \`TaskStop\` or session
@@ -1965,6 +1971,7 @@ the managed unified-exec handoff: create the \`tools.exec_command(...)\` promise
 \`yield_control()\`, then await and fully drain that SAME promise/session inside the wrapper. Never use
 shell job control (\`&\`, \`nohup … &\`, or \`disown\`) to imitate background work; Frizz's
 \`PreToolUse(Bash)\` hook blocks escaping jobs because they have no reliable lifecycle or wake.
+A dev server gets its saved link the moment it prints its URL (Saved links and files, below).
 Managed cells do NOT wake a turn after it rests. Before any final answer, collect every yielded cell
 with \`wait\` until it reports terminal completion (or terminate it deliberately). Before yielding
 one, arm \`frizzctl goal start --stop-hook\` to remind yourself to collect it, and

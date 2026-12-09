@@ -241,6 +241,8 @@ interface Live {
   ending: boolean
   /** The launch flag no longer matches the thread's mode; the agent restarts once its turn is over. */
   restartOwed: boolean
+  /** Profile changes on the wire (`applyProfile`). A hibernation in the middle of one would fail it. */
+  configuring: number
 }
 
 /** What to tell someone signed out. `command` is how they run this `agy` in a terminal: `agy`, or the full
@@ -257,6 +259,11 @@ const USAGE_TIMEOUT_MS = 20_000
 const MODEL_FAILURE_MS = 30_000
 const QUOTA_FAILURE_MS = 2 * 60_000
 const DEFAULT_CANCEL_WAIT_MS = 15_000
+// How long a sub-agent with no report after it keeps its thread from hibernating. A report can land inside
+// the dispatching turn, and nothing marks it there, so without a bound a thread whose children all
+// reported in-turn would never hibernate (13 of 105 transcripts on 2026-12-09). The longest dispatching
+// turn on record ran 2h12m; a child silent for a day is gone or long done.
+const SUB_AGENT_HOLD_MS = 24 * 60 * 60_000
 const DEFAULT_QUIET_MS = 2_000
 const DEFAULT_IDLE_MS = 5 * 60_000
 const SETTLED_KEPT = 400
@@ -436,7 +443,7 @@ export class AntigravityBridge {
     live = {
       slug, sessionId, cwd, conn, init, agySessionId: "", writer, nonce: randomUUID().slice(0, 8), bypass,
       wanted: { modelId: input.modelId ?? null, effort: input.effort ?? null, permissionMode: input.permissionMode ?? null },
-      messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false,
+      messageSeq: 0, cards: new Map(), held: [], requeued: 0, cardsRaised: 0, tools: new Map(), commands: [], settled: [], answers: new Map(), exited: false, detaching: false, ending: false, restartOwed: false, configuring: 0,
     }
     const current = live
     void conn.exited.then(() => this.onExit(current))
@@ -582,6 +589,11 @@ export class AntigravityBridge {
    *  resets the level to that model's own default. Returns a note for each one the agent refused; the
    *  thread runs on, on what the agent kept, and the note says what that is. */
   private async applyProfile(live: Live, profile: AntigravityProfile): Promise<string[]> {
+    live.configuring++
+    try { return await this.applyProfileNow(live, profile) } finally { live.configuring-- }
+  }
+
+  private async applyProfileNow(live: Live, profile: AntigravityProfile): Promise<string[]> {
     const problems: string[] = []
     const attempt = async (configId: "model" | "thought_level" | "mode", value: string, describe: (message: string) => string): Promise<void> => {
       try { await this.setOption(live, configId, value) } catch (err) {
@@ -805,11 +817,16 @@ export class AntigravityBridge {
     if (live.turn) return "turn-in-flight"
     if (live.cards.size > 0) return "awaiting-a-human"
     if (live.held.length > 0) return "undelivered-input"
+    if (live.configuring > 0) return "turn-in-flight"
     for (const tool of live.tools.values()) if (!tool.done) return tool.background ? "background-shells" : "turn-in-flight"
     const calls = antigravityToolCalls(live.writer.path)
     if (calls.open.some((call) => call.background)) return "background-shells"
     if (calls.scheduled) return "agent-schedule"
-    if (calls.subAgentsMayRun) return "sub-agents"
+    if (calls.unreportedSubAgentAt !== null) {
+      const at = Date.parse(calls.unreportedSubAgentAt)
+      const nowMs = (this.options.now?.() ?? new Date()).getTime()
+      if (!Number.isFinite(at) || nowMs - at < SUB_AGENT_HOLD_MS) return "sub-agents"
+    }
     return undefined
   }
 
