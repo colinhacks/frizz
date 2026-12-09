@@ -16,7 +16,8 @@ import { frizzPaths } from "@frizz/server/frizz-paths";
 //
 //   · macOS   a LaunchAgent in ~/Library/LaunchAgents, loaded into the gui/<uid> domain.
 //   · Linux   a systemd user unit; with lingering on (`loginctl enable-linger`) it starts at boot
-//             without a login, which is the one step that needs root, so it is printed, not run.
+//             without a login and survives a logout, which is the one step that needs root, so it is
+//             printed, not run.
 //   · Windows a Task Scheduler task with a logon trigger, falling back to the Startup folder when the
 //             account may not create one.
 //
@@ -182,13 +183,11 @@ export function systemdUnit(spec: ServiceSpec): string {
   const env = Object.entries(spec.env).map(([key, value]) => `Environment=${systemdQuote(`${key}=${value}`)}`).join("\n");
   return `[Unit]
 Description=Frizz, the local console for coding agents
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=simple
 ExecStart=${serviceArgv(spec).map(systemdQuote).join(" ")}
-WorkingDirectory=${systemdQuote(spec.home)}
+WorkingDirectory=%h
 ${env}
 Restart=on-failure
 RestartSec=10
@@ -199,15 +198,23 @@ WantedBy=default.target
 `;
 }
 
-/** cmd's quoting for one argument, as VBScript's `Run` hands the line to it. */
+/**
+ * One argument as the C runtime splits a command line (CommandLineToArgvW): quotes around a value with a
+ * space or a quote, a quote inside escaped, and the backslashes before a quote, or before the closing one,
+ * doubled so they stay backslashes. `WshShell.Run` also expands `%VAR%`, which a path Frizz writes here
+ * (node, npx, a bin) does not carry.
+ */
 function windowsQuote(value: string): string {
-  return /[\s"]/u.test(value) ? `"${value.replace(/"/gu, '\\"')}"` : value;
+  if (value && !/[\s"]/u.test(value)) return value;
+  return `"${value.replace(/(\\*)"/gu, '$1$1\\"').replace(/(\\+)$/u, "$1$1")}"`;
 }
 
 /**
  * The launcher is a console program, and Task Scheduler opens a console window for one on the desktop of
  * whoever is signed in. `WScript.Shell.Run` with window style 0 starts it with no window, and waiting on
- * it hands its exit code back, so the task's restart-on-failure still sees a crash.
+ * it keeps the task running for as long as the board does, with the board's exit code as its result.
+ * The task's RestartOnFailure is set, but Task Scheduler is documented to retry an action that fails to
+ * START, not one that exits non-zero, so nothing here promises a crashed board comes back on Windows.
  */
 export function windowsLauncherScript(spec: ServiceSpec): string {
   const line = serviceArgv(spec).map(windowsQuote).join(" ").replace(/"/gu, '""');
@@ -331,7 +338,10 @@ export async function installService(
     const path = systemdUnitPath(home, env);
     write(path, systemdUnit(spec));
     await exec("systemctl", ["--user", "daemon-reload"]);
-    await exec("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT]);
+    // Not `enable --now`: it exits 0 on a unit systemd refuses to start, and leaves a unit that is already
+    // running on its old ExecStart after a reinstall. A restart starts it either way, and fails loudly.
+    await exec("systemctl", ["--user", "enable", SYSTEMD_UNIT]);
+    await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]);
     const lines = [
       `installed the systemd user unit ${SYSTEMD_UNIT}: Frizz starts with your user session and restarts if it crashes`,
       `unit: ${path}`,
@@ -339,8 +349,10 @@ export async function installService(
     ];
     const user = env.USER ?? userInfo().username;
     const linger = await exec("loginctl", ["show-user", user, "--property=Linger", "--value"]).catch(() => undefined);
-    if (linger && linger.stdout.trim() !== "yes")
-      lines.push(`to start it at boot without logging in, run once: sudo loginctl enable-linger ${user}`);
+    // Without lingering, systemd ends the user manager at logout, and every process in it with it: the
+    // board AND the agents' daemons, which KillMode=process does not protect from that.
+    if (linger?.stdout.trim() !== "yes")
+      lines.push(`warning: logging out stops Frizz and its running agents, and it starts only at login. To keep it running and start it at boot, run once: sudo loginctl enable-linger ${user}`);
     return { lines };
   }
 
@@ -355,7 +367,7 @@ export async function installService(
       await exec("schtasks", ["/Run", "/TN", WINDOWS_TASK_NAME]).catch(() => undefined);
       return {
         lines: [
-          `installed the scheduled task "${WINDOWS_TASK_NAME}": Frizz starts at every sign-in and restarts if it crashes`,
+          `installed the scheduled task "${WINDOWS_TASK_NAME}": Frizz starts at every sign-in`,
           `launcher: ${script}`,
         ],
       };
@@ -367,7 +379,7 @@ export async function installService(
       await exec("wscript.exe", ["//B", "//Nologo", startup]).catch(() => undefined);
       return {
         lines: [
-          `the scheduled task could not be created (${errorText(error)}), so Frizz starts from the Startup folder instead: at every sign-in, without a restart after a crash`,
+          `the scheduled task could not be created (${errorText(error)}), so Frizz starts from the Startup folder instead, at every sign-in`,
           `launcher: ${startup}`,
         ],
       };

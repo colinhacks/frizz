@@ -87,12 +87,17 @@ test("the systemd unit restarts only on failure, kills only the board on stop, a
   assert.match(unit, /^WantedBy=default\.target$/mu);
   assert.match(unit, /^ExecStart="\/opt\/node\/bin\/node" "\/opt\/node\/lib\/npx-cli\.js" "--yes" "frizz" "--no-app"$/mu);
   assert.match(unit, /^Environment="LANG=odd\\"100%%"$/mu);
+  // WorkingDirectory= takes no quotes: a quoted path is "not absolute" and the whole unit fails to load.
+  assert.match(unit, /^WorkingDirectory=%h$/mu);
+  assert.doesNotMatch(unit, /network-online/u);
 });
 
 test("the Windows launcher runs hidden and hands the exit code back to the task", () => {
   const script = windowsLauncherScript({ ...spec, program: ["C:\\Program Files\\nodejs\\node.exe", "C:\\npm\\npx-cli.js", "--yes", "frizz"] });
   assert.match(script, /\.Run\("""C:\\Program Files\\nodejs\\node\.exe"" C:\\npm\\npx-cli\.js --yes frizz --no-app", 0, True\)/u);
   assert.match(script, /^WScript\.Quit /mu);
+  const tricky = windowsLauncherScript({ ...spec, program: ["C:\\a b\\", 'say "hi"', ""] });
+  assert.match(tricky, /\.Run\("""C:\\a b\\\\"" ""say \\""hi\\"""" """" --no-app", 0, True\)/u);
   const task = windowsTaskXml("C:\\state\\frizz-service.vbs", "BOX\\a");
   assert.match(task, /<LogonTrigger>[\s\S]*<UserId>BOX\\a<\/UserId>/u);
   assert.match(task, /<RestartOnFailure>/u);
@@ -116,8 +121,10 @@ test("installing on Linux enables the unit and says how to start it before a log
   const { deps, calls, written } = fake("linux");
   const report = await installService(spec.program, deps);
   assert.ok(written.has("/home/a/.config/systemd/user/frizz.service"));
-  assert.deepEqual(calls.slice(0, 2), ["systemctl --user daemon-reload", "systemctl --user enable --now frizz.service"]);
-  assert.match(report.lines.at(-1)!, /sudo loginctl enable-linger a/u);
+  assert.deepEqual(calls.slice(0, 3), ["systemctl --user daemon-reload", "systemctl --user enable frizz.service", "systemctl --user restart frizz.service"]);
+  assert.match(report.lines.at(-1)!, /^warning: logging out stops Frizz.*sudo loginctl enable-linger a$/u);
+  const refused = fake("linux", { fail: (file, args) => file === "systemctl" && args[1] === "restart" });
+  await assert.rejects(installService(spec.program, refused.deps));
 });
 
 test("on Windows an account refused a scheduled task gets the Startup folder instead", async () => {
