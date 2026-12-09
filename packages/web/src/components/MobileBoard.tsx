@@ -939,9 +939,10 @@ export function MobileBoard() {
   const all = useLabelFiltered(useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))), labelFilter)
   const { queueOrder, phoneQueueShow, questionsRow } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
-  // Every open question the feed draws, as the desktop row counts them: off the board itself, with no label
-  // filter, since the feed takes none (QuestionsFeed).
-  const questionCount = useMemo(() => openQuestionCount(boardThreads), [boardThreads])
+  // Every open question the feed draws, as the desktop row counts them: off the board itself, through the header's
+  // label filter, which narrows the tab as it does the other lists (QuestionsFeed).
+  const questionThreads = useLabelFiltered(boardThreads, labelFilter)
+  const questionCount = useMemo(() => openQuestionCount(questionThreads), [questionThreads])
   // Drawn while the experiment is on, and while its address is open even if it is not, so the open tab is in the bar.
   const questionsTab = questionsRow || tab === "questions"
 
@@ -1261,7 +1262,7 @@ export function MobileBoard() {
         ) : !board ? null : tab === "questions" ? (
           <>
             <QuestionsFeed phone />
-            {questionCount === 0 ? <EmptyBand label="No open questions." /> : null}
+            {questionCount === 0 ? <EmptyBand label={filtering ? filteredEmptyLine(labelFilter) : "No open questions."} /> : null}
           </>
         ) : tab === "queue" ? (
           <>
