@@ -60,6 +60,21 @@ function isUnder(real: string, root: string): boolean {
  */
 export type LocalFileRoot = string | ((real: string) => boolean)
 
+// A worker edits in a worktree inside the project (`.frizz/worktrees/<slug>/`, or the harness's
+// `.claude/worktrees/<slug>/`), lands the branch and removes the checkout, so every file its transcript
+// names is gone while the same file sits at the same path in the project checkout. Only a worktree whose
+// directory no longer exists maps there: a file deleted inside a live worktree stays not found. The
+// mapped path goes through the same realpath and root gate as any other.
+const WORKTREE_PATH = /^(.+?)[\\/](\.(?:frizz|claude)[\\/]worktrees[\\/][^\\/]+)[\\/](.+)$/
+
+export function removedWorktreeCounterpart(path: string): string | null {
+  const match = WORKTREE_PATH.exec(path)
+  if (!match) return null
+  const [, checkout, worktree, rest] = match
+  if (existsSync(join(checkout, worktree))) return null
+  return join(checkout, rest)
+}
+
 // Canonicalize before containment so a symlink below a trusted root cannot smuggle a path outside.
 // Files only; readers, watchers and openers share the caller's trusted roots.
 // The image proxy has its own, deliberately path-unconfined resolver.
@@ -67,7 +82,10 @@ export function resolveLocalFile(rawPath: string, roots: readonly LocalFileRoot[
   rawPath = normalizeLocalPath(rawPath)
   if (!isAbsolute(rawPath)) throw new Error("Local path must be absolute")
   let real: string
-  try { real = nativeRealpath(rawPath) } catch { throw new Error("Local file was not found") }
+  try { real = nativeRealpath(rawPath) } catch {
+    const landed = removedWorktreeCounterpart(rawPath)
+    try { real = nativeRealpath(landed ?? rawPath) } catch { throw new Error("Local file was not found") }
+  }
   if (!roots.some((root) => typeof root === "string" ? isUnder(real, root) : root(real))) throw new Error("Local file is outside Frizz's trusted roots")
   try {
     if (!statSync(real).isFile()) throw new Error("Local path is not a regular file")

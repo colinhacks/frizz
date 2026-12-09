@@ -475,3 +475,29 @@ test("a watch attaches exactly where the read is allowed, and a decoy .md arms n
   assert.throws(() => resolveWatchableLocalFile(join(root, "decoy.md"), [root]), /not a Markdown file/)
   assert.throws(() => resolveWatchableLocalFile(join(outside, "other.ts"), [root]), /trusted roots/)
 })
+
+test("a file in a removed worktree reads from the project checkout; one deleted in a live worktree stays gone", () => {
+  const project = realpathSync(mkdtempSync(join(tmpdir(), "frizz-local-worktree-")))
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "frizz-local-worktree-outside-")))
+  mkdirSync(join(project, "src"), { recursive: true })
+  writeFileSync(join(project, "src", "app.ts"), "landed\n")
+  writeFileSync(join(project, "notes.md"), "# Notes\n")
+  const removed = (kind: string, rest: string) => join(project, kind, "worktrees", "gone-branch", rest)
+
+  // The worktree a worker landed and removed: its transcript's paths open the checkout's copy.
+  assert.equal(readLocalTextFile(removed(".frizz", "src/app.ts"), [project]).path, join(project, "src", "app.ts"))
+  assert.equal(readLocalTextFile(removed(".claude", "src/app.ts"), [project]).text, "landed\n")
+  assert.equal(readLocalMarkdown(removed(".frizz", "notes.md"), [project]).markdown, "# Notes\n")
+  assert.equal(resolveOpenableFile(removed(".frizz", "src/app.ts"), project, [project]), join(project, "src", "app.ts"))
+  // Gone from the checkout too: still not found.
+  assert.throws(() => resolveLocalFile(removed(".frizz", "src/missing.ts"), [project]), /was not found/)
+
+  // A live worktree whose file was deleted there is not the checkout's file.
+  const live = join(project, ".frizz", "worktrees", "live-branch")
+  mkdirSync(live, { recursive: true })
+  assert.throws(() => resolveLocalFile(join(live, "src", "app.ts"), [project]), /was not found/)
+
+  // The mapped path passes the same root gate: a checkout outside the roots stays refused.
+  writeFileSync(join(outside, "secret.ts"), "no")
+  assert.throws(() => resolveLocalFile(join(outside, ".frizz", "worktrees", "x", "secret.ts"), [project]), /trusted roots/)
+})
