@@ -160,3 +160,12 @@ export function usePromptBoxSends(): boolean {
   const composer = useContext(ComposerSendContext)
   return useSyncExternalStore(composer?.subscribe ?? never, composer?.present ?? absent, absent)
 }
+
+/** The surface's prompt box send, the phone bar's included (`reply`), or null where no prompt box is
+ *  mounted. The phone's answer sheet sends through it, and draws its note box (that box's draft) only
+ *  when there is one. */
+export function usePromptBoxReply(): ComposerSendHandle | null {
+  const reply = useContext(SendScopeContext)?.reply ?? null
+  const present = useSyncExternalStore(reply?.subscribe ?? never, reply?.present ?? absent, absent)
+  return present ? reply : null
+}

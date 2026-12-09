@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import type { AskedOption, RegisteredQuestionView } from "@frizz/shared"
 import { useBackDismiss } from "../lib/backDismiss.ts"
@@ -8,7 +8,7 @@ import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 import { draftKey, useDraft, useProjectDir, useThreadSessionId } from "../lib/drafts.ts"
 import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
-import { SendScopeContext, type ComposerSendHandle } from "../lib/sendScope.tsx"
+import { usePromptBoxReply } from "../lib/sendScope.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
@@ -285,11 +285,14 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
         onFocus={() => {
           if (!multi) a.onText(step.q, step.path, false, text)
         }}
-        className="block max-h-[40vh] w-full resize-none overflow-y-auto rounded-[12px] border border-border-strong bg-bg px-3 py-[11px] text-[16px] leading-[22px] text-fg outline-none placeholder:text-faint focus:border-fg/40"
+        className={SHEET_TEXTAREA}
       />
     </div>
   )
 }
+
+/** The sheet's text box, for an answer typed in and for the note under the review: one look for both. */
+const SHEET_TEXTAREA = "block max-h-[40vh] w-full resize-none overflow-y-auto rounded-[12px] border border-border-strong bg-bg px-3 py-[11px] text-[16px] leading-[22px] text-fg outline-none placeholder:text-faint focus:border-fg/40"
 
 /** A SECRET step's box: a password field, so the phone keyboard neither predicts nor learns what is
  *  pasted, and its value stays in the answering state's memory (RegisteredQuestionCards). No autofocus,
@@ -381,15 +384,6 @@ function ReviewStep({ a, steps, onChange }: { a: RegisteredAnswering; steps: rea
   )
 }
 
-/** The prompt box's send, when the surface has one (lib/sendScope `reply`). */
-function usePromptBoxReply(): ComposerSendHandle | null {
-  const handle = useContext(SendScopeContext)?.reply ?? null
-  const present = useSyncExternalStore(handle?.subscribe ?? noSubscribe, handle?.present ?? absent, absent)
-  return present ? handle : null
-}
-const noSubscribe = () => () => {}
-const absent = () => false
-
 /** THE NOTE IS THE PROMPT BOX'S DRAFT, edited from here (the approved mockup drew it; the desktop's box
  *  is the same note, its placeholder "Add a note to send with your answer…"). One draft, so words typed
  *  in the bar before opening the sheet show here, and a note written here is still in the bar if the sheet
@@ -417,7 +411,7 @@ function ReviewNote({ slug }: { slug: string }) {
         placeholder="Add a note…"
         aria-label="Note to send with the answers"
         onChange={(e) => setDraft(joinComposerValue(e.target.value, attachments.map((attachment) => attachment.path)))}
-        className="block max-h-[40vh] w-full resize-none overflow-y-auto rounded-[12px] border border-border-strong bg-bg px-3 py-[11px] text-[16px] leading-[22px] text-fg outline-none placeholder:text-faint focus:border-fg/40"
+        className={SHEET_TEXTAREA}
       />
     </div>
   )
