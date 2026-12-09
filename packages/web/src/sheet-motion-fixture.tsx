@@ -2,8 +2,9 @@ import { useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import "./styles.css"
-import { MobileBottomSheet } from "./components/MobileBottomSheet.tsx"
+import { MobileBottomSheet, SheetPageTitle } from "./components/MobileBottomSheet.tsx"
 import { SheetPresence } from "./lib/sheetMotion.tsx"
+import { Dialog } from "./components/ui/Dialog.tsx"
 
 // One phone bottom sheet with its real motion (lib/sheetMotion.tsx): it rises, leaves inside
 // <SheetPresence>, and closes on a swipe down. `?refuse` makes its owner refuse every close, as a comment
@@ -58,4 +59,126 @@ function Fixture() {
   )
 }
 
-createRoot(document.getElementById("root")!).render(<Fixture />)
+// `?pages`: a sheet that pages, as the push sheet does from its project list to a project: a short list
+// whose rows step on to a taller page, and that page's ‹ back. Driven by sheetMotion.e2e.test.ts.
+function PagesFixture() {
+  const [open, setOpen] = useState(false)
+  const [page, setPage] = useState<"list" | "detail">("list")
+  return (
+    <div className="min-h-screen bg-bg p-4 text-fg">
+      <button type="button" data-open-sheet className="rounded border border-border-strong px-3 py-2" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      <SheetPresence>
+        {open && (
+          <MobileBottomSheet title="Paging sheet" dataAttr="data-fixture-sheet" scrollKey={page} onRequestClose={() => setOpen(false)}>
+            {page === "list" ? (
+              <>
+                {/* A spinner, as a push in flight draws: an animation that never ends, which the leaving copy keeps. */}
+                <div className="flex items-center gap-2 px-[18px] pb-2 text-[18px] font-semibold">
+                  Unpushed
+                  <span data-fixture-spinner className="inline-block size-3 animate-spin rounded-full border-2 border-fg border-t-transparent" />
+                </div>
+                {["Hey API", "Hinalo"].map((name) => (
+                  <button type="button" key={name} data-fixture-step className="block h-[56px] w-full px-[18px] text-left" onClick={() => setPage("detail")}>
+                    {name}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <SheetPageTitle back={() => setPage("list")}>Hey API</SheetPageTitle>
+                {Array.from({ length: 7 }, (_, i) => (
+                  <div key={i} data-fixture-commit className="h-[62px] px-[18px] py-2">
+                    Commit {i + 1}
+                  </div>
+                ))}
+              </>
+            )}
+          </MobileBottomSheet>
+        )}
+      </SheetPresence>
+    </div>
+  )
+}
+
+// `?dialog`: the desktop's paging dialog (ui/Dialog with `scrollKey` and `onBack`), as a project's settings
+// page from their list to the icon's: the pages cross while the dialog glides to the new page's height.
+function DialogPagesFixture() {
+  const [open, setOpen] = useState(false)
+  const [page, setPage] = useState<"list" | "detail">("list")
+  return (
+    <div className="min-h-screen bg-bg p-4 text-fg">
+      <button type="button" data-open-dialog className="rounded border border-border-strong px-3 py-2" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      <SheetPresence>
+        {open && (
+          <Dialog open onOpenChange={setOpen} title={page === "list" ? "Settings" : "Icon"} scrollKey={page} onBack={page === "detail" ? () => setPage("list") : undefined} className="w-[440px] max-h-[82vh]">
+            {page === "list" ? (
+              <button type="button" data-fixture-step className="block h-[44px] w-full px-4 text-left" onClick={() => setPage("detail")}>
+                Icon
+              </button>
+            ) : (
+              Array.from({ length: 6 }, (_, i) => (
+                <div key={i} data-fixture-icon className="h-[44px] px-4 py-3">
+                  Icon {i + 1}
+                </div>
+              ))
+            )}
+          </Dialog>
+        )}
+      </SheetPresence>
+    </div>
+  )
+}
+
+// `?swap`: a flow that draws a DIFFERENT dialog for each step, as Schedules (list, then form) or a project's
+// settings and then its notes folder do, swapped in one <SheetPresence>: the form grows out of the list.
+function DialogSwapFixture() {
+  const [view, setView] = useState<"closed" | "list" | "form">("closed")
+  return (
+    <div className="min-h-screen bg-bg p-4 text-fg">
+      <button type="button" data-open-dialog className="rounded border border-border-strong px-3 py-2" onClick={() => setView("list")}>
+        Open
+      </button>
+      {/* A component per step, as the real flows have: React swaps one dialog for the other rather than updating one. */}
+      <SheetPresence>
+        {view === "list" ? <SwapList close={() => setView("closed")} next={() => setView("form")} /> : view === "form" ? <SwapForm close={() => setView("closed")} back={() => setView("list")} /> : null}
+      </SheetPresence>
+    </div>
+  )
+}
+
+function SwapList({ close, next }: { close: () => void; next: () => void }) {
+  return (
+    <Dialog open onOpenChange={close} title="Schedules" className="w-[440px] max-h-[82vh]">
+      <button type="button" data-fixture-step className="block h-[44px] w-full px-4 text-left" onClick={next}>
+        New schedule
+      </button>
+      {/* `&long`: a list that scrolls, so the copy that leaves must leave from where it was read. */}
+      {new URLSearchParams(location.search).has("long")
+        ? Array.from({ length: 30 }, (_, i) => (
+            <div key={i} data-fixture-schedule className="h-[44px] px-4 py-3">
+              Schedule {i + 1}
+            </div>
+          ))
+        : null}
+    </Dialog>
+  )
+}
+
+function SwapForm({ close, back }: { close: () => void; back: () => void }) {
+  return (
+    <Dialog open onOpenChange={close} title="New schedule" onBack={back} className="w-[640px] max-h-[82vh]">
+      {Array.from({ length: 6 }, (_, i) => (
+        <div key={i} data-fixture-field className="h-[44px] px-4 py-3">
+          Field {i + 1}
+        </div>
+      ))}
+    </Dialog>
+  )
+}
+
+const mode = new URLSearchParams(location.search)
+createRoot(document.getElementById("root")!).render(mode.has("pages") ? <PagesFixture /> : mode.has("dialog") ? <DialogPagesFixture /> : mode.has("swap") ? <DialogSwapFixture /> : <Fixture />)

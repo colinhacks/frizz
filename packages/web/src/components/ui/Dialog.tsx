@@ -3,7 +3,8 @@ import { ChevronLeft, X } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { dialogDefaultButton, enterTargetOf, isDefaultEnter, ownsEnter } from "../../lib/dialogDefault.ts"
 import { handleDialogEscape } from "../../lib/selectOverlay.ts"
-import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../../lib/sheetMotion.tsx"
+import { keepMovedFocus, PAGE_CROSS_FADE_DELAY_MS, PAGE_CROSS_MS, PAGE_CROSS_OUT_MS, releaseFocusFrom, SHEET_EASE, useDialogPhase, usePageCrossing, type SheetPhase } from "../../lib/sheetMotion.tsx"
+import { prefersReducedMotion } from "../../lib/sheet.ts"
 import { Z_DIALOG } from "../../lib/layers.ts"
 
 // Centered modal dialog on Radix. Dark scrim, elevated panel with a soft shadow and a titled
@@ -69,6 +70,9 @@ export function Dialog({
   // `style.height`), keeps it.
   const glides = style?.height === undefined && !/(^|[\s:])h-/.test(className)
   useGlideHeight(panel, glides)
+  // A new page crosses the old one, which the keyed body below has already dropped by the time an effect runs.
+  usePageCrossing(scrollKey ?? "one", { scroller: () => panel?.querySelector<HTMLElement>(":scope > [data-dialog-body]") ?? null, active: phase === "open" })
+  useMorphFromDropped(panel, phase)
   // What held the focus as the dialog opened: Radix asks onOpenAutoFocus before it moves the focus in.
   const openerRef = useRef<Element | null>(null)
   useEffect(() => {
@@ -147,6 +151,74 @@ export function Dialog({
   )
 }
 
+/** An open dialog dropped in the commit now running, as it last stood (useMorphFromDropped). */
+let droppedPanel: { width: number; height: number; inner: { width: number; height: number }; parts: { el: HTMLElement; scrollTop: number }[] } | null = null
+
+/**
+ * ONE DIALOG SWAPPED FOR ANOTHER GROWS OR SHRINKS INTO IT. A flow that draws a different dialog for each step
+ * (a list, then its form; a project's settings, then its notes folder's browser) already keeps the scrim and
+ * puts the new panel in the old one's place (lib/sheetMotion useDialogPhase), but the panel changed size in
+ * one frame and its contents cut. Now the dialog that arrives starts at the size of the one it replaced and
+ * eases to its own, still centered, while a copy of the old contents fades out over it and its own fade up:
+ * the same crossing a dialog's own pages make (usePageCrossing). Reduced motion: the contents cross-fade and
+ * the size does not ease.
+ *
+ * The old dialog is measured and copied as it unmounts: its layout effect's cleanup runs before React takes
+ * its panel out of the page. The new one finds it in its first layout effect, which runs after every
+ * removal of the same commit, and uses it once its panel is drawn (Radix's portal draws it a pass later).
+ */
+function useMorphFromDropped(panel: HTMLDivElement | null, phase: SheetPhase) {
+  const phaseRef = useRef(phase)
+  phaseRef.current = phase
+  const panelRef = useRef(panel)
+  panelRef.current = panel
+  const from = useRef<typeof droppedPanel>(null)
+  useLayoutEffect(() => {
+    from.current = droppedPanel
+    droppedPanel = null
+    return () => {
+      const el = panelRef.current
+      if (!el || phaseRef.current === "leaving") return
+      const rect = el.getBoundingClientRect()
+      const mine = { width: rect.width, height: rect.height, inner: { width: el.clientWidth, height: el.clientHeight }, parts: [...el.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !c.hasAttribute("data-page-leaving")).map((c) => ({ el: c.cloneNode(true) as HTMLElement, scrollTop: c.scrollTop })) }
+      droppedPanel = mine
+      queueMicrotask(() => {
+        if (droppedPanel === mine) droppedPanel = null
+      })
+    }
+  }, [])
+  useLayoutEffect(() => {
+    const old = from.current
+    if (!old || !panel || typeof panel.animate !== "function") return
+    from.current = null
+    try {
+      const reduced = prefersReducedMotion()
+      const ghost = document.createElement("div")
+      ghost.append(...old.parts.map((part) => part.el))
+      for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
+      ghost.setAttribute("aria-hidden", "true")
+      ghost.setAttribute("inert", "")
+      ghost.dataset.pageLeaving = ""
+      // Inside the panel's border, as its parts were: a box a border taller let a scrolled body sit lower.
+      Object.assign(ghost.style, { position: "absolute", left: "0", top: "0", width: `${old.inner.width}px`, height: `${old.inner.height}px`, display: "flex", flexDirection: "column", overflow: "hidden", pointerEvents: "none" })
+      const parts = [...panel.children].filter((c): c is HTMLElement => c instanceof HTMLElement)
+      panel.append(ghost)
+      // Each part as far down as it was read: a body scrolled to its foot leaves from its foot, not its top.
+      for (const part of old.parts) part.el.scrollTop = part.scrollTop
+      const animations = [ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" })]
+      for (const part of parts) animations.push(part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }))
+      const now = panel.getBoundingClientRect()
+      if (!reduced && (Math.abs(now.width - old.width) > 1 || Math.abs(now.height - old.height) > 1)) {
+        animations.push(panel.animate([{ width: `${old.width}px`, height: `${old.height}px` }, { width: `${now.width}px`, height: `${now.height}px` }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }))
+      }
+      void Promise.all(animations.map((a) => a.finished)).then(() => ghost.remove(), () => ghost.remove())
+    } catch (error) {
+      panel.querySelector(":scope > [data-page-leaving]")?.remove()
+      console.warn("[frizz] dialog morph skipped", error)
+    }
+  }, [panel])
+}
+
 /**
  * THE DIALOG GLIDES TO ITS NEW HEIGHT. It is centered with an auto height, so a page or a row that changed its
  * height snapped the panel half that much up and half down in one frame: the project settings paging from
@@ -175,6 +247,8 @@ function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
       mutations.disconnect()
       mutations.observe(panel, { childList: true })
       for (const part of panel.children) {
+        // A page leaving (usePageCrossing) lies over the new one and is no part of the panel's height.
+        if (part instanceof HTMLElement && part.hasAttribute("data-page-leaving")) continue
         if (part instanceof HTMLElement && part.hasAttribute("data-dialog-body")) {
           mutations.observe(part, { childList: true })
           for (const child of part.children) resize.observe(child)
@@ -195,7 +269,7 @@ function useGlideHeight(panel: HTMLDivElement | null, enabled: boolean) {
       body = panel.querySelector<HTMLElement>(":scope > [data-dialog-body]")
       let natural = panel.offsetHeight - panel.clientHeight
       for (const part of panel.children) {
-        if (!(part instanceof HTMLElement)) continue
+        if (!(part instanceof HTMLElement) || part.hasAttribute("data-page-leaving")) continue
         natural += part === body ? contentHeight(part) : part.offsetHeight
       }
       const cap = Number.parseFloat(getComputedStyle(panel).maxHeight)
@@ -227,7 +301,10 @@ function contentHeight(body: HTMLElement): number {
   let bottom = 0
   for (const child of body.children) {
     if (!(child instanceof HTMLElement)) continue
-    bottom = Math.max(bottom, child.offsetTop - body.offsetTop + child.offsetHeight + Number.parseFloat(getComputedStyle(child).marginBottom))
+    // A body that moves (a page arriving, lib/sheetMotion usePageCrossing) carries a transform, which makes it
+    // its children's offset parent: their offsetTop is then from the body already.
+    const top = child.offsetParent === body ? child.offsetTop : child.offsetTop - body.offsetTop
+    bottom = Math.max(bottom, top + child.offsetHeight + Number.parseFloat(getComputedStyle(child).marginBottom))
   }
   return bottom || body.scrollHeight
 }

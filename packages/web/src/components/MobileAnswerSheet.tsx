@@ -4,7 +4,7 @@ import type { MessageAnswering, QuestionKind } from "../lib/questionBlocks.ts"
 import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { Z_MODAL } from "../lib/layers.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
-import { useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
+import { usePageCrossing, useSheetDrag, useSheetPhase } from "../lib/sheetMotion.tsx"
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 
 // ANSWERING ON A PHONE — one question at a time, in a sheet that slides up from the bottom.
@@ -68,6 +68,8 @@ export function MobileAnswerSheet({
   }, [onClose])
 
   const block = blocks[Math.min(step, blocks.length - 1)]
+  // Each question crosses the last, and the sheet eases to its height (lib/sheetMotion usePageCrossing).
+  usePageCrossing(String(block?.bi ?? "none"), { scroller: () => panel?.querySelector<HTMLElement>("[data-mobile-answer-body]") ?? null, active: phase === "open", resize: panel })
   if (!block) return null
   const last = step >= blocks.length - 1
   // PORTALED TO THE BODY, and not for tidiness. A `position: fixed` element resolves against the
