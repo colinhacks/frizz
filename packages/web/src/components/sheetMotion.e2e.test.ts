@@ -234,11 +234,18 @@ test("a sheet that pages eases to the new page's height and crosses the old page
       const g = el.querySelector("[data-page-leaving]")
       return g ? { hidden: g.getAttribute("aria-hidden"), inert: g.hasAttribute("inert") } : null
     })
+    // The copy lies over the live page's scroller while the panel resizes: the same top (each drifts sideways).
+    const over = () => page.$eval(SHEET, (el) => {
+      const g = el.querySelector("[data-page-leaving]")!.getBoundingClientRect()
+      const live = el.querySelector("[data-scroll-view]")!.getBoundingClientRect()
+      return Math.round(g.top - live.top)
+    })
     const list = await height()
     await page.tap("[data-fixture-step]")
     await sleep(90)
     const mid = await height()
     assert.deepEqual(await ghost(), { hidden: "true", inert: true }, "the list is drawn, inert, while it leaves")
+    assert.equal(await over(), 0, "over the new page, where the list was in the panel")
     await sleep(600)
     const detail = await height()
     assert.ok(detail > list + 200, `the project's page is taller (${list} → ${detail})`)
@@ -251,6 +258,7 @@ test("a sheet that pages eases to the new page's height and crosses the old page
     const back = await height()
     assert.ok(back < detail - 5 && back > list + 5, `back, mid-way the panel is between the pages (${detail} → ${back} → ${list})`)
     assert.notEqual(await ghost(), null, "the project's page is drawn while it leaves")
+    assert.equal(await over(), 0, "over the list, where the project's page was")
     await sleep(600)
     assert.equal(await height(), list, "and the sheet settles at the list's own height")
     assert.equal(await ghost(), null)

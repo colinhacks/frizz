@@ -158,7 +158,9 @@ export function keepMovedFocus(event: Event): void {
 /** A layer moving from one page to the next: the new page settles, and a sheet's height eases, this long. */
 export const PAGE_CROSS_MS = 320
 /** The page that leaves fades a little sooner than the new one settles, so the two are never both legible. */
-export const PAGE_CROSS_OUT_MS = 180
+export const PAGE_CROSS_OUT_MS = 140
+/** How long the new page waits, clear, before it fades up. */
+const PAGE_CROSS_FADE_DELAY_MS = 60
 /** How far a page drifts sideways as it arrives or leaves: a hint of the direction, not a full push. */
 const PAGE_CROSS_SHIFT_PX = 28
 
@@ -175,7 +177,8 @@ export function stepPages(trail: readonly string[], next: string): { direction: 
 interface Outgoing {
   ghost: HTMLElement
   scrollTop: number
-  rect: DOMRect
+  /** Where the old page sat in the box holding it, which keeps its place in that box as the layer resizes. */
+  at: { left: number; top: number; width: number; height: number }
   height: number | undefined
   direction: "back" | "forward"
 }
@@ -199,6 +202,13 @@ interface Outgoing {
  * still arriving or already leaving just swaps. Under reduced motion the pages only cross-fade and nothing
  * resizes.
  */
+/** Where `el` sits in its parent's box, and its size. */
+function placeIn(el: HTMLElement): { left: number; top: number; width: number; height: number } {
+  const rect = el.getBoundingClientRect()
+  const holder = el.parentElement?.getBoundingClientRect()
+  return { left: rect.left - (holder?.left ?? 0), top: rect.top - (holder?.top ?? 0), width: rect.width, height: rect.height }
+}
+
 export function usePageCrossing(pageKey: string, { scroller, active, resize = null }: {
   scroller: () => HTMLElement | null
   active: boolean
@@ -218,7 +228,7 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
       const ghost = from.cloneNode(true) as HTMLElement
       ghost.removeAttribute("data-scroll-view")
       for (const el of ghost.querySelectorAll("[id]")) el.removeAttribute("id")
-      outgoing.current = { ghost, scrollTop: from.scrollTop, rect: from.getBoundingClientRect(), height: resize?.getBoundingClientRect().height, direction: step.direction }
+      outgoing.current = { ghost, scrollTop: from.scrollTop, at: placeIn(from), height: resize?.getBoundingClientRect().height, direction: step.direction }
     }
   }
   if (shown !== pageKey) setShown(pageKey)
@@ -234,18 +244,21 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
       running.current.ghost.remove()
       running.current = null
     }
-    const { ghost, scrollTop, rect, height, direction } = out
+    const { ghost, scrollTop, at, height, direction } = out
     const reduced = prefersReducedMotion()
     ghost.setAttribute("aria-hidden", "true")
     ghost.setAttribute("inert", "")
     ghost.dataset.pageLeaving = ""
-    Object.assign(ghost.style, { position: "absolute", width: `${rect.width}px`, height: `${rect.height}px`, overflow: "hidden", pointerEvents: "none", margin: "0" })
-    // Beside the new page, in the old one's place: placed against whatever box it is positioned in.
+    Object.assign(ghost.style, { position: "absolute", width: `${at.width}px`, height: `${at.height}px`, overflow: "hidden", pointerEvents: "none", margin: "0" })
+    // Beside the new page, in the old one's place in the box holding both: a bottom sheet's panel has already
+    // taken the new page's height, so the old page's place on the screen is not where it will be drawn.
     to.after(ghost)
     // A copy that joins the page replays any CSS entrance its page had (a page fading in on its own): it
     // leaves from where that page was, finished.
     for (const a of ghost.getAnimations({ subtree: true })) a.finish()
     const box = (ghost.offsetParent ?? document.body).getBoundingClientRect()
+    const holder = to.parentElement.getBoundingClientRect()
+    const rect = { left: holder.left + at.left, top: holder.top + at.top }
     const parent = ghost.offsetParent instanceof HTMLElement ? ghost.offsetParent : null
     ghost.style.left = `${rect.left - box.left - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)}px`
     ghost.style.top = `${rect.top - box.top - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0)}px`
@@ -253,7 +266,9 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
     const shift = reduced ? 0 : direction === "forward" ? PAGE_CROSS_SHIFT_PX : -PAGE_CROSS_SHIFT_PX
     const animations: Animation[] = [
       ghost.animate([{ opacity: 1, transform: "translateX(0)" }, { opacity: 0, transform: `translateX(${-shift}px)` }], { duration: PAGE_CROSS_OUT_MS, easing: "ease-out", fill: "forwards" }),
-      to.animate([{ opacity: 0, transform: `translateX(${shift}px)` }, { opacity: 1, transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
+      // The new page drifts in from the first frame, and shows a beat later, once the old one is mostly gone.
+      to.animate([{ transform: `translateX(${shift}px)` }, { transform: "translateX(0)" }], { duration: PAGE_CROSS_MS, easing: SHEET_EASE }),
+      to.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PAGE_CROSS_MS - PAGE_CROSS_FADE_DELAY_MS, delay: PAGE_CROSS_FADE_DELAY_MS, easing: "ease-out", fill: "backwards" }),
     ]
     const end = resize?.getBoundingClientRect().height
     if (resize && !reduced && height !== undefined && end !== undefined && Math.abs(end - height) > 1) {
