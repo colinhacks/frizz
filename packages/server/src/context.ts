@@ -972,6 +972,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     env: process.env,
     contractFor: (_slug, sessionId) => antigravityWorkerContract(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads }),
     onStatusChange: () => board?.refresh(),
+    onSessionPinned: ({ threadSlug, sessionId, agySessionId }) => {
+      if (storage.getSession(threadSlug)?.session_id === sessionId) storage.setAgentSession(threadSlug, agySessionId)
+    },
   })
   resources.antigravityBridge = antigravityBridge
   contextUnsubscribers.push(storage.subscribeSessionLifecycle((event) => {

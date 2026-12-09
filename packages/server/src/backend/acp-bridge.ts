@@ -678,6 +678,9 @@ export class AcpBridge {
     if (!live || live.slug !== threadSlug || !live.turn) return { interrupted: false }
     live.turn.cancelRequested = true
     live.conn.notify("session/cancel", { sessionId: live.acpSessionId })
+    // ACP has the client answer every open permission request `cancelled` along with the cancel. An agent
+    // left waiting on one never returns the prompt, and the stop runs out its wait and closes the agent.
+    this.retirePermissions(live, "user-cancelled")
     const settled = await Promise.race([live.turn.done.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 15_000).unref?.())])
     if (!settled) { await live.conn.close(1_000); return { interrupted: true } }
     return { interrupted: true }
@@ -1134,7 +1137,7 @@ export class AcpBridge {
 
   /** Cancel every open card for a session that can no longer answer one, answering the agent
    *  `cancelled` for each. Hygiene, so it never throws. */
-  private retirePermissions(live: LiveSession, reason: "turn-ended" | "provider-cancelled"): void {
+  private retirePermissions(live: LiveSession, reason: "turn-ended" | "provider-cancelled" | "user-cancelled"): void {
     if (!live.pendingPerms.size) return
     const store = this.options.interactions
     let swept: Array<{ id: string }> = []

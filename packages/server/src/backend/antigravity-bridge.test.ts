@@ -21,7 +21,7 @@ import { opencodeToolCards } from "../transcript.ts"
 
 const FAKE = fileURLToPath(new URL("./antigravity.fixtures/fake-agy.mjs", import.meta.url))
 
-interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionStore; log: string; status: number; diagnostics: string[] }
+interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionStore; log: string; status: number; diagnostics: string[]; pinned: string[] }
 
 interface RigOptions {
   mode?: string; daemon?: boolean; stateDir?: string; installed?: boolean; quietMs?: number; idleMs?: number; cancelWaitMs?: number; contract?: string
@@ -34,7 +34,7 @@ function rig(opts: RigOptions = {}): Rig {
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), "agy-bridge-"))
   const log = join(stateDir, "agy-frames.jsonl")
   const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"))
-  const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], bridge: undefined as unknown as AntigravityBridge }
+  const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], pinned: [], bridge: undefined as unknown as AntigravityBridge }
   // The fake is "installed" as a node script: every launch is `node fake-agy.mjs <agy's own arguments>`.
   const asNode = <T extends { command: string; args: readonly string[] }>(o: T): T => ({ ...o, command: process.execPath, args: [FAKE, ...o.args] })
   r.bridge = createAntigravityBridge({
@@ -49,6 +49,7 @@ function rig(opts: RigOptions = {}): Rig {
     ...(opts.daemon ? { host: (o) => daemonAcpHost(asNode(o)) } : {}),
     contractFor: () => opts.contract ?? "THE CONTRACT",
     onStatusChange: () => { r.status++ },
+    onSessionPinned: ({ agySessionId }) => { r.pinned.push(agySessionId) },
     onDiagnostic: (d) => { if (d.kind !== "stderr") r.diagnostics.push(`${d.kind}: ${d.message}`) },
     flushMs: 20,
     quietMs: opts.quietMs ?? 150,
@@ -241,6 +242,148 @@ test("antigravity-bridge: a plain frizzctl command is allowed without a card; an
     assert.deepEqual(frames(r).filter((f) => f.permissionOutcome).at(-1)?.permissionOutcome, { outcome: "selected", optionId: "deny" })
     assert.equal((records(r).at(-1) as { finalText?: string }).finalText, "DENIED")
     assert.equal((records(r).filter((x) => x.kind === "tool-result").at(-1) as { failed?: boolean }).failed, true)
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: under Bypass, a call agy asks about anyway is approved without a card", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "bypassPermissions", prompt: "RUN: ls -la", userText: "go" })
+    await untilIdle(r)
+    assert.equal(r.store.listPending(scope).length, 0)
+    assert.deepEqual(frames(r).find((f) => f.permissionOutcome)?.permissionOutcome, { outcome: "selected", optionId: "allow" })
+    assert.equal((records(r).at(-1) as { finalText?: string }).finalText, "ALLOWED")
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a message sent while a card is open waits for its answer, then joins the turn", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    const pending = await card(r)
+    assert.equal((await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO later" })).state, "steered")
+    await sleep(100)
+    assert.equal(sent(r, "session/prompt").length, 1, "nothing is sent while the agent waits on the card")
+    assert.ok(records(r).some((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO later"), "the words are in the transcript at once")
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: pending.id, sessionEpoch: pending.owner.sessionEpoch, capabilityRevision: pending.owner.capabilityRevision, expectedRecordRevision: pending.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await untilIdle(r)
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN: ls -la", "ECHO later"])
+    assert.equal(count(r, "provider-error"), 0)
+    // The fake finishes the call before the held words reach it, so they get an answer of their own.
+    assert.deepEqual(finalTexts(r), ["ECHO later"])
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a held message the agent refuses because it asked again in between waits for that card too", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN2: ls -la", userText: "go" })
+    const first = await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO later" })
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: first.id, sessionEpoch: first.owner.sessionEpoch, capabilityRevision: first.owner.capabilityRevision, expectedRecordRevision: first.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await until("the second card", () => r.store.listPending(scope).some((c) => c.id !== first.id))
+    const second = r.store.listPending(scope)[0]!
+    // The first call's closing frame released the words, and they reached the agent as it asked again.
+    await until("the refused prompt", () => sent(r, "session/prompt").length === 2)
+    await sleep(100)
+    assert.equal(count(r, "provider-error"), 0, "a refusal on a card is not an error")
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: second.id, sessionEpoch: second.owner.sessionEpoch, capabilityRevision: second.owner.capabilityRevision, expectedRecordRevision: second.recordRevision, responseId: "resp-2", decisionId: "accept" })
+    await until("the held message's answer", () => finalTexts(r).includes("ECHO later"))
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN2: ls -la", "ECHO later", "ECHO later"])
+    assert.equal(count(r, "provider-error"), 0)
+    assert.equal(records(r).filter((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO later").length, 1, "written once")
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a refusal that arrives after its card has closed sends the held message at once", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN2: ls -la", userText: "go" })
+    const first = await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO LATE" })
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: first.id, sessionEpoch: first.owner.sessionEpoch, capabilityRevision: first.owner.capabilityRevision, expectedRecordRevision: first.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await until("the second card", () => r.store.listPending(scope).some((c) => c.id !== first.id))
+    const second = r.store.listPending(scope)[0]!
+    // Answered before the refusal of the words sent as the first card closed comes back.
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: second.id, sessionEpoch: second.owner.sessionEpoch, capabilityRevision: second.owner.capabilityRevision, expectedRecordRevision: second.recordRevision, responseId: "resp-2", decisionId: "accept" })
+    await until("the held message's answer", () => finalTexts(r).includes("ECHO LATE"))
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN2: ls -la", "ECHO LATE", "ECHO LATE"])
+    assert.equal(count(r, "provider-error"), 0)
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: another internal failure after the card closed is an error, not a resend", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN2: ls -la", userText: "go" })
+    const first = await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO BROKEN" })
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: first.id, sessionEpoch: first.owner.sessionEpoch, capabilityRevision: first.owner.capabilityRevision, expectedRecordRevision: first.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await until("the second card", () => r.store.listPending(scope).some((c) => c.id !== first.id))
+    const second = r.store.listPending(scope)[0]!
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: second.id, sessionEpoch: second.owner.sessionEpoch, capabilityRevision: second.owner.capabilityRevision, expectedRecordRevision: second.recordRevision, responseId: "resp-2", decisionId: "accept" })
+    await until("the error", () => count(r, "provider-error") === 1)
+    await untilIdle(r)
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN2: ls -la", "ECHO BROKEN"])
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a message held on a card through a stop gets a turn of its own after it", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO after" })
+    await r.bridge.interruptTurn("t1", "s1")
+    await until("the held message's turn", () => finalTexts(r).length === 2)
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN: ls -la", "ECHO after"])
+    assert.equal(count(r, "provider-error"), 0)
+    assert.deepEqual(finalTexts(r), ["DENIED", "ECHO after"])
+    assert.equal(count(r, "turn-start"), 2)
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a move to Bypass mid-turn still asks within that turn, until the restart after it", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "DELAY\nRUN: ls -la", userText: "go" })
+    await untilTurn(r)
+    assert.equal((await r.bridge.setProfile("t1", "s1", { permissionMode: "bypassPermissions" })).restarting, true)
+    const pending = await card(r)
+    assert.equal(pending.provider.kind, "antigravity")
+    assert.equal(frames(r).some((f) => f.permissionOutcome), false, "nothing answered the request for the human")
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a message held on a card reaches the agent restarted for a move to Bypass", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO kept" })
+    assert.equal((await r.bridge.setProfile("t1", "s1", { permissionMode: "bypassPermissions" })).restarting, true)
+    await r.bridge.interruptTurn("t1", "s1")
+    await until("the held message's turn", () => finalTexts(r).length === 2)
+    assert.deepEqual(frames(r).filter((f) => f.argv).map((f) => f.argv), [["acp"], ["acp", "--dangerously-skip-permissions"]])
+    assert.deepEqual(finalTexts(r), ["DENIED", "ECHO kept"])
+    assert.equal(records(r).filter((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO kept").length, 1, "written once")
+    assert.equal(count(r, "provider-error"), 0)
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a held message whose restart could not resume pins the fresh session it went to", async () => {
+  const r = rig({ mode: "no-resume" })
+  try {
+    const first = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO fresh" })
+    await r.bridge.setProfile("t1", "s1", { permissionMode: "bypassPermissions" })
+    await r.bridge.interruptTurn("t1", "s1")
+    await until("the held message's turn", () => finalTexts(r).length === 2)
+    const now = r.bridge.session("t1", "s1")?.agySessionId
+    assert.ok(now && now !== first.agySessionId, "a fresh session")
+    assert.deepEqual(r.pinned, [now])
+    assert.deepEqual(finalTexts(r).at(-1), "ECHO fresh")
   } finally { await teardown(r) }
 })
 
