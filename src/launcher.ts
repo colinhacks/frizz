@@ -184,6 +184,8 @@ function retiredFlagMessage(flag: string): string {
   return `${flag} was retired — how a board is reached is set up from the running board now: press R in its terminal to pick a frizz.sh subdomain, a Cloudflare Tunnel, Tailscale or a proxy of your own. The choice is remembered, so a plain launch serves it.`;
 }
 
+const SERVICE_FLAGS = new Set(["--install-service", "--uninstall-service", "--no-app", "--port"]);
+
 export function parseCliArgs(argv: string[]): CliOptions {
   const args = new Set(argv);
   let rawPort: string | undefined;
@@ -288,6 +290,12 @@ export function parseCliArgs(argv: string[]): CliOptions {
   if (args.has("--sandbox") && (args.has("--install-service") || args.has("--uninstall-service")))
     throw new Error("--sandbox is a disposable board for this terminal, so it cannot be installed as a service");
   const service = args.has("--install-service") ? "install" : args.has("--uninstall-service") ? "uninstall" : undefined;
+  // The service runs `frizz --no-app`, plus --port when one was given (service.ts). Any other flag would
+  // be dropped from it without a word, so it is refused instead.
+  if (service) {
+    const dropped = argv.find((arg) => arg.startsWith("-") && !SERVICE_FLAGS.has(arg) && !arg.startsWith("--port="));
+    if (dropped) throw new Error(`${dropped} cannot be combined with --${service}-service (only --port is accepted)`);
+  }
   return {
     noApp: args.has("--no-app"),
     appMode: args.has("--app"),
@@ -505,9 +513,9 @@ Options:
   --sessions             list the devices holding a session on the already-running board
   --sign-out <id|all>    revoke one device's session, or every one of them
   --debug                stream the full event feed to the terminal instead of the compact readout
-  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler);
-                         on macOS and Linux it is restarted if it crashes
-  --uninstall-service    remove that service
+  --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
+                         restarts on crash on macOS and Linux
+  --uninstall-service    remove the login service
   --status               report this workspace's stable server and artifact
   --stop                 stop this workspace's UI supervisor (agents keep running)
   -h, --help             show this help

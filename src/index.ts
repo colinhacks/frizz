@@ -150,7 +150,7 @@ if (options.help) {
 }
 if (argv.includes("--prod"))
   fail("--prod is not available from the source-backed development launcher");
-if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram());
+if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram(), options.port);
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCliArgs } from "./launcher.ts";
@@ -10,6 +10,7 @@ import {
   installService,
   launchAgentPlist,
   registryServiceProgram,
+  stableNodePath,
   stablePath,
   systemdUnit,
   uninstallService,
@@ -26,7 +27,7 @@ const spec = {
   home: "/Users/a",
 };
 
-function fake(platform: NodeJS.Platform, options: { fail?: (file: string, args: string[]) => boolean; present?: string[] } = {}) {
+function fake(platform: NodeJS.Platform, options: { fail?: (file: string, args: string[]) => boolean; present?: string[]; whoami?: string } = {}) {
   const calls: string[] = [];
   const written = new Map<string, string>();
   const removed: string[] = [];
@@ -40,7 +41,7 @@ function fake(platform: NodeJS.Platform, options: { fail?: (file: string, args: 
     run: async (file, args) => {
       calls.push([file, ...args].join(" "));
       if (options.fail?.(file, args)) throw Object.assign(new Error("failed"), { stderr: "Access is denied." });
-      return { stdout: file === "loginctl" ? "no\n" : "", stderr: "" };
+      return { stdout: file === "loginctl" ? "no\n" : file === "whoami" ? options.whoami ?? "" : "", stderr: "" };
     },
     write: (path, content) => { written.set(path, content); present.add(path); },
     remove: (path) => { removed.push(path); present.delete(path); },
@@ -55,6 +56,11 @@ test("the flags parse, and refuse a sandbox or both at once", () => {
   assert.equal("service" in parseCliArgs([]), false);
   assert.throws(() => parseCliArgs(["--install-service", "--uninstall-service"]), /choose either/u);
   assert.throws(() => parseCliArgs(["--install-service", "--sandbox"]), /sandbox/u);
+  // The service carries --port and nothing else, so any other flag is refused rather than dropped.
+  assert.equal(parseCliArgs(["--install-service", "--port", "4000"]).port, 4000);
+  assert.equal(parseCliArgs(["--install-service", "--port=4000", "--no-app"]).service, "install");
+  for (const flag of ["--stop", "--status", "--link", "--app", "--debug"])
+    assert.throws(() => parseCliArgs(["--install-service", flag]), (error: Error) => error.message.includes(flag));
 });
 
 test("the launchd agent restarts only a crash and leaves the agents' process groups alone", () => {
@@ -122,7 +128,7 @@ test("installing on Linux enables the unit and says how to start it before a log
   const report = await installService(spec.program, deps);
   assert.ok(written.has(join("/home/a", ".config", "systemd", "user", "frizz.service")));
   assert.deepEqual(calls.slice(0, 3), ["systemctl --user daemon-reload", "systemctl --user enable frizz.service", "systemctl --user restart frizz.service"]);
-  assert.match(report.lines.at(-1)!, /^warning: logging out stops Frizz.*sudo loginctl enable-linger a$/u);
+  assert.match(report.lines.at(-1)!, /^warning: .*sudo loginctl enable-linger a$/u);
   const refused = fake("linux", { fail: (file, args) => file === "systemctl" && args[1] === "restart" });
   await assert.rejects(installService(spec.program, refused.deps));
 });
@@ -131,8 +137,17 @@ test("on Windows an account refused a scheduled task gets the Startup folder ins
   const task = fake("win32");
   const ok = await installService(spec.program, task.deps);
   assert.match(ok.lines[0]!, /scheduled task "Frizz-BOX\+a"/u);
-  assert.notEqual(windowsTaskName({ USERDOMAIN: "SALES", USERNAME: "WEST-ALEX" }), windowsTaskName({ USERDOMAIN: "SALES-WEST", USERNAME: "ALEX" }));
-  assert.equal(task.calls[0], `schtasks /Create /TN Frizz-BOX+a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
+  assert.notEqual(windowsTaskName("SALES\\WEST-ALEX"), windowsTaskName("SALES-WEST\\ALEX"));
+  assert.equal(task.calls[1], `schtasks /Create /TN Frizz-BOX+a /XML ${join(task.deps.stateDir, "service", "frizz-task.xml")} /F`);
+  // Over OpenSSH outside a domain USERDOMAIN names the workgroup, which schtasks cannot map to an
+  // account, so the account and its SID come from whoami, and uninstall finds the same task.
+  const ssh = fake("win32", { whoami: '"box\\a","S-1-5-21-1-2-3-1001"\r\n' });
+  ssh.deps.env = { ...ssh.deps.env, USERDOMAIN: "WORKGROUP" };
+  assert.match((await installService(spec.program, ssh.deps)).lines[0]!, /scheduled task "Frizz-box\+a"/u);
+  const taskXml = ssh.written.get(join(ssh.deps.stateDir, "service", "frizz-task.xml"))!;
+  assert.equal(taskXml.match(/<UserId>S-1-5-21-1-2-3-1001<\/UserId>/gu)?.length, 2);
+  await uninstallService(ssh.deps);
+  assert.ok(ssh.calls.includes("schtasks /Delete /TN Frizz-box+a /F"));
   const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
   const launched: string[] = [];
   refused.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
@@ -202,6 +217,31 @@ test("the shell the service runs execs the launcher npx resolved, with the servi
     const broken = join(dir, "npx");
     writeFileSync(broken, "#!/bin/sh\nexit 7\n");
     assert.throws(() => execFileSync(program[0]!, [...program.slice(1), "--no-app"], { stdio: "ignore" }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the service runs node through a PATH link to the same binary, which survives an upgrade of node", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-service-node-"));
+  try {
+    // Homebrew's layout: the binary in a versioned Cellar folder, and bin/node a link to it.
+    const cellar = join(dir, "Cellar", "node", "26.13.1_4", "bin");
+    const bin = join(dir, "bin");
+    const shim = join(dir, "shim");
+    for (const folder of [cellar, bin, shim]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(cellar, "node"), "#!/bin/sh\n", { mode: 0o755 });
+    symlinkSync(join(cellar, "node"), join(bin, "node"));
+    // A version manager's shim earlier on PATH is a different program, so it is passed over.
+    writeFileSync(join(shim, "node"), "#!/bin/sh\n", { mode: 0o755 });
+    const env = { PATH: `${shim}:${bin}` };
+    assert.equal(stableNodePath(join(cellar, "node"), env), join(bin, "node"));
+    assert.deepEqual(
+      registryServiceProgram({ packageName: "frizz", bundle: "/g/frizz.js", globalInstall: true, printLauncherFlag: "--flag", execPath: join(cellar, "node"), env }),
+      [join(bin, "node"), "/g/frizz.js"],
+    );
+    // Nothing on PATH links to it: the binary itself, as before.
+    assert.equal(stableNodePath(join(cellar, "node"), { PATH: shim }), join(cellar, "node"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
@@ -35,13 +35,27 @@ const execFileAsync = promisify(execFile);
 /** The launchd label. frizz.sh is the product's own domain. */
 export const SERVICE_LABEL = "sh.frizz.board";
 /** Task Scheduler's names are one namespace for the whole machine, so each account's task carries its name. */
-export function windowsTaskName(env: NodeJS.ProcessEnv = process.env): string {
+export function windowsTaskName(account: string): string {
   // The domain too: `PC\\alex` and `DOMAIN\\alex` are two accounts with one user name. Joined by `+`,
   // which a Windows user name cannot contain, so the split is unambiguous whatever the domain holds:
   // `SALES\\WEST-ALEX` and `SALES-WEST\\ALEX` stay two names.
+  return `Frizz-${account.replace("\\", "+").replace(/[\\/:*?"<>|]/gu, "_")}`;
+}
+
+/**
+ * The installing account as Windows names it, and its SID for the task's principal. Over OpenSSH on a
+ * machine outside a domain, USERDOMAIN holds the workgroup's name rather than the computer's, and
+ * schtasks refuses `WORKGROUP\\alex` ("No mapping between account names and security IDs"), so the
+ * account comes from `whoami`. The SID is ASCII whatever code page whoami prints in. The environment
+ * is the fallback for a machine where whoami cannot run.
+ */
+export async function windowsAccount(exec: Run, env: NodeJS.ProcessEnv): Promise<{ name: string; userId: string }> {
+  const out = await exec("whoami", ["/user", "/fo", "csv", "/nh"]).then((r) => r.stdout, () => "");
+  const found = /^"([^"]+)","(S-1-[\d-]+)"\s*$/mu.exec(out);
+  if (found) return { name: found[1]!, userId: found[2]! };
   const user = env.USERNAME ?? userInfo().username;
-  const account = env.USERDOMAIN ? `${env.USERDOMAIN}+${user}` : user;
-  return `Frizz-${account.replace(/[\\/:*?"<>|]/gu, "_")}`;
+  const name = env.USERDOMAIN ? `${env.USERDOMAIN}\\${user}` : user;
+  return { name, userId: name };
 }
 const SYSTEMD_UNIT = "frizz.service";
 
@@ -79,8 +93,8 @@ export function registryServiceProgram(options: {
   env?: NodeJS.ProcessEnv;
   exists?: (path: string) => boolean;
 }): string[] {
-  const execPath = options.execPath ?? process.execPath;
   const env = options.env ?? process.env;
+  const execPath = stableNodePath(options.execPath ?? process.execPath, env);
   const exists = options.exists ?? existsSync;
   if (options.globalInstall) return [execPath, options.bundle];
   const besideNpm = env.npm_execpath ? join(dirname(env.npm_execpath), "npx-cli.js") : undefined;
@@ -92,6 +106,29 @@ export function registryServiceProgram(options: {
   const script = `launcher=$(${resolve} | tail -n 1) && [ -n "$launcher" ] || exit 1; exec ${shellQuote(execPath)} "$launcher" "$@"`;
   // "$0" is the name the shell reports itself as; the service's own arguments (`--no-app`) follow it.
   return ["/bin/sh", "-c", script, options.packageName];
+}
+
+/**
+ * The node a service can still find after node is upgraded. `process.execPath` is the binary itself, and
+ * Homebrew and the version managers keep it in a folder named for its version
+ * (`/opt/homebrew/Cellar/node/26.13.1_4/bin/node`), which the next `brew upgrade node` deletes: every
+ * login after it would fail to start the board. A `node` on the service's PATH that links to this very
+ * binary (`/opt/homebrew/bin/node`) follows the upgrade, so it is used when there is one. A shim that finds
+ * node only when it runs (nub's, volta's) is not this binary and is passed over: the service execs node as
+ * its main process, and a shim that spawned it would be the process a stop signals instead.
+ */
+export function stableNodePath(execPath: string, env: NodeJS.ProcessEnv = process.env): string {
+  const real = (path: string): string | undefined => {
+    try { return realpathSync(path); } catch { return undefined; }
+  };
+  const target = real(execPath);
+  if (!target) return execPath;
+  const name = basename(execPath);
+  for (const dir of stablePath(env.PATH ?? env.Path ?? "").split(delimiter)) {
+    const candidate = join(dir, name);
+    if (real(candidate) === target) return candidate;
+  }
+  return execPath;
 }
 
 function shellQuote(value: string): string {
@@ -106,11 +143,14 @@ export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env): stri
   return [shim];
 }
 
-/** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. */
-export async function runServiceCommand(action: "install" | "uninstall", program: () => string[]): Promise<never> {
+/** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. A `--port`
+ *  given with it goes into the service, which starts its board on that port at every login. */
+export async function runServiceCommand(action: "install" | "uninstall", program: () => string[], port?: number): Promise<never> {
   try {
     const deps = { stateDir: frizzPaths().state };
-    const report = action === "install" ? await installService(program(), deps) : await uninstallService(deps);
+    const report = action === "install"
+      ? await installService([...program(), ...(port ? ["--port", String(port)] : [])], deps)
+      : await uninstallService(deps);
     for (const line of report.lines) console.log(line);
     process.exit(0);
   } catch (error) {
@@ -373,7 +413,7 @@ export async function installService(
     await exec("launchctl", ["bootstrap", domain, path]);
     return {
       lines: [
-        `installed the launchd agent ${SERVICE_LABEL}: Frizz starts at every login and restarts if it crashes`,
+        `installed launchd agent ${SERVICE_LABEL} (starts Frizz at login; restarts on crash)`,
         `agent: ${path}`,
         `output: ${spec.logFile}`,
       ],
@@ -389,7 +429,7 @@ export async function installService(
     await exec("systemctl", ["--user", "enable", SYSTEMD_UNIT]);
     await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]);
     const lines = [
-      `installed the systemd user unit ${SYSTEMD_UNIT}: Frizz starts with your user session and restarts if it crashes`,
+      `installed systemd user unit ${SYSTEMD_UNIT} (starts with your user session; restarts on crash)`,
       `unit: ${path}`,
       `output: journalctl --user -u ${SYSTEMD_UNIT}`,
     ];
@@ -398,23 +438,23 @@ export async function installService(
     // Without lingering, systemd ends the user manager at logout, and every process in it with it: the
     // board AND the agents' daemons, which KillMode=process does not protect from that.
     if (linger?.stdout.trim() !== "yes")
-      lines.push(`warning: logging out stops Frizz and its running agents, and it starts only at login. To keep it running and start it at boot, run once: sudo loginctl enable-linger ${user}`);
+      lines.push(`warning: without lingering, logging out stops Frizz and its agents and it won't start at boot. Run once to fix: sudo loginctl enable-linger ${user}`);
     return { lines };
   }
 
   if (platform === "win32") {
     const script = join(deps.stateDir, "service", "frizz-service.vbs");
     write(script, windowsLauncherScript(spec));
-    const user = env.USERDOMAIN && env.USERNAME ? `${env.USERDOMAIN}\\${env.USERNAME}` : userInfo().username;
+    const account = await windowsAccount(exec, env);
     const xmlPath = join(deps.stateDir, "service", "frizz-task.xml");
-    write(xmlPath, windowsTaskXml(script, user));
-    const task = windowsTaskName(env);
+    write(xmlPath, windowsTaskXml(script, account.userId));
+    const task = windowsTaskName(account.name);
     try {
       await exec("schtasks", ["/Create", "/TN", task, "/XML", xmlPath, "/F"]);
       await exec("schtasks", ["/Run", "/TN", task]).catch(() => undefined);
       return {
         lines: [
-          `installed the scheduled task "${task}": Frizz starts at every sign-in`,
+          `installed scheduled task "${task}" (starts Frizz at sign-in)`,
           `launcher: ${script}`,
         ],
       };
@@ -427,7 +467,7 @@ export async function installService(
       try { (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]); } catch { /* it starts at the next sign-in */ }
       return {
         lines: [
-          `the scheduled task could not be created (${errorText(error)}), so Frizz starts from the Startup folder instead, at every sign-in`,
+          `could not create scheduled task (${errorText(error)}); added to Startup folder instead (starts Frizz at sign-in)`,
           `launcher: ${startup}`,
         ],
       };
@@ -452,7 +492,7 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
     // bootout stops the job as well as unloading it: the board gets SIGTERM and drains like a ctrl-c.
     await exec("launchctl", ["bootout", `gui/${uid}/${SERVICE_LABEL}`]).catch(() => undefined);
     remove(path);
-    return { lines: [`removed the launchd agent ${SERVICE_LABEL}; the board it ran is stopped, and running agents keep going`] };
+    return { lines: [`removed launchd agent ${SERVICE_LABEL} (board stopped; running agents keep going)`] };
   }
 
   if (platform === "linux") {
@@ -461,19 +501,20 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
     await exec("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT]).catch(() => undefined);
     remove(path);
     await exec("systemctl", ["--user", "daemon-reload"]).catch(() => undefined);
-    return { lines: [`removed the systemd user unit ${SYSTEMD_UNIT}; the board it ran is stopped, and running agents keep going`] };
+    return { lines: [`removed systemd user unit ${SYSTEMD_UNIT} (board stopped; running agents keep going)`] };
   }
 
   if (platform === "win32") {
     const startup = windowsStartupPath(env, home);
-    const task = await exec("schtasks", ["/Delete", "/TN", windowsTaskName(env), "/F"]).then(() => true, () => false);
+    const { name } = await windowsAccount(exec, env);
+    const task = await exec("schtasks", ["/Delete", "/TN", windowsTaskName(name), "/F"]).then(() => true, () => false);
     const hadStartup = exists(startup);
     if (hadStartup) remove(startup);
     remove(join(deps.stateDir, "service", "frizz-service.vbs"));
     remove(join(deps.stateDir, "service", "frizz-task.xml"));
     if (!task && !hadStartup) return { lines: ["no Frizz service is installed"] };
     // Deleting a task does not end the process it started; `frizz --stop` does.
-    return { lines: ["removed the Frizz service; it no longer starts at sign-in. A board it started keeps running until `frizz --stop`"] };
+    return { lines: ["removed Frizz service; it will no longer start at sign-in (run frizz --stop to stop a running board)"] };
   }
 
   throw new Error(`--uninstall-service does not support ${platform}`);

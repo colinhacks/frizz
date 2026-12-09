@@ -1,12 +1,13 @@
 import { spawn as spawnChild } from "node:child_process"
+import { win32 } from "node:path"
 import { findOnPath } from "./find-on-path.ts"
 import { log as frizzLog } from "./logging.ts"
 
-// ── Keep the machine awake while a turn runs ────────────────────────────────────────────────────────
+// ── Keep the machine awake while agents work ───────────────────────────────────────────────────────
 // A laptop left alone mid-turn idle-sleeps, and a sleeping machine stops every worker on it: the turn
 // stalls where it was, and the human comes back to nothing done. So while ANY thread on this server,
-// in any project, has a turn running, the server holds the operating system's idle-sleep assertion,
-// and lets it go once the last one ends.
+// in any project, has work moving, the server holds the operating system's idle-sleep assertion, and
+// lets it go once the last of it ends.
 //
 // IDLE sleep only. A closed lid on battery, the Sleep menu item and a low battery still sleep the
 // machine: those are a person deciding, and a background tool must not overrule them. Each platform's
@@ -21,12 +22,14 @@ import { log as frizzLog } from "./logging.ts"
 //            runs under `gnome-session-inhibit --inhibit suspend` (linuxHoldScript says why). A machine
 //            without systemd-inhibit on PATH gets nothing, said once in the log.
 //   Windows  PowerShell calling SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED), which holds
-//            for as long as its thread lives, polling the server's pid the same way.
+//            for as long as its thread lives, waiting on the server's process handle. Not a poll of the
+//            pid as on Linux: Windows hands a freed pid out again within seconds, and a poll that found
+//            another process under it would hold the machine until that one ended.
 //
-// THE SIGNAL is the board's own reading of each thread, the runtime every surface spins on (board.ts
-// `degradeIfAwaitingAnswer`): "running" or "spawning". Each project's board reports how many of its
-// threads read that way on every build (`BoardManagerDeps.turnsRunning`), and this module adds the
-// projects up, so the singleton holds one assertion for the whole machine.
+// THE SIGNAL is the board's own reading of each thread (board.ts `threadWorking`): a turn running, or a
+// rest with work still out, a live sub-agent or a `working` park the board believed. Each project's
+// board reports how many of its threads read that way on every build (`BoardManagerDeps.threadsWorking`),
+// and this module adds the projects up, so the singleton holds one assertion for the whole machine.
 //
 // Acquired at once, released after a grace (RELEASE_GRACE_MS), so a turn that ends with another about
 // to start (a wake, a follow-up, the next queued steer) does not cost a process per turn.
@@ -38,7 +41,7 @@ export function keepAwakeEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
   return env[KEEP_AWAKE_ENV] !== "0"
 }
 
-/** How long the assertion outlives the last running turn. */
+/** How long the assertion outlives the last thread with work moving. */
 export const RELEASE_GRACE_MS = 60_000
 
 /** ES_CONTINUOUS | ES_SYSTEM_REQUIRED: keep the system out of idle sleep until this thread says otherwise
@@ -59,11 +62,11 @@ export function windowsKeepAwakeScript(pid: number): string {
     `$signature = '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'`,
     `$kernel = Add-Type -MemberDefinition $signature -Name 'KeepAwake' -Namespace 'Frizz' -PassThru`,
     `$null = $kernel::SetThreadExecutionState([uint32]${WINDOWS_EXECUTION_STATE})`,
-    `while (Get-Process -Id ${pid} -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 30 }`,
+    `(Get-Process -Id ${pid} -ErrorAction Stop).WaitForExit()`,
   ].join("\n")
 }
 
-const LOGIND_IDLE = ["--what=idle", "--who=Frizz", "--why=A Frizz turn is running", "--mode=block"]
+const LOGIND_IDLE = ["--what=idle", "--who=Frizz", "--why=Frizz agents are working", "--mode=block"]
 
 /**
  * What runs inside the logind lock on Linux. logind's idle lock is what systemd's own IdleAction and KDE
@@ -78,13 +81,14 @@ export function linuxHoldScript(pid: number, gnomeSessionInhibit: string | undef
   const wait = `while kill -0 ${pid} 2>/dev/null; do sleep 30; done`
   if (!gnomeSessionInhibit) return wait
   const quoted = `'${gnomeSessionInhibit.replace(/'/g, `'\\''`)}'`
-  return `${quoted} --app-id Frizz --reason 'A Frizz turn is running' --inhibit suspend sh -c '${wait}' 2>/dev/null || ${wait}`
+  return `${quoted} --app-id Frizz --reason 'Frizz agents are working' --inhibit suspend sh -c '${wait}' 2>/dev/null || ${wait}`
 }
 
 export function keepAwakePlan(
   platform: NodeJS.Platform,
   pid: number,
   which: (command: string) => string | undefined = (command) => findOnPath(command),
+  env: NodeJS.ProcessEnv = process.env,
 ): KeepAwakePlan {
   if (!Number.isInteger(pid) || pid <= 0) return { unavailable: `no server pid to watch (${pid})` }
   if (platform === "darwin") return { command: "caffeinate", args: ["-i", "-w", String(pid)] }
@@ -95,7 +99,9 @@ export function keepAwakePlan(
   }
   if (platform === "win32") {
     return {
-      command: "powershell.exe",
+      // By its full path, as tailer.ts runs it: a board the login service started has the installing
+      // shell's PATH, which need not name PowerShell's folder.
+      command: win32.join(env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
       args: [
         "-NoProfile",
         "-NonInteractive",
@@ -126,7 +132,7 @@ export interface KeepAwakeDeps {
 }
 
 export interface KeepAwake {
-  /** How many turns one board (`key`, its project id) has running now. 0 forgets the board. */
+  /** How many threads one board (`key`, its project id) has working now. 0 forgets the board. */
   report(key: string, running: number): void
   /** Let go now and ignore every later report: the server is stopping. */
   stop(): void
@@ -219,10 +225,10 @@ export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {
       lostThisHold = true
       if (warnedExit) return
       warnedExit = true
-      log.warn(`${deps.plan.command} exited on its own (${signal ?? `code ${code}`}); the machine may idle-sleep until the next turn starts`)
+      log.warn(`${deps.plan.command} exited on its own (${signal ?? `code ${code}`}); the machine may idle-sleep until the next thread starts working`)
     })
-    const turns = total()
-    log.info(`holding the machine awake: ${turns} ${turns === 1 ? "turn" : "turns"} running across ${running.size} ${running.size === 1 ? "project" : "projects"}`)
+    const threads = total()
+    log.info(`holding the machine awake: ${threads} ${threads === 1 ? "thread" : "threads"} working across ${running.size} ${running.size === 1 ? "project" : "projects"}`)
   }
 
   function settle(): void {
@@ -235,7 +241,7 @@ export function createKeepAwake(deps: KeepAwakeDeps): KeepAwake {
     if ((child || lostThisHold) && releaseTimer === undefined) {
       releaseTimer = setTimer(() => {
         releaseTimer = undefined
-        if (!stopped && total() === 0) release("no turn running")
+        if (!stopped && total() === 0) release("nothing working")
       }, graceMs)
     }
   }
@@ -267,12 +273,12 @@ export function startKeepAwake(
   pid: number = process.pid,
 ): KeepAwake | undefined {
   if (!keepAwakeEnabled(env)) {
-    frizzLog.info("keep-awake", `${KEEP_AWAKE_ENV}=0: the machine may idle-sleep while turns run`)
+    frizzLog.info("keep-awake", `${KEEP_AWAKE_ENV}=0: the machine may idle-sleep while agents work`)
     return undefined
   }
-  const plan = keepAwakePlan(platform, pid, (command) => findOnPath(command, env))
+  const plan = keepAwakePlan(platform, pid, (command) => findOnPath(command, env), env)
   if ("unavailable" in plan) {
-    frizzLog.info("keep-awake", `the machine may idle-sleep while turns run: ${plan.unavailable}`)
+    frizzLog.info("keep-awake", `the machine may idle-sleep while agents work: ${plan.unavailable}`)
     return undefined
   }
   return createKeepAwake({ plan })

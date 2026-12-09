@@ -1248,7 +1248,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     claudeBrokerDaemonAlive: claudeBroker ? (sessionId) => claudeBroker.isDaemonAlive(sessionId) : undefined,
     claudeBrokerLiveness: claudeBroker?.daemonLiveness ? () => claudeBroker.daemonLiveness!() : undefined,
     claudeModels: peekClaudeModels,
-    turnsRunning: opts.keepAwake ? (count) => opts.keepAwake!.report(project.id, count) : undefined,
+    threadsWorking: opts.keepAwake ? (count) => opts.keepAwake!.report(project.id, count) : undefined,
   })
   resources.board = board
   // The pinned runtime's catalogue, resolved once so the board can say which threads run an older edition

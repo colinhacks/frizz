@@ -15,7 +15,7 @@ test("Linux inhibits idle only, through systemd-inhibit, and its loop ends with 
   const plan = keepAwakePlan("linux", 4242, (command) => command === "systemd-inhibit" ? "/usr/bin/systemd-inhibit" : undefined)
   assert.deepEqual(plan, {
     command: "/usr/bin/systemd-inhibit",
-    args: ["--what=idle", "--who=Frizz", "--why=A Frizz turn is running", "--mode=block", "sh", "-c", "while kill -0 4242 2>/dev/null; do sleep 30; done"],
+    args: ["--what=idle", "--who=Frizz", "--why=Frizz agents are working", "--mode=block", "sh", "-c", "while kill -0 4242 2>/dev/null; do sleep 30; done"],
   })
 })
 
@@ -34,7 +34,7 @@ test("on GNOME the wait also runs under a session inhibitor for suspend, and fal
     // A session answers: the inhibitor runs the wait, which ends 0, so the fallback wait never runs.
     const working = fake("gnome session inhibit", 'while [ "$1" != sh ]; do shift; done; exec "$@"')
     execFileSync("sh", ["-c", linuxHoldScript(dead, working)])
-    assert.match(readFileSync(calls, "utf8"), /--app-id Frizz --reason A Frizz turn is running --inhibit suspend sh -c while kill -0 4194305/)
+    assert.match(readFileSync(calls, "utf8"), /--app-id Frizz --reason Frizz agents are working --inhibit suspend sh -c while kill -0 4194305/)
     // No session bus: the inhibitor fails at once and the plain wait still runs, exiting 0 with the server gone.
     const failing = fake("gsi-no-session", "exit 1")
     execFileSync("sh", ["-c", linuxHoldScript(dead, failing)])
@@ -49,10 +49,10 @@ test("Linux without systemd-inhibit holds nothing and says why", () => {
   assert.ok("unavailable" in plan && /systemd-inhibit/.test(plan.unavailable))
 })
 
-test("Windows runs a hidden PowerShell that sets ES_CONTINUOUS | ES_SYSTEM_REQUIRED and polls the server", () => {
-  const plan = keepAwakePlan("win32", 4242)
+test("Windows runs a hidden PowerShell that sets ES_CONTINUOUS | ES_SYSTEM_REQUIRED and waits on the server's process", () => {
+  const plan = keepAwakePlan("win32", 4242, () => undefined, { SystemRoot: "D:\\Win" })
   assert.ok("command" in plan)
-  assert.equal(plan.command, "powershell.exe")
+  assert.equal(plan.command, "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
   assert.deepEqual(plan.args.slice(0, 5), ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"])
   assert.equal(plan.args.length, 6)
   // -EncodedCommand is base64 of the script's UTF-16LE bytes, which is what PowerShell decodes.
@@ -61,7 +61,7 @@ test("Windows runs a hidden PowerShell that sets ES_CONTINUOUS | ES_SYSTEM_REQUI
   assert.match(script, /\[DllImport\("kernel32\.dll"\)\] public static extern uint SetThreadExecutionState\(uint esFlags\);/)
   assert.match(script, /SetThreadExecutionState\(\[uint32\]2147483649\)/) // 0x80000000 | 0x00000001
   assert.doesNotMatch(script, /0x80000003|2147483651/) // never ES_DISPLAY_REQUIRED: the screen may sleep
-  assert.match(script, /while \(Get-Process -Id 4242 -ErrorAction SilentlyContinue\) \{ Start-Sleep -Seconds 30 \}/)
+  assert.match(script, /\(Get-Process -Id 4242 -ErrorAction Stop\)\.WaitForExit\(\)/)
 })
 
 test("an unknown platform, or no pid, holds nothing", () => {
@@ -128,7 +128,7 @@ test("the first running turn acquires at once, and more turns or boards add no p
   h.keepAwake.report("b", 2)
   h.keepAwake.report("a", 3) // every board build reports, most of them unchanged
   assert.equal(h.children.length, 1)
-  assert.deepEqual(h.logs, ["info holding the machine awake: 1 turn running across 1 project"])
+  assert.deepEqual(h.logs, ["info holding the machine awake: 1 thread working across 1 project"])
 })
 
 test("the last turn ending releases only after the grace, aggregated across projects", () => {
@@ -144,7 +144,7 @@ test("the last turn ending releases only after the grace, aggregated across proj
   h.advance(1)
   assert.equal(h.children[0]!.killed, true)
   assert.equal(h.keepAwake.held, false)
-  assert.equal(h.logs.at(-1), "info released the idle-sleep assertion (no turn running)")
+  assert.equal(h.logs.at(-1), "info released the idle-sleep assertion (nothing working)")
 })
 
 test("a turn starting inside the grace keeps the same process", () => {
