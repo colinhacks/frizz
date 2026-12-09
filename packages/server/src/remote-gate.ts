@@ -208,6 +208,7 @@ export const REMOTE_ACCESS = {
   listThreads: "deny",
   findThreads: "deny",
   readThread: "deny",
+  controlThread: "deny",
   addOwnBoardWatch: "deny",
   dropOwnBoardWatch: "deny",
   listOwnBoardWatches: "deny",

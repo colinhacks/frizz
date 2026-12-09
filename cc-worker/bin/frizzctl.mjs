@@ -306,7 +306,7 @@ function topHelp() {
   }).filter(Boolean)
   return [
     `${NAME} — the Frizz command line for the worker of one thread.`,
-    "Every command acts AS the thread whose worker runs it; there is no way to act as another.",
+    "Every command runs as your thread; cross-thread commands manage other threads when the human asks.",
     "",
     "Usage:",
     `  ${NAME} <command> [arguments]`,
@@ -362,7 +362,7 @@ function commandHelp(tool) {
   const command = `${NAME} ${hyphen(tool.name)}`
   const bare = [...(spec.positional ?? []).map((k) => `<${hyphen(k)}>`)]
   const usage = [`  ${command}${bare.length ? ` ${bare.join(" ")}` : ""}${Object.keys(props).length > bare.length ? " [--flags]" : ""}`]
-  for (const [lead, more] of Object.entries(spec.then ?? {})) usage.push(`  ${command} ${lead} ${more.map((k) => `<${hyphen(k)}>`).join(" ")}`)
+  for (const [lead, more] of Object.entries(spec.then ?? {})) usage.push(`  ${command} ${hyphen(lead)} ${more.map((k) => `<${hyphen(k)}>`).join(" ")}`)
   if (Object.keys(props).length) usage.push(`  ${command} --input <file|->        the arguments below as one JSON object`)
   // A positional argument is listed under its flag, so say it is the bare word too: a reader of
   // `--action <start | stop | get> (required)` under `Usage: … <action>` otherwise writes both.

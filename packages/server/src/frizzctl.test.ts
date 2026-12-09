@@ -47,6 +47,18 @@ function plausible(procedure: string, body: any): unknown {
       steps: [], lastHuman: { at: "2026-12-07T10:00:00.000Z", text: "Fix the resolver." },
       signOffs: [{ at: "2026-12-07T11:00:00.000Z", text: "**Needs you** — merge it?" }], signOffsOmitted: 0,
     }
+    case "controlThread": return {
+      ok: true,
+      slug: body.target ?? body.from ?? "the-caller",
+      title: "Fix the resolver",
+      ...(body.project ? { project: body.project } : {}),
+      ...(body.command?.action === "fork" ? { forkedSlug: "forked-thread" } : {}),
+      ...(body.command?.action === "answer" ? { answered: ["qst_1"], openQuestions: [] } : {}),
+      ...(body.command?.action === "dismiss" ? { dismissed: ["qst_1"], openQuestions: [] } : {}),
+      summary: `Executed ${body.command?.action ?? "action"} on ${body.target ?? body.from}.`,
+    }
+    case "projectsList": return [{ id: "proj-1", slug: "frizz", name: "frizz", dir: "/code/frizz", open: true }]
+    case "projectsRailCounts": return { "proj-1": { needsYou: 2, running: 1 } }
     case "addOwnBoardWatch": return { id: "bdw_1", alreadyArmed: false, watches: [{ id: "bdw_1", board: { slug: body.project ?? "frizz", name: "frizz" }, settle: body.settle ?? "2m", createdAt: "2026-12-07T12:00:00.000Z", expiresAt: "2026-12-14T12:00:00.000Z" }] }
     case "dropOwnBoardWatch": return { dropped: true, watches: [] }
     case "listOwnBoardWatches": return { watches: [] }
@@ -167,7 +179,8 @@ test("`frizzctl --help` is the short index; a command's own `--help` is the full
     // The index must stay an index: no command's long description leaks into it.
     assert.ok(!top.stdout.includes(tool.description.slice(0, 60)), `${tool.name}'s description is in the top-level help`)
   }
-  assert.ok(top.stdout.split("\n").length < 60, "the top-level help is meant to be read whole")
+  // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08).
+  assert.ok(top.stdout.split("\n").length <= 64, "the top-level help is meant to be read whole")
   assert.equal((await run([])).stdout, top.stdout, "no arguments at all prints the same index")
 
   const one = await run(["watch-pr", "--help"])
@@ -211,7 +224,7 @@ test("a misspelled command or flag fails with the fix in the message, and reache
     // `heartbeat_seconds` would otherwise arm a goal with no clock and say nothing.
     const key = await run(["goal", '{"action":"start","prompt":"p","heartbeat":600}'], { env: worker(fake) })
     assert.equal(key.code, 1)
-    assert.match(key.stderr, /does not take: heartbeat\. It takes: action, prompt, stop_hook, heartbeat_seconds, post_compaction\./)
+    assert.match(key.stderr, /does not take: heartbeat\. It takes: action, thread, project, prompt, stop_hook, heartbeat_seconds, post_compaction\./)
     assert.deepEqual(fake.seen, [])
   } finally {
     fake.close()
@@ -1070,7 +1083,7 @@ test("every example in every command's help runs as written", async () => {
           child.on("close", (code) => resolve({ code, stdout, stderr }))
         })
         assert.equal(ran.code, 0, `${name}: \`${example.split("\n")[0]}\` exited ${ran.code}: ${ran.stderr}`)
-        const expectedCalls = name === "models" && example.trim() === "frizzctl models" ? 4 : 1
+        const expectedCalls = name === "models" && example.trim() === "frizzctl models" ? 4 : name === "projects" ? 2 : 1
         assert.equal(fake.seen.length, expectedCalls, `${name}: \`${example.split("\n")[0]}\` made ${fake.seen.length} calls`)
       }
     }
@@ -1342,6 +1355,105 @@ test("a refused takeover exits 2 with the server's sentence", async () => {
     const ran = await run(["takeover", "fix-the-resolver"], { env: worker(fake) })
     assert.equal(ran.code, 2, ran.stderr)
     assert.match(ran.stderr + ran.stdout, /mid-turn, so nothing was taken over/)
+  } finally {
+    fake.close()
+  }
+})
+
+test("orchestrator commands (`projects`, `archive`, `pin`, `rename`, `snooze`, `goal --thread`, `answer`, `manage`) send the exact controlThread payloads", async () => {
+  const fake = await fakeFrizz((procedure, body) => {
+    if (procedure === "controlThread" && body.command?.action === "archive" && body.target === "busy-thread" && !body.command.force) {
+      return {
+        result: {
+          ok: false, slug: "busy-thread", title: "Busy work",
+          needsConfirmation: true, hold: { turnInFlight: true, subAgents: [], bgShells: [] },
+          summary: "Busy work still has active work.",
+        },
+      }
+    }
+    return undefined
+  })
+  try {
+    // projects
+    const projs = await run(["projects"], { env: worker(fake) })
+    assert.equal(projs.code, 0, projs.stderr)
+    assert.match(projs.stdout, /frizz\s+frizz\s+\(this project\) — 2 rested, 1 active/)
+
+    // archive self (no target) vs archive busy (refused exit 2) vs archive --force
+    fake.seen.length = 0
+    assert.equal((await run(["archive"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, { from: "the-caller", command: { action: "archive" } })
+
+    const hold = await run(["archive", "busy-thread"], { env: worker(fake) })
+    assert.equal(hold.code, 2)
+    assert.match(hold.stdout, /turn is currently running/)
+    assert.match(hold.stdout, /frizzctl archive busy-thread --force/)
+
+    fake.seen.length = 0
+    assert.equal((await run(["archive", "/project/nub/thread/busy-thread", "--force", "--leave-pinned"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, {
+      from: "the-caller", target: "busy-thread", project: "nub",
+      command: { action: "archive", force: true, leavePinned: true },
+    })
+
+    // pin & unpin
+    fake.seen.length = 0
+    assert.equal((await run(["pin", "other", "--off"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, { from: "the-caller", target: "other", command: { action: "pin", pinned: false } })
+
+    // rename
+    fake.seen.length = 0
+    assert.equal((await run(["rename", "other", "Clean title", "--project", "nub"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, { from: "the-caller", target: "other", project: "nub", command: { action: "rename", title: "Clean title" } })
+
+    // snooze with --for + --prompt, and --off
+    fake.seen.length = 0
+    assert.equal((await run(["snooze", "other", "--for", "2h", "--prompt", "Ping"], { env: worker(fake) })).code, 0)
+    const snoozeCmd = fake.seen[0]?.body.command as Record<string, any>
+    assert.equal(snoozeCmd.action, "snooze")
+    assert.equal(snoozeCmd.prompt, "Ping")
+    assert.ok(Date.parse(snoozeCmd.until) > Date.now() + 7_000_000)
+
+    fake.seen.length = 0
+    assert.equal((await run(["snooze", "other", "--off"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, { from: "the-caller", target: "other", command: { action: "snooze", until: null, prompt: null } })
+
+    // answer & dismiss & step
+    fake.seen.length = 0
+    assert.equal((await run(["answer", "other", "--question", "store", "--option", "SQLite", "--danger"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, {
+      from: "the-caller", target: "other",
+      command: { action: "answer", answers: [{ questionId: "store", chosen: ["SQLite"] }], allowDanger: true },
+    })
+
+    fake.seen.length = 0
+    assert.equal((await run(["answer", "other", "--step", "step_1", "--undone"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, {
+      from: "the-caller", target: "other",
+      command: { action: "step", id: "step_1", done: false },
+    })
+
+    // manage permission & stop-op & approve
+    fake.seen.length = 0
+    assert.equal((await run(["manage", "permission", "other", "auto"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, {
+      from: "the-caller", target: "other",
+      command: { action: "permission", mode: "auto" },
+    })
+
+    fake.seen.length = 0
+    assert.equal((await run(["manage", "stop-op", "other", "cmw_1"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, {
+      from: "the-caller", target: "other",
+      command: { action: "stop_op", id: "cmw_1" },
+    })
+
+    fake.seen.length = 0
+    assert.equal((await run(["manage", "approve", "other", "int_1", "--decision", "allow"], { env: worker(fake) })).code, 0)
+    assert.deepEqual(fake.seen[0]?.body, {
+      from: "the-caller", target: "other",
+      command: { action: "approve", interactionId: "int_1", decisionId: "allow" },
+    })
   } finally {
     fake.close()
   }

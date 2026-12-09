@@ -108,6 +108,8 @@ import type {
   FindThreadsResult,
   ReadThreadInput,
   ThreadReading,
+  ControlThreadInput,
+  ControlThreadResult,
   AddOwnBoardWatchInput,
   AddOwnBoardWatchResult,
   DropOwnBoardWatchInput,
@@ -435,6 +437,8 @@ export interface Api {
   findThreads(input: FindThreadsInput): Promise<FindThreadsResult>
   // `frizzctl thread`: one thread read whole, for an orchestrator thread (server thread-reading.ts).
   readThread(input: ReadThreadInput): Promise<ThreadReading>
+  // `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`: thread-management controls across projects.
+  controlThread(input: ControlThreadInput): Promise<ControlThreadResult>
   // `frizzctl watch-board`: a worker's wait on a board (server board-watch.ts).
   addOwnBoardWatch(input: AddOwnBoardWatchInput): Promise<AddOwnBoardWatchResult>
   dropOwnBoardWatch(input: DropOwnBoardWatchInput): Promise<DropOwnBoardWatchResult>
@@ -683,6 +687,7 @@ export const PROCEDURES = {
   listThreads: "mutation",
   findThreads: "mutation",
   readThread: "mutation",
+  controlThread: "mutation",
   addOwnBoardWatch: "mutation",
   dropOwnBoardWatch: "mutation",
   listOwnBoardWatches: "mutation",

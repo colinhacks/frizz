@@ -5,6 +5,7 @@ import {
   humanTypedMessagesIn,
   isDirectSubAgent,
   queuedThread,
+  type InteractionRecord,
   type ThreadReading,
   type ThreadReadingMessage,
   type ThreadView,
@@ -60,13 +61,22 @@ export function signOffsAfter(messages: readonly TranscriptMessage[], from: numb
 export function threadReading(
   view: ThreadView,
   project: ThreadReading["project"],
-  opts: { nowMs: number; board: readonly ThreadView[]; messages?: readonly TranscriptMessage[]; unavailable?: string },
+  opts: { nowMs: number; board: readonly ThreadView[]; messages?: readonly TranscriptMessage[]; unavailable?: string; interactions?: readonly InteractionRecord[] },
 ): ThreadReading | undefined {
   const children = opts.board.filter((t) => t.parentSlug === view.id && drawnUnderParent(t) && t.state !== "archived")
   const thread = threadListing(view, opts.nowMs, children)
   if (!thread) return undefined
   const human = opts.messages ? lastHumanMessage(opts.messages) : undefined
   const since = opts.messages ? signOffsAfter(opts.messages, human?.index ?? -1) : { signOffs: [], omitted: 0 }
+  const interactions = (opts.interactions ?? [])
+    .filter((i) => i.lifecycle === "pending")
+    .map((i) => ({
+      id: i.id,
+      kind: i.payload.kind,
+      title: i.payload.title,
+      ...(i.payload.message ? { message: i.payload.message } : {}),
+      decisions: i.allowedDecisions.map((d) => ({ id: d.id, semantic: d.semantic, label: d.label })),
+    }))
   return {
     project,
     thread,
@@ -92,7 +102,12 @@ export function threadReading(
       askedAt: q.askedAt,
       standing: q.standing !== false,
     })),
-    steps: (view.humanTodos ?? []).map((s) => ({ text: s.text, ...(s.body ? { body: s.body } : {}), done: s.done })),
+    steps: (view.humanTodos ?? []).map((s) => ({ id: s.id, text: s.text, ...(s.body ? { body: s.body } : {}), done: s.done })),
+    ...(view.effort ? { effort: view.effort } : {}),
+    ...(view.permissionMode ? { permissionMode: view.permissionMode } : {}),
+    ...(view.recurringPrompt ? { goal: view.recurringPrompt } : {}),
+    ...(view.snoozePrompt ? { snoozePrompt: view.snoozePrompt } : {}),
+    ...(interactions.length ? { interactions } : {}),
     ...(human ? { lastHuman: human.message } : {}),
     signOffs: since.signOffs,
     signOffsOmitted: since.omitted,
