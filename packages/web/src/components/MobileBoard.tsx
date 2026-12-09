@@ -33,7 +33,7 @@ import { PHONE_TITLE, PHONE_TITLE_MARK } from "../lib/phoneTitle.ts"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
-import { StatusListView } from "./StatusListView.tsx"
+import { STATUS_LIST_HEADER_CLASS, StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
 import { SkeletonExit } from "./Skeleton.tsx"
 import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
@@ -143,13 +143,16 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 
 type Tab = "queue" | "questions" | "running" | "snoozed" | "done"
 const TABS: readonly Tab[] = ["queue", "questions", "running", "snoozed", "done"]
+// The tabs a board remembers and reopens on (below). Not Questions: its address alone opens it (the header comment),
+// so a board never lands on it from memory, and index.html's boot paint picks it from the address alone too.
+const LISTS: readonly Tab[] = ["queue", "running", "snoozed", "done"]
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
 // and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
 // entry opens on the tab it showed, any other board on the last tab shown, so picking another project on
 // the Projects page opens it on the list that was open before. In sessionStorage, so a reload keeps both
-// (lib/phoneTabMemory.ts has the rule and every way it is met). Every tab is a list.
-const tabMemory = phoneTabMemory<Tab>(TABS, TABS)
+// (lib/phoneTabMemory.ts has the rule and every way it is met). Every tab but Questions is a list it remembers.
+const tabMemory = phoneTabMemory<Tab>(LISTS, LISTS)
 
 /** Desktop's exact mark, with a spoken state instead of a hover-only tooltip on touch screens. */
 export function MobileThreadMark({ t }: { t: ThreadView }) {
@@ -898,13 +901,9 @@ export function MobileBoard() {
   // THE QUESTIONS TAB IS ITS ADDRESS (the header comment): open while the address is the questions view, whatever
   // was picked before it, and never while it is not.
   const tab: Tab = snap.paneQuestions ? "questions" : tabState === "questions" ? "queue" : tabState
-  useEffect(() => tabMemory.remember(entryKey, tab), [tab, entryKey])
-  // A board on a new entry that opens on the Questions tab, the last list shown, puts its address there, as the
-  // tab's own tap does. Not once the experiment is off: the Queue stands in for it then.
-  const restoreQuestions = useRef(tabState === "questions" && !store.paneQuestions).current
   useEffect(() => {
-    if (restoreQuestions && prefs.questionsRow && store.view === "todos") store.paneQuestions = true
-  }, [restoreQuestions])
+    if (tab !== "questions") tabMemory.remember(entryKey, tab)
+  }, [tab, entryKey])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -943,8 +942,9 @@ export function MobileBoard() {
   // label filter, which narrows the tab as it does the other lists (QuestionsFeed).
   const questionThreads = useLabelFiltered(boardThreads, labelFilter)
   const questionCount = useMemo(() => openQuestionCount(questionThreads), [questionThreads])
-  // Drawn while the experiment is on, and while its address is open even if it is not, so the open tab is in the bar.
-  const questionsTab = questionsRow || tab === "questions"
+  // Drawn while the experiment is on, and only then (AGENTS.md § Controls stay put). Off, the view's address still
+  // opens it, as a page over the board like a status list: its own header, no tab lit, and any tab leaves it.
+  const questionsTab = questionsRow
 
   // Every list, cut from the rail's bands and put in its own order (lib/phoneLists.ts). Re-cut once a
   // minute rather than on every tick of the clock: only the order of Snoozed reads it, and a wake moves
@@ -1262,6 +1262,12 @@ export function MobileBoard() {
           </div>
         ) : !board ? null : tab === "questions" ? (
           <>
+            {questionsTab ? null : (
+              <header className={STATUS_LIST_HEADER_CLASS} data-mobile-questions-page>
+                <span className="font-medium">Questions</span>
+                <span className="text-[11px] text-muted tabular-nums">{questionCount}</span>
+              </header>
+            )}
             <QuestionsFeed phone />
             {questionCount === 0 ? <EmptyBand label={filtering ? filteredEmptyLine(labelFilter, "open questions") : "No open questions."} /> : null}
           </>

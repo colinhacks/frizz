@@ -79,8 +79,8 @@ test("a board's boot placeholders are as many as its list drew last time, read f
 // The list the boot paint reads is the one MobileBoard opens on, decided by lib/phoneTabMemory.ts itself over
 // the same session storage: a copy that drifts draws one list's length over another.
 test("the boot paint reads the length of the list the board opens on", () => {
-  const lists = JSON.parse(mobileBoard.match(/const TABS: readonly Tab\[\] = (\[[^\]]*\])/)![1]) as string[]
-  assert.deepEqual(JSON.parse(html.match(/const lists = (\[[^\]]*\])/)![1]), lists, "index.html's lists are MobileBoard's tabs")
+  const lists = JSON.parse(mobileBoard.match(/const LISTS: readonly Tab\[\] = (\[[^\]]*\])/)![1]) as string[]
+  assert.deepEqual(JSON.parse(html.match(/const lists = (\[[^\]]*\])/)![1]), lists, "index.html's lists are the tabs MobileBoard remembers")
   // Each list stores a different length, so the rows drawn name the list read.
   const stored = Object.fromEntries(lists.map((list, i) => [`${PHONE_ROWS_PREFIX}acme:${list}`, String(i + 1)]))
   const cases: [name: string, remembered: [entryKey: string, list: string][], entry: Entry][] = [
@@ -98,6 +98,10 @@ test("the boot paint reads the length of the list the board opens on", () => {
     const opens = phoneTabMemory(lists, lists, () => session).initial(entry?.key ?? "default", landsOnAsks(entry?.usr) ? "queue" : null) ?? "queue"
     assert.equal(bootOn("/project/acme", stored, entry, session).rows, lists.indexOf(opens) + 1, `${name}: reads ${opens}`)
   }
+  // The questions view's address opens its tab whatever was remembered (MobileBoard), and its length is its own.
+  const session = memoryStorage()
+  phoneTabMemory(lists, lists, () => session).remember("k1", "running")
+  assert.equal(bootOn("/project/acme/questions", { ...stored, [`${PHONE_ROWS_PREFIX}acme:questions`]: "6" }, { key: "k1" }, session).rows, 6, "the questions address reads the questions list")
 })
 
 // A THREAD'S ADDRESS draws the thread's placeholders instead (ThreadSkeleton.tsx), and the first ThreadSkeleton

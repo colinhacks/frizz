@@ -75,12 +75,21 @@ test("on, Questions is the bar's second tab and counts every open question", () 
   assert.equal(openTab(html), "queue")
 })
 
-test("the questions address opens the tab and draws the feed, even with the switch off", () => {
-  const html = board(asking, { address: true })
+test("the questions address opens the tab and draws the feed", () => {
+  const html = board(asking, { questionsRow: true, address: true })
   assert.equal(openTab(html), "questions")
   assert.match(html, /data-mobile-board-list="questions"/)
   assert.match(html, /data-questions-feed/)
+  assert.doesNotMatch(html, /data-mobile-questions-page/)
   assert.doesNotMatch(html, /data-mobile-thread-row=/)
+})
+
+test("with the switch off, the address draws the feed as a page and the bar keeps its four tabs", () => {
+  const html = board(asking, { address: true })
+  assert.deepEqual(tabs(html), ["queue", "running", "snoozed", "done"])
+  assert.equal(openTab(html), null)
+  assert.match(html, /data-mobile-questions-page/)
+  assert.match(html, /data-questions-feed/)
 })
 
 test("with nothing open, the tab says so on the empty stage", () => {

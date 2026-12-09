@@ -224,11 +224,11 @@
           const rows = [["72%","86%"],["58%","79%"],["66%","90%"],["49%","74%"],["61%","83%"],["54%","88%"],["68%","77%"]]
           let count = rows.length
           try {
-            const lists = ["queue", "questions", "running", "snoozed", "done"]
+            const lists = ["queue", "running", "snoozed", "done"]
             const entry = history.state || {}
             const remembered = (key, row) => ((JSON.parse(sessionStorage.getItem(key) || "[]") || []).find((r) => Array.isArray(r) && r[0] === row) || [])[1]
             const landing = entry.usr && entry.usr.phoneLanding === "asks" ? "queue" : null
-            const list = [/\/questions\/?$/.test(path) ? "questions" : null, remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
+            const list = /\/questions\/?$/.test(path) ? "questions" : [remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
             const stored = localStorage.getItem("frizz-phone-rows:" + (path.startsWith("/project/") ? path.split("/")[2] : "@console") + ":" + list)
             if (stored !== null && Number.isInteger(Number(stored)) && Number(stored) >= 0) count = Math.min(Number(stored), rows.length)
           } catch {}
