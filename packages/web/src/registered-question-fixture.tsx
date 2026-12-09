@@ -53,6 +53,8 @@ import "./styles.css"
 //                     kind its live card wore ("Select multiple").
 //   ?fence=sheet    — the PHONE's answering sheet on the fenced question (open it at a phone width): the
 //                     context draws under the question there too.
+//   ?phone=1        — the thread as a phone's drawer draws it (open it at a phone width): the bottom bar's
+//                     "Answer" opens the sheet over the thread, and its Send is the prompt box's.
 //
 // It draws the thread view every surface draws (ChatView). It drew the queue card by default, and the
 // thread view under ?view=thread, until the card went (2026-11-10).
@@ -392,7 +394,8 @@ createRoot(document.getElementById("root")!).render(
       ) : (
         // A <main>, as the pane's column is: the panels that open off the prompt box take it as their boundary.
         <main className="mx-auto h-screen w-[min(760px,100%)]">
-          <ThreadView slug={thread.id} />
+          {/* A drawer's close is what makes the thread view draw the phone's bar (ChatView `phone`). */}
+          <ThreadView slug={thread.id} {...(params.get("phone") === "1" ? { onClose: () => {} } : {})} />
         </main>
       )}
     </TooltipProvider>

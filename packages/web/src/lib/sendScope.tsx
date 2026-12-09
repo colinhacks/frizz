@@ -31,22 +31,30 @@ export interface FencedTake {
   onRollback: () => void
 }
 
+export interface ComposerSendOptions {
+  /** The words are a reply and nothing else: a leading `/fork`, `/btw`, `/login` or `/logout` is sent as
+   *  text rather than run. For the phone answer sheet's note, which is written as a note on the answers
+   *  (RegisteredAnswerSheet), so a slash there must not turn the Send into a command that leaves them
+   *  unsent. */
+  literal?: boolean
+}
+
 /** The surface's prompt box, once mounted: the one send. A tiny external store rather than a ref, so a
  *  card can also ASK whether there is one (it decides whether the card still draws its own button). */
 export class ComposerSendHandle {
-  private send: (() => void) | null = null
+  private send: ((options?: ComposerSendOptions) => void) | null = null
   private listeners = createListeners()
   /** Called by the prompt box on mount with its send, and with null on unmount. */
-  set(send: (() => void) | null): void {
+  set(send: ((options?: ComposerSendOptions) => void) | null): void {
     if (this.send === send) return
     const had = this.send !== null
     this.send = send
     if (had !== (send !== null)) this.listeners.notify()
   }
   /** Send through the prompt box. False when there is none — the caller sends its own way. */
-  run(): boolean {
+  run(options?: ComposerSendOptions): boolean {
     if (!this.send) return false
-    this.send()
+    this.send(options)
     return true
   }
   present = (): boolean => this.send !== null
@@ -103,11 +111,13 @@ export interface SendScope {
   composer: ComposerSendHandle
   /** The rest's recommended verb (Mark as done, Snooze), which Enter in an empty prompt box presses. */
   recommended: RecommendedActionHandle
-  /** The prompt box's send for the to-do list (AwaitingSteps), registered on EVERY surface, the phone bar's
-   *  included. On the desktop it is the same send as `composer`; the phone bar registers it alone, since
-   *  its cards' answers keep their own sheet. So a tick report and the words in the box always leave as
+  /** The prompt box's send for the to-do list (AwaitingSteps) and the phone's answer sheet
+   *  (RegisteredAnswerSheet), registered on EVERY surface, the phone bar's included. On the desktop it is
+   *  the same send as `composer`; the phone bar registers it alone, since its cards are read-only and
+   *  answer in the sheet. So a tick report, the staged answers and the words in the box always leave as
    *  one reply, through the one function that builds it (ThreadComposerBox `send`): until 2026-12-02 the
-   *  list's Send on a phone built a reply of its own and left the bar's words and attachment behind. */
+   *  list's Send on a phone built a reply of its own and left the bar's words and attachment behind, and
+   *  until 2026-12-09 the sheet's did the same with the answers. */
   reply: ComposerSendHandle
   /** How many fenced question blocks carry an answer. */
   fencedCount: number
@@ -149,4 +159,13 @@ const absent = () => false
 export function usePromptBoxSends(): boolean {
   const composer = useContext(ComposerSendContext)
   return useSyncExternalStore(composer?.subscribe ?? never, composer?.present ?? absent, absent)
+}
+
+/** The surface's prompt box send, the phone bar's included (`reply`), or null where no prompt box is
+ *  mounted. The phone's answer sheet sends through it, and draws its note box (that box's draft) only
+ *  when there is one. */
+export function usePromptBoxReply(): ComposerSendHandle | null {
+  const reply = useContext(SendScopeContext)?.reply ?? null
+  const present = useSyncExternalStore(reply?.subscribe ?? never, reply?.present ?? absent, absent)
+  return present ? reply : null
 }
