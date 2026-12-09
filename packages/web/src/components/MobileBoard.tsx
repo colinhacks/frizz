@@ -7,7 +7,7 @@ import { Link, useLocation, useParams } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { prefetchUsage } from "../lib/usage.ts"
 import { holdKeyboard } from "../lib/focusInTap.ts"
-import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, Plus, Search, type LucideIcon } from "lucide-react"
+import { Activity, AlarmClock, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Inbox, MessagesSquare, Plus, Search, type LucideIcon } from "lucide-react"
 import { activeBandThread, boardAskThread, boardQueuedThread, type ProjectCard, type ThreadView } from "@frizz/shared"
 import { openNewThread, openThread, store } from "../store.ts"
 import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
@@ -39,7 +39,8 @@ import { SkeletonExit } from "./Skeleton.tsx"
 import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
 import { readPhoneRows, writePhoneRows } from "../lib/sidebarPresence.ts"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
-import { ThreadActionsSheet } from "./lazySurfaces.tsx"
+import { QuestionsFeed, ThreadActionsSheet } from "./lazySurfaces.tsx"
+import { openQuestionCount } from "../lib/questionsFeed.ts"
 import { AllProjectsFolder } from "./MobileProjectRows.tsx"
 import { asksLabel } from "./ProjectRail.tsx"
 import { useProjectCounts, useProjectsList, useRefreshCountsOn } from "../lib/projectsQueries.ts"
@@ -54,7 +55,7 @@ import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
 import { Z_CHROME } from "../lib/layers.ts"
 import { CONSOLE_LABEL, isConsolePath } from "../lib/base-path.ts"
 import { useConsoleProjectList } from "../lib/consoleProjects.ts"
-import { queueDestination, spaNavigate } from "../lib/router.ts"
+import { questionsHref, queueDestination, spaNavigate } from "../lib/router.ts"
 import { keyProject } from "../lib/threadKey.ts"
 import { ProjectSquare } from "./ProjectRail.tsx"
 import { forgoAuroraEntrance, QueueAurora } from "./QueueAurora.tsx"
@@ -131,9 +132,17 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 // scope's mark and name, and the gear. Its second line, "3 need you · 5 working", is gone: the Queue badge
 // already counts what needs you, the Running badge what is running, and a header two lines tall on some
 // tabs and one on others jumped under the reader's thumb.
+//
+// ADDED 2026-12-09: A QUESTIONS TAB, second in the bar, while Settings › Experiments › Questions view is on: the
+// desktop's questions view (QuestionsFeed.tsx), every open question as a card answered where it stands. The
+// desktop opens it from a row at the head of the sidebar into the pane; the phone has no pane, so its bar,
+// the phone's sidebar, holds it as a list beside the others. ITS ADDRESS IS THE VIEW'S, `/questions` under
+// the board (lib/router.ts QUESTIONS_PATH): the tab is open exactly while the address says so, so a reload, a
+// link from a desktop and Back from a thread opened from a card all land on it. Its badge counts what the
+// desktop row counts, in the same neutral fill as the Queue's.
 
-type Tab = "queue" | "running" | "snoozed" | "done"
-const TABS: readonly Tab[] = ["queue", "running", "snoozed", "done"]
+type Tab = "queue" | "questions" | "running" | "snoozed" | "done"
+const TABS: readonly Tab[] = ["queue", "questions", "running", "snoozed", "done"]
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
 // and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
@@ -871,8 +880,19 @@ export function MobileBoard() {
   const routeStatus = snap.view.startsWith("status:") ? snap.view.slice(7) : null
   const archivedRoute = routeStatus === "archived"
   const statusView = archivedRoute ? null : routeStatus
-  const [tab, setTabState] = useState<Tab>(() => (archivedRoute ? "done" : tabMemory.initial(entryKey, landsOnAsks(entryState) ? "queue" : null) ?? "queue"))
+  const [tabState, setTabState] = useState<Tab>(() =>
+    archivedRoute ? "done" : store.paneQuestions ? "questions" : (tabMemory.initial(entryKey, landsOnAsks(entryState) ? "queue" : null) ?? "queue"),
+  )
+  // THE QUESTIONS TAB IS ITS ADDRESS (the header comment): open while the address is the questions view, whatever
+  // was picked before it, and never while it is not.
+  const tab: Tab = snap.paneQuestions ? "questions" : tabState === "questions" ? "queue" : tabState
   useEffect(() => tabMemory.remember(entryKey, tab), [tab, entryKey])
+  // A board on a new entry that opens on the Questions tab, the last list shown, puts its address there, as the
+  // tab's own tap does. Not once the experiment is off: the Queue stands in for it then.
+  const restoreQuestions = useRef(tabState === "questions" && !store.paneQuestions).current
+  useEffect(() => {
+    if (restoreQuestions && prefs.questionsRow && store.view === "todos") store.paneQuestions = true
+  }, [restoreQuestions])
   // ONE row open at a time — two half-open rows read as a rendering fault.
   const [openSwipe, setOpenSwipe] = useState<string | null>(null)
   // The thread whose actions sheet a long-press opened, if any.
@@ -905,8 +925,13 @@ export function MobileBoard() {
   const labelFilter = useLabelFilter()
   const filtering = labelFilter.length > 0
   const all = useLabelFiltered(useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))), labelFilter)
-  const { queueOrder, phoneQueueShow } = useSnapshot(prefs)
+  const { queueOrder, phoneQueueShow, questionsRow } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
+  // Every open question the feed draws, as the desktop row counts them: off the board itself, with no label
+  // filter, since the feed takes none (QuestionsFeed).
+  const questionCount = useMemo(() => openQuestionCount(boardThreads), [boardThreads])
+  // Drawn while the experiment is on, and while its address is open even if it is not, so the open tab is in the bar.
+  const questionsTab = questionsRow || tab === "questions"
 
   // Every list, cut from the rail's bands and put in its own order (lib/phoneLists.ts). Re-cut once a
   // minute rather than on every tick of the clock: only the order of Snoozed reads it, and a wake moves
@@ -963,8 +988,14 @@ export function MobileBoard() {
     // the status list is still on screen, which would keep that 0 as its own place for a Forward.
     if (statusView) {
       landNextViewAtTop()
-      leaveStatus()
-    } else window.scrollTo({ top: 0, left: 0, behavior: "auto" })
+      if (next === "questions") spaNavigate(questionsHref(), { replace: true })
+      else leaveStatus()
+      return
+    }
+    // Picking the Questions tab, or leaving it, rewrites this entry's address (lib/router.ts's sync), as a tab
+    // switch writes no entry of its own.
+    if ((next === "questions") !== store.paneQuestions) store.paneQuestions = next === "questions"
+    window.scrollTo({ top: 0, left: 0, behavior: "auto" })
   }
 
   const onQueueTab = tab === "queue" && !statusView
@@ -976,7 +1007,8 @@ export function MobileBoard() {
   // The Done tab draws the Done threads down to the oldest the board is sure of: it holds only the newest
   // of them, and reads older pages as the tab is scrolled near its end (lib/doneHistory.ts, DoneMore).
   const doneList = useDoneList(lists.done, boardThreads)
-  const rows = statusView ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
+  // The Questions tab draws cards, not rows: nothing here reads or holds a row of it.
+  const rows = statusView || tab === "questions" ? null : tab === "queue" ? queueRows : tab === "done" ? doneList.rows : lists[tab]
   // The empty Running list's entrance plays again when its last row leaves while the tab is open
   // (WorkingEmpty).
   const onRunning = tab === "running" && !statusView
@@ -1214,7 +1246,12 @@ export function MobileBoard() {
           <div className="flex min-h-0 flex-1 flex-col">
             <StatusListView status={statusView} />
           </div>
-        ) : !board ? null : tab === "queue" ? (
+        ) : !board ? null : tab === "questions" ? (
+          <>
+            <QuestionsFeed phone />
+            {questionCount === 0 ? <EmptyBand label="No open questions." /> : null}
+          </>
+        ) : tab === "queue" ? (
           <>
             {shelfShown ? (
               <section aria-label="Pinned" data-mobile-pinned-shelf={pinnedFolded ? "folded" : "open"}>
@@ -1296,6 +1333,9 @@ export function MobileBoard() {
       >
         <div className="flex items-stretch" style={{ height: BAR_SLOTS_PX }}>
           <BarTab tab="queue" label="Queue" icon={Inbox} active={tab === "queue" && !statusView} badge={queueBadge} onClick={() => selectTab("queue")} />
+          {questionsTab ? (
+            <BarTab tab="questions" label="Questions" icon={MessagesSquare} active={tab === "questions" && !statusView} badge={questionCount} onClick={() => selectTab("questions")} />
+          ) : null}
           <BarTab tab="running" label="Running" icon={Activity} active={onRunning} badge={lists.running.length} onClick={() => selectTab("running")} />
           <BarTab tab="snoozed" label="Snoozed" icon={AlarmClock} active={tab === "snoozed" && !statusView} onClick={() => selectTab("snoozed")} />
           <BarTab tab="done" label="Done" icon={CircleCheck} active={tab === "done" && !statusView} onClick={() => selectTab("done")} />

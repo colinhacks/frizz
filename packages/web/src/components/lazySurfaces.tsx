@@ -125,7 +125,7 @@ export const AsideSheet = lazySurface("AsideSheet", () => null)
 
 // The questions view's feed (ThreadPane.tsx QuestionsPane draws its header for real): until the chunk is in,
 // the shapes of its first cards where they will land.
-export const QuestionsFeed = lazySurface("QuestionsFeed", () => <QuestionsFeedSkeleton />)
+export const QuestionsFeed = lazySurface("QuestionsFeed", (props) => <QuestionsFeedSkeleton phone={props.phone === true} />)
 
 const LazyLightboxHost = lazySurface("LightboxHost", () => null)
 /** The image viewer's host (PageHosts): nothing at all until a picture is opened, then the viewer, from

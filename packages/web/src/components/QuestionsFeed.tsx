@@ -37,11 +37,16 @@ import { CARD_PRIMARY_ACTION, CardActions, TranscriptCard } from "./TranscriptCa
 // thread's own cards read, so a pick staged here is staged there too. Its Send goes once this card's question is
 // answered, and carries every other answer staged on the thread with it: one send per thread wakes the worker
 // once, with everything it asked for (RegisteredQuestionCards useRegisteredAnswering).
+//
+// ON A PHONE IT IS THE BAR'S QUESTIONS TAB (MobileBoard.tsx), at the same address, with the same cards, Send and
+// leaving: the phone's page is the feed's scroller, so it draws no scroller of its own, and the board says
+// "No open questions" on its empty stage. The cards are the desktop's, not the phone thread's read-only list
+// and its answer sheet: in a feed of every question the card IS the answer, picked and sent where it stands.
 
 /** Where a card sits once a step has scrolled it in: the scroller's top padding, which `scroll-mt-5` keeps. */
 const CARD_TOP = 24
 
-export function QuestionsFeed() {
+export function QuestionsFeed({ phone = false }: { /** The phone board's tab: the page scrolls, and the board draws the empty state. */ phone?: boolean }) {
   const threads = useBoardThreads()
   const direction = useSnapshot(prefs).queueOrder
   const onConsole = isConsolePath()
@@ -70,6 +75,7 @@ export function QuestionsFeed() {
   useEffect(() => registerFeedStepper(step), [step])
 
   if (cards.length === 0) {
+    if (phone) return null
     return (
       <div data-questions-feed-empty className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 text-[13px] text-muted-80">
         No open questions
@@ -77,8 +83,13 @@ export function QuestionsFeed() {
     )
   }
   return (
-    <div ref={scroller} data-questions-feed data-scroll-view="one" className="min-h-0 flex-1 overflow-y-auto px-8 pb-[40vh] pt-6">
-      <div className="flex flex-col gap-5">
+    <div
+      ref={scroller}
+      data-questions-feed
+      data-scroll-view={phone ? undefined : "one"}
+      className={phone ? "px-4 pt-4" : "min-h-0 flex-1 overflow-y-auto px-8 pb-[40vh] pt-6"}
+    >
+      <div className={`flex flex-col ${phone ? "gap-4" : "gap-5"}`}>
         {cards.map(({ t, q }) => (
           <ProjectScope key={`${t.id}\u0000${q.id}`} project={keyProject(t.id)}>
             <FeedCard t={t} q={q} project={onConsole ? bySlug.get(keyProject(t.id) ?? "") : undefined} />
