@@ -295,6 +295,10 @@ A thread is drawn in the board's pane, in its drawer and on its full-screen page
 - **A difference between surfaces is a decision, written down where it is made**: a comment at the fork, with the reason. An absence nobody explained is a bug, and it is yours to close when you find it in what you are touching.
 - **Verify on every surface before you call it done.** On a desktop board every thread opens in the pane; the drawer is a phone's thread page, and what a thread link opens over a status list or a full-screen page. `threadSurfaceFileDrop.e2e.test.ts` drives all three on a real stack and is the shape to copy.
 
+# Phone and desktop: a feature is on both, unless it says why not
+
+A feature built on one surface is built on the other in the same change: a view, an action, a setting, a control, a behavior. The phone draws it its own way (its bar for the rail, its sheets for menus, its page for the pane), so "on both" means reachable and equivalent, not identical. A feature meant for one surface only says so where it forks, with the reason, as `SettingsBody.surfaces.test.ts` lists its one-surface rows. An absence nobody explained is a bug. Verify at a phone width (390px) and a desktop one before calling it done.
+
 # "Shipped" means merged into the primary branch
 
 Never describe a created, opened, or pushed PR as "shipped." An open PR is implemented, pushed,
