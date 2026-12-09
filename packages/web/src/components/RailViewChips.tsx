@@ -1,12 +1,12 @@
 import * as RadixDropdown from "@radix-ui/react-dropdown-menu"
-import type { CSSProperties, ReactNode } from "react"
+import type { ReactNode } from "react"
 import { useSnapshot } from "valtio"
 import { ArrowDownNarrowWide, ArrowDownWideNarrow, Check, ChevronDown, Folders, Rows3, Tag } from "lucide-react"
 import type { BoardLabel } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { setLabelFilter, toggleLabelFilter, useLabelStyle } from "../lib/threadLabels.ts"
-import { LABEL_ROW, LabelRowCheck, LabelRowDot } from "./ThreadLabels.tsx"
+import { LABEL_ROW, LabelDotStack, LabelRowCheck, LabelRowDot } from "./ThreadLabels.tsx"
 import { setConsoleGroup, type ConsoleGroup } from "../lib/consoleBoard.ts"
 import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 
@@ -102,7 +102,11 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
       <span className="flex shrink-0 items-center text-muted-70">
         <Tag size={13} aria-hidden className="-translate-y-[0.75px]" />
       </span>
-      {filter.length === 0 ? <span className="min-w-0 truncate">Labels</span> : <LabelDotStack names={filter} labelStyle={labelStyle} />}
+      {/* The stack, MEASURED 2026-12-08 (sans, dark and light): on the chip's `gap-1.5` it stands 6.5px of ink
+          from the tag, as the order chip's arrows from their word, and stood 6.6px from the chevron, where the
+          other chips read 8.4 word → chevron, so it takes 1.75px more there (8.6). Its ink centers on the chip,
+          0.25px below the tag's. */}
+      {filter.length === 0 ? <span className="min-w-0 truncate">Labels</span> : <LabelDotStack names={filter} labelStyle={labelStyle} className="mr-[1.75px]" />}
       <ChevronDown aria-hidden size={13} className="-ml-[1.5px] shrink-0 text-fg/65 transition-transform group-data-[state=open]:rotate-180" />
     </button>
   )
@@ -153,50 +157,6 @@ function LabelFilterChip({ catalog, filter }: { catalog: readonly BoardLabel[]; 
         </RadixDropdown.Content>
       </RadixDropdown.Portal>
     </RadixDropdown.Root>
-  )
-}
-
-/** At most this many dots in the stack; past it, a count. */
-const STACK_MAX = 5
-/** Each dot's diameter, how far right of the last one it starts, and the clear ring cut round the one above it. */
-const STACK_DOT = 8
-const STACK_STEP = 6
-const STACK_GAP = 1
-
-/**
- * THE CHIP'S FILTERED FACE: the picked labels' dots, overlapping like a byline's avatars (maintainer
- * 2026-12-08: "show the dots all like semi-overlapping … how it renders when you have like multiple blog post
- * authors"). The names are in the menu and the chip's label. Each dot is drawn over the one before it, and
- * that one has a ring cut out of it round the next, by a mask rather than a border in the chip's color, since
- * the chip's fill is translucent and a painted ring would never match what shows through it.
- */
-function LabelDotStack({ names, labelStyle }: { names: readonly string[]; labelStyle: (name: string) => CSSProperties }) {
-  const shown = names.slice(0, STACK_MAX)
-  const cut = STACK_DOT / 2 + STACK_GAP
-  const mask = `radial-gradient(circle at calc(50% + ${STACK_STEP}px) 50%, transparent ${cut}px, #000 ${cut + 0.5}px)`
-  return (
-    // MEASURED 2026-12-08 (sans, dark and light): on the chip's `gap-1.5` the stack stands 6.5px of ink from the
-    // tag, as the order chip's arrows from their word, and stood 6.6px from the chevron, where the other chips read
-    // 8.4 word → chevron, so it takes 1.75px more there (8.6). Its ink centers on the chip, 0.25px below the tag's.
-    <span className="mr-[1.75px] flex shrink-0 items-center gap-1" data-label-dot-stack>
-      <span className="flex items-center" style={{ width: STACK_DOT + (shown.length - 1) * STACK_STEP }}>
-        {shown.map((name, i) => (
-          <span
-            key={name}
-            aria-hidden
-            className="label-dot shrink-0 rounded-full"
-            style={{
-              ...labelStyle(name),
-              width: STACK_DOT,
-              height: STACK_DOT,
-              marginLeft: i === 0 ? 0 : STACK_STEP - STACK_DOT,
-              ...(i < shown.length - 1 ? { maskImage: mask, WebkitMaskImage: mask } : null),
-            }}
-          />
-        ))}
-      </span>
-      {names.length > shown.length ? <span className="text-muted-70">+{names.length - shown.length}</span> : null}
-    </span>
   )
 }
 

@@ -62,7 +62,7 @@ function noteOptimistic(slug: string, name: string, on: boolean | null): void {
 const readVersion = () => version
 
 /** The thread's labels with this page's own clicks folded in, until the board catches up with each. */
-function useShownLabels(thread: ThreadView): string[] {
+export function useShownLabels(thread: ThreadView): string[] {
   useSyncExternalStore(changes.subscribe, readVersion, readVersion)
   const board = thread.labels ?? []
   const pending = optimistic.get(thread.id)
@@ -80,7 +80,8 @@ function useShownLabels(thread: ThreadView): string[] {
   return sortThreadLabels(shown)
 }
 
-async function edit(thread: ThreadView, name: string, on: boolean): Promise<void> {
+/** Put a label on a thread or take it off, drawn at once and undone with a toast if the server refuses. */
+export async function editThreadLabel(thread: ThreadView, name: string, on: boolean): Promise<void> {
   noteOptimistic(thread.id, name, on)
   try {
     await rpc.editThreadLabels({ slug: thread.id, ...(on ? { add: [name] } : { remove: [name] }) })
@@ -134,16 +135,17 @@ export function LabelRowDot({ name, labelStyle }: { name: string; labelStyle: (n
   return <span aria-hidden className="label-dot -mr-0.5 h-2 w-2 shrink-0 -translate-y-[0.38px] rounded-full" style={labelStyle(name)} />
 }
 
-function LabelPicker({ thread }: { thread: ThreadView }) {
+/**
+ * WHAT A LABEL PICKER LISTS, the header's (LabelPicker) and a phone's (MobileLabels.tsx): the board's labels,
+ * this thread's own first so what it carries is always in reach, narrowed by what is typed, and whether what
+ * is typed names a label nobody has used yet. A label only this thread carries, just added, is listed before
+ * the board has it. `commit` is Enter: it puts on, takes off or creates the label typed.
+ */
+export function useLabelChoices(thread: ThreadView) {
   const catalog = useBoardLabels()
-  const labelStyle = useLabelStyle()
   const on = useShownLabels(thread)
   const [query, setQuery] = useState("")
-  const input = useRef<HTMLInputElement>(null)
-  useEffect(() => input.current?.focus(), [])
   const typed = normalizeThreadLabel(query)
-  // The board's labels, with this thread's own first so what it carries is always in reach, narrowed by
-  // what is typed. A label only this thread carries, just added, is listed before the board has it.
   const names = useMemo(() => {
     const all = sortThreadLabels([...on, ...catalog.map((l) => l.name)])
     const ranked = [...all.filter((n) => on.includes(n)), ...all.filter((n) => !on.includes(n))]
@@ -157,9 +159,17 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
       showToast(`Not a label: ${threadLabelProblem(query)}`)
       return
     }
-    void edit(thread, typed, !on.includes(typed))
+    void editThreadLabel(thread, typed, !on.includes(typed))
     setQuery("")
   }
+  return { on, names, query, setQuery, typed, creates, commit }
+}
+
+function LabelPicker({ thread }: { thread: ThreadView }) {
+  const labelStyle = useLabelStyle()
+  const { on, names, query, setQuery, typed, creates, commit } = useLabelChoices(thread)
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => input.current?.focus(), [])
   return (
     // A form, so Enter in the one-line box submits it: it adds or creates the label typed.
     <form
@@ -190,7 +200,7 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
               role="menuitemcheckbox"
               aria-checked={checked}
               data-label-picker-option={name}
-              onClick={() => void edit(thread, name, !checked)}
+              onClick={() => void editThreadLabel(thread, name, !checked)}
               className={`${LABEL_ROW} ${checked ? "text-fg" : "text-fg/80"}`}
             >
               <LabelRowCheck checked={checked} />
@@ -199,7 +209,7 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
             </button>
           )
         })}
-        {creates ? (
+        {creates && typed !== null ? (
           <button
             type="button"
             data-label-picker-create
@@ -217,5 +227,51 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
         ) : null}
       </div>
     </form>
+  )
+}
+
+/** At most this many dots in a stack; past it, a count. */
+const STACK_MAX = 5
+
+/**
+ * A FILTER'S FACE: the picked labels' dots, overlapping like a byline's avatars (maintainer 2026-12-08: "show
+ * the dots all like semi-overlapping … how it renders when you have like multiple blog post authors"), on the
+ * sidebar's chip (RailViewChips.tsx) and the phone board's header (MobileLabels.tsx). The names are in the menu
+ * and the control's label. Each dot is drawn over the one before it, and that one has a ring cut out of it round
+ * the next, by a mask rather than a border in the background's color, since the chip's fill is translucent and
+ * a painted ring would never match what shows through it. `dot` is each dot's diameter, `step` how far right of
+ * the last one the next starts, and `gap` the clear ring cut round it.
+ */
+export function LabelDotStack({ names, labelStyle, dot = 8, step = 6, gap = 1, className = "" }: {
+  names: readonly string[]
+  labelStyle: (name: string) => CSSProperties
+  dot?: number
+  step?: number
+  gap?: number
+  className?: string
+}) {
+  const shown = names.slice(0, STACK_MAX)
+  const cut = dot / 2 + gap
+  const mask = `radial-gradient(circle at calc(50% + ${step}px) 50%, transparent ${cut}px, #000 ${cut + 0.5}px)`
+  return (
+    <span className={`flex shrink-0 items-center gap-1 ${className}`} data-label-dot-stack>
+      <span className="flex items-center" style={{ width: dot + (shown.length - 1) * step }}>
+        {shown.map((name, i) => (
+          <span
+            key={name}
+            aria-hidden
+            className="label-dot shrink-0 rounded-full"
+            style={{
+              ...labelStyle(name),
+              width: dot,
+              height: dot,
+              marginLeft: i === 0 ? 0 : step - dot,
+              ...(i < shown.length - 1 ? { maskImage: mask, WebkitMaskImage: mask } : null),
+            }}
+          />
+        ))}
+      </span>
+      {names.length > shown.length ? <span className="text-muted-70">+{names.length - shown.length}</span> : null}
+    </span>
   )
 }

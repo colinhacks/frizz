@@ -7,7 +7,7 @@ import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, type BoardSnapshot, ty
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
 import { useBoardLabels, useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
-import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
+import { dealShownOrder, useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
@@ -142,14 +142,9 @@ export function Sidebar() {
   const all = useLabelFiltered(unfiltered, labelFilter)
   const queueOrder = useSnapshot(prefs).queueOrder
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
-  // A drag in a filtered Pinned band moves the rows it shows among the slots they hold, and leaves every pin
-  // the filter hides where it was: the band's whole order, with the shown rows dealt back into their slots.
+  // A drag in a filtered Pinned band deals the rows it shows back into their slots (dealShownOrder).
   const pinnedOrder = useMemo(() => (filtering ? sectionThreads(unfiltered, queueOrder).pinned.map((t) => t.id) : []), [filtering, unfiltered, queueOrder])
-  const reorderFilteredPins = useCallback((ids: readonly string[]) => {
-    const moved = new Set(ids)
-    let next = 0
-    return reorderBoardPins(pinnedOrder.map((id) => (moved.has(id) ? ids[next++]! : id)))
-  }, [pinnedOrder])
+  const reorderFilteredPins = useCallback((ids: readonly string[]) => reorderBoardPins(dealShownOrder(pinnedOrder, ids)), [pinnedOrder])
   // Its own partition, deliberately NOT a SectionKey: sectionThreads drops external rows entirely, and
   // that stays true — an external session must never be able to land in Active, Snoozed or Done by
   // accident. This band is the only place they render, and they leave it by being STEERED, not by

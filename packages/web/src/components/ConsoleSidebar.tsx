@@ -2,7 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ButtonHT
 import { useSnapshot } from "valtio"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import type { ProjectCard, ThreadView } from "@frizz/shared"
-import { useBoardThreads } from "../hooks.ts"
+import { useBoardLabels, useBoardThreads } from "../hooks.ts"
+import { dealShownOrder, useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
@@ -89,7 +90,13 @@ function RowSquare({ project }: { project: ProjectCard | undefined }) {
 export function ConsoleSidebar() {
   // Untracked, like the project rail's (hooks.ts useBoardThreads): this board is EVERY project's.
   const boardThreads = useBoardThreads()
-  const all = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
+  const unfiltered = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))
+  // THE LABEL FILTER, as on a project's board (Sidebar.tsx): every band below is drawn from the threads
+  // carrying one of the picked labels, in any project, and so are their counts.
+  const labelCatalog = useBoardLabels()
+  const labelFilter = useLabelFilter()
+  const filtering = labelFilter.length > 0
+  const all = useLabelFiltered(unfiltered, labelFilter)
   const direction = useSnapshot(prefs).queueOrder
   const group = useConsoleGroup()
   // Pinned and Running folds, remembered for All projects like a project's own (lib/sidebarBands.ts).
@@ -103,14 +110,21 @@ export function ConsoleSidebar() {
   const pinned = useMemo(() => consolePinned(all), [all])
   const queueRows = waiting.filter((t) => !isPinned(t))
   const runningRows = running.filter((t) => !isPinned(t))
-  const reorderPins = useConsolePinReorder(pinned)
+  // A drag in a filtered Pinned band deals the rows it shows back into their slots (dealShownOrder).
+  const everyPin = useMemo(() => (filtering ? consolePinned(unfiltered) : pinned), [filtering, unfiltered, pinned])
+  const reorderEveryPin = useConsolePinReorder(everyPin)
+  const reorderPins = useCallback(
+    (ids: readonly string[]) => reorderEveryPin(filtering ? dealShownOrder(everyPin.map((t) => t.id), ids) : ids),
+    [filtering, everyPin, reorderEveryPin],
+  )
   // A dispatch from the prompt box above, drawn as the Running row it is about to become — the project
   // sidebar's own treatment (Sidebar.tsx StartingRow). With the "Starting thread…" card that stood under
   // this box instead, every row moved down 93px at the click and back up when the call answered, and the
   // thread's own row landed under the card in between (recorded 2026-10-13, three runs per grouping).
   // The board's ids are only gathered while one is pending.
   const pending = useConsolePendingDispatches()
-  const starting = useMemo(() => (pending.length === 0 ? pending : unlandedDispatches(pending, dispatchMatchIds(all))), [pending, all])
+  // A thread being dispatched carries no label yet, so a filtered rail leaves its row out as it would the thread.
+  const starting = useMemo(() => (pending.length === 0 || filtering ? [] : unlandedDispatches(pending, dispatchMatchIds(unfiltered))), [pending, unfiltered, filtering])
   const runningCount = runningRows.length + starting.length
   const nothingOpen = pinned.length === 0 && queueRows.length === 0 && runningCount === 0
   const blocks = useMemo(
@@ -123,7 +137,9 @@ export function ConsoleSidebar() {
   // Each project's board holds only its newest Done threads (lib/doneHistory.ts): the band draws the
   // merged list down to where every project's rows are known, and its count is the servers'.
   const done = useDoneList(doneBand, boardThreads)
-  const doneTotal = useDoneTotal(doneBand.length, boardThreads)
+  // Filtered, the band counts the rows it has read, as a project's does (Sidebar.tsx).
+  const doneTotalUnfiltered = useDoneTotal(doneBand.length, boardThreads)
+  const doneTotal = filtering ? done.rows.length : doneTotalUnfiltered
   const { railRef, activeId } = usePaneMarker()
   // The rail's height, for the placeholder the next load draws before the board (BoardSkeleton.tsx), as
   // Sidebar.tsx keeps its project's.
@@ -182,7 +198,7 @@ export function ConsoleSidebar() {
             reaches 7px past the column, its scrollbar standing in the gap beside it, and the rows take the
             7px back. */}
         <div ref={railRef} data-sidebar-rail data-scroll-view={group} className={`-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 ${inPane ? "" : "max-columns:mr-0 max-columns:overflow-y-visible"}`}>
-          <RailViewChips group={group} queued={queueRows.length > 0} />
+          <RailViewChips group={group} queued={queueRows.length > 0} labels={labelCatalog.length > 0 || filtering ? { catalog: labelCatalog, filter: labelFilter } : undefined} />
           {/* Every project's questions, as on a project's board (QuestionsRow.tsx). */}
           <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>
             <QuestionsRow followed={!nothingOpen || blocks.length > 0 || snoozed.length > 0 || doneTotal > 0} />

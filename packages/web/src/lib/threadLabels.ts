@@ -87,3 +87,13 @@ export function passesLabelFilter(t: Pick<ThreadView, "labels">, labels: readonl
 export function useLabelFiltered<T extends Pick<ThreadView, "labels">>(threads: readonly T[], labels: readonly string[]): readonly T[] {
   return useMemo(() => (labels.length === 0 ? threads : threads.filter((t) => passesLabelFilter(t, labels))), [threads, labels])
 }
+
+/**
+ * A drag in a filtered Pinned band moves the rows it shows among the slots they hold, and leaves every pin the
+ * filter hides where it was: `order` is the band's whole order, `shown` the shown rows in their new order.
+ */
+export function dealShownOrder(order: readonly string[], shown: readonly string[]): string[] {
+  const moved = new Set(shown)
+  let next = 0
+  return order.map((id) => (moved.has(id) ? shown[next++]! : id))
+}

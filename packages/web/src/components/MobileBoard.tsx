@@ -64,6 +64,8 @@ import { CountBadge } from "./CountBadge.tsx"
 import { loadMoreDone, useDoneList, type DoneList } from "../lib/doneHistory.ts"
 import { DonePlaceholderBar, DoneReadFailed } from "./DonePlaceholder.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
+import { PhoneLabelFilter } from "./MobileLabels.tsx"
+import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 
 // THE PHONE'S BOARD — a header, ONE list, a bar at the bottom (Queue · Running · Snoozed · Done), and a +.
 //
@@ -742,6 +744,12 @@ function DoneMore({ list }: { list: DoneList }) {
   )
 }
 
+/** What a filtered list says when no thread in it carries a picked label: "No threads labeled bug or design." */
+export function filteredEmptyLine(labels: readonly string[]): string {
+  const names = labels.length > 1 ? `${labels.slice(0, -1).join(", ")} or ${labels[labels.length - 1]}` : labels[0]
+  return `No threads labeled ${names}.`
+}
+
 function EmptyBand({ label }: { label: string }) {
   return (
     <EmptyStage>
@@ -892,7 +900,11 @@ export function MobileBoard() {
   // Snooze (lib/optimisticSnooze.ts), which moves the row into Snoozed the same way.
   // Untracked, like the desktop rail's (hooks.ts useBoardThreads): the bands below walk every thread.
   const boardThreads = useBoardThreads()
-  const all = useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads))))
+  // THE LABEL FILTER (lib/threadLabels.ts, the tag in the header): every list below, and its badge, is drawn
+  // from the threads carrying one of the picked labels, as the desktop rail's bands are.
+  const labelFilter = useLabelFilter()
+  const filtering = labelFilter.length > 0
+  const all = useLabelFiltered(useOptimisticallySnoozed(useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(boardThreads)))), labelFilter)
   const { queueOrder, phoneQueueShow } = useSnapshot(prefs)
   const sections = useMemo(() => sectionThreads(all, queueOrder), [all, queueOrder])
 
@@ -1030,7 +1042,8 @@ export function MobileBoard() {
   // THE AURORA IS THE TAB'S EMPTY STATE ONLY WHILE THE TAB DRAWS NO SHELF. Its "Nothing needs you right now"
   // would stand under a pinned ask, and its words, centered on the screen, under the shelf's rows; with a
   // shelf, an empty Queue says so in a line under its head instead.
-  const auroraEmpty = queueShownEmpty && !shelfShown
+  // Nor while the board is filtered: an empty Queue then says only that no thread with those labels waits.
+  const auroraEmpty = queueShownEmpty && !shelfShown && !filtering
 
   const currentProject = useCurrentProject()
   const projectSheet = useProjectSheet(currentProject?.home)
@@ -1156,6 +1169,7 @@ export function MobileBoard() {
               read as two strangers. The gear draws over the 7px the targets share, so a tap there is its.
               The tap raises the keyboard on a stand-in that hands it to the palette's field as it opens
               (lib/focusInTap.ts holdKeyboard): a field focused after the tap leaves an iPhone's keyboard down. */}
+          <PhoneLabelFilter />
           <button
             type="button"
             aria-label="Search"
@@ -1218,6 +1232,7 @@ export function MobileBoard() {
             <div><ThreadRows key={rowsKey} rows={queueRows} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
             {/* The empty Queue draws nothing here when it has the screen: QueueAurora above is its whole empty
                 state. Under a shelf it is a line, on the rows' title column. */}
+            {filtering && !shelfShown && listShownEmpty ? <EmptyBand label={filteredEmptyLine(labelFilter)} /> : null}
             {shelfShown && listShownEmpty ? (
               <p data-mobile-queue-empty className="m-0 py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
                 {phoneQueueEmptyLine(phoneQueueShow, pinnedAsks)}
@@ -1231,7 +1246,9 @@ export function MobileBoard() {
             {/* The empty Running list is the empty card the Queue's aurora matches (WorkingEmpty); the other
                 two lists say so in a line. */}
             {listShownEmpty ? (
-              tab === "running"
+              filtering
+                ? <EmptyBand label={filteredEmptyLine(labelFilter)} />
+                : tab === "running"
                 ? <EmptyStage><WorkingEmpty emptiedHere={runningEmptiedHere} /></EmptyStage>
                 : <EmptyBand label={tab === "snoozed" ? "Nothing snoozed." : "Nothing finished yet."} />
             ) : null}

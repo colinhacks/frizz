@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefOb
 import { flushSync } from "react-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSnapshot } from "valtio"
-import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw } from "lucide-react"
+import { AlarmClock, ChevronRight, Copy, ExternalLink, FileText, GitFork, ListTodo, Loader2, Pencil, Pin, PinOff, RefreshCw, RotateCcw, RotateCw, Tag } from "lucide-react"
 import { drawnUnderParent, SNOOZE_PROMPT_MAX, type ThreadLinkView, type ThreadView } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast, store, threadBySlug } from "../store.ts"
@@ -44,6 +44,8 @@ import { HumanTodoList } from "./AwaitingSteps.tsx"
 import { GoalMark, PromptPanel } from "./RecurringPromptControl.tsx"
 import { StateButton } from "./ThreadLifecycle.tsx"
 import { CheckMark } from "./ui/CheckRow.tsx"
+import { ThreadLabelDots, ThreadLabelsPage } from "./MobileLabels.tsx"
+import { useShownLabels } from "./ThreadLabels.tsx"
 import { phoneRestVerb } from "./PhoneDoneButton.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 
@@ -72,7 +74,7 @@ import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 // Sub-views (the snooze presets, the Goal editor, the file list, rename) swap in place inside the one
 // sheet, each with a ‹ back to the list. They are not separate history entries: Back from anywhere in
 // the sheet closes the sheet.
-export type ThreadActionsView = "actions" | "snooze" | "snooze-custom" | "goal" | "todos" | "files" | "rename"
+export type ThreadActionsView = "actions" | "snooze" | "snooze-custom" | "goal" | "labels" | "todos" | "files" | "rename"
 
 export interface ThreadActionsSheetProps {
   /** The thread the sheet acts on. */
@@ -123,6 +125,8 @@ export function ThreadActionsSheet({ slug, onClose, onArchived, initialView = "a
         <CustomSnoozeView thread={thread} back={() => setView("snooze")} dismiss={dismiss} />
       ) : view === "goal" ? (
         <GoalView thread={thread} back={() => setView("actions")} />
+      ) : view === "labels" ? (
+        <ThreadLabelsPage thread={thread} back={() => setView("actions")} />
       ) : view === "todos" ? (
         <TodosSheetView thread={thread} back={() => setView("actions")} />
       ) : view === "files" ? (
@@ -162,6 +166,7 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
   const retry = owned && offersRetry(thread)
   const restart = offersRestartWorker(thread, devBuild)
   const modelEffort = useModelEffortLabel(thread)
+  const labels = useShownLabels(thread)
   const context = contextLine(thread.context)
   const foot = [context, underHeader?.modelInView ? null : modelEffort].filter(Boolean).join(" · ")
 
@@ -200,6 +205,10 @@ function ActionsList({ thread, title, underHeader, setView, startRename, dismiss
           chevron
           onClick={() => setView("goal")}
         />
+      )}
+      {/* The header's tag on a desktop (HeaderActions, ThreadLabels.tsx): the thread's labels as their dots. */}
+      {owned && (
+        <ActionRow data="labels" icon={<Tag size={19} />} label="Labels" mark={<ThreadLabelDots names={labels} />} chevron onClick={() => setView("labels")} />
       )}
       {todos.length > 0 && (
         <ActionRow data="todos" icon={<ListTodo size={19} />} label="To-do" value={String(todos.filter((todo) => !todo.done).length)} chevron onClick={() => setView("todos")} />
@@ -630,9 +639,11 @@ export function useModelEffortLabel(thread: ThreadView | undefined): string | nu
 // a fixed column so every label starts on one line, the label at 15.5px, the value muted at the far end.
 const ROW_CLASS = "flex min-h-[50px] w-full items-center gap-[14px] px-[18px] text-left text-[15.5px] leading-[21px] text-fg outline-none transition-colors active:bg-hover focus-visible:bg-hover disabled:opacity-45"
 
-function ActionRow({ icon, label, value, chevron, trailing, onClick, disabled, data }: {
+function ActionRow({ icon, label, mark, value, chevron, trailing, onClick, disabled, data }: {
   icon: ReactNode
   label: string
+  /** Drawn before the value, centered on the row: the Labels row's dots. */
+  mark?: ReactNode
   value?: string
   chevron?: boolean
   trailing?: ReactNode
@@ -650,8 +661,9 @@ function ActionRow({ icon, label, value, chevron, trailing, onClick, disabled, d
           to whole pixels. Box-centred, it read ±0.5px as the row moved (2026-11-30). A trailing mark beside a
           value sits on the same band (the snooze presets' check is `CheckMark beside`). A chevron alone has no
           text to sit on and stays centred. */}
-      {(value || chevron || trailing) && (
+      {(value || chevron || trailing || mark) && (
         <span className={`ml-auto flex shrink-0 gap-1 text-[14px] text-muted ${value ? "items-baseline" : "items-center"}`}>
+          {mark}
           {value}
           {chevron && <ChevronRight size={15} className={value ? "shrink-0 self-baseline translate-y-[calc(7.5px_-_0.5cap)] text-muted-70" : "text-muted-70"} />}
           {trailing}

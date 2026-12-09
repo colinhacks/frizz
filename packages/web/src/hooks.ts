@@ -2,7 +2,7 @@ import { useEffect, useMemo, useSyncExternalStore } from "react"
 import { subscribe, useSnapshot } from "valtio"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import type { BoardLabel, BoardSnapshot, InteractionRecord, ThreadView, TranscriptMessage } from "@frizz/shared"
-import { boardQueuedThread } from "@frizz/shared"
+import { boardLabelCatalog, boardQueuedThread } from "@frizz/shared"
 import { boardThreadsNow, store, threadBySlug, threadSnapshotBySlug } from "./store.ts"
 import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
@@ -66,11 +66,27 @@ export function useHomeDir(): string | undefined {
 }
 
 // Every label a thread of this board carries, with its count (BoardSnapshot.labels): the sidebar's label
-// filter and the thread header's label picker list these. Narrow for useProjectDir's reason.
+// filter and the thread header's label picker list these. Narrow for useProjectDir's reason. All projects'
+// board is every project's threads merged in the browser (api/consoleFeed.ts) and carries no catalog of its
+// own, so there the labels are counted off its threads, by name: `bug` in two projects is one label.
 export function useBoardLabels(): readonly BoardLabel[] {
-  return (useSnapshot(store).board?.labels as BoardLabel[] | undefined) ?? NO_LABELS
+  const own = useSnapshot(store).board?.labels as BoardLabel[] | undefined
+  const counted = useSyncExternalStore(onStoreChange, own ? noLabels : countedLabelsNow, own ? noLabels : countedLabelsNow)
+  return own ?? counted
 }
 const NO_LABELS: readonly BoardLabel[] = []
+const noLabels = () => NO_LABELS
+let countedFrom: readonly ThreadView[] | undefined
+let countedNow: readonly BoardLabel[] = NO_LABELS
+/** The board's labels counted off its threads: the SAME array until a name or a count changes. */
+function countedLabelsNow(): readonly BoardLabel[] {
+  const threads = allThreadsNow()
+  if (threads === countedFrom) return countedNow
+  countedFrom = threads
+  const next = boardLabelCatalog(threads)
+  if (next.length !== countedNow.length || next.some((l, i) => l.name !== countedNow[i]!.name || l.count !== countedNow[i]!.count)) countedNow = next.length > 0 ? next : NO_LABELS
+  return countedNow
+}
 
 export function asThreads(threads: readonly unknown[]): ThreadView[] {
   return threads as ThreadView[]
