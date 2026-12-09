@@ -244,6 +244,50 @@ test("antigravity-bridge: a plain frizzctl command is allowed without a card; an
   } finally { await teardown(r) }
 })
 
+test("antigravity-bridge: under Bypass, a call agy asks about anyway is approved without a card", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "bypassPermissions", prompt: "RUN: ls -la", userText: "go" })
+    await untilIdle(r)
+    assert.equal(r.store.listPending(scope).length, 0)
+    assert.deepEqual(frames(r).find((f) => f.permissionOutcome)?.permissionOutcome, { outcome: "selected", optionId: "allow" })
+    assert.equal((records(r).at(-1) as { finalText?: string }).finalText, "ALLOWED")
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a message sent while a card is open waits for its answer, then joins the turn", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    const pending = await card(r)
+    assert.equal((await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO later" })).state, "steered")
+    await sleep(100)
+    assert.equal(sent(r, "session/prompt").length, 1, "nothing is sent while the agent waits on the card")
+    assert.ok(records(r).some((x) => x.kind === "user-message" && (x as { text: string }).text === "ECHO later"), "the words are in the transcript at once")
+    r.store.resolve(scope, { slug: "t1", sessionId: "s1", interactionId: pending.id, sessionEpoch: pending.owner.sessionEpoch, capabilityRevision: pending.owner.capabilityRevision, expectedRecordRevision: pending.recordRevision, responseId: "resp-1", decisionId: "accept" })
+    await untilIdle(r)
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN: ls -la", "ECHO later"])
+    assert.equal(count(r, "provider-error"), 0)
+    // The fake finishes the call before the held words reach it, so they get an answer of their own.
+    assert.deepEqual(finalTexts(r), ["ECHO later"])
+  } finally { await teardown(r) }
+})
+
+test("antigravity-bridge: a message held on a card through a stop gets a turn of its own after it", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "default", prompt: "RUN: ls -la", userText: "go" })
+    await card(r)
+    await r.bridge.followUp({ ...base, cwd: r.stateDir, text: "ECHO after" })
+    await r.bridge.interruptTurn("t1", "s1")
+    await until("the held message's turn", () => finalTexts(r).length === 2)
+    assert.deepEqual(sent(r, "session/prompt").map((f) => f.params.prompt[0].text), ["RUN: ls -la", "ECHO after"])
+    assert.equal(count(r, "provider-error"), 0)
+    assert.deepEqual(finalTexts(r), ["DENIED", "ECHO after"])
+    assert.equal(count(r, "turn-start"), 2)
+  } finally { await teardown(r) }
+})
+
 test("antigravity-bridge: ask_question becomes a question card, and its answer goes back in the form's own terms", async () => {
   const r = rig()
   try {

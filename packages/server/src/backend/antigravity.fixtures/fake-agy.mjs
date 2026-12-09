@@ -13,7 +13,9 @@
 // A prompt's text picks what the turn does:
 //   SLOW          streams numbers until cancelled, or until a later prompt says STOP_NOW
 //   BACKGROUND    starts a daemon command, ends the turn, then reports the command and speaks UNPROMPTED
-//   RUN: <cmd>    asks permission for `run_command <cmd>` and runs nothing; the reply says what was decided
+//   RUN: <cmd>    asks permission for `run_command <cmd>` and runs nothing; the reply says what was decided.
+//                 It asks under `--dangerously-skip-permissions` too, as agy 1.5.27 does when a `PreToolUse`
+//                 hook answers `ask`
 //   ASK           asks a two-question form through `elicitation/create`
 //   /compact      returns `end_turn` with no frames, as agy's own does
 //   ECHO <word>   a usage reading, then the answer "ECHO <word>": no tool, and a final text per turn
@@ -26,7 +28,8 @@
 //   anything else a thought, one `run_command`, the answer "PONG", a usage reading
 //
 // A prompt that arrives while another is in flight STEERS it: the earlier prompt's response returns at
-// once and the later one's is the turn's end.
+// once and the later one's is the turn's end. One that arrives while a permission or question waits on
+// its answer is refused with -32603, in agy 1.5.27's words.
 //
 // FAKE_AGY_LOG, when set, receives one JSON line per inbound frame (and one for the launch arguments), so
 // a test can assert what the bridge actually sent.
@@ -58,10 +61,12 @@ if (process.argv[2] === "-p") {
 
 let nextOutId = 1
 const pendingOut = new Map()
+let asking = 0
 const ask = (method, params) => {
   const id = `agy-${nextOutId++}`
+  asking++
   out({ jsonrpc: "2.0", id, method, params })
-  return new Promise((resolve) => pendingOut.set(id, resolve))
+  return new Promise((resolve) => pendingOut.set(id, (answer) => { asking--; resolve(answer) }))
 }
 
 // The free plan's shape: one Gemini model with thinking levels, one third-party model with none.
@@ -313,6 +318,7 @@ async function handle(msg) {
       const s = sessions.get(p.sessionId)
       if (!s) return fail(-32602, "unknown session")
       const prompt = (p.prompt ?? []).map((b) => b.text ?? "").join("")
+      if (s.promptId !== undefined && asking) return fail(-32603, `Can't add this prompt to session ${p.sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
       if (s.promptId !== undefined) {
         // A steer: the earlier prompt returns now, the work goes on, and this prompt's response ends it.
         out({ jsonrpc: "2.0", id: s.promptId, result: { stopReason: "end_turn" } })
