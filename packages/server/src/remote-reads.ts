@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import { frizzRoots, launchHostDir } from "./frizz-paths.ts"
-import { isUnderRoot } from "./local-file.ts"
+import { isUnderRoot, removedWorktreeCounterpart } from "./local-file.ts"
 import { normalizeLocalPath } from "./local-path.ts"
 import { listProjects } from "./project-registry.ts"
 import { homeProjectFrizzDir, isHomeDirectory } from "./project-root.ts"
@@ -124,8 +124,11 @@ function samePrefixPath(candidate: string, base: string): boolean {
 export function remoteReadablePath(rawPath: string, projectDirs: readonly string[]): string | null {
   const raw = normalizeLocalPath(rawPath)
   if (!isAbsolute(raw)) return null
-  const real = realOrNull(raw)
-  if (!real) return null
+  // A removed worktree's file reads at its checkout copy, as on the machine's own tab (local-file.ts
+  // removedWorktreeCounterpart). Both the path as asked and the one it maps to must pass below.
+  const target = realOrNull(raw) ? raw : removedWorktreeCounterpart(raw)
+  const real = target && realOrNull(target)
+  if (!target || !real) return null
   const roots = frizzRoots()
   const underStateRoot = [roots.data, roots.state, roots.cache].some((root) => isUnderRoot(real, root))
   const root = underStateRoot ? readableUnderStateRoots(real) : projectDirs.find((dir) => isUnderRoot(real, dir))
@@ -134,9 +137,10 @@ export function remoteReadablePath(rawPath: string, projectDirs: readonly string
   if (!realRoot || refusedBelow(realRoot, real)) return null
   // The path as asked: a symlink's own name counts, whatever it points at. On case-insensitive filesystems
   // (macOS/Windows), compare prefixes case-insensitively so differing casing cannot skip this check.
-  const asked = resolve(raw)
-  for (const base of [root, realRoot]) {
-    if (samePrefixPath(asked, base) && refusedBelow(base, asked)) return null
+  for (const asked of new Set([resolve(raw), resolve(target)])) {
+    for (const base of [root, realRoot]) {
+      if (samePrefixPath(asked, base) && refusedBelow(base, asked)) return null
+    }
   }
   return real
 }
