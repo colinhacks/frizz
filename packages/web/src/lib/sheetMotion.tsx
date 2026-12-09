@@ -242,6 +242,9 @@ export function usePageCrossing(pageKey: string, { scroller, active, resize = nu
     Object.assign(ghost.style, { position: "absolute", width: `${rect.width}px`, height: `${rect.height}px`, overflow: "hidden", pointerEvents: "none", margin: "0" })
     // Beside the new page, in the old one's place: placed against whatever box it is positioned in.
     to.after(ghost)
+    // A copy that joins the page replays any CSS entrance its page had (a page fading in on its own): it
+    // leaves from where that page was, finished.
+    for (const a of ghost.getAnimations({ subtree: true })) a.finish()
     const box = (ghost.offsetParent ?? document.body).getBoundingClientRect()
     const parent = ghost.offsetParent instanceof HTMLElement ? ghost.offsetParent : null
     ghost.style.left = `${rect.left - box.left - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0)}px`
