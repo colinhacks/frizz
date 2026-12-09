@@ -14,6 +14,7 @@ import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
+import { registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { remoteReachedLine } from "./remote-pane.ts";
 import { createRemoteMenu } from "./remote-menu.ts";
@@ -142,6 +143,9 @@ Options:
   --link                 print a fresh single-use access link for the running board
   --sessions             list the devices signed in to the running board
   --sign-out <id|all>    sign one device out, or every one of them
+  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler) and
+                         restart it if it crashes
+  --uninstall-service    remove that service
   --status               report the board running for this project: address, pid, version
   --stop                 stop the board running for this project (running agents keep going)
   --debug                stream the full event feed to the terminal instead of the compact readout
@@ -157,6 +161,13 @@ as a QR, or run --link from another shell.`,
   process.exit(0);
 }
 if (options.dev || rawArgs.includes("--prod")) fail("--dev and --prod are not available from the registry launcher");
+if (options.service) {
+  await runServiceCommand(options.service, () => registryServiceProgram({
+    packageName: PACKAGE_NAME,
+    bundle: fileURLToPath(import.meta.url),
+    globalInstall: process.env[GLOBAL_INSTALL_ENV] === "1" || isGlobalInstall(import.meta.dirname),
+  }));
+}
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.

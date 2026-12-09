@@ -87,7 +87,8 @@ export interface CliOptions {
   sessions: boolean;
   /** `--sign-out <id|all>`: revoke one device's session, or every one of them. */
   signOut?: string;
-
+  /** `--install-service` / `--uninstall-service`: register Frizz with the OS service manager, or remove it (service.ts). */
+  service?: "install" | "uninstall";
 }
 
 export interface Workspace {
@@ -253,6 +254,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     "--prod",
     "--port",
     "--debug",
+    "--install-service",
+    "--uninstall-service",
   ]);
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
@@ -280,6 +283,11 @@ export function parseCliArgs(argv: string[]): CliOptions {
         throw new Error(`${query} asks the running board, and --sandbox starts a fresh disposable one — run ${query} without --sandbox`);
     }
   }
+  if (args.has("--install-service") && args.has("--uninstall-service"))
+    throw new Error("choose either --install-service or --uninstall-service");
+  if (args.has("--sandbox") && (args.has("--install-service") || args.has("--uninstall-service")))
+    throw new Error("--sandbox is a disposable board for this terminal, so it cannot be installed as a service");
+  const service = args.has("--install-service") ? "install" : args.has("--uninstall-service") ? "uninstall" : undefined;
   return {
     noApp: args.has("--no-app"),
     appMode: args.has("--app"),
@@ -290,6 +298,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     sandbox: args.has("--sandbox"),
     sessions: args.has("--sessions"),
     ...(rawSignOut !== undefined ? { signOut: rawSignOut } : {}),
+    ...(service ? { service } : {}),
     status: args.has("--status"),
     help: args.has("--help") || args.has("-h"),
     dev: args.has("--dev"),
@@ -496,6 +505,9 @@ Options:
   --sessions             list the devices holding a session on the already-running board
   --sign-out <id|all>    revoke one device's session, or every one of them
   --debug                stream the full event feed to the terminal instead of the compact readout
+  --install-service      start Frizz at every login (launchd, systemd or Task Scheduler) and
+                         restart it if it crashes
+  --uninstall-service    remove that service
   --status               report this workspace's stable server and artifact
   --stop                 stop this workspace's UI supervisor (agents keep running)
   -h, --help             show this help

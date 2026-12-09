@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseCliArgs } from "./launcher.ts";
+import {
+  carriedEnvironment,
+  installService,
+  launchAgentPlist,
+  registryServiceProgram,
+  systemdUnit,
+  uninstallService,
+  windowsLauncherScript,
+  windowsTaskXml,
+  type ServiceDeps,
+} from "./service.ts";
+
+const spec = {
+  program: ["/opt/node/bin/node", "/opt/node/lib/npx-cli.js", "--yes", "frizz"],
+  env: { PATH: "/opt/node/bin:/usr/bin", LANG: "en_US.UTF-8" },
+  logFile: "/Users/a/.frizz/logs/service.log",
+  home: "/Users/a",
+};
+
+function fake(platform: NodeJS.Platform, options: { fail?: (file: string, args: string[]) => boolean; present?: string[] } = {}) {
+  const calls: string[] = [];
+  const written = new Map<string, string>();
+  const removed: string[] = [];
+  const present = new Set(options.present ?? []);
+  const deps: ServiceDeps = {
+    platform,
+    home: "/home/a",
+    env: { PATH: "/usr/bin", USER: "a", APPDATA: "C:\\Users\\a\\AppData\\Roaming", USERDOMAIN: "BOX", USERNAME: "a" },
+    uid: 501,
+    stateDir: mkdtempSync(join(tmpdir(), "frizz-service-")),
+    run: async (file, args) => {
+      calls.push([file, ...args].join(" "));
+      if (options.fail?.(file, args)) throw Object.assign(new Error("failed"), { stderr: "Access is denied." });
+      return { stdout: file === "loginctl" ? "no\n" : "", stderr: "" };
+    },
+    write: (path, content) => { written.set(path, content); present.add(path); },
+    remove: (path) => { removed.push(path); present.delete(path); },
+    exists: (path) => present.has(path),
+  };
+  return { deps, calls, written, removed };
+}
+
+test("the flags parse, and refuse a sandbox or both at once", () => {
+  assert.equal(parseCliArgs(["--install-service"]).service, "install");
+  assert.equal(parseCliArgs(["--uninstall-service"]).service, "uninstall");
+  assert.equal("service" in parseCliArgs([]), false);
+  assert.throws(() => parseCliArgs(["--install-service", "--uninstall-service"]), /choose either/u);
+  assert.throws(() => parseCliArgs(["--install-service", "--sandbox"]), /sandbox/u);
+});
+
+test("the launchd agent restarts only a crash and leaves the agents' process groups alone", () => {
+  const plist = launchAgentPlist(spec);
+  assert.match(plist, /<key>SuccessfulExit<\/key>\s*<false\/>/u);
+  assert.match(plist, /<key>AbandonProcessGroup<\/key>\s*<true\/>/u);
+  assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/u);
+  assert.match(plist, /<string>frizz<\/string>\s*<string>--no-app<\/string>/u);
+  assert.match(plist, /<key>PATH<\/key>\s*<string>\/opt\/node\/bin:\/usr\/bin<\/string>/u);
+  assert.match(launchAgentPlist({ ...spec, home: "/Users/a&b" }), /<string>\/Users\/a&amp;b<\/string>/u);
+});
+
+test("the launchd agent is a plist launchd can read", { skip: process.platform !== "darwin" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-plist-"));
+  try {
+    const path = join(dir, "agent.plist");
+    writeFileSync(path, launchAgentPlist(spec));
+    assert.equal(execFileSync("plutil", ["-lint", path], { encoding: "utf8" }).trim(), `${path}: OK`);
+    const json = JSON.parse(execFileSync("plutil", ["-convert", "json", "-o", "-", path], { encoding: "utf8" }));
+    assert.deepEqual(json.ProgramArguments, [...spec.program, "--no-app"]);
+    assert.deepEqual(json.KeepAlive, { SuccessfulExit: false });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the systemd unit restarts only on failure, kills only the board on stop, and escapes its values", () => {
+  const unit = systemdUnit({ ...spec, env: { PATH: "/usr/bin", LANG: 'odd"100%' } });
+  assert.match(unit, /^Restart=on-failure$/mu);
+  assert.match(unit, /^KillMode=process$/mu);
+  assert.match(unit, /^WantedBy=default\.target$/mu);
+  assert.match(unit, /^ExecStart="\/opt\/node\/bin\/node" "\/opt\/node\/lib\/npx-cli\.js" "--yes" "frizz" "--no-app"$/mu);
+  assert.match(unit, /^Environment="LANG=odd\\"100%%"$/mu);
+});
+
+test("the Windows launcher runs hidden and hands the exit code back to the task", () => {
+  const script = windowsLauncherScript({ ...spec, program: ["C:\\Program Files\\nodejs\\node.exe", "C:\\npm\\npx-cli.js", "--yes", "frizz"] });
+  assert.match(script, /\.Run\("""C:\\Program Files\\nodejs\\node\.exe"" C:\\npm\\npx-cli\.js --yes frizz --no-app", 0, True\)/u);
+  assert.match(script, /^WScript\.Quit /mu);
+  const task = windowsTaskXml("C:\\state\\frizz-service.vbs", "BOX\\a");
+  assert.match(task, /<LogonTrigger>[\s\S]*<UserId>BOX\\a<\/UserId>/u);
+  assert.match(task, /<RestartOnFailure>/u);
+  assert.match(task, /<ExecutionTimeLimit>PT0S<\/ExecutionTimeLimit>/u);
+  assert.match(task, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/u);
+});
+
+test("installing on macOS replaces a loaded agent rather than failing on it", async () => {
+  const first = fake("darwin");
+  await installService(spec.program, first.deps);
+  assert.deepEqual(first.calls, ["launchctl bootstrap gui/501 /home/a/Library/LaunchAgents/sh.frizz.board.plist"]);
+  const again = fake("darwin", { present: ["/home/a/Library/LaunchAgents/sh.frizz.board.plist"] });
+  await installService(spec.program, again.deps);
+  assert.deepEqual(again.calls, [
+    "launchctl bootout gui/501/sh.frizz.board",
+    "launchctl bootstrap gui/501 /home/a/Library/LaunchAgents/sh.frizz.board.plist",
+  ]);
+});
+
+test("installing on Linux enables the unit and says how to start it before a login", async () => {
+  const { deps, calls, written } = fake("linux");
+  const report = await installService(spec.program, deps);
+  assert.ok(written.has("/home/a/.config/systemd/user/frizz.service"));
+  assert.deepEqual(calls.slice(0, 2), ["systemctl --user daemon-reload", "systemctl --user enable --now frizz.service"]);
+  assert.match(report.lines.at(-1)!, /sudo loginctl enable-linger a/u);
+});
+
+test("on Windows an account refused a scheduled task gets the Startup folder instead", async () => {
+  const task = fake("win32");
+  const ok = await installService(spec.program, task.deps);
+  assert.match(ok.lines[0]!, /scheduled task "Frizz"/u);
+  const refused = fake("win32", { fail: (file, args) => file === "schtasks" && args[0] === "/Create" });
+  const fallback = await installService(spec.program, refused.deps);
+  assert.match(fallback.lines[0]!, /Access is denied\..*Startup folder/u);
+  assert.ok([...refused.written.keys()].some((path) => path.endsWith(join("Startup", "Frizz.vbs"))));
+});
+
+test("uninstalling with nothing installed says so and runs nothing", async () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    const { deps, calls } = fake(platform);
+    assert.deepEqual((await uninstallService(deps)).lines, ["no Frizz service is installed"]);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("the service carries PATH and Frizz's data locations, and nothing else", () => {
+  assert.deepEqual(carriedEnvironment({ PATH: "/a", XDG_STATE_HOME: "/s", SECRET_TOKEN: "x", HOME: "/h" }), { PATH: "/a", XDG_STATE_HOME: "/s" });
+});
+
+test("npx runs Frizz again through the npm that started this launch; a global install runs its own bin", () => {
+  assert.deepEqual(
+    registryServiceProgram({ packageName: "frizz", bundle: "/b/frizz.js", globalInstall: false, execPath: "/n/node", env: { npm_execpath: "/n/lib/npm-cli.js" }, exists: () => true }),
+    ["/n/node", "/n/lib/npx-cli.js", "--yes", "frizz"],
+  );
+  assert.deepEqual(
+    registryServiceProgram({ packageName: "frizz", bundle: "/g/frizz.js", globalInstall: true, execPath: "/n/node", env: {} }),
+    ["/n/node", "/g/frizz.js"],
+  );
+});

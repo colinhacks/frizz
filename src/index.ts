@@ -85,6 +85,7 @@ import {
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { resolveProjectLabel } from "@frizz/server/project-identity";
+import { runServiceCommand, sourceServiceProgram } from "./service.ts";
 
 /** The checklist frizz-dev's update button draws while the build runs, in the order it draws it. */
 const UPDATE_BUILD_STEPS: ReadonlyArray<{ key: ArtifactBuildStep; label: string }> = [
@@ -149,6 +150,7 @@ if (options.help) {
 }
 if (argv.includes("--prod"))
   fail("--prod is not available from the source-backed development launcher");
+if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram());
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.
