@@ -10,6 +10,7 @@ import {
   installService,
   launchAgentPlist,
   registryServiceProgram,
+  stablePath,
   systemdUnit,
   uninstallService,
   windowsLauncherScript,
@@ -135,6 +136,22 @@ test("uninstalling with nothing installed says so and runs nothing", async () =>
     assert.deepEqual((await uninstallService(deps)).lines, ["no Frizz service is installed"]);
     assert.deepEqual(calls, []);
   }
+});
+
+test("the service's PATH leaves out the directories only this run's npx or nub had", () => {
+  assert.equal(
+    stablePath([
+      "/var/folders/T/nub-node-shim-25858-160b0e",
+      "/Users/a/.npm/_npx/3f2a/node_modules/.bin",
+      "/Users/a/project/node_modules/.bin",
+      "/n/lib/node_modules/npm/node_modules/@npmcli/run-script/lib/node-gyp-bin",
+      "/opt/homebrew/bin",
+      "/usr/bin",
+      "/opt/homebrew/bin",
+    ].join(":"), ":"),
+    "/opt/homebrew/bin:/usr/bin",
+  );
+  assert.equal(stablePath("C:\\npm\\_npx\\1\\node_modules\\.bin;C:\\Windows", ";"), "C:\\Windows");
 });
 
 test("the service carries PATH and Frizz's data locations, and nothing else", () => {

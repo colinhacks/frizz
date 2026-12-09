@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
@@ -94,11 +94,22 @@ export async function runServiceCommand(action: "install" | "uninstall", program
   }
 }
 
-export function carriedEnvironment(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+/**
+ * The installing shell's PATH, less what only lived for this one run: the runner that started the
+ * launcher puts its own throwaway directories first (npx its `_npx/<hash>/node_modules/.bin` and
+ * node-gyp's bin, nub a `nub-node-shim-<pid>` folder in the temp dir), and a service reading those at
+ * the next login finds them gone, or worse, finds a stale package's bin first.
+ */
+export function stablePath(path: string, separator = delimiter): string {
+  const transient = /(?:^|[\\/])(?:_npx|node-gyp-bin|nub-node-shim-[^\\/]*)(?:[\\/]|$)|[\\/]node_modules[\\/]\.bin$/u;
+  return [...new Set(path.split(separator).filter((dir) => dir && !transient.test(dir)))].join(separator);
+}
+
+export function carriedEnvironment(env: NodeJS.ProcessEnv = process.env, separator = delimiter): Record<string, string> {
   const carried: Record<string, string> = {};
   for (const key of CARRIED_ENV) {
     const value = key === "PATH" ? env.PATH ?? env.Path : env[key];
-    if (value) carried[key] = value;
+    if (value) carried[key] = key === "PATH" ? stablePath(value, separator) : value;
   }
   return carried;
 }
@@ -271,7 +282,8 @@ export interface ServiceDeps {
 
 function writeFile(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, content);
+  // schtasks reads a task definition as the UTF-16 its declaration names, with a byte-order mark.
+  writeFileSync(path, path.endsWith(".xml") ? Buffer.from(`\ufeff${content}`, "utf16le") : content);
 }
 
 function errorText(error: unknown): string {
