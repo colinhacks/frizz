@@ -182,6 +182,26 @@ test("the line runs through an open body to the next row", { skip: !baseUrl, tim
   }
 })
 
+test("the Todos card unfolds and folds like every other tool body", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { browser, page, errors } = await launch(1000)
+  try {
+    await page.goto(`${baseUrl}/tool-rail-fixture.html?open=1`, { waitUntil: "networkidle0" })
+    const card = '[data-case="digest"] [data-todo-card]'
+    await page.waitForFunction((sel) => document.querySelector(`${sel} > .fold[data-fold="static"] .frizz-todo-list`), { timeout: 15_000 }, card)
+    // Closing plays out: the body stays drawn, inert, until its exit has run, then leaves the empty `hidden` target.
+    await page.click(`${card} .frizz-bash-header`)
+    await page.waitForFunction((sel) => {
+      const fold = document.querySelector<HTMLElement>(`${sel} > .fold`)
+      return fold?.dataset.fold === "leaving" && fold.inert && fold.querySelector(".frizz-todo-list")
+    }, { polling: "mutation", timeout: 5_000 }, card)
+    await page.waitForFunction((sel) => document.querySelector<HTMLElement>(`${sel} > [hidden]:not(.fold)`), { timeout: 5_000 }, card)
+    assert.equal(await page.$eval(`${card} .frizz-bash-header`, (node) => node.getAttribute("aria-expanded")), "false")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 test("a narrow column truncates the folder and keeps the filename", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { browser, page, errors } = await launch(420)
   try {

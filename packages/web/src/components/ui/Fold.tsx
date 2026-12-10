@@ -27,7 +27,8 @@ import type { PresencePhase } from "../../lib/presence.ts"
  * mount and the transcript settling after one measure).
  *
  * The body mounts when it opens and stays mounted through its close, so the exit can play; once it has played
- * the body goes, and a closed fold is the empty `hidden` element `aria-controls` points at. A fold that is open
+ * the body goes, and a closed fold is the empty `hidden` element `aria-controls` points at. A closing body is
+ * inert, so Tab and a screen reader pass straight to what is still shown. A fold that is open
  * on its first render draws in place. One that turns round mid-motion goes back from where it had got to.
  * Reduced motion: no motion at all, the body simply appears and goes.
  */
@@ -118,7 +119,16 @@ export function Fold({ open, id, children }: {
     }
     const before = snapshot.current
     snapshot.current = null
-    for (const slide of slides.current) slide.cancel()
+    // A fold that turns round mid-motion: every row still sliding keeps the offset it is drawn at, so the reverse
+    // starts from there. The rows after this one in the transcript above all: they are not in the snapshot, and a
+    // dropped slide would put each one at its new place for a frame before the virtualizer moves it back.
+    const carried = new Map<Element, number>()
+    for (const slide of slides.current) {
+      const el = (slide.effect as KeyframeEffect | null)?.target
+      const y = el ? Number(getComputedStyle(el).translate.split(" ")[1]?.replace("px", "")) : NaN
+      if (el && Number.isFinite(y)) carried.set(el, y)
+      slide.cancel()
+    }
     slides.current = []
     reveal.current?.cancel()
     reveal.current = null
@@ -155,6 +165,10 @@ export function Fold({ open, id, children }: {
       offsets.set(el, { from, slide: s })
       slides.current.push(s)
     }
+
+    // What the snapshot read off the screen already has its offset in it.
+    for (const { el } of before.places) carried.delete(el)
+    for (const [el, y] of carried) if (el.isConnected) slide(el, y)
 
     const scroller = scrollerOf(fold)
     const frame = scroller?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
@@ -227,7 +241,7 @@ export function Fold({ open, id, children }: {
 
   if (!drawn) return <div ref={ref} id={id} hidden />
   return (
-    <div ref={ref} id={id} data-fold={phase} aria-hidden={phase === "leaving" || undefined} className="fold">
+    <div ref={ref} id={id} data-fold={phase} aria-hidden={phase === "leaving" || undefined} inert={phase === "leaving" || undefined} className="fold">
       <div ref={innerRef}>{children}</div>
     </div>
   )
