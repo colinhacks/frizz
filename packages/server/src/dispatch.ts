@@ -369,6 +369,12 @@ export function claudeContractOptions(mode: PermissionMode, settings: Partial<Pi
   return { childThreads: settings.childThreads, commandWatches: mode === "bypassPermissions" }
 }
 
+/** The contract options of an Antigravity session opening in `mode`. Monitors are taught only in Bypass,
+ *  the one mode command-watch.ts lets an Antigravity thread register one in. */
+export function antigravityContractOptions(mode: PermissionMode | null | undefined, settings: Partial<Pick<Settings, "childThreads">>): WorkerContractOptions {
+  return { childThreads: settings.childThreads, commandWatches: mode === "bypassPermissions" }
+}
+
 export function loadWorkerPrompt(kind: BackendKind = "claude", contract: WorkerContractOptions = {}): string {
   return buildWorkerPrompt(kind, { monitorsDir: monitorScriptsDir(), childThreads: contract.childThreads === true, commandWatches: contract.commandWatches === true })
 }

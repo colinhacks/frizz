@@ -69,8 +69,10 @@ export interface AntigravityBridgeOptions {
   spawn?: AcpSpawn
   host?: AcpHost
   onDiagnostic?: (d: { threadSlug: string; kind: string; message: string }) => void
-  /** The worker contract for a thread, appended to the system prompt of the session it starts. */
-  contractFor?: (threadSlug: string, sessionId: string) => string | undefined
+  /** The worker contract for a thread, appended to the system prompt of the session it starts. `profile`
+   *  is what that session is opened on, since the contract varies with the mode (a first dispatch opens
+   *  its session before the thread's row is written). */
+  contractFor?: (threadSlug: string, sessionId: string, profile: { permissionMode: PermissionMode | null }) => string | undefined
   /** Called whenever a turn starts or ends, so the board can refresh without polling. */
   onStatusChange?: () => void
   /** A session the bridge reopened by itself landed on another Antigravity session id (the old one could
@@ -519,7 +521,7 @@ export class AntigravityBridge {
       }
     }
     if (!live.agySessionId) {
-      const contract = this.options.contractFor?.(slug, sessionId)
+      const contract = this.options.contractFor?.(slug, sessionId, { permissionMode: input.permissionMode ?? null })
       try {
         const created = AcpNewSessionResult.parse(await conn.request("session/new", {
           cwd, mcpServers: [],

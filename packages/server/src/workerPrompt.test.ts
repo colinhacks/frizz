@@ -259,10 +259,11 @@ test("the contract teaches steps: as the wait on a human's act, and routes to it
   }
 })
 
-// COMMAND WATCHES ARE CLAUDE-ONLY (2026-10-11). The server refuses every Codex and ACP thread one
-// (command-watch.ts `commandWatchRefusal`), so only Claude's contract may teach the key, the week-long
-// ceiling and the route to it; anywhere else each mention is a refused call per wait. Claude's must
-// also say why a polling shell is the wrong wait, and where the loop goes when Frizz refuses.
+// COMMAND WATCHES ARE FOR CLAUDE AND ANTIGRAVITY (2026-10-11; Antigravity 2026-12-10). The server refuses
+// every Codex, OpenCode and ACP thread one (command-watch.ts `commandWatchRefusal`), so only those two
+// contracts may teach the key, the week-long ceiling and the route to it; anywhere else each mention is a
+// refused call per wait. Claude's must also say why a polling shell is the wrong wait, and where the loop
+// goes when Frizz refuses.
 test("a Claude thread that starts in auto is told to use a background shell, in words a later switch cannot make false", () => {
   const claude = buildWorkerPrompt("claude")
   assert.doesNotMatch(claude, /monitor add|--persistent|monitors:|cmw_/)
@@ -279,8 +280,8 @@ test("only a bypass Claude contract teaches monitors, and it routes outside-cond
   assert.match(claude, /Not a polling loop in a background shell/)
   assert.match(claude, /can never be hibernated/)
   assert.match(claude, /Only when Frizz REFUSES it[\s\S]{0,140}does the loop go in a background shell/)
-  for (const backend of ["codex", "acp"] as const) {
-    const prompt = buildWorkerPrompt(backend)
+  for (const backend of ["codex", "acp", "opencode"] as const) {
+    const prompt = buildWorkerPrompt(backend, { commandWatches: true })
     assert.doesNotMatch(prompt, /frizzctl monitor|monitors:|cmw_/, backend)
     assert.doesNotMatch(prompt, /\{\{FRIZZ_/, backend)
     assert.match(prompt, /where it runs to a year\.\n/, backend)
@@ -304,7 +305,8 @@ test("an Antigravity contract names its own tools, the Auto sandbox, and the tur
   assert.match(prompt, /never write one on an `agents:` or `shells:` line/)
   assert.match(prompt, /A message the human sends while you are working joins the turn you are in/)
   assert.match(prompt, /## Turns you start yourself/)
-  // It is not told what only another harness does: a Claude interrupt, a monitor, an MCP tool list.
+  // It is not told what only another harness does: a Claude interrupt, an MCP tool list. Nor, outside
+  // Bypass, a monitor (the next test).
   assert.doesNotMatch(prompt, /cuts a tool call short/)
   assert.doesNotMatch(prompt, /frizzctl monitor|monitors:/)
   for (const other of ["claude", "codex", "acp", "opencode"] as const) {
@@ -312,6 +314,32 @@ test("an Antigravity contract names its own tools, the Auto sandbox, and the tur
     assert.match(buildWorkerPrompt(other), /--backend claude\|codex\|antigravity\|opencode\|acp/, other)
     assert.match(buildWorkerPrompt(other), /`frizzctl models`/, other)
   }
+})
+
+// An Antigravity thread in Bypass may register one too (`agy acp --dangerously-skip-permissions` has no
+// sandbox and no permission check). Its gate is the mode alone, so its key names no Claude Code sandbox,
+// and its harness section routes an outside-condition wait to a monitor rather than a polling command,
+// which would keep the thread from hibernating. Any other mode is told nothing of monitors.
+test("only a bypass Antigravity contract teaches monitors, gated on the mode alone", () => {
+  const prompt = buildWorkerPrompt("antigravity", { commandWatches: true })
+  assert.doesNotMatch(prompt, /\{\{FRIZZ_/)
+  assert.match(prompt, /`monitors:` — monitors you REGISTERED with `frizzctl monitor add`/)
+  assert.match(prompt, /prints\. Only in `bypassPermissions` mode; Frizz refuses it otherwise\./)
+  assert.match(prompt, /`monitors:` with nothing but those, where it runs to a week/)
+  assert.match(prompt, /`frizzctl watch-run`;\n    for anything else a shell command can check/)
+  assert.match(prompt, /`frizzctl monitor add "<check that exits 0 once it holds>" --description "<what>" --every 5m --for 6h`/)
+  assert.match(prompt, /`frizzctl monitor add "<script printing one line per occurrence>" --persistent/)
+  assert.match(prompt, /can never be hibernated, while the server-run check holds nothing/)
+  // It sits in the harness section, after the timer rule for a rest on a sub-agent or command.
+  assert.match(prompt, /cancel the timer then\.\n\nTo wait on an OUTSIDE condition/)
+  assert.doesNotMatch(prompt, /Claude Code's sandbox/)
+
+  const plain = buildWorkerPrompt("antigravity")
+  assert.doesNotMatch(plain, /\{\{FRIZZ_/)
+  assert.doesNotMatch(plain, /frizzctl monitor|monitors:|cmw_/)
+  assert.match(plain, /cancel the timer then\.\n\n## Follow-ups arrive inside your turn/)
+  // Teaching Antigravity changed nothing in Claude's: the bypass Claude key still names its sandbox.
+  assert.match(buildWorkerPrompt("claude", { commandWatches: true }), /Only in `bypassPermissions` mode with Claude Code's sandbox off/)
 })
 
 // THE SIGN-OFF REMINDER RESTATES WHERE A REST GOES, AND IT MUST SAY WHAT THE CONTRACT SAYS (2026-11-29,

@@ -22,7 +22,7 @@ import { Bus, Emitter } from "./bus.ts"
 import { frizzRoots } from "./frizz-paths.ts"
 import { findById as findProjectById } from "./project-registry.ts"
 import { resolveProject, permRequestDir, type Project } from "./project.ts"
-import { createStorage, isBrokerClaudeRow, isHeadlessRow, rowOwnedIds, workerTaughtMcp, type Storage } from "./storage.ts"
+import { createStorage, isBrokerClaudeRow, isHeadlessRow, rowOwnedIds, workerTaughtMcp, type SessionRow, type Storage } from "./storage.ts"
 import { clearSecrets, rearmSecretsIn } from "./secret-files.ts"
 import type Database from "./sqlite.ts"
 import { getSettings, setSettings, resetSettings } from "./settings.ts"
@@ -35,7 +35,7 @@ import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
-import { createDispatcher, acpWorkerContract, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
+import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
 import { createScheduler, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
@@ -87,7 +87,7 @@ import {
   reconcileAdoptionClaims,
 } from "./adoption-recovery.ts"
 import { acquireSharedOrphanReaper } from "./orphan-reaper.ts"
-import { hibernationEnabled, startThreadHibernator } from "./thread-hibernation.ts"
+import { hibernationEnabled, startThreadHibernator, type HibernationBackendDeps } from "./thread-hibernation.ts"
 import { startRelocationSweeper } from "./project-relocation.ts"
 import { liveBrokerRecords, resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { liveAcpDaemonRecord, liveAcpDaemonSessionIds } from "./backend/acp-host.ts"
@@ -591,6 +591,43 @@ export function deliverCodexWake(deps: {
 }
 
 /**
+ * A scheduled wake for an Antigravity thread: a prompt, which joins a running turn or starts one, and
+ * reopens a hibernated thread's agent (`session/resume` of the pinned session). A fresh session id (the
+ * agent could not resume the old one) is re-pinned so the next resume asks for the right one. Returns the
+ * promise so the scheduler owns the retry policy (see deliverCodexWake).
+ */
+export function deliverAntigravityWake(deps: {
+  bridge: Pick<AntigravityBridge, "followUp">
+  storage: Pick<Storage, "setAgentSession" | "setExitedIfCurrent">
+  cwd: string
+  row: Pick<SessionRow, "session_id" | "agent_session_id" | "model" | "effort" | "permission_mode" | "exited" | "runtime_generation">
+  slug: string
+  deliveryMessage: string
+  deliveryId: string
+}): Promise<void> {
+  const { bridge, storage, cwd, row, slug, deliveryMessage, deliveryId } = deps
+  return bridge.followUp({
+    threadSlug: slug, sessionId: row.session_id, cwd, agySessionId: row.agent_session_id ?? null,
+    ...antigravityProfileOf(row), text: deliveryMessage, deliveryId,
+  }).then((r) => {
+    if (r.agySessionId !== row.agent_session_id) storage.setAgentSession(slug, r.agySessionId)
+    if (row.exited === 1) storage.setExitedIfCurrent(slug, row.session_id, row.runtime_generation ?? 0, false)
+  })
+}
+
+/** The Antigravity part of the hibernation sweep: its daemons live in the ACP daemon directory. */
+export function antigravityHibernationPort(stateDir: string, bridge: Pick<AntigravityBridge, "hibernate" | "hibernationHold">): HibernationBackendDeps {
+  return {
+    liveDaemons: () => liveAcpDaemonSessionIds(stateDir)
+      .map((sessionId) => liveAcpDaemonRecord(stateDir, sessionId))
+      .filter((r): r is NonNullable<typeof r> => r !== null)
+      .map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
+    retire: ({ threadSlug, sessionId }) => bridge.hibernate(threadSlug, sessionId),
+    runtimeHold: (row) => bridge.hibernationHold(row.slug, row.session_id, row.agent_session_id),
+  }
+}
+
+/**
  * A scheduled wake (awaiting-timer, limit-auto-resume) for a broker-backed Claude thread. The broker
  * has no local process to inject into, so the legacy `resumeThread` path would misfire (it throws
  * outright now); route through the bridge, which reconnects the live daemon's socket or cold-resumes a
@@ -992,7 +1029,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     frizzCli: resolveFrizzCli(frizzMcpTarget),
     interactions: storage.interactions,
     env: process.env,
-    contractFor: (_slug, sessionId) => antigravityWorkerContract(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads }),
+    contractFor: (_slug, sessionId, profile) => antigravityWorkerContract(sessionId, project.dir, antigravityContractOptions(profile.permissionMode, getSettings(storage, home))),
     onStatusChange: () => board?.refresh(),
     onSessionPinned: ({ threadSlug, sessionId, agySessionId }) => {
       if (storage.getSession(threadSlug)?.session_id === sessionId) storage.setAgentSession(threadSlug, agySessionId)
@@ -1449,13 +1486,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       // Antigravity wake: a prompt, which joins a running turn or starts one. A fresh session id (the
       // agent could not resume the old one) is re-pinned so the next resume asks for the right one.
       if (row?.backend === "antigravity") {
-        return antigravityBridge.followUp({
-          threadSlug: slug, sessionId: row.session_id, cwd: project.dir, agySessionId: row.agent_session_id ?? null,
-          ...antigravityProfileOf(row), text: deliveryMessage, deliveryId,
-        }).then((r) => {
-          if (r.agySessionId !== row.agent_session_id) storage.setAgentSession(slug, r.agySessionId)
-          if (row.exited === 1) storage.setExitedIfCurrent(slug, row.session_id, row.runtime_generation ?? 0, false)
-        })
+        return deliverAntigravityWake({ bridge: antigravityBridge, storage, cwd: project.dir, row, slug, deliveryMessage, deliveryId })
       }
       // Broker Claude wake: no local process to inject into — deliver over the bridge (reconnect the
       // live daemon or cold-resume a dead one), exactly like the followUp RPC. Never reaches the legacy
@@ -1547,14 +1578,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
               retire: (input) => claudeBroker.retireDaemon(input),
             }
           : null,
-        antigravity: {
-          liveDaemons: () => liveAcpDaemonSessionIds(project.stateDir)
-            .map((sessionId) => liveAcpDaemonRecord(project.stateDir, sessionId))
-            .filter((r): r is NonNullable<typeof r> => r !== null)
-            .map((r) => ({ sessionId: r.sessionId, createdAt: r.createdAt })),
-          retire: ({ threadSlug, sessionId }) => antigravityBridge.hibernate(threadSlug, sessionId),
-          runtimeHold: (row) => antigravityBridge.hibernationHold(row.slug, row.session_id, row.agent_session_id),
-        },
+        antigravity: antigravityHibernationPort(project.stateDir, antigravityBridge),
       },
       rows: () => storage.allSessions(),
       telemetry: (slug) => tailer.get(slug),
