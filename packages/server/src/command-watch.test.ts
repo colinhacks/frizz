@@ -217,10 +217,40 @@ test("gate: a pending change away from bypassPermissions refuses before it lands
   assert.equal(commandWatchRefusal({ ...BYPASS, permission_pending: "bypassPermissions" }, gate), undefined)
 })
 
-test("gate: Codex and ACP threads are refused outright, whatever their mode", () => {
+test("gate: Codex, OpenCode and ACP threads are refused outright, whatever their mode", () => {
   const { gate } = settingsRoots()
-  assert.match(commandWatchRefusal({ ...BYPASS, backend: "codex" }, gate)!, /Claude threads only.*Codex/)
-  assert.match(commandWatchRefusal({ ...BYPASS, backend: "acp" }, gate)!, /Claude threads only.*ACP/)
+  assert.match(commandWatchRefusal({ ...BYPASS, backend: "codex" }, gate)!, /Claude and Antigravity threads only.*Codex/)
+  assert.match(commandWatchRefusal({ ...BYPASS, backend: "opencode" }, gate)!, /Claude and Antigravity threads only.*OpenCode/)
+  assert.match(commandWatchRefusal({ ...BYPASS, backend: "acp" }, gate)!, /Claude and Antigravity threads only.*ACP/)
+})
+
+// An Antigravity thread in Bypass runs `agy acp --dangerously-skip-permissions`: no permission check and
+// no sandbox, so it is gated on the mode alone. Claude Code's sandbox settings are not its own.
+const AGY_BYPASS = { ...BYPASS, backend: "antigravity" } as const
+
+test("gate: an Antigravity thread in bypassPermissions may have commands run", () => {
+  const { gate } = settingsRoots()
+  assert.equal(commandWatchRefusal(AGY_BYPASS, gate), undefined)
+})
+
+test("gate: an Antigravity thread in any other mode, or leaving Bypass, is refused", () => {
+  const { gate } = settingsRoots()
+  for (const mode of ["default", "auto", "acceptEdits", "plan", null]) {
+    const refusal = commandWatchRefusal({ ...AGY_BYPASS, permission_mode: mode }, gate)
+    assert.ok(refusal, `${mode} must refuse`)
+    assert.match(refusal!, /bypassPermissions/)
+    assert.match(refusal!, /background shell instead\.$/)
+  }
+  assert.match(commandWatchRefusal({ ...AGY_BYPASS, permission_pending: "auto" }, gate)!, /being changed to `auto`/)
+  assert.equal(commandWatchRefusal({ ...AGY_BYPASS, permission_pending: "bypassPermissions" }, gate), undefined)
+  assert.match(commandWatchRefusal(AGY_BYPASS, { ...gate, platform: "win32" })!, /\/bin\/sh/)
+})
+
+test("gate: Claude Code's sandbox settings do not reach an Antigravity thread", () => {
+  const { gate, cwd } = settingsRoots()
+  writeFileSync(join(cwd, ".claude", "settings.json"), JSON.stringify({ sandbox: { enabled: true } }))
+  assert.match(commandWatchRefusal(BYPASS, gate)!, /sandbox is on/, "control: the same file refuses a Claude thread")
+  assert.equal(commandWatchRefusal(AGY_BYPASS, gate), undefined)
 })
 
 test("gate: Windows is refused — there is no /bin/sh", () => {

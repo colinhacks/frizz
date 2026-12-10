@@ -16,10 +16,11 @@
 //   - A new rule earns its tokens only if a worker measurably gets it wrong without it.
 export type BackendKind = "claude" | "codex" | "acp" | "opencode" | "antigravity"
 
-// COMMAND WATCHES ARE CLAUDE-ONLY, so only Claude's contract teaches them (2026-10-11). The server runs a
-// watched command with no permission check, so `commandWatchRefusal` (command-watch.ts) refuses every
-// Codex and ACP thread outright, and every Claude thread outside `bypassPermissions`: nothing in Codex's
-// own sandbox, or in Claude Code's auto-mode classifier, reaches a command the SERVER runs. A contract
+// COMMAND WATCHES ARE FOR CLAUDE AND ANTIGRAVITY, so only their contracts teach them (Claude 2026-10-11,
+// Antigravity 2026-12-10). The server runs a watched command with no permission check, so
+// `commandWatchRefusal` (command-watch.ts) refuses every Codex, OpenCode and ACP thread outright, and every
+// Claude or Antigravity thread outside `bypassPermissions`: nothing in Codex's own sandbox, or in Claude
+// Code's auto-mode classifier, reaches a command the SERVER runs. A contract
 // line telling those workers about a key they can never register is a refused call per wait, and a
 // ceiling they can never reach. So the contract varies on the mode a thread STARTS in (WorkerPromptOptions
 // .commandWatches). A later switch does not reach it: Claude Code 2.1.318 sends a thread's first system
@@ -38,6 +39,26 @@ const COMMANDS_CI_CLAUDE = `;
     for anything else a shell command can check — a version published, a URL up —
     \`frizzctl monitor\` where Frizz allows it`
 const NO_COMMAND_WATCHES = { "COMMANDS_KEY": "", "COMMANDS_FOR": "", "COMMANDS_CI": "" }
+// Antigravity's key: the gate is the mode alone, since Claude Code's sandbox is not its own. Its contract is
+// sent once, when its session is created, and the session keeps it across a resume and a restart for a
+// move to or from Bypass, so it holds the same switch-proof wording as Claude's.
+const COMMANDS_KEY_ANTIGRAVITY = `
+  - \`monitors:\` — monitors you REGISTERED with \`frizzctl monitor add\`, by their \`cmw_…\` id: a
+    shell command the SERVER re-runs on a cadence until it exits 0, then wakes you once with its
+    output, or with \`--persistent\` a script the server keeps running, waking you on every line it
+    prints. Only in \`bypassPermissions\` mode; Frizz refuses it otherwise.`
+// Where an Antigravity worker is told how to wait (its harness section), the route to a monitor. A thread
+// holding a running command never hibernates (antigravity-bridge.ts hibernationHold, `background-shells`).
+const AGY_MONITOR_WAITS = `
+
+To wait on an OUTSIDE condition a shell command can check — a package version published, a URL up —
+use \`frizzctl monitor add "<check that exits 0 once it holds>" --description "<what>" --every 5m --for 6h\`
+and rest on its id (\`monitors: [cmw_…]\`) with \`status: watching\`, not a polling command of your own: a
+thread holding a running command can never be hibernated, while the server-run check holds nothing. To be
+woken on EACH occurrence, \`frizzctl monitor add "<script printing one line per occurrence>" --persistent
+--description "<what>" --for 1d\`: the server keeps it running across your rests, and each line it prints
+wakes you. Only when Frizz REFUSES it (this thread is not in \`bypassPermissions\`) does the wait go in a
+command of your own.`
 
 // The two "Automated waits" bullets that name a server-run command, and the one aside about `Monitor`,
 // for a Claude thread. WITH is a thread in `bypassPermissions`; WITHOUT is every other, which since
@@ -101,6 +122,10 @@ const INLINE: Record<BackendKind, Record<"SESSION_KIND" | "RESUME_CMD", string>>
 
 /** The tokens that depend on whether this thread may register a server-run command. */
 function commandWatchTokens(kind: BackendKind, commandWatches: boolean): Record<string, string> {
+  if (kind === "antigravity") {
+    if (!commandWatches) return { ...NO_COMMAND_WATCHES, "AGY_MONITOR_WAITS": "" }
+    return { "COMMANDS_KEY": COMMANDS_KEY_ANTIGRAVITY, "COMMANDS_FOR": COMMANDS_FOR_CLAUDE, "COMMANDS_CI": COMMANDS_CI_CLAUDE, "AGY_MONITOR_WAITS": AGY_MONITOR_WAITS }
+  }
   if (kind !== "claude") return NO_COMMAND_WATCHES
   if (!commandWatches) return { ...NO_COMMAND_WATCHES, ...NO_COMMAND_WATCH_WAITS }
   return { "COMMANDS_KEY": COMMANDS_KEY_CLAUDE, "COMMANDS_FOR": COMMANDS_FOR_CLAUDE, "COMMANDS_CI": COMMANDS_CI_CLAUDE, ...COMMAND_WATCH_WAITS }
@@ -2078,7 +2103,7 @@ you call the work finished, and fold it into your own write-up.
 
 Neither has an id Frizz can look up, so never write one on an \`agents:\` or \`shells:\` line. When
 you rest while one runs, set a \`frizzctl timer\` long enough for it and name that in your
-\` \`\`\`awaiting \` fence. Its report wakes you sooner; cancel the timer then.
+\` \`\`\`awaiting \` fence. Its report wakes you sooner; cancel the timer then.{{FRIZZ_AGY_MONITOR_WAITS}}
 
 ## Follow-ups arrive inside your turn
 

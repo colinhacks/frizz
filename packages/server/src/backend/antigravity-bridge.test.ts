@@ -21,7 +21,7 @@ import { opencodeToolCards } from "../transcript.ts"
 
 const FAKE = fileURLToPath(new URL("./antigravity.fixtures/fake-agy.mjs", import.meta.url))
 
-interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionStore; log: string; status: number; diagnostics: string[]; pinned: string[] }
+interface Rig { bridge: AntigravityBridge; stateDir: string; store: InteractionStore; log: string; status: number; diagnostics: string[]; pinned: string[]; contractModes: (string | null)[] }
 
 interface RigOptions {
   mode?: string; daemon?: boolean; stateDir?: string; installed?: boolean; quietMs?: number; idleMs?: number; cancelWaitMs?: number; contract?: string
@@ -34,7 +34,7 @@ function rig(opts: RigOptions = {}): Rig {
   const stateDir = opts.stateDir ?? mkdtempSync(join(tmpdir(), "agy-bridge-"))
   const log = join(stateDir, "agy-frames.jsonl")
   const store = createInteractionStore(new Database(opts.persistentStore ? join(stateDir, "interactions.db") : ":memory:"))
-  const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], pinned: [], bridge: undefined as unknown as AntigravityBridge }
+  const r: Rig = { stateDir, store, log, status: 0, diagnostics: [], pinned: [], contractModes: [], bridge: undefined as unknown as AntigravityBridge }
   // The fake is "installed" as a node script: every launch is `node fake-agy.mjs <agy's own arguments>`.
   const asNode = <T extends { command: string; args: readonly string[] }>(o: T): T => ({ ...o, command: process.execPath, args: [FAKE, ...o.args] })
   r.bridge = createAntigravityBridge({
@@ -47,7 +47,7 @@ function rig(opts: RigOptions = {}): Rig {
     runUsage: (o) => runAntigravityUsage(asNode(o)),
     // The production transport: a REAL detached daemon per session. Without it, a plain child.
     ...(opts.daemon ? { host: (o) => daemonAcpHost(asNode(o)) } : {}),
-    contractFor: () => opts.contract ?? "THE CONTRACT",
+    contractFor: (_slug, _sessionId, profile) => { r.contractModes.push(profile.permissionMode); return opts.contract ?? "THE CONTRACT" },
     onStatusChange: () => { r.status++ },
     onSessionPinned: ({ agySessionId }) => { r.pinned.push(agySessionId) },
     onDiagnostic: (d) => { if (d.kind !== "stderr") r.diagnostics.push(`${d.kind}: ${d.message}`) },
@@ -107,6 +107,7 @@ test("antigravity-bridge: a dispatch appends the contract as a system prompt, ap
     assert.deepEqual(frames(r)[0], { argv: ["acp"] }, "no bypass flag outside bypass")
     assert.deepEqual(sent(r, "initialize")[0].params.clientCapabilities.elicitation, { form: {} })
     assert.deepEqual(sent(r, "session/new")[0].params._meta, { antigravity: { systemPrompt: { append: "THE CONTRACT" } } })
+    assert.deepEqual(r.contractModes, ["acceptEdits"], "the contract is asked for with the mode the session opens on")
     assert.deepEqual(sent(r, "session/set_config_option").map((f) => [f.params.configId, f.params.value]), [["thought_level", "low"], ["mode", "accept-edits"]], "the default model is not asked for again")
     assert.deepEqual(sent(r, "session/prompt")[0].params.prompt, [{ type: "text", text: "ORIENTATION\n\nSay hi" }])
 
@@ -144,6 +145,8 @@ test("antigravity-bridge: bypass is a launch flag, and the session under it stay
     const info = await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, permissionMode: "bypassPermissions", prompt: "go", userText: "go" })
     await untilIdle(r)
     assert.deepEqual(frames(r)[0], { argv: ["acp", "--dangerously-skip-permissions"] })
+    // The contract is asked for with the mode the session opens on, the only one that teaches monitors.
+    assert.deepEqual(r.contractModes, ["bypassPermissions"])
     assert.equal(info.mode, "default")
     assert.deepEqual(sent(r, "session/set_config_option"), [], "nothing to change: the default model, its default level, the default mode")
   } finally { await teardown(r) }

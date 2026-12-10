@@ -19,7 +19,7 @@
 // so even a default-permission thread can register one without a prompt — the registration is a way to
 // run an arbitrary command outside every check the thread is under. So Frizz runs one only for a thread
 // that is under no check anyway: a Claude thread in `bypassPermissions` mode with Claude Code's sandbox
-// off. Everything else is REFUSED, and every refusal names the background shell the worker should use
+// off, or an Antigravity thread in `bypassPermissions` mode (below). Everything else is REFUSED, and every refusal names the background shell the worker should use
 // instead. It fails CLOSED: a settings file Frizz cannot read or parse refuses, exactly as an enabled
 // sandbox does. The same gate is asked again before EVERY run, so a thread whose mode changes after it
 // registered stops getting its commands run (the scheduler cancels the watch and tells it why).
@@ -32,10 +32,20 @@
 // background shell, which pins its daemon tree. The worker contract says so per mode (claudeContractOptions),
 // so an `auto` worker is not told to try this first.
 //
-// CODEX AND ACP ARE REFUSED, not gated. A codex thread's "permission" is a sandbox level on a shared
-// app-server, and Frizz has no reading of whether a given command would have run inside it; an ACP agent
-// has no such reading at all. Neither can hibernate either (hibernation is Claude-only), so the memory
-// the watch exists to free is not there to free. Refusing is the sound answer until one of those changes.
+// ANTIGRAVITY IN BYPASS IS ALLOWED (2026-12-10). Bypass on Antigravity is a launch flag, not a session
+// mode: `agy acp --dangerously-skip-permissions` (backend/antigravity-types.ts antigravityLaunchArgs) runs
+// every call with no permission check and its shell with no sandbox, the same exposure as a Claude Bypass
+// thread with the sandbox off, so a command the server runs grants it nothing it does not already have.
+// Claude Code's sandbox settings do not apply to `agy`, so that half of the gate is Claude's alone. And
+// since frizz-server 0.15.86 an Antigravity thread hibernates (thread-hibernation.ts), while a background
+// command in it blocks that (`background-shells`), so the memory the watch exists to free is there to
+// free. Every other Antigravity mode is refused for the reason any other mode is: in `auto` its shell is
+// sandboxed, and in the asking modes each call is checked.
+//
+// CODEX, OPENCODE AND ACP ARE REFUSED, not gated. A codex thread's "permission" is a sandbox level on a
+// shared app-server, and Frizz has no reading of whether a given command would have run inside it; an ACP
+// or OpenCode agent has no such reading at all. None of them hibernates either (BACKEND_HIBERNATION), so the
+// memory the watch exists to free is not there to free. Refusing is the sound answer until one of those changes.
 import { execFileSync, spawn } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, userInfo } from "node:os"
@@ -355,9 +365,9 @@ export function commandWatchRefusal(
     return refuse("monitors run under `/bin/sh`, which this machine does not have")
   }
   const backend = row.backend ?? "claude"
-  if (backend !== "claude") {
+  if (backend !== "claude" && backend !== "antigravity") {
     return refuse(
-      `monitors are for Claude threads only, and this one runs on ${backend === "codex" ? "Codex" : backend === "opencode" ? "OpenCode" : backend === "antigravity" ? "Antigravity" : "an ACP agent"}: ` +
+      `monitors are for Claude and Antigravity threads only, and this one runs on ${backend === "codex" ? "Codex" : backend === "opencode" ? "OpenCode" : "an ACP agent"}: ` +
         "Frizz cannot tell whether your thread's own sandbox would have let the command run",
     )
   }
@@ -371,6 +381,9 @@ export function commandWatchRefusal(
   if (row.permission_pending && row.permission_pending !== "bypassPermissions") {
     return refuse(`this thread's permission mode is being changed to \`${row.permission_pending}\``)
   }
+  // Claude Code's sandbox settings are Claude's: Antigravity's Bypass flag already takes its shell out of
+  // its own sandbox (see the header).
+  if (backend === "antigravity") return undefined
   const sandbox = claudeSandboxRefusal({ cwd: opts.cwd, env: opts.env, home: opts.home, managedPaths: opts.managedPaths, managedPreferencePaths: opts.managedPreferencePaths, readPlistJson: opts.readPlistJson })
   if (sandbox) return refuse(sandbox)
   return undefined

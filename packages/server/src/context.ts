@@ -991,7 +991,8 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     frizzCli: resolveFrizzCli(frizzMcpTarget),
     interactions: storage.interactions,
     env: process.env,
-    contractFor: (_slug, sessionId) => antigravityWorkerContract(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads }),
+    // Monitors are taught only to a session opened in Bypass, the one mode command-watch.ts allows them in.
+    contractFor: (_slug, sessionId, profile) => antigravityWorkerContract(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads, commandWatches: profile.permissionMode === "bypassPermissions" }),
     onStatusChange: () => board?.refresh(),
     onSessionPinned: ({ threadSlug, sessionId, agySessionId }) => {
       if (storage.getSession(threadSlug)?.session_id === sessionId) storage.setAgentSession(threadSlug, agySessionId)

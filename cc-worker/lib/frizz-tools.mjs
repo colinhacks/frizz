@@ -1081,9 +1081,9 @@ const MONITOR = {
     "environment and PATH, stdin closed. Nothing your session exported, no aliases, no functions; use " +
     "absolute paths.\n\n" +
     "BOTH ONLY ON A THREAD WITH NO PERMISSION CHECKS. The server runs the command with no permission prompt " +
-    "and outside any sandbox, so Frizz refuses it unless this thread runs in `bypassPermissions` mode with " +
-    "Claude Code's sandbox off, and refuses it on Codex. The refusal says why; wait in a background shell " +
-    "then.\n\n" +
+    "and outside any sandbox, so Frizz refuses it unless this thread runs in `bypassPermissions` mode: on " +
+    "Claude Code with its sandbox off, or on Antigravity. It refuses it on Codex, OpenCode and other ACP " +
+    "agents. The refusal says why; wait in a background shell then.\n\n" +
     "When `--for` runs out either one is stopped and you are woken to re-decide. Name its id in your " +
     "```awaiting fence — `monitors: [cmw_…]` with `status: watching`. Registering is idempotent on the " +
     "exact command text. `list` reads back what is armed; `drop` withdraws one and kills a running script " +
