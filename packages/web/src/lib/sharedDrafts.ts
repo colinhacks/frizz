@@ -15,8 +15,9 @@ import type { DraftStore } from "./drafts.ts"
 //  - A PAGE IGNORES ITS OWN ECHO, by the `origin` it sent, and the tab that was typed in is the one that
 //    sends: the other tabs of the browser hear the edit through localStorage and send nothing.
 //  - ON (RE)CONNECT THE NEWER COPY WINS. A box edited since it last matched the server is sent; one that
-//    still matched takes the server's; a page that never synced compares its own `touchedAt` with the
-//    server's time. A row older than a push that came in while the read was out is skipped.
+//    still matched takes the server's; a copy this page never agreed with the server on (it has just opened,
+//    or another tab typed it) is weighed by its `touchedAt` against the server's time, on a read or a push,
+//    and if newer goes back dated by it. A row older than a push that came in while the read was out is skipped.
 //  - A SERVER THAT LOST A DRAFT GETS THE NEWEST COPY BACK. It holds drafts in memory, so a restart forgets
 //    them, and a phone that was away for days may be the first page back. A page that still holds what it
 //    last agreed with the server hands that back, dated by the server's own time for it; a page that never
@@ -103,6 +104,13 @@ export class SharedDraftSync {
       this.held.set(draft.key, draft)
       return
     }
+    // A copy this page never agreed with the server on (it has just opened, or another tab typed it) that is
+    // newer than the push goes back as of when it was typed, and the server keeps the newer of the two.
+    const local = this.drafts.getSnapshot().entries[draft.key]
+    if (!this.synced.has(draft.key) && local && local.value !== draft.value && local.touchedAt > draft.updatedAt) {
+      this.restore(draft.key, local.touchedAt)
+      return
+    }
     this.take(draft)
   }
 
@@ -145,8 +153,9 @@ export class SharedDraftSync {
       const editedHere = known !== undefined ? mine !== known : !server || (local?.touchedAt ?? 0) > server.updatedAt
       if (!editedHere) {
         if (server) this.take(server)
-      } else if (known === undefined && !server && local) {
-        // Never synced, and the server has none: hand this copy back, as of when it was typed.
+      } else if (known === undefined && local) {
+        // Never agreed with the server on: hand this copy back as of when it was typed, never as an edit
+        // made now, which would outrank a copy from another device that is newer still.
         this.restore(key, local.touchedAt)
       } else {
         this.schedule(key, 0)
@@ -187,8 +196,12 @@ export class SharedDraftSync {
   private edited(key: string, value: string, adopted: boolean): void {
     if (this.lastLocal.get(key) === value) return
     this.lastLocal.set(key, value)
-    // Another tab of this browser typed it, and that tab sends it.
-    if (adopted) return
+    // Another tab of this browser typed it, and that tab sends it. This page never agreed with the server on
+    // those words, so until it hears them back, a reconnect weighs them by their date rather than as its own edit.
+    if (adopted) {
+      this.synced.delete(key)
+      return
+    }
     // Typed over a copy waiting to be handed back: it goes as the edit it now is.
     this.restoring.delete(key)
     if (value !== (this.synced.get(key) ?? "") || this.timers.has(key)) this.schedule(key, this.delayMs)

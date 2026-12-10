@@ -12,7 +12,8 @@ class MemoryStorage {
 }
 
 // The server's own store behind a stand-in for its socket push: every page hears each write once the
-// write's answer is on its way back. `restart` forgets everything, as a real restart does.
+// write's answer is on its way back. Its clock follows the wall clock a browser dates its drafts by, as the
+// real server's does. `restart` forgets everything, as a real restart does.
 class FakeServer {
   clock = Date.now()
   pages: SharedDraftSync[] = []
@@ -24,7 +25,7 @@ class FakeServer {
     sharedDrafts: async () => this.store.list(),
     setSharedDraft: async (input: SetSharedDraftInput) => {
       this.writes.push(input)
-      this.clock++
+      this.clock = Math.max(this.clock + 1, Date.now())
       const draft = this.store.set(input.key, input.value, input.origin, input.editedAt)
       if (this.slow) await this.slow
       return draft
@@ -246,6 +247,74 @@ test("after a restart, a page that was away for days cannot put its old words ov
     assert.equal(phone.drafts.get(KEY), "the prompt typed ten minutes ago", `${first} back first: the phone takes them`)
     assert.equal(server.store.list()[0]?.value, "the prompt typed ten minutes ago")
   }
+})
+
+test("a push that lands before a page's first read does not put older words over the newer draft it saved", async () => {
+  const server = new FakeServer()
+  server.restart() // holding nothing
+  // The desktop opens holding words typed a minute ago, and its first read is slow.
+  const drafts = storedDraft("typed on the desktop a minute ago", 60_000)
+  let read!: () => void
+  const readGate = new Promise<void>((resolve) => { read = resolve })
+  const api = { ...server.api, sharedDrafts: async () => { await readGate; return server.store.list() } }
+  const desktop = new SharedDraftSync(drafts, () => api, "desktop", 0)
+  server.pages.push(desktop)
+  desktop.start()
+  // Meanwhile the phone, away for days, hands back its old copy, and the push reaches the desktop first.
+  const phone = server.page("phone", storedDraft("a draft from days ago", 3 * DAYS))
+  phone.sync.start()
+  await settle()
+  read()
+  await settle()
+  await settle()
+  assert.equal(drafts.get(KEY), "typed on the desktop a minute ago")
+  assert.equal(phone.drafts.get(KEY), "typed on the desktop a minute ago")
+})
+
+test("after a restart the newest of three devices' copies stands, whatever order they come back in", async () => {
+  const server = new FakeServer()
+  const oldest = server.page("oldest", storedDraft("three days old", 3 * DAYS))
+  const middle = server.page("middle", storedDraft("two days old", 2 * DAYS))
+  const newest = server.page("newest", storedDraft("one day old", DAYS))
+  for (const page of [oldest, middle, newest]) {
+    page.sync.start()
+    await settle()
+  }
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "one day old")
+  for (const page of [oldest, middle, newest]) assert.equal(page.drafts.get(KEY), "one day old")
+})
+
+test("a tab that took its sibling's words through storage while offline does not send them over newer ones", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const typed = server.page("tab-1", new DraftStore(storage))
+  const other = server.page("tab-2", new DraftStore(storage))
+  const phone = server.page("phone")
+  for (const page of [typed, other, phone]) page.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "words every page has")
+  await settle()
+  assert.equal(other.drafts.get(KEY), "words every page has")
+  // tab-2's socket is down. tab-1 types and sends; tab-2 hears the words only through storage.
+  server.pages = server.pages.filter((page) => page !== other.sync)
+  typed.drafts.set(KEY, "tab one's words")
+  other.drafts.refresh()
+  await settle()
+  // tab-1 closes, and the phone types newer words that tab-2 never hears.
+  typed.sync.stop()
+  server.pages = server.pages.filter((page) => page !== typed.sync)
+  await wait(5)
+  phone.drafts.set(KEY, "the phone's newer words")
+  await settle()
+  // tab-2 reconnects.
+  server.pages.push(other.sync)
+  await other.sync.reconcile()
+  await settle()
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "the phone's newer words")
+  assert.equal(phone.drafts.get(KEY), "the phone's newer words")
+  assert.equal(other.drafts.get(KEY), "the phone's newer words")
 })
 
 test("a prompt sent while the phone was away does not come back from the phone after a restart", async () => {
