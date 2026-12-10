@@ -76,6 +76,11 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
                 right: right.getBoundingClientRect().width,
                 height: label.getBoundingClientRect().height,
                 clipped: label.scrollWidth > label.clientWidth + 1,
+                // A narrow READING written as one word or two, cut by its own ellipsis: the label's box fits,
+                // so `clipped` cannot see it. A quoted title may truncate; a reading of its own may not.
+                narrowCut: Array.from(label.querySelectorAll<HTMLElement>("span")).some((span) =>
+                  span.className.includes("@min-[34rem]/wake:hidden") && span.offsetParent !== null &&
+                  !(span.textContent ?? "").includes("«") && span.scrollWidth > span.clientWidth + 0.5),
               }
             }),
           }
@@ -88,12 +93,13 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
           assert.ok(line.left >= 49.5 && line.right >= 49.5, `${width}px ${font}: "${line.reads}" leaves ${line.left.toFixed(1)}px / ${line.right.toFixed(1)}px of rule`)
           assert.ok(line.height < 24, `${width}px ${font}: "${line.reads}" wrapped to ${line.height}px`)
           assert.equal(line.clipped, false, `${width}px ${font}: "${line.reads}" is cut at the label's edge`)
+          assert.equal(line.narrowCut, false, `${width}px ${font}: "${line.reads}" cuts its narrow reading with an ellipsis`)
         }
         // …and the room comes from a narrow READING, written per line, not from an ellipsis: the words a
         // row can do without leave whole, and what stays is the news and the PR it is about.
         const reads = (start: string) => result.hairlines.some((line) => line.reads.startsWith(start))
         const readings = width < 500
-          ? ["Wait over · expand ·", "« Running the update harness against the built shell and server » finished ·", "comment #756 ·", "review comment #587 ·", "CI passed #761 · 2h ago", "PR merged #756 ·", "Watcher expired #777 ·", "Watch expired ·", "Weekly limit reset ·", "Fable 5 → Opus ·", "1 question cancelled ·", "Timer · expand ·", "Passed · expand ·", "Expired · expand ·", "Stopped · expand ·", "« Audit the auth flow » stopped ·", "« Fix the cache collision » stopped ·", "Board · expand ·", "Rested · expand ·", "Answered · expand ·", "Thread deleted ·"]
+          ? ["Wait over · expand ·", "« Running the update harness against the built shell and server » finished ·", "comment #756 ·", "review comment #587 ·", "CI passed #761 · 2h ago", "PR merged #756 ·", "Watcher expired #777 ·", "Watch expired ·", "Weekly limit reset ·", "Fable 5 → Opus ·", "1 question cancelled ·", "Timer · expand ·", "Passed · expand ·", "Expired · expand ·", "Halted · expand ·", "« Audit the auth flow » stopped ·", "« Fix the cache collision » stopped ·", "Board · expand ·", "Rested · expand ·", "Answer · expand ·", "Thread deleted ·"]
           : ["Wait over — its work finished · Click to expand ·", "Background task « Running the update harness against the built shell and server » finished ·", "New comment from @colinhacks on nubjs/nub#756 ·", "New review comment from @pullfrog on nubjs/nub#587 ·", "CI passed on nubjs/nub#761 · 7 checks green ·", "PR merged on nubjs/nub#756 ·", "Watcher expired on nubjs/nub#777 ·", "Watch expired on a background shell ·", "Weekly usage limit reset — resuming ·", "Fable 5 limit — switched to Opus ·", "1 question cancelled — the worker decides it itself ·", "Timer · Click to expand ·", "Monitor « node screen-unlocked.mjs » passed · Click to expand ·", "Monitor « gh run view 18273645 --exit-status » stopped by Frizz · Click to expand ·", "Sub-agent « Audit the auth flow » stopped by the interrupt ·", "Sub-agent « Survey the dev server readouts » stopped by the interrupt ·", "kyber board: « Evaluating IVM for Kyber live queries » · Click to expand ·", "reylo board — 2 threads changed · Click to expand ·", "Board watch expired on kyber ·", "Board watch expired ·", "All boards — 2 threads changed · Click to expand ·", "Rested: « Fix the resolver cache » · Click to expand ·", "Answered: « Cut the 0.8.2 release » · Click to expand ·", "Thread watch expired on « Fix the resolver cache » ·", "Watched thread deleted: « Spike the old importer » ·"]
         for (const reading of readings) assert.ok(reads(reading), `${width}px ${font}: no hairline reads "${reading}…", got ${result.hairlines.map((line) => line.reads).join(" | ")}`)
         // THE REPORTED DELIVERY: a park ending beside the shell that ended it. Two hairlines, in the
@@ -169,8 +175,8 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
         assert.match(event.lines[0], /^2 linesMonitor «errors in deploy\.log» 2 lines/)
         assert.match(exited.lines[0], /^EndedMonitor «CI steps on nubjs\/nub#879» ended/)
         assert.match(expired.lines[0], /^ExpiredMonitor «new comments on acme\/app#62» expired/)
-        assert.match(flood.lines[0], /^StoppedMonitor «errors in app\.log» stopped by Frizz/, "named by its description, as every other monitor wake is")
-        assert.match(stopped.lines[0], /^StoppedMonitor «Failed jobs in jobs\.ndjson» stopped by you/, "the human's own stop is theirs, not Frizz's")
+        assert.match(flood.lines[0], /^HaltedMonitor «errors in app\.log» stopped by Frizz/, "named by its description, as every other monitor wake is")
+        assert.match(stopped.lines[0], /^HaltedMonitor «Failed jobs in jobs\.ndjson» stopped by you/, "the human's own stop is theirs, not Frizz's")
         assert.equal(merged.lines.length, 2)
         assert.match(merged.lines[0], /^1 lineMonitor «CI steps on nubjs\/nub#879» 1 line/)
         assert.match(merged.lines[1], /^EndedMonitor «CI steps on nubjs\/nub#879» ended/)

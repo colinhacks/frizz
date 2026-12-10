@@ -493,9 +493,11 @@ function OwnWatchExpiredDivider({ kind, sourceId, at }: { kind: "shell" | "agent
 function CommandWatchDivider({ wake, sourceId, at }: { wake: CommandWatchWake; sourceId?: string; at?: string }) {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
-  // "stopped" rather than "cancelled": it is the word a narrow row has room for, and the one the
-  // sub-agent and shell dividers already use for a run something else ended.
+  // "stopped" rather than "cancelled": the word the sub-agent and shell dividers already use for a run
+  // something else ended. Narrow it is "Halted", the word the row has room for: beside "expand" and a
+  // "just now" the news keeps 48px at 390px, and "Stopped" took 51 (2026-12-10, frizzWake.e2e narrowCut).
   const outcome = wake.kind === "cancelled" ? "stopped" : wake.kind
+  const narrow = wake.kind === "cancelled" ? "Halted" : `${outcome.charAt(0).toUpperCase()}${outcome.slice(1)}`
   return (
     <div data-frizz-msg={sourceId} className="flex flex-col">
       <WakeDivider
@@ -508,10 +510,10 @@ function CommandWatchDivider({ wake, sourceId, at }: { wake: CommandWatchWake; s
         ariaLabel={`${open ? "Collapse" : "Expand"} how this monitor ended`}
       >
         {/* Narrow, the outcome alone — `Passed · expand · 3h ago`. Between two 50px rules on a 390px
-            column the label keeps about 56px for its news once the hint and the age are drawn, which
+            column the label keeps 48px for its news once the hint and a "just now" are drawn, which
             squeezed the command's name to an empty «»; the glyph says what kind of thing passed, and
             the command is the disclosure's first line. */}
-        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>{`${outcome.charAt(0).toUpperCase()}${outcome.slice(1)}`}</span>
+        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>{narrow}</span>
         <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
           <DividerQuotedTitle lead="Monitor" title={commandWatchName(wake.command)} tail={wake.kind === "cancelled" ? "stopped by Frizz" : outcome} />
         </span>
@@ -547,7 +549,7 @@ function MonitorDivider({ wake, sourceId, at }: { wake: MonitorWake; sourceId?: 
   const outcome = wake.kind === "event" ? lines
     : wake.kind === "exited" ? "Ended"
     : wake.kind === "expired" ? "Expired"
-    : "Stopped"
+    : "Halted" // "Stopped" is 3px past the 48px a 390px row keeps (CommandWatchDivider)
   const tail = wake.kind === "event" ? lines
     : wake.kind === "exited" ? "ended"
     : wake.kind === "expired" ? "expired"
@@ -661,20 +663,23 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
 // message. The commands addressed to the worker are never drawn. Expiry and a deleted thread are plain
 // one-line hairlines, like a board watch's expiry.
 
-/** The hairline's lead for one change: the first thing the wake says happened, in a word or two. */
-function threadWatchLead(detail: string): string {
-  if (/signed off done/.test(detail)) return "Done"
-  if (/^came to rest/.test(detail)) return "Rested"
-  if (/^is stuck/.test(detail)) return "Stuck"
-  if (/^new question/.test(detail)) return "Asked"
-  if (/^handed the human/.test(detail)) return "Steps"
-  if (/^the human (answered|dismissed)/.test(detail)) return "Answered"
-  if (/^the human wrote/.test(detail)) return "Replied"
-  if (/^the human ticked/.test(detail)) return "Step ticked"
-  if (/^it was snoozed|^its snooze/.test(detail)) return "Snoozed"
-  if (/^was reopened/.test(detail)) return "Reopened"
-  if (/^was marked done/.test(detail)) return "Archived"
-  return "Changed"
+/** The hairline's lead for one change: the first thing the wake says happened, in a word or two, and the
+ *  word a phone reads. At 390px the news gets 48px beside "expand" and the age, so each narrow word is
+ *  measured to fit it in the sans face (2026-12-10: "Answered" read "ANSW…"). */
+function threadWatchLead(detail: string): { wide: string; narrow: string } {
+  const lead = (wide: string, narrow = wide) => ({ wide, narrow })
+  if (/signed off done/.test(detail)) return lead("Done")
+  if (/^came to rest/.test(detail)) return lead("Rested")
+  if (/^is stuck/.test(detail)) return lead("Stuck")
+  if (/^new question/.test(detail)) return lead("Asked")
+  if (/^handed the human/.test(detail)) return lead("Steps")
+  if (/^the human (answered|dismissed)/.test(detail)) return lead("Answered", "Answer")
+  if (/^the human wrote/.test(detail)) return lead("Replied")
+  if (/^the human ticked/.test(detail)) return lead("Step ticked", "Ticked")
+  if (/^it was snoozed|^its snooze/.test(detail)) return lead("Snoozed", "Snooze")
+  if (/^was reopened/.test(detail)) return lead("Reopened", "Reopen")
+  if (/^was marked done/.test(detail)) return lead("Marked done", "Done")
+  return lead("Changed", "News")
 }
 
 function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sourceId?: string; at?: string }) {
@@ -704,9 +709,9 @@ function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sou
         ariaControls={bodyId}
         ariaLabel={`${open ? "Collapse" : "Expand"} thread watch update on ${wake.title}`}
       >
-        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>{lead}</span>
+        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>{lead.narrow}</span>
         <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
-          <DividerQuotedTitle lead={`${lead}:`} title={wake.title} leadStays />
+          <DividerQuotedTitle lead={`${lead.wide}:`} title={wake.title} leadStays />
         </span>
         <DividerHint open={open} />
       </WakeDivider>
