@@ -110,6 +110,27 @@ test("Snooze and Mark as done split stretches and fold pre-action work", () => {
   ])
 })
 
+test("once the stretch signs off done, the sign-offs before the done fold; one after it stays", () => {
+  const steer: FoldMsg = { role: "user", text: "Landed it.", sessionPeer: { thread: { slug: "integrator", title: "Integrator" } } }
+  const messages = [
+    human("Make history configurable."), work("Reading the history code.", 2), say("Fixed the history size.", true), rest(),
+    steer, say("It landed as 9b917f0.", true), rest(),
+    wake("Monitor passed"), work("Writing the ledger.", 1), say("The setting is on main.\n\n```done\n- Fixed it.\n- Added the setting.\n```", true), rest(),
+  ]
+  assert.deepEqual(stretchFoldRanges(messages, { running: false }), [{ from: 2, to: 8, lead: 1 }, { from: 10, to: 10 }])
+  // `frizzctl done` registers it the same way, in a tool call before the turn's last words.
+  const registered: FoldMsg = { role: "assistant", text: "", tools: [{ name: "Bash", status: "completed", command: "frizzctl done --body-file - <<'EOF'\n- Fixed it.\nEOF" }] }
+  const viaCommand = [...messages.slice(0, 7), wake("Monitor passed"), registered, say("The setting is on main.", true), rest()]
+  assert.deepEqual(stretchFoldRanges(viaCommand, { running: false }), [{ from: 2, to: 8, lead: 1 }, { from: 10, to: 10 }])
+  // A sign-off after the done says something new, and stays in view beside it.
+  const after = [...messages, steer, say("The integrator reverted it; reopening.", true), rest()]
+  assert.deepEqual(stretchFoldRanges(after, { running: false }), [{ from: 2, to: 8, lead: 1 }, { from: 10, to: 11 }, { from: 13, to: 13 }])
+  // A refused registration signed nothing off, so every sign-off stays.
+  const refused: FoldMsg = { ...registered, tools: [{ name: "Bash", status: "failed", command: "frizzctl done --body-file -" }] }
+  const viaRefused = [...messages.slice(0, 7), wake("Monitor passed"), refused, say("Two questions are still open.", true), rest()]
+  assert.deepEqual(stretchFoldRanges(viaRefused, { running: false }), [{ from: 3, to: 4 }, { from: 6, to: 8 }, { from: 10, to: 10 }])
+})
+
 test("a hairline counts the rounds begun inside it and every tool call, the lead's included", () => {
   assert.deepEqual(foldCounts(reylo, { from: 2, to: 3, lead: 1 }), { rounds: 0, messages: 0, calls: 9 })
   assert.deepEqual(foldCounts(reylo, { from: 5, to: 12 }), { rounds: 2, messages: 0, calls: 1 })

@@ -16,7 +16,8 @@
 // wakes a quiet park came back to). The lead's own tool calls fold into the first hairline, as the card's
 // did. The sign-offs are the server's reading (`signOff`, server sign-offs.ts), EVERY ONE of the stretch
 // since 2026-11-16, less those whose questions were all withdrawn once a later one follows (lib/signOffs
-// stretchSignOffs). The NEWEST stretch with no sign-off folds nothing: the worker is still going, or
+// stretchSignOffs), and less every one before the done card the stretch signed off on, whose ledger names
+// what they reported (2026-12-09, lib/signOffs doneTurnStart). The NEWEST stretch with no sign-off folds nothing: the worker is still going, or
 // rested with nothing for the human yet, and either way its work is what there is to read. Neither does the
 // run after the newest stretch's sign-off while the thread RUNS: that is the live work. An OLDER one the
 // human typed past keeps its lead and folds the rest (2026-11-17): they interrupted it mid-turn, or came
@@ -37,14 +38,14 @@
 // reader had on screen when the change that folds it arrived, and only where something is hidden), and draws
 // the hairline (ChatView, NOTHING FOLDS UNDER THE READER'S EYE).
 
+import type { DoneRegistrationLike } from "@frizz/shared"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"
-import { stretchSignOffs, type SignOffMsgLike } from "./signOffs.ts"
+import { doneTurnStart, stretchSignOffs, type SignOffMsgLike } from "./signOffs.ts"
 
-export type FoldMsg = HumanTurnLike & SignOffMsgLike & {
+export type FoldMsg = HumanTurnLike & SignOffMsgLike & DoneRegistrationLike & {
   wake?: boolean
   boundary?: string
-  tools?: readonly unknown[]
 }
 
 /** The first and last message index a fold covers, inclusive, and the LEAD it follows: the message whose
@@ -84,7 +85,11 @@ export function stretchFoldRanges(messages: readonly FoldMsg[], opts: { running:
   const stretches = stretchBounds(messages)
   const out: FoldRange[] = []
   stretches.forEach(({ start, end }, k) => {
-    const kept = stretchSignOffs(messages.slice(0, end + 1), start, opts.closedOnly)
+    const signOffs = stretchSignOffs(messages.slice(0, end + 1), start, opts.closedOnly)
+    // Once the stretch signed off done, its sign-offs from that turn on (lib/signOffs doneTurnStart).
+    const done = doneTurnStart(messages, start, end)
+    const sinceDone = done < 0 ? [] : signOffs.filter((i) => i >= done)
+    const kept = sinceDone.length > 0 ? sinceDone : signOffs
     if (kept.length === 0) {
       // Typed past with no sign-off in it: the lead, then one hairline over the rest (see the header).
       if (k + 1 === stretches.length) return

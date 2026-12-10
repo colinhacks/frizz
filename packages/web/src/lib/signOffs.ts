@@ -24,9 +24,15 @@
 // question stopped mattering, which its next sign-off says. Withdrawn and dismissed alike: both close a
 // question unanswered. Never the stretch's newest sign-off, which is what the thread rests on.
 //
+// …AND EVERY ONE BEFORE THE STRETCH SIGNED OFF DONE (2026-12-09, doneTurnStart). A done card's ledger names
+// every deliverable of the effort, the ones earlier sign-offs reported included (the worker contract), so
+// the sign-offs before it are how the thread got there. A Kyberbase thread that worked two days on one
+// message, prompted by other threads' notes, drew 15 sign-offs above its done card (maintainer: "Why is all
+// this stuff not collapsed? I don't understand."). A sign-off after the done says something new and stays.
+//
 // Pure index logic over the structural minimum.
 
-import { SIGNOFF_NUDGE_MARKER } from "@frizz/shared"
+import { carriesDoneRegistration, SIGNOFF_NUDGE_MARKER, type DoneRegistrationLike } from "@frizz/shared"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 
 export interface SignOffMsgLike {
@@ -90,6 +96,23 @@ export function stretchSignOffs(messages: readonly SignOffMsgLike[], from: numbe
 }
 
 const carriesDone = (m: SignOffMsgLike) => splitFenceBlocks(m.text).some((s) => s.kind === "fence" && s.fenceKind === "done")
+
+/** The first message of the newest turn after `from`, up to `to`, that signed off done: a sign-off on a
+ *  ```done fence, or a completed `frizzctl done` (shared carriesDoneRegistration). -1 when none did. Every
+ *  sign-off of the stretch before it folds (see the header). Where that turn ANSWERED FRIZZ'S REMINDER, the
+ *  write-up the reminder was about signs off with it (latestSignOffs), so the bound reaches back to it. */
+export function doneTurnStart(messages: readonly (SignOffMsgLike & DoneRegistrationLike)[], from: number, to: number): number {
+  const turnEdge = (m: SignOffMsgLike) => delivered(m) || m.boundary === "rest"
+  let at = to
+  while (at > from && !((messages[at].signOff === true && carriesDone(messages[at])) || (messages[at].role === "assistant" && carriesDoneRegistration(messages[at])))) at--
+  if (at <= from) return -1
+  let start = at
+  while (start - 1 > from && !turnEdge(messages[start - 1])) start--
+  let end = at
+  while (end + 1 <= to && !turnEdge(messages[end + 1])) end++
+  const chain = latestSignOffs(messages.slice(0, end + 1), from)
+  return chain.length > 0 && chain[chain.length - 1] >= start ? Math.min(start, chain[0]) : start
+}
 
 /** THE DONE CARD MARK AS DONE RIDES ON, on a thread at rest: the message `last` (the last thing the agent
  *  said) when it ends on a ```done fence, or -1 when it does not. Unless that rest only repeated the newest
