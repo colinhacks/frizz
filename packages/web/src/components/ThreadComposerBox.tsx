@@ -4,9 +4,9 @@ import type { AccountBackend, ThreadView } from "@frizz/shared"
 import { hasOpenAsk, hasStandingQuestion, questionAnswerMessage, withAnswersNote } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { fetchThreadSkills } from "../lib/skillSources.ts"
-import { restoreContextItems, showToast, store, takeContextItems } from "../store.ts"
+import { replaceContextItems, restoreContextItems, showToast, store, takeContextItems } from "../store.ts"
 import { useThreadSnapshot } from "../hooks.ts"
-import { buildMessageWithContext, hasToken } from "../lib/composerContext.ts"
+import { buildMessageWithContext, contextItemsDraft, contextItemsFromDraft, hasToken } from "../lib/composerContext.ts"
 import { splitComposerValue } from "../lib/imagePaths.ts"
 import { useThreadComposerControls } from "../hooks/useThreadComposerControls.tsx"
 import { Composer } from "./Composer.tsx"
@@ -14,7 +14,7 @@ import { ReadAndAnswerNote } from "./ReadAndAnswerNote.tsx"
 import { useReadAndAnswerHost } from "../api/supervisorStatus.ts"
 import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
-import { draftKey, mergeIntoDraft, useDraft, useProjectDir } from "../lib/drafts.ts"
+import { draftKey, draftStore, mergeIntoDraft, useDraft, useProjectDir } from "../lib/drafts.ts"
 import { noteFailedDraftOrigin, takeSupersededFailure } from "../lib/failedDelivery.ts"
 import { agentCommand, agentSignInNote, parseAccountAlias } from "../lib/signIn.ts"
 import { useEagerFollowUp, type EagerFollowUpCallbacks } from "../lib/eagerComposerSubmission.ts"
@@ -199,13 +199,34 @@ function LocalThreadComposerBox({
   // reference out of the text. Terminates: the write only fires when something is actually dropped.
   const stagedContext = snap.composerContext[slug]
   const contextTokens = useMemo(() => stagedContext?.map((item) => item.token) ?? [], [stagedContext])
+  // THE ROSTER RIDES BESIDE THE TEXT. The tokens are in the box's draft, which is shared between devices
+  // (lib/sharedDrafts.ts), so the excerpts they name are kept in a draft of their own next to it: a send
+  // from the other device then carries the quoted lines, and a send from either clears both. Read first,
+  // then written, so a page that opens with no roster in memory takes the stored one rather than erasing it.
+  const contextKey = draftKey.followUpContext(projectDir, slug, thread?.sessionId)
+  const [storedContext, setStoredContext] = useDraft(contextKey)
   useEffect(() => {
-    const items = store.composerContext[slug]
-    if (!items?.length) return
+    if (storedContext !== contextItemsDraft(store.composerContext[slug])) replaceContextItems(slug, contextItemsFromDraft(storedContext))
+  }, [slug, storedContext])
+  useEffect(() => {
+    const serialized = contextItemsDraft(store.composerContext[slug])
+    if (serialized !== draftStore.get(contextKey)) setStoredContext(serialized)
+  }, [slug, contextKey, stagedContext, setStoredContext])
+  // An item goes when an EDIT takes its token out of the text: its token was in the last text this box
+  // saw and is not in this one. Never on a token that has not arrived yet: the roster is shared beside the
+  // text and may reach this device first, on mount above all, and dropping it there would share a clear
+  // back to the device that staged it. An item whose token is not in the text is never sent anyway
+  // (buildMessageWithContext), and a send clears the roster.
+  const sweptProse = useRef<{ slug: string; prose: string } | null>(null)
+  useEffect(() => {
     const { prose } = splitComposerValue(message)
-    const kept = items.filter((item) => hasToken(prose, item.token))
+    const before = sweptProse.current?.slug === slug ? sweptProse.current.prose : null
+    sweptProse.current = { slug, prose }
+    const items = store.composerContext[slug]
+    if (before === null || !items?.length) return
+    const kept = items.filter((item) => hasToken(prose, item.token) || !hasToken(before, item.token))
     if (kept.length !== items.length) store.composerContext[slug] = kept
-  }, [slug, message, stagedContext])
+  }, [slug, message])
 
   // INTERRUPT AND SEND is offered only when there is something to interrupt AND a runtime that can be
   // preempted — `runtime === "running"` is exactly "process alive, turn in flight". The backend policy

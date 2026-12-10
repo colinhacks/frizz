@@ -125,7 +125,10 @@ test("the Console's feed shows a board only once every project in it has answere
     // A cold load of the grid holds the launching project's connection.
     here.pathname = "/"
     socket.connectSync(queryClient as never)
-    assert.equal(socketFor("/_frizz/ws")?.url, "ws://127.0.0.1:54917/_frizz/ws?patch=1")
+    const launching = new URL(socketFor("/_frizz/ws")!.url)
+    assert.equal(launching.origin + launching.pathname, "ws://127.0.0.1:54917/_frizz/ws")
+    assert.equal(launching.searchParams.get("patch"), "1")
+    assert.ok(launching.searchParams.get("drafts"), "the page's one connection carries the shared draft")
 
     // 1. INTO THE CONSOLE: nothing is shown until both projects have answered.
     here.pathname = "/console"
@@ -250,6 +253,17 @@ test("the Console's feed shows a board only once every project in it has answere
     assert.deepEqual(slow.sent, [{ t: "sub", topic: "transcript", slug: "a" }], "the transcript subscription goes out under the real slug")
     await answer("alpha", ["a"])
     assert.deepEqual(slow.sent.at(-1), { t: "board", bootId: "boot-test", seq: 1 }, "and the board's seq once it lands")
+
+    // 6. THE SHARED NEW-THREAD DRAFT RIDES ONE CONNECTION, and moves when its project leaves the Console.
+    const asksForDrafts = (path: string) => new URL(socketFor(path)!.url).searchParams.has("drafts")
+    feed.setConsoleProjects(["alpha", "beta"])
+    socketFor("/_frizz/beta/ws")!.open()
+    assert.equal(asksForDrafts("/_frizz/alpha/ws"), true, "the first project's connection carries the draft")
+    assert.equal(asksForDrafts("/_frizz/beta/ws"), false, "…and no other, or each change arrives once per project")
+    const betaBefore = socketFor("/_frizz/beta/ws")!
+    feed.setConsoleProjects(["beta"])
+    assert.notEqual(socketFor("/_frizz/beta/ws"), betaBefore, "the surviving project reopens its connection")
+    assert.equal(asksForDrafts("/_frizz/beta/ws"), true, "…asking for the draft, so the Console keeps hearing it")
   } finally {
     for (const [key, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)

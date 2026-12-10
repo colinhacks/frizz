@@ -124,12 +124,17 @@ test("nothing from the project the page has left reaches the UI", async () => {
     here.pathname = "/project/alpha"
     const feed = await fresh("bound")
     feed.connectSync(queryClient as never)
-    assert.equal(FakeWebSocket.instances[0]?.url, "ws://127.0.0.1:54917/_frizz/alpha/ws?patch=1")
+    const opened = new URL(FakeWebSocket.instances[0]!.url)
+    assert.equal(opened.origin + opened.pathname, "ws://127.0.0.1:54917/_frizz/alpha/ws")
+    assert.equal(opened.searchParams.get("patch"), "1")
+    assert.ok(opened.searchParams.get("drafts"), "the page's one connection carries the shared draft")
     assert.equal(feed.feedIsBoundTo("alpha"), true)
     here.pathname = "/project/beta"
     assert.equal(feed.feedIsBoundTo("beta"), false, "the page moved; the socket did not")
     feed.rebindProject()
-    assert.equal(FakeWebSocket.instances[1]?.url, "ws://127.0.0.1:54917/_frizz/beta/ws?patch=1")
+    const rebound = new URL(FakeWebSocket.instances[1]!.url)
+    assert.equal(rebound.origin + rebound.pathname, "ws://127.0.0.1:54917/_frizz/beta/ws")
+    assert.equal(rebound.searchParams.get("patch"), "1")
     assert.equal(feed.feedIsBoundTo("beta"), true)
 
     // 2. A FRAME FROM THE PROJECT WE LEFT IS DROPPED — and the TRANSCRIPT frame is the one that proves

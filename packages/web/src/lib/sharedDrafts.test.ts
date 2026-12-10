@@ -1,0 +1,492 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import type { SetSharedDraftInput } from "@frizz/shared"
+import { SharedDraftStore } from "../../../server/src/shared-drafts.ts"
+import { DraftStore } from "./drafts.ts"
+import { SharedDraftSync } from "./sharedDrafts.ts"
+
+class MemoryStorage {
+  values = new Map<string, string>()
+  getItem(key: string) { return this.values.get(key) ?? null }
+  setItem(key: string, value: string) { this.values.set(key, value) }
+}
+
+// The server's own store behind a stand-in for its socket push: every page hears each write once the
+// write's answer is on its way back. Its clock follows the wall clock a browser dates its drafts by, as the
+// real server's does. `restart` forgets everything, as a real restart does.
+class FakeServer {
+  clock = Date.now()
+  pages: SharedDraftSync[] = []
+  writes: SetSharedDraftInput[] = []
+  /** While set, each write's answer waits for it: an acknowledgement on a slow link. */
+  slow: Promise<void> | null = null
+  store = this.fresh()
+  api = {
+    sharedDrafts: async () => this.store.list(),
+    setSharedDraft: async (input: SetSharedDraftInput) => {
+      this.writes.push(input)
+      this.clock = Math.max(this.clock + 1, Date.now())
+      const draft = this.store.set(input.key, input.value, input.origin, input.editedAt)
+      if (this.slow) await this.slow
+      return draft
+    },
+  }
+  private fresh(): SharedDraftStore {
+    const store = new SharedDraftStore(() => this.clock)
+    store.subscribe((draft) => queueMicrotask(() => { for (const page of this.pages) page.receive(draft) }))
+    return store
+  }
+  restart(): void {
+    this.store = this.fresh()
+  }
+  page(origin: string, drafts = new DraftStore(new MemoryStorage()), delay = 0, maxWait = 1000) {
+    const sync = new SharedDraftSync(drafts, () => this.api, origin, delay, maxWait)
+    this.pages.push(sync)
+    return { drafts, sync }
+  }
+}
+
+const KEY = "dispatch:%2Frepo:new"
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+/** A browser whose only draft is `value`, last typed `ageMs` ago. */
+function storedDraft(value: string, ageMs: number): DraftStore {
+  const storage = new MemoryStorage()
+  storage.setItem("frizz-drafts:v1", JSON.stringify({ version: 1, entries: { [KEY]: { value, touchedAt: Date.now() - ageMs } } }))
+  return new DraftStore(storage)
+}
+const DAYS = 86_400_000
+
+test("an edit on one device shows up in the other device's new-thread box", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  const desktop = server.page("desktop")
+  phone.sync.start()
+  desktop.sync.start()
+  await settle()
+
+  phone.drafts.set(KEY, "\n/Users/me/.frizz/attachments/shot.png")
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "\n/Users/me/.frizz/attachments/shot.png")
+
+  desktop.drafts.set(KEY, "Fix the header\n/Users/me/.frizz/attachments/shot.png")
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "Fix the header\n/Users/me/.frizz/attachments/shot.png")
+
+  // A send clears the box, and the clear travels too, so the phone cannot send the same words again.
+  desktop.drafts.set(KEY, "")
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "")
+})
+
+test("a thread's prompt box is shared too, and an inline comment or a question's answer is not", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  const desktop = server.page("desktop")
+  phone.sync.start()
+  desktop.sync.start()
+  await settle()
+  const reply = "followup:%2Frepo:fix-auth:s1"
+  phone.drafts.set(reply, "Also check the phone layout")
+  phone.drafts.set("adopt:%2Frepo:outside", "Take this one over")
+  phone.drafts.set("comments:%2Frepo:fix-auth", "[]")
+  phone.drafts.set("question:%2Frepo:fix-auth:q1:0", "an answer")
+  await settle()
+  assert.equal(desktop.drafts.get(reply), "Also check the phone layout")
+  assert.equal(desktop.drafts.get("adopt:%2Frepo:outside"), "Take this one over")
+  assert.deepEqual(server.writes.map((w) => w.key).sort(), ["adopt:%2Frepo:outside", reply])
+  // A send from the thread clears its box on every device.
+  desktop.drafts.set(reply, "")
+  await settle()
+  assert.equal(phone.drafts.get(reply), "")
+})
+
+test("a page that never started sharing neither reads, takes nor sends drafts", async () => {
+  const server = new FakeServer()
+  let reads = 0
+  const read = server.api.sharedDrafts
+  server.api.sharedDrafts = async () => { reads++; return read() }
+  const idle = server.page("idle", storedDraft("mine", 1000))
+  await idle.sync.reconcile() // a socket's hello
+  idle.sync.receive({ key: KEY, value: "pushed", updatedAt: 5, origin: "phone" })
+  idle.drafts.set(KEY, "typed")
+  await settle()
+  assert.equal(reads, 0)
+  assert.equal(idle.drafts.get(KEY), "typed")
+  assert.deepEqual(server.writes, [])
+})
+
+test("a restore after a restart does not undo a send another device made meanwhile", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "the prompt")
+  await settle()
+
+  server.restart()
+  const list = server.api.sharedDrafts
+  let read!: () => void
+  const readDone = new Promise<void>((resolve) => { read = resolve })
+  server.api.sharedDrafts = async () => { const rows = await list(); read(); return rows }
+  const restore = desktop.sync.reconcile() // reads an empty server…
+  await readDone
+  // …and before its copy lands, the phone sends the prompt, which clears the box.
+  server.clock++
+  server.store.set(KEY, "", "phone")
+  await restore
+  await settle()
+  server.api.sharedDrafts = list
+  assert.equal(server.store.list()[0]?.value, "", "the phone's clear stands")
+  assert.equal(desktop.drafts.get(KEY), "", "and the desktop takes it, so the prompt cannot be sent twice")
+})
+
+test("a refused restore whose answer arrives after the other device's next write takes the newer one", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "older words")
+  await settle()
+
+  server.restart()
+  // The desktop reads an empty server and hands its copy back; the phone's newer words land just ahead of
+  // that copy, so it is refused, and the answer (the phone's words) is slow to come back.
+  const write = server.api.setSharedDraft
+  server.api.setSharedDraft = async (input) => {
+    if (input.editedAt !== undefined) {
+      server.clock++
+      server.store.set(KEY, "the phone's newer words", "phone")
+    }
+    return write(input)
+  }
+  let release!: () => void
+  server.slow = new Promise<void>((resolve) => { release = resolve })
+  const restore = desktop.sync.reconcile()
+  await settle()
+  server.api.setSharedDraft = write
+  assert.equal(server.writes.at(-1)?.editedAt !== undefined, true, "the desktop's copy is out")
+  // The phone sends, which clears the box, and the clear is pushed to the desktop before its answer lands.
+  server.clock++
+  server.store.set(KEY, "", "phone")
+  await settle()
+  server.slow = null
+  release()
+  await restore
+  await settle()
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "", "the clear stands over the slower answer")
+})
+
+test("an open page hands its draft back to a server that restarted, unless the new server holds a clear", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "kept across the restart")
+  await settle()
+
+  server.restart() // the same open page, a new server holding nothing
+  await desktop.sync.reconcile()
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "kept across the restart")
+
+  // Another device cleared the box on the new server before this page reconnected: the clear stands.
+  server.clock++
+  server.store.set(KEY, "", "phone")
+  await desktop.sync.reconcile()
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "")
+})
+
+test("a page opened later takes the server's newer draft, and hands back its own when the server has none", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  phone.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "from the phone")
+  await settle()
+
+  // Typed long ago on the desktop, before the phone's words.
+  const desktop = server.page("desktop", storedDraft("stale", 3 * DAYS))
+  desktop.sync.start()
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "from the phone")
+
+  // A restarted server holds nothing: a page opened after it puts its copy back.
+  server.restart()
+  const again = server.page("desktop-2", desktop.drafts)
+  again.sync.start()
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "from the phone")
+})
+
+test("after a restart, a page that was away for days cannot put its old words over a newer draft, whichever comes back first", async () => {
+  for (const first of ["desktop", "phone"] as const) {
+    const server = new FakeServer()
+    const desktop = server.page("desktop")
+    desktop.sync.start()
+    await settle()
+    desktop.drafts.set(KEY, "the prompt typed ten minutes ago")
+    await settle()
+
+    server.restart()
+    const phone = server.page("phone", storedDraft("a draft from days ago", 3 * DAYS))
+    if (first === "desktop") {
+      await desktop.sync.reconcile()
+      await settle()
+      phone.sync.start()
+    } else {
+      phone.sync.start()
+      await settle()
+      await desktop.sync.reconcile()
+    }
+    await settle()
+    await settle()
+    assert.equal(desktop.drafts.get(KEY), "the prompt typed ten minutes ago", `${first} back first: the desktop keeps its words`)
+    assert.equal(phone.drafts.get(KEY), "the prompt typed ten minutes ago", `${first} back first: the phone takes them`)
+    assert.equal(server.store.list()[0]?.value, "the prompt typed ten minutes ago")
+  }
+})
+
+test("a push that lands before a page's first read does not put older words over the newer draft it saved", async () => {
+  const server = new FakeServer()
+  server.restart() // holding nothing
+  // The desktop opens holding words typed a minute ago, and its first read is slow.
+  const drafts = storedDraft("typed on the desktop a minute ago", 60_000)
+  let read!: () => void
+  const readGate = new Promise<void>((resolve) => { read = resolve })
+  const api = { ...server.api, sharedDrafts: async () => { await readGate; return server.store.list() } }
+  const desktop = new SharedDraftSync(drafts, () => api, "desktop", 0)
+  server.pages.push(desktop)
+  desktop.start()
+  // Meanwhile the phone, away for days, hands back its old copy, and the push reaches the desktop first.
+  const phone = server.page("phone", storedDraft("a draft from days ago", 3 * DAYS))
+  phone.sync.start()
+  await settle()
+  read()
+  await settle()
+  await settle()
+  assert.equal(drafts.get(KEY), "typed on the desktop a minute ago")
+  assert.equal(phone.drafts.get(KEY), "typed on the desktop a minute ago")
+})
+
+test("after a restart the newest of three devices' copies stands, whatever order they come back in", async () => {
+  const server = new FakeServer()
+  const oldest = server.page("oldest", storedDraft("three days old", 3 * DAYS))
+  const middle = server.page("middle", storedDraft("two days old", 2 * DAYS))
+  const newest = server.page("newest", storedDraft("one day old", DAYS))
+  for (const page of [oldest, middle, newest]) {
+    page.sync.start()
+    await settle()
+  }
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "one day old")
+  for (const page of [oldest, middle, newest]) assert.equal(page.drafts.get(KEY), "one day old")
+})
+
+test("a tab that took its sibling's words through storage while offline does not send them over newer ones", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const typed = server.page("tab-1", new DraftStore(storage))
+  const other = server.page("tab-2", new DraftStore(storage))
+  const phone = server.page("phone")
+  for (const page of [typed, other, phone]) page.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "words every page has")
+  await settle()
+  assert.equal(other.drafts.get(KEY), "words every page has")
+  // tab-2's socket is down. tab-1 types and sends; tab-2 hears the words only through storage.
+  server.pages = server.pages.filter((page) => page !== other.sync)
+  typed.drafts.set(KEY, "tab one's words")
+  other.drafts.refresh()
+  await settle()
+  // tab-1 closes, and the phone types newer words that tab-2 never hears.
+  typed.sync.stop()
+  server.pages = server.pages.filter((page) => page !== typed.sync)
+  await wait(5)
+  phone.drafts.set(KEY, "the phone's newer words")
+  await settle()
+  // tab-2 reconnects.
+  server.pages.push(other.sync)
+  await other.sync.reconcile()
+  await settle()
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "the phone's newer words")
+  assert.equal(phone.drafts.get(KEY), "the phone's newer words")
+  assert.equal(other.drafts.get(KEY), "the phone's newer words")
+})
+
+test("words a tab took from another device keep that device's date, so a sibling tab weighs them right", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const first = server.page("tab-1", new DraftStore(storage))
+  const sibling = server.page("tab-2", new DraftStore(storage))
+  first.sync.start()
+  sibling.sync.start()
+  await settle()
+  // A device away for three days hands its copy back to an empty server. Only tab-1 hears it; tab-2's socket
+  // is down and it gets the words through storage.
+  server.pages = server.pages.filter((page) => page !== sibling.sync)
+  await server.api.setSharedDraft({ key: KEY, value: "three days old", origin: "away", editedAt: Date.now() - 3 * DAYS })
+  await settle()
+  sibling.drafts.refresh()
+  assert.equal(sibling.drafts.get(KEY), "three days old")
+  // tab-1 closes, tab-2 reconnects, and a device away for only one day hands back its newer copy.
+  first.sync.stop()
+  server.pages = server.pages.filter((page) => page !== first.sync)
+  server.pages.push(sibling.sync)
+  await server.api.setSharedDraft({ key: KEY, value: "one day old", origin: "away-less", editedAt: Date.now() - DAYS })
+  await settle()
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "one day old")
+  assert.equal(sibling.drafts.get(KEY), "one day old")
+})
+
+test("a prompt sent while the phone was away does not come back from the phone after a restart", async () => {
+  for (const first of ["desktop", "phone"] as const) {
+    const server = new FakeServer()
+    const desktop = server.page("desktop")
+    desktop.sync.start()
+    await settle()
+    desktop.drafts.set(KEY, "already sent")
+    await settle()
+    desktop.drafts.set(KEY, "") // the send
+    await settle()
+
+    server.restart()
+    // The phone's page was closed while it held the words, and missed the send.
+    const phone = server.page("phone", storedDraft("already sent", 60_000))
+    if (first === "desktop") {
+      await desktop.sync.reconcile()
+      await settle()
+      phone.sync.start()
+    } else {
+      phone.sync.start()
+      await settle()
+      await desktop.sync.reconcile()
+    }
+    await settle()
+    await settle()
+    assert.equal(phone.drafts.get(KEY), "", `${first} back first: the phone's box is cleared`)
+    assert.equal(desktop.drafts.get(KEY), "", `${first} back first: the desktop's stays cleared`)
+  }
+})
+
+test("a send while the box's first write is still on its way clears the other device too", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  const phone = server.page("phone")
+  desktop.sync.start()
+  phone.sync.start()
+  await settle()
+  let release!: () => void
+  server.slow = new Promise<void>((resolve) => { release = resolve })
+  desktop.drafts.set(KEY, "send me")
+  await settle() // the write is out, its answer held back
+  desktop.drafts.set(KEY, "") // sent before the answer came
+  await settle()
+  server.slow = null
+  release()
+  await settle()
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "")
+  assert.equal(server.store.list()[0]?.value, "")
+})
+
+test("a write from another device that crosses an edit here does not undo the edit", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "abc")
+  // The phone's older write lands while the desktop's edit is still waiting to go.
+  desktop.sync.receive({ key: KEY, value: "phone", updatedAt: 1, origin: "phone" })
+  desktop.drafts.set(KEY, "abcd")
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "abcd")
+  assert.equal(server.store.list()[0]?.value, "abcd")
+})
+
+test("a read that crosses a newer push does not roll the box back", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  const phone = server.page("phone")
+  phone.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "older")
+  await settle()
+  // The desktop asks for the drafts; the phone writes again before the old list reaches it.
+  const stale = server.store.list()
+  const read = server.api.sharedDrafts
+  server.api.sharedDrafts = async () => {
+    phone.drafts.set(KEY, "newer")
+    await settle()
+    return stale
+  }
+  await desktop.sync.reconcile()
+  server.api.sharedDrafts = read
+  assert.equal(desktop.drafts.get(KEY), "newer")
+})
+
+test("a page ignores its own echo and anything older than what it has seen", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "newer")
+  await settle()
+  desktop.sync.receive({ key: KEY, value: "older", updatedAt: 2, origin: "phone" })
+  desktop.sync.receive({ key: KEY, value: "mine", updatedAt: Number.MAX_SAFE_INTEGER, origin: "desktop" })
+  assert.equal(desktop.drafts.get(KEY), "newer")
+})
+
+test("only the tab that was typed in sends; the browser's other tabs hear it through storage", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const typed = server.page("tab-1", new DraftStore(storage))
+  const other = server.page("tab-2", new DraftStore(storage))
+  typed.sync.start()
+  other.sync.start()
+  await settle()
+  typed.drafts.set(KEY, "one tab's words")
+  other.drafts.refresh() // the `storage` event the browser sends the other tab
+  await settle()
+  assert.deepEqual(server.writes.map((w) => w.origin), ["tab-1"])
+  assert.equal(other.drafts.get(KEY), "one tab's words")
+})
+
+test("typing that never pauses still reaches the other device, at most once per max wait", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone", undefined, 40, 120)
+  const desktop = server.page("desktop", undefined, 40, 120)
+  phone.sync.start()
+  desktop.sync.start()
+  await settle()
+  let text = ""
+  for (let i = 0; i < 30; i++) {
+    text += "a"
+    phone.drafts.set(KEY, text)
+    await wait(10) // a keystroke every 10ms: never a 40ms pause
+  }
+  assert.ok(desktop.drafts.get(KEY).length >= 10, `the desktop had ${desktop.drafts.get(KEY).length} characters mid-burst`)
+  assert.ok(server.writes.length <= 4, `${server.writes.length} writes in a 300ms burst`)
+  await wait(80)
+  assert.equal(desktop.drafts.get(KEY), text)
+})
+
+test("typing in a box that is not shared neither sends anything nor holds back a shared draft", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone", undefined, 40, 1000)
+  phone.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "new thread")
+  for (let i = 0; i < 8; i++) {
+    phone.drafts.set("question:%2Frepo:fix-auth:q1:0", "answer".repeat(i + 1))
+    await wait(10)
+  }
+  await wait(30) // 40ms after the new-thread edit, not after the last answer keystroke
+  assert.deepEqual(server.writes.map((w) => w.value), ["new thread"])
+})

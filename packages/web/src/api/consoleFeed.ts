@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
+import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { BoardSnapshot, BoardState, ServerEvent, SocketClientMsg, SocketServerMsg, ThreadView } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadsWithDelta } from "../store.ts"
@@ -75,6 +76,10 @@ const PROBE_MAX_MS = 60_000
 
 let qc: QueryClient | null = null
 const feeds = new Map<string, ProjectFeed>()
+// The ONE feed whose connection carries the shared drafts (lib/sharedDrafts.ts): the Console opens a
+// connection per project, and each would otherwise carry every draft change once more. Handed to a surviving
+// feed when its project leaves the Console (setConsoleProjects).
+let draftCarrier: ProjectFeed | null = null
 let health: ReturnType<typeof setInterval> | null = null
 /** Is the Console holding the feed? Set by startConsoleFeed, cleared by stopConsoleFeed. */
 let active = false
@@ -270,7 +275,11 @@ class ProjectFeed {
     // Nothing held for the last socket applies to this one: each subscription starts from the window it
     // names as held (`transcriptSub`), or from a whole one.
     this.tails.clear()
-    const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}${projectApiBase(this.project)}/ws${WS_PATCH_QUERY}`)
+    // The shared drafts (lib/sharedDrafts.ts) come down ONE of the Console's connections, the first
+    // project's, rather than once per project.
+    draftCarrier ??= this
+    const drafts = draftCarrier === this ? sharedDraftSync.socketQuery : ""
+    const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}${projectApiBase(this.project)}/ws${WS_PATCH_QUERY}${drafts}`)
     this.ws = sock
     this.protocolReady = false
     this.lastMsg = Date.now()
@@ -407,6 +416,14 @@ class ProjectFeed {
     }
   }
 
+  /** Become the feed that carries the shared draft: reopen the connection asking for it. Its hello reconciles. */
+  carryDrafts(): void {
+    draftCarrier = this
+    if (this.closed || !this.ws) return // a feed with no socket asks when it next opens one
+    this.dropSocket()
+    this.connect()
+  }
+
   close(): void {
     this.closed = true
     this.dropSocket()
@@ -499,6 +516,8 @@ class ProjectFeed {
         this.takesPing = msg.ping === true
         this.becomeReady()
         this.resume.hello(msg.bootId)
+        // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
+        if (draftCarrier === this) void sharedDraftSync.reconcile()
         return true
       case "board-resync":
         this.resume.resync()
@@ -605,6 +624,10 @@ class ProjectFeed {
         return true
       case "projects-changed":
         refreshProjectList(qc)
+        return true
+      case "shared-draft":
+        // A prompt box's draft typed on another device (lib/sharedDrafts.ts), on the one feed that asked for it.
+        sharedDraftSync.receive(event.draft)
         return true
     }
   }
@@ -788,6 +811,10 @@ export function setConsoleProjects(projects: readonly string[]): void {
     feed.close()
     feeds.delete(project)
   }
+  if (draftCarrier && !feeds.has(draftCarrier.project)) {
+    draftCarrier = null
+    feeds.values().next().value?.carryDrafts()
+  }
   for (const project of wanted) {
     if (feeds.has(project)) continue
     const feed = new ProjectFeed(project)
@@ -850,6 +877,7 @@ export function stopConsoleFeed(): void {
   projectsKnown = false
   for (const feed of feeds.values()) feed.close()
   feeds.clear()
+  draftCarrier = null
   staged = null
   if (publishDeadline) clearTimeout(publishDeadline)
   publishDeadline = null

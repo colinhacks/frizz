@@ -253,3 +253,28 @@ export function parseSentContext(prose: string): { body: string; items: SentCont
   if (!items.every((item) => hasToken(body, item.token))) return null
   return { body, items }
 }
+
+/** The staged items as a draft value (drafts.ts followUpContext): "" for none, so an empty roster stores nothing. */
+export function contextItemsDraft(items: readonly ComposerContextItem[] | undefined): string {
+  if (!items?.length) return ""
+  return JSON.stringify(items.map(({ token, path, text, startLine, endLine }) => ({ token, path, text, startLine, endLine })))
+}
+
+/** A draft value back into items without ids; anything malformed is dropped rather than trusted. */
+export function contextItemsFromDraft(raw: string): Omit<ComposerContextItem, "id">[] {
+  if (!raw) return []
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(value)) return []
+  const lineOf = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined)
+  return value.flatMap((item) => {
+    if (!item || typeof item.token !== "string" || typeof item.path !== "string" || typeof item.text !== "string") return []
+    const startLine = lineOf(item.startLine)
+    const endLine = lineOf(item.endLine)
+    return [{ token: item.token, path: item.path, text: item.text, ...(startLine && endLine ? { startLine, endLine } : {}) }]
+  })
+}

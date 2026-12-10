@@ -36,7 +36,8 @@ export const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const encoder = new TextEncoder()
 
 export type DraftSnapshot = { version: 1; entries: Record<string, { value: string; touchedAt: number }> }
-type Listener = () => void
+/** `adopted`: the change is another tab's write, taken from storage, rather than an edit in this tab. */
+type Listener = (adopted: boolean) => void
 type DraftStorage = Pick<Storage, "getItem" | "setItem">
 type LegacyDraftStorage = Pick<Storage, "getItem" | "removeItem">
 
@@ -116,28 +117,29 @@ export class DraftStore {
   getSnapshot = (): DraftSnapshot => this.snapshot
   subscribe = (listener: Listener) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   get(key: string): string { return this.snapshot.entries[key]?.value ?? "" }
-  set(key: string, value: string): void {
+  /** `touchedAt` is when the words were last current: now for typing, or the server's date for words another device sent (lib/sharedDrafts.ts). */
+  set(key: string, value: string, touchedAt = Date.now()): void {
     // READ, THEN WRITE. Every write stores the WHOLE snapshot, so a tab writing from a stale one would
     // erase the draft another tab just typed and put back the one it just sent. The `storage` event
     // keeps an open tab current, but an event is a thing that can be missed (a page restored from the
     // back/forward cache never got its); re-reading here makes the write correct either way.
     const adopted = this.adopt(this.read())
     if (!value && !this.snapshot.entries[key]) {
-      if (adopted) this.emit()
+      if (adopted) this.emit(true)
       return
     }
     const entries = { ...this.snapshot.entries }
     if (!value) delete entries[key]
-    else entries[key] = { value, touchedAt: Date.now() }
+    else entries[key] = { value, touchedAt }
     this.commit({ version: DRAFT_SCHEMA_VERSION, entries }, [key])
   }
   clear(key: string): void { this.set(key, "") }
   /** Another tab may have written: take what it stored, and tell this tab's fields if there was any. */
-  refresh = (): void => { if (this.adopt(this.read())) this.emit() }
+  refresh = (): void => { if (this.adopt(this.read())) this.emit(true) }
   private read(): string | null {
     try { return this.storage?.getItem(DRAFT_STORAGE_KEY) ?? null } catch { return null }
   }
-  private emit(): void { for (const listener of this.listeners) listener() }
+  private emit(adopted = false): void { for (const listener of this.listeners) listener(adopted) }
   private adopt(raw: string | null): boolean {
     // A MISSING key is not news. A store this app wrote is at least `{"version":1,"entries":{}}`, so
     // null means storage was emptied from under the page, and that never blanks a box someone is
@@ -245,6 +247,10 @@ export const draftKey = {
   dispatch: (projectDir: string | undefined) => `dispatch:${projectDraftScope(projectDir)}:new`,
   followUp: (projectDir: string | undefined, slug: string, sessionId?: string) => `followup:${threadDraftScope(projectDir, slug)}:${encodeURIComponent(sessionId ?? "unowned")}`,
   adopt: (projectDir: string | undefined, slug: string) => `adopt:${threadDraftScope(projectDir, slug)}`,
+  // The ⌘I excerpts staged in that box (store.composerContext), as JSON beside its text. Under the box's own
+  // key, so it is shared between devices with it (lib/sharedDrafts.ts) and the box's `@` tokens resolve on
+  // whichever device sends.
+  followUpContext: (projectDir: string | undefined, slug: string, sessionId?: string) => `${draftKey.followUp(projectDir, slug, sessionId)}:context`,
   // The thread's PENDING INLINE COMMENTS, as one JSON list (lib/transcriptComments.ts). No session in the
   // key: a comment is on a passage of the transcript, which a resumed session still draws.
   comments: (projectDir: string | undefined, slug: string) => `comments:${threadDraftScope(projectDir, slug)}`,
