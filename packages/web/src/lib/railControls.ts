@@ -6,22 +6,31 @@
 // The project squares' own shape, 40px at `rounded-[30%]`, so a control reads as one more slot in the same
 // column rather than a button bolted onto it. The house was 36px with an 8px corner until 2026-10-11, a
 // visibly different rounded rect at the head of a column of identical ones (ProjectRail.tsx).
-export const RAIL_ACTION =
-  "relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+const RAIL_CONTROL =
+  "relative flex w-10 shrink-0 items-center justify-center text-muted-70 outline-none transition-colors hover:bg-elevated hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60"
+export const RAIL_ACTION = `${RAIL_CONTROL} h-10 rounded-[30%]`
+
+/**
+ * THE FOOT'S CONTROLS (usage, reload, the gear) are 40px wide and 32px tall, stacked with no gap between them
+ * (maintainer 2026-12-10: the foot "takes way too much real estate"). They were the head's 40px squares 8px
+ * apart, which with the add slot under the band came to 221px of the column's height; 96px now holds all three.
+ * The 9px corner is the squares' 30% read against the shorter side, as the options page drew it.
+ */
+export const RAIL_FOOT_ACTION = `${RAIL_CONTROL} h-8 rounded-[9px]`
 
 /** The glyph inside a rail control: the house's 17px, so the column's three glyphs weigh the same. */
 export const RAIL_ICON = 17
 
-// NO DEAD SPACE BETWEEN THE RAIL'S TARGETS. Every control is a 40px square in a 56px column, with 8px
-// between squares, 21px across each hairline and 12px at the window's edges, and until 2026-11-30 a click
-// in any of that hit nothing: beside a square, between two squares, between reload and the gear. Each
-// target now takes the column's full width and half of every gap it borders, the whole gap where it meets
-// the window's edge, so a pointer anywhere in the column is over something. The extension is a transparent
-// `::before`, so it hits and hovers as its control does and paints nothing; the squares keep their places.
+// NO DEAD SPACE BETWEEN THE RAIL'S TARGETS. Every control is 40px wide in a 56px column: the house and the
+// band's squares 40px tall with 8px between them, the foot's three 32px tall with none, 21px across each
+// hairline and 12px at the window's edges. Until 2026-11-30 a click in any of that hit nothing: beside a
+// square, between two squares, between reload and the gear. Each target now takes the column's full width
+// and half of every gap it borders, the whole gap where it meets the window's edge or a hairline, so a
+// pointer anywhere in the column is over something. The extension is a transparent `::before`, so it hits
+// and hovers as its control does and paints nothing; the squares keep their places.
 //
 // The geometry each one reads, from ProjectRail.tsx: the nav's `py-3`, the band's `gap-2`, its `pt-2.5` and
-// `pb-1.5`, the add button's `mt-3`, the head hairline's `mt-2.5` plus its 1px, the foot hairline's `my-2.5`
-// plus its 1px, and the foot's `gap-2`.
+// `pb-1.5`, the head hairline's `mt-2.5` plus its 1px, and the foot hairline's `my-2.5` plus its 1px.
 //
 // THE STRIP UNDER THE HEAD'S HAIRLINE IS THE BAND'S, and so is whatever is drawn there. The band begins at
 // the hairline and clips there, so a scrolled square slides right under the rule (maintainer 2026-12-03:
@@ -43,15 +52,18 @@ export const RAIL_HIT_HEAD = "z-[1] before:absolute before:-inset-x-2 before:-to
 // A project square (already the column's width): half of each 8px gap, through the band's top padding to
 // the hairline from the first, and through the band's bottom padding from the last.
 export const RAIL_HIT_SQUARE = "before:absolute before:inset-x-0 before:-inset-y-1 first:before:-top-2.5 last:before:-bottom-1.5"
-// Add a project: the 12px above it, and down through the foot's hairline. Each inset is 1.5px longer than
-// the head's because a `::before` is placed from the PADDING box, and this square's dotted border is 1.5px.
-export const RAIL_HIT_ADD = "before:absolute before:-inset-x-[9.5px] before:-top-[13.5px] before:-bottom-[12.5px]"
-// Usage, the foot's first control (components/QuotaBar.tsx): up to the hairline, and half the gap to reload.
-export const RAIL_HIT_USAGE = "before:absolute before:-inset-x-2 before:-top-2.5 before:-bottom-1"
-// Reload: half the gap to usage above it and to the gear below it.
-export const RAIL_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-inset-y-1"
-// The gear: half the gap to reload, and down to the window's bottom edge.
-export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-1 before:-bottom-3"
+// Add a project, the band's last square since 2026-12-10 (it stood under the band, 12px below it, until then):
+// half the 8px gap above it, and down through the band's `pb-1.5` to the band's edge. Each inset is 1.5px longer
+// than a plain square's because a `::before` is placed from the PADDING box, and this square's dotted border is
+// 1.5px.
+export const RAIL_HIT_ADD = "before:absolute before:-inset-x-[9.5px] before:-top-[5.5px] before:-bottom-[7.5px]"
+// Usage, the foot's first control (components/QuotaBar.tsx): up across the foot's hairline and its 10px either
+// side, to the band's edge, since the add square's reach stops where the band clips.
+export const RAIL_HIT_USAGE = "before:absolute before:-inset-x-2 before:-top-[21px] before:bottom-0"
+// Reload: flush against usage above it and the gear below it, so only the column's width.
+export const RAIL_HIT_RELOAD = "before:absolute before:-inset-x-2 before:inset-y-0"
+// The gear: down to the window's bottom edge.
+export const RAIL_HIT_GEAR = "before:absolute before:-inset-x-2 before:top-0 before:-bottom-3"
 
 /**
  * A row of the labeled project sidebar: a 20px mark and its name, the way a dashboard's sidebar reads

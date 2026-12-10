@@ -27,7 +27,7 @@ import { rpc } from "../api/rpc.ts"
 import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
 import { PACKAGE_LABEL } from "../lib/changelogNav.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_HIT_RELOAD, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
+import { RAIL_FOOT_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_HIT_RELOAD, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -459,7 +459,7 @@ export function RestartActionButton({
 }: {
   update: boolean
   busy: boolean
-  /** The status row's 24px square (the default), the project rail's 40px one, or a labeled rail's row. */
+  /** The status row's 24px square (the default), the project rail's 40×32 foot control, or a labeled rail's row. */
   placement?: "row" | "rail" | "sidebar"
   /** The update is downloading ahead of its restart: the button carries its progress and takes no click. */
   preparing?: BootView
@@ -485,7 +485,7 @@ export function RestartActionButton({
   // UP TO DATE IS NOT A DEAD END (2026-12-01): where the launcher can look on request, the button that
   // greyed out says nothing is newer and checks again on a click. A launcher that cannot keeps it greyed.
   const checks = current && onCheck !== undefined
-  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_RELOAD} text-muted-80` : rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
+  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_RELOAD} text-muted-80` : rail ? `${RAIL_FOOT_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -536,16 +536,18 @@ export function RestartActionButton({
           sits at 4.75px inset, so a 5px dot at 2.5px touched the top-right arrowhead tip; this circle's
           ink clears that tip by ~1.9px, and the 2px inset keeps the whole dot inside the focus ring's
           rounded-md corner arc (an inset under ~1.76px pokes through it at 45°). */}
-      {/* On the rail the glyph is 17px in a 40px square, so the row's placement scaled by 17/14: a 5px dot,
-          7px in from the square's top and right edges. Measured 2026-11-30 against the arrowhead's round cap
-          (center 26.4px, 13.6px into the square, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up;
-          at 8px in it was 1.2 and read as touching. Its far edge stays 6px from the 12px corner arc's center,
-          inside the focus ring. */}
+      {/* On the rail the glyph is 17px, so the row's placement scaled by 17/14: a 5px dot, 7px in from the
+          control's right edge, its top 4.5px above the glyph's box. Measured 2026-11-30 in a 40px square, at 7px from
+          its top, against the arrowhead's round cap (13.6px from the square's right edge and 2.1px below the
+          glyph box's top, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up; at 8px in it was 1.2 and
+          read as touching. The control is 32px tall since 2026-12-10 (lib/railControls.ts RAIL_FOOT_ACTION), so
+          the glyph box starts 7.5px down rather than 11.5px and the dot sits 3px from the top, the same spot on
+          the glyph. Its far edge stays 6px from the 9px corner arc's center, inside the focus ring. */}
       {!busy && updateNews({ update, version, updateVersion }) === "releaseLine" && (
         <span
           aria-hidden="true"
           data-update-dot=""
-          className={sidebar ? "h-[6px] w-[6px] shrink-0 rounded-full bg-accent" : rail ? "absolute right-[7px] top-[7px] h-[5px] w-[5px] rounded-full bg-accent" : "absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent"}
+          className={sidebar ? "h-[6px] w-[6px] shrink-0 rounded-full bg-accent" : rail ? "absolute right-[7px] top-[3px] h-[5px] w-[5px] rounded-full bg-accent" : "absolute right-[2px] top-[2px] h-[4px] w-[4px] rounded-full bg-accent"}
         />
       )}
     </button>
@@ -958,7 +960,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
     // the button, because the panels anchor to it: the ring's centre stays 6px into it, where
     // PANEL_ARROW_GEOMETRY.markCentre points the arrow.
     //
-    // On the rail the square is a full 40px with no trim, so the ring fits inside it and needs no margin.
+    // On the rail the control is 40×32 with no trim, so the ring's 20px fits inside it and needs no margin.
     //
     // On the rail the wrapper takes the button's hit area too (lib/railControls.ts RAIL_HIT_RELOAD): when
     // there is nothing to install the button takes no pointer, and the popover saying so opens on the

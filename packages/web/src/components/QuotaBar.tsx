@@ -6,7 +6,7 @@ import { UsageCard, dollars } from "./UsageCard.tsx"
 import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { CLAUDE_MODELS } from "../lib/options.ts"
-import { RAIL_ACTION, RAIL_HIT_USAGE, RAIL_ICON, SIDEBAR_HIT_USAGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
+import { RAIL_FOOT_ACTION, RAIL_HIT_USAGE, RAIL_ICON, SIDEBAR_HIT_USAGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
 import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
 import { useGlide } from "../lib/glide.ts"
@@ -103,7 +103,7 @@ function modelWords(backend: GaugeBackend, model: string | undefined): string {
 }
 
 /**
- * Where the gauge stands: the status row's 24px square (`row`), the project rail's 40px one (`rail`), or a row of
+ * Where the gauge stands: the status row's 24px square (`row`), the project rail's 40×32 foot control (`rail`), or a row of
  * the labeled rail (`sidebar`), named "Usage" with the reading at its right.
  */
 export type GaugePlacement = "row" | "rail" | "sidebar"
@@ -212,7 +212,7 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
   const sidebar = placement === "sidebar"
   // Each placement's square and hit area is its neighbours': the gear's and reload's in the status row
   // (lib/statusRow.ts), the rail's control squares, and the labeled rail's rows (lib/railControls.ts).
-  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_USAGE} text-muted-80` : placement === "rail" ? `${RAIL_ACTION} ${RAIL_HIT_USAGE}` : STATUS_ROW_ACTION
+  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_USAGE} text-muted-80` : placement === "rail" ? `${RAIL_FOOT_ACTION} ${RAIL_HIT_USAGE}` : STATUS_ROW_ACTION
 
   return (
     // ANCHOR + a plain button, NOT PopoverTrigger: a Trigger toggles, so the click that follows a hover would shut

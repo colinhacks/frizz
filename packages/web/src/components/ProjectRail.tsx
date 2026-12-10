@@ -38,7 +38,7 @@ import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./Pro
 import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_FOOT_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
 import { useProjectRailCanStand, useProjectRailLabeled, useProjectRailShowing, useSetProjectRailShown, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { EdgeKnob } from "./EdgeKnob.tsx"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
@@ -1084,13 +1084,14 @@ export function ProjectRail() {
         data-scroll-view="one"
         ref={bandRef}
         data-overflowing={overflowing || undefined}
-        // `pb-1.5` absorbs the last square's queue badge (5px below its square): without it the badge
-        // extends the scroll height, which the bottom fade reads as "there is more" and dims the square.
+        // `pb-1.5` absorbs the last square's queue badge (5px below its square) when no add slot follows it:
+        // without it the badge extends the scroll height, which the bottom fade reads as "there is more" and
+        // dims the square.
         // The band begins AT the hairline and clips there, so a scrolled square slides under the rule
         // itself rather than vanishing 10px short of it, into a gap (maintainer 2026-12-03). The 10px
         // that seats the first square under the rule at rest is the band's own `pt-2.5`, which scrolls.
-        // Labeled, the rows sit 2px apart (SIDEBAR_STEP_PX) with no badge hanging below the last one, and the
-        // add button is the list's last row rather than a slot under it.
+        // Labeled, the rows sit 2px apart (SIDEBAR_STEP_PX) with no badge hanging below the last one. In either
+        // style the add button is the list's last row.
         className={`frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 px-2 pt-2 pb-1.5" : "items-center gap-2 pt-2.5 pb-1.5"}`}
       >
         {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} labeled={labeled} /> : null}
@@ -1125,7 +1126,7 @@ export function ProjectRail() {
             onContextMenu={onContextMenu}
           />
         ))}
-        {labeled && addProject ? (
+        {addProject && labeled ? (
           <button
             type="button"
             disabled={addProject.choosing}
@@ -1137,28 +1138,28 @@ export function ProjectRail() {
             <span className={SIDEBAR_ICON_SLOT}><Plus size={SIDEBAR_ICON} /></span>
             Add project
           </button>
+        ) : addProject ? (
+          <Tooltip side="right" label="Add a project">
+            <button
+              type="button"
+              disabled={addProject.choosing}
+              onPointerEnter={addProject.warm}
+              onFocus={addProject.warm}
+              onClick={addProject.start}
+              aria-label="Add a project"
+              // A DOTTED squircle, matching the project squares' own `rounded-[30%]` so it reads as the empty
+              // slot at the end of the list it is. Dotted and not dashed: at 40px a dashed border resolves into
+              // four long strokes that read as a frame, where dots read as "nothing here yet". It is the band's
+              // last square, and scrolls with the list, since 2026-12-10; it stood fixed under the band until
+              // then, 52px of the column's height that a long list could never use.
+              className={`${RAIL_HIT_ADD} relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
+            >
+              <Plus size={16} />
+            </button>
+          </Tooltip>
         ) : null}
       </div>
 
-      {!labeled && addProject ? (
-        <Tooltip side="right" label="Add a project">
-          <button
-            type="button"
-            disabled={addProject.choosing}
-            onPointerEnter={addProject.warm}
-            onFocus={addProject.warm}
-            onClick={addProject.start}
-            aria-label="Add a project"
-            // A DOTTED squircle, matching the project squares' own `rounded-[30%]` so it reads as an empty
-            // slot in the same list rather than a control bolted under it. Dotted and not dashed: at 40px
-            // a dashed border resolves into four long strokes that read as a frame, where dots read as
-            // "nothing here yet" — which is what it is.
-            className={`${RAIL_HIT_ADD} relative mt-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
-          >
-            <Plus size={16} />
-          </button>
-        </Tooltip>
-      ) : null}
       <RailFoot labeled={labeled} />
       <ProjectRailEdgeToggle shown />
       {addProject?.dialog}
@@ -1261,6 +1262,9 @@ export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
 
 /**
  * THE RAIL'S FOOT: usage, reload, then Settings, pinned under the scrolling band as the house is pinned over it.
+ * As squares, each is 32px tall with no gap between them (lib/railControls.ts RAIL_FOOT_ACTION), and the add
+ * slot is the band's last square rather than the foot's first (maintainer 2026-12-10, of a foot that took 221px
+ * of the column: "this takes way too much real estate").
  *
  * The gear is LAST, in the window's bottom-left corner. Reload sits above it and is always drawn
  * (RestartFrizzButton), grayed while there is nothing to install, and the usage gauge above that (QuotaBar.tsx),
@@ -1285,10 +1289,10 @@ function RailFoot({ labeled }: { labeled: boolean }) {
   if (!showing) return null
   return (
     // The hairline's 10px each side is the head's (the house's `mt-2.5` over it, the band's `pt-2.5` under
-    // it), and `gap-2` the band's 8px between squares. Labeled, both are rows of the list's own kind.
+    // it). Labeled, the rows sit 2px apart as the list's own do.
     <div data-rail-foot className={`flex w-full shrink-0 flex-col ${labeled ? "px-2" : "items-center"}`}>
       <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "my-2 w-full" : "my-2.5 w-6"}`} />
-      <div className={labeled ? "flex w-full flex-col gap-0.5" : "flex flex-col items-center gap-2"}>
+      <div className={labeled ? "flex w-full flex-col gap-0.5" : "flex flex-col items-center"}>
         <QuotaGauge placement={labeled ? "sidebar" : "rail"} />
         <RestartFrizzButton placement={labeled ? "sidebar" : "rail"} />
         {/* Labeled, the tooltip is for the shortcut: the row already says "Settings". */}
@@ -1298,7 +1302,7 @@ function RailFoot({ labeled }: { labeled: boolean }) {
             aria-label="Settings"
             data-rail-settings
             onClick={() => (store.showSettings = true)}
-            className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_GEAR} text-muted-80` : `${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
+            className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_GEAR} text-muted-80` : `${RAIL_FOOT_ACTION} ${RAIL_HIT_GEAR}`}
           >
             {labeled ? (
               <>

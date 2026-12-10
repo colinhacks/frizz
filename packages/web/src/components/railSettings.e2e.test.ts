@@ -111,11 +111,12 @@ test("the gear stands in one spot at the rail's foot on every surface, in either
               const labeled = drawsLabeled(style, width)
               assert.equal(seen.railStyle, labeled ? "labeled" : "icons", `${where}: the rail draws ${labeled ? "labeled" : "as squares"}`)
               // The rail's foot, 12px up from the bottom (the rail's own py-3), whatever the page beside it is
-              // doing. As squares, 8px in from the left (the 40px square centered in the 56px column), reload one
-              // square and the 8px gap over it. Labeled, a 32px row inside the column's 8px padding (207px: the
-              // 224px column less its border and that padding), reload one row and the 2px gap over it.
-              assert.deepEqual(seen.railGear, labeled ? { x: 8, y: height - 44, w: 207 } : { x: 8, y: height - 52, w: 40 }, `${where}: the gear is in the window's bottom-left corner`)
-              assert.ok(seen.railReload && seen.railReload.y === height - (labeled ? 78 : 100), `${where}: reload stands over the gear`)
+              // doing, and 32px tall in either style. As squares, 8px in from the left (the 40px control centered
+              // in the 56px column), reload right over it with no gap (lib/railControls.ts RAIL_FOOT_ACTION).
+              // Labeled, a row inside the column's 8px padding (207px: the 224px column less its border and that
+              // padding), reload one row and the 2px gap over it.
+              assert.deepEqual(seen.railGear, labeled ? { x: 8, y: height - 44, w: 207 } : { x: 8, y: height - 44, w: 40 }, `${where}: the gear is in the window's bottom-left corner`)
+              assert.ok(seen.railReload && seen.railReload.y === height - (labeled ? 78 : 76), `${where}: reload stands over the gear`)
               assert.equal(seen.rowGear, null, `${where}: the row draws no gear`)
               assert.equal(seen.rowReload, null, `${where}: the row draws no reload`)
               // The breadcrumb stays beside the rail (maintainer 2026-12-04); the Console's lone house leaves it to
@@ -253,8 +254,8 @@ function scanColumn() {
     const center = hits[2]
     if (!center) {
       // The band's empty space: below its last control's reach (the band's 6px of bottom padding) and above
-      // its own bottom edge. As squares that edge is the add button's reach (its 12px), and labeled, where
-      // "Add project" is the band's last row, it is the foot's.
+      // its own bottom edge, where the foot's reach begins. In either style "Add project" is the band's last
+      // row, so its reach runs to that edge and this is empty.
       if (!(y >= lastSquare.bottom + 6 && y < band.bottom)) misses.push(`y=${y}`)
     } else if (hits.some((hit) => hit !== center)) narrow.push(`y=${y}`)
   }
