@@ -16,10 +16,10 @@ import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { useRestingCardCarriesSteps, useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
+import { LONG_PRESS_MS } from "../lib/longPress.ts"
 import { SendScopeContext, usePromptBoxSends } from "../lib/sendScope.tsx"
 import { sameStep, tickHumanTodo, useHumanTodos, useStepsAnswer, type StepsReply } from "../lib/stepsAnswer.ts"
 import { ThreadSlugContext } from "../lib/threadContexts.ts"
-import { useFingerTap } from "../lib/touch.ts"
 import { useMarkdownHtml } from "../lib/useMarkdown.ts"
 import { ReplyCard } from "./AnswersCard.tsx"
 import { LinkedHtml } from "./LinkedHtml.tsx"
@@ -139,23 +139,37 @@ function RecordRow({ step, done }: { step: AwaitingStep; done: boolean }) {
 function TodoRow({ slug, todo, onTicked }: { slug: string; todo: HumanTodo; onTicked?: (event: MouseEvent<HTMLElement>) => void }) {
   const html = useMarkdownHtml(todo.text)
   const labelId = useId()
-  const tap = useFingerTap()
+  const press = useRef<{ type: string; at: number } | null>(null)
   const tick = (event: MouseEvent<HTMLElement>) => {
     tickHumanTodo(slug, todo.id, !todo.done)
     onTicked?.(event)
   }
   return (
-    // UNDER A FINGER THE WHOLE ROW IS THE TARGET (2026-12-03: "the only way to check [one] is by tapping the
-    // check box and that target is just too small for a thumb"). A tap on the title, or on the gutter beside
-    // and below the box, ticks it, as a tap on a settings row toggles its switch. A link in the title keeps
-    // its own tap, and the body stays out: it holds the commands to copy and the links the act needs. Under
-    // a mouse only the box ticks, so the text stays a thing to select and a click on it never moves state.
-    <li data-human-todo data-done={todo.done} data-staged={todo.staged} onPointerDown={tap.onPointerDown} onClick={(event) => { if (tap.fingerTap(event) && isRowTap(event)) tick(event) }} className="frizz-todo [-webkit-tap-highlight-color:transparent] pointer-coarse:cursor-pointer">
+    // THE WHOLE ROW IS THE TARGET, UNDER BOTH A MOUSE AND A FINGER (2026-12-03 for phones on #186, and
+    // 2026-12-10 for desktop too: clicking the step's text had stayed inert under a mouse). Clicking or
+    // tapping the title, or the gutter beside and below the box, ticks it. Links, local-file refs and the
+    // step's body keep their own clicks (the body holds commands to copy and links to follow), dragging
+    // across the title to select text does not tick, and a touch held past LONG_PRESS_MS is a hold rather
+    // than a tap.
+    <li
+      data-human-todo
+      data-done={todo.done}
+      data-staged={todo.staged}
+      onPointerDown={(event) => { press.current = { type: event.pointerType, at: event.timeStamp } }}
+      onPointerCancel={() => { press.current = null }}
+      onClick={(event) => {
+        const down = press.current
+        press.current = null
+        if (down && down.type !== "mouse" && event.timeStamp - down.at >= LONG_PRESS_MS) return
+        if (isRowTap(event)) tick(event)
+      }}
+      className="frizz-todo cursor-pointer [-webkit-tap-highlight-color:transparent]"
+    >
       <span className={boxClass(todo.done, todo.staged)}>
         {todo.done && <BoxCheck />}
-        {/* The box is the control a keyboard and a screen reader reach; the row's tap above is a finger's
-            shortcut to it. The button hangs past the box so a 16px square is not a 16px target: 26px under
-            a pointer, 36px under a finger. */}
+        {/* The box is the control a keyboard and a screen reader reach; the row's click above is the pointer
+            and finger shortcut to it. The button hangs past the box so a 16px square is not a 16px target:
+            26px under a pointer, 36px under a finger. */}
         <button
           type="button"
           role="checkbox"
@@ -347,11 +361,11 @@ function useSendAlone(thread: TodoThread, onReplied?: () => void, onReplyFailed?
   }
 }
 
-/** A tap on a step's row outside its box: not on a link or another control, not in the body, and not the
- *  tap that ends a text selection. Whether a finger made it is the press's to say (lib/touch useFingerTap). */
+/** A click or tap on a step's row outside its box: not on a link, local-file ref or another control, not
+ *  in the body, and not the click that ends a text selection. */
 function isRowTap(event: MouseEvent<HTMLElement>): boolean {
   const target = event.target as Element
-  if (target.closest("a, button, [role=button], input, .frizz-todo-body")) return false
+  if (target.closest("a, button, [role=button], input, summary, [data-local-path], [data-lightbox-strip], .frizz-todo-body")) return false
   const selection = window.getSelection()
   return !selection || selection.isCollapsed || !event.currentTarget.contains(selection.anchorNode)
 }

@@ -290,10 +290,10 @@ test("a steps card's checklist stages an answer the prompt box sends", {
   }
 })
 
-// UNDER A FINGER THE WHOLE ROW TICKS (2026-12-03: "the only way to check [one] is by tapping the check box
-// and that target is just too small for a thumb"). A tap on the title or the gutter under the box ticks the
-// step; a tap on its body or a link in it does not, and under a mouse only the box ticks.
-test("a step's row ticks under a finger, and only its box under a mouse", {
+// THE WHOLE ROW TICKS, UNDER BOTH A FINGER AND A MOUSE (2026-12-03 for phones on #186, and 2026-12-10 for
+// desktop too). Clicking or tapping the title or the gutter under the box ticks the step; clicking its body,
+// a link in it, dragging across the title to select text, or long-pressing on touch does not.
+test("a step's row ticks under both a mouse and a finger", {
   skip: !baseUrl,
   timeout: 120_000,
 }, async () => {
@@ -361,11 +361,38 @@ test("a step's row ticks under a finger, and only its box under a mouse", {
     await settle()
     assert.equal(await ticked(2), "false", "the body and a link keep their own taps")
 
+    // Desktop mouse: clicking the title ticks and unticks, while a drag selection, a link, and the body do not.
     await page.setViewport({ width: 900, height: 1000 })
     await open()
+    const cursors = await page.evaluate((r2) => ({
+      title: getComputedStyle(document.querySelector(`${r2} .frizz-todo-text`)!).cursor,
+      body: getComputedStyle(document.querySelector(`${r2} .frizz-todo-body`)!).cursor,
+      link: getComputedStyle(document.querySelector(`${r2} .frizz-todo-text a`)!).cursor,
+    }), row(2))
+    assert.deepEqual(cursors, { title: "pointer", body: "auto", link: "pointer" }, "the clickable title wears a pointer and the body does not")
+
     await page.click(`${row(3)} .frizz-todo-text`)
+    await becomes(3, "true")
+    await page.click(`${row(3)} .frizz-todo-text`)
+    await becomes(3, "false")
+
+    // Drag-selecting text inside the title leaves the text selected and does not tick.
+    const rect3 = await (await page.$(`${row(3)} .frizz-todo-text`))!.boundingBox()
+    await page.mouse.move(rect3!.x + 4, rect3!.y + rect3!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(rect3!.x + 90, rect3!.y + rect3!.height / 2, { steps: 6 })
+    await page.mouse.up()
     await settle()
-    assert.equal(await ticked(3), "false", "a click on the text under a mouse selects, it does not tick")
+    assert.equal(await ticked(3), "false", "dragging across the title selects text without ticking")
+    assert.ok((await page.evaluate(() => window.getSelection()?.toString().length ?? 0)) > 0, "the drag kept its text selection")
+
+    // Clicking the body or a link in the title under a mouse does not tick.
+    await page.click(`${row(2)} .frizz-todo-body`)
+    await page.click(`${row(2)} .frizz-todo-text a`)
+    await settle()
+    assert.equal(await ticked(2), "false", "the body and a link keep their own mouse clicks")
+
+    // Clicking the checkbox itself still ticks once (no double-toggle with the row handler).
     await page.click(box(3))
     await becomes(3, "true")
 

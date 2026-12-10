@@ -1610,10 +1610,12 @@ a[href] {
   color: color-mix(in srgb, var(--color-muted) 85%, transparent);
 }
 /* A step's body (StepBody): the Markdown under its title, in the title's column, at the prose's own size
-   and rhythm. Quieter than the title, which is the act; the body is how to do it. */
+   and rhythm. Quieter than the title, which is the act; the body is how to do it. Resets the row's
+   `cursor-pointer` since clicking the body does not tick the step (links and buttons inside keep theirs). */
 .md-body .frizz-todo-body {
   margin-top: 4px;
   color: var(--color-muted);
+  cursor: auto;
 }
 /* A row with a body is a paragraph group, so it is set off from the next step by the prose's own
    paragraph break rather than the bare rows' 8px, or its last body line reads as the next title's. */
