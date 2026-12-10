@@ -8875,14 +8875,16 @@ const BoardDeltaEvent = z.object({
   patches: z.array(z.object({ id: ThreadSlug, ops: z.array(z.array(z.unknown())) })).optional(),
 })
 
-// THE NEW-THREAD PROMPT BOX, SHARED BETWEEN DEVICES. A draft lives in each browser's localStorage (web
-// lib/drafts.ts), so words typed on the phone never reached the desktop. The new-thread box's draft is also
-// held by the server (server shared-drafts.ts) and pushed over every open socket, so the phone can attach
-// screenshots and the desktop type the prompt around them. Attachments are already files on this machine
-// and ride the draft as paths, so the text is all that has to travel. Only `dispatch:` keys: a reply box's
-// draft stays on its device.
+// THE PROMPT BOXES, SHARED BETWEEN DEVICES. A draft lives in each browser's localStorage (web lib/drafts.ts),
+// so words typed on the phone never reached the desktop. The new-thread box's draft and each thread's own
+// prompt box are also held by the server (server shared-drafts.ts) and pushed over every open socket, so the
+// phone can attach screenshots and the desktop type the prompt around them. Attachments are already files on
+// this machine and ride the draft as paths, so the text is all that has to travel. Only these keys: the
+// new-thread box (`dispatch:`), a thread's box (`followup:`), and the same box on a session Frizz has not
+// adopted yet (`adopt:`). Inline comments and question answers stay on their device.
 export const SHARED_DRAFT_MAX_CHARS = 200_000
-export const SharedDraftKey = z.string().min(1).max(512).regex(/^dispatch:/)
+export const SHARED_DRAFT_KEY = /^(dispatch|followup|adopt):/
+export const SharedDraftKey = z.string().min(1).max(512).regex(SHARED_DRAFT_KEY)
 export const SharedDraft = z.object({
   key: SharedDraftKey,
   // "" is a cleared box (a send, or the words deleted), kept so a device that held the old words adopts the
@@ -8942,9 +8944,9 @@ export const ServerEvent = z.discriminatedUnion("type", [
     type: z.literal("projects-changed"),
   }).strict(),
   z.object({
-    // A new-thread draft changed on some device (SharedDraft above). Machine-wide like `projects-changed`:
-    // every open socket carries it, whichever board it is on.
-    type: z.literal("dispatch-draft"),
+    // A prompt box's draft changed on some device (SharedDraft above). Machine-wide like `projects-changed`:
+    // it is not about the board of the socket carrying it.
+    type: z.literal("shared-draft"),
     draft: SharedDraft,
   }).strict(),
 ])

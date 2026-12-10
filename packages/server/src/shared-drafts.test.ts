@@ -28,11 +28,20 @@ test("a write made only if absent keeps a row another device wrote first", () =>
   assert.equal(heard.length, 2, "a refused restore tells nobody")
 })
 
-test("the shared draft store forgets the stalest key past its cap", () => {
+test("the shared draft store holds no more than a browser does, forgetting the stalest key first", () => {
   const store = new SharedDraftStore()
-  for (let i = 0; i < 70; i++) store.set(`dispatch:p${i}:new`, "x", "o")
+  for (let i = 0; i < 90; i++) store.set(`followup:p:t${i}:s`, "x", "o")
   const keys = store.list().map((d) => d.key)
-  assert.equal(keys.length, 64)
-  assert.equal(keys.includes("dispatch:p0:new"), false)
-  assert.equal(keys.includes("dispatch:p69:new"), true)
+  assert.equal(keys.length, 80)
+  assert.equal(keys.includes("followup:p:t9:s"), false)
+  assert.equal(keys.includes("followup:p:t89:s"), true)
+
+  // And no more characters than a browser keeps, though never the draft just written.
+  const big = new SharedDraftStore()
+  for (let i = 0; i < 12; i++) big.set(`followup:p:t${i}:s`, "y".repeat(190_000), "o")
+  assert.ok(big.list().reduce((sum, d) => sum + d.value.length, 0) <= 2_000_000)
+  assert.equal(big.list().at(-1)?.key, "followup:p:t11:s")
+  big.set("followup:p:t11:s", "", "o") // a clear frees its characters
+  big.set("followup:p:t0:s", "z".repeat(190_000), "o")
+  assert.equal(big.list().some((d) => d.key === "followup:p:t11:s"), true)
 })

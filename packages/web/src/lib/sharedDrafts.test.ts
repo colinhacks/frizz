@@ -61,14 +61,26 @@ test("an edit on one device shows up in the other device's new-thread box", asyn
   assert.equal(phone.drafts.get(KEY), "")
 })
 
-test("only the new-thread box is shared, never a reply box", async () => {
+test("a thread's prompt box is shared too, and an inline comment or a question's answer is not", async () => {
   const server = new FakeServer()
   const phone = server.page("phone")
+  const desktop = server.page("desktop")
   phone.sync.start()
+  desktop.sync.start()
   await settle()
-  phone.drafts.set("followup:%2Frepo:fix-auth:s1", "private reply")
+  const reply = "followup:%2Frepo:fix-auth:s1"
+  phone.drafts.set(reply, "Also check the phone layout")
+  phone.drafts.set("adopt:%2Frepo:outside", "Take this one over")
+  phone.drafts.set("comments:%2Frepo:fix-auth", "[]")
+  phone.drafts.set("question:%2Frepo:fix-auth:q1:0", "an answer")
   await settle()
-  assert.deepEqual(server.writes, [])
+  assert.equal(desktop.drafts.get(reply), "Also check the phone layout")
+  assert.equal(desktop.drafts.get("adopt:%2Frepo:outside"), "Take this one over")
+  assert.deepEqual(server.writes.map((w) => w.key).sort(), ["adopt:%2Frepo:outside", reply])
+  // A send from the thread clears its box on every device.
+  desktop.drafts.set(reply, "")
+  await settle()
+  assert.equal(phone.drafts.get(reply), "")
 })
 
 test("a page opened later takes the server's newer draft, and hands back its own when the server has none", async () => {
@@ -142,17 +154,17 @@ test("typing that never pauses still reaches the other device, at most once per 
   assert.equal(desktop.drafts.get(KEY), text)
 })
 
-test("typing in a reply box neither sends anything nor holds back the new-thread draft", async () => {
+test("typing in a box that is not shared neither sends anything nor holds back a shared draft", async () => {
   const server = new FakeServer()
   const phone = server.page("phone", undefined, 40, 1000)
   phone.sync.start()
   await settle()
   phone.drafts.set(KEY, "new thread")
   for (let i = 0; i < 8; i++) {
-    phone.drafts.set("followup:%2Frepo:fix-auth:s1", "reply".repeat(i + 1))
+    phone.drafts.set("question:%2Frepo:fix-auth:q1:0", "answer".repeat(i + 1))
     await wait(10)
   }
-  await wait(30) // 40ms after the new-thread edit, not after the last reply keystroke
+  await wait(30) // 40ms after the new-thread edit, not after the last answer keystroke
   assert.deepEqual(server.writes.map((w) => w.value), ["new thread"])
 })
 

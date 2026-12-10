@@ -40,7 +40,7 @@ function isWsPath(url: string | undefined): boolean {
 // which is also what an open tab from before this server keeps getting after an update.
 export const WS_PATCH_PARAM = "patch"
 
-// A page that shares the new-thread draft (shared-drafts.ts) names itself in the URL, `/ws?drafts=<origin>`, on
+// A page that shares its prompt boxes' drafts (shared-drafts.ts) names itself in the URL, `/ws?drafts=<origin>`, on
 // ONE of its connections: the Console opens one per project, and each would otherwise carry every draft
 // change once more. The origin is the page's own, so the server never echoes a page's typing back to it.
 export const WS_DRAFTS_PARAM = "drafts"
@@ -1415,12 +1415,12 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
         if (event.type === "board-delta") sendBoardDelta(event)
         else if (event.type !== "board") sendOtherEvent(event)
       })
-      // The new-thread draft is machine-wide, so it comes from its own store rather than this project's bus,
+      // The shared drafts are machine-wide, so they come from their own store rather than this project's bus,
       // and only to the one connection a page asked for it on, never back to the page that wrote it.
       const origin = draftSockets.get(ws)
       if (origin !== undefined) {
         unsubscribeDrafts = sharedDrafts.subscribe((draft) => {
-          if (draft.origin !== origin) sendOtherEvent({ type: "dispatch-draft", draft })
+          if (draft.origin !== origin) sendOtherEvent({ type: "shared-draft", draft })
         })
       }
     } catch {

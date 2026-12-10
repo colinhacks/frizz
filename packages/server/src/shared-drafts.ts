@@ -1,6 +1,6 @@
 import type { SharedDraft } from "@frizz/shared"
 
-// THE NEW-THREAD DRAFT, HELD FOR EVERY DEVICE (@frizz/shared SharedDraft says why).
+// THE PROMPT BOXES' DRAFTS, HELD FOR EVERY DEVICE (@frizz/shared SharedDraft says why).
 //
 // One store for the whole process, not one per project: the server is a singleton and a draft's key already
 // names its project, and the Console's own box (`dispatch:@console:new`) belongs to no project at all. Every
@@ -9,13 +9,18 @@ import type { SharedDraft } from "@frizz/shared"
 // Memory only. A restart forgets it, which costs nothing: each device still holds its own copy in
 // localStorage and hands it back on reconnect (web lib/sharedDrafts.ts), and a draft is not worth a table.
 
-/** Keys held at once, cleared boxes included. Far more than the projects anyone has open. */
-const MAX_DRAFTS = 64
+// What a browser keeps of its drafts (web lib/drafts.ts MAX_ENTRIES, MAX_SNAPSHOT_BYTES), so the server
+// never hands a page more than it can hold. Past either, the stalest keys go: a thread's box untouched
+// longest first, cleared boxes included.
+const MAX_DRAFTS = 80
+const MAX_TOTAL_CHARS = 2_000_000
 
 type Listener = (draft: SharedDraft) => void
 
 export class SharedDraftStore {
   private drafts = new Map<string, SharedDraft>()
+  /** The characters held, across every draft. */
+  private total = 0
   private listeners = new Set<Listener>()
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -28,10 +33,16 @@ export class SharedDraftStore {
     const previous = this.drafts.get(key)
     if (ifAbsent && previous) return previous
     const draft: SharedDraft = { key, value, origin, updatedAt: Math.max(this.now(), (previous?.updatedAt ?? 0) + 1) }
+    this.total += value.length - (previous?.value.length ?? 0)
     this.drafts.delete(key)
     this.drafts.set(key, draft)
-    // Map order is insertion order and each write re-inserts, so the first key is the stalest.
-    while (this.drafts.size > MAX_DRAFTS) this.drafts.delete(this.drafts.keys().next().value!)
+    // Map order is insertion order and each write re-inserts, so the first key is the stalest. The one just
+    // written is never dropped: it is what a page is typing.
+    while (this.drafts.size > 1 && (this.drafts.size > MAX_DRAFTS || this.total > MAX_TOTAL_CHARS)) {
+      const stalest = this.drafts.keys().next().value!
+      this.total -= this.drafts.get(stalest)!.value.length
+      this.drafts.delete(stalest)
+    }
     for (const listener of this.listeners) {
       try {
         listener(draft)

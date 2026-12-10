@@ -122,8 +122,8 @@ export class BoardStream {
         // list changed in SOME tab, and this one re-reads it (see `refreshProjectList` below).
         this.projectsChanged()
         break
-      case "dispatch-draft":
-        // Machine-wide too: the new-thread draft typed on another device (lib/sharedDrafts.ts).
+      case "shared-draft":
+        // Machine-wide too: a prompt box's draft typed on another device (lib/sharedDrafts.ts).
         sharedDraftSync.receive(event.draft)
         break
     }

@@ -1,11 +1,12 @@
-import type { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
+import { SHARED_DRAFT_KEY, type SetSharedDraftInput, type SharedDraft } from "@frizz/shared"
 import type { DraftStore } from "./drafts.ts"
 
-// THE NEW-THREAD BOX, THE SAME ON EVERY DEVICE. Drafts live in each browser's localStorage (drafts.ts), and
-// that alone kept the phone's words on the phone. The new-thread box's draft (`dispatch:` keys) is also held
-// by the server (server shared-drafts.ts): this page sends each edit there, and every other page hears it
-// over its socket and puts it in its own box. The case it is for: attach screenshots on the phone, then type
-// the prompt around them on the desktop. An attachment is a path in the draft, so it travels with the text.
+// THE PROMPT BOXES, THE SAME ON EVERY DEVICE. Drafts live in each browser's localStorage (drafts.ts), and
+// that alone kept the phone's words on the phone. The new-thread box's draft and each thread's own prompt box
+// (SHARED_DRAFT_KEY in @frizz/shared) are also held by the server (server shared-drafts.ts): this page sends
+// each edit there, and every other page hears it over its socket and puts it in its own box. The case it is
+// for: attach screenshots on the phone, then type the prompt around them on the desktop. An attachment is a
+// path in the draft, so it travels with the text.
 //
 // Three rules keep two devices from fighting over one box:
 //  - AN EDIT HERE BEATS A WRITE FROM ELSEWHERE THAT CROSSES IT. While this page has an edit waiting to go or
@@ -20,7 +21,7 @@ export const SHARED_DRAFT_SEND_DELAY_MS = 250
 /** …or this long after the burst's first edit, so the other device follows a long stretch of typing too. */
 export const SHARED_DRAFT_MAX_WAIT_MS = 1000
 
-export const isSharedDraftKey = (key: string): boolean => key.startsWith("dispatch:")
+export const isSharedDraftKey = (key: string): boolean => SHARED_DRAFT_KEY.test(key)
 
 export interface SharedDraftApi {
   sharedDrafts(): Promise<SharedDraft[]>
@@ -81,7 +82,7 @@ export class SharedDraftSync {
     return this.reconciling
   }
 
-  /** A `dispatch-draft` event from the socket. */
+  /** A `shared-draft` event from the socket. */
   receive(draft: SharedDraft): void {
     if (!this.unsubscribe || !isSharedDraftKey(draft.key)) return
     if (draft.updatedAt <= (this.seen.get(draft.key) ?? 0)) return

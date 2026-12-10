@@ -76,7 +76,7 @@ const PROBE_MAX_MS = 60_000
 
 let qc: QueryClient | null = null
 const feeds = new Map<string, ProjectFeed>()
-// The ONE feed whose connection carries the shared new-thread draft (lib/sharedDrafts.ts): the Console opens a
+// The ONE feed whose connection carries the shared drafts (lib/sharedDrafts.ts): the Console opens a
 // connection per project, and each would otherwise carry every draft change once more. Handed to a surviving
 // feed when its project leaves the Console (setConsoleProjects).
 let draftCarrier: ProjectFeed | null = null
@@ -275,7 +275,7 @@ class ProjectFeed {
     // Nothing held for the last socket applies to this one: each subscription starts from the window it
     // names as held (`transcriptSub`), or from a whole one.
     this.tails.clear()
-    // The shared new-thread draft (lib/sharedDrafts.ts) comes down ONE of the Console's connections, the first
+    // The shared drafts (lib/sharedDrafts.ts) come down ONE of the Console's connections, the first
     // project's, rather than once per project.
     draftCarrier ??= this
     const drafts = draftCarrier === this ? sharedDraftSync.socketQuery : ""
@@ -516,7 +516,7 @@ class ProjectFeed {
         this.takesPing = msg.ping === true
         this.becomeReady()
         this.resume.hello(msg.bootId)
-        // A (re)connect may have missed draft pushes: settle the shared new-thread draft (lib/sharedDrafts.ts).
+        // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
         if (draftCarrier === this) void sharedDraftSync.reconcile()
         return true
       case "board-resync":
@@ -625,8 +625,8 @@ class ProjectFeed {
       case "projects-changed":
         refreshProjectList(qc)
         return true
-      case "dispatch-draft":
-        // The new-thread draft typed on another device (lib/sharedDrafts.ts), on the one feed that asked for it.
+      case "shared-draft":
+        // A prompt box's draft typed on another device (lib/sharedDrafts.ts), on the one feed that asked for it.
         sharedDraftSync.receive(event.draft)
         return true
     }

@@ -132,7 +132,7 @@ setSessionSource("", {
 const HEARTBEAT_TIMEOUT = 35_000
 
 function wsUrl(): string {
-  // This page's one connection, so it is the one that carries the shared new-thread draft (lib/sharedDrafts.ts).
+  // This page's one connection, so it is the one that carries the shared drafts (lib/sharedDrafts.ts).
   return `${location.origin.replace(/^http/, "ws")}${apiBase()}/ws${WS_PATCH_QUERY}${sharedDraftSync.socketQuery}`
 }
 
@@ -449,7 +449,7 @@ function handle(msg: SocketServerMsg): boolean {
   switch (msg.t) {
     case "hello":
       noteServerBootId(msg.bootId)
-      // A (re)connect may have missed draft pushes: settle the shared new-thread draft (lib/sharedDrafts.ts).
+      // A (re)connect may have missed draft pushes: settle the shared drafts (lib/sharedDrafts.ts).
       void sharedDraftSync.reconcile()
       serverTakesHeld = msg.transcriptHeld === true
       serverTakesPing = msg.ping === true
