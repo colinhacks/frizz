@@ -21,7 +21,9 @@ class FakeServer {
     sharedDrafts: async () => [...this.drafts.values()],
     setSharedDraft: async (input: SetSharedDraftInput) => {
       this.writes.push(input)
-      const draft = { ...input, updatedAt: ++this.clock }
+      const held = this.drafts.get(input.key)
+      if (input.ifAbsent && held) return held
+      const draft = { key: input.key, value: input.value, origin: input.origin, updatedAt: ++this.clock }
       this.drafts.set(input.key, draft)
       queueMicrotask(() => { for (const page of this.pages) page.receive(draft) })
       return draft
@@ -202,4 +204,41 @@ test("an open page hands its draft back to a server that restarted, unless the n
   await sync.reconcile()
   await settle()
   assert.equal(drafts.get(KEY), "")
+})
+
+test("a restore after a restart does not undo a send another device made meanwhile", async () => {
+  let server = new FakeServer()
+  const desktopDrafts = new DraftStore(new MemoryStorage())
+  const desktop = new SharedDraftSync(desktopDrafts, () => server.api, "desktop", 0)
+  server.pages.push(desktop)
+  desktop.start()
+  await settle()
+  desktopDrafts.set(KEY, "the prompt")
+  await settle()
+
+  server = new FakeServer() // restarted, holding nothing
+  server.pages.push(desktop)
+  const list = server.api.sharedDrafts
+  let read!: () => void
+  const readDone = new Promise<void>((resolve) => { read = resolve })
+  server.api.sharedDrafts = async () => { const rows = await list(); read(); return rows }
+  const restore = desktop.reconcile() // reads an empty server…
+  await readDone
+  // …and before its restore lands, the phone sends the prompt, which clears the box.
+  server.drafts.set(KEY, { key: KEY, value: "", updatedAt: ++server.clock, origin: "phone" })
+  await restore
+  await settle()
+  assert.equal(server.drafts.get(KEY)?.value, "", "the phone's clear stands")
+  assert.equal(desktopDrafts.get(KEY), "", "and the desktop takes it, so the prompt cannot be sent twice")
+})
+
+test("a page that never started sharing neither reads nor takes drafts", async () => {
+  const server = new FakeServer()
+  let reads = 0
+  server.api.sharedDrafts = async () => { reads++; return [] }
+  const idle = server.page("idle")
+  await idle.sync.reconcile()
+  idle.sync.receive({ key: KEY, value: "pushed", updatedAt: 5, origin: "phone" })
+  assert.equal(reads, 0)
+  assert.equal(idle.drafts.get(KEY), "")
 })

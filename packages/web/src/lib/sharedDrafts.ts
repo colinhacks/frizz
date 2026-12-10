@@ -33,8 +33,10 @@ export class SharedDraftSync {
   /** The newest server time this page has seen for each key. */
   private seen = new Map<string, number>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
-  /** When each key's waiting edits began, for the max wait. */
-  private firstPending = new Map<string, number>()
+  /** Each key's max-wait timer, armed by the first edit of a burst and never pushed back by later ones. */
+  private maxTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Keys whose next write is handing this page's copy back to a server with no row for them (a restart). */
+  private restoring = new Set<string>()
   /** Each key's value when this page last looked, so an edit to ANOTHER box is not news for this one. */
   private lastLocal = new Map<string, string>()
   private inFlight = new Set<string>()
@@ -67,20 +69,21 @@ export class SharedDraftSync {
   stop(): void {
     this.unsubscribe?.()
     this.unsubscribe = null
-    for (const timer of this.timers.values()) clearTimeout(timer)
+    for (const timer of [...this.timers.values(), ...this.maxTimers.values()]) clearTimeout(timer)
     this.timers.clear()
-    this.firstPending.clear()
+    this.maxTimers.clear()
   }
 
   /** Read the server's drafts and settle each key with this page's copy. Run on start and on every reconnect. */
   reconcile(): Promise<void> {
+    if (!this.unsubscribe) return Promise.resolve() // not started: this page does not share its draft
     this.reconciling ??= this.readAndSettle().finally(() => { this.reconciling = null })
     return this.reconciling
   }
 
   /** A `dispatch-draft` event from the socket. */
   receive(draft: SharedDraft): void {
-    if (!isSharedDraftKey(draft.key)) return
+    if (!this.unsubscribe || !isSharedDraftKey(draft.key)) return
     if (draft.updatedAt <= (this.seen.get(draft.key) ?? 0)) return
     this.seen.set(draft.key, draft.updatedAt)
     if (draft.origin === this.origin) return
@@ -114,7 +117,12 @@ export class SharedDraftSync {
       // this page holds goes back, even when it matched what the server held before the restart.
       const known = this.synced.get(key)
       const editedHere = !server || (known !== undefined ? mine !== known : (local?.touchedAt ?? 0) > server.updatedAt)
-      if (!server) this.synced.delete(key) // what it held before a restart is not what it holds now
+      if (!server) {
+        this.synced.delete(key) // what it held before a restart is not what it holds now
+        // Only if the server STILL has no row when the write lands: another device that wrote first (a send
+        // that cleared the box, above all) keeps its value, and this page takes it instead.
+        this.restoring.add(key)
+      }
       if (editedHere) this.schedule(key, 0)
       else if (server) this.take(server)
     }
@@ -155,23 +163,26 @@ export class SharedDraftSync {
   private edited(key: string, value: string): void {
     if (this.lastLocal.get(key) === value) return
     this.lastLocal.set(key, value)
+    this.restoring.delete(key) // a fresh edit is news, not a restore, and goes whatever the server holds
     // While another value is waiting or on the wire, a return to the acknowledged one is news too.
     if (value !== (this.synced.get(key) ?? "") || this.busy(key)) this.schedule(key, this.delayMs)
   }
 
+  // Two timers per burst: the pause timer, pushed back by each edit, and the max-wait timer, armed by the
+  // burst's first edit and left alone. Whichever fires first sends, and the send disarms both.
   private schedule(key: string, delay: number): void {
-    const now = Date.now()
-    const first = this.firstPending.get(key) ?? now
-    this.firstPending.set(key, first)
     const pending = this.timers.get(key)
     if (pending) clearTimeout(pending)
-    const wait = Math.max(0, Math.min(delay, first + this.maxWaitMs - now))
-    this.timers.set(key, setTimeout(() => void this.send(key), wait))
+    this.timers.set(key, setTimeout(() => void this.send(key), delay))
+    if (!this.maxTimers.has(key)) this.maxTimers.set(key, setTimeout(() => void this.send(key), this.maxWaitMs))
   }
 
   private async send(key: string): Promise<void> {
-    this.timers.delete(key)
-    this.firstPending.delete(key)
+    for (const timers of [this.timers, this.maxTimers]) {
+      const timer = timers.get(key)
+      if (timer) clearTimeout(timer)
+      timers.delete(key)
+    }
     if (this.inFlight.has(key)) {
       // One write per key on the wire at a time, so the server takes them in the order they were typed.
       this.schedule(key, this.delayMs)
@@ -188,7 +199,8 @@ export class SharedDraftSync {
     this.inFlight.add(key)
     let sent: SharedDraft | undefined
     try {
-      sent = await this.api().setSharedDraft({ key, value, origin: this.origin })
+      const ifAbsent = this.restoring.delete(key)
+      sent = await this.api().setSharedDraft(ifAbsent ? { key, value, origin: this.origin, ifAbsent } : { key, value, origin: this.origin })
     } catch {
       // Not sent: the next edit, or the next reconnect, tries again.
     } finally {
@@ -197,6 +209,12 @@ export class SharedDraftSync {
     if (sent) {
       this.synced.set(key, sent.value)
       this.seen.set(key, Math.max(this.seen.get(key) ?? 0, sent.updatedAt))
+      // A restore the server refused: another device wrote this box first, and its value stands here too.
+      if (sent.origin !== this.origin && !this.timers.has(key) && this.drafts.get(key) === value) {
+        this.held.delete(key)
+        this.take(sent)
+        return
+      }
       // The box moved on while this write was out (a send cleared it, say) and nothing is queued: send that too.
       if (!this.timers.has(key) && this.drafts.get(key) !== sent.value) {
         this.held.delete(key)

@@ -7059,7 +7059,7 @@ export function createRouter(ctx: AppContext) {
     setSharedDraft: mutation({
       input: SetSharedDraftInput,
       output: SharedDraft,
-      handler: async ({ input }) => sharedDrafts.set(input.key, input.value, input.origin),
+      handler: async ({ input }) => sharedDrafts.set(input.key, input.value, input.origin, input.ifAbsent),
     }),
 
     /**

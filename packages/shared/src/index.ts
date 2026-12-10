@@ -8898,6 +8898,9 @@ export const SetSharedDraftInput = z.object({
   key: SharedDraftKey,
   value: z.string().max(SHARED_DRAFT_MAX_CHARS),
   origin: z.string().min(1).max(64),
+  /** Write only if the server holds no row for the key, and answer with the row it holds otherwise: a page
+   *  handing its copy back after a restart must not undo what another device wrote since. */
+  ifAbsent: z.boolean().optional(),
 }).strict()
 export type SetSharedDraftInput = z.infer<typeof SetSharedDraftInput>
 

@@ -23,9 +23,10 @@ export class SharedDraftStore {
     return [...this.drafts.values()]
   }
 
-  set(key: string, value: string, origin: string): SharedDraft {
+  set(key: string, value: string, origin: string, ifAbsent = false): SharedDraft {
     // Never behind the value it replaces, so a page comparing times sees each write as newer.
     const previous = this.drafts.get(key)
+    if (ifAbsent && previous) return previous
     const draft: SharedDraft = { key, value, origin, updatedAt: Math.max(this.now(), (previous?.updatedAt ?? 0) + 1) }
     this.drafts.delete(key)
     this.drafts.set(key, draft)
