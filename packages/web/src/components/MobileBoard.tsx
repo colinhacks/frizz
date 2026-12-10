@@ -660,12 +660,14 @@ function ThreadRows({ rows, list, rowProps, onShownEmptyChange }: {
  *
  * IT NEVER TAKES A TAP: nothing an empty state draws is a control, and the + floats over it.
  */
-function EmptyStage({ children }: { children: React.ReactNode }) {
+// `inset`: what stands at the head of the list above it (the Threads | Questions switch, the Questions page's header),
+// so a short screen centers the empty state below it rather than over it.
+function EmptyStage({ children, inset = 0 }: { children: React.ReactNode; inset?: number }) {
   return (
     <div
       data-empty-stage
       className="fixed inset-x-0 pointer-events-none flex flex-col items-center justify-center px-10 pb-24 text-center"
-      style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+      style={{ top: inset ? `calc(${UNDER_HEADER} + ${inset}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
     >
       {children}
     </div>
@@ -769,9 +771,9 @@ export function filteredEmptyLine(labels: readonly string[], what = "threads"): 
   return `No ${what} labeled ${names}.`
 }
 
-function EmptyBand({ label }: { label: string }) {
+function EmptyBand({ label, inset }: { label: string; inset?: number }) {
   return (
-    <EmptyStage>
+    <EmptyStage inset={inset}>
       <p data-empty-band className="m-0 text-[15px] text-muted">{label}</p>
     </EmptyStage>
   )
@@ -944,6 +946,8 @@ export function MobileBoard() {
   // That page's header stands from the first frame too, the loading rows below it (index.html's boot paint leaves
   // each the same room), so nothing lands on a placeholder still fading out.
   const questionsPage = tab === "questions" && !questionsRow && !statusView
+  // What either stands above the list, which the loading rows and an empty state leave room for.
+  const listInset = questionsPage ? QUESTIONS_PAGE_HEADER_PX : queueSwitch ? QUEUE_SWITCH_PX : 0
 
   // Every list, cut from the rail's bands and put in its own order (lib/phoneLists.ts). Re-cut once a
   // minute rather than on every tick of the clock: only the order of Snoozed reads it, and a wake moves
@@ -1249,6 +1253,7 @@ export function MobileBoard() {
             covered={snap.drawers.some((d) => !d.closing)}
             boardLoaded={!!board}
             headerPx={HEADER_PX}
+            copyInsetPx={listInset}
             barPx={BAR_PX}
           />
         ) : null}
@@ -1281,7 +1286,7 @@ export function MobileBoard() {
         ) : !board ? null : tab === "questions" ? (
           <>
             <QuestionsFeed phone />
-            {questionCount === 0 ? <EmptyBand label={filtering ? filteredEmptyLine(labelFilter, "open questions") : "No open questions."} /> : null}
+            {questionCount === 0 ? <EmptyBand inset={listInset} label={filtering ? filteredEmptyLine(labelFilter, "open questions") : "No open questions."} /> : null}
           </>
         ) : tab === "queue" ? (
           <>
@@ -1301,7 +1306,7 @@ export function MobileBoard() {
             <div><ThreadRows key={rowsKey} rows={queueRows} list="queue" rowProps={rowProps} onShownEmptyChange={onShownEmptyChange} /></div>
             {/* The empty Queue draws nothing here when it has the screen: QueueAurora above is its whole empty
                 state. Under a shelf it is a line, on the rows' title column. */}
-            {filtering && !shelfShown && listShownEmpty ? <EmptyBand label={filteredEmptyLine(labelFilter)} /> : null}
+            {filtering && !shelfShown && listShownEmpty ? <EmptyBand inset={listInset} label={filteredEmptyLine(labelFilter)} /> : null}
             {shelfShown && listShownEmpty ? (
               <p data-mobile-queue-empty className="m-0 py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
                 {phoneQueueEmptyLine(phoneQueueShow, pinnedAsks)}
@@ -1332,7 +1337,7 @@ export function MobileBoard() {
       <SkeletonExit
         show={boardLoading && parkedThread === null}
         className="pointer-events-none fixed inset-x-0 overflow-hidden"
-        style={{ top: questionsPage ? `calc(${UNDER_HEADER} + ${QUESTIONS_PAGE_HEADER_PX}px)` : queueSwitch ? `calc(${UNDER_HEADER} + ${QUEUE_SWITCH_PX}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+        style={{ top: listInset ? `calc(${UNDER_HEADER} + ${listInset}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
         <PhoneBoardSkeleton rows={placeholderRows} />
       </SkeletonExit>

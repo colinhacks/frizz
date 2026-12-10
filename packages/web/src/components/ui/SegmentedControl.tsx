@@ -99,12 +99,19 @@ export function SegmentedControl<V extends string>({
           "data-segment": "",
           "data-on": on ? "" : undefined,
           ...o.data,
-          onKeyDown: (event: KeyboardEvent<HTMLElement>) =>
+          onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+            // Space picks a radio. A button does that by itself; a link does not.
+            if (o.href && event.key === " ") {
+              event.preventDefault()
+              onChange(o.value)
+              return
+            }
             onRadioKey(event, i, {
               count: options.length,
               pick: (next) => onChange(options[next]!.value),
               focus: (next) => trackRef.current?.querySelectorAll<HTMLElement>("[data-segment]")[next]?.focus(),
-            }),
+            })
+          },
           className: `relative ${o.count === undefined && !o.href ? "" : "flex items-center justify-center gap-1.5"} whitespace-nowrap rounded-[7px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
             layout === "fit" ? "flex-auto" : ""
           } ${on ? "text-fg" : "text-muted hover:text-fg"} ${SIZE[size]} ${PAD[layout][size]}`,

@@ -51,7 +51,7 @@ function ribbonColors(el: Element, g: CanvasRenderingContext2D): Rgb[] {
  * ASLEEP WHILE `covered`: a thread drawer hides the whole board on a phone, and answering the last ask in
  * one empties the queue under it. The loop stops without stepping, so the sky rises when the drawer goes.
  */
-export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, barPx }: {
+export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, copyInsetPx = 0, barPx }: {
   empty: boolean
   covered: boolean
   /** Whether the board had landed when this mounted (read once). MobileBoard draws the Queue empty before
@@ -60,6 +60,9 @@ export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, barP
    *  it is drawn over a board, as it always was. */
   boardLoaded?: boolean
   headerPx: number
+  /** What stands at the head of the list over the aurora (the phone's Threads | Questions switch): the words center
+   *  below it, so a short screen never draws them across it. The picture still runs up to the header. */
+  copyInsetPx?: number
   barPx: number
 }) {
   const [drawnEarly] = useState(!boardLoaded)
@@ -185,7 +188,7 @@ export function QueueAurora({ empty, covered, boardLoaded = true, headerPx, barP
           picture slot where the Pinned and Working tabs draw their demo cards (EmptyCard). The aurora
           is this tab's picture, so the slot stays empty, and the two headings land on one line: they stood
           35px apart, and "All clear" alone under the aurora read as a caption rather than a heading. */}
-      <div className="absolute inset-0 flex flex-col items-center justify-center px-10 pb-24 text-center">
+      <div className="absolute inset-x-0 bottom-0 flex flex-col items-center justify-center px-10 pb-24 text-center" style={{ top: copyInsetPx }}>
         <EmptyPicture />
         <div ref={copyRef} data-queue-clear style={{ opacity: startShown ? 1 : 0 }}>
           <EmptyWords title="All clear" line="Nothing needs you right now." />
