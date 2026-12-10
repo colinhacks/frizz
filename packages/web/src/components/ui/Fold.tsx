@@ -82,7 +82,8 @@ export function Fold({ open, id, children }: {
   // page. Read off the screen, running slides included, so a fold that turns round starts each from where it is.
   const snap = () => {
     const fold = ref.current
-    if (!fold || reducedMotion()) return (snapshot.current = null)
+    // No Web Animations (jsdom, an old engine): no motion, as under reduced motion.
+    if (!fold || reducedMotion() || typeof fold.animate !== "function") return (snapshot.current = null)
     const scroller = scrollerOf(fold)
     // How much of the body is cut away right now: its opacity runs with the clip.
     const inner = innerRef.current
@@ -196,8 +197,8 @@ export function Fold({ open, id, children }: {
     if (transcript) watch!.observe(transcript, { attributes: true, attributeFilter: ["style"], attributeOldValue: true, subtree: true })
     // THE TAIL'S SCROLL, covered row by row and never on the transcript as a whole: a transform on the
     // transcript is overflow, so it grew the scroll height, the tail followed that, and the two chased each other
-    // for frames. Each row slid back to where it was drawn stays inside the transcript's height, which this
-    // opening grew (or, closing, the scroll shrank with it). Only the scroll this fold caused is covered: the
+    // for frames. A row slid back to where it was drawn can still reach past the transcript's end at the tail, so
+    // the transcript clips its overflow while a fold moves (styles.css). Only the scroll this fold caused is covered: the
     // reader was at the tail, and no more than the height the body added or took away. A correction the
     // transcript makes for anything else (a row above measured) is its own, and is drawn as it lands.
     let scrollTop = before.scrollTop
@@ -217,6 +218,12 @@ export function Fold({ open, id, children }: {
     for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller?.addEventListener(type, readerMoved, { passive: true })
     // The scroll that follows the tail can land in this same frame, before the listener could see it.
     onScroll()
+    // And in a later one, before its paint: the transcript follows its tail when its box resizes (ChatView
+    // syncTailFollow), and a close clamps the scroll when the box shrinks, both in a resize pass a scroll event
+    // reaches only a frame later. Read here, in the same pass, so that frame is not drawn uncovered (the reader
+    // jumped by the whole tail scroll for one frame, then slid, 2026-12-09).
+    const resized = transcript && typeof ResizeObserver === "function" ? new ResizeObserver(onScroll) : null
+    if (transcript) resized?.observe(transcript)
 
     // A cancelled reveal settles too: a reversal cancels it, but that has already re-run this effect, so `current`
     // drops it; anything else (the node taken out of the document and put back) would leave the fold mid-motion.
@@ -224,6 +231,7 @@ export function Fold({ open, id, children }: {
     return () => {
       current = false
       watch?.disconnect()
+      resized?.disconnect()
       scroller?.removeEventListener("scroll", onScroll)
       for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller?.removeEventListener(type, readerMoved)
     }
