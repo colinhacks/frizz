@@ -1106,7 +1106,7 @@ test("parseThreadWatchWake: a change round-trips with its quote, project and one
     slug: "cut-0-8-2",
     title: "Cut 0.8.2",
     project: "reylo",
-    detail: "the human answered question npm-otp; was marked done (archived)",
+    detail: "the human answered question npm-otp; was marked done (archived).",
     once: true,
   })
   assert.doesNotMatch(stripWakeTrailer(once), /frizzctl|one-shot/)

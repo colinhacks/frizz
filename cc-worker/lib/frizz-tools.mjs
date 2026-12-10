@@ -2280,7 +2280,7 @@ async function watchBoard(args) {
     ? `A watch on ${where} was already armed with these options: ${result.id}, unchanged (${boardWatchOptions(w)}, until ${w?.expiresAt}).`
     : result.updated
       ? `The watch on ${where}, ${result.id}, now has the options asked for: ${boardWatchOptions(w)}, until ${w?.expiresAt}${capped}. It reports what changes from now on.`
-      : `Watching ${where} as ${result.id}: ${boardWatchOptions(w)}, until ${w?.expiresAt}${capped}. What is waiting there now is not news to it; \`frizzctl threads${w && project ? ` ${w.board.slug}` : all ? " --all" : ""}\` lists that.`
+      : `Watching ${where} as ${result.id}: ${boardWatchOptions(w)}, until ${w?.expiresAt}${capped}. What is waiting there now is not news to it; \`frizzctl threads${w && project ? ` ${w.board.slug}` : all ? " <project>" : ""}\` lists that${all ? " for each board (`frizzctl projects` names them)" : ""}.`
   const readFlag = all ? " --project <project>" : project ? ` --project ${w?.board.slug ?? project}` : ""
   return (
     `${head}\n\nRest on it with \`boards: [${result.id}]\` and \`status: watching\` in your \`\`\`awaiting fence. Each wake names the ` +

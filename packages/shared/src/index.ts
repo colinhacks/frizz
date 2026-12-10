@@ -7666,7 +7666,9 @@ export function parseThreadWatchWake(text: string): ThreadWatchWake | null {
     if (THREAD_WATCH_TRAILER_LINE.test(line)) once = line.includes("one-shot watch")
   }
   const project = head[4]
-  const detail = unfence(head[5]).replace(/([?!])\.$/, "$1").replace(/\.$/, "")
+  // The board watch's item detail keeps its closing period, so a thread watch's does too: the two sit in
+  // one transcript, often about the same thread.
+  const detail = unfence(head[5]).replace(/([?!])\.$/, "$1")
   return { kind: "changes", id: head[1], title: head[2], slug: head[3], detail, ...(quote ? { quote } : {}), ...(project ? { project } : {}), once }
 }
 
