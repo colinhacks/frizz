@@ -8900,9 +8900,12 @@ export const SetSharedDraftInput = z.object({
   key: SharedDraftKey,
   value: z.string().max(SHARED_DRAFT_MAX_CHARS),
   origin: z.string().min(1).max(64),
-  /** Write only if the server holds no row for the key, and answer with the row it holds otherwise: a page
-   *  handing its copy back after a restart must not undo what another device wrote since. */
-  ifAbsent: z.boolean().optional(),
+  /**
+   * Set only when a page hands back a copy the server no longer holds (a restart): when that copy was
+   * last current. The server keeps the newer of it and what it holds, so a phone that was away for days
+   * cannot put its old words over the desktop's. A plain edit leaves it out and is dated on arrival.
+   */
+  editedAt: z.number().int().nonnegative().optional(),
 }).strict()
 export type SetSharedDraftInput = z.infer<typeof SetSharedDraftInput>
 

@@ -8,13 +8,20 @@ import type { DraftStore } from "./drafts.ts"
 // for: attach screenshots on the phone, then type the prompt around them on the desktop. An attachment is a
 // path in the draft, so it travels with the text.
 //
-// Three rules keep two devices from fighting over one box:
+// Four rules keep two devices from fighting over one box:
 //  - AN EDIT HERE BEATS A WRITE FROM ELSEWHERE THAT CROSSES IT. While this page has an edit waiting to go or
 //    on its way, another device's value is held, and taken only if the server dated it after this page's own.
-//  - A PAGE IGNORES ITS OWN ECHO, by the `origin` it sent.
+//    A box that moved while its write was out, a send's clear above all, is sent again once the write lands.
+//  - A PAGE IGNORES ITS OWN ECHO, by the `origin` it sent, and the tab that was typed in is the one that
+//    sends: the other tabs of the browser hear the edit through localStorage and send nothing.
 //  - ON (RE)CONNECT THE NEWER COPY WINS. A box edited since it last matched the server is sent; one that
 //    still matched takes the server's; a page that never synced compares its own `touchedAt` with the
-//    server's time. A server that restarted holds nothing, and gets each page's copy back.
+//    server's time. A row older than a push that came in while the read was out is skipped.
+//  - A SERVER THAT LOST A DRAFT GETS THE NEWEST COPY BACK. It holds drafts in memory, so a restart forgets
+//    them, and a phone that was away for days may be the first page back. A page that still holds what it
+//    last agreed with the server hands that back, dated by the server's own time for it; a page that never
+//    synced hands back its copy dated by its `touchedAt`; the server keeps the newer (`editedAt`). Cleared
+//    boxes are handed back too, so a sent prompt does not come back from the phone that missed the send.
 
 /** The edits of one burst of typing go as one write, sent once the typing pauses this long… */
 export const SHARED_DRAFT_SEND_DELAY_MS = 250
@@ -33,16 +40,17 @@ export class SharedDraftSync {
   private synced = new Map<string, string>()
   /** The newest server time this page has seen for each key. */
   private seen = new Map<string, number>()
+  /** Each key's send once typing pauses. */
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
-  /** Each key's max-wait timer, armed by the first edit of a burst and never pushed back by later ones. */
-  private maxTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  /** Keys whose next write is handing this page's copy back to a server with no row for them (a restart). */
-  private restoring = new Set<string>()
+  /** Each key's send at the latest: armed at a burst's first edit, and not moved by the ones after it. */
+  private deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   /** Each key's value when this page last looked, so an edit to ANOTHER box is not news for this one. */
   private lastLocal = new Map<string, string>()
   private inFlight = new Set<string>()
   /** Another device's write that arrived while an edit here was on its way. */
   private held = new Map<string, SharedDraft>()
+  /** A copy to hand back to a server that lost it, and when that copy was current (SetSharedDraftInput.editedAt). */
+  private restoring = new Map<string, number>()
   private applying = false
   private ready = false
   private reconciling: Promise<void> | null = null
@@ -63,28 +71,31 @@ export class SharedDraftSync {
 
   start(): void {
     if (this.unsubscribe) return
-    this.unsubscribe = this.drafts.subscribe(() => this.localChanged())
+    this.unsubscribe = this.drafts.subscribe((adopted) => this.localChanged(adopted))
     void this.reconcile()
   }
 
   stop(): void {
     this.unsubscribe?.()
     this.unsubscribe = null
-    for (const timer of [...this.timers.values(), ...this.maxTimers.values()]) clearTimeout(timer)
+    for (const timer of [...this.timers.values(), ...this.deadlines.values()]) clearTimeout(timer)
     this.timers.clear()
-    this.maxTimers.clear()
+    this.deadlines.clear()
   }
 
-  /** Read the server's drafts and settle each key with this page's copy. Run on start and on every reconnect. */
+  /**
+   * Read the server's drafts and settle each key with this page's copy. Run on start and on every reconnect;
+   * nothing before `start`, so a page that does not share drafts reads none on its socket's hello.
+   */
   reconcile(): Promise<void> {
-    if (!this.unsubscribe) return Promise.resolve() // not started: this page does not share its draft
+    if (!this.unsubscribe) return Promise.resolve()
     this.reconciling ??= this.readAndSettle().finally(() => { this.reconciling = null })
     return this.reconciling
   }
 
   /** A `shared-draft` event from the socket. */
   receive(draft: SharedDraft): void {
-    if (!this.unsubscribe || !isSharedDraftKey(draft.key)) return
+    if (!this.unsubscribe || !isSharedDraftKey(draft.key)) return // not started: this page does not share its draft
     if (draft.updatedAt <= (this.seen.get(draft.key) ?? 0)) return
     this.seen.set(draft.key, draft.updatedAt)
     if (draft.origin === this.origin) return
@@ -96,36 +107,50 @@ export class SharedDraftSync {
   }
 
   private async readAndSettle(): Promise<void> {
+    // What this page had seen before asking: a row older than THAT is a server that lost newer words; a row
+    // older only than a push that came in while the read was out is just a stale read.
+    const seenBefore = new Map(this.seen)
     let list: SharedDraft[]
     try {
       list = await this.api().sharedDrafts()
+      if (!Array.isArray(list)) return
     } catch {
       return // a server without them, or none reachable: the box stays this device's, and the next reconnect tries again
     }
     const onServer = new Map(list.filter((d) => isSharedDraftKey(d.key)).map((d) => [d.key, d]))
-    const keys = new Set([...onServer.keys(), ...this.localKeys()])
+    const keys = new Set([...onServer.keys(), ...this.localKeys(), ...seenBefore.keys()])
     for (const key of keys) {
       if (this.busy(key)) continue
       const server = onServer.get(key)
       const local = this.drafts.getSnapshot().entries[key]
       const mine = local?.value ?? ""
+      const known = this.synced.get(key)
+      const before = seenBefore.get(key)
+      this.lastLocal.set(key, mine)
+      // The server holds less than this page saw before asking: it lost a draft (a restart), and may have
+      // taken an older copy since from a page that was away.
+      const lost = before !== undefined && (!server || server.updatedAt < before)
+      if (lost && before !== undefined && known !== undefined && mine === known && server?.value !== mine) {
+        // This page still holds what it last agreed with the server: hand that back, as of the time the
+        // server gave it.
+        this.restore(key, before)
+        continue
+      }
+      if (!lost && server && server.updatedAt < (this.seen.get(key) ?? 0)) continue
       if (server) this.seen.set(key, Math.max(this.seen.get(key) ?? 0, server.updatedAt))
       if (mine === (server?.value ?? "")) {
         this.synced.set(key, mine)
         continue
       }
-      // No row at all (a clear is a row): the server never had this key, or restarted and forgot it. Whatever
-      // this page holds goes back, even when it matched what the server held before the restart.
-      const known = this.synced.get(key)
-      const editedHere = !server || (known !== undefined ? mine !== known : (local?.touchedAt ?? 0) > server.updatedAt)
-      if (!server) {
-        this.synced.delete(key) // what it held before a restart is not what it holds now
-        // Only if the server STILL has no row when the write lands: another device that wrote first (a send
-        // that cleared the box, above all) keeps its value, and this page takes it instead.
-        this.restoring.add(key)
+      const editedHere = known !== undefined ? mine !== known : !server || (local?.touchedAt ?? 0) > server.updatedAt
+      if (!editedHere) {
+        if (server) this.take(server)
+      } else if (known === undefined && !server && local) {
+        // Never synced, and the server has none: hand this copy back, as of when it was typed.
+        this.restore(key, local.touchedAt)
+      } else {
+        this.schedule(key, 0)
       }
-      if (editedHere) this.schedule(key, 0)
-      else if (server) this.take(server)
     }
     this.ready = true
   }
@@ -135,7 +160,7 @@ export class SharedDraftSync {
   }
 
   private busy(key: string): boolean {
-    return this.timers.has(key) || this.inFlight.has(key)
+    return this.timers.has(key) || this.deadlines.has(key) || this.inFlight.has(key)
   }
 
   private take(draft: SharedDraft): void {
@@ -152,37 +177,40 @@ export class SharedDraftSync {
 
   // Runs on EVERY keystroke in EVERY prompt box, reply boxes included, so it allocates nothing and does a
   // string compare per shared key, of which there are a handful.
-  private localChanged(): void {
+  private localChanged(adopted: boolean): void {
     if (this.applying || !this.ready) return
     const entries = this.drafts.getSnapshot().entries
-    for (const key in entries) if (isSharedDraftKey(key)) this.edited(key, entries[key]!.value)
-    // A box emptied (a send clears it) has no entry left. Every key this page has looked at is checked, not
-    // only the acknowledged ones: a clear while the box's FIRST write is on the wire has no acknowledgement yet.
-    for (const key of this.lastLocal.keys()) if (!(key in entries)) this.edited(key, "")
+    for (const key in entries) if (isSharedDraftKey(key)) this.edited(key, entries[key]!.value, adopted)
+    for (const key of this.lastLocal.keys()) if (!(key in entries)) this.edited(key, "", adopted)
   }
 
-  private edited(key: string, value: string): void {
+  private edited(key: string, value: string, adopted: boolean): void {
     if (this.lastLocal.get(key) === value) return
     this.lastLocal.set(key, value)
-    this.restoring.delete(key) // a fresh edit is news, not a restore, and goes whatever the server holds
-    // While another value is waiting or on the wire, a return to the acknowledged one is news too.
-    if (value !== (this.synced.get(key) ?? "") || this.busy(key)) this.schedule(key, this.delayMs)
+    // Another tab of this browser typed it, and that tab sends it.
+    if (adopted) return
+    // Typed over a copy waiting to be handed back: it goes as the edit it now is.
+    this.restoring.delete(key)
+    if (value !== (this.synced.get(key) ?? "") || this.timers.has(key)) this.schedule(key, this.delayMs)
   }
 
-  // Two timers per burst: the pause timer, pushed back by each edit, and the max-wait timer, armed by the
-  // burst's first edit and left alone. Whichever fires first sends, and the send disarms both.
+  private restore(key: string, editedAt: number): void {
+    this.restoring.set(key, editedAt)
+    this.schedule(key, 0)
+  }
+
   private schedule(key: string, delay: number): void {
     const pending = this.timers.get(key)
     if (pending) clearTimeout(pending)
     this.timers.set(key, setTimeout(() => void this.send(key), delay))
-    if (!this.maxTimers.has(key)) this.maxTimers.set(key, setTimeout(() => void this.send(key), this.maxWaitMs))
+    if (!this.deadlines.has(key)) this.deadlines.set(key, setTimeout(() => void this.send(key), this.maxWaitMs))
   }
 
   private async send(key: string): Promise<void> {
-    for (const timers of [this.timers, this.maxTimers]) {
-      const timer = timers.get(key)
+    for (const pending of [this.timers, this.deadlines]) {
+      const timer = pending.get(key)
       if (timer) clearTimeout(timer)
-      timers.delete(key)
+      pending.delete(key)
     }
     if (this.inFlight.has(key)) {
       // One write per key on the wire at a time, so the server takes them in the order they were typed.
@@ -190,7 +218,9 @@ export class SharedDraftSync {
       return
     }
     const value = this.drafts.get(key)
-    if (value === (this.synced.get(key) ?? "")) {
+    const editedAt = this.restoring.get(key)
+    this.restoring.delete(key)
+    if (editedAt === undefined && value === (this.synced.get(key) ?? "")) {
       // The box went back to what the server holds: nothing to send, and a write that crossed it stands.
       const held = this.held.get(key)
       this.held.delete(key)
@@ -200,8 +230,7 @@ export class SharedDraftSync {
     this.inFlight.add(key)
     let sent: SharedDraft | undefined
     try {
-      const ifAbsent = this.restoring.delete(key)
-      sent = await this.api().setSharedDraft(ifAbsent ? { key, value, origin: this.origin, ifAbsent } : { key, value, origin: this.origin })
+      sent = await this.api().setSharedDraft(editedAt === undefined ? { key, value, origin: this.origin } : { key, value, origin: this.origin, editedAt })
     } catch {
       // Not sent: the next edit, or the next reconnect, tries again.
     } finally {
@@ -210,24 +239,22 @@ export class SharedDraftSync {
     if (sent) {
       this.synced.set(key, sent.value)
       this.seen.set(key, Math.max(this.seen.get(key) ?? 0, sent.updatedAt))
-      // A restore the server refused: another device wrote this box first, and its value stands here too.
-      // A push that arrived while the refusal was on its way back (the other device sending, say) is newer still.
-      if (sent.origin !== this.origin && !this.timers.has(key) && this.drafts.get(key) === value) {
-        const held = this.held.get(key)
-        this.held.delete(key)
-        this.take(held && held.updatedAt > sent.updatedAt ? held : sent)
-        return
-      }
-      // The box moved on while this write was out (a send cleared it, say) and nothing is queued: send that too.
-      if (!this.timers.has(key) && this.drafts.get(key) !== sent.value) {
-        this.held.delete(key)
-        this.schedule(key, 0)
-        return
-      }
     }
-    const held = this.held.get(key)
-    if (!held || this.busy(key)) return
+    // More typing is on its way, and its write settles whatever is held.
+    if (this.busy(key)) return
+    if (this.drafts.get(key) !== value) {
+      // The box moved while the write was out, and nothing is waiting to send it: a send's clear, or a
+      // return to the value the server last took. It goes now.
+      this.schedule(key, 0)
+      return
+    }
+    // The newest of what came back stands: a write from another device that crossed this one, and, for a
+    // copy handed back after a restart that the server refused, the newer draft it held instead. A clear
+    // pushed while that answer was on its way is newer than the answer, and wins.
+    const crossed = this.held.get(key)
     this.held.delete(key)
-    if (!sent || held.updatedAt > sent.updatedAt) this.take(held)
+    const refused = sent !== undefined && sent.value !== value ? sent : undefined
+    const newest = [crossed, refused].reduce<SharedDraft | undefined>((a, b) => (b && (!a || b.updatedAt > a.updatedAt) ? b : a), undefined)
+    if (newest && (newest === refused || !sent || newest.updatedAt > sent.updatedAt)) this.take(newest)
   }
 }

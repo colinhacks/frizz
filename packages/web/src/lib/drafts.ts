@@ -36,7 +36,8 @@ export const DRAFT_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const encoder = new TextEncoder()
 
 export type DraftSnapshot = { version: 1; entries: Record<string, { value: string; touchedAt: number }> }
-type Listener = () => void
+/** `adopted`: the change is another tab's write, taken from storage, rather than an edit in this tab. */
+type Listener = (adopted: boolean) => void
 type DraftStorage = Pick<Storage, "getItem" | "setItem">
 type LegacyDraftStorage = Pick<Storage, "getItem" | "removeItem">
 
@@ -123,7 +124,7 @@ export class DraftStore {
     // back/forward cache never got its); re-reading here makes the write correct either way.
     const adopted = this.adopt(this.read())
     if (!value && !this.snapshot.entries[key]) {
-      if (adopted) this.emit()
+      if (adopted) this.emit(true)
       return
     }
     const entries = { ...this.snapshot.entries }
@@ -133,11 +134,11 @@ export class DraftStore {
   }
   clear(key: string): void { this.set(key, "") }
   /** Another tab may have written: take what it stored, and tell this tab's fields if there was any. */
-  refresh = (): void => { if (this.adopt(this.read())) this.emit() }
+  refresh = (): void => { if (this.adopt(this.read())) this.emit(true) }
   private read(): string | null {
     try { return this.storage?.getItem(DRAFT_STORAGE_KEY) ?? null } catch { return null }
   }
-  private emit(): void { for (const listener of this.listeners) listener() }
+  private emit(adopted = false): void { for (const listener of this.listeners) listener(adopted) }
   private adopt(raw: string | null): boolean {
     // A MISSING key is not news. A store this app wrote is at least `{"version":1,"entries":{}}`, so
     // null means storage was emptied from under the page, and that never blanks a box someone is

@@ -6,8 +6,9 @@ import type { SharedDraft } from "@frizz/shared"
 // names its project, and the Console's own box (`dispatch:@console:new`) belongs to no project at all. Every
 // /ws connection listens here directly (app-socket.ts), whichever board it carries.
 //
-// Memory only. A restart forgets it, which costs nothing: each device still holds its own copy in
-// localStorage and hands it back on reconnect (web lib/sharedDrafts.ts), and a draft is not worth a table.
+// Memory only. A restart forgets it, and the pages put it back: each one that still holds what it last agreed
+// with the server hands that copy back, dated when it was current (`editedAt`), and the newest copy stands
+// (web lib/sharedDrafts.ts). A draft is not worth a table.
 
 // What a browser keeps of its drafts (web lib/drafts.ts MAX_ENTRIES, MAX_SNAPSHOT_BYTES), so the server
 // never hands a page more than it can hold. Past the count, the stalest keys go. Past the characters, the
@@ -29,28 +30,27 @@ export class SharedDraftStore {
     return [...this.drafts.values()]
   }
 
-  set(key: string, value: string, origin: string, ifAbsent = false): SharedDraft {
-    // Never behind the value it replaces, so a page comparing times sees each write as newer.
+  /**
+   * Take a page's value. An edit (`editedAt` left out) is dated now. A copy handed back after a restart is
+   * dated when it was current, never past now, and stands only if it is newer than what is held; otherwise
+   * the held draft is the answer, and the page that sent the older copy takes it.
+   */
+  set(key: string, value: string, origin: string, editedAt?: number): SharedDraft {
     const previous = this.drafts.get(key)
-    if (ifAbsent && previous) return previous
-    const draft: SharedDraft = { key, value, origin, updatedAt: Math.max(this.now(), (previous?.updatedAt ?? 0) + 1) }
-    this.total += value.length - (previous?.value.length ?? 0)
-    this.drafts.delete(key)
-    this.drafts.set(key, draft)
-    // Map order is insertion order and each write re-inserts, so the first key is the stalest. The one just
-    // written is never dropped: it is what a page is typing.
-    while (this.drafts.size > MAX_DRAFTS) this.drop(this.drafts.keys().next().value!)
-    while (this.total > MAX_TOTAL_CHARS) {
-      let stalest: string | undefined
-      for (const [held, row] of this.drafts) {
-        if (held !== key && row.value) {
-          stalest = held
-          break
-        }
-      }
-      if (stalest === undefined) break
-      this.drop(stalest)
+    const now = this.now()
+    let at = now
+    if (editedAt !== undefined) {
+      at = Math.min(editedAt, now)
+      if (previous && previous.updatedAt >= at) return previous
     }
+    // Never behind the value it replaces, so a page comparing times sees each write as newer.
+    const draft: SharedDraft = { key, value, origin, updatedAt: Math.max(at, (previous?.updatedAt ?? 0) + 1) }
+    this.total += value.length - (previous?.value.length ?? 0)
+    this.drafts.set(key, draft)
+    // The stalest is the oldest `updatedAt`, not the first to arrive: a copy handed back after a restart comes in
+    // late with an old date. The one just written is never dropped: it is what a page is typing.
+    while (this.drafts.size > MAX_DRAFTS) if (!this.dropStalest(key, false)) break
+    while (this.total > MAX_TOTAL_CHARS) if (!this.dropStalest(key, true)) break
     for (const listener of this.listeners) {
       try {
         listener(draft)
@@ -61,9 +61,17 @@ export class SharedDraftStore {
     return draft
   }
 
-  private drop(key: string): void {
-    this.total -= this.drafts.get(key)?.value.length ?? 0
-    this.drafts.delete(key)
+  /** Drop the draft with the oldest date other than `keep`, and with `withWords` only one that holds words. */
+  private dropStalest(keep: string, withWords: boolean): boolean {
+    let stalest: SharedDraft | undefined
+    for (const row of this.drafts.values()) {
+      if (row.key === keep || (withWords && !row.value)) continue
+      if (!stalest || row.updatedAt < stalest.updatedAt) stalest = row
+    }
+    if (!stalest) return false
+    this.total -= stalest.value.length
+    this.drafts.delete(stalest.key)
+    return true
   }
 
   subscribe(listener: Listener): () => void {
