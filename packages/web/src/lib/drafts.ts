@@ -245,6 +245,10 @@ export const draftKey = {
   dispatch: (projectDir: string | undefined) => `dispatch:${projectDraftScope(projectDir)}:new`,
   followUp: (projectDir: string | undefined, slug: string, sessionId?: string) => `followup:${threadDraftScope(projectDir, slug)}:${encodeURIComponent(sessionId ?? "unowned")}`,
   adopt: (projectDir: string | undefined, slug: string) => `adopt:${threadDraftScope(projectDir, slug)}`,
+  // The ⌘I excerpts staged in that box (store.composerContext), as JSON beside its text. Under the box's own
+  // key, so it is shared between devices with it (lib/sharedDrafts.ts) and the box's `@` tokens resolve on
+  // whichever device sends.
+  followUpContext: (projectDir: string | undefined, slug: string, sessionId?: string) => `${draftKey.followUp(projectDir, slug, sessionId)}:context`,
   // The thread's PENDING INLINE COMMENTS, as one JSON list (lib/transcriptComments.ts). No session in the
   // key: a comment is on a passage of the transcript, which a resumed session still draws.
   comments: (projectDir: string | undefined, slug: string) => `comments:${threadDraftScope(projectDir, slug)}`,

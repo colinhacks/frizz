@@ -44,4 +44,10 @@ test("the shared draft store holds no more than a browser does, forgetting the s
   big.set("followup:p:t11:s", "", "o") // a clear frees its characters
   big.set("followup:p:t0:s", "z".repeat(190_000), "o")
   assert.equal(big.list().some((d) => d.key === "followup:p:t11:s"), true)
+
+  // A clear is never what the character budget drops: its record is what keeps a sent prompt from coming back.
+  const clears = new SharedDraftStore()
+  clears.set("followup:p:sent:s", "", "phone") // the stalest key of all, and a clear
+  for (let i = 0; i < 12; i++) clears.set(`followup:p:t${i}:s`, "y".repeat(190_000), "o")
+  assert.equal(clears.list().some((d) => d.key === "followup:p:sent:s"), true)
 })

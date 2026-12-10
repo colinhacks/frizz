@@ -10,8 +10,9 @@ import type { SharedDraft } from "@frizz/shared"
 // localStorage and hands it back on reconnect (web lib/sharedDrafts.ts), and a draft is not worth a table.
 
 // What a browser keeps of its drafts (web lib/drafts.ts MAX_ENTRIES, MAX_SNAPSHOT_BYTES), so the server
-// never hands a page more than it can hold. Past either, the stalest keys go: a thread's box untouched
-// longest first, cleared boxes included.
+// never hands a page more than it can hold. Past the count, the stalest keys go. Past the characters, the
+// stalest key that still HOLDS words goes: a cleared box costs nothing, and its record is what stops a
+// device that missed the clear from handing the sent words back after a reconnect.
 const MAX_DRAFTS = 80
 const MAX_TOTAL_CHARS = 2_000_000
 
@@ -38,10 +39,17 @@ export class SharedDraftStore {
     this.drafts.set(key, draft)
     // Map order is insertion order and each write re-inserts, so the first key is the stalest. The one just
     // written is never dropped: it is what a page is typing.
-    while (this.drafts.size > 1 && (this.drafts.size > MAX_DRAFTS || this.total > MAX_TOTAL_CHARS)) {
-      const stalest = this.drafts.keys().next().value!
-      this.total -= this.drafts.get(stalest)!.value.length
-      this.drafts.delete(stalest)
+    while (this.drafts.size > MAX_DRAFTS) this.drop(this.drafts.keys().next().value!)
+    while (this.total > MAX_TOTAL_CHARS) {
+      let stalest: string | undefined
+      for (const [held, row] of this.drafts) {
+        if (held !== key && row.value) {
+          stalest = held
+          break
+        }
+      }
+      if (stalest === undefined) break
+      this.drop(stalest)
     }
     for (const listener of this.listeners) {
       try {
@@ -51,6 +59,11 @@ export class SharedDraftStore {
       }
     }
     return draft
+  }
+
+  private drop(key: string): void {
+    this.total -= this.drafts.get(key)?.value.length ?? 0
+    this.drafts.delete(key)
   }
 
   subscribe(listener: Listener): () => void {
