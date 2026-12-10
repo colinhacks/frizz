@@ -178,7 +178,9 @@ export class SharedDraftSync {
     if (this.drafts.get(draft.key) === draft.value) return
     this.applying = true
     try {
-      this.drafts.set(draft.key, draft.value)
+      // Saved under the date the server gave the words, not now: a sibling tab that gets them through storage
+      // weighs them by it, and words handed back from days ago must not pass there for words typed this minute.
+      this.drafts.set(draft.key, draft.value, draft.updatedAt)
     } finally {
       this.applying = false
     }

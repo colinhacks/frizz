@@ -317,6 +317,32 @@ test("a tab that took its sibling's words through storage while offline does not
   assert.equal(other.drafts.get(KEY), "the phone's newer words")
 })
 
+test("words a tab took from another device keep that device's date, so a sibling tab weighs them right", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const first = server.page("tab-1", new DraftStore(storage))
+  const sibling = server.page("tab-2", new DraftStore(storage))
+  first.sync.start()
+  sibling.sync.start()
+  await settle()
+  // A device away for three days hands its copy back to an empty server. Only tab-1 hears it; tab-2's socket
+  // is down and it gets the words through storage.
+  server.pages = server.pages.filter((page) => page !== sibling.sync)
+  await server.api.setSharedDraft({ key: KEY, value: "three days old", origin: "away", editedAt: Date.now() - 3 * DAYS })
+  await settle()
+  sibling.drafts.refresh()
+  assert.equal(sibling.drafts.get(KEY), "three days old")
+  // tab-1 closes, tab-2 reconnects, and a device away for only one day hands back its newer copy.
+  first.sync.stop()
+  server.pages = server.pages.filter((page) => page !== first.sync)
+  server.pages.push(sibling.sync)
+  await server.api.setSharedDraft({ key: KEY, value: "one day old", origin: "away-less", editedAt: Date.now() - DAYS })
+  await settle()
+  await settle()
+  assert.equal(server.store.list()[0]?.value, "one day old")
+  assert.equal(sibling.drafts.get(KEY), "one day old")
+})
+
 test("a prompt sent while the phone was away does not come back from the phone after a restart", async () => {
   for (const first of ["desktop", "phone"] as const) {
     const server = new FakeServer()

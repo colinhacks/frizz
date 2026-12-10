@@ -117,7 +117,8 @@ export class DraftStore {
   getSnapshot = (): DraftSnapshot => this.snapshot
   subscribe = (listener: Listener) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   get(key: string): string { return this.snapshot.entries[key]?.value ?? "" }
-  set(key: string, value: string): void {
+  /** `touchedAt` is when the words were last current: now for typing, or the server's date for words another device sent (lib/sharedDrafts.ts). */
+  set(key: string, value: string, touchedAt = Date.now()): void {
     // READ, THEN WRITE. Every write stores the WHOLE snapshot, so a tab writing from a stale one would
     // erase the draft another tab just typed and put back the one it just sent. The `storage` event
     // keeps an open tab current, but an event is a thing that can be missed (a page restored from the
@@ -129,7 +130,7 @@ export class DraftStore {
     }
     const entries = { ...this.snapshot.entries }
     if (!value) delete entries[key]
-    else entries[key] = { value, touchedAt: Date.now() }
+    else entries[key] = { value, touchedAt }
     this.commit({ version: DRAFT_SCHEMA_VERSION, entries }, [key])
   }
   clear(key: string): void { this.set(key, "") }
