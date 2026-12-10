@@ -210,9 +210,11 @@ export class SharedDraftSync {
       this.synced.set(key, sent.value)
       this.seen.set(key, Math.max(this.seen.get(key) ?? 0, sent.updatedAt))
       // A restore the server refused: another device wrote this box first, and its value stands here too.
+      // A push that arrived while the refusal was on its way back (the other device sending, say) is newer still.
       if (sent.origin !== this.origin && !this.timers.has(key) && this.drafts.get(key) === value) {
+        const held = this.held.get(key)
         this.held.delete(key)
-        this.take(sent)
+        this.take(held && held.updatedAt > sent.updatedAt ? held : sent)
         return
       }
       // The box moved on while this write was out (a send cleared it, say) and nothing is queued: send that too.

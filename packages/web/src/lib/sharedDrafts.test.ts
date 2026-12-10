@@ -242,3 +242,37 @@ test("a page that never started sharing neither reads nor takes drafts", async (
   assert.equal(reads, 0)
   assert.equal(idle.drafts.get(KEY), "")
 })
+
+test("a refused restore whose answer arrives after the other device's next write takes the newer one", async () => {
+  let server = new FakeServer()
+  const desktopDrafts = new DraftStore(new MemoryStorage())
+  const desktop = new SharedDraftSync(desktopDrafts, () => server.api, "desktop", 0)
+  server.pages.push(desktop)
+  desktop.start()
+  await settle()
+  desktopDrafts.set(KEY, "the prompt")
+  await settle()
+
+  server = new FakeServer() // restarted, holding nothing
+  server.pages.push(desktop)
+  const list = server.api.sharedDrafts
+  let read!: () => void
+  const readDone = new Promise<void>((resolve) => { read = resolve })
+  server.api.sharedDrafts = async () => { const rows = await list(); read(); return rows }
+  const set = server.api.setSharedDraft
+  let answer!: () => void
+  const answered = new Promise<void>((resolve) => { answer = resolve })
+  server.api.setSharedDraft = async (input) => { const row = await set(input); await answered; return row }
+  const restore = desktop.reconcile()
+  await readDone
+  // The phone wrote first, so the restore is refused and answered with the phone's row…
+  const phoneRow = { key: KEY, value: "the prompt, edited", updatedAt: ++server.clock, origin: "phone" }
+  server.drafts.set(KEY, phoneRow)
+  await restore
+  await settle()
+  // …but before that answer arrives, the phone sends, and its clear reaches the desktop first.
+  desktop.receive({ key: KEY, value: "", updatedAt: ++server.clock, origin: "phone" })
+  answer()
+  await settle()
+  assert.equal(desktopDrafts.get(KEY), "", "the newer clear wins over the older refusal")
+})
