@@ -563,6 +563,12 @@ export function takeContextItems(slug: string): ComposerContextItem[] {
   return items
 }
 
+/** Put a roster read from the shared draft in place of this page's (ThreadComposerBox). */
+export function replaceContextItems(slug: string, items: Omit<ComposerContextItem, "id">[]): void {
+  if (items.length) store.composerContext[slug] = items.map((item) => ({ ...item, id: ++contextSeq }))
+  else delete store.composerContext[slug]
+}
+
 export function restoreContextItems(slug: string, items: ComposerContextItem[]): void {
   if (!items.length) return
   // Never clobber items staged while the failed send was in flight — put the old ones first.

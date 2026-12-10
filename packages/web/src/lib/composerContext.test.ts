@@ -149,3 +149,16 @@ test("contextDisplayPath: a Windows project shortens the same way, in the path's
   assert.equal(contextDisplayPath("D:\\elsewhere\\guide.md", "C:\\Users\\x\\proj"), "D:\\elsewhere\\guide.md")
   assert.equal(contextChipLabel({ path: "C:\\Users\\x\\proj\\docs\\guide.md", startLine: 3, endLine: 3 }), "guide.md:3")
 })
+
+test("a staged roster survives the trip through a shared draft, and a malformed one is dropped", async () => {
+  const { contextItemsDraft, contextItemsFromDraft } = await import("./composerContext.ts")
+  const items = [
+    { id: 4, token: "@guide.md:3", path: "/repo/guide.md", text: "line three", startLine: 3, endLine: 3 },
+    { id: 9, token: "@notes.md", path: "/repo/notes.md", text: "free text" },
+  ]
+  const stored = contextItemsDraft(items)
+  assert.deepEqual(contextItemsFromDraft(stored), items.map(({ id: _id, ...rest }) => rest))
+  assert.equal(contextItemsDraft([]), "", "an empty roster stores nothing")
+  assert.deepEqual(contextItemsFromDraft("not json"), [])
+  assert.deepEqual(contextItemsFromDraft(JSON.stringify([{ token: 1 }, { token: "@a", path: "/a", text: "x", startLine: -1, endLine: 2 }])), [{ token: "@a", path: "/a", text: "x" }])
+})

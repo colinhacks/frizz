@@ -346,6 +346,8 @@ import { projectTranscriptImageSizes } from "./image-size.ts"
 import { clearProjectIcon, customIconPath, findById, findProjectBySegment, forgetProject, listProjects, moveProjectDirectory, projectIconStatus, registryDisplayName, renameProject, reorderProjects, resolveProjectIcon, setProjectIcon, type RegistryEntry } from "./project-registry.ts"
 import { basename, dirname, relative } from "node:path"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
+import { sharedDrafts } from "./shared-drafts.ts"
 import { activeBandThread, boardAskThread, COMMAND_WATCH_FALLBACK, defaultAgentProfile, MONITOR_FALLBACK, ProjectCard, ProjectRailCounts, PROJECT_ICON_EXTENSIONS, PROJECT_ICON_MAX_BASE64_CHARS, ProjectIconChoices, boardQueuedThread } from "@frizz/shared"
 import { imageDimensions } from "./image-header.ts"
 import { homedir } from "node:os"
@@ -7046,6 +7048,18 @@ export function createRouter(ctx: AppContext) {
     projectsList: query({
       output: z.array(ProjectCard),
       handler: async () => projectCards(),
+    }),
+
+    // The new-thread box's draft, held for every device (shared-drafts.ts). Machine-wide, so any project's
+    // route answers for all of them.
+    sharedDrafts: query({
+      output: z.array(SharedDraft),
+      handler: async () => sharedDrafts.list(),
+    }),
+    setSharedDraft: mutation({
+      input: SetSharedDraftInput,
+      output: SharedDraft,
+      handler: async ({ input }) => sharedDrafts.set(input.key, input.value, input.origin, input.editedAt),
     }),
 
     /**
