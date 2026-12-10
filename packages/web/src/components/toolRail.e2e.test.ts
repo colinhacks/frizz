@@ -170,7 +170,7 @@ test("the line runs through an open body to the next row", { skip: !baseUrl, tim
       if (i > 0) assert.equal(row.top, run[i - 1].bottom, `${row.label}: an open body's air stays inside its row`)
       assert.ok(row.bottom - row.top > 26, `${row.label}: its body is open`)
     }
-    const bodies = await page.$$eval('[data-case="open"] .frizz-bash-header + .frizz-tool-body, [data-case="open"] [data-expanded] + .frizz-tool-body', (nodes) =>
+    const bodies = await page.$$eval('[data-case="open"] .frizz-bash-header + .fold .frizz-tool-body, [data-case="open"] [data-expanded] + .fold .frizz-tool-body', (nodes) =>
       nodes.map((node) => getComputedStyle(node).backgroundColor))
     assert.ok(bodies.length >= 4 && new Set(bodies).size === 1, "every open row draws one inset body")
     // A Bash command's pane says `$`; structured tool input is labelled instead, because it is not shell.

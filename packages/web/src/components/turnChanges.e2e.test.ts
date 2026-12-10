@@ -115,6 +115,8 @@ test("a settled turn's changed files: one row, one card per file, and a comment 
     // 2. OPEN: one card per file, in the order the turn first touched them, each shut.
     await page.click(toggle)
     await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .frizz-diff`).length === 2, { timeout: 5000 }, row)
+    // The list unfolds (ui/Fold): a pointer aimed at a card before it settles lands where the card was.
+    await page.waitForFunction((sel) => !document.querySelector(`${sel} .fold:not([data-fold="static"])`), { timeout: 5000 }, row)
     const files = await page.$$eval(`${row} .frizz-diff-file button`, (els) => els.map((el) => el.getAttribute("title") ?? ""))
     assert.deepEqual(files.map((f) => f.replace(/^.*\/(src\/)/, "$1")), ["src/resolver.ts", "src/cache.ts"])
     assert.equal(await page.$$eval(`${row} [data-diff-edit]`, (els) => els.length), 0, "every card starts shut")

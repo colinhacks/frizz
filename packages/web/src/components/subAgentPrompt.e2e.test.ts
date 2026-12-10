@@ -21,6 +21,8 @@ test("expanded sub-agent dispatches show only the initial prompt", { skip: !base
       await disclosure.click()
       assert.equal(await disclosure.evaluate((element) => element.getAttribute("aria-expanded")), "true")
     }
+    // The bodies unfold (ui/Fold): a click on one before they settle lands where its button was.
+    await page.waitForFunction(() => !document.querySelector('.fold:not([data-fold="static"])'), { timeout: 2000 })
     const bodies = await page.$$eval("[data-prompt-case] .frizz-bash-body", (elements) => elements.map((element) => element.textContent))
     assert.deepEqual(bodies, [
       "Inspect the resolver.\n\nReport the failing case.",
@@ -45,7 +47,9 @@ test("expanded sub-agent dispatches show only the initial prompt", { skip: !base
     }
     await disclosures[0].click()
     const controls = await disclosures[0].evaluate((element) => element.getAttribute("aria-controls"))
-    assert.ok(await page.$eval(`[id="${controls}"]`, (element) => (element as HTMLElement).hidden))
+    // Hidden once its close has played (ui/Fold), and taken from assistive tech while it plays.
+    assert.equal(await page.$eval(`[id="${controls}"]`, (element) => element.getAttribute("aria-hidden") === "true" || (element as HTMLElement).hidden), true)
+    await page.waitForFunction((id) => (document.getElementById(id) as HTMLElement | null)?.hidden === true, { timeout: 2000 }, controls!)
     // The title still drills into the child's transcript instead of toggling the prompt.
     await page.click('[data-prompt-case="0"] [aria-label^="Open sub-agent transcript:"]')
     const drawer = await page.evaluate(async (modulePath) => {

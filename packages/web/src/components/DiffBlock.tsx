@@ -8,6 +8,7 @@ import { openLocalPath } from "../lib/local-file-links.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { DIFF_AT_ATTR, DIFF_EDIT_ATTR, DIFF_MSG_ATTR, DIFF_ROW_ATTR, diffSelection } from "../lib/transcriptComments.ts"
 import { ToolDisclosureHeader } from "./ToolDisclosureHeader.ts"
+import { Fold } from "./ui/Fold.tsx"
 import { shortenTarget, ToolPathText } from "./ToolRow.tsx"
 import { DIFF_GUTTER_ATTR, useDiffComments, useOpensForDiffComments, type DiffComments } from "./TranscriptComments.tsx"
 
@@ -99,20 +100,22 @@ export function DiffBlock({ edits, meta }: { edits: TranscriptEdit[]; meta?: Rea
           </span>
         )}
       </ToolDisclosureHeader>
-      <div id={bodyId} className="frizz-tool-body frizz-diff-body" hidden={!open}>
-        {open && diffs.map((d, i) => {
-          const scope = comments?.keys[i]
-          return (
-            <div
-              key={i}
-              className={i > 0 ? "frizz-diff-editsep" : undefined}
-              {...(scope ? { [DIFF_EDIT_ATTR]: scope.key, [DIFF_MSG_ATTR]: scope.sourceId, [DIFF_AT_ATTR]: scope.at, "data-diff-file": edits[i].file, "data-diff-order": scope.order } : null)}
-            >
-              <DiffBody hunks={d.hunks} collapsedAfter={d.collapsedAfter} line={edits[i].line} commenting={comments && scope ? { comments, edit: i } : undefined} />
-            </div>
-          )
-        })}
-      </div>
+      <Fold open={open} id={bodyId}>
+        <div className="frizz-tool-body frizz-diff-body">
+          {diffs.map((d, i) => {
+            const scope = comments?.keys[i]
+            return (
+              <div
+                key={i}
+                className={i > 0 ? "frizz-diff-editsep" : undefined}
+                {...(scope ? { [DIFF_EDIT_ATTR]: scope.key, [DIFF_MSG_ATTR]: scope.sourceId, [DIFF_AT_ATTR]: scope.at, "data-diff-file": edits[i].file, "data-diff-order": scope.order } : null)}
+              >
+                <DiffBody hunks={d.hunks} collapsedAfter={d.collapsedAfter} line={edits[i].line} commenting={comments && scope ? { comments, edit: i } : undefined} />
+              </div>
+            )
+          })}
+        </div>
+      </Fold>
     </div>
   )
 }
