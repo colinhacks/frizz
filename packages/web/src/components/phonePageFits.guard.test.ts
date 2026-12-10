@@ -67,10 +67,10 @@ test("the stage is fixed between the header and the bar", () => {
   const stage = board.slice(board.indexOf("function EmptyStage("))
   const body = stage.slice(0, stage.indexOf("\n}\n"))
   assert.match(body, /className="fixed inset-x-0 /, "EmptyStage is fixed to the screen")
-  assert.match(body, /top: UNDER_HEADER/, "it starts under the header")
+  assert.match(body, /top: inset \? `calc\(\$\{UNDER_HEADER\} \+ \$\{inset\}px\)` : UNDER_HEADER/, "it starts under the header, and under whatever heads the list")
   assert.match(body, /bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)`/, "it ends over the bar")
   // Every empty state the board draws goes through it.
-  assert.match(board, /function EmptyBand\([^]*?<EmptyStage>/, "EmptyBand draws on the stage")
+  assert.match(board, /function EmptyBand\([^]*?<EmptyStage inset=\{inset\}>/, "EmptyBand draws on the stage")
   assert.match(board, /<EmptyStage><WorkingEmpty /, "the empty Running tab draws on the stage")
   // Nothing on it is a control, and it stands under the +, which has to keep its taps.
   assert.match(body, /pointer-events-none/, "the stage never takes a tap")
