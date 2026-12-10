@@ -182,7 +182,7 @@ export function ConsoleSidebar() {
   return (
     <aside
       ref={inPane ? undefined : stackedRailAnchor}
-      className={inPane ? "flex h-full w-full flex-col py-3" : `${CONSOLE_SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}
+      className={inPane ? "flex h-full w-full flex-col pt-3" : `${CONSOLE_SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}
       data-console-sidebar
     >
       <div className={inPane ? "flex min-h-0 min-w-0 w-full flex-1 flex-col" : "flex min-h-0 min-w-0 w-full flex-1 flex-col max-columns:max-h-none"}>
@@ -196,8 +196,9 @@ export function ConsoleSidebar() {
             sidebar"). Every scroller here keeps a 7px scrollbar gutter (styles.css, `--sbw`), which inside
             the list would leave anything spanning it 7px short of the prompt box's right edge. So the list
             reaches 7px past the column, its scrollbar standing in the gap beside it, and the rows take the
-            7px back. */}
-        <div ref={railRef} data-sidebar-rail data-scroll-view={group} className={`-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pb-10 pt-5 ${inPane ? "" : "max-columns:mr-0 max-columns:overflow-y-visible"}`}>
+            7px back. In the pane the list also runs to the window's bottom edge, the column's 12px below it
+            added to its own padding (ThreadPane.tsx boardTop). */}
+        <div ref={railRef} data-sidebar-rail data-scroll-view={group} className={`-mt-5 -mr-[var(--sbw)] min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "scroll-pb-3 pb-[52px]" : "pb-10 max-columns:mr-0 max-columns:overflow-y-visible"}`}>
           <RailViewChips group={group} queued={queueRows.length > 0} labels={labelControl} />
           {/* Every project's questions, as on a project's board (QuestionsRow.tsx). */}
           <div className={inPane ? "mr-[var(--sbw)]" : "mr-[var(--sbw)] max-columns:mr-0"}>

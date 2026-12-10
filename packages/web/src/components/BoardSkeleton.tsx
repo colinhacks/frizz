@@ -42,7 +42,7 @@ export function SidebarSkeleton({ railHeight }: { railHeight: number | null }) {
   ))
   return (
     // Sidebar.tsx's own aside and column, so the pane's centering and the page's sticky column place it alike.
-    <aside role="status" aria-label={PROJECT_LOADER_LABEL} data-sidebar-skeleton className={inPane ? "flex h-full w-full flex-col py-3" : SIDEBAR_COLUMN_CLASS}>
+    <aside role="status" aria-label={PROJECT_LOADER_LABEL} data-sidebar-skeleton className={inPane ? "flex h-full w-full flex-col pt-3" : SIDEBAR_COLUMN_CLASS}>
       <div className={inPane ? "flex min-h-0 min-w-0 w-full flex-col" : "flex max-h-[calc(100vh-68px)] min-h-0 min-w-0 w-full flex-col max-columns:max-h-none"}>
         <div className="mb-5 shrink-0 px-0.5">
           <StatusRowSkeleton reveal={reveal} />

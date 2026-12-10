@@ -123,8 +123,11 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
     return () => cancelAnimationFrame(raf)
   }, [folded])
   // The sidebar keeps 12px clear above and below what it centres (a board's 52px top was the line the first
-  // queue card opened on), the Console's as a project's.
-  const boardTop = "[&>aside]:!py-3"
+  // queue card opened on), the Console's as a project's. The 12px below is the list's own bottom padding,
+  // not the column's: with it outside the scroller, a list taller than the window was cut off along a line
+  // 12px above the window's bottom edge, half a row hanging over a strip of page color (maintainer
+  // 2026-12-10: "getting cut off?"). Now the rows run to the edge, and the last one still stops 12px short.
+  const boardTop = "[&>aside]:!pt-3 [&>aside]:!pb-0"
 
   // The chords are lib/shortcuts.ts's entries, which the "?" sheet lists and the full-screen doors' tooltips
   // name; the conditions around them (a field, an overlay) are this handler's own.

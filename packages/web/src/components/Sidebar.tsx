@@ -207,7 +207,7 @@ export function Sidebar() {
     // 34vw is smallest and the workpane is squeezed hardest — 320px claimed ~39% of an 820px viewport
     // for nav and left the queue with the remainder. 272px still holds the dispatch composer's profile
     // chip and its icon buttons on one line, and hands the difference back to the queue.
-    <aside ref={inPane ? undefined : stackedRailAnchor} className={inPane ? "flex h-full w-full flex-col py-3" : `${SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}>
+    <aside ref={inPane ? undefined : stackedRailAnchor} className={inPane ? "flex h-full w-full flex-col pt-3" : `${SIDEBAR_COLUMN_CLASS} ${STACKED_RAIL_ANCHOR_CLASS}`}>
       {/* The content column FILLS the aside track (no narrow inner cap). Its cap reserves the 52px top
           inset and 16px below, and under it the column grows and then scrolls INTERNALLY. The reserve used to be 44px a side, holding open the band the FIXED
           status bar occupied in the page's top-left corner so a long thread list could not push the
@@ -238,8 +238,10 @@ export function Sidebar() {
             20px between them is the list's own top padding, not the block's margin. With the gap outside
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
             (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
-            under it"). At rest nothing moves: the first row sits where it did. */}
-        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "" : "max-columns:overflow-y-visible"}`}>
+            under it"). At rest nothing moves: the first row sits where it did. In the pane the same holds at
+            the bottom: the list runs to the window's edge, and its 12px is padding inside it (ThreadPane.tsx
+            boardTop), kept by a row scrolled into view too. */}
+        <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "scroll-pb-3 pb-3" : "max-columns:overflow-y-visible"}`}>
           {/* THE QUEUE'S ORDER, as a chip above every band (RailViewChips.tsx): a board has nothing to group,
               so the Console's grouping chip is not drawn here, and with no queue there is nothing to order. */}
           {/* The label chip once the board has a label to filter by, or a filter to clear. */}
