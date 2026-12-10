@@ -9,7 +9,9 @@ import test from "node:test"
 // recommendation"). A sidebar click puts the caret in the pane's prompt box (lib/threadPane
 // openThreadFocused), and Enter in that empty box presses the button the rest draws (lib/sendScope
 // RecommendedActionHandle): the done card's Mark as done files the thread, the awaiting card's Snooze parks
-// it until activity. Shift+Enter stays a newline.
+// it until activity. Shift+Enter stays a newline. A dismissal that brings up the next thread puts the caret
+// in its prompt box too (lib/threadPane advanceFrom; maintainer 2026-12-09: "I'm not just able to hit enter
+// repeatedly"), so a queue of finished threads empties one Enter at a time.
 //
 // Real server, real tailer, real board; the workers are simulated by the transcripts the seeds write:
 //   nub scripts/adhoc-stack.mjs --port=<port> > /tmp/stack.log 2>&1 &      # its json line names `home`
@@ -31,6 +33,8 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
   const port = new URL(baseUrl!).port
   seed("seed-done-thread.mjs", [`--home=${home}`, `--port=${port}`, `--cwd=${first.projectDir}`])
   seed("seed-timer-park.mjs", [`--home=${home}`, `--port=${port}`, `--cwd=${first.projectDir}`])
+  // A second finished thread in the queue, so the first Enter has a next one to bring up.
+  await api.mutate("setThreadState", { slug: "done-thread", state: "open" })
   const board = async () => (await api.query("board") as { threads: BoardThread[] }).threads
   const until = async (what: string, check: (threads: BoardThread[]) => boolean) => {
     for (let i = 0; i < 80; i++) {
@@ -67,8 +71,21 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
       assert.ok(await promptFocused(), `clicking ${slug} puts the caret in its prompt box`)
     }
 
-    // The done card's Mark as done.
-    await open("open-thread", "[data-thread-chat-footer] textarea")
+    // Brought up by the queue, not clicked: the caret is already in the box.
+    const arrives = async (slug: string, what: string) => {
+      await page.waitForFunction((s) => new URLSearchParams(location.search).get("thread") === s, { timeout: 10_000 }, slug)
+      await page.waitForFunction(() => {
+        const box = document.activeElement
+        return box instanceof HTMLTextAreaElement && box.closest("[data-thread-chat-footer]") !== null
+      }, { timeout: 5_000 }).catch(() => {})
+      assert.ok(await promptFocused(), what)
+    }
+
+    // The done card's Mark as done, on the first of the two finished threads in the queue.
+    const rows = await page.$$eval("[data-sidebar-item]", (els) => els.map((el) => el.getAttribute("data-sidebar-item")))
+    const [firstDone, secondDone] = rows.filter((slug): slug is string => slug === "open-thread" || slug === "done-thread")
+    assert.ok(firstDone && secondDone, `both finished threads are in the queue: ${JSON.stringify(rows)}`)
+    await open(firstDone, "[data-thread-chat-footer] textarea")
     // The header's check and the card's copy: only the card's is the recommendation.
     await page.waitForFunction(() => document.querySelectorAll("button[aria-label='Mark as done']").length >= 2, { timeout: 10_000 })
     // Shift+Enter is still a newline, and files nothing.
@@ -76,11 +93,18 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
     await page.keyboard.press("Enter")
     await page.keyboard.up("Shift")
     await new Promise((r) => setTimeout(r, 1000))
-    assert.notEqual(find(await board(), "open-thread")?.state, "archived", "Shift+Enter filed nothing")
+    assert.notEqual(find(await board(), firstDone)?.state, "archived", "Shift+Enter filed nothing")
     assert.equal(await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).value), "\n", "it typed a newline")
     await page.keyboard.press("Backspace")
     await page.keyboard.press("Enter")
-    await until("open-thread filed as done", (threads) => find(threads, "open-thread")?.state === "archived")
+    await until(`${firstDone} filed as done`, (threads) => find(threads, firstDone)?.state === "archived")
+    // The queue moves on to the other finished thread with the caret in its box, and the next Enter files that
+    // one too, with no click in between; then on to the parked thread, the caret still in the box.
+    await arrives(secondDone, "Mark as done puts the caret in the next thread's prompt box")
+    await page.waitForFunction(() => document.querySelectorAll("button[aria-label='Mark as done']").length >= 2, { timeout: 10_000 })
+    await page.keyboard.press("Enter")
+    await until(`${secondDone} filed as done by a second Enter`, (threads) => find(threads, secondDone)?.state === "archived")
+    await arrives("timer-park", "a second Mark as done puts the caret in the next prompt box too")
 
     // The awaiting card's Snooze.
     await open("timer-park", "[data-awaiting-snooze] button")

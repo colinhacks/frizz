@@ -91,9 +91,9 @@ export function nextQueuedAfter(slug: string): string | null {
   return nextAfterDone(liveQueue(), (id) => id === slug, pinnedIds.has(slug), (id) => pinnedIds.has(id)) ?? null
 }
 
-// Set by the chord that moves on with a keyboard, and by a click that opens a thread, so the caret lands in
-// the next prompt box. Not by j/k: those step the queue from outside a text field, and a caret in the box
-// would take the next j as a letter.
+// Set by the chord that moves on with a keyboard, by a click that opens a thread, and by a Done or Snooze that
+// brings up the next one, so the caret lands in the next prompt box. Not by j/k: those step the queue from
+// outside a text field, and a caret in the box would take the next j as a letter.
 let focusNextComposer = false
 export function takeComposerFocus(): boolean {
   const taken = focusNextComposer
@@ -134,14 +134,19 @@ export function openThreadFocused(slug: string): void {
   openThread(slug)
 }
 
-/** Bring up what follows `slug`, or the prompt when nothing does. A no-op once the pane has moved on. */
+/** Bring up what follows `slug`, or the prompt when nothing does. A no-op once the pane has moved on.
+ *  A DISMISSAL PUTS THE CARET IN THE NEXT PROMPT BOX (maintainer 2026-12-09: "I'm not just able to hit enter
+ *  repeatedly"): Enter in an empty box presses Mark as done or Snooze, so a queue of finished threads
+ *  empties one Enter at a time. */
 export function advanceFrom(slug: string, opts?: { dismissed?: boolean }): void {
   if (store.paneSlug !== slug) return
   // Asked first: `left` takes the thread out of the list its place in the queue is read from.
   const next = nextQueuedAfter(slug)
   if (opts?.dismissed) left.set(slug, Date.now())
-  if (next) showInPane(next)
-  else {
+  if (next) {
+    if (opts?.dismissed) focusNextComposer = true
+    showInPane(next)
+  } else {
     closeDrawersById(store.drawers.filter((d) => !d.closing).map((d) => d.id))
     store.paneSlug = null
   }
