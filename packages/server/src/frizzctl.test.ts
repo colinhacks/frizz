@@ -62,6 +62,9 @@ function plausible(procedure: string, body: any): unknown {
     case "addOwnBoardWatch": return { id: "bdw_1", alreadyArmed: false, watches: [{ id: "bdw_1", board: { slug: body.project ?? "frizz", name: "frizz" }, settle: body.settle ?? "2m", createdAt: "2026-12-07T12:00:00.000Z", expiresAt: "2026-12-14T12:00:00.000Z" }] }
     case "dropOwnBoardWatch": return { dropped: true, watches: [] }
     case "listOwnBoardWatches": return { watches: [] }
+    case "addOwnThreadWatch": return { id: "thw_1", alreadyArmed: false, watches: [{ id: "thw_1", target: { slug: body.target, title: "Fix the resolver", project: { slug: body.project ?? "frizz", name: "frizz" }, own: !body.project }, events: (body.on ?? "queued,done,question,steps,stuck,human,archived").split(","), settle: body.settle ?? "0s", once: body.once === true, createdAt: "2026-12-10T12:00:00.000Z", expiresAt: "2026-12-11T12:00:00.000Z" }] }
+    case "dropOwnThreadWatch": return { dropped: true, watches: [] }
+    case "listOwnThreadWatches": return { watches: [] }
     case "setOwnThreadTitle": return { accepted: true, title: body.title }
     case "editThreadLabels": return { slug: body.slug, title: "Fix the resolver", labels: [...new Set([...(body.add ?? [])])].sort() }
     case "takeoverThread": return { slug: body.source, title: "Fix the resolver", handoffPath: "/tmp/handoff.md", orientation: `You have taken over «Fix the resolver» (\`${body.source}\`).` }

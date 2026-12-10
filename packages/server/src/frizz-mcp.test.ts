@@ -70,7 +70,7 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     rpc.send({ jsonrpc: "2.0", method: "notifications/initialized" })
     rpc.send({ jsonrpc: "2.0", id: 2, method: "tools/list" })
     const list = await rpc.next(2)
-    assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), ["spawn_thread", "goal", "timer", "watch_pr", "watch", "unwatch", "ask", "unask", "done", "title", "activity", "link", "unlink", "watch_issue", "secret", "steer", "watch_command", "monitor", "threads", "spawn_child", "mcp", "worktree", "models", "watch_run", "takeover", "thread", "watch_board", "projects", "archive", "pin", "rename", "snooze", "answer", "manage", "label"])
+    assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), ["spawn_thread", "goal", "timer", "watch_pr", "watch", "unwatch", "ask", "unask", "done", "title", "activity", "link", "unlink", "watch_issue", "secret", "steer", "watch_command", "monitor", "threads", "spawn_child", "mcp", "worktree", "models", "watch_run", "takeover", "thread", "watch_board", "projects", "archive", "pin", "rename", "snooze", "answer", "manage", "label", "watch_thread"])
     assert.deepEqual(list.result.tools.find((t: { name: string }) => t.name === "link").inputSchema.required, ["label", "target"])
     assert.deepEqual(list.result.tools.find((t: { name: string }) => t.name === "unlink").inputSchema.required, ["id"])
     for (const required of ["prompt", "model"]) {
@@ -144,7 +144,11 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     // `wch_…` id of any watch holding one. It takes NOTHING: there is no thread parameter and no filter,
     // because the only correct answer is "everything you have running", and a worker that has lost its
     // ids cannot be trusted to name them.
-    assert.equal(list.result.tools.length, 35)
+    assert.equal(list.result.tools.length, 36)
+    // `watch_thread` (2026-12-10), appended last: `action` alone is required, and NO thread parameter for the
+    // caller — the watch is the CALLING thread's; `target` names the thread it watches.
+    assert.deepEqual(list.result.tools[35].inputSchema.required, ["action"])
+    assert.deepEqual(Object.keys(list.result.tools[35].inputSchema.properties), ["action", "target", "project", "on", "once", "settle", "for", "id"])
     // `label` (2026-12-08), appended last: an action, the names, and `thread` for another thread of this project.
     assert.deepEqual(list.result.tools[34].inputSchema.required, ["action"])
     assert.deepEqual(Object.keys(list.result.tools[34].inputSchema.properties), ["action", "labels", "thread"])
@@ -153,7 +157,7 @@ test("the frizz MCP server identifies as `frizz` and exposes its worker tools", 
     assert.deepEqual(list.result.tools[25].inputSchema.required, ["slug"])
     assert.deepEqual(Object.keys(list.result.tools[25].inputSchema.properties), ["slug", "project", "json"])
     assert.deepEqual(list.result.tools[26].inputSchema.required, ["action"])
-    assert.deepEqual(Object.keys(list.result.tools[26].inputSchema.properties), ["action", "project", "settle", "for", "id"])
+    assert.deepEqual(Object.keys(list.result.tools[26].inputSchema.properties), ["action", "project", "all", "on", "settle", "urgent_settle", "label", "for", "id"])
     // `takeover` (2026-12-06), appended last: `source` alone, and NO thread parameter — the caller is the
     // environment's thread, as on every other tool.
     assert.deepEqual(list.result.tools[24].inputSchema.required, ["source"])

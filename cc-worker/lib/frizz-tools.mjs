@@ -600,13 +600,13 @@ const UNWATCH = {
     "it blocks `done` until it is withdrawn.\n\n" +
     "You do NOT need this when the work simply finishes: frizz settles the row itself and wakes you. " +
     "`frizzctl activity` prints the id of everything you hold. A `watch-pr` / `watch-issue` / `watch-run` id " +
-    "(`prw_…` / `isw_…` / `rnw_…`), a `timer` id (`tmr_…`), a `monitor` id (`cmw_…`) or a `watch-board` id (`bdw_…`) is withdrawn here too.",
+    "(`prw_…` / `isw_…` / `rnw_…`), a `timer` id (`tmr_…`), a `monitor` id (`cmw_…`), a `watch-board` id (`bdw_…`) or a `watch-thread` id (`thw_…`) is withdrawn here too.",
   inputSchema: {
     type: "object",
     properties: {
       id: {
         type: "string",
-        description: "The watch id `frizzctl watch` printed (or that `frizzctl activity` lists), or a PR, issue, timer, monitor or board-watch id. Only your own thread's.",
+        description: "The watch id `frizzctl watch` printed (or that `frizzctl activity` lists), or a PR, issue, timer, monitor, board-watch or thread-watch id. Only your own thread's.",
       },
     },
     required: ["id"],
@@ -1352,26 +1352,35 @@ const THREAD = {
 const WATCH_BOARD = {
   name: "watch_board",
   description:
-    "WAKE WHEN A BOARD CHANGES FOR THE HUMAN — your own project's board, or any other this Frizz serves. You " +
-    "are woken when a thread there:\n\n" +
+    "WAKE WHEN A BOARD CHANGES FOR THE HUMAN — your own project's board, any other this Frizz serves, or " +
+    "every board at once (`--all`, those opened later included). By default you are woken when a thread there:\n\n" +
     "  - comes to rest in the human's QUEUE (a rest that draws a card: a question, steps, a report, a " +
     "done, a failure — not a pinned thread's plain report, which waits on its pinned row instead);\n" +
     "  - registers a new QUESTION card, even mid-turn;\n" +
     "  - hands the human new `steps:`.\n\n" +
+    "`--on` picks the events instead, comma separated: `queued` (the default rest above), `rest` (ANY turn " +
+    "ending: a quiet park, a pinned report, a fence-alone rest too), `done`, `question`, `steps`, `stuck` (a " +
+    "permission prompt, a usage limit, a crash, a provider error), `human` (the human wrote to it, answered " +
+    "or dismissed a question, ticked a step, snoozed it or lifted a snooze), `archived` (marked done, or " +
+    "reopened), or `all`. The default is `queued,question,steps`.\n\n" +
     "Each wake names every thread that changed and how, with the first line of its newest message; read one " +
     "whole with `frizzctl thread <slug>`. Changes that land while you are busy arrive together at your next " +
-    "rest. Your own thread is never reported, nor a child thread (its rests go to its parent).\n\n" +
+    "rest. Your own thread is never reported, nor a child thread (its rests go to its parent). `--label` " +
+    "keeps only threads carrying that label. To follow ONE thread, `frizzctl watch-thread` is the tool.\n\n" +
     "IT REPORTS WHAT CHANGES AFTER YOU REGISTER IT. What is already waiting is no news to it: read that with " +
     "`frizzctl threads` (the `rested` band is the queue) and `frizzctl thread`.\n\n" +
     "`--settle` is how long a change must stand before it is news (default 2m; `0` reports at once). Frizz " +
     "itself often answers a rest within a minute (a sign-off reminder, a correction), and the human may act " +
     "on a card within minutes; a rest that moves on inside the window never wakes you. Choose it for how " +
-    "fresh your eyes need to be: `10m` leaves the human time to act first.\n\n" +
+    "fresh your eyes need to be: `10m` leaves the human time to act first. A STUCK thread waits only " +
+    "`--urgent-settle` (default 30s, never longer than `--settle`), since nobody clears one of those by " +
+    "themselves; what the human did, and an archive, are reported at once.\n\n" +
     "`--for` IS REQUIRED, a DURATION up to `30d`; when it runs out you are woken once to re-decide. " +
-    "Registering is idempotent per board: asking again returns the same id. Rest on it in an ```awaiting " +
-    "fence as `boards: [bdw_…]` with `status: watching`. `list` reads back what is armed; `drop` (or " +
-    "`frizzctl unwatch <id>`) ends one. Watching only reads and wakes; act on what changed with `frizzctl " +
-    "thread`, `steer`, `answer`, `archive`, `snooze`, `pin`, `rename`, `goal --thread` or `manage` when the human asked you to.",
+    "Registering is idempotent per board: asking again returns the same id, and asking with other options " +
+    "updates that watch in place. Rest on it in an ```awaiting fence as `boards: [bdw_…]` with `status: " +
+    "watching`. `list` reads back what is armed; `drop` (or `frizzctl unwatch <id>`) ends one. Watching only " +
+    "reads and wakes; act on what changed with `frizzctl thread`, `steer`, `answer`, `archive`, `snooze`, " +
+    "`pin`, `rename`, `goal --thread` or `manage` when the human asked you to.",
   inputSchema: {
     type: "object",
     properties: {
@@ -1384,15 +1393,90 @@ const WATCH_BOARD = {
         type: "string",
         description: "For `add`: another project's board — its slug, as its board URL shows it, or any link into it. Omitted ⇒ your own project's board.",
       },
+      all: { type: "boolean", description: "For `add`: watch EVERY board this Frizz serves, those opened later included. Not with `project`." },
+      on: {
+        type: "string",
+        description: "For `add`: the events to wake on, comma separated — queued, rest, done, question, steps, stuck, human, archived, or all. Default `queued,question,steps`.",
+      },
       settle: {
         type: "string",
         description: "For `add`: how long a change must stand before it wakes you, as a DURATION (`2m`, `10m`; `0` for at once). Default 2m, max 24h.",
       },
+      urgent_settle: {
+        type: "string",
+        description: "For `add`: how long a STUCK thread (permission prompt, usage limit, crash, provider error) must stand, as a DURATION. Default 30s, never longer than `settle`.",
+      },
+      label: { type: "string", description: "For `add`: only threads carrying this label." },
       for: {
         type: "string",
         description: "Required for `add`. How long to keep watching, as a DURATION — `1d`, `7d`, `30d` (max 30d). When it runs out you are woken to re-decide.",
       },
       id: { type: "string", description: "Required for `drop`. The `bdw_…` id `add` printed (or that `list` and `frizzctl activity` show)." },
+    },
+    required: ["action"],
+  },
+}
+
+// A WAIT ON ONE OTHER THREAD (2026-12-10): wake when a sibling, a thread you steered or spawned, or any thread
+// on any board changes in a way you ask for. packages/server/src/board-watch.ts diffThreads is the diff (the
+// board watch's own); the scheduler's SOURCE 20 runs it.
+const WATCH_THREAD = {
+  name: "watch_thread",
+  description:
+    "WAKE WHEN ONE OTHER THREAD CHANGES — on your own board or any other this Frizz serves. The tool for " +
+    "\"tell me when the thread I just steered (or spawned) finishes its turn\", and for an orchestrator " +
+    "following the threads it runs. By default you are woken when that thread:\n\n" +
+    "  - comes to rest in the human's QUEUE (`queued`: a report, a done, a question, steps, a failure);\n" +
+    "  - signs off DONE (`done`), even on a pinned row;\n" +
+    "  - registers a new QUESTION card (`question`) or hands the human `steps:` (`steps`);\n" +
+    "  - gets STUCK (`stuck`): a permission prompt, a usage limit, a crash, a provider error;\n" +
+    "  - is moved by the HUMAN (`human`): they wrote to it, answered or dismissed one of its questions, " +
+    "ticked a step, snoozed it or lifted a snooze early;\n" +
+    "  - is marked done (archived) or reopened (`archived`).\n\n" +
+    "`--on` picks the events instead, comma separated; add `rest` to hear EVERY turn ending, a quiet park and " +
+    "a rest on a fence alone included — what to ask for right after `frizzctl steer`. `all` is every event.\n\n" +
+    "`--once` ends the watch after its first wake: `frizzctl watch-thread add <slug> --on rest,stuck --once " +
+    "--for 2h` is \"wake me when it next stops\". `--settle` (default `0`, at once) is how long a change must " +
+    "stand before it is news; a stuck thread never waits more than 30s, and what the human did is reported " +
+    "at once.\n\n" +
+    "IT REPORTS WHAT CHANGES AFTER YOU REGISTER IT; `frizzctl thread <slug>` reads where it stands now. Name " +
+    "the thread by its slug, its session id or its link; `--project` for a slug on another board. You cannot " +
+    "watch your own thread.\n\n" +
+    "`--for` IS REQUIRED, a DURATION up to `30d`; when it runs out you are woken once to re-decide, and if " +
+    "the thread is deleted you are woken to say so. Registering is idempotent per thread: asking again " +
+    "returns the same id, and asking with other options updates it in place. Rest on it in an ```awaiting " +
+    "fence as `threads: [<slug>]` (or its `thw_…` id) with `status: watching`. `list` reads back what is " +
+    "armed; `drop` (by id or by the thread's slug, or `frizzctl unwatch <id>`) ends one.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["add", "list", "drop"],
+        description: "`add` registers a watch on a thread (idempotent per thread); `drop` withdraws one by id or by the thread; `list` reads back the armed ones.",
+      },
+      target: {
+        type: "string",
+        description: "Required for `add`: the thread to watch — its slug, its session id, or a link naming it (`/project/<project>/thread/<slug>`).",
+      },
+      project: {
+        type: "string",
+        description: "For `add`: the board the thread is on, when a bare slug names a thread on another board — its slug, as its board URL shows it, or any link into it.",
+      },
+      on: {
+        type: "string",
+        description: "For `add`: the events to wake on, comma separated — rest, queued, done, question, steps, stuck, human, archived, or all. Default every one but `rest`.",
+      },
+      once: { type: "boolean", description: "For `add`: end the watch after its first wake." },
+      settle: {
+        type: "string",
+        description: "For `add`: how long a change must stand before it wakes you, as a DURATION. Default `0`, at once; max 24h.",
+      },
+      for: {
+        type: "string",
+        description: "Required for `add`. How long to keep watching, as a DURATION — `2h`, `1d`, `30d` (max 30d). When it runs out you are woken to re-decide.",
+      },
+      id: { type: "string", description: "Required for `drop`. The `thw_…` id `add` printed, or the watched thread's slug." },
     },
     required: ["action"],
   },
@@ -1715,7 +1799,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1746,6 +1830,7 @@ const HANDLERS = {
   [THREADS.name]: threads,
   [THREAD.name]: thread,
   [WATCH_BOARD.name]: watchBoard,
+  [WATCH_THREAD.name]: watchThread,
   [MODELS.name]: models,
   [PROJECTS.name]: projects,
   [ARCHIVE.name]: archive,
@@ -2136,7 +2221,20 @@ function threadReport(r, nowMs) {
 function armedBoardWatchList(result) {
   const watches = Array.isArray(result?.watches) ? result.watches : []
   if (!watches.length) return "No board watches are armed on this thread."
-  return `Armed board watches:\n${watches.map((/** @type {any} */ w) => `  ${w.id}  the ${w.board.slug} board  (settle ${w.settle}, until ${w.expiresAt})`).join("\n")}`
+  return `Armed board watches:\n${watches.map((/** @type {any} */ w) => `  ${w.id}  ${boardWatchWhere(w)}  (${boardWatchOptions(w)}, until ${w.expiresAt})`).join("\n")}`
+}
+
+/** Which board a watch reads, in words. @param {any} w */
+function boardWatchWhere(w) {
+  const board = w?.all ? "every board" : `the ${w?.board?.slug ?? "?"} board`
+  return w?.label ? `${board}, label ${w.label}` : board
+}
+
+/** A board watch's options, as one parenthetical. @param {any} w */
+function boardWatchOptions(w) {
+  const on = Array.isArray(w?.events) ? `on ${w.events.join(",")}, ` : ""
+  const urgent = w?.urgentSettle && w.urgentSettle !== w.settle ? `, stuck ${w.urgentSettle}` : ""
+  return `${on}settle ${w?.settle}${urgent}`
 }
 
 /** The `watch-board` handler: add, list or drop this thread's waits on a board.
@@ -2157,20 +2255,108 @@ async function watchBoard(args) {
   if (!forRaw) throw new Error("`--for` is required — how long to watch, as a duration like `7d` (max 30d)")
   const rawProject = typeof args.project === "string" ? args.project.trim() : ""
   const project = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : ""
-  const settle = typeof args.settle === "string" && args.settle.trim() ? args.settle.trim() : undefined
-  const result = (await callRpc("addOwnBoardWatch", { slug, for: forRaw, ...(project ? { project } : {}), ...(settle ? { settle } : {}) }))?.result
+  const all = args.all === true
+  if (all && project) throw new Error("`--all` watches every board, so it takes no `--project`; pass one or the other")
+  const text = (/** @type {unknown} */ v) => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+  const settle = text(args.settle)
+  const urgentSettle = text(args.urgent_settle)
+  const on = text(args.on)
+  const label = text(args.label)
+  const result = (await callRpc("addOwnBoardWatch", {
+    slug, for: forRaw, ...(project ? { project } : {}), ...(all ? { all } : {}), ...(on ? { on } : {}),
+    ...(settle ? { settle } : {}), ...(urgentSettle ? { urgentSettle } : {}), ...(label ? { label } : {}),
+  }))?.result
   if (!result?.id) throw new Error(`addOwnBoardWatch returned no watch: ${JSON.stringify(result)?.slice(0, 300)}`)
   const w = (result.watches ?? []).find((/** @type {any} */ x) => x.id === result.id)
-  const where = w ? `the ${w.board.slug} board` : "the board"
-  const clamped = result.clamped
+  const where = w ? boardWatchWhere(w) : "the board"
+  const capped = result.clamped
+    ? ` (${[
+      result.clamped.for ? `\`--for ${result.clamped.for}\` was capped at 30d` : "",
+      result.clamped.settle ? `\`--settle ${result.clamped.settle}\` was capped at 24h` : "",
+      result.clamped.urgentSettle ? `\`--urgent-settle ${result.clamped.urgentSettle}\` was capped at 24h` : "",
+    ].filter(Boolean).join("; ")})`
+    : ""
+  const head = result.alreadyArmed
+    ? `A watch on ${where} was already armed with these options: ${result.id}, unchanged (${boardWatchOptions(w)}, until ${w?.expiresAt}).`
+    : result.updated
+      ? `The watch on ${where}, ${result.id}, now has the options asked for: ${boardWatchOptions(w)}, until ${w?.expiresAt}${capped}. It reports what changes from now on.`
+      : `Watching ${where} as ${result.id}: ${boardWatchOptions(w)}, until ${w?.expiresAt}${capped}. What is waiting there now is not news to it; \`frizzctl threads${w && project ? ` ${w.board.slug}` : all ? " --all" : ""}\` lists that.`
+  const readFlag = all ? " --project <project>" : project ? ` --project ${w?.board.slug ?? project}` : ""
+  return (
+    `${head}\n\nRest on it with \`boards: [${result.id}]\` and \`status: watching\` in your \`\`\`awaiting fence. Each wake names the ` +
+    `threads that changed; read one with \`frizzctl thread <slug>${readFlag}\`.\n\n${armedBoardWatchList(result)}`
+  )
+}
+
+/** The armed thread watches, as `watch-thread` prints them after every action. @param {any} result */
+function armedThreadWatchList(result) {
+  const watches = Array.isArray(result?.watches) ? result.watches : []
+  if (!watches.length) return "No thread watches are armed on this thread."
+  return `Armed thread watches:\n${watches.map((/** @type {any} */ w) => `  ${w.id}  ${threadWatchWhat(w)}  (${threadWatchOptions(w)}, until ${w.expiresAt})`).join("\n")}`
+}
+
+/** The thread a watch follows, in words. @param {any} w */
+function threadWatchWhat(w) {
+  const t = w?.target ?? {}
+  return `«${t.title ?? t.slug}» (\`${t.slug}\`${t.own ? "" : ` on ${t.project?.slug}`})`
+}
+
+/** A thread watch's options, as one parenthetical. @param {any} w */
+function threadWatchOptions(w) {
+  return `on ${(w?.events ?? []).join(",")}, settle ${w?.settle}${w?.once ? ", once" : ""}`
+}
+
+/** The `watch-thread` handler: add, list or drop this thread's waits on another thread.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function watchThread(args) {
+  const slug = threadSlug()
+  const action = typeof args.action === "string" ? args.action.trim().toLowerCase() : ""
+  if (action === "list") return armedThreadWatchList((await callRpc("listOwnThreadWatches", { slug }))?.result)
+  if (action === "drop") {
+    const raw = typeof args.id === "string" ? args.id.trim() : typeof args.target === "string" ? args.target.trim() : ""
+    if (!raw) throw new Error("`drop` takes the `thw_…` id or the watched thread's slug — `frizzctl watch-thread list` prints them")
+    const linked = THREAD_LINK.exec(raw)
+    const id = linked ? decodeURIComponent(linked[1] ?? linked[2] ?? raw) : raw
+    const result = (await callRpc("dropOwnThreadWatch", { slug, id }))?.result
+    const head = result?.dropped ? `Thread watch on ${id} dropped. It will not wake you.` : `No ARMED thread watch ${id} on this thread — it already ended, or it is not one of yours.`
+    return `${head}\n\n${armedThreadWatchList(result)}`
+  }
+  if (action !== "add") throw new Error("`action` is one of add, list, drop")
+  const raw = typeof args.target === "string" ? args.target.trim() : ""
+  if (!raw) throw new Error("`add` takes the thread to watch — its slug, session id or link (`frizzctl threads --find <words>` finds one)")
+  const forRaw = typeof args.for === "string" ? args.for.trim() : ""
+  if (!forRaw) throw new Error("`--for` is required — how long to watch, as a duration like `2h` or `7d` (max 30d)")
+  const linkedThread = THREAD_LINK.exec(raw)
+  const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
+  const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
+  const target = keyed ? keyed[2] : linkedSlug
+  const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
+  const rawProject = typeof args.project === "string" ? args.project.trim() : ""
+  const named = rawProject ? decodeURIComponent(PROJECT_SEGMENT.exec(rawProject)?.[1] ?? rawProject) : ""
+  if (named && linked && decodeURIComponent(linked) !== named) {
+    throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
+  }
+  const project = named || (linked ? decodeURIComponent(linked) : "")
+  const text = (/** @type {unknown} */ v) => (typeof v === "string" && v.trim() ? v.trim() : undefined)
+  const on = text(args.on)
+  const settle = text(args.settle)
+  const once = args.once === true
+  const result = (await callRpc("addOwnThreadWatch", {
+    slug, target, for: forRaw, ...(project ? { project } : {}), ...(on ? { on } : {}), ...(settle ? { settle } : {}), ...(once ? { once } : {}),
+  }))?.result
+  if (!result?.id) throw new Error(`addOwnThreadWatch returned no watch: ${JSON.stringify(result)?.slice(0, 300)}`)
+  const w = (result.watches ?? []).find((/** @type {any} */ x) => x.id === result.id)
+  const what = w ? threadWatchWhat(w) : `\`${target}\``
+  const capped = result.clamped
     ? ` (${[result.clamped.for ? `\`--for ${result.clamped.for}\` was capped at 30d` : "", result.clamped.settle ? `\`--settle ${result.clamped.settle}\` was capped at 24h` : ""].filter(Boolean).join("; ")})`
     : ""
   const head = result.alreadyArmed
-    ? `A watch on ${where} was already armed: ${result.id}, unchanged (settle ${w?.settle}, until ${w?.expiresAt}). Drop it first to change either.`
-    : `Watching ${where} as ${result.id}: settle ${w?.settle}, until ${w?.expiresAt}${clamped}. What is waiting there now is not news to it; \`frizzctl threads${w && project ? ` ${w.board.slug}` : ""}\` lists that.`
+    ? `A watch on ${what} was already armed with these options: ${result.id}, unchanged (${threadWatchOptions(w)}, until ${w?.expiresAt}).`
+    : result.updated
+      ? `The watch on ${what}, ${result.id}, now has the options asked for: ${threadWatchOptions(w)}, until ${w?.expiresAt}${capped}. It reports what changes from now on.`
+      : `Watching ${what} as ${result.id}: ${threadWatchOptions(w)}, until ${w?.expiresAt}${capped}. Where it stands now is not news to it; \`frizzctl thread ${w?.target.slug ?? target}${w && !w.target.own ? ` --project ${w.target.project.slug}` : ""}\` reads that.`
   return (
-    `${head}\n\nRest on it with \`boards: [${result.id}]\` and \`status: watching\` in your \`\`\`awaiting fence. Each wake names the ` +
-    `threads that changed; read one with \`frizzctl thread <slug>${project ? ` --project ${w?.board.slug ?? project}` : ""}\`.\n\n${armedBoardWatchList(result)}`
+    `${head}\n\nRest on it with \`threads: [${w?.target.slug ?? target}]\` and \`status: watching\` in your \`\`\`awaiting fence.\n\n${armedThreadWatchList(result)}`
   )
 }
 
@@ -2365,7 +2551,8 @@ async function activity() {
   // The template guesses `status:` from the kinds — a shell or a sub-agent is usually work that finishes
   // by itself, a PR, an issue or a timer a watch — and the prose tells the worker to correct it.
   // A workflow run finishes by itself too, so it guesses `working`.
-  const status = byKind.shell.length + byKind.agent.length + byKind.thread.length + byKind.run.length > 0 ? "working" : "watching"
+  // A thread watch (`thw_…`) waits on another thread's news, which is a watch, not work of its own.
+  const status = byKind.shell.length + byKind.agent.length + byKind.thread.filter((id) => !String(id).startsWith("thw_")).length + byKind.run.length > 0 ? "working" : "watching"
   return (
     `${items.length} thing${items.length === 1 ? "" : "s"} running on this thread:\n\n${lines.join("\n")}\n\n` +
     "Name the ones you are ACTUALLY waiting on in your ```awaiting fence. The frontmatter is YAML — one " +
@@ -3769,6 +3956,11 @@ async function unwatch(args) {
     const head = dropped?.dropped ? `Board watch ${id} dropped. It will not wake you.` : `No ARMED board watch ${id} on this thread — it already expired, or the id is not one of yours.`
     return `${head}\n\n${armedBoardWatchList(dropped)}`
   }
+  if (id.startsWith("thw_")) {
+    const dropped = (await callRpc("dropOwnThreadWatch", { slug, id }))?.result
+    const head = dropped?.dropped ? `Thread watch ${id} dropped. It will not wake you.` : `No ARMED thread watch ${id} on this thread — it already ended, or the id is not one of yours.`
+    return `${head}\n\n${armedThreadWatchList(dropped)}`
+  }
   if (id.startsWith("tmr_")) {
     const cancelled = (await callRpc("cancelOwnThreadTimer", { slug, id }))?.result
     const head = cancelled?.cancelled
@@ -4360,7 +4552,28 @@ const CLI = {
     positional: ["action"],
     alias: { remove: "drop", rm: "drop", cancel: "drop" },
     then: { drop: ["id"] },
-    examples: ["frizzctl watch-board add --settle 10m --for 7d", "frizzctl watch-board add --project reylo --for 30d", "frizzctl watch-board list", "frizzctl watch-board drop bdw_ab12cd34ef56"],
+    examples: [
+      "frizzctl watch-board add --settle 10m --for 7d",
+      "frizzctl watch-board add --project reylo --for 30d",
+      "frizzctl watch-board add --all --on queued,question,steps,stuck --urgent-settle 0 --for 30d",
+      "frizzctl watch-board add --label release --on done,stuck --for 7d",
+      "frizzctl watch-board list",
+      "frizzctl watch-board drop bdw_ab12cd34ef56",
+    ],
+  },
+  watch_thread: {
+    group: "Waiting",
+    summary: "Wake when one other thread rests, asks, gets stuck, is answered by the human, or is archived",
+    positional: ["action"],
+    alias: { remove: "drop", rm: "drop", cancel: "drop" },
+    then: { add: ["target"], drop: ["id"] },
+    examples: [
+      "frizzctl watch-thread add fix-the-resolver --for 1d",
+      "frizzctl watch-thread add fix-the-resolver --on rest,stuck --once --for 2h",
+      "frizzctl watch-thread add /project/reylo/thread/cut-0-8-2 --on done,human --for 7d",
+      "frizzctl watch-thread list",
+      "frizzctl watch-thread drop thw_ab12cd34ef56",
+    ],
   },
   monitor: {
     group: "Waiting",
