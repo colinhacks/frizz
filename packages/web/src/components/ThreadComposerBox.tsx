@@ -212,15 +212,20 @@ function LocalThreadComposerBox({
     const serialized = contextItemsDraft(store.composerContext[slug])
     if (serialized !== draftStore.get(contextKey)) setStoredContext(serialized)
   }, [slug, contextKey, stagedContext, setStoredContext])
-  // Swept when the TEXT changes, not the roster: a roster that reaches this device a moment before the
-  // words carrying its tokens must not be dropped as orphaned, and the drop shared back as a clear.
+  // An item goes when an EDIT takes its token out of the text: its token was in the last text this box
+  // saw and is not in this one. Never on a token that has not arrived yet: the roster is shared beside the
+  // text and may reach this device first, on mount above all, and dropping it there would share a clear
+  // back to the device that staged it. An item whose token is not in the text is never sent anyway
+  // (buildMessageWithContext), and a send clears the roster.
+  const sweptProse = useRef<{ slug: string; prose: string } | null>(null)
   useEffect(() => {
-    const items = store.composerContext[slug]
-    if (!items?.length) return
     const { prose } = splitComposerValue(message)
-    const kept = items.filter((item) => hasToken(prose, item.token))
+    const before = sweptProse.current?.slug === slug ? sweptProse.current.prose : null
+    sweptProse.current = { slug, prose }
+    const items = store.composerContext[slug]
+    if (before === null || !items?.length) return
+    const kept = items.filter((item) => hasToken(prose, item.token) || !hasToken(before, item.token))
     if (kept.length !== items.length) store.composerContext[slug] = kept
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deliberately not on the roster, above
   }, [slug, message])
 
   // INTERRUPT AND SEND is offered only when there is something to interrupt AND a runtime that can be
