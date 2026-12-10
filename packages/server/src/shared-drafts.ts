@@ -11,11 +11,14 @@ import type { SharedDraft } from "@frizz/shared"
 // (web lib/sharedDrafts.ts). A draft is not worth a table.
 
 // What a browser keeps of its drafts (web lib/drafts.ts MAX_ENTRIES, MAX_SNAPSHOT_BYTES), so the server
-// never hands a page more than it can hold. Past the count, the stalest keys go. Past the characters, the
-// stalest key that still HOLDS words goes: a cleared box costs nothing, and its record is what stops a
-// device that missed the clear from handing the sent words back after a reconnect.
+// never hands a page more words than it can hold: past either, the stalest draft that still HOLDS words goes.
+// A cleared box is held apart and counted on its own (a browser keeps none, so they do not count against what
+// it can hold), because its record is what stops a device that missed the clear from handing the sent words
+// back after a reconnect, and every send and every answered question leaves one: under one cap, a day of
+// answering would push out the drafts still being written.
 const MAX_DRAFTS = 80
 const MAX_TOTAL_CHARS = 2_000_000
+const MAX_CLEARS = 200
 
 type Listener = (draft: SharedDraft) => void
 
@@ -23,6 +26,8 @@ export class SharedDraftStore {
   private drafts = new Map<string, SharedDraft>()
   /** The characters held, across every draft. */
   private total = 0
+  /** The drafts that hold words; the rest are cleared boxes. */
+  private words = 0
   private listeners = new Set<Listener>()
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -46,11 +51,12 @@ export class SharedDraftStore {
     // Never behind the value it replaces, so a page comparing times sees each write as newer.
     const draft: SharedDraft = { key, value, origin, updatedAt: Math.max(at, (previous?.updatedAt ?? 0) + 1) }
     this.total += value.length - (previous?.value.length ?? 0)
+    if (!previous?.value !== !value) this.words += value ? 1 : -1
     this.drafts.set(key, draft)
     // The stalest is the oldest `updatedAt`, not the first to arrive: a copy handed back after a restart comes in
     // late with an old date. The one just written is never dropped: it is what a page is typing.
-    while (this.drafts.size > MAX_DRAFTS) if (!this.dropStalest(key, false)) break
-    while (this.total > MAX_TOTAL_CHARS) if (!this.dropStalest(key, true)) break
+    while (this.words > MAX_DRAFTS || this.total > MAX_TOTAL_CHARS) if (!this.dropStalest(key, true)) break
+    while (this.drafts.size - this.words > MAX_CLEARS) if (!this.dropStalest(key, false)) break
     for (const listener of this.listeners) {
       try {
         listener(draft)
@@ -61,15 +67,16 @@ export class SharedDraftStore {
     return draft
   }
 
-  /** Drop the draft with the oldest date other than `keep`, and with `withWords` only one that holds words. */
-  private dropStalest(keep: string, withWords: boolean): boolean {
+  /** Drop the draft with the oldest date other than `keep`: one that holds words, or one that is a clear. */
+  private dropStalest(keep: string, words: boolean): boolean {
     let stalest: SharedDraft | undefined
     for (const row of this.drafts.values()) {
-      if (row.key === keep || (withWords && !row.value)) continue
+      if (row.key === keep || !row.value === words) continue
       if (!stalest || row.updatedAt < stalest.updatedAt) stalest = row
     }
     if (!stalest) return false
     this.total -= stalest.value.length
+    if (stalest.value) this.words--
     this.drafts.delete(stalest.key)
     return true
   }

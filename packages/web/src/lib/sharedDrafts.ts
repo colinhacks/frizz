@@ -1,12 +1,17 @@
 import { SHARED_DRAFT_KEY, type SetSharedDraftInput, type SharedDraft } from "@frizz/shared"
 import type { DraftStore } from "./drafts.ts"
 
-// THE PROMPT BOXES, THE SAME ON EVERY DEVICE. Drafts live in each browser's localStorage (drafts.ts), and
-// that alone kept the phone's words on the phone. The new-thread box's draft and each thread's own prompt box
-// (SHARED_DRAFT_KEY in @frizz/shared) are also held by the server (server shared-drafts.ts): this page sends
-// each edit there, and every other page hears it over its socket and puts it in its own box. The case it is
-// for: attach screenshots on the phone, then type the prompt around them on the desktop. An attachment is a
-// path in the draft, so it travels with the text.
+// EVERY HALF-TYPED INPUT, THE SAME ON EVERY DEVICE. Drafts live in each browser's localStorage (drafts.ts), and
+// that alone kept the phone's words on the phone. Every draft (SHARED_DRAFT_KEY in @frizz/shared: the prompt
+// boxes, pending inline comments, the answers to questions and agents' prompts) is also held by the server
+// (server shared-drafts.ts): this page sends each edit there, and every other page hears it over its socket
+// and puts it in its own box. The case it is for: attach screenshots on the phone, then type the prompt around
+// them on the desktop, or start an answer on one device and finish it on the other. An attachment is a path in
+// the draft, so it travels with the text.
+//
+// A page that may not write drafts (a remote session limited to reading and answering, which the server
+// refuses `setSharedDraft`) takes them and sends none, so its picks are not a refusal apiece in its audit
+// trail; once it may, the next settle sends what it holds (`setWritable`).
 //
 // Four rules keep two devices from fighting over one box:
 //  - AN EDIT HERE BEATS A WRITE FROM ELSEWHERE THAT CROSSES IT. While this page has an edit waiting to go or
@@ -54,6 +59,7 @@ export class SharedDraftSync {
   private restoring = new Map<string, number>()
   private applying = false
   private ready = false
+  private writable = true
   private reconciling: Promise<void> | null = null
   private unsubscribe: (() => void) | null = null
 
@@ -74,6 +80,13 @@ export class SharedDraftSync {
     if (this.unsubscribe) return
     this.unsubscribe = this.drafts.subscribe((adopted) => this.localChanged(adopted))
     void this.reconcile()
+  }
+
+  /** Whether this page may write drafts (api/sharedDraftSync.ts keeps it current). Turning it on settles at once. */
+  setWritable(writable: boolean): void {
+    if (this.writable === writable) return
+    this.writable = writable
+    if (writable) void this.reconcile()
   }
 
   stop(): void {
@@ -186,8 +199,8 @@ export class SharedDraftSync {
     }
   }
 
-  // Runs on EVERY keystroke in EVERY prompt box, reply boxes included, so it allocates nothing and does a
-  // string compare per shared key, of which there are a handful.
+  // Runs on EVERY keystroke in EVERY box, so it allocates nothing and does a string compare per draft, of which
+  // a browser keeps at most 80 (drafts.ts).
   private localChanged(adopted: boolean): void {
     if (this.applying || !this.ready) return
     const entries = this.drafts.getSnapshot().entries
@@ -226,6 +239,12 @@ export class SharedDraftSync {
       const timer = pending.get(key)
       if (timer) clearTimeout(timer)
       pending.delete(key)
+    }
+    // Not allowed to write: the edit stays here, unsynced, and the settle that `setWritable` runs works out
+    // afresh what goes, a copy to hand back included.
+    if (!this.writable) {
+      this.restoring.delete(key)
+      return
     }
     if (this.inFlight.has(key)) {
       // One write per key on the wire at a time, so the server takes them in the order they were typed.

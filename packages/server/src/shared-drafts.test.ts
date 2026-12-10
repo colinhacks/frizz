@@ -70,3 +70,26 @@ test("the shared draft store holds no more than a browser does, forgetting the s
   assert.equal(kept.includes("followup:p:restored:s"), false)
   assert.equal(kept.includes("followup:p:t0:s"), true)
 })
+
+test("cleared boxes are counted apart, so a day of sends and answers never pushes out a draft still being written", () => {
+  let now = 1_000
+  const store = new SharedDraftStore(() => now)
+  store.set("followup:p:writing:s", "half a reply", "desktop") // the stalest row of all
+  for (let i = 0; i < 250; i++) {
+    now++
+    store.set(`question:p:t:q${i}:root`, "", "phone")
+  }
+  const rows = store.list()
+  assert.equal(rows.find((d) => d.key === "followup:p:writing:s")?.value, "half a reply")
+  assert.equal(rows.filter((d) => !d.value).length, 200)
+  assert.equal(rows.some((d) => d.key === "question:p:t:q49:root"), false, "the stalest clears go")
+  assert.equal(rows.some((d) => d.key === "question:p:t:q50:root"), true)
+  // A clear that gets words again counts as a draft once more.
+  store.set("question:p:t:q249:root", "typed again", "phone")
+  for (let i = 0; i < 80; i++) {
+    now++
+    store.set(`followup:p:t${i}:s`, "x", "o")
+  }
+  assert.equal(store.list().filter((d) => d.value).length, 80)
+  assert.equal(store.list().some((d) => d.key === "followup:p:writing:s"), false, "past 80 drafts with words, the stalest goes")
+})

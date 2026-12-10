@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { SetSharedDraftInput } from "@frizz/shared"
 import { SharedDraftStore } from "../../../server/src/shared-drafts.ts"
-import { DraftStore } from "./drafts.ts"
-import { SharedDraftSync } from "./sharedDrafts.ts"
+import { DraftStore, draftKey } from "./drafts.ts"
+import { isSharedDraftKey, SharedDraftSync } from "./sharedDrafts.ts"
 
 class MemoryStorage {
   values = new Map<string, string>()
@@ -79,26 +79,61 @@ test("an edit on one device shows up in the other device's new-thread box", asyn
   assert.equal(phone.drafts.get(KEY), "")
 })
 
-test("a thread's prompt box is shared too, and an inline comment or a question's answer is not", async () => {
+test("a thread's box, its pending inline comments and a half-typed answer all reach the other device", async () => {
   const server = new FakeServer()
   const phone = server.page("phone")
   const desktop = server.page("desktop")
   phone.sync.start()
   desktop.sync.start()
   await settle()
-  const reply = "followup:%2Frepo:fix-auth:s1"
-  phone.drafts.set(reply, "Also check the phone layout")
-  phone.drafts.set("adopt:%2Frepo:outside", "Take this one over")
-  phone.drafts.set("comments:%2Frepo:fix-auth", "[]")
-  phone.drafts.set("question:%2Frepo:fix-auth:q1:0", "an answer")
+  const typed = {
+    "followup:%2Frepo:fix-auth:s1": "Also check the phone layout",
+    "adopt:%2Frepo:outside": "Take this one over",
+    "comments:%2Frepo:fix-auth": '[{"quote":"the header","note":"too tall"}]',
+    "question:%2Frepo:fix-auth:q1:root": "an answer started on the phone",
+    "question:%2Frepo:fix-auth:q1:root:picks": "1",
+    "answer:%2Frepo:fix-auth:s1:m7:0": "an answer to a question in a message",
+    "interaction:%2Frepo:p1:fix-auth:s1:0:i3:notes": "a note for the agent's prompt",
+  }
+  for (const [key, value] of Object.entries(typed)) phone.drafts.set(key, value)
   await settle()
-  assert.equal(desktop.drafts.get(reply), "Also check the phone layout")
-  assert.equal(desktop.drafts.get("adopt:%2Frepo:outside"), "Take this one over")
-  assert.deepEqual(server.writes.map((w) => w.key).sort(), ["adopt:%2Frepo:outside", reply])
-  // A send from the thread clears its box on every device.
-  desktop.drafts.set(reply, "")
+  for (const [key, value] of Object.entries(typed)) assert.equal(desktop.drafts.get(key), value, key)
+  // A send, or an answer going in, clears the box on every device.
+  desktop.drafts.set("followup:%2Frepo:fix-auth:s1", "")
+  desktop.drafts.set("question:%2Frepo:fix-auth:q1:root", "")
   await settle()
-  assert.equal(phone.drafts.get(reply), "")
+  assert.equal(phone.drafts.get("followup:%2Frepo:fix-auth:s1"), "")
+  assert.equal(phone.drafts.get("question:%2Frepo:fix-auth:q1:root"), "")
+})
+
+test("every draft a page keeps is shared between devices", () => {
+  // A new kind of draft that stays on one device is the bug this feature exists to end: add it to
+  // SHARED_DRAFT_KEY in @frizz/shared (and nothing secret ever belongs in a draft).
+  for (const [kind, make] of Object.entries(draftKey) as Array<[string, (...args: string[]) => string]>) {
+    const key = make(...Array.from({ length: Math.max(make.length, 7) }, (_, i) => `x${i}`))
+    assert.ok(isSharedDraftKey(key), `${kind} drafts (${key}) stay on one device`)
+  }
+})
+
+test("a page that may not write drafts takes them and sends none, then sends what it holds once it may", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  const phone = server.page("phone")
+  phone.sync.setWritable(false)
+  desktop.sync.start()
+  phone.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "from the desktop")
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "from the desktop")
+  const picks = "question:%2Frepo:fix-auth:q1:root:picks"
+  phone.drafts.set(picks, "1")
+  await wait(20)
+  assert.deepEqual(server.writes.map((w) => w.origin), ["desktop"], "the limited page wrote nothing")
+  phone.sync.setWritable(true)
+  await settle()
+  await settle()
+  assert.equal(desktop.drafts.get(picks), "1")
 })
 
 test("a page that never started sharing neither reads, takes nor sends drafts", async () => {
@@ -477,16 +512,20 @@ test("typing that never pauses still reaches the other device, at most once per 
   assert.equal(desktop.drafts.get(KEY), text)
 })
 
-test("typing in a box that is not shared neither sends anything nor holds back a shared draft", async () => {
+test("typing in one box neither holds back another box's draft nor sends before its own pause", async () => {
   const server = new FakeServer()
   const phone = server.page("phone", undefined, 40, 1000)
   phone.sync.start()
   await settle()
+  const answer = "question:%2Frepo:fix-auth:q1:root"
   phone.drafts.set(KEY, "new thread")
   for (let i = 0; i < 8; i++) {
-    phone.drafts.set("question:%2Frepo:fix-auth:q1:0", "answer".repeat(i + 1))
+    phone.drafts.set(answer, "answer".repeat(i + 1))
     await wait(10)
   }
-  await wait(30) // 40ms after the new-thread edit, not after the last answer keystroke
-  assert.deepEqual(server.writes.map((w) => w.value), ["new thread"])
+  // 40ms after the new-thread edit, not after the last answer keystroke; the answer is still mid-burst.
+  assert.deepEqual(server.writes.map((w) => w.key), [KEY])
+  await wait(60)
+  assert.deepEqual(server.writes.map((w) => w.key), [KEY, answer])
+  assert.equal(server.writes[1]?.value, "answer".repeat(8))
 })

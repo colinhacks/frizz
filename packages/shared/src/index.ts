@@ -8875,15 +8875,18 @@ const BoardDeltaEvent = z.object({
   patches: z.array(z.object({ id: ThreadSlug, ops: z.array(z.array(z.unknown())) })).optional(),
 })
 
-// THE PROMPT BOXES, SHARED BETWEEN DEVICES. A draft lives in each browser's localStorage (web lib/drafts.ts),
-// so words typed on the phone never reached the desktop. The new-thread box's draft and each thread's own
-// prompt box are also held by the server (server shared-drafts.ts) and pushed over every open socket, so the
-// phone can attach screenshots and the desktop type the prompt around them. Attachments are already files on
-// this machine and ride the draft as paths, so the text is all that has to travel. Only these keys: the
-// new-thread box (`dispatch:`), a thread's box (`followup:`), and the same box on a session Frizz has not
-// adopted yet (`adopt:`). Inline comments and question answers stay on their device.
+// EVERY HALF-TYPED INPUT, SHARED BETWEEN DEVICES. A draft lives in each browser's localStorage (web
+// lib/drafts.ts), so words typed on the phone never reached the desktop. Every draft is also held by the server
+// (server shared-drafts.ts) and pushed over every open socket, so the phone can attach screenshots and the
+// desktop type the prompt around them, or an answer started on one device be finished on the other.
+// Attachments are already files on this machine and ride the draft as paths, so the text is all that has to
+// travel. The keys are web lib/drafts.ts `draftKey`'s, and its test fails on a kind this rule leaves out: the
+// new-thread box (`dispatch:`), a thread's box and its ⌘I excerpts (`followup:`), the same box on a session
+// Frizz has not adopted yet (`adopt:`), pending inline comments (`comments:`), the answers typed under a
+// question in a message (`answer:`), an agent's prompt's text fields (`interaction:`, never a secret one,
+// which is never stored), and a question card's text, picks and edited mark (`question:`).
 export const SHARED_DRAFT_MAX_CHARS = 200_000
-export const SHARED_DRAFT_KEY = /^(dispatch|followup|adopt):/
+export const SHARED_DRAFT_KEY = /^(dispatch|followup|adopt|comments|answer|interaction|question):/
 export const SharedDraftKey = z.string().min(1).max(512).regex(SHARED_DRAFT_KEY)
 export const SharedDraft = z.object({
   key: SharedDraftKey,

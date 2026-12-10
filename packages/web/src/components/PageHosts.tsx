@@ -3,6 +3,7 @@ import { LightboxHost } from "./lazySurfaces.tsx"
 import { Toaster } from "./Toaster.tsx"
 import { useKeyboardPanGuard } from "../lib/touchPanGuard.ts"
 import { useEdgeSwipePassThrough } from "../lib/edgeSwipe.ts"
+import { useSharedDraftWrites } from "../api/sharedDraftSync.ts"
 
 // THE HOSTS EVERY PAGE MOUNTS, in one place. The router has two shells — the layout around the grid and
 // the boards (RootLayout), and the full-screen thread page, which sits outside that layout because it
@@ -18,6 +19,8 @@ export function PageHosts() {
   // A drag in from the screen's edge is the browser's Back, and a phone surface's scroll lock must not
   // cancel it (lib/edgeSwipe). Passive window capture listeners.
   useEdgeSwipePassThrough()
+  // Drafts are shared between devices, written only where the session may write them (api/sharedDraftSync).
+  useSharedDraftWrites()
   return (
     <>
       {/* `showToast` from anywhere needs somewhere to render: the grid is where a bad project URL lands,
