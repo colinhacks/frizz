@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react"
 import type { PresencePhase } from "../../lib/presence.ts"
 
 /**
@@ -7,56 +7,228 @@ import type { PresencePhase } from "../../lib/presence.ts"
  * frame and dropped it in the next, so everything under it jumped (2026-12-10: "make the toggle state transition
  * smooth with a pretty transition").
  *
- * The body mounts when it opens and stays mounted through its close, so the exit can play; once it has
- * played the body goes, and a closed fold is the empty `hidden` element `aria-controls` points at. A fold
- * that is open on its first render draws in place, and one that opens again mid-close reverses from
- * wherever it got to. The frame's own box carries nothing: a margin, pad or border on the row it clips
- * would hold that much open at 0fr and then snap shut, so the body and its spacing go inside `children`.
+ * NOTHING RUNS PER FRAME. The first cut grew the body's height (a 0fr → 1fr grid), and the transcript is
+ * virtualized: every frame of growth was a resize its rows are measured by, so each one re-rendered the
+ * transcript in React. On a phone that was well under 30fps (2026-12-10: "It needs to be performant on
+ * mobile, that's our benchmark"; traced at 4x CPU, 225ms of React in a 300ms open). Now the layout changes
+ * ONCE, at the start, and the motion is all compositor work:
  *
- * Settled when its OWN transitions finish, read off the animations as PresenceFrame and a question's
- * follow-up row read theirs, and at once when there are none, which is what reduced motion leaves.
+ *   - the body takes its full height (or, closing, leaves the flow) in one step, so the transcript measures
+ *     it once;
+ *   - the body is revealed top-down by a clip, and fades;
+ *   - whatever moved because of it slides from where it was drawn to where it now is (FLIP): the content
+ *     after the body in its own row, the transcript rows below (repositioned by the virtualizer a frame or two
+ *     later, so they are caught as their `transform` changes), and every row when the transcript scrolled to
+ *     follow its tail. Each slide runs on `translate`, on the body's own clock and curve, so the clip's edge
+ *     and the top of what follows travel together.
+ *
+ * Measured at 4x CPU on a phone-sized stack (2026-12-10): the slides run on the compositor, the clip repaints
+ * only the body, and the main-thread work left in the open is what the instant open did too (the body's
+ * mount and the transcript settling after one measure).
+ *
+ * The body mounts when it opens and stays mounted through its close, so the exit can play; once it has played
+ * the body goes, and a closed fold is the empty `hidden` element `aria-controls` points at. A fold that is open
+ * on its first render draws in place. One that turns round mid-motion goes back from where it had got to.
+ * Reduced motion: no motion at all, the body simply appears and goes.
  */
+const ENTER = { duration: 240, easing: "cubic-bezier(0.2, 0, 0, 1)" }
+const LEAVE = { duration: 180, easing: "cubic-bezier(0.4, 0, 0.2, 1)" }
+
+// The clip opens only at the bottom: the other three edges sit far outside the body, so nothing that paints past
+// its box (a focus ring, a shadow) is cut while it moves. `hidden` is the share of the body's height cut away.
+const clip = (hidden: number) => `inset(-1000px -1000px ${(hidden * 100).toFixed(3)}% -1000px)`
+
+type Place = { el: Element; top: number }
+type Snapshot = { places: Place[]; scrollTop: number; atTail: boolean; height: number; hidden: number }
+
+const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches
+
+function scrollerOf(el: Element): HTMLElement | null {
+  for (let node = el.parentElement; node; node = node.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(node).overflowY)) return node
+  }
+  return null
+}
+
+// What is drawn after the fold and can move when it opens or closes: the later siblings of the fold and of each
+// of its ancestors, up to the transcript row it sits in (the rows after that one are the virtualizer's, caught
+// as it moves them) or, outside a transcript, up to the scroller.
+function followers(fold: Element, boundary: Element | null): Element[] {
+  const out: Element[] = []
+  for (let node: Element | null = fold; node && node !== boundary && node.parentElement; node = node.parentElement) {
+    for (let next = node.nextElementSibling; next; next = next.nextElementSibling) out.push(next)
+  }
+  return out
+}
+
+const rowOf = (el: Element) => el.closest("[data-transcript-row-key]")
+const translateYOf = (style: string | null) => Number(/translateY\((-?[\d.]+)px\)/.exec(style ?? "")?.[1] ?? NaN)
+
 export function Fold({ open, id, children }: {
   open: boolean
   id: string
   children: ReactNode
 }): ReactElement {
   const ref = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState(open)
   const [phase, setPhase] = useState<PresencePhase>("static")
-  // Phased during render, so the frame that opens a fold already draws it entering, and the one that closes
-  // it already draws it leaving.
+  const snapshot = useRef<Snapshot | null>(null)
+  const reveal = useRef<Animation | null>(null)
+  const slides = useRef<Animation[]>([])
+
+  // Where everything after the fold is drawn NOW, read in the render that changes it, before React touches the
+  // page. Read off the screen, running slides included, so a fold that turns round starts each from where it is.
+  const snap = () => {
+    const fold = ref.current
+    if (!fold || reducedMotion()) return (snapshot.current = null)
+    const scroller = scrollerOf(fold)
+    // How much of the body is cut away right now: its opacity runs with the clip.
+    const inner = innerRef.current
+    const hidden = drawn && inner ? 1 - Number(getComputedStyle(inner).opacity) : 1
+    snapshot.current = {
+      places: followers(fold, rowOf(fold) ?? scroller).map((el) => ({ el, top: el.getBoundingClientRect().top })),
+      scrollTop: scroller?.scrollTop ?? 0,
+      atTail: !!scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 30,
+      height: fold.getBoundingClientRect().height,
+      hidden,
+    }
+  }
   if (open && !drawn) {
+    snap()
     setDrawn(true)
     setPhase("entering")
   } else if (open && phase === "leaving") {
+    snap()
     setPhase("entering")
   } else if (!open && drawn && phase !== "leaving") {
+    snap()
     setPhase("leaving")
   }
-  useEffect(() => {
-    const el = ref.current
-    if (phase === "static" || !el) return
+
+  useLayoutEffect(() => {
+    const fold = ref.current
+    const inner = innerRef.current
+    if (phase === "static" || !fold || !inner) return
     let current = true
-    const running = typeof el.getAnimations === "function" ? el.getAnimations() : []
     const settle = () => {
       if (!current) return
       if (phase === "leaving") setDrawn(false)
       setPhase("static")
     }
-    // A cancelled transition settles it too. A reversal cancels one, but that has already re-run this effect,
-    // so `current` drops it. Anything else that cancels one (the transcript moving the row's node, which takes
-    // it out of the document and back) would otherwise leave the fold mid-motion for good, clipped and, on its
-    // way out, still drawn.
-    void Promise.all(running.map((animation) => animation.finished)).then(settle, settle)
+    const before = snapshot.current
+    snapshot.current = null
+    for (const slide of slides.current) slide.cancel()
+    slides.current = []
+    reveal.current?.cancel()
+    reveal.current = null
+    if (!before) {
+      settle()
+      return () => { current = false }
+    }
+
+    const timing = phase === "leaving" ? LEAVE : ENTER
+    const to = phase === "leaving" ? 1 : 0
+    const animation = inner.animate(
+      [{ clipPath: clip(before.hidden), opacity: 1 - before.hidden }, { clipPath: clip(to), opacity: 1 - to }],
+      { duration: timing.duration * Math.abs(to - before.hidden), easing: timing.easing, fill: "forwards" },
+    )
+    reveal.current = animation
+    // One slide: `offset` px back to where it was drawn, then home, ADDED to the element's own transform (the
+    // virtualizer places its rows with one), on the reveal's clock. The reveal starts when it is first drawn,
+    // not now: the first frame waits on the body's mount and its one measure, and a clock started before that
+    // would open with a jump. Those made here start with it; one made later (a row the virtualizer moved a
+    // frame on) joins it where it has got to.
+    //
+    // On `translate`, not `transform`: the virtualizer places each row with `transform`, and the two compose.
+    // Replaced, never ADDED to (`composite: "add"`): Chrome runs an added animation on the main thread, which is
+    // the thread the transcript's own settling keeps busy for the first frames. An element moved twice (a row the
+    // virtualizer moved, then covered for the tail's scroll) gets one slide for the sum.
+    const offsets = new Map<Element, { from: number; slide: Animation }>()
+    const slide = (el: Element, offset: number) => {
+      if (Math.abs(offset) < 0.5) return
+      const prior = offsets.get(el)
+      prior?.slide.cancel()
+      const from = (prior?.from ?? 0) + offset
+      const s = el.animate([{ translate: `0 ${from}px` }, { translate: "0 0" }], { duration: animation.effect?.getTiming().duration as number, easing: timing.easing })
+      if (animation.startTime !== null) s.startTime = animation.startTime
+      offsets.set(el, { from, slide: s })
+      slides.current.push(s)
+    }
+
+    const scroller = scrollerOf(fold)
+    const frame = scroller?.getBoundingClientRect() ?? { top: 0, bottom: innerHeight }
+    for (const { el, top } of before.places) {
+      if (!el.isConnected) continue
+      const box = el.getBoundingClientRect()
+      // Only what is on screen before or after: a slide below the fold of the page is work nobody sees.
+      const visible = (y: number) => y < frame.bottom && y + box.height > frame.top
+      if (visible(top) || visible(box.top)) slide(el, top - box.top)
+    }
+
+    // The transcript's rows below this one, moved by the virtualizer once it has measured the new height, and the
+    // scroll the transcript makes to follow its tail. Both arrive a frame or two after this; until the reveal
+    // ends, each move is slid from where it was.
+    const transcript = fold.closest("[data-virtualized-transcript]")
+    const watch = transcript && new MutationObserver((records) => {
+      for (const record of records) {
+        const row = record.target as HTMLElement
+        if (row.parentElement !== transcript) continue
+        const was = translateYOf(record.oldValue)
+        const now = translateYOf(row.style.transform)
+        if (Number.isFinite(was) && Number.isFinite(now)) slide(row, was - now)
+      }
+    })
+    if (transcript) watch!.observe(transcript, { attributes: true, attributeFilter: ["style"], attributeOldValue: true, subtree: true })
+    // THE TAIL'S SCROLL, covered row by row and never on the transcript as a whole: a transform on the
+    // transcript is overflow, so it grew the scroll height, the tail followed that, and the two chased each other
+    // for frames. Each row slid back to where it was drawn stays inside the transcript's height, which this
+    // opening grew (or, closing, the scroll shrank with it). Only the scroll this fold caused is covered: the
+    // reader was at the tail, and no more than the height the body added or took away. A correction the
+    // transcript makes for anything else (a row above measured) is its own, and is drawn as it lands.
+    let scrollTop = before.scrollTop
+    let owed = transcript && before.atTail ? fold.getBoundingClientRect().height - before.height : 0
+    let reader = false
+    const readerMoved = () => { reader = true }
+    const onScroll = () => {
+      if (!scroller || !transcript || reader) return
+      const moved = scroller.scrollTop - scrollTop
+      scrollTop = scroller.scrollTop
+      const take = owed > 0 ? Math.min(Math.max(moved, 0), owed) : Math.max(Math.min(moved, 0), owed)
+      if (Math.abs(take) < 0.5) return
+      owed -= take
+      for (const row of transcript.children) slide(row, take)
+    }
+    scroller?.addEventListener("scroll", onScroll, { passive: true })
+    for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller?.addEventListener(type, readerMoved, { passive: true })
+    // The scroll that follows the tail can land in this same frame, before the listener could see it.
+    onScroll()
+
+    // A cancelled reveal settles too: a reversal cancels it, but that has already re-run this effect, so `current`
+    // drops it; anything else (the node taken out of the document and put back) would leave the fold mid-motion.
+    void animation.finished.then(settle, settle)
     return () => {
       current = false
+      watch?.disconnect()
+      scroller?.removeEventListener("scroll", onScroll)
+      for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) scroller?.removeEventListener(type, readerMoved)
     }
   }, [phase])
-  if (!drawn) return <div id={id} hidden />
+
+  // At rest the body wears nothing: the reveal's forwards fill is dropped, so no clip outlives the motion.
+  useEffect(() => {
+    if (phase !== "static") return
+    reveal.current?.cancel()
+    reveal.current = null
+  }, [phase])
+  useEffect(() => () => {
+    for (const slide of slides.current) slide.cancel()
+  }, [])
+
+  if (!drawn) return <div ref={ref} id={id} hidden />
   return (
     <div ref={ref} id={id} data-fold={phase} aria-hidden={phase === "leaving" || undefined} className="fold">
-      <div>{children}</div>
+      <div ref={innerRef}>{children}</div>
     </div>
   )
 }

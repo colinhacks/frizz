@@ -59,6 +59,12 @@ const stored = (page: Page) => page.evaluate(() => {
 }) as Promise<Stored[]>
 
 /** Wheel an element to the middle of its transcript, as a reader does (a thread at rest still follows its tail). */
+/** Until every disclosure under `scope` has finished opening or closing (ui/Fold): a row clicked while the
+ *  body above it is still unfolding has moved by the time the click lands. */
+async function unfolded(page: Page, scope: string): Promise<void> {
+  await page.waitForFunction((sel) => !document.querySelector(`${sel} .fold:not([data-fold="static"])`), { timeout: 5000 }, scope)
+}
+
 async function inView(page: Page, selector: string): Promise<void> {
   for (let i = 0; i < 40; i++) {
     const at = await page.$eval(selector, (el) => {
@@ -115,8 +121,7 @@ test("a settled turn's changed files: one row, one card per file, and a comment 
     // 2. OPEN: one card per file, in the order the turn first touched them, each shut.
     await page.click(toggle)
     await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .frizz-diff`).length === 2, { timeout: 5000 }, row)
-    // The list unfolds (ui/Fold): a pointer aimed at a card before it settles lands where the card was.
-    await page.waitForFunction((sel) => !document.querySelector(`${sel} .fold:not([data-fold="static"])`), { timeout: 5000 }, row)
+    await unfolded(page, row)
     const files = await page.$$eval(`${row} .frizz-diff-file button`, (els) => els.map((el) => el.getAttribute("title") ?? ""))
     assert.deepEqual(files.map((f) => f.replace(/^.*\/(src\/)/, "$1")), ["src/resolver.ts", "src/cache.ts"])
     assert.equal(await page.$$eval(`${row} [data-diff-edit]`, (els) => els.length), 0, "every card starts shut")
@@ -152,6 +157,7 @@ test("a settled turn's changed files: one row, one card per file, and a comment 
     await page.click(`${surface} [data-wake-divider="stretch-fold"]`)
     const original = `${surface} [data-diff-edit="${againKey}"][data-diff-msg="${againMsg}"]:not([data-turn-changes] *)`
     await page.waitForSelector(`${original} [data-diff-row="4"][data-comment]`, { timeout: 5000 })
+    await unfolded(page, surface)
     // The same line, commented on the original card: the same record but for its words.
     const onOriginal = `${original} [data-diff-row="4"] [data-diff-gutter]`
     await inView(page, onOriginal)
@@ -219,8 +225,10 @@ test("an edit after prose in its message: a comment in the list stands where one
     await page.waitForSelector(row, { timeout: 30_000 })
     await page.click(`${row} > button`)
     await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .frizz-diff`).length === 2, { timeout: 5000 }, row)
+    await unfolded(page, row)
     await page.click(`${row} .frizz-diff-header button[aria-expanded="false"]`)
     await page.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-diff-edit]`).length === 2, { timeout: 5000 }, row)
+    await unfolded(page, row)
     const [, again] = await groups(page, row)
     const [againKey, againMsg] = again.split("@")
     // The list's copy is told where its edit stands, from the words before it.
@@ -237,6 +245,7 @@ test("an edit after prose in its message: a comment in the list stands where one
     // The card in its message opens itself for the pending comment; the same line, commented there.
     const original = `${surface} [data-diff-edit="${againKey}"][data-diff-msg="${againMsg}"]:not([data-turn-changes] *)`
     await page.waitForSelector(`${original} [data-diff-row="4"][data-comment]`, { timeout: 5000 })
+    await unfolded(page, surface)
     const onOriginal = `${original} [data-diff-row="4"] [data-diff-gutter]`
     await inView(page, onOriginal)
     await page.click(onOriginal)
@@ -310,9 +319,11 @@ test("on a phone, the row opens onto the files and a tapped line takes a comment
     await shot("collapsed")
     await tap(`${row} > button`)
     await page.waitForFunction((sel) => document.querySelectorAll(`${sel} .frizz-diff`).length === 2, { timeout: 5000 }, row)
+    await unfolded(page, row)
     await shot("expanded")
     await tap(`${row} .frizz-diff-header button[aria-expanded="false"]`)
     await page.waitForFunction((sel) => document.querySelectorAll(`${sel} [data-diff-edit]`).length === 2, { timeout: 5000 }, row)
+    await unfolded(page, row)
     const [, again] = await groups(page, row)
     const [againKey, againMsg] = again.split("@")
     await tap(`${row} [data-diff-edit="${againKey}"] [data-diff-row="4"] [data-diff-gutter]`)
