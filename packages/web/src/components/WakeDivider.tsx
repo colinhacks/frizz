@@ -249,11 +249,11 @@ function DividerAge({ at, wideOnly }: { at?: string; wideOnly?: boolean }) {
   const now = useNowMs()
   const age = compactAge(at, now)
   if (!age) return null
-  const leaves = wideOnly ? ` ${WAKE_DIVIDER_WIDE_ONLY}` : ""
+  const leaves = wideOnly ? WAKE_DIVIDER_WIDE_ONLY : ""
   return (
     <>
-      <span aria-hidden="true" className={`shrink-0 opacity-50${leaves}`}>·</span>
-      <span title={messageStamp(at) ?? undefined} className={`shrink-0 tabular-nums${leaves}`}>{age}</span>
+      <span aria-hidden="true" className={`shrink-0 opacity-50 ${leaves}`}>·</span>
+      <span title={messageStamp(at) ?? undefined} className={`shrink-0 tabular-nums ${leaves}`}>{age}</span>
     </>
   )
 }
