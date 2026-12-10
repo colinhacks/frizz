@@ -110,8 +110,11 @@ export class SharedDraftSync {
         this.synced.set(key, mine)
         continue
       }
+      // No row at all (a clear is a row): the server never had this key, or restarted and forgot it. Whatever
+      // this page holds goes back, even when it matched what the server held before the restart.
       const known = this.synced.get(key)
-      const editedHere = known !== undefined ? mine !== known : !server || (local?.touchedAt ?? 0) > server.updatedAt
+      const editedHere = !server || (known !== undefined ? mine !== known : (local?.touchedAt ?? 0) > server.updatedAt)
+      if (!server) this.synced.delete(key) // what it held before a restart is not what it holds now
       if (editedHere) this.schedule(key, 0)
       else if (server) this.take(server)
     }
@@ -144,13 +147,16 @@ export class SharedDraftSync {
     if (this.applying || !this.ready) return
     const entries = this.drafts.getSnapshot().entries
     for (const key in entries) if (isSharedDraftKey(key)) this.edited(key, entries[key]!.value)
-    for (const key of this.synced.keys()) if (!(key in entries)) this.edited(key, "")
+    // A box emptied (a send clears it) has no entry left. Every key this page has looked at is checked, not
+    // only the acknowledged ones: a clear while the box's FIRST write is on the wire has no acknowledgement yet.
+    for (const key of this.lastLocal.keys()) if (!(key in entries)) this.edited(key, "")
   }
 
   private edited(key: string, value: string): void {
     if (this.lastLocal.get(key) === value) return
     this.lastLocal.set(key, value)
-    if (value !== (this.synced.get(key) ?? "") || this.timers.has(key)) this.schedule(key, this.delayMs)
+    // While another value is waiting or on the wire, a return to the acknowledged one is news too.
+    if (value !== (this.synced.get(key) ?? "") || this.busy(key)) this.schedule(key, this.delayMs)
   }
 
   private schedule(key: string, delay: number): void {
@@ -191,6 +197,12 @@ export class SharedDraftSync {
     if (sent) {
       this.synced.set(key, sent.value)
       this.seen.set(key, Math.max(this.seen.get(key) ?? 0, sent.updatedAt))
+      // The box moved on while this write was out (a send cleared it, say) and nothing is queued: send that too.
+      if (!this.timers.has(key) && this.drafts.get(key) !== sent.value) {
+        this.held.delete(key)
+        this.schedule(key, 0)
+        return
+      }
     }
     const held = this.held.get(key)
     if (!held || this.busy(key)) return

@@ -153,3 +153,53 @@ test("typing in a reply box neither sends anything nor holds back the new-thread
   await wait(30) // 40ms after the new-thread edit, not after the last reply keystroke
   assert.deepEqual(server.writes.map((w) => w.value), ["new thread"])
 })
+
+test("a send made while the box's first write is still out clears the other device too", async () => {
+  const server = new FakeServer()
+  let release!: () => void
+  const slow = new Promise<void>((resolve) => { release = resolve })
+  const setSharedDraft = server.api.setSharedDraft
+  let calls = 0
+  server.api.setSharedDraft = async (input) => {
+    if (calls++ === 0) await slow // the first acknowledgement is late
+    return setSharedDraft(input)
+  }
+  const phone = server.page("phone")
+  const desktop = server.page("desktop")
+  phone.sync.start()
+  desktop.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "Fix the header")
+  await settle() // the write is out, unanswered
+  phone.drafts.set(KEY, "") // the prompt is sent, and the box cleared
+  await settle()
+  release()
+  await settle()
+  await settle()
+  assert.equal(server.drafts.get(KEY)?.value, "", "the clear followed the late write")
+  assert.equal(desktop.drafts.get(KEY), "", "so the desktop cannot send the same words again")
+})
+
+test("an open page hands its draft back to a server that restarted, unless the new server holds a clear", async () => {
+  let server = new FakeServer()
+  const drafts = new DraftStore(new MemoryStorage())
+  const sync = new SharedDraftSync(drafts, () => server.api, "desktop", 0)
+  server.pages.push(sync)
+  sync.start()
+  await settle()
+  drafts.set(KEY, "kept across the restart")
+  await settle()
+  assert.equal(server.drafts.get(KEY)?.value, "kept across the restart")
+
+  server = new FakeServer() // the same open page, a new server holding nothing
+  server.pages.push(sync)
+  await sync.reconcile()
+  await settle()
+  assert.equal(server.drafts.get(KEY)?.value, "kept across the restart")
+
+  // Another device cleared the box on the new server before this page reconnected: the clear stands.
+  server.drafts.set(KEY, { key: KEY, value: "", updatedAt: ++server.clock, origin: "phone" })
+  await sync.reconcile()
+  await settle()
+  assert.equal(drafts.get(KEY), "")
+})

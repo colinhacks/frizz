@@ -76,6 +76,10 @@ const PROBE_MAX_MS = 60_000
 
 let qc: QueryClient | null = null
 const feeds = new Map<string, ProjectFeed>()
+// The ONE feed whose connection carries the shared new-thread draft (lib/sharedDrafts.ts): the Console opens a
+// connection per project, and each would otherwise carry every draft change once more. Handed to a surviving
+// feed when its project leaves the Console (setConsoleProjects).
+let draftCarrier: ProjectFeed | null = null
 let health: ReturnType<typeof setInterval> | null = null
 /** Is the Console holding the feed? Set by startConsoleFeed, cleared by stopConsoleFeed. */
 let active = false
@@ -190,8 +194,6 @@ export function dropProject(union: BoardSnapshot, project: string): void {
 
 class ProjectFeed {
   private ws: WebSocket | null = null
-  /** Does this connection carry the shared new-thread draft? One of the Console's does. */
-  private carriesDrafts = false
   // The seq of the board this project's threads on the merged board reflect, and the boot it counts in.
   // Kept across a dropped socket: the next hello resumes from them.
   private seq = -1
@@ -275,8 +277,8 @@ class ProjectFeed {
     this.tails.clear()
     // The shared new-thread draft (lib/sharedDrafts.ts) comes down ONE of the Console's connections, the first
     // project's, rather than once per project.
-    this.carriesDrafts = feeds.keys().next().value === this.project
-    const drafts = this.carriesDrafts ? sharedDraftSync.socketQuery : ""
+    draftCarrier ??= this
+    const drafts = draftCarrier === this ? sharedDraftSync.socketQuery : ""
     const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}${projectApiBase(this.project)}/ws${WS_PATCH_QUERY}${drafts}`)
     this.ws = sock
     this.protocolReady = false
@@ -414,6 +416,14 @@ class ProjectFeed {
     }
   }
 
+  /** Become the feed that carries the shared draft: reopen the connection asking for it. Its hello reconciles. */
+  carryDrafts(): void {
+    draftCarrier = this
+    if (this.closed || !this.ws) return // a feed with no socket asks when it next opens one
+    this.dropSocket()
+    this.connect()
+  }
+
   close(): void {
     this.closed = true
     this.dropSocket()
@@ -507,7 +517,7 @@ class ProjectFeed {
         this.becomeReady()
         this.resume.hello(msg.bootId)
         // A (re)connect may have missed draft pushes: settle the shared new-thread draft (lib/sharedDrafts.ts).
-        if (this.carriesDrafts) void sharedDraftSync.reconcile()
+        if (draftCarrier === this) void sharedDraftSync.reconcile()
         return true
       case "board-resync":
         this.resume.resync()
@@ -801,6 +811,10 @@ export function setConsoleProjects(projects: readonly string[]): void {
     feed.close()
     feeds.delete(project)
   }
+  if (draftCarrier && !feeds.has(draftCarrier.project)) {
+    draftCarrier = null
+    feeds.values().next().value?.carryDrafts()
+  }
   for (const project of wanted) {
     if (feeds.has(project)) continue
     const feed = new ProjectFeed(project)
@@ -863,6 +877,7 @@ export function stopConsoleFeed(): void {
   projectsKnown = false
   for (const feed of feeds.values()) feed.close()
   feeds.clear()
+  draftCarrier = null
   staged = null
   if (publishDeadline) clearTimeout(publishDeadline)
   publishDeadline = null
