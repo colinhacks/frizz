@@ -3174,6 +3174,8 @@ export function createBoard(
     const children = childrenByParent(rows)
     // …and every thread's steers still waiting on a reply, which the same line may name (awaitedThreads).
     const steers = storage.threadSteersBySlug()
+    // …and every thread's armed thread watches (`frizzctl watch-thread`), which the same line may name too.
+    const threadWatches = storage.armedThreadStatusWatchesBySlug()
     // …of which a steer to a thread here that has since been archived or deleted is no wait at all.
     const answerable = steerAnswerable(rows, new Set([storage.projectId, findByPathCached(project.dir)?.slug ?? storage.projectId]))
     const out: ThreadView[] = []
@@ -3229,7 +3231,7 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? []),
         runBook,
       ))
       if (inputs) archivedViews.set(row.slug, { inputs, view })

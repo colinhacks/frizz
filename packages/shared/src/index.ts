@@ -7242,12 +7242,69 @@ export const BOARD_WATCH_SETTLE_DEFAULT_MS = 2 * 60_000
 export const BOARD_WATCH_SETTLE_MAX_MS = 24 * 60 * 60_000
 /** Board watches one thread may hold. One per board is the use; a few allow an orchestrator over several. */
 export const BOARD_WATCH_MAX_ARMED = 8
+/** `--urgent-settle` when none is given (2026-12-10): how long a STUCK thread — a permission prompt, a usage
+ *  limit, a crash, a provider error — must stand before a board watch reports it. Never longer than the
+ *  watch's own `--settle`, which exists to give the human time on an ordinary card; a stuck thread is no
+ *  card the human is about to clear by themselves, so ten minutes of courtesy only delays the fix. */
+export const BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS = 30_000
+
+// ── WATCH EVENT CLASSES: one vocabulary for `watch-board --on` and `watch-thread --on` (2026-12-10) ─────
+// Both watchers read a thread through the same diff (server board-watch.ts diffThreads), so a class means
+// the same thing on either:
+//   rest     — the thread ended a turn and came to rest, whatever kind of rest: in the human's queue or not,
+//              a quiet park, a pinned thread's plain report, a rest on its fence alone.
+//   queued   — it came to rest in the human's QUEUE with something new to read (a card: a report, a done, a
+//              question, steps, a failure). A rest that is its fence alone is not news; nor is a pinned
+//              thread's plain report, which draws no card. What `watch-board` reported before 2026-12-10.
+//   done     — it signed off done.
+//   question — it registered a new question card, even mid-turn.
+//   steps    — it handed the human new `steps:`.
+//   stuck    — it stopped where only a person can move it: a permission prompt, a usage limit, a crash, a
+//              provider error.
+//   human    — the human (or a thread acting for them) moved it: wrote to it, answered or dismissed one of
+//              its questions, ticked one of its steps, snoozed it, or lifted a snooze early.
+//   archived — it was marked done (archived), or reopened.
+export const WATCH_EVENT_CLASSES = ["rest", "queued", "done", "question", "steps", "stuck", "human", "archived"] as const
+export type WatchEventClass = (typeof WATCH_EVENT_CLASSES)[number]
+/** What a board watch reports when `--on` is not given: exactly what it reported before `--on` existed. */
+export const BOARD_WATCH_DEFAULT_EVENTS: readonly WatchEventClass[] = ["queued", "question", "steps"]
+/** What a thread watch reports when `--on` is not given: everything that wants a reader, which is every
+ *  class but `rest` — a quiet park or a fence-alone rest is a turn ending with nothing to read. */
+export const THREAD_WATCH_DEFAULT_EVENTS: readonly WatchEventClass[] = ["queued", "done", "question", "steps", "stuck", "human", "archived"]
+
+/** Read an `--on` list: comma or space separated, case-blind; `all` is every class. The classes come back
+ *  in their canonical order, so two spellings of one set are one set. */
+export function parseWatchEvents(raw: string): { events: WatchEventClass[] } | { error: string } {
+  const words = raw.split(/[\s,]+/).map((w) => w.trim().toLowerCase()).filter(Boolean)
+  if (!words.length) return { error: "names no event — give one or more of " + WATCH_EVENT_CLASSES.join(", ") + ", or all" }
+  if (words.includes("all")) return { events: [...WATCH_EVENT_CLASSES] }
+  const unknown = words.filter((w) => !(WATCH_EVENT_CLASSES as readonly string[]).includes(w))
+  if (unknown.length) return { error: `${unknown.map((w) => `\`${w}\``).join(", ")} ${unknown.length === 1 ? "is not an event" : "are not events"} — give one or more of ${WATCH_EVENT_CLASSES.join(", ")}, or all` }
+  return { events: WATCH_EVENT_CLASSES.filter((c) => words.includes(c)) }
+}
+
+/** A stored `--on` list (comma separated) read back; anything unreadable is `fallback`. */
+export function storedWatchEvents(raw: string | null | undefined, fallback: readonly WatchEventClass[]): WatchEventClass[] {
+  if (!raw) return [...fallback]
+  const parsed = parseWatchEvents(raw)
+  return "events" in parsed ? parsed.events : [...fallback]
+}
 
 export const BoardWatchView = z.object({
   id: z.string(),
+  /** The watched board. On a watch over every board (`--all`) it is `{ slug: "*", name: "every board" }`. */
   board: z.object({ slug: z.string(), name: z.string() }).strict(),
+  /** `--all`: every board this Frizz serves, those opened later included. */
+  all: z.boolean().optional(),
   /** How long a change stands before it is reported, as a duration (`2m`). */
   settle: z.string(),
+  /** How long a STUCK thread stands before it is reported (BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS). Optional
+   *  only so an older server's reading parses. */
+  urgentSettle: z.string().optional(),
+  /** The event classes it reports (WATCH_EVENT_CLASSES). Optional only so an older server's reading parses. */
+  events: z.array(z.string()).optional(),
+  /** `--label`: only threads carrying this label. */
+  label: z.string().optional(),
   createdAt: z.string(),
   expiresAt: z.string(),
 }).strict()
@@ -7257,8 +7314,16 @@ export const AddOwnBoardWatchInput = z.object({
   slug: ThreadSlug,
   /** Another open project's board — its slug, id or registered name. Omitted ⇒ the watcher's own. */
   project: z.string().trim().min(1).optional(),
+  /** Every board this Frizz serves, those opened later included (2026-12-10). Not with `project`. */
+  all: z.boolean().optional(),
+  /** The event classes to report, as `parseWatchEvents` reads them. Default BOARD_WATCH_DEFAULT_EVENTS. */
+  on: z.string().trim().min(1).max(200).optional(),
   /** A DURATION (`10m`; parseAwaitingDurationRaw). Default BOARD_WATCH_SETTLE_DEFAULT_MS, clamped and reported. */
   settle: z.string().trim().min(1).max(16).optional(),
+  /** A DURATION for STUCK threads. Default BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS; never longer than `settle`. */
+  urgentSettle: z.string().trim().min(1).max(16).optional(),
+  /** Only threads carrying this label (thread-labels). */
+  label: z.string().trim().min(1).max(64).optional(),
   /** A DURATION, required. Clamped to BOARD_WATCH_FOR_MAX_MS and reported. */
   for: z.string().trim().min(1).max(16),
 }).strict()
@@ -7268,8 +7333,11 @@ export const AddOwnBoardWatchResult = z.object({
   id: z.string(),
   /** A watch on this board was already armed, and this is it, its settle and expiry unchanged. */
   alreadyArmed: z.boolean(),
-  /** What was asked and clamped: the raw `settle` / `for` the worker gave. */
-  clamped: z.object({ settle: z.string().optional(), for: z.string().optional() }).strict().optional(),
+  /** A watch on this board was already armed with other options, and it now has the ones asked for: same id,
+   *  a fresh `for` from now, and only what changes after the update is reported. */
+  updated: z.boolean().optional(),
+  /** What was asked and clamped: the raw `settle` / `urgentSettle` / `for` the worker gave. */
+  clamped: z.object({ settle: z.string().optional(), urgentSettle: z.string().optional(), for: z.string().optional() }).strict().optional(),
   watches: z.array(BoardWatchView),
 }).strict()
 export type AddOwnBoardWatchResult = z.infer<typeof AddOwnBoardWatchResult>
@@ -7283,47 +7351,74 @@ export type ListOwnBoardWatchesInput = z.infer<typeof ListOwnBoardWatchesInput>
 export const OwnBoardWatchesResult = z.object({ watches: z.array(BoardWatchView) }).strict()
 export type OwnBoardWatchesResult = z.infer<typeof OwnBoardWatchesResult>
 
-/** One thread's news in a `frizzctl watch-board` pass, passed from server `diffBoard` to the wake formatter. */
+/** One thread's news in a watch pass — `frizzctl watch-board` or `frizzctl watch-thread` — passed from the
+ *  server's diff (board-watch.ts diffThreads) to the wake formatters. */
 export interface BoardChange {
   slug: string
   title: string
+  /** The board the thread is on, as `--project` names it, on a watch over every board (`--all`). */
+  project?: string
+  /** The event classes this change belongs to (WATCH_EVENT_CLASSES), the watch's own `--on` among them. */
+  classes?: WatchEventClass[]
   /** It came to rest with a card in the human's queue: when, and what the card is. */
   rested?: { at: string; what: string }
+  /** It came to rest OUT of the queue (`rest` / `done`): when, and how — a park, a pinned report, a fence alone. */
+  turn?: { at: string; what: string }
+  /** It stopped where only a person can move it, in a clause, when no rest above already says so. */
+  stuck?: string
   /** Questions registered since the last report, by the worker's id when it gave one. */
   questions: { id: string; question: string }[]
   /** Steps handed to the human since the last report, still unticked. */
   steps: string[]
+  /** What the human did to it, one clause each ("the human answered question `merge-211`"). */
+  human?: string[]
+  /** It was archived, or reopened. */
+  archived?: "archived" | "reopened"
   /** The first line of its newest message, for the wake. */
   lastLine?: string
 }
 
+/** A duration ago, in the house grammar (`40s`, `12m`, `2h 35m`). */
+function watchAgo(nowMs: number, iso: string): string {
+  const s = Math.max(0, Math.round((nowMs - Date.parse(iso)) / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
+}
+
+/** What one change says, as the clauses a wake joins with `; `. Shared by both watchers' wakes. */
+export function watchChangeClauses(c: BoardChange, nowMs: number): string[] {
+  const what: string[] = []
+  if (c.rested) what.push(`came to rest in the human's queue ${watchAgo(nowMs, c.rested.at)} ago: ${c.rested.what}`)
+  else if (c.turn) what.push(`came to rest ${watchAgo(nowMs, c.turn.at)} ago: ${c.turn.what}`)
+  if (c.stuck) what.push(`is stuck: ${c.stuck}`)
+  for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
+  if (c.steps.length) {
+    // A rest's clause already counts its steps ("hands over 2 steps"), so it names them alone.
+    const named = c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")
+    const one = c.steps.length === 1
+    what.push(c.rested ? `${one ? "the step" : "the steps"}: ${named}` : `handed the human ${one ? "a step" : `${c.steps.length} steps`}: ${named}`)
+  }
+  for (const h of c.human ?? []) what.push(h)
+  if (c.archived) what.push(c.archived === "archived" ? "was marked done (archived)" : "was reopened")
+  return what
+}
+
 /** The wake a board watch sends for one pass's changes. Lives here beside `parseBoardWatchWake` so the
  *  chat always renders a hairline instead of falling through to the raw-prose card. `board` is how the
- *  watched board is named (typically `` `slug` ``), and `project` the `--project` a command for one of its
- *  threads needs (absent for the watcher's own board). */
-export function boardWatchWakeMessage(input: { id: string; board: string; project?: string; changes: readonly BoardChange[]; nowMs: number }): string {
-  const ago = (iso: string) => {
-    const s = Math.max(0, Math.round((input.nowMs - Date.parse(iso)) / 1000))
-    if (s < 60) return `${s}s`
-    const m = Math.floor(s / 60)
-    if (m < 60) return `${m}m`
-    const h = Math.floor(m / 60)
-    return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
-  }
-  const flag = input.project ? ` --project ${input.project}` : ""
+ *  watched board is named (typically `` `slug` ``; absent on a watch over every board, whose changes each
+ *  name their own), and `project` the `--project` a command for one of its threads needs (absent for the
+ *  watcher's own board). */
+export function boardWatchWakeMessage(input: { id: string; board?: string; project?: string; changes: readonly BoardChange[]; nowMs: number }): string {
+  const all = input.board === undefined
+  const flag = all ? " --project <project>" : input.project ? ` --project ${input.project}` : ""
   const n = input.changes.length
-  const lines = [`Board watch ${input.id} on the ${input.board} board: ${n === 1 ? "a thread" : `${n} threads`} changed for the human.`, ""]
+  const where = all ? "every board" : `the ${input.board} board`
+  const lines = [`Board watch ${input.id} on ${where}: ${n === 1 ? "a thread" : `${n} threads`} changed for the human.`, ""]
   for (const c of input.changes) {
-    const what: string[] = []
-    if (c.rested) what.push(`came to rest in the human's queue ${ago(c.rested.at)} ago: ${c.rested.what}`)
-    for (const q of c.questions) what.push(`new question \`${q.id}\`: ${q.question.replace(/\s+/g, " ").slice(0, 160)}`)
-    if (c.steps.length) {
-      // A rest's clause already counts its steps ("hands over 2 steps"), so it names them alone.
-      const named = c.steps.map((s) => `“${s.replace(/\s+/g, " ").slice(0, 120)}”`).join(", ")
-      const one = c.steps.length === 1
-      what.push(c.rested ? `${one ? "the step" : "the steps"}: ${named}` : `handed the human ${one ? "a step" : `${c.steps.length} steps`}: ${named}`)
-    }
-    lines.push(`- «${c.title}» (\`${c.slug}\`) ${what.join("; ")}.`)
+    lines.push(`- «${c.title}» (\`${c.slug}\`${c.project ? ` on \`${c.project}\`` : ""}) ${watchChangeClauses(c, input.nowMs).join("; ")}.`)
     if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
   }
   lines.push(
@@ -7335,7 +7430,13 @@ export function boardWatchWakeMessage(input: { id: string; board: string; projec
 }
 
 /** The wake a board watch sends when its `for` runs out. */
-export function boardWatchExpiredWakeMessage(input: { id: string; board: string }): string {
+export function boardWatchExpiredWakeMessage(input: { id: string; board?: string }): string {
+  if (input.board === undefined) {
+    return (
+      `Board watch ${input.id} on every board ran out of time and is no longer armed, so nothing on any board will ` +
+      "wake you now. Register it again with `frizzctl watch-board add` if you still mean to watch it."
+    )
+  }
   return (
     `Board watch ${input.id} on the ${input.board} board ran out of time and is no longer armed, so nothing on that ` +
     "board will wake you now. Register it again with `frizzctl watch-board add` if you still mean to watch it."
@@ -7346,6 +7447,8 @@ export function boardWatchExpiredWakeMessage(input: { id: string; board: string 
 export interface BoardWatchWakeItem {
   slug: string
   title: string
+  /** The board it is on, on a watch over every board. */
+  project?: string
   /** Plain-text description of what changed on this thread, backticks stripped. */
   detail: string
   /** Optional quoted first line of the thread's newest message, backticks stripped. */
@@ -7357,8 +7460,11 @@ export type BoardWatchWake =
   | {
       kind: "changes"
       id: string
-      /** The watched board's slug (`kyber`), without surrounding backticks. */
+      /** The watched board's slug (`kyber`), without surrounding backticks. Empty on a watch over every
+       *  board (`all`), whose items each name their own. */
       board: string
+      /** A watch over every board (`--all`). */
+      all?: true
       /** Present when the wake named `--project <slug>` (watching another project's board). */
       project?: string
       count: number
@@ -7369,11 +7475,13 @@ export type BoardWatchWake =
       id: string
       /** The watched board's slug, or undefined when the board had left ("the watched board"). */
       board?: string
+      /** A watch over every board ran out. */
+      all?: true
     }
 
-const BOARD_WATCH_CHANGES_HEAD = /^Board watch (bdw_[a-z0-9]+) on the (?:`([^`\n]+)`|(\S+)) board: (a thread|(\d+) threads) changed for the human\.$/
-const BOARD_WATCH_EXPIRED_HEAD = /^Board watch (bdw_[a-z0-9]+) on the (?:`([^`\n]+)`|(\S+)) board ran out of time and is no longer armed, so nothing on that board will wake you now\./
-const BOARD_WATCH_ITEM_LINE = /^- «(.+?)» \(`([^`\s]+)`\) (.+)$/
+const BOARD_WATCH_CHANGES_HEAD = /^Board watch (bdw_[a-z0-9]+) on (?:the (?:`([^`\n]+)`|(\S+)) board|(every board)): (a thread|(\d+) threads) changed for the human\.$/
+const BOARD_WATCH_EXPIRED_HEAD = /^Board watch (bdw_[a-z0-9]+) on (?:the (?:`([^`\n]+)`|(\S+)) board ran out of time and is no longer armed, so nothing on that board will wake you now\.|(every board) ran out of time and is no longer armed, so nothing on any board will wake you now\.)/
+const BOARD_WATCH_ITEM_LINE = /^- «(.+?)» \(`([^`\s]+)`(?: on `([^`\s]+)`)?\) (.+)$/
 const BOARD_WATCH_TRAILER_LINE = /^Read one whole with `frizzctl thread <slug>(?: --project ([^`\s]+))?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop (bdw_[a-z0-9]+)` ends it\.$/
 const BOARD_WATCH_TRAILER_TAIL = /\n+Read one whole with `frizzctl thread <slug>(?: --project [^`\s]+)?`, and message it with `frizzctl steer <slug>(?: --project [^`\s]+)?`\. The watch stays armed; `frizzctl watch-board drop bdw_[a-z0-9]+` ends it\.[ \t]*$/
 const BOARD_WATCH_EXPIRED_TRAILER = " Register it again with `frizzctl watch-board add` if you still mean to watch it."
@@ -7384,6 +7492,7 @@ export function parseBoardWatchWake(text: string): BoardWatchWake | null {
   const trimmed = stripWakeTimeHeader(text.trim()).trim()
   const expired = BOARD_WATCH_EXPIRED_HEAD.exec(trimmed)
   if (expired) {
+    if (expired[4]) return { kind: "expired", id: expired[1], all: true }
     const quoted = expired[2]
     const bare = expired[3]
     const board = quoted ?? (bare && bare !== "watched" ? bare : undefined)
@@ -7393,8 +7502,9 @@ export function parseBoardWatchWake(text: string): BoardWatchWake | null {
   const head = BOARD_WATCH_CHANGES_HEAD.exec(lines[0] ?? "")
   if (!head) return null
   const id = head[1]
-  const board = head[2] ?? head[3]!
-  const count = head[5] ? Number(head[5]) : 1
+  const all = head[4] !== undefined
+  const board = all ? "" : (head[2] ?? head[3]!)
+  const count = head[6] ? Number(head[6]) : 1
   let project: string | undefined
   const items: BoardWatchWakeItem[] = []
   for (let i = 1; i < lines.length; i++) {
@@ -7402,8 +7512,8 @@ export function parseBoardWatchWake(text: string): BoardWatchWake | null {
     const item = BOARD_WATCH_ITEM_LINE.exec(line)
     if (item) {
       // Clean trailing `?.` / `!.` from questions/exclamations followed by the formatter's period.
-      const detail = unfence(item[3]).replace(/([?!])\.$/, "$1")
-      items.push({ title: item[1], slug: item[2], detail })
+      const detail = unfence(item[4]).replace(/([?!])\.$/, "$1")
+      items.push({ title: item[1], slug: item[2], ...(item[3] ? { project: item[3] } : {}), detail })
       continue
     }
     if (line.startsWith("  > ") && items.length > 0 && items[items.length - 1]!.quote === undefined) {
@@ -7413,12 +7523,151 @@ export function parseBoardWatchWake(text: string): BoardWatchWake | null {
     }
     const trailer = BOARD_WATCH_TRAILER_LINE.exec(line)
     if (trailer) {
-      if (trailer[1]) project = trailer[1]
+      // A watch over every board says `--project <project>`, a placeholder each item fills in itself.
+      if (trailer[1] && trailer[1] !== "<project>") project = trailer[1]
       continue
     }
   }
   if (items.length === 0) return null
-  return { kind: "changes", id, board, ...(project ? { project } : {}), count, items }
+  return { kind: "changes", id, board, ...(all ? { all: true as const } : {}), ...(project ? { project } : {}), count, items }
+}
+
+// ── `frizzctl watch-thread`: a thread's wait on ONE OTHER THREAD (2026-12-10, server status-watch.ts) ─────
+// An orchestrator, or any thread coordinating with a sibling, had to watch a whole board to hear one thread,
+// and a board watch reports only what puts a thread in the human's queue: a thread leaving the queue, the
+// human answering it, a pinned thread's rest or a steered thread finishing its turn never woke anybody. A
+// thread watch reads one thread through the same diff as a board watch (WATCH_EVENT_CLASSES), with every
+// class on by default but `rest`, and settles at once unless asked to wait.
+
+/** A thread watch's `--for` ceiling: a board watch's, for the same reason. */
+export const THREAD_WATCH_FOR_MAX_MS = BOARD_WATCH_FOR_MAX_MS
+export const THREAD_WATCH_SETTLE_MAX_MS = BOARD_WATCH_SETTLE_MAX_MS
+/** Thread watches one thread may hold: an orchestrator may follow every thread it started. */
+export const THREAD_WATCH_MAX_ARMED = 32
+
+export const ThreadStatusWatchView = z.object({
+  id: z.string(),
+  /** The watched thread: its slug, its title as the board shows it, and the project it is on. */
+  target: z.object({
+    slug: z.string(),
+    title: z.string(),
+    project: z.object({ slug: z.string(), name: z.string() }).strict(),
+    /** On the watcher's own board. */
+    own: z.boolean(),
+  }).strict(),
+  events: z.array(z.string()),
+  settle: z.string(),
+  /** One-shot: it ends after its first wake. */
+  once: z.boolean(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+}).strict()
+export type ThreadStatusWatchView = z.infer<typeof ThreadStatusWatchView>
+
+export const AddOwnThreadWatchInput = z.object({
+  slug: ThreadSlug,
+  /** The thread to watch: its slug, or a link to it (`/project/<project>/thread/<slug>`). */
+  target: z.string().trim().min(1).max(400),
+  /** The project it is on — its slug, id or registered name. Omitted ⇒ the one its link names, or the watcher's own. */
+  project: z.string().trim().min(1).optional(),
+  /** The event classes to report, as `parseWatchEvents` reads them. Default THREAD_WATCH_DEFAULT_EVENTS. */
+  on: z.string().trim().min(1).max(200).optional(),
+  /** A DURATION. Default `0` — a watch on one thread is news the moment it happens. Clamped and reported. */
+  settle: z.string().trim().min(1).max(16).optional(),
+  /** End after the first wake. */
+  once: z.boolean().optional(),
+  /** A DURATION, required. Clamped to THREAD_WATCH_FOR_MAX_MS and reported. */
+  for: z.string().trim().min(1).max(16),
+}).strict()
+export type AddOwnThreadWatchInput = z.infer<typeof AddOwnThreadWatchInput>
+
+export const AddOwnThreadWatchResult = z.object({
+  id: z.string(),
+  /** A watch on this thread was already armed with these options, and this is it, unchanged. */
+  alreadyArmed: z.boolean(),
+  /** A watch on this thread was already armed with other options, and it now has the ones asked for: same
+   *  id, a fresh `for` from now, and only what changes after the update is reported. */
+  updated: z.boolean().optional(),
+  clamped: z.object({ settle: z.string().optional(), for: z.string().optional() }).strict().optional(),
+  watches: z.array(ThreadStatusWatchView),
+}).strict()
+export type AddOwnThreadWatchResult = z.infer<typeof AddOwnThreadWatchResult>
+
+export const DropOwnThreadWatchInput = z.object({ slug: ThreadSlug, id: z.string().trim().min(1).max(400) }).strict()
+export type DropOwnThreadWatchInput = z.infer<typeof DropOwnThreadWatchInput>
+export const DropOwnThreadWatchResult = z.object({ dropped: z.boolean(), watches: z.array(ThreadStatusWatchView) }).strict()
+export type DropOwnThreadWatchResult = z.infer<typeof DropOwnThreadWatchResult>
+export const ListOwnThreadWatchesInput = z.object({ slug: ThreadSlug }).strict()
+export type ListOwnThreadWatchesInput = z.infer<typeof ListOwnThreadWatchesInput>
+export const OwnThreadWatchesResult = z.object({ watches: z.array(ThreadStatusWatchView) }).strict()
+export type OwnThreadWatchesResult = z.infer<typeof OwnThreadWatchesResult>
+
+/** The wake a thread watch sends when the thread it watches changed. `project` is the `--project` a command
+ *  for that thread needs (absent on the watcher's own board). */
+export function threadWatchWakeMessage(input: { id: string; change: BoardChange; project?: string; once: boolean; nowMs: number }): string {
+  const c = input.change
+  const flag = input.project ? ` --project ${input.project}` : ""
+  const on = input.project ? ` on \`${input.project}\`` : ""
+  const lines = [`Thread watch ${input.id} on «${c.title}» (\`${c.slug}\`${on}): it ${watchChangeClauses(c, input.nowMs).join("; ")}.`]
+  if (c.lastLine) lines.push(`  > ${c.lastLine.replace(/\s+/g, " ")}`)
+  lines.push(
+    "",
+    `Read it whole with \`frizzctl thread ${c.slug}${flag}\`, and message it with \`frizzctl steer ${c.slug}${flag}\`. ` +
+    (input.once
+      ? "It was a one-shot watch (`--once`), so it is no longer armed."
+      : `The watch stays armed; \`frizzctl watch-thread drop ${input.id}\` ends it.`),
+  )
+  return lines.join("\n")
+}
+
+/** The wake a thread watch sends when its `for` runs out. */
+export function threadWatchExpiredWakeMessage(input: { id: string; slug: string; title: string }): string {
+  return (
+    `Thread watch ${input.id} on «${input.title}» (\`${input.slug}\`) ran out of time and is no longer armed, so nothing ` +
+    "that thread does will wake you now. Register it again with `frizzctl watch-thread add` if you still mean to watch it."
+  )
+}
+
+/** The wake a thread watch sends when the thread it watches no longer exists. */
+export function threadWatchGoneWakeMessage(input: { id: string; slug: string; title: string }): string {
+  return `Thread watch ${input.id} on «${input.title}» (\`${input.slug}\`) ended: that thread no longer exists, so nothing will wake you for it.`
+}
+
+/** A thread watch's wake, read back for the chat's hairline divider (`FrizzWake`). */
+export type ThreadWatchWake =
+  | { kind: "changes"; id: string; slug: string; title: string; project?: string; detail: string; quote?: string; once: boolean }
+  | { kind: "expired" | "gone"; id: string; slug: string; title: string }
+
+const THREAD_WATCH_CHANGE_HEAD = /^Thread watch (thw_[a-z0-9]+) on «(.+?)» \(`([^`\s]+)`(?: on `([^`\s]+)`)?\): it (.+)$/
+const THREAD_WATCH_EXPIRED_HEAD = /^Thread watch (thw_[a-z0-9]+) on «(.+?)» \(`([^`\s]+)`\) ran out of time and is no longer armed, so nothing that thread does will wake you now\./
+const THREAD_WATCH_GONE_HEAD = /^Thread watch (thw_[a-z0-9]+) on «(.+?)» \(`([^`\s]+)`\) ended: that thread no longer exists/
+const THREAD_WATCH_TRAILER_LINE = /^Read it whole with `frizzctl thread [^`\s]+(?: --project [^`\s]+)?`, and message it with `frizzctl steer [^`\s]+(?: --project [^`\s]+)?`\. (?:It was a one-shot watch \(`--once`\), so it is no longer armed\.|The watch stays armed; `frizzctl watch-thread drop thw_[a-z0-9]+` ends it\.)$/
+const THREAD_WATCH_TRAILER_TAIL = /\n+Read it whole with `frizzctl thread [^`\s]+(?: --project [^`\s]+)?`, and message it with `frizzctl steer [^`\s]+(?: --project [^`\s]+)?`\. (?:It was a one-shot watch \(`--once`\), so it is no longer armed\.|The watch stays armed; `frizzctl watch-thread drop thw_[a-z0-9]+` ends it\.)[ \t]*$/
+const THREAD_WATCH_EXPIRED_TRAILER = " Register it again with `frizzctl watch-thread add` if you still mean to watch it."
+
+/** A thread watch's wake, read back — a change, expiry or the thread gone — or null. Handles both the
+ *  unstripped wake and one whose trailer / clock line the server's display projection already removed. */
+export function parseThreadWatchWake(text: string): ThreadWatchWake | null {
+  const trimmed = stripWakeTimeHeader(text.trim()).trim()
+  for (const [re, kind] of [[THREAD_WATCH_EXPIRED_HEAD, "expired"], [THREAD_WATCH_GONE_HEAD, "gone"]] as const) {
+    const m = re.exec(trimmed)
+    if (m) return { kind, id: m[1], title: m[2], slug: m[3] }
+  }
+  const lines = trimmed.split("\n")
+  const head = THREAD_WATCH_CHANGE_HEAD.exec(lines[0] ?? "")
+  if (!head) return null
+  let quote: string | undefined
+  let once = false
+  for (const line of lines.slice(1)) {
+    if (line.startsWith("  > ") && quote === undefined) {
+      quote = unfence(line.slice(4).trim()).replace(/\*\*([^*]+)\*\*/g, "$1") || undefined
+      continue
+    }
+    if (THREAD_WATCH_TRAILER_LINE.test(line)) once = line.includes("one-shot watch")
+  }
+  const project = head[4]
+  const detail = unfence(head[5]).replace(/([?!])\.$/, "$1").replace(/\.$/, "")
+  return { kind: "changes", id: head[1], title: head[2], slug: head[3], detail, ...(quote ? { quote } : {}), ...(project ? { project } : {}), once }
 }
 
 export const SetOwnThreadTimerResult = z.object({
@@ -7822,6 +8071,15 @@ export function stripWakeTrailer(text: string): string {
   }
   if (text.endsWith(BOARD_WATCH_EXPIRED_TRAILER) && BOARD_WATCH_EXPIRED_HEAD.test(text.trimStart())) {
     const head = text.slice(0, -BOARD_WATCH_EXPIRED_TRAILER.length).trimEnd()
+    return head === "" ? text : head
+  }
+  // Thread-watch wakes (`frizzctl watch-thread`, 2026-12-10), the same two shapes.
+  if (THREAD_WATCH_TRAILER_TAIL.test(text) && THREAD_WATCH_CHANGE_HEAD.test(text.trimStart())) {
+    const head = text.replace(THREAD_WATCH_TRAILER_TAIL, "").trimEnd()
+    return head === "" ? text : head
+  }
+  if (text.endsWith(THREAD_WATCH_EXPIRED_TRAILER) && THREAD_WATCH_EXPIRED_HEAD.test(text.trimStart())) {
+    const head = text.slice(0, -THREAD_WATCH_EXPIRED_TRAILER.length).trimEnd()
     return head === "" ? text : head
   }
   return text

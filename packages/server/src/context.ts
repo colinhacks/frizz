@@ -13,6 +13,7 @@ import {
   type SteerThreadResult,
   type ThreadMessageSender,
   type ThreadReading,
+  type ThreadView,
   type TranscriptMessage,
   acpModelIdFromModel,
   opencodeModelRef,
@@ -1350,6 +1351,18 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       if (!threads) return undefined
       const entry = findProjectById(open.project.id)
       return { slug: entry?.slug ?? open.project.id, name: open.project.name, own, threads }
+    },
+    // …and every open board at once, this one first, for a board watch over every board (`--all`).
+    allBoards: async () => {
+      const opened = [{ project, board }, ...(opts.activeTenants?.() ?? []).filter((t) => t.project.id !== project.id)]
+      const out: { id: string; slug: string; name: string; own: boolean; threads: readonly ThreadView[] }[] = []
+      for (const open of opened) {
+        const threads = await open.board.snapshot().then((snap) => snap.threads, () => undefined)
+        if (!threads) continue
+        const entry = findProjectById(open.project.id)
+        out.push({ id: open.project.id, slug: entry?.slug ?? open.project.id, name: open.project.name, own: open.project.id === project.id, threads })
+      }
+      return out
     },
     deliverToThread: async (sent) => {
       const inbox = builtContext.current?.threadInbox

@@ -75,6 +75,8 @@ export const WAKE_QUIET_EXEMPT_HINT_PREFIXES = [
   "cmdmon-exited:", "cmdmon-expired:", "cmdmon-cancelled:",
   // A board watch running out ends its park the same way (scheduler SOURCE 19); its pass wakes merge.
   "boardwatch-expired:",
+  // A thread watch running out, or its thread gone, ends its park the same way (SOURCE 20); its pass wakes merge.
+  "threadwatch-expired:", "threadwatch-gone:",
 ] as const
 
 export function isQuietWindowExempt(hintKey: string): boolean {

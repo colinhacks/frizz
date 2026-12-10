@@ -89,7 +89,23 @@ import {
   BOARD_WATCH_FOR_MAX_MS,
   BOARD_WATCH_SETTLE_DEFAULT_MS,
   BOARD_WATCH_SETTLE_MAX_MS,
+  BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS,
+  BOARD_WATCH_DEFAULT_EVENTS,
   type BoardWatchView,
+  AddOwnThreadWatchInput,
+  AddOwnThreadWatchResult,
+  DropOwnThreadWatchInput,
+  DropOwnThreadWatchResult,
+  ListOwnThreadWatchesInput,
+  OwnThreadWatchesResult,
+  THREAD_WATCH_DEFAULT_EVENTS,
+  THREAD_WATCH_FOR_MAX_MS,
+  THREAD_WATCH_MAX_ARMED,
+  THREAD_WATCH_SETTLE_MAX_MS,
+  type ThreadStatusWatchView,
+  parseWatchEvents,
+  storedWatchEvents,
+  type WatchEventClass,
   FindThreadsInput,
   FindThreadsResult,
   OwnThreadActivityResult,
@@ -175,6 +191,7 @@ import {
   CompletionHold,
   type InteractionRecord,
   type ThreadView,
+  displayTitle,
   ThreadSlug,
   isDirectSubAgent,
   DirectoryPickResult,
@@ -307,7 +324,7 @@ import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } fro
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
 import { lastHumanMessage, threadReading } from "./thread-reading.ts"
-import { boardWatchBaseline } from "./board-watch.ts"
+import { boardWatchedViews, watchBaseline } from "./board-watch.ts"
 import { buildHandoffDigest, readClaudeCompactionSummary } from "./handoff-digest.ts"
 import { limitStopLine, takeoverOrientation } from "./takeover.ts"
 import { ghInstalled, ghAuthed, ghRepo, gitGithubRemote, gitRemoteConfig, isSearchRefusal, listItems, hydrateIssue, hydratePr, renderGithubPrompt, effectiveTemplate, DEFAULT_GITHUB_PROMPT } from "./github.ts"
@@ -1581,6 +1598,9 @@ export function createRouter(ctx: AppContext) {
     return threadReading(view, projectRef(ctx.project), { nowMs: Date.now(), board: threads, messages, unavailable, interactions })
   }
 
+  /** A duration as a watch's read-back spells it. */
+  const watchDuration = (ms: number) => (ms === 0 ? "0s" : formatCommandWatchDuration(ms))
+
   /** A thread's armed board watches, as `frizzctl watch-board` reads them back. */
   function boardWatchViews(slug: string): BoardWatchView[] {
     return ctx.storage.listBoardWatches(slug, { armedOnly: true }).map((w) => {
@@ -1589,12 +1609,84 @@ export function createRouter(ctx: AppContext) {
       const open = id === ctx.project.id ? ctx.project : otherOpenProjects().find((o) => o.project.id === id)?.project
       return {
         id: w.id,
-        board: { slug: entry?.slug ?? id, name: entry ? registryDisplayName(entry) : open?.name ?? id },
-        settle: w.settle_ms === 0 ? "0s" : formatCommandWatchDuration(w.settle_ms),
+        board: w.all_boards ? { slug: "*", name: "every board" } : { slug: entry?.slug ?? id, name: entry ? registryDisplayName(entry) : open?.name ?? id },
+        ...(w.all_boards ? { all: true } : {}),
+        settle: watchDuration(w.settle_ms),
+        urgentSettle: watchDuration(Math.min(w.urgent_settle_ms ?? BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, w.settle_ms)),
+        events: storedWatchEvents(w.events, BOARD_WATCH_DEFAULT_EVENTS),
+        ...(w.label ? { label: w.label } : {}),
         createdAt: new Date(w.created_at).toISOString(),
         expiresAt: new Date(w.expires_at).toISOString(),
       }
     })
+  }
+
+  /** What a board watch reads at registration, for its first cursor: one board's threads keyed by bare slug,
+   *  or (`"all"`) every open board's keyed `<project id>/<slug>`, exactly as the scheduler's pass keys them. */
+  async function boardWatchEntries(board: string | null | "all", watcher: string, events: readonly WatchEventClass[], label: string | null) {
+    const opts = { archived: events.includes("archived"), label }
+    if (board !== "all") {
+      const open = board === null ? undefined : otherOpenProjects().find((o) => o.project.id === board)
+      const { threads } = await (open?.board ?? ctx.board).snapshot()
+      return boardWatchedViews(threads, open ? undefined : watcher, opts).map((view) => ({ key: view.id, view }))
+    }
+    const entries: { key: string; view: ThreadView }[] = []
+    for (const { project, board: b } of [{ project: ctx.project, board: ctx.board }, ...otherOpenProjects()]) {
+      const threads = await b.snapshot().then((snap) => snap.threads, () => [] as ThreadView[])
+      for (const view of boardWatchedViews(threads, project.id === ctx.project.id ? watcher : undefined, opts)) entries.push({ key: `${project.id}/${view.id}`, view })
+    }
+    return entries
+  }
+
+  /** A thread's armed thread watches, as `frizzctl watch-thread` reads them back. */
+  async function threadWatchViews(slug: string): Promise<ThreadStatusWatchView[]> {
+    const rows = ctx.storage.listThreadStatusWatches(slug, { armedOnly: true })
+    const titles = new Map<string, string>()
+    const boards = new Map<string, readonly ThreadView[] | undefined>()
+    const out: ThreadStatusWatchView[] = []
+    for (const w of rows) {
+      const id = w.target_project ?? ctx.project.id
+      const own = id === ctx.project.id
+      const open = own ? undefined : otherOpenProjects().find((o) => o.project.id === id)
+      if (!boards.has(id)) boards.set(id, await (own ? ctx.board : open?.board)?.snapshot().then((snap) => snap.threads, () => undefined))
+      const view = boards.get(id)?.find((t) => t.id === w.target_slug)
+      const titleKey = `${id}/${w.target_slug}`
+      if (view && !titles.has(titleKey)) titles.set(titleKey, displayTitle(view))
+      const entry = findById(id)
+      out.push({
+        id: w.id,
+        target: {
+          slug: w.target_slug,
+          title: titles.get(titleKey) ?? w.target_slug,
+          project: { slug: entry?.slug ?? id, name: entry ? registryDisplayName(entry) : (own ? ctx.project.name : open?.project.name ?? id) },
+          own,
+        },
+        events: storedWatchEvents(w.events, THREAD_WATCH_DEFAULT_EVENTS),
+        settle: watchDuration(w.settle_ms),
+        once: w.once === 1,
+        createdAt: new Date(w.created_at).toISOString(),
+        expiresAt: new Date(w.expires_at).toISOString(),
+      })
+    }
+    return out
+  }
+
+  /** A watch's `--on`, read and refused with the fix when it names something else. */
+  function watchEventsAsked(raw: string | undefined, fallback: readonly WatchEventClass[]): WatchEventClass[] {
+    if (raw === undefined) return [...fallback]
+    const parsed = parseWatchEvents(raw)
+    if ("error" in parsed) throw new RpcRefusal(`\`--on ${raw}\` ${parsed.error}`)
+    return parsed.events
+  }
+
+  /** A `--settle`-like duration: undefined ⇒ `fallback`; `0` in any spelling ⇒ 0. Refused with the fix otherwise. */
+  function watchSettleAsked(raw: string | undefined, fallback: number, flag: string): number {
+    const value = raw?.trim()
+    if (value === undefined) return fallback
+    if (/^0+[a-z]*$/i.test(value)) return 0
+    const ms = parseAwaitingDurationRaw(value)
+    if (ms === null) throw new RpcRefusal(`\`${flag} ${raw}\` is not a duration — give one like \`30s\` or \`10m\`, or \`0\` to report at once`)
+    return ms
   }
 
   /** Every board a name search reads: this project's first, then each other one this process has open.
@@ -4195,7 +4287,7 @@ export function createRouter(ctx: AppContext) {
     //   2. the source goes to DONE through the same act as the Done button (completeThreadAsDone), which
     //      also ends its limit pause: an archived thread is never auto-resumed (scheduler, limit resume);
     //   3. its LIVE REGISTRATIONS move onto the caller in one transaction (storage takeOverThread): armed
-    //      timers and PR/issue/run watches, monitors and checks, open questions, registered worktrees,
+    //      timers and PR/issue/run watches, monitors and checks, board and thread watches, open questions, registered worktrees,
     //      saved links, child threads, its goal, title and pin — everything that would otherwise wake a
     //      thread that can no longer run;
     //   4. a LINK both ways (`continued_from_slug`), drawn as a divider in each transcript.
@@ -5548,7 +5640,18 @@ export function createRouter(ctx: AppContext) {
         }
         // …its BOARD WATCHES (`frizzctl watch-board`), by the `bdw_…` id a `boards:` line names.
         for (const v of boardWatchViews(input.slug)) {
-          activity.push({ kind: "board", id: v.id, label: `the ${v.board.slug} board, armed until ${v.expiresAt}`, since: v.createdAt })
+          const which = v.all ? "every board" : `the ${v.board.slug} board`
+          activity.push({ kind: "board", id: v.id, label: `${which}${v.label ? ` (label ${v.label})` : ""}, on ${(v.events ?? []).join(",")}, armed until ${v.expiresAt}`, since: v.createdAt })
+        }
+        // …its THREAD WATCHES (`frizzctl watch-thread`), by the `thw_…` id, which a `threads:` line may name as
+        // well as the watched thread's slug (child-threads.ts awaitedThreads).
+        for (const v of await threadWatchViews(input.slug)) {
+          const where = v.target.own ? "" : ` on ${v.target.project.slug}`
+          activity.push({
+            kind: "thread", id: v.id,
+            label: `«${v.target.title}» (\`${v.target.slug}\`${where}), on ${v.events.join(",")}${v.once ? ", once" : ""}, armed until ${v.expiresAt}`,
+            since: v.createdAt,
+          })
         }
         // CHILD THREADS still working for this one, by the slug a `threads:` fence line names them with — the
         // same liveness the park check reads (child-threads.ts), so the list and the check cannot disagree.
@@ -6175,33 +6278,53 @@ export function createRouter(ctx: AppContext) {
         const row = ctx.storage.getSession(input.slug)
         if (!row) throw new RpcRefusal(`thread ${input.slug} is not registered`)
         if (row.state === "archived" || row.archived === 1) throw new RpcRefusal("Reopen this thread before registering a board watch on it")
-        const open = input.project ? openProjectNamed(input.project, "its board cannot be watched from here") : undefined
+        if (input.all && input.project) throw new RpcRefusal("`--all` watches every board, so it takes no `--project`; pass one or the other")
+        const open = !input.all && input.project ? openProjectNamed(input.project, "its board cannot be watched from here") : undefined
         const boardId = open ? open.project.id : null
-        const armed = ctx.storage.listBoardWatches(input.slug, { armedOnly: true })
-        // IDEMPOTENT PER BOARD: re-registering after a compaction is the careful case, and a second row on
-        // the same board would wake twice for every rest.
-        const existing = armed.find((w) => (w.board ?? ctx.project.id) === (boardId ?? ctx.project.id))
-        if (existing) return { id: existing.id, alreadyArmed: true, watches: boardWatchViews(input.slug) }
-        if (armed.length >= BOARD_WATCH_MAX_ARMED) {
-          throw new RpcRefusal(`this thread already has ${armed.length} board watches armed (the limit is ${BOARD_WATCH_MAX_ARMED}) — drop one first`)
+        const events = watchEventsAsked(input.on, BOARD_WATCH_DEFAULT_EVENTS)
+        let label: string | null = null
+        if (input.label !== undefined) {
+          label = normalizeThreadLabel(input.label)
+          if (!label) throw new RpcRefusal(`\`--label\`: ${threadLabelProblem(input.label)}`)
         }
         const forAsked = parseAwaitingDurationRaw(input.for)
         if (forAsked === null) throw new RpcRefusal(`\`--for ${input.for}\` is not a duration — give one like \`1d\` or \`7d\` (max 30d)`)
-        const settleRaw = input.settle?.trim()
-        const settleAsked = settleRaw === undefined ? BOARD_WATCH_SETTLE_DEFAULT_MS : /^0+[a-z]*$/i.test(settleRaw) ? 0 : parseAwaitingDurationRaw(settleRaw)
-        if (settleAsked === null) throw new RpcRefusal(`\`--settle ${input.settle}\` is not a duration — give one like \`2m\` or \`10m\`, or \`0\` to report at once`)
+        const settleAsked = watchSettleAsked(input.settle, BOARD_WATCH_SETTLE_DEFAULT_MS, "--settle")
+        const urgentAsked = input.urgentSettle === undefined ? null : watchSettleAsked(input.urgentSettle, BOARD_WATCH_URGENT_SETTLE_DEFAULT_MS, "--urgent-settle")
         // CLAMPED, NOT REFUSED, and REPORTED — every `for` in the product follows that rule.
         const forMs = Math.min(forAsked, BOARD_WATCH_FOR_MAX_MS)
         const settleMs = Math.min(settleAsked, BOARD_WATCH_SETTLE_MAX_MS)
-        const { threads } = await (open?.board ?? ctx.board).snapshot()
+        const urgentMs = urgentAsked === null ? null : Math.min(urgentAsked, BOARD_WATCH_SETTLE_MAX_MS)
+        const clamped = {
+          ...(forMs !== forAsked ? { for: input.for } : {}),
+          ...(settleMs !== settleAsked ? { settle: input.settle } : {}),
+          ...(urgentAsked !== null && urgentMs !== urgentAsked ? { urgentSettle: input.urgentSettle } : {}),
+        }
+        const eventsStored = events.join(",") === BOARD_WATCH_DEFAULT_EVENTS.join(",") ? null : events.join(",")
+        const armed = ctx.storage.listBoardWatches(input.slug, { armedOnly: true })
         const nowMs = Date.now()
+        const cursor = JSON.stringify(watchBaseline(await boardWatchEntries(input.all ? "all" : boardId, input.slug, events, label), new Set(events)))
+        // IDEMPOTENT PER BOARD: re-registering after a compaction is the careful case, and a second row on
+        // the same board would wake twice for every rest. The same options again change nothing; other
+        // options update the one row in place (2026-12-10), and it reports what changes from then on.
+        const existing = armed.find((w) => (input.all ? w.all_boards === 1 : w.all_boards !== 1 && (w.board ?? ctx.project.id) === (boardId ?? ctx.project.id)))
+        if (existing) {
+          const same = existing.settle_ms === settleMs && (existing.urgent_settle_ms ?? null) === urgentMs &&
+            (existing.events ?? null) === eventsStored && (existing.label ?? null) === label
+          if (same) return { id: existing.id, alreadyArmed: true, watches: boardWatchViews(input.slug) }
+          ctx.storage.updateBoardWatch(existing.id, { settleMs, expiresAtMs: nowMs + forMs, cursor, events: eventsStored, urgentSettleMs: urgentMs, label })
+          ctx.board.refresh()
+          return { id: existing.id, alreadyArmed: false, updated: true, ...(Object.keys(clamped).length ? { clamped } : {}), watches: boardWatchViews(input.slug) }
+        }
+        if (armed.length >= BOARD_WATCH_MAX_ARMED) {
+          throw new RpcRefusal(`this thread already has ${armed.length} board watches armed (the limit is ${BOARD_WATCH_MAX_ARMED}) — drop one first`)
+        }
         const w = ctx.storage.armBoardWatch({
           id: `bdw_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
-          slug: input.slug, board: boardId, settleMs, createdAtMs: nowMs, expiresAtMs: nowMs + forMs,
-          cursor: JSON.stringify(boardWatchBaseline(threads, input.slug)),
+          slug: input.slug, board: boardId, settleMs, createdAtMs: nowMs, expiresAtMs: nowMs + forMs, cursor,
+          events: eventsStored, allBoards: input.all === true, urgentSettleMs: urgentMs, label,
         })
         ctx.board.refresh()
-        const clamped = { ...(forMs !== forAsked ? { for: input.for } : {}), ...(settleMs !== settleAsked ? { settle: input.settle } : {}) }
         return { id: w.id, alreadyArmed: false, ...(Object.keys(clamped).length ? { clamped } : {}), watches: boardWatchViews(input.slug) }
       },
     }),
@@ -6218,6 +6341,86 @@ export function createRouter(ctx: AppContext) {
       input: ListOwnBoardWatchesInput,
       output: OwnBoardWatchesResult,
       handler: async ({ input }) => ({ watches: boardWatchViews(input.slug) }),
+    }),
+
+    // ---- THE WORKER'S THREAD WATCHES (`frizzctl watch-thread`, 2026-12-10) -----------------------------
+    // A wait on ONE other thread, this project's or another open one's: the scheduler (SOURCE 20,
+    // board-watch.ts diffThreads) wakes the watcher when that thread changes in a way its events ask for.
+    // Like a board watch it runs nothing and reports only what `frizzctl thread` already lets any worker
+    // read, so it needs no permission gate. The first cursor is the thread as it stands.
+    addOwnThreadWatch: mutation({
+      input: AddOwnThreadWatchInput,
+      output: AddOwnThreadWatchResult,
+      handler: async ({ input }) => {
+        const row = ctx.storage.getSession(input.slug)
+        if (!row) throw new RpcRefusal(`thread ${input.slug} is not registered`)
+        if (row.state === "archived" || row.archived === 1) throw new RpcRefusal("Reopen this thread before registering a thread watch on it")
+        const open = input.project ? openProjectNamed(input.project, "its threads cannot be watched from here") : undefined
+        const storage = open ? open.storage : ctx.storage
+        if (!storage) throw new RpcRefusal(`project \`${projectSlugOf(open!.project.id)}\` is open in Frizz but not answering yet; retry in a moment`)
+        const target = threadNamed(storage, input.target)
+        const where = projectSlugOf(open?.project.id ?? ctx.project.id)
+        if (!target) {
+          throw new RpcRefusal(
+            `no thread \`${input.target}\` on the \`${where}\` board. Give its slug, session id or link ` +
+            "(`frizzctl threads --find <words>` finds one by name), and `--project` for a thread on another board",
+          )
+        }
+        if (!open && target.slug === input.slug) throw new RpcRefusal("a thread cannot watch itself — your own rests already come back to you")
+        const events = watchEventsAsked(input.on, THREAD_WATCH_DEFAULT_EVENTS)
+        const forAsked = parseAwaitingDurationRaw(input.for)
+        if (forAsked === null) throw new RpcRefusal(`\`--for ${input.for}\` is not a duration — give one like \`2h\` or \`7d\` (max 30d)`)
+        const settleAsked = watchSettleAsked(input.settle, 0, "--settle")
+        const forMs = Math.min(forAsked, THREAD_WATCH_FOR_MAX_MS)
+        const settleMs = Math.min(settleAsked, THREAD_WATCH_SETTLE_MAX_MS)
+        const clamped = { ...(forMs !== forAsked ? { for: input.for } : {}), ...(settleMs !== settleAsked ? { settle: input.settle } : {}) }
+        const targetProject = open ? open.project.id : null
+        const view = (await (open?.board ?? ctx.board).snapshot()).threads.find((t) => t.id === target.slug)
+        const cursor = JSON.stringify(watchBaseline(view ? [{ key: target.slug, view }] : [], new Set(events)))
+        const nowMs = Date.now()
+        const once = input.once === true
+        const armed = ctx.storage.listThreadStatusWatches(input.slug, { armedOnly: true })
+        // IDEMPOTENT PER WATCHED THREAD, like a board watch per board: the same options again change
+        // nothing, other options update the one row in place and report what changes from then on.
+        const existing = armed.find((w) => (w.target_project ?? ctx.project.id) === (targetProject ?? ctx.project.id) && w.target_slug === target.slug)
+        if (existing) {
+          const same = existing.events === events.join(",") && existing.settle_ms === settleMs && (existing.once === 1) === once
+          if (same) return { id: existing.id, alreadyArmed: true, watches: await threadWatchViews(input.slug) }
+          ctx.storage.updateThreadStatusWatch(existing.id, { events: events.join(","), settleMs, once, expiresAtMs: nowMs + forMs, cursor })
+          ctx.board.refresh()
+          return { id: existing.id, alreadyArmed: false, updated: true, ...(Object.keys(clamped).length ? { clamped } : {}), watches: await threadWatchViews(input.slug) }
+        }
+        if (armed.length >= THREAD_WATCH_MAX_ARMED) {
+          throw new RpcRefusal(`this thread already has ${armed.length} thread watches armed (the limit is ${THREAD_WATCH_MAX_ARMED}) — drop one first`)
+        }
+        const w = ctx.storage.armThreadStatusWatch({
+          id: `thw_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+          slug: input.slug, targetProject, targetSlug: target.slug, events: events.join(","), settleMs, once,
+          createdAtMs: nowMs, expiresAtMs: nowMs + forMs, cursor,
+        })
+        ctx.board.refresh()
+        return { id: w.id, alreadyArmed: false, ...(Object.keys(clamped).length ? { clamped } : {}), watches: await threadWatchViews(input.slug) }
+      },
+    }),
+    // `drop` takes the `thw_…` id, or the watched thread's slug or link: a worker knows the thread it
+    // watches better than the id it was handed.
+    dropOwnThreadWatch: mutation({
+      input: DropOwnThreadWatchInput,
+      output: DropOwnThreadWatchResult,
+      handler: async ({ input }) => {
+        const armed = ctx.storage.listThreadStatusWatches(input.slug, { armedOnly: true })
+        const key = threadFenceKey(input.id)
+        const matches = input.id.startsWith("thw_") ? armed.filter((w) => w.id === input.id) : armed.filter((w) => w.target_slug === key)
+        let dropped = false
+        for (const w of matches) dropped = ctx.storage.dropThreadStatusWatch(input.slug, w.id, Date.now()) || dropped
+        if (dropped) ctx.board.refresh()
+        return { dropped, watches: await threadWatchViews(input.slug) }
+      },
+    }),
+    listOwnThreadWatches: mutation({
+      input: ListOwnThreadWatchesInput,
+      output: OwnThreadWatchesResult,
+      handler: async ({ input }) => ({ watches: await threadWatchViews(input.slug) }),
     }),
 
     listOwnCommandWatches: mutation({
@@ -7789,6 +7992,9 @@ export function createRouter(ctx: AppContext) {
                 }
                 for (const b of ctx.storage.listBoardWatches(row.slug, { armedOnly: true })) {
                   ctx.storage.dropBoardWatch(row.slug, b.id, now)
+                }
+                for (const w of ctx.storage.listThreadStatusWatches(row.slug, { armedOnly: true })) {
+                  ctx.storage.dropThreadStatusWatch(row.slug, w.id, now)
                 }
               }
               if (command.leavePinned && !row.leave_pinned_at) {

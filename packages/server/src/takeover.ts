@@ -43,6 +43,8 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
   }
   if (moves.prWatches.length) owned.push(`- **PR, issue and run watches**: ${list(moves.prWatches)}. Their wakes come to you now.`)
   if (moves.commandWatches.length) owned.push(`- **Monitors and checks**: ${list(moves.commandWatches)}.`)
+  if (moves.boardWatches?.length) owned.push(`- **Board watches**: ${list(moves.boardWatches)}. Their wakes come to you now.`)
+  if (moves.threadWatches?.length) owned.push(`- **Thread watches**: ${list(moves.threadWatches)}. Their wakes come to you now.`)
   if (moves.timers.length) owned.push(`- **Timers**: ${list(moves.timers)}. Each prompt was written by the old worker to itself; read it as a note from it.`)
   if (moves.questions.length) {
     owned.push(`- **Open questions** to the human: ${list(moves.questions.map((q) => q.name ?? q.id))}. The answer comes to you.`)

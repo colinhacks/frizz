@@ -117,6 +117,12 @@ import type {
   DropOwnBoardWatchResult,
   ListOwnBoardWatchesInput,
   OwnBoardWatchesResult,
+  AddOwnThreadWatchInput,
+  AddOwnThreadWatchResult,
+  DropOwnThreadWatchInput,
+  DropOwnThreadWatchResult,
+  ListOwnThreadWatchesInput,
+  OwnThreadWatchesResult,
   OwnThreadTimersResult,
   SetThreadPinnedInput,
   EditThreadLabelsInput,
@@ -444,6 +450,9 @@ export interface Api {
   addOwnBoardWatch(input: AddOwnBoardWatchInput): Promise<AddOwnBoardWatchResult>
   dropOwnBoardWatch(input: DropOwnBoardWatchInput): Promise<DropOwnBoardWatchResult>
   listOwnBoardWatches(input: ListOwnBoardWatchesInput): Promise<OwnBoardWatchesResult>
+  addOwnThreadWatch(input: AddOwnThreadWatchInput): Promise<AddOwnThreadWatchResult>
+  dropOwnThreadWatch(input: DropOwnThreadWatchInput): Promise<DropOwnThreadWatchResult>
+  listOwnThreadWatches(input: ListOwnThreadWatchesInput): Promise<OwnThreadWatchesResult>
   // Event-snooze the awaiting-background card: hide it until the thread's own background work returns
   // (the parent comes to a NEW rest). No deadline and no scheduler — the board re-surfaces it the moment
   // rested_at advances. `sessionId` binds the click to the session the tab was looking at.
@@ -695,6 +704,9 @@ export const PROCEDURES = {
   addOwnBoardWatch: "mutation",
   dropOwnBoardWatch: "mutation",
   listOwnBoardWatches: "mutation",
+  addOwnThreadWatch: "mutation",
+  dropOwnThreadWatch: "mutation",
+  listOwnThreadWatches: "mutation",
   snoozeAwaitingBackground: "mutation",
   setHumanTodo: "mutation",
   forgetThread: "mutation",
