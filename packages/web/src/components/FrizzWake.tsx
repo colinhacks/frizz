@@ -619,12 +619,17 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
         icon={Eye}
         marker="event"
         at={at}
+        ageWideOnly
         onClick={() => setOpen((v) => !v)}
         ariaExpanded={open}
         ariaControls={bodyId}
         ariaLabel={`${open ? "Collapse" : "Expand"} board watch update on ${wake.all ? "every board" : wake.board}`}
       >
-        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>Board</span>
+        {/* Narrow, the thread by name and what it did, or the first one and how many more: "Board" named
+            nothing, and neither did "2 threads", which did not fit beside "expand" either. */}
+        <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
+          <DividerQuotedTitle title={wake.items[0]!.title} tail={only ? watchLead(only.detail).tail : `+${wake.count - 1}`} />
+        </span>
         {only ? (
           <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
             <DividerQuotedTitle lead={`${boardLabel}:`} title={only.title} leadStays />
@@ -634,7 +639,7 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
             {`${wake.all ? "All boards" : boardLabel} — ${count} changed`}
           </span>
         )}
-        <DividerHint open={open} />
+        <DividerHint open={open} wideOnly />
       </WakeDivider>
       <Fold open={open} id={bodyId}>
         <div className="pt-1.5">
@@ -663,23 +668,24 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
 // message. The commands addressed to the worker are never drawn. Expiry and a deleted thread are plain
 // one-line hairlines, like a board watch's expiry.
 
-/** The hairline's lead for one change: the first thing the wake says happened, in a word or two, and the
- *  word a phone reads. At 390px the news gets 48px beside "expand" and the age, so each narrow word is
- *  measured to fit it in the sans face (2026-12-10: "Answered" read "ANSW…"). */
-function threadWatchLead(detail: string): { wide: string; narrow: string } {
-  const lead = (wide: string, narrow = wide) => ({ wide, narrow })
+/** What one watch change says, from its detail: the wide row's lead (`Done: «title»`) and the narrow row's
+ *  outcome after the title (`«title» done`). The narrow row names the THREAD first: its outcome alone
+ *  (`Done · expand`) said what happened to no thread in particular (maintainer 2026-12-10). Shared by the
+ *  thread watch and a board watch's single-thread wake. */
+function watchLead(detail: string): { wide: string; tail: string } {
+  const lead = (wide: string, tail = wide.toLowerCase()) => ({ wide, tail })
   if (/signed off done/.test(detail)) return lead("Done")
-  if (/^came to rest/.test(detail)) return lead("Rested")
-  if (/^is stuck/.test(detail)) return lead("Stuck")
+  if (/came to rest/.test(detail)) return lead("Rested")
+  if (/is stuck/.test(detail)) return lead("Stuck")
   if (/^new question/.test(detail)) return lead("Asked")
   if (/^handed the human/.test(detail)) return lead("Steps")
-  if (/^the human (answered|dismissed)/.test(detail)) return lead("Answered", "Answer")
+  if (/^the human (answered|dismissed)/.test(detail)) return lead("Answered")
   if (/^the human wrote/.test(detail)) return lead("Replied")
-  if (/^the human ticked/.test(detail)) return lead("Step ticked", "Ticked")
-  if (/^it was snoozed|^its snooze/.test(detail)) return lead("Snoozed", "Snooze")
-  if (/^was reopened/.test(detail)) return lead("Reopened", "Reopen")
-  if (/^was marked done/.test(detail)) return lead("Marked done", "Done")
-  return lead("Changed", "News")
+  if (/^the human ticked/.test(detail)) return lead("Step ticked", "ticked")
+  if (/^it was snoozed|^its snooze/.test(detail)) return lead("Snoozed")
+  if (/^was reopened/.test(detail)) return lead("Reopened")
+  if (/^was marked done/.test(detail)) return lead("Marked done")
+  return lead("Changed")
 }
 
 function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sourceId?: string; at?: string }) {
@@ -688,15 +694,21 @@ function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sou
   if (wake.kind !== "changes") {
     const label = wake.kind === "expired" ? "Thread watch expired on" : "Watched thread deleted:"
     return (
-      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={`${label} ${wake.title}`} at={at}>
+      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={`${label} ${wake.title}`} at={at} ageWideOnly={wake.kind === "gone"}>
         <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
           <DividerQuotedTitle lead={label} title={wake.title} leadStays />
         </span>
-        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>{wake.kind === "expired" ? "Watch expired" : "Thread deleted"}</span>
+        {wake.kind === "expired" ? (
+          <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>Watch expired</span>
+        ) : (
+          <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
+            <DividerQuotedTitle title={wake.title} tail="deleted" />
+          </span>
+        )}
       </WakeDivider>
     )
   }
-  const lead = threadWatchLead(wake.detail)
+  const lead = watchLead(wake.detail)
   const href = wake.project ? `${projectHref(wake.project)}/thread/${wake.slug}` : threadLinkHref(wake.slug)
   return (
     <div data-frizz-msg={sourceId} className="flex flex-col">
@@ -704,16 +716,19 @@ function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sou
         icon={Eye}
         marker="event"
         at={at}
+        ageWideOnly
         onClick={() => setOpen((v) => !v)}
         ariaExpanded={open}
         ariaControls={bodyId}
         ariaLabel={`${open ? "Collapse" : "Expand"} thread watch update on ${wake.title}`}
       >
-        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>{lead.narrow}</span>
+        <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
+          <DividerQuotedTitle title={wake.title} tail={lead.tail} />
+        </span>
         <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
           <DividerQuotedTitle lead={`${lead.wide}:`} title={wake.title} leadStays />
         </span>
-        <DividerHint open={open} />
+        <DividerHint open={open} wideOnly />
       </WakeDivider>
       <Fold open={open} id={bodyId}>
         <div className="pt-1.5">

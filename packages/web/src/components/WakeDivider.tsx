@@ -38,7 +38,11 @@ import { AppLink } from "./AppLink.tsx"
 // line whose title is a link, so the row cannot be the button (SessionMessageLine).
 // `href` — the address `onClick` takes the page to, for a divider that OPENS another thread
 // (ThreadLinkDivider): the row is then a link (AppLink), so ⌘-click opens that thread in a new tab.
-type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: string; marker?: string; at?: string; trailing?: ReactNode } & (
+// `ageWideOnly` — the age leaves a narrow row, for a line whose narrow reading NAMES a thread and says what
+// it did (`«Fix the resolver cache» rested`, the watch hairlines). At 390px the label keeps about 200px and
+// "· just now" took 66 of them, which left the title five letters; a phone reader needs WHICH thread more
+// than when (maintainer 2026-12-10: "a hairline that just says done is not useful").
+type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: string; marker?: string; at?: string; trailing?: ReactNode; ageWideOnly?: boolean } & (
   | { onClick: () => void; href?: string; sourceId?: never; ariaExpanded?: boolean; ariaControls?: string }
   | { onClick?: never; href?: never; sourceId?: string; ariaExpanded?: never; ariaControls?: never }
 )
@@ -48,7 +52,7 @@ type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: st
 // dividers wear one now (maintainer 2026-07-31, on the GitHub one: "I like it so much that I think we
 // should include a similar icon for the other hairline dividers"), and five hand-rolled copies of a
 // sub-pixel optical correction is exactly how a family drifts apart.
-export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, trailing, onClick, href, ariaExpanded, ariaControls }: WakeDividerProps) {
+export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, trailing, onClick, href, ariaExpanded, ariaControls, ageWideOnly }: WakeDividerProps) {
   // The chrome itself, identical in both roots. The `group-hover/wake:` variants are inert on the inert
   // form unless a caller's wrapper names that group, and are what makes the clickable form respond as
   // ONE row — its hairlines brighten with its label, so the affordance is the whole rule rather than the
@@ -56,7 +60,7 @@ export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, t
   const chrome = (
     <>
       <span aria-hidden="true" className={WAKE_DIVIDER_RULE} />
-      <WakeDividerLabel icon={icon} at={at} trailing={trailing}>{children}</WakeDividerLabel>
+      <WakeDividerLabel icon={icon} at={at} trailing={trailing} ageWideOnly={ageWideOnly}>{children}</WakeDividerLabel>
       <span aria-hidden="true" className={WAKE_DIVIDER_RULE} />
     </>
   )
@@ -114,7 +118,7 @@ export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, t
  *  control. WakeDivider draws it between two hairlines; a line that opens into a frame draws the same
  *  label as the frame's `<legend>`, so it reads identically on the rule and on the box's top edge
  *  (SessionMessageLine). */
-export function WakeDividerLabel({ icon: Icon, children, at, trailing }: { icon?: LucideIcon; children: ReactNode; at?: string; trailing?: ReactNode }) {
+export function WakeDividerLabel({ icon: Icon, children, at, trailing, ageWideOnly }: { icon?: LucideIcon; children: ReactNode; at?: string; trailing?: ReactNode; ageWideOnly?: boolean }) {
   return (
     // `overflow-x-clip` is the backstop behind the rule's floor, never the mechanism: a label whose
     // rigid parts outgrow the room is cut at its own edge rather than painted across the rule. `clip`
@@ -123,7 +127,7 @@ export function WakeDividerLabel({ icon: Icon, children, at, trailing }: { icon?
     <span className={`petite-caps flex min-w-0 items-center gap-1 overflow-x-clip break-words text-center text-[12px] text-muted-70 transition-colors group-hover/wake:text-fg ${trailing ? "pr-px" : ""}`}>
       {Icon && <Icon aria-hidden="true" size={12} className={WAKE_DIVIDER_GLYPH} />}
       {children}
-      <DividerAge at={at} />
+      <DividerAge at={at} wideOnly={ageWideOnly} />
       {trailing}
     </span>
   )
@@ -177,11 +181,17 @@ export const WAKE_DIVIDER_NARROW_ONLY = "@min-[34rem]/wake:hidden"
  *  clip would cut the age mid-word instead. This is the floor for a split pane or a 320px screen, not a
  *  third reading: a 390px phone's column is wider than it. */
 const HINT_LEAVES = "@max-[19.5rem]/wake:hidden"
-export function DividerHint({ open }: { open?: boolean }) {
+/** `wideOnly`: a row whose narrow reading names a thread gives the hint's room to the title. A 390px phone
+ *  keeps the news under 80px beside "expand" and the age, so `«Fix t…» done` named nothing, and a row
+ *  that read `Done · expand` said what happened to no thread in particular (maintainer 2026-12-10: "a
+ *  hairline that just says done is not useful"). The row is still the control; the title is the reason
+ *  to tap it. */
+export function DividerHint({ open, wideOnly }: { open?: boolean; wideOnly?: boolean }) {
+  const leaves = wideOnly ? WAKE_DIVIDER_WIDE_ONLY : HINT_LEAVES
   return (
     <>
-      <span aria-hidden="true" className={`shrink-0 opacity-50 ${HINT_LEAVES}`}>·</span>
-      <span className={`shrink-0 ${HINT_LEAVES}`}>
+      <span aria-hidden="true" className={`shrink-0 opacity-50 ${leaves}`}>·</span>
+      <span className={`shrink-0 ${leaves}`}>
         <span className={WAKE_DIVIDER_WIDE_ONLY}>Click to </span>
         {open ? "collapse" : "expand"}
       </span>
@@ -235,14 +245,15 @@ export function DividerQuotedTitle({ lead, title, tail, note, leadStays }: { lea
 //
 // `aria-hidden` on the dot only. The age is real content a screen reader should get; the dot is
 // punctuation between two flex items and would be read as "middle dot".
-function DividerAge({ at }: { at?: string }) {
+function DividerAge({ at, wideOnly }: { at?: string; wideOnly?: boolean }) {
   const now = useNowMs()
   const age = compactAge(at, now)
   if (!age) return null
+  const leaves = wideOnly ? ` ${WAKE_DIVIDER_WIDE_ONLY}` : ""
   return (
     <>
-      <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
-      <span title={messageStamp(at) ?? undefined} className="shrink-0 tabular-nums">{age}</span>
+      <span aria-hidden="true" className={`shrink-0 opacity-50${leaves}`}>·</span>
+      <span title={messageStamp(at) ?? undefined} className={`shrink-0 tabular-nums${leaves}`}>{age}</span>
     </>
   )
 }
