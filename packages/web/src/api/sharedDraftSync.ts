@@ -9,13 +9,15 @@ export const sharedDraftSync = new SharedDraftSync(draftStore, () => rpc, origin
 
 /**
  * Start sending and taking the shared draft. Settled again whenever the page comes back to the front, as
- * well as on each socket (re)connect (socket.ts): a phone in a pocket has no socket, and a page on the SSE
- * fallback never hears the push.
+ * well as on each socket (re)connect (socket.ts, consoleFeed.ts): a phone in a pocket has no socket, and a
+ * page on the SSE fallback never hears the push.
  */
 export function startSharedDraftSync(): void {
   sharedDraftSync.start()
   if (typeof document === "undefined") return
-  const settle = () => { if (document.visibilityState === "visible") void sharedDraftSync.reconcile() }
-  document.addEventListener("visibilitychange", settle)
-  window.addEventListener("focus", settle)
+  // Only on coming back from hidden, not on every window focus: a page in front has its socket, which
+  // pushes every change, and a read per click between windows would be one more request for nothing.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void sharedDraftSync.reconcile()
+  })
 }

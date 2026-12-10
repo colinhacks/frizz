@@ -40,6 +40,17 @@ function isWsPath(url: string | undefined): boolean {
 // which is also what an open tab from before this server keeps getting after an update.
 export const WS_PATCH_PARAM = "patch"
 
+// A page that shares the new-thread draft (shared-drafts.ts) names itself in the URL, `/ws?drafts=<origin>`, on
+// ONE of its connections: the Console opens one per project, and each would otherwise carry every draft
+// change once more. The origin is the page's own, so the server never echoes a page's typing back to it.
+export const WS_DRAFTS_PARAM = "drafts"
+
+function draftsOrigin(url: string | undefined): string | undefined {
+  const query = (url ?? "").split("?")[1]
+  const origin = query ? new URLSearchParams(query).get(WS_DRAFTS_PARAM) : null
+  return origin && origin.length <= 64 ? origin : undefined
+}
+
 function wantsPatches(url: string | undefined): boolean {
   const query = (url ?? "").split("?")[1]
   return query ? new URLSearchParams(query).get(WS_PATCH_PARAM) === "1" : false
@@ -418,6 +429,8 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
   let connectionCount = 0
   let pendingUpgrades = 0
   const socketOrigins = new WeakMap<WebSocket, string>()
+  // The page each connection that asked for the shared draft speaks for (WS_DRAFTS_PARAM).
+  const draftSockets = new WeakMap<WebSocket, string>()
   // Per-slug window of the last BROADCAST transcript — dedupes an unchanged re-read (a tailer tick that
   // advanced the file with records the transcript renderer ignores) so we don't push identical frames.
   // It was a sha256 over the joined frame (up to 3 MB hashed per read); it is now the window itself,
@@ -1402,8 +1415,14 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
         if (event.type === "board-delta") sendBoardDelta(event)
         else if (event.type !== "board") sendOtherEvent(event)
       })
-      // The new-thread draft is machine-wide, so it comes from its own store rather than this project's bus.
-      unsubscribeDrafts = sharedDrafts.subscribe((draft) => sendOtherEvent({ type: "dispatch-draft", draft }))
+      // The new-thread draft is machine-wide, so it comes from its own store rather than this project's bus,
+      // and only to the one connection a page asked for it on, never back to the page that wrote it.
+      const origin = draftSockets.get(ws)
+      if (origin !== undefined) {
+        unsubscribeDrafts = sharedDrafts.subscribe((draft) => {
+          if (draft.origin !== origin) sendOtherEvent({ type: "dispatch-draft", draft })
+        })
+      }
     } catch {
       closeSocket(ws, 1011, "board unavailable")
       return
@@ -1572,6 +1591,8 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
           releaseReservation()
           const origin = req.headers.origin
           if (typeof origin === "string") socketOrigins.set(ws, origin)
+          const drafts = draftsOrigin(req.url)
+          if (drafts !== undefined) draftSockets.set(ws, drafts)
           if (wantsPatches(req.url)) {
             patchSockets.add(ws)
             patchSocketCount++

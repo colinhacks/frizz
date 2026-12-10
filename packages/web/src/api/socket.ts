@@ -132,7 +132,8 @@ setSessionSource("", {
 const HEARTBEAT_TIMEOUT = 35_000
 
 function wsUrl(): string {
-  return `${location.origin.replace(/^http/, "ws")}${apiBase()}/ws${WS_PATCH_QUERY}`
+  // This page's one connection, so it is the one that carries the shared new-thread draft (lib/sharedDrafts.ts).
+  return `${location.origin.replace(/^http/, "ws")}${apiBase()}/ws${WS_PATCH_QUERY}${sharedDraftSync.socketQuery}`
 }
 
 // The last whole window of each subscribed transcript on the CURRENT socket, which its tails splice

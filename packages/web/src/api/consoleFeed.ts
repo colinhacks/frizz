@@ -190,6 +190,8 @@ export function dropProject(union: BoardSnapshot, project: string): void {
 
 class ProjectFeed {
   private ws: WebSocket | null = null
+  /** Does this connection carry the shared new-thread draft? One of the Console's does. */
+  private carriesDrafts = false
   // The seq of the board this project's threads on the merged board reflect, and the boot it counts in.
   // Kept across a dropped socket: the next hello resumes from them.
   private seq = -1
@@ -271,7 +273,11 @@ class ProjectFeed {
     // Nothing held for the last socket applies to this one: each subscription starts from the window it
     // names as held (`transcriptSub`), or from a whole one.
     this.tails.clear()
-    const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}${projectApiBase(this.project)}/ws${WS_PATCH_QUERY}`)
+    // The shared new-thread draft (lib/sharedDrafts.ts) comes down ONE of the Console's connections, the first
+    // project's, rather than once per project.
+    this.carriesDrafts = feeds.keys().next().value === this.project
+    const drafts = this.carriesDrafts ? sharedDraftSync.socketQuery : ""
+    const sock = new WebSocket(`${location.origin.replace(/^http/, "ws")}${projectApiBase(this.project)}/ws${WS_PATCH_QUERY}${drafts}`)
     this.ws = sock
     this.protocolReady = false
     this.lastMsg = Date.now()
@@ -500,6 +506,8 @@ class ProjectFeed {
         this.takesPing = msg.ping === true
         this.becomeReady()
         this.resume.hello(msg.bootId)
+        // A (re)connect may have missed draft pushes: settle the shared new-thread draft (lib/sharedDrafts.ts).
+        if (this.carriesDrafts) void sharedDraftSync.reconcile()
         return true
       case "board-resync":
         this.resume.resync()
@@ -608,7 +616,7 @@ class ProjectFeed {
         refreshProjectList(qc)
         return true
       case "dispatch-draft":
-        // The new-thread draft typed on another device (lib/sharedDrafts.ts); each project's feed carries it.
+        // The new-thread draft typed on another device (lib/sharedDrafts.ts), on the one feed that asked for it.
         sharedDraftSync.receive(event.draft)
         return true
     }

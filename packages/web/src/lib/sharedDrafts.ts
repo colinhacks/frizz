@@ -15,8 +15,10 @@ import type { DraftStore } from "./drafts.ts"
 //    still matched takes the server's; a page that never synced compares its own `touchedAt` with the
 //    server's time. A server that restarted holds nothing, and gets each page's copy back.
 
-/** The edits of one burst of typing go as one write. */
+/** The edits of one burst of typing go as one write, sent once the typing pauses this long… */
 export const SHARED_DRAFT_SEND_DELAY_MS = 250
+/** …or this long after the burst's first edit, so the other device follows a long stretch of typing too. */
+export const SHARED_DRAFT_MAX_WAIT_MS = 1000
 
 export const isSharedDraftKey = (key: string): boolean => key.startsWith("dispatch:")
 
@@ -31,6 +33,10 @@ export class SharedDraftSync {
   /** The newest server time this page has seen for each key. */
   private seen = new Map<string, number>()
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
+  /** When each key's waiting edits began, for the max wait. */
+  private firstPending = new Map<string, number>()
+  /** Each key's value when this page last looked, so an edit to ANOTHER box is not news for this one. */
+  private lastLocal = new Map<string, string>()
   private inFlight = new Set<string>()
   /** Another device's write that arrived while an edit here was on its way. */
   private held = new Map<string, SharedDraft>()
@@ -44,7 +50,13 @@ export class SharedDraftSync {
     private readonly api: () => SharedDraftApi,
     readonly origin: string,
     private readonly delayMs = SHARED_DRAFT_SEND_DELAY_MS,
+    private readonly maxWaitMs = SHARED_DRAFT_MAX_WAIT_MS,
   ) {}
+
+  /** What a page adds to the ONE socket URL that should carry drafts to it (server app-socket.ts WS_DRAFTS_PARAM). */
+  get socketQuery(): string {
+    return `&drafts=${encodeURIComponent(this.origin)}`
+  }
 
   start(): void {
     if (this.unsubscribe) return
@@ -57,6 +69,7 @@ export class SharedDraftSync {
     this.unsubscribe = null
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
+    this.firstPending.clear()
   }
 
   /** Read the server's drafts and settle each key with this page's copy. Run on start and on every reconnect. */
@@ -115,6 +128,7 @@ export class SharedDraftSync {
 
   private take(draft: SharedDraft): void {
     this.synced.set(draft.key, draft.value)
+    this.lastLocal.set(draft.key, draft.value)
     if (this.drafts.get(draft.key) === draft.value) return
     this.applying = true
     try {
@@ -124,21 +138,34 @@ export class SharedDraftSync {
     }
   }
 
+  // Runs on EVERY keystroke in EVERY prompt box, reply boxes included, so it allocates nothing and does a
+  // string compare per shared key, of which there are a handful.
   private localChanged(): void {
     if (this.applying || !this.ready) return
-    for (const key of new Set([...this.localKeys(), ...this.synced.keys()])) {
-      if (this.drafts.get(key) !== (this.synced.get(key) ?? "")) this.schedule(key, this.delayMs)
-    }
+    const entries = this.drafts.getSnapshot().entries
+    for (const key in entries) if (isSharedDraftKey(key)) this.edited(key, entries[key]!.value)
+    for (const key of this.synced.keys()) if (!(key in entries)) this.edited(key, "")
+  }
+
+  private edited(key: string, value: string): void {
+    if (this.lastLocal.get(key) === value) return
+    this.lastLocal.set(key, value)
+    if (value !== (this.synced.get(key) ?? "") || this.timers.has(key)) this.schedule(key, this.delayMs)
   }
 
   private schedule(key: string, delay: number): void {
+    const now = Date.now()
+    const first = this.firstPending.get(key) ?? now
+    this.firstPending.set(key, first)
     const pending = this.timers.get(key)
     if (pending) clearTimeout(pending)
-    this.timers.set(key, setTimeout(() => void this.send(key), delay))
+    const wait = Math.max(0, Math.min(delay, first + this.maxWaitMs - now))
+    this.timers.set(key, setTimeout(() => void this.send(key), wait))
   }
 
   private async send(key: string): Promise<void> {
     this.timers.delete(key)
+    this.firstPending.delete(key)
     if (this.inFlight.has(key)) {
       // One write per key on the wire at a time, so the server takes them in the order they were typed.
       this.schedule(key, this.delayMs)

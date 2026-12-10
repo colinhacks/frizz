@@ -27,8 +27,8 @@ class FakeServer {
       return draft
     },
   }
-  page(origin: string, drafts = new DraftStore(new MemoryStorage())) {
-    const sync = new SharedDraftSync(drafts, () => this.api, origin, 0)
+  page(origin: string, drafts = new DraftStore(new MemoryStorage()), delay = 0, maxWait = 1000) {
+    const sync = new SharedDraftSync(drafts, () => this.api, origin, delay, maxWait)
     this.pages.push(sync)
     return { drafts, sync }
   }
@@ -117,4 +117,39 @@ test("a page ignores its own echo and anything older than what it has seen", asy
   desktop.sync.receive({ key: KEY, value: "older", updatedAt: 2, origin: "phone" })
   desktop.sync.receive({ key: KEY, value: "mine", updatedAt: 99_999, origin: "desktop" })
   assert.equal(desktop.drafts.get(KEY), "newer")
+})
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test("typing that never pauses still reaches the other device, at most once per max wait", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone", undefined, 40, 120)
+  const desktop = server.page("desktop", undefined, 40, 120)
+  phone.sync.start()
+  desktop.sync.start()
+  await settle()
+  let text = ""
+  for (let i = 0; i < 30; i++) {
+    text += "a"
+    phone.drafts.set(KEY, text)
+    await wait(10) // a keystroke every 10ms: never a 40ms pause
+  }
+  assert.ok(desktop.drafts.get(KEY).length >= 10, `the desktop had ${desktop.drafts.get(KEY).length} characters mid-burst`)
+  assert.ok(server.writes.length <= 4, `${server.writes.length} writes in a 300ms burst`)
+  await wait(80)
+  assert.equal(desktop.drafts.get(KEY), text)
+})
+
+test("typing in a reply box neither sends anything nor holds back the new-thread draft", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone", undefined, 40, 1000)
+  phone.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "new thread")
+  for (let i = 0; i < 8; i++) {
+    phone.drafts.set("followup:%2Frepo:fix-auth:s1", "reply".repeat(i + 1))
+    await wait(10)
+  }
+  await wait(30) // 40ms after the new-thread edit, not after the last reply keystroke
+  assert.deepEqual(server.writes.map((w) => w.value), ["new thread"])
 })
