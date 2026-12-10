@@ -33,8 +33,9 @@
 // question's home card (ChatView's rows), as a net under a sign-off the server did not mark, nor one that
 // shows the human a picture (lib/messagePictures), which a worker only ever does on purpose.
 //
-// Pure index logic: the transcript decides which of a range's rows fold (never a live card, and only
-// where something is hidden), and draws the hairline.
+// Pure index logic: the transcript decides which of a range's rows fold (never a live card, never a row the
+// reader had on screen when the change that folds it arrived, and only where something is hidden), and draws
+// the hairline (ChatView, NOTHING FOLDS UNDER THE READER'S EYE).
 
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"

@@ -1230,7 +1230,18 @@ function VirtualizedThreadTranscript({
   const [openFolds, setOpenFolds] = useState<ReadonlySet<string>>(() => rememberedTranscriptOpenFolds(slug, epoch))
   const openFoldsRef = useRef(openFolds)
   useLayoutEffect(() => { openFoldsRef.current = openFolds }, [openFolds])
-  const rows = useMemo<VirtualThreadRow[]>(() => {
+  // NOTHING FOLDS UNDER THE READER'S EYE (2026-12-09). A stretch folds when the human types past it, a
+  // sign-off lands in it or the thread rests, and each of those can come while its rows are on screen: a
+  // steer sent from the tail of a live thread folded the work the human had just been reading into a
+  // hairline above their own message (maintainer: "it collapses a bunch of messages that I was just looking
+  // at"). So a row that was drawn in the pane's view when a change would have hidden it stays drawn for as
+  // long as this transcript is mounted, and the fold closes over the rest of its run. Rows drawn off screen
+  // still fold, as does everything on the next visit, which is the cold read the fold is for. `drawnRowsRef`:
+  // the message rows the last list drew in full, so only a row going from drawn to hidden costs a look at
+  // the page, never a fold that was already shut.
+  const heldRowsRef = useRef<ReadonlySet<string>>(new Set())
+  const drawnRowsRef = useRef<ReadonlySet<string>>(new Set())
+  const built = useMemo(() => {
     const next: VirtualThreadRow[] = [{ key: "head-anchor", kind: "head-anchor" }]
     if (transportFallback) next.push({ key: "transport-fallback", kind: "transport-fallback" })
     if (hasEarlier || loadingEarlier || earlierError || windowStart > 0) {
@@ -1264,6 +1275,12 @@ function VirtualizedThreadTranscript({
     // its words alone, its tool calls counted on the hairline under it, so the lead's row has to know.
     const shut = new Map<number, { end: number; key: string; range: FoldRange; to: number }>()
     const leads = new Set<number>()
+    // A held row is one no fold hides (NOTHING FOLDS UNDER THE READER'S EYE, above), and a held lead keeps
+    // its tool calls. `inView` is read off the page at most once, and only when a drawn row would hide.
+    const held = new Set(heldRowsRef.current)
+    const drawnBefore = drawnRowsRef.current
+    let inView: ReadonlySet<string> | null = null
+    const holds = (r: number) => held.has(messageRows[r].key)
     let range = 0
     for (let i = 0; i < messageRows.length;) {
       const at = messageRows[i].messageIndex
@@ -1271,14 +1288,25 @@ function VirtualizedThreadTranscript({
       const fold = folds[range]
       let end = i
       if (fold && at >= fold.from) {
-        while (end < messageRows.length && messageRows[end].messageIndex <= fold.to && !keeps(end)) end++
+        while (end < messageRows.length && messageRows[end].messageIndex <= fold.to && !keeps(end) && !holds(end)) end++
       }
-      const lead = fold?.lead !== undefined && i > 0 && messageRows[i - 1].messageIndex === fold.lead ? i - 1 : -1
+      const lead = fold?.lead !== undefined && i > 0 && messageRows[i - 1].messageIndex === fold.lead && !holds(i - 1) ? i - 1 : -1
       const key = `fold:${messageRows[i].key}`
       // One row standing in for one row hides nothing, unless the lead's calls fold with it. An OPEN fold
       // still claims its run, or the run's second row would start a fold of its own.
       if (end - i >= (lead >= 0 ? 1 : 2)) {
         if (!openFolds.has(key)) {
+          const shown: number[] = []
+          for (let r = lead >= 0 ? lead : i; r < end; r++) if (drawnBefore.has(messageRows[r].key)) shown.push(r)
+          if (shown.length > 0 && document.visibilityState === "visible") {
+            inView ??= rowKeysInView(transcriptRef.current)
+            const seen = shown.filter((r) => inView?.has(messageRows[r].key))
+            if (seen.length > 0) {
+              for (const r of seen) held.add(messageRows[r].key)
+              // The run again, without them: what is left of it may still fold.
+              continue
+            }
+          }
           const to = end < messageRows.length && messageRows[end].messageIndex <= fold.to ? messageRows[end].messageIndex - 1 : fold.to
           shut.set(i, { end, key, range: fold, to })
           if (lead >= 0) leads.add(lead)
@@ -1291,6 +1319,8 @@ function VirtualizedThreadTranscript({
     let above: ChatMessage | null = null
     // The messages whose cards this list draws, as it goes: each turn's own come before its row.
     const drawn = new Set<string>()
+    // The message rows drawn in full, for the next list to tell a row going from drawn to hidden.
+    const drawnRows = new Set<string>()
     // A turn's row goes under the row its sign-off draws in (turnRows), or, where that row is inside a shut
     // fold, under the fold.
     const pushTurns = (from: number, to: number, after: ChatMessage) => {
@@ -1310,6 +1340,7 @@ function VirtualizedThreadTranscript({
         else {
           pushMessage(i, gap)
           if (message.sourceId) drawn.add(message.sourceId)
+          drawnRows.add(messageRows[i].key)
         }
         above = null
         pushTurns(i, i + 1, message)
@@ -1340,8 +1371,13 @@ function VirtualizedThreadTranscript({
       previousQueued = message
     })
     if (previousQueued) next.push({ key: "queued-send-now", kind: "queued-send-now" })
-    return next
-  }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transportFallback, turnRows, windowStart])
+    return { rows: next, held, drawnRows }
+  }, [beforeCursor, doneIdx, earlierError, folds, hasEarlier, hasRuntimeRow, loadingEarlier, messageRows, messages, openFolds, pictures, placement, questionGroups, settledByRow, transcriptRef, transportFallback, turnRows, windowStart])
+  const rows = built.rows
+  useLayoutEffect(() => {
+    heldRowsRef.current = built.held
+    drawnRowsRef.current = built.drawnRows
+  }, [built])
 
   // THE SCROLLER HAS ONE OWNER AT A TIME. Every hold that writes the scroller across frames claims it here: a
   // thread opening on its landing or its full-screen hand-off, a fold opening, an earlier page landing, and
@@ -3568,6 +3604,19 @@ function prettyToolName(name: string): string {
 // words are the card's: the rounds the worker went round (each begun by a wake), the messages other threads
 // sent in, and the tool calls folded, then the hint. It expands ONE WAY and unmounts, as the card's did, so
 // it carries no disclosure state.
+/** The keys of the rows drawn inside the scroller's view right now (NOTHING FOLDS UNDER THE READER'S EYE). */
+function rowKeysInView(scroller: HTMLElement | null): ReadonlySet<string> {
+  const keys = new Set<string>()
+  if (!scroller) return keys
+  const view = scroller.getBoundingClientRect()
+  for (const row of scroller.querySelectorAll<HTMLElement>("[data-transcript-row-key]")) {
+    const box = row.getBoundingClientRect()
+    const key = row.dataset.transcriptRowKey
+    if (key && box.height > 0 && box.bottom > view.top && box.top < view.bottom) keys.add(key)
+  }
+  return keys
+}
+
 function StretchFold({ rounds, messages, calls, onExpand }: { rounds: number; messages: number; calls: number; onExpand: () => void }) {
   const labels = [
     rounds > 0 ? `${rounds} more round${rounds === 1 ? "" : "s"}` : "",
