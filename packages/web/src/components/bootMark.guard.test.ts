@@ -29,14 +29,39 @@ test("the boot mark asks the shell's own question for a phone, and draws no Friz
 test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileBoard's bars", () => {
   assert.ok(html.includes(`const rows = ${JSON.stringify(PHONE_BOARD_SKELETON_ROWS)}`), "index.html's rows are PHONE_BOARD_SKELETON_ROWS")
   // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own.
-  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
-  assert.ok(html.includes(`top: calc(${HEADER_PX}px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
+  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: listInset \? `calc\(\$\{UNDER_HEADER\} \+ \$\{listInset\}px\)` : UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
+  assert.match(mobileBoard, /const listInset = questionsPage \? QUESTIONS_PAGE_HEADER_PX : queueSwitch \? QUEUE_SWITCH_PX : 0/)
+  assert.ok(html.includes(`top: calc(" + (${HEADER_PX} + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
+  // What both leave room for above the rows: the Questions page's header with the questions view switched off, and
+  // the Threads | Questions switch atop the Queue and the view with it on (MobileBoard QUESTIONS_PAGE_HEADER_PX,
+  // QUEUE_SWITCH_PX).
+  const pageHeader = Number(mobileBoard.match(/const QUESTIONS_PAGE_HEADER_PX = (\d+)/)![1])
+  const queueSwitch = Number(mobileBoard.match(/const QUEUE_SWITCH_PX = (\d+)/)![1])
+  const on = { "frizz.prefs.v1": JSON.stringify({ questionsRow: true }) }
+  const under = (px: number) => `calc(${HEADER_PX + px}px + env(safe-area-inset-top))`
+  const onRunning = memoryStorage()
+  onRunning.setItem("frizz.phoneTab.lastList", JSON.stringify([["last", "running"]]))
+  assert.equal(bootTop("/project/acme/questions", {}), under(pageHeader), "off, the questions address draws its rows under the page's header")
+  assert.equal(bootTop("/project/acme/questions", on), under(queueSwitch), "on, the view draws them under the switch")
+  assert.equal(bootTop("/project/acme", {}), under(0))
+  assert.equal(bootTop("/project/acme", on), under(queueSwitch), "on, the Queue draws them under the switch")
+  assert.equal(bootTop("/project/acme", on, onRunning), under(0), "another list has no switch")
+  assert.equal(bootTop("/project/questions", {}), under(0), "a project named questions is a board")
+  assert.equal(bootTop("/console/questions", {}), under(pageHeader))
 })
 
 // The boot script itself, run against a stub page: what it draws for the lengths the last board stored, on the
 // list the board will open on.
 type Entry = { key?: string; usr?: unknown } | null
 function bootOn(pathname: string, stored: Record<string, string>, entry: Entry = null, session: Storage = memoryStorage()) {
+  const { top: _top, ...drawn } = bootDraws(pathname, stored, entry, session)
+  return drawn
+}
+/** Where the boot paint's rows start: `top` off its style. */
+function bootTop(pathname: string, stored: Record<string, string>, session?: Storage): string | undefined {
+  return bootDraws(pathname, stored, null, session).top
+}
+function bootDraws(pathname: string, stored: Record<string, string>, entry: Entry = null, session: Storage = memoryStorage()) {
   const start = html.indexOf("<script>", html.indexOf('<div id="frizz-boot-mark"')) + "<script>".length
   const script = html.slice(start, html.indexOf("</script>", start))
   const mark = { innerHTML: "", style: { cssText: "" }, dataset: {} as Record<string, string>, hidden: true, removed: false, remove() { this.removed = true } }
@@ -56,6 +81,7 @@ function bootOn(pathname: string, stored: Record<string, string>, entry: Entry =
     hairlines: mark.innerHTML.split("margin-left: 46px").length - 1,
     fades: mark.innerHTML.includes("mask-image"),
     kind: mark.dataset.kind,
+    top: /top: (calc\([^;]*\));/.exec(mark.style.cssText)?.[1],
   }
 }
 
@@ -79,8 +105,8 @@ test("a board's boot placeholders are as many as its list drew last time, read f
 // The list the boot paint reads is the one MobileBoard opens on, decided by lib/phoneTabMemory.ts itself over
 // the same session storage: a copy that drifts draws one list's length over another.
 test("the boot paint reads the length of the list the board opens on", () => {
-  const lists = JSON.parse(mobileBoard.match(/const TABS: readonly Tab\[\] = (\[[^\]]*\])/)![1]) as string[]
-  assert.deepEqual(JSON.parse(html.match(/const lists = (\[[^\]]*\])/)![1]), lists, "index.html's lists are MobileBoard's tabs")
+  const lists = JSON.parse(mobileBoard.match(/const LISTS: readonly Tab\[\] = (\[[^\]]*\])/)![1]) as string[]
+  assert.deepEqual(JSON.parse(html.match(/const lists = (\[[^\]]*\])/)![1]), lists, "index.html's lists are the tabs MobileBoard remembers")
   // Each list stores a different length, so the rows drawn name the list read.
   const stored = Object.fromEntries(lists.map((list, i) => [`${PHONE_ROWS_PREFIX}acme:${list}`, String(i + 1)]))
   const cases: [name: string, remembered: [entryKey: string, list: string][], entry: Entry][] = [
@@ -98,6 +124,10 @@ test("the boot paint reads the length of the list the board opens on", () => {
     const opens = phoneTabMemory(lists, lists, () => session).initial(entry?.key ?? "default", landsOnAsks(entry?.usr) ? "queue" : null) ?? "queue"
     assert.equal(bootOn("/project/acme", stored, entry, session).rows, lists.indexOf(opens) + 1, `${name}: reads ${opens}`)
   }
+  // The questions view's address opens its tab whatever was remembered (MobileBoard), and its length is its own.
+  const session = memoryStorage()
+  phoneTabMemory(lists, lists, () => session).remember("k1", "running")
+  assert.equal(bootOn("/project/acme/questions", { ...stored, [`${PHONE_ROWS_PREFIX}acme:questions`]: "6" }, { key: "k1" }, session).rows, 6, "the questions address reads the questions list")
 })
 
 // A THREAD'S ADDRESS draws the thread's placeholders instead (ThreadSkeleton.tsx), and the first ThreadSkeleton

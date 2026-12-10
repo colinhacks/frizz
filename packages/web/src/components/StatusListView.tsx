@@ -45,7 +45,9 @@ export function frontmatterStatusRows(threads: readonly ThreadView[], status: st
 }
 
 /** The list's header bar and each row's box, shared with its placeholder (StatusListSkeleton). */
-const HEADER_CLASS = "shrink-0 flex items-center gap-2 px-4 h-10 border-b border-border"
+/** A status list's header row, which the phone's Questions page wears too while its tab is off (MobileBoard). */
+export const STATUS_LIST_HEADER_CLASS = "shrink-0 flex items-center gap-2 px-4 h-10 border-b border-border"
+const HEADER_CLASS = STATUS_LIST_HEADER_CLASS
 const ROW_CLASS = "w-full text-left px-4 py-2"
 
 export function StatusListView({ status }: { status: string }) {

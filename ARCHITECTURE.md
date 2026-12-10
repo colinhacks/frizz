@@ -300,7 +300,7 @@ Frizz used to run ONE SERVER PER PROJECT, each on its own port, so every URL was
 | --- | --- |
 | `/project/<p>` | the board (its queue) |
 | `/project/<p>?thread=<slug>` | the board with that thread open: in the pane beside the sidebar on a desktop board, in its drawer on a phone |
-| `/project/<p>/questions` | the questions view: every open question on the board as one feed in the pane (`QuestionsFeed.tsx`); a thread opened from it pushes `?thread=<slug>` on the board, and Back is the feed again |
+| `/project/<p>/questions` | the questions view: every open question on the board as one feed in the pane (`QuestionsFeed.tsx`), and on a phone the Queue's other view, behind a Threads \| Questions switch atop it (`MobileBoard.tsx`); a thread opened from it pushes `?thread=<slug>` on the board, and Back is the feed again |
 | `/project/<p>/status/<name>?thread=<slug>` | a status list with the thread's drawer over it |
 | `/project/<p>/thread/<slug>` | the thread full screen: on a desktop the board's pane with the sidebar put away, on a phone the full-screen page (`StandaloneThreadPage`) |
 | `…&artifacts=shown` / `…?artifacts=hidden` | the artifact rail shown or put away against what the window does by itself (shown from the three columns' width, `WIDE_MIN_PX` in `lib/breakpoints.ts`, up; put away below it) |

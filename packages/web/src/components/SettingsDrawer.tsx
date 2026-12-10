@@ -599,18 +599,16 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.threadLabels}
           control={<SettingsSwitch phone={phone} label="Labels" checked={draft?.threadLabels ?? false} disabled={!draft} onChange={(threadLabels) => draft && update({ ...draft, threadLabels })} />}
         />
-        {/* DESKTOP ONLY, and this browser's own (lib/prefs.ts): the row opens the questions view in the pane,
-            which a phone does not have (QuestionsRow.tsx). */}
-        {phone ? null : (
-          <SettingsRow
-            phone={false}
-            setting="questions-row"
-            onPress={() => (prefs.questionsRow = !questionsRow)}
-            label="Questions row"
-            description={SETTINGS_DESCRIPTION.questionsRow}
-            control={<SettingsSwitch phone={false} label="Questions row" checked={questionsRow} onChange={(on) => (prefs.questionsRow = on)} />}
-          />
-        )}
+        {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
+            on a desktop (QuestionsRow.tsx) and a Threads | Questions switch atop the Queue on a phone (MobileBoard.tsx). */}
+        <SettingsRow
+          phone={phone}
+          setting="questions-row"
+          onPress={() => (prefs.questionsRow = !questionsRow)}
+          label="Questions view"
+          description={SETTINGS_DESCRIPTION.questionsRow}
+          control={<SettingsSwitch phone={phone} label="Questions view" checked={questionsRow} onChange={(on) => (prefs.questionsRow = on)} />}
+        />
       </SettingsGroup>
     </>
   )
