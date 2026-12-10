@@ -190,6 +190,45 @@ test("takeover writes the digest, archives the source and moves its live registr
   }
 })
 
+test("takeover moves board and thread watches, keeping one per board and per watched thread, and none on the caller itself", async () => {
+  const h = harness()
+  try {
+    seedStuckThread(h)
+    const now = Date.now()
+    const later = now + 86_400_000
+    h.storage.upsertSession(row("z"))
+    const board = (id: string, slug: string, over: { board?: string | null; allBoards?: boolean } = {}) =>
+      h.storage.armBoardWatch({ id, slug, board: over.board ?? null, allBoards: over.allBoards, settleMs: 120_000, createdAtMs: now, expiresAtMs: later, cursor: "{}" })
+    const watch = (id: string, slug: string, targetSlug: string, targetProject: string | null = null) =>
+      h.storage.armThreadStatusWatch({ id, slug, targetProject, targetSlug, events: "queued,done", settleMs: 0, once: false, createdAtMs: now, expiresAtMs: later, cursor: "{}" })
+    board("bdw_own_x", "x")
+    board("bdw_all_x", "x", { allBoards: true })
+    board("bdw_nub_x", "x", { board: "nub-id" })
+    board("bdw_own_y", "y")
+    watch("thw_kid_x", "x", "kid")
+    watch("thw_y_x", "x", "y")
+    watch("thw_z_x", "x", "z")
+    watch("thw_z_y", "y", "z")
+    watch("thw_x_y", "y", "x")
+    watch("thw_far_x", "x", "y", "nub-id")
+
+    const result = await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+
+    // A board the caller already watches keeps the caller's watch; the others move.
+    assert.deepEqual(h.storage.listBoardWatches("y", { armedOnly: true }).map((w) => w.id).sort(), ["bdw_all_x", "bdw_nub_x", "bdw_own_y"])
+    assert.equal(h.storage.getBoardWatch("bdw_own_x")?.state, "dropped")
+    // A thread watch on the caller itself, or on a thread the caller already watches, ends; a watch on a
+    // same-named thread on ANOTHER board is not the caller. The caller's own watch on the source ends too.
+    assert.deepEqual(h.storage.listThreadStatusWatches("y", { armedOnly: true }).map((w) => w.id).sort(), ["thw_far_x", "thw_kid_x", "thw_z_y"])
+    for (const id of ["thw_y_x", "thw_z_x", "thw_x_y"]) assert.equal(h.storage.getThreadStatusWatch(id)?.state, "dropped", id)
+    assert.deepEqual(h.storage.listThreadStatusWatches("x", { armedOnly: true }), [])
+    for (const id of ["bdw_all_x", "bdw_nub_x", "thw_kid_x", "thw_far_x"]) assert.ok(result.orientation.includes(id), `the reply names ${id}`)
+    assert.ok(!result.orientation.includes("bdw_own_x"), "a dropped watch is not named as moved")
+  } finally {
+    h.close()
+  }
+})
+
 test("each transcript draws the link where the takeover happened, in place of the source's Marked as done", async () => {
   const h = harness()
   try {

@@ -3302,11 +3302,17 @@ export function createStorage(source: string | Database, projectId: string): Sto
       boardWatches.push(w.id)
     }
     const targetKey = (w: ThreadStatusWatchRow) => `${w.target_project ?? ""}/${w.target_slug}`
-    const callerTargets = new Set(armedThreadStatusWatchRowsStmt.all(to).map(targetKey))
+    const onThisBoard = (w: ThreadStatusWatchRow, slug: string) => (w.target_project === null || w.target_project === projectId) && w.target_slug === slug
+    // The caller IS the source's continuation now, so its own watch on the source has nothing left to report.
+    const callerRows = armedThreadStatusWatchRowsStmt.all(to).filter((w) => {
+      if (!onThisBoard(w, from)) return true
+      dropMovedThreadStatusWatchStmt.run(atMs, w.id)
+      return false
+    })
+    const callerTargets = new Set(callerRows.map(targetKey))
     const threadWatches: string[] = []
     for (const w of armedThreadStatusWatchRowsStmt.all(from)) {
-      const onCaller = (w.target_project === null || w.target_project === projectId) && w.target_slug === to
-      if (onCaller || callerTargets.has(targetKey(w))) {
+      if (onThisBoard(w, to) || callerTargets.has(targetKey(w))) {
         dropMovedThreadStatusWatchStmt.run(atMs, w.id)
         continue
       }

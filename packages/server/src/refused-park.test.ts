@@ -9,6 +9,7 @@ import { createBoard } from "./board.ts"
 import { Bus } from "./bus.ts"
 import { awaitedThreads, STEER_REPLY_WAIT_MAX_MS, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 import type { Project } from "./project.ts"
+import { watchBaseline } from "./board-watch.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
 import type { SessionTelemetry, Tailer } from "./tailer.ts"
@@ -47,7 +48,7 @@ function fence(hints: AwaitingHint[]): SessionTelemetry["lastFence"] {
 const quiet = (threads: string, status = "working", more: AwaitingHint[] = [{ kind: "for", value: "3h" }]): AwaitingHint[] =>
   [{ kind: "thread", value: threads }, { kind: "status", value: status }, ...more]
 
-function harness(t: { after: (fn: () => void) => void }, restedAgoMs = 20_000) {
+function harness(t: { after: (fn: () => void) => void }, restedAgoMs = 20_000, withBoard = false) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-refused-park-"))
   const storage = createStorage(join(dir, "ui.db"), "p")
   const project: Project = { dir, id: "p", name: "fixture", label: "fixture", stateDir: dir, cwdSlug: "fixture" }
@@ -77,6 +78,8 @@ function harness(t: { after: (fn: () => void) => void }, restedAgoMs = 20_000) {
     // Held back so the corrections stay in the outbox for the test to read.
     resume: async () => { throw new Error("not delivered in this test") },
     fetchPr: async () => undefined, fetchGithubReview: async () => [],
+    // SOURCE 20 reads the board a thread watch names; only the cases about thread watches need it.
+    ...(withBoard ? { boardOf: async (id: string | null) => (id === null ? { slug: "fixture", name: "fixture", own: true, threads: (await board.rebuild()).threads } : undefined) } : {}),
   })
   t.after(() => {
     void scheduler.stop()
@@ -86,7 +89,7 @@ function harness(t: { after: (fn: () => void) => void }, restedAgoMs = 20_000) {
   const view = async () => (await board.rebuild()).threads.find((v) => v.id === WAITER)!
   const corrections = () => storage.db.prepare("SELECT fence_id, message FROM wake_delivery WHERE thread_slug = ? ORDER BY created_at")
     .all(WAITER) as { fence_id: string; message: string }[]
-  return { storage, scheduler, view, corrections, rest, restedAt, nowMs, setClock: (ms: number) => { clock = ms } }
+  return { storage, scheduler, board, tele, view, corrections, rest, restedAt, nowMs, setClock: (ms: number) => { clock = ms } }
 }
 
 test("a thread waiting on the reply to its steer is parked, and the reply ends the wait", async (t) => {
@@ -250,4 +253,50 @@ test("a park with no `for:` is corrected, not left silent", async (t) => {
   const [correction] = h.corrections()
   assert.match(correction!.fence_id, /^park:no-for:/)
   assert.match(correction!.message, /no `for:` that frizz can read/)
+})
+
+// `frizzctl watch-thread` (2026-12-10): a thread watch is a wait a `threads:` line may name, by the watched
+// thread or the watch's own `thw_` id. A one-shot watch settles the moment its wake is queued, and a park
+// still naming it is not corrected while that wake is on its way.
+test("a thread watch parks a `threads:` line by the watched slug or its id, through its one-shot wake", async (t) => {
+  const h = harness(t, 20_000, true)
+  const id = "thw_0a1b2c3d4e5f"
+  const copywriter = (await h.board.rebuild()).threads.find((v) => v.id === COPYWRITER)!
+  h.storage.armThreadStatusWatch({
+    id, slug: WAITER, targetProject: null, targetSlug: COPYWRITER, events: "rest", settleMs: 0, once: true,
+    createdAtMs: h.nowMs - 60_000, expiresAtMs: h.nowMs + 3_600_000,
+    cursor: JSON.stringify(watchBaseline([{ key: COPYWRITER, view: copywriter }], new Set(["rest"]))),
+  })
+  for (const named of [COPYWRITER, id]) {
+    h.rest(quiet(named, "watching"))
+    const parked = await h.view()
+    assert.equal(parked.waitStatus, "watching", `\`threads: [${named}]\` is a live wait`)
+    await h.scheduler.tick()
+    assert.deepEqual(h.corrections(), [], named)
+  }
+
+  // The watched thread rests: the one-shot wake is queued and the watch settles, and the park that named it
+  // by id is not refused while that wake is still on its way.
+  const restAt = new Date(h.nowMs - 5_000).toISOString()
+  h.tele.set(COPYWRITER, { turn: "idle", permPrompt: false, subAgents: [], bgShells: [], pendingQuestion: false, lastUserAt: SPAWNED, lastAssistantAt: restAt, lastActivityAt: restAt, lastAssistantText: "Draft is in `notes.md`." } as SessionTelemetry)
+  await h.scheduler.tick()
+  assert.equal(h.storage.getThreadStatusWatch(id)?.state, "fired")
+  const sent = h.corrections()
+  assert.deepEqual(sent.map((c) => c.fence_id.split(":")[0]), ["threadwatch"], "the wake, and no park correction")
+  assert.match(sent[0]!.message, /^Thread watch thw_0a1b2c3d4e5f on «.+» \(`youare-the-dedicated-copywriter-agent`\): it came to rest/)
+  assert.match(sent[0]!.message, /one-shot watch \(`--once`\), so it is no longer armed/)
+  await h.scheduler.tick()
+  assert.equal(h.corrections().length, 1, "said once")
+})
+
+test("negative control: with its thread watch dropped, the same `threads:` line is refused", async (t) => {
+  const h = harness(t, 20_000, true)
+  h.storage.armThreadStatusWatch({
+    id: "thw_0a1b2c3d4e5f", slug: WAITER, targetProject: null, targetSlug: COPYWRITER, events: "rest", settleMs: 0, once: false,
+    createdAtMs: h.nowMs - 60_000, expiresAtMs: h.nowMs + 3_600_000, cursor: "{\"threads\":{}}",
+  })
+  assert.equal(h.storage.dropThreadStatusWatch(WAITER, "thw_0a1b2c3d4e5f", h.nowMs - 30_000), true)
+  h.rest(quiet(COPYWRITER, "watching"))
+  await h.scheduler.tick()
+  assert.match(h.corrections()[0]?.fence_id ?? "", /^park:dead:/)
 })

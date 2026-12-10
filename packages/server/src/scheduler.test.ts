@@ -4785,3 +4785,51 @@ test("network block: a continue held past its probe goes out only on a fresh rea
   assert.equal(h.resumes.length, 1, "a fresh reachable reading sends it")
   h.storage.close()
 })
+
+// ---- THREAD WATCHES (SOURCE 20, `frizzctl watch-thread`, 2026-12-10) -------------------------------------
+function armThreadStatus(h: Harness, over: { id?: string; targetSlug?: string; targetProject?: string | null; expiresAtMs?: number } = {}): string {
+  const id = over.id ?? "thw_0a1b2c3d4e5f"
+  h.storage.armThreadStatusWatch({
+    id, slug: "w", targetProject: over.targetProject ?? null, targetSlug: over.targetSlug ?? "fix", events: "rest", settleMs: 0, once: false,
+    createdAtMs: h.clock.ms - 60_000, expiresAtMs: over.expiresAtMs ?? h.clock.ms + 3_600_000, cursor: JSON.stringify({ threads: { fix: {} } }),
+  })
+  return id
+}
+
+test("thread watch: a watched thread gone from the board AND the registry ends the watch with one wake; a board a moment behind does not", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("w"))
+  h.storage.upsertSession(row("fix", { title: "Fix the cache" }))
+  h.tele.set("w", tele())
+  const id = armThreadStatus(h)
+  // The board has not drawn the thread yet, but the registry has it: no verdict either way.
+  const s = h.make({ boardOf: async (project) => (project === null ? { slug: "frizz", name: "frizz", own: true, threads: [] } : undefined) })
+  await s.tick()
+  assert.equal(h.resumes.length, 0)
+  assert.equal(h.storage.getThreadStatusWatch(id)?.state, "armed")
+  h.storage.forgetSession("fix")
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /^Thread watch thw_0a1b2c3d4e5f on «fix» \(`fix`\) ended: that thread no longer exists/)
+  assert.equal(h.storage.getThreadStatusWatch(id)?.state, "gone")
+  h.storage.close()
+})
+
+test("thread watch: a board that is not open here waits; expiry wakes once and settles", async () => {
+  const h = harness()
+  h.storage.upsertSession(row("w"))
+  h.tele.set("w", tele())
+  const id = armThreadStatus(h, { targetProject: "nub-id", expiresAtMs: h.clock.ms + 30_000 })
+  const s = h.make({ boardOf: async () => undefined })
+  await s.tick()
+  assert.equal(h.resumes.length, 0, "an unopened board is no verdict that the thread is gone")
+  assert.equal(h.storage.getThreadStatusWatch(id)?.state, "armed")
+  h.clock.ms += 60_000
+  await s.tick()
+  await s.tick()
+  assert.equal(h.resumes.length, 1)
+  assert.match(h.resumes[0].message, /^Thread watch thw_0a1b2c3d4e5f on «fix» \(`fix`\) ran out of time/)
+  assert.equal(h.storage.getThreadStatusWatch(id)?.state, "expired")
+  h.storage.close()
+})
