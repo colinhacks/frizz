@@ -89,7 +89,11 @@ async function openEdits(page: Page, surface: string, groups = 4): Promise<void>
     await page.waitForSelector(`${surface} .frizz-diff`, { timeout: 5000 })
     await unfolded(page, surface)
   }
-  for (const chevron of await page.$$(`${surface} .frizz-diff-header button[aria-expanded="false"]`)) await chevron.click()
+  // One at a time: the next card slides down while the one above it unfolds, and a click aimed at it then misses.
+  for (const chevron of await page.$$(`${surface} .frizz-diff-header button[aria-expanded="false"]`)) {
+    await chevron.click()
+    await unfolded(page, surface)
+  }
   await page.waitForFunction((sel, n) => document.querySelectorAll(`${sel} [data-diff-edit]`).length >= n, { timeout: 5000 }, surface, groups)
   await unfolded(page, surface)
 }
