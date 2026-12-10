@@ -600,7 +600,7 @@ export function SettingsBody({
           control={<SettingsSwitch phone={phone} label="Labels" checked={draft?.threadLabels ?? false} disabled={!draft} onChange={(threadLabels) => draft && update({ ...draft, threadLabels })} />}
         />
         {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
-            on a desktop (QuestionsRow.tsx) and a tab in the bar on a phone (MobileBoard.tsx). */}
+            on a desktop (QuestionsRow.tsx) and a Threads | Questions switch atop the Queue on a phone (MobileBoard.tsx). */}
         <SettingsRow
           phone={phone}
           setting="questions-row"

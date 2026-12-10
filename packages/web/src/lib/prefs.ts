@@ -49,7 +49,7 @@ export interface Prefs {
   // lib/fullLayout.ts THREAD_WIDTH_PX. Per browser, because the right width is the screen's.
   threadWidth: ThreadWidth
   // The door to the questions view: the Questions row at the head of the sidebar's list
-  // (components/QuestionsRow.tsx), and the Questions tab in a phone's bar (MobileBoard.tsx). An experiment, so OFF by default (maintainer 2026-12-08: "make the
+  // (components/QuestionsRow.tsx), and the Threads | Questions switch atop a phone's Queue (MobileBoard.tsx). An experiment, so OFF by default (maintainer 2026-12-08: "make the
   // questions row opt-in for now … I'm not sure if it's gonna be good or not"); the view itself stays at
   // its address either way.
   questionsRow: boolean

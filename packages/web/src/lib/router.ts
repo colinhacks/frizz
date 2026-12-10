@@ -117,6 +117,12 @@ export function questionsHref(): string {
   return `${boardViewHref(QUESTIONS_PATH)}${filter ? `?${filter}` : ""}`
 }
 
+/** The board's own address on this page, the view the questions view switches back to, with the same label filter. */
+export function boardHref(): string {
+  const filter = labelsQuery(labelFilter.labels)
+  return `${boardViewHref("/")}${filter ? `?${filter}` : ""}`
+}
+
 /** The thread the URL should name: the topmost thread layer, or a parked route still being settled. */
 function currentThread(): string | null {
   // A parked route still IS that thread's URL. Without this the address bar would drop the parameter

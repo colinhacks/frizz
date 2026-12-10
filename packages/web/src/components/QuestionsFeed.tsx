@@ -39,7 +39,7 @@ import { CARD_PRIMARY_ACTION, CardActions, TranscriptCard } from "./TranscriptCa
 // answered, and carries every other answer staged on the thread with it: one send per thread wakes the worker
 // once, with everything it asked for (RegisteredQuestionCards useRegisteredAnswering).
 //
-// ON A PHONE IT IS THE BAR'S QUESTIONS TAB (MobileBoard.tsx), at the same address, with the same cards, Send and
+// ON A PHONE IT IS THE QUEUE'S OTHER VIEW, under the Threads | Questions switch atop it (MobileBoard.tsx), at the same address, with the same cards, Send and
 // leaving: the phone's page is the feed's scroller, so it draws no scroller of its own, and the board says
 // "No open questions" on its empty stage. Its header's label filter narrows it, as it does the other lists. The cards are the desktop's, not the phone thread's read-only list
 // and its answer sheet: in a feed of every question the card IS the answer, picked and sent where it stands.
@@ -49,7 +49,7 @@ const NO_LABELS: readonly string[] = []
 /** Where a card sits once a step has scrolled it in: the scroller's top padding, which `scroll-mt-5` keeps. */
 const CARD_TOP = 24
 
-export function QuestionsFeed({ phone = false }: { /** The phone board's tab: the page scrolls, and the board draws the empty state. */ phone?: boolean }) {
+export function QuestionsFeed({ phone = false }: { /** The phone board's view: the page scrolls, and the board draws the empty state. */ phone?: boolean }) {
   // THE PHONE'S HEADER LABEL FILTER NARROWS THE TAB, as it narrows whichever list the bar shows; the desktop's filter
   // sits in the sidebar beside the lists it narrows, not over the pane, so the desktop feed keeps every question.
   const labelFilter = useLabelFilter()
