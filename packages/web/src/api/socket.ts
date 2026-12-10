@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
+import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/shared"
 import { holdThreads, store } from "../store.ts"
 import { setDoneSource } from "../lib/doneHistory.ts"
@@ -447,6 +448,8 @@ function handle(msg: SocketServerMsg): boolean {
   switch (msg.t) {
     case "hello":
       noteServerBootId(msg.bootId)
+      // A (re)connect may have missed draft pushes: settle the shared new-thread draft (lib/sharedDrafts.ts).
+      void sharedDraftSync.reconcile()
       serverTakesHeld = msg.transcriptHeld === true
       serverTakesPing = msg.ping === true
       return true

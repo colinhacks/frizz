@@ -18,6 +18,7 @@ import { homedir } from "node:os"
 import { isTrustedLocalWebSocketRequest, rejectWebSocketUpgrade } from "./local-origin.ts"
 import { CALLER_HEADER } from "./audit.ts"
 import { callerAccess, REMOTE_SOCKET_MESSAGES } from "./remote-gate.ts"
+import { sharedDrafts } from "./shared-drafts.ts"
 
 // Stage-2 multiplex: a noServer WebSocket at /ws carrying the board
 // channel (deltas + notify — the stage-1 ServerEvent shapes, wrapped in {t:"event"}; never the board
@@ -1330,6 +1331,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
     // until 2026-10-14, and past 4 MiB sent the tab to SSE).
     let boardSeq: number | null = null
     let unsubscribeBus = () => {}
+    let unsubscribeDrafts = () => {}
     const resyncBoard = (reason: BoardResyncReason): void => {
       boardSeq = null
       const frame = encodeMsg({ t: "board-resync", reason })
@@ -1400,6 +1402,8 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
         if (event.type === "board-delta") sendBoardDelta(event)
         else if (event.type !== "board") sendOtherEvent(event)
       })
+      // The new-thread draft is machine-wide, so it comes from its own store rather than this project's bus.
+      unsubscribeDrafts = sharedDrafts.subscribe((draft) => sendOtherEvent({ type: "dispatch-draft", draft }))
     } catch {
       closeSocket(ws, 1011, "board unavailable")
       return
@@ -1494,6 +1498,7 @@ export function createAppSocketServer(deps: AppSocketDeps): AppSocketServer {
       forgetTranscriptSent(ws)
       try {
         unsubscribeBus()
+        unsubscribeDrafts()
       } catch {
         // A broken producer cleanup must not skip this connection's remaining resource cleanup.
       }

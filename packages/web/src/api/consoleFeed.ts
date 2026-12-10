@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
+import { sharedDraftSync } from "./sharedDraftSync.ts"
 import type { BoardSnapshot, BoardState, ServerEvent, SocketClientMsg, SocketServerMsg, ThreadView } from "@frizz/shared"
 import { deltaAction } from "@frizz/shared"
 import { store, openThread, plainArray, plainThreads, setBoardPendingCheck, threadsWithDelta } from "../store.ts"
@@ -605,6 +606,10 @@ class ProjectFeed {
         return true
       case "projects-changed":
         refreshProjectList(qc)
+        return true
+      case "dispatch-draft":
+        // The new-thread draft typed on another device (lib/sharedDrafts.ts); each project's feed carries it.
+        sharedDraftSync.receive(event.draft)
         return true
     }
   }

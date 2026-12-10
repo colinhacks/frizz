@@ -8875,6 +8875,32 @@ const BoardDeltaEvent = z.object({
   patches: z.array(z.object({ id: ThreadSlug, ops: z.array(z.array(z.unknown())) })).optional(),
 })
 
+// THE NEW-THREAD PROMPT BOX, SHARED BETWEEN DEVICES. A draft lives in each browser's localStorage (web
+// lib/drafts.ts), so words typed on the phone never reached the desktop. The new-thread box's draft is also
+// held by the server (server shared-drafts.ts) and pushed over every open socket, so the phone can attach
+// screenshots and the desktop type the prompt around them. Attachments are already files on this machine
+// and ride the draft as paths, so the text is all that has to travel. Only `dispatch:` keys: a reply box's
+// draft stays on its device.
+export const SHARED_DRAFT_MAX_CHARS = 200_000
+export const SharedDraftKey = z.string().min(1).max(512).regex(/^dispatch:/)
+export const SharedDraft = z.object({
+  key: SharedDraftKey,
+  // "" is a cleared box (a send, or the words deleted), kept so a device that held the old words adopts the
+  // clear rather than putting them back.
+  value: z.string().max(SHARED_DRAFT_MAX_CHARS),
+  /** The server's clock when it took this value. */
+  updatedAt: z.number(),
+  /** The page that wrote it, so that page ignores its own echo. */
+  origin: z.string().max(64),
+}).strict()
+export type SharedDraft = z.infer<typeof SharedDraft>
+export const SetSharedDraftInput = z.object({
+  key: SharedDraftKey,
+  value: z.string().max(SHARED_DRAFT_MAX_CHARS),
+  origin: z.string().min(1).max(64),
+}).strict()
+export type SetSharedDraftInput = z.infer<typeof SetSharedDraftInput>
+
 export const ServerEvent = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("board"),
@@ -8911,6 +8937,12 @@ export const ServerEvent = z.discriminatedUnion("type", [
     // stream's own project: the server publishes it on EVERY open project's stream, because the rail
     // and the grid draw the same list in every tab whichever board that tab is on.
     type: z.literal("projects-changed"),
+  }).strict(),
+  z.object({
+    // A new-thread draft changed on some device (SharedDraft above). Machine-wide like `projects-changed`:
+    // every open socket carries it, whichever board it is on.
+    type: z.literal("dispatch-draft"),
+    draft: SharedDraft,
   }).strict(),
 ])
 export type ServerEvent = z.infer<typeof ServerEvent>

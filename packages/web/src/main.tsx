@@ -9,6 +9,7 @@ import { RootErrorBoundary } from "./components/ErrorBoundary.tsx"
 import { RouterProvider } from "react-router"
 import { router } from "./routes.tsx"
 import { connectSync } from "./api/socket.ts"
+import { startSharedDraftSync } from "./api/sharedDraftSync.ts"
 import { isUnreachableRpcError } from "./api/rpc.ts"
 import { initConsoleFeed } from "./api/consoleFeed.ts"
 import { initTranscriptLive } from "./api/transcript-live.ts"
@@ -97,6 +98,7 @@ if (!settingsFixture) {
   initTheme()
   initThemePreset()
   connectSync(queryClient)
+  startSharedDraftSync()
   // The Console's feed writes its projects' transcript pushes into the same cache (api/consoleFeed.ts).
   initConsoleFeed(queryClient)
   // Observer-driven transcript liveness: any mounted surface observing ["transcript", slug] is kept

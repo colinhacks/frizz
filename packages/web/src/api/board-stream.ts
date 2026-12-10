@@ -7,6 +7,7 @@ import { basePath, projectSlug } from "../lib/base-path.ts"
 import { boardThreadHref } from "../lib/router.ts"
 import { expandBoardDelta } from "./wirePatch.ts"
 import { navigate } from "../lib/navigation.ts"
+import { sharedDraftSync } from "./sharedDraftSync.ts"
 
 // The transport-agnostic board/notify handler — the delta/seq/boot state machine, shared so BOTH
 // transports drive it identically: SSE (sse.ts, the fallback) and the /ws multiplex (socket.ts).
@@ -120,6 +121,10 @@ export class BoardStream {
         // Not about this stream's board at all, and so not sequenced with it: the machine's project
         // list changed in SOME tab, and this one re-reads it (see `refreshProjectList` below).
         this.projectsChanged()
+        break
+      case "dispatch-draft":
+        // Machine-wide too: the new-thread draft typed on another device (lib/sharedDrafts.ts).
+        sharedDraftSync.receive(event.draft)
         break
     }
   }

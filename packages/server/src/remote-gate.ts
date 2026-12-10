@@ -75,6 +75,10 @@ export const REMOTE_ACCESS = {
   monitorOutput: "allow",
   threadTimer: "allow",
   projectsList: "allow",
+  // The new-thread box's draft, shared between devices (shared-drafts.ts). Reading it is reading what the
+  // owner typed; writing it is typing a prompt, which only a session that can start one needs.
+  sharedDrafts: "allow",
+  setSharedDraft: "full",
   projectsRailCounts: "allow",
 
   // What the page reads as it loads. None of these takes input that reaches a process.

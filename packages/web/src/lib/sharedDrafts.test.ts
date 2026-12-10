@@ -1,0 +1,120 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import type { SetSharedDraftInput, SharedDraft } from "@frizz/shared"
+import { DraftStore } from "./drafts.ts"
+import { SharedDraftSync } from "./sharedDrafts.ts"
+
+class MemoryStorage {
+  values = new Map<string, string>()
+  getItem(key: string) { return this.values.get(key) ?? null }
+  setItem(key: string, value: string) { this.values.set(key, value) }
+}
+
+// A stand-in for the server's store and its socket push: each write is dated after the last, and every
+// page hears it once the write's answer is on its way back.
+class FakeServer {
+  drafts = new Map<string, SharedDraft>()
+  pages: SharedDraftSync[] = []
+  clock = 1_000
+  writes: SetSharedDraftInput[] = []
+  api = {
+    sharedDrafts: async () => [...this.drafts.values()],
+    setSharedDraft: async (input: SetSharedDraftInput) => {
+      this.writes.push(input)
+      const draft = { ...input, updatedAt: ++this.clock }
+      this.drafts.set(input.key, draft)
+      queueMicrotask(() => { for (const page of this.pages) page.receive(draft) })
+      return draft
+    },
+  }
+  page(origin: string, drafts = new DraftStore(new MemoryStorage())) {
+    const sync = new SharedDraftSync(drafts, () => this.api, origin, 0)
+    this.pages.push(sync)
+    return { drafts, sync }
+  }
+}
+
+const KEY = "dispatch:%2Frepo:new"
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+test("an edit on one device shows up in the other device's new-thread box", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  const desktop = server.page("desktop")
+  phone.sync.start()
+  desktop.sync.start()
+  await settle()
+
+  phone.drafts.set(KEY, "\n/Users/me/.frizz/attachments/shot.png")
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "\n/Users/me/.frizz/attachments/shot.png")
+
+  desktop.drafts.set(KEY, "Fix the header\n/Users/me/.frizz/attachments/shot.png")
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "Fix the header\n/Users/me/.frizz/attachments/shot.png")
+
+  // A send clears the box, and the clear travels too, so the phone cannot send the same words again.
+  desktop.drafts.set(KEY, "")
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "")
+})
+
+test("only the new-thread box is shared, never a reply box", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  phone.sync.start()
+  await settle()
+  phone.drafts.set("followup:%2Frepo:fix-auth:s1", "private reply")
+  await settle()
+  assert.deepEqual(server.writes, [])
+})
+
+test("a page opened later takes the server's newer draft, and hands back its own when the server has none", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  phone.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "from the phone")
+  await settle()
+
+  // Typed long ago on the desktop, before the phone's words.
+  const storage = new MemoryStorage()
+  storage.setItem("frizz-drafts:v1", JSON.stringify({ version: 1, entries: { [KEY]: { value: "stale", touchedAt: 5 } } }))
+  const desktop = server.page("desktop", new DraftStore(storage))
+  desktop.sync.start()
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "from the phone")
+
+  // A restarted server holds nothing: the first page to reconnect puts its copy back.
+  const restarted = new FakeServer()
+  const again = restarted.page("desktop", desktop.drafts)
+  again.sync.start()
+  await settle()
+  assert.equal(restarted.drafts.get(KEY)?.value, "from the phone")
+})
+
+test("a write from another device that crosses an edit here does not undo the edit", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "abc")
+  // The phone's older write lands while the desktop's edit is still waiting to go.
+  desktop.sync.receive({ key: KEY, value: "phone", updatedAt: 1, origin: "phone" })
+  desktop.drafts.set(KEY, "abcd")
+  await settle()
+  assert.equal(desktop.drafts.get(KEY), "abcd")
+  assert.equal(server.drafts.get(KEY)?.value, "abcd")
+})
+
+test("a page ignores its own echo and anything older than what it has seen", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+  desktop.drafts.set(KEY, "newer")
+  await settle()
+  desktop.sync.receive({ key: KEY, value: "older", updatedAt: 2, origin: "phone" })
+  desktop.sync.receive({ key: KEY, value: "mine", updatedAt: 99_999, origin: "desktop" })
+  assert.equal(desktop.drafts.get(KEY), "newer")
+})
