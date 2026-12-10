@@ -29,14 +29,28 @@ test("the boot mark asks the shell's own question for a phone, and draws no Friz
 test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileBoard's bars", () => {
   assert.ok(html.includes(`const rows = ${JSON.stringify(PHONE_BOARD_SKELETON_ROWS)}`), "index.html's rows are PHONE_BOARD_SKELETON_ROWS")
   // The header's and the bar's measures are read from lib/phoneHeader.ts, the board's own.
-  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
-  assert.ok(html.includes(`top: calc(${HEADER_PX}px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
+  assert.match(mobileBoard, /className="pointer-events-none fixed inset-x-0 overflow-hidden"\n\s*style=\{\{ top: questionsPage \? `calc\(\$\{UNDER_HEADER\} \+ \$\{QUESTIONS_PAGE_HEADER_PX\}px\)` : UNDER_HEADER, bottom: `calc\(\$\{BAR_PX\}px \+ env\(safe-area-inset-bottom\)\)` \}\}\n\s*>\n\s*<PhoneBoardSkeleton rows=\{placeholderRows\} \/>/)
+  assert.ok(html.includes(`top: calc(" + (${HEADER_PX} + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(${BAR_PX}px + env(safe-area-inset-bottom))`))
+  // The Questions page's header, which both leave room for (MobileBoard QUESTIONS_PAGE_HEADER_PX).
+  const pageHeader = mobileBoard.match(/const QUESTIONS_PAGE_HEADER_PX = (\d+)/)![1]
+  assert.ok(html.includes(`.questionsRow ? ${pageHeader} : 0`), "index.html leaves the Questions page's header its room")
+  assert.equal(bootTop("/project/acme/questions", {}), `calc(${HEADER_PX + Number(pageHeader)}px + env(safe-area-inset-top))`, "off, the questions address draws its rows under the page's header")
+  assert.equal(bootTop("/project/acme/questions", { "frizz.prefs.v1": JSON.stringify({ questionsRow: true }) }), `calc(${HEADER_PX}px + env(safe-area-inset-top))`, "on, it is a tab, with no page header")
+  assert.equal(bootTop("/project/acme", {}), `calc(${HEADER_PX}px + env(safe-area-inset-top))`)
 })
 
 // The boot script itself, run against a stub page: what it draws for the lengths the last board stored, on the
 // list the board will open on.
 type Entry = { key?: string; usr?: unknown } | null
 function bootOn(pathname: string, stored: Record<string, string>, entry: Entry = null, session: Storage = memoryStorage()) {
+  const { top: _top, ...drawn } = bootDraws(pathname, stored, entry, session)
+  return drawn
+}
+/** Where the boot paint's rows start: `top` off its style. */
+function bootTop(pathname: string, stored: Record<string, string>): string | undefined {
+  return bootDraws(pathname, stored).top
+}
+function bootDraws(pathname: string, stored: Record<string, string>, entry: Entry = null, session: Storage = memoryStorage()) {
   const start = html.indexOf("<script>", html.indexOf('<div id="frizz-boot-mark"')) + "<script>".length
   const script = html.slice(start, html.indexOf("</script>", start))
   const mark = { innerHTML: "", style: { cssText: "" }, dataset: {} as Record<string, string>, hidden: true, removed: false, remove() { this.removed = true } }
@@ -56,6 +70,7 @@ function bootOn(pathname: string, stored: Record<string, string>, entry: Entry =
     hairlines: mark.innerHTML.split("margin-left: 46px").length - 1,
     fades: mark.innerHTML.includes("mask-image"),
     kind: mark.dataset.kind,
+    top: /top: (calc\([^;]*\));/.exec(mark.style.cssText)?.[1],
   }
 }
 

@@ -35,7 +35,7 @@ import { keptProjectCard } from "../lib/projectCardKept.ts"
 import { projectDisplayName } from "../lib/projectName.ts"
 import { STATUS_LIST_HEADER_CLASS, StatusListView } from "./StatusListView.tsx"
 import { WorkingEmpty } from "./WorkingEmpty.tsx"
-import { SkeletonExit } from "./Skeleton.tsx"
+import { Bone, SkeletonExit } from "./Skeleton.tsx"
 import { PHONE_BOARD_SKELETON_ROWS, PhoneBoardSkeleton } from "./BoardSkeleton.tsx"
 import { readPhoneRows, writePhoneRows } from "../lib/sidebarPresence.ts"
 import { ThreadSkeleton } from "./ThreadSkeleton.tsx"
@@ -146,6 +146,8 @@ const TABS: readonly Tab[] = ["queue", "questions", "running", "snoozed", "done"
 // The tabs a board remembers and reopens on (below). Not Questions: its address alone opens it (the header comment),
 // so a board never lands on it from memory, and index.html's boot paint picks it from the address alone too.
 const LISTS: readonly Tab[] = ["queue", "running", "snoozed", "done"]
+/** The Questions page's header (STATUS_LIST_HEADER_CLASS's `h-10`), which index.html's boot paint leaves room for. */
+const QUESTIONS_PAGE_HEADER_PX = 40
 
 // THE OPEN TAB OUTLIVES THE BOARD'S REMOUNT, AND A RELOAD. A thread's full-screen page replaces the board,
 // and Back from it mounts a new one: without this it came back on the Queue whatever tab it had left. An
@@ -945,6 +947,9 @@ export function MobileBoard() {
   // Drawn while the experiment is on, and only then (AGENTS.md § Controls stay put). Off, the view's address still
   // opens it, as a page over the board like a status list: its own header, no tab lit, and any tab leaves it.
   const questionsTab = questionsRow
+  // That page's header stands from the first frame, the loading rows below it (index.html's boot paint leaves it
+  // the same room), so nothing lands on a placeholder still fading out.
+  const questionsPage = tab === "questions" && !questionsTab && !statusView
 
   // Every list, cut from the rail's bands and put in its own order (lib/phoneLists.ts). Re-cut once a
   // minute rather than on every tick of the clock: only the order of Snoozed reads it, and a wake moves
@@ -1254,6 +1259,12 @@ export function MobileBoard() {
             barPx={BAR_PX}
           />
         ) : null}
+        {questionsPage ? (
+          <header className={STATUS_LIST_HEADER_CLASS} data-mobile-questions-page>
+            <span className="font-medium">Questions</span>
+            {board ? <span className="text-[11px] text-muted tabular-nums">{questionCount}</span> : <Bone className="h-2 w-3.5 rounded-full" />}
+          </header>
+        ) : null}
         {statusView ? (
           // A `/status/<name>` URL is a real route on both shells; answering it with the queue would be
           // the wrong list with nothing saying so. Same component the workpane renders.
@@ -1262,12 +1273,6 @@ export function MobileBoard() {
           </div>
         ) : !board ? null : tab === "questions" ? (
           <>
-            {questionsTab ? null : (
-              <header className={STATUS_LIST_HEADER_CLASS} data-mobile-questions-page>
-                <span className="font-medium">Questions</span>
-                <span className="text-[11px] text-muted tabular-nums">{questionCount}</span>
-              </header>
-            )}
             <QuestionsFeed phone />
             {questionCount === 0 ? <EmptyBand label={filtering ? filteredEmptyLine(labelFilter, "open questions") : "No open questions."} /> : null}
           </>
@@ -1320,7 +1325,7 @@ export function MobileBoard() {
       <SkeletonExit
         show={boardLoading && parkedThread === null}
         className="pointer-events-none fixed inset-x-0 overflow-hidden"
-        style={{ top: UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
+        style={{ top: questionsPage ? `calc(${UNDER_HEADER} + ${QUESTIONS_PAGE_HEADER_PX}px)` : UNDER_HEADER, bottom: `calc(${BAR_PX}px + env(safe-area-inset-bottom))` }}
       >
         <PhoneBoardSkeleton rows={placeholderRows} />
       </SkeletonExit>

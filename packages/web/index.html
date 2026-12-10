@@ -241,7 +241,11 @@
             '<span style="display: flex; height: 19px; align-items: center">' + pill(10, line) + "</span></span></div>" +
             (i === shown.length - 1 ? "" : '<div style="margin-left: 46px; height: 1px; background: color-mix(in oklab, var(--color-border) 70%, transparent)"></div>')
           mark.innerHTML = "<div" + (count === rows.length ? ' style="mask-image: linear-gradient(to bottom, black 55%, transparent)"' : "") + ">" + shown.map(row).join("") + "</div>"
-          mark.style.cssText = "position: fixed; left: 0; right: 0; overflow: hidden; pointer-events: none; top: calc(57px + env(safe-area-inset-top)); bottom: calc(50px + env(safe-area-inset-bottom))"
+          // The questions view's address with its tab switched off is a page under a 40px header (MobileBoard's
+          // QUESTIONS_PAGE_HEADER_PX), which the rows leave room for.
+          let pageHeader = 0
+          try { pageHeader = /\/questions\/?$/.test(path) && !(JSON.parse(localStorage.getItem("frizz.prefs.v1") || "{}") || {}).questionsRow ? 40 : 0 } catch {}
+          mark.style.cssText = "position: fixed; left: 0; right: 0; overflow: hidden; pointer-events: none; top: calc(" + (57 + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(50px + env(safe-area-inset-bottom))"
           mark.dataset.kind = "board"
         }
         window.frizzBootMarkAt = performance.now()
