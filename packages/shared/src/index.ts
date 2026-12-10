@@ -8074,7 +8074,7 @@ export function stripWakeTrailer(text: string): string {
     return head === "" ? text : head
   }
   // Thread-watch wakes (`frizzctl watch-thread`, 2026-12-10), the same two shapes.
-  if (THREAD_WATCH_TRAILER_TAIL.test(text) && THREAD_WATCH_CHANGE_HEAD.test(text.trimStart())) {
+  if (THREAD_WATCH_TRAILER_TAIL.test(text) && THREAD_WATCH_CHANGE_HEAD.test(text.trimStart().split("\n", 1)[0]!)) {
     const head = text.replace(THREAD_WATCH_TRAILER_TAIL, "").trimEnd()
     return head === "" ? text : head
   }

@@ -93,8 +93,8 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
         // row can do without leave whole, and what stays is the news and the PR it is about.
         const reads = (start: string) => result.hairlines.some((line) => line.reads.startsWith(start))
         const readings = width < 500
-          ? ["Wait over · expand ·", "« Running the update harness against the built shell and server » finished ·", "comment #756 ·", "review comment #587 ·", "CI passed #761 · 2h ago", "PR merged #756 ·", "Watcher expired #777 ·", "Watch expired ·", "Weekly limit reset ·", "Fable 5 → Opus ·", "1 question cancelled ·", "Timer · expand ·", "Passed · expand ·", "Expired · expand ·", "Stopped · expand ·", "« Audit the auth flow » stopped ·", "« Fix the cache collision » stopped ·", "Board · expand ·"]
-          : ["Wait over — its work finished · Click to expand ·", "Background task « Running the update harness against the built shell and server » finished ·", "New comment from @colinhacks on nubjs/nub#756 ·", "New review comment from @pullfrog on nubjs/nub#587 ·", "CI passed on nubjs/nub#761 · 7 checks green ·", "PR merged on nubjs/nub#756 ·", "Watcher expired on nubjs/nub#777 ·", "Watch expired on a background shell ·", "Weekly usage limit reset — resuming ·", "Fable 5 limit — switched to Opus ·", "1 question cancelled — the worker decides it itself ·", "Timer · Click to expand ·", "Monitor « node screen-unlocked.mjs » passed · Click to expand ·", "Monitor « gh run view 18273645 --exit-status » stopped by Frizz · Click to expand ·", "Sub-agent « Audit the auth flow » stopped by the interrupt ·", "Sub-agent « Survey the dev server readouts » stopped by the interrupt ·", "kyber board: « Evaluating IVM for Kyber live queries » · Click to expand ·", "reylo board — 2 threads changed · Click to expand ·", "Board watch expired on kyber ·", "Board watch expired ·"]
+          ? ["Wait over · expand ·", "« Running the update harness against the built shell and server » finished ·", "comment #756 ·", "review comment #587 ·", "CI passed #761 · 2h ago", "PR merged #756 ·", "Watcher expired #777 ·", "Watch expired ·", "Weekly limit reset ·", "Fable 5 → Opus ·", "1 question cancelled ·", "Timer · expand ·", "Passed · expand ·", "Expired · expand ·", "Stopped · expand ·", "« Audit the auth flow » stopped ·", "« Fix the cache collision » stopped ·", "Board · expand ·", "Rested · expand ·", "Answered · expand ·", "Thread deleted ·"]
+          : ["Wait over — its work finished · Click to expand ·", "Background task « Running the update harness against the built shell and server » finished ·", "New comment from @colinhacks on nubjs/nub#756 ·", "New review comment from @pullfrog on nubjs/nub#587 ·", "CI passed on nubjs/nub#761 · 7 checks green ·", "PR merged on nubjs/nub#756 ·", "Watcher expired on nubjs/nub#777 ·", "Watch expired on a background shell ·", "Weekly usage limit reset — resuming ·", "Fable 5 limit — switched to Opus ·", "1 question cancelled — the worker decides it itself ·", "Timer · Click to expand ·", "Monitor « node screen-unlocked.mjs » passed · Click to expand ·", "Monitor « gh run view 18273645 --exit-status » stopped by Frizz · Click to expand ·", "Sub-agent « Audit the auth flow » stopped by the interrupt ·", "Sub-agent « Survey the dev server readouts » stopped by the interrupt ·", "kyber board: « Evaluating IVM for Kyber live queries » · Click to expand ·", "reylo board — 2 threads changed · Click to expand ·", "Board watch expired on kyber ·", "Board watch expired ·", "All boards — 2 threads changed · Click to expand ·", "Rested: « Fix the resolver cache » · Click to expand ·", "Answered: « Cut the 0.8.2 release » · Click to expand ·", "Thread watch expired on « Fix the resolver cache » ·", "Watched thread deleted: « Spike the old importer » ·"]
         for (const reading of readings) assert.ok(reads(reading), `${width}px ${font}: no hairline reads "${reading}…", got ${result.hairlines.map((line) => line.reads).join(" | ")}`)
         // THE REPORTED DELIVERY: a park ending beside the shell that ended it. Two hairlines, in the
         // order they were queued, and none of the envelope — not its lead, not the scheduler's reason
@@ -203,6 +203,25 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
         assert.match(w33Open.text, /Evaluating IVM for Kyber live queries — new question ivm-direction: Which direction should Kyber take on IVM/)
         assert.match(w33Open.text, /On main of kyber, incorporating general-purpose IVM/)
         assert.doesNotMatch(w33Open.text, /frizzctl|bdw_/)
+        // A THREAD WATCH (`frizzctl watch-thread`) and a board watch over every board: hairlines, none of the
+        // worker's commands, and each thread linked on its own board.
+        const watchWakes = await page.evaluate(() => ["w37", "w38", "w39", "w40", "w41"].map((id) => {
+          const el = document.querySelector(`[data-frizz-msg="${id}"]`)!
+          return { id, divider: el.matches("[data-wake-divider]") || !!el.querySelector("[data-wake-divider]"), card: !!el.querySelector(".md-body"), text: el.textContent ?? "" }
+        }))
+        for (const wake of watchWakes) {
+          assert.ok(wake.divider && !wake.card, `${wake.id} is a hairline`)
+          assert.doesNotMatch(wake.text, /frizzctl|bdw_|thw_|Read it whole|Read one whole|watch stays armed|one-shot|Register it again/, wake.id)
+        }
+        await page.click('[data-frizz-msg="w37"] [data-wake-divider]')
+        const w37Hrefs = await page.$$eval('[data-frizz-msg="w37"] a', (as) => as.map((a) => a.getAttribute("href")))
+        await page.click('[data-frizz-msg="w37"] [data-wake-divider]')
+        assert.deepEqual(w37Hrefs, ["/project/reylo/thread/cut-0-8-2", "/project/frizz/thread/fix-resolver"])
+        await page.click('[data-frizz-msg="w39"] [data-wake-divider]')
+        const w39Open = await page.$eval('[data-frizz-msg="w39"]', (el) => ({ text: el.textContent ?? "", href: el.querySelector("a")?.getAttribute("href") }))
+        await page.click('[data-frizz-msg="w39"] [data-wake-divider]')
+        assert.equal(w39Open.href, "/project/reylo/thread/cut-0-8-2")
+        assert.match(w39Open.text, /Cut the 0\.8\.2 release \(reylo\) — the human answered question npm-otp/)
         await page.click('[data-frizz-msg="w34"] [data-wake-divider]')
         const w34Links = await page.$$eval('[data-frizz-msg="w34"] a', (els) => els.map((a) => [a.textContent, a.getAttribute("href")]))
         await page.click('[data-frizz-msg="w34"] [data-wake-divider]')

@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { COMMAND_WATCH_FALLBACK, MONITOR_FLOOD_REASON, MONITOR_STOPPED_BY_HUMAN_REASON, boardWatchExpiredWakeMessage, boardWatchWakeMessage, monitorCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, commandWatchCancelledWakeMessage, commandWatchExpiredWakeMessage, commandWatchPassedWakeMessage, formatGithubWakeSteer, interruptEndedSubAgentsMessage, limitModelSwitchSteer, limitResumeSteer, mergedWakeMessage, networkResumeSteer, restartResumeSteer, ownWatchExpiredWakeMessage, parkExpiredWakeMessage, parkFinishedWakeMessage, PR_WATCH_ARMED_TRAILER, prWatchExpiredWakeMessage, prWatchGoneWakeMessage, prWatchWakeMessage, questionsCancelledWakeMessage, restPromptMessage, shellDoneMessage, timerPromptMessage } from "@frizz/shared"
+import { COMMAND_WATCH_FALLBACK, MONITOR_FLOOD_REASON, MONITOR_STOPPED_BY_HUMAN_REASON, boardWatchExpiredWakeMessage, boardWatchWakeMessage, threadWatchExpiredWakeMessage, threadWatchGoneWakeMessage, threadWatchWakeMessage, monitorCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, commandWatchCancelledWakeMessage, commandWatchExpiredWakeMessage, commandWatchPassedWakeMessage, formatGithubWakeSteer, interruptEndedSubAgentsMessage, limitModelSwitchSteer, limitResumeSteer, mergedWakeMessage, networkResumeSteer, restartResumeSteer, ownWatchExpiredWakeMessage, parkExpiredWakeMessage, parkFinishedWakeMessage, PR_WATCH_ARMED_TRAILER, prWatchExpiredWakeMessage, prWatchGoneWakeMessage, prWatchWakeMessage, questionsCancelledWakeMessage, restPromptMessage, shellDoneMessage, timerPromptMessage } from "@frizz/shared"
 import type { ChatMessage } from "./hooks.ts"
 import { Message } from "./components/ChatView.tsx"
 import "./styles.css"
@@ -208,6 +208,37 @@ const messages: ChatMessage[] = [
   })),
   wake("w35", boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })),
   wake("w36", boardWatchExpiredWakeMessage({ id: "bdw_000000000000", board: "watched" })),
+  // A board watch over EVERY board (`--all`, 2026-12-10): each changed thread names its own board.
+  wake("w37", boardWatchWakeMessage({
+    id: "bdw_a11a11a11a11",
+    nowMs: heldAt,
+    changes: [
+      { slug: "cut-0-8-2", title: "Cut the 0.8.2 release", project: "reylo", stuck: "waits on a permission prompt", questions: [], steps: [] },
+      { slug: "fix-resolver", title: "Fix the resolver cache", project: "frizz", turn: { at: new Date(heldAt - 40_000).toISOString(), what: "signed off done on its pinned row" }, questions: [], steps: [] },
+    ],
+  })),
+  // A THREAD WATCH (`frizzctl watch-thread`, 2026-12-10): one other thread followed — a rest, the human
+  // answering it, an archive — and its two endings.
+  wake("w38", threadWatchWakeMessage({
+    id: "thw_5e5e5e5e5e5e",
+    once: false,
+    nowMs: heldAt,
+    change: {
+      slug: "fix-resolver", title: "Fix the resolver cache",
+      rested: { at: new Date(heldAt - 12_000).toISOString(), what: "asks a question" },
+      questions: [{ id: "merge-it", question: "Merge the resolver fix?" }], steps: [],
+      lastLine: "**Fixed** — the cache keys on the normalized id.",
+    },
+  })),
+  wake("w39", threadWatchWakeMessage({
+    id: "thw_6f6f6f6f6f6f",
+    once: true,
+    project: "reylo",
+    nowMs: heldAt,
+    change: { slug: "cut-0-8-2", title: "Cut the 0.8.2 release", questions: [], steps: [], human: ["the human answered question `npm-otp`"] },
+  })),
+  wake("w40", threadWatchExpiredWakeMessage({ id: "thw_5e5e5e5e5e5e", slug: "fix-resolver", title: "Fix the resolver cache" })),
+  wake("w41", threadWatchGoneWakeMessage({ id: "thw_7a7a7a7a7a7a", slug: "old-spike", title: "Spike the old importer" })),
   // THE PR ITSELF MOVING — a conflict, a label, a reviewer requested. Same watcher and the same class of
   // event as the two hairlines above, and the clauses of one poll stay on ONE line: a label edit must
   // not be given the weight of a red build.

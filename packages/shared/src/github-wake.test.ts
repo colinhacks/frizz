@@ -7,6 +7,10 @@ import {
   commandWatchPassedWakeMessage,
   boardWatchExpiredWakeMessage,
   boardWatchWakeMessage,
+  threadWatchExpiredWakeMessage,
+  threadWatchGoneWakeMessage,
+  threadWatchWakeMessage,
+  parseThreadWatchWake,
   formatGithubWakeSteer,
   parseBoardWatchWake,
   interruptEndedSubAgentsMessage,
@@ -576,7 +580,7 @@ test("parsePrWatchExpiredWake: the lapsed watcher's ref is the whole of what a r
 const RECOGNIZERS = [
   parseShellDoneWake, parseTimerWake, parseLimitResumeWake, parseLimitModelSwitchWake, parsePrWatchWake, parseGithubWakeSteer,
   parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parseOwnWatchExpiredWake, parsePrWatchStateWake, parseQuestionsCancelledWake,
-  parseBoardWatchWake,
+  parseBoardWatchWake, parseThreadWatchWake,
 ] as const
 
 const COMPOSED: [string, string][] = [
@@ -605,6 +609,21 @@ const COMPOSED: [string, string][] = [
     changes: [{ slug: "787d19e9", title: "Evaluating IVM", questions: [{ id: "ivm-direction", question: "Which direction?" }], steps: [], lastLine: "On `main`, not the right move." }],
   })],
   ["board watch expired", boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })],
+  ["board watch over every board", boardWatchWakeMessage({
+    id: "bdw_0a1b2c3d4e5f", nowMs: Date.parse("2026-12-10T12:00:00Z"),
+    changes: [{ slug: "cut-0-8-2", title: "Cut 0.8.2", project: "reylo", stuck: "waiting on a permission prompt (Bash)", questions: [], steps: [] }],
+  })],
+  ["board watch over every board expired", boardWatchExpiredWakeMessage({ id: "bdw_0a1b2c3d4e5f" })],
+  ["thread watch change", threadWatchWakeMessage({
+    id: "thw_0123456789ab", once: false, nowMs: Date.parse("2026-12-10T12:00:00Z"),
+    change: { slug: "fix-resolver", title: "Fix the resolver cache", turn: { at: "2026-12-10T11:58:00Z", what: "parked on its sub-agent" }, questions: [], steps: [] },
+  })],
+  ["thread watch one-shot on another board", threadWatchWakeMessage({
+    id: "thw_0123456789ab", once: true, project: "reylo", nowMs: Date.parse("2026-12-10T12:00:00Z"),
+    change: { slug: "cut-0-8-2", title: "Cut 0.8.2", project: "reylo", questions: [], steps: [], human: ["the human answered question `npm-otp`"] },
+  })],
+  ["thread watch expired", threadWatchExpiredWakeMessage({ id: "thw_0123456789ab", slug: "fix-resolver", title: "Fix the resolver cache" })],
+  ["thread watch gone", threadWatchGoneWakeMessage({ id: "thw_0123456789ab", slug: "fix-resolver", title: "Fix the resolver cache" })],
 ]
 
 test("every wake frizz composes is recognized by a parser — none may reach the verbatim fallback", () => {
@@ -1006,4 +1025,103 @@ test("parseBoardWatchWake: expiry round-trips for named and gone boards, and pro
 
   assert.equal(parseBoardWatchWake("Why did Board watch bdw_1 on the `kyber` board show up?"), null)
   assert.equal(parseBoardWatchWake("Board watch bdw_1 on the `kyber` board: a thread changed for the human."), null)
+})
+
+test("parseBoardWatchWake: a watch over every board names each item's board, and its expiry reads as every board", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z")
+  const wake = boardWatchWakeMessage({
+    id: "bdw_0a1b2c3d4e5f",
+    nowMs: now,
+    changes: [
+      { slug: "cut-0-8-2", title: "Cut 0.8.2", project: "reylo", stuck: "waiting on a permission prompt (Bash)", questions: [], steps: [] },
+      { slug: "fix-resolver", title: "Fix the resolver", project: "frizz", turn: { at: "2026-12-10T11:55:00.000Z", what: "signed off done" }, questions: [], steps: [], lastLine: "**Fixed** — the cache keys on the normalized id." },
+    ],
+  })
+  assert.match(wake, /^Board watch bdw_0a1b2c3d4e5f on every board: 2 threads changed for the human\./)
+  assert.match(wake, /`frizzctl thread <slug> --project <project>`/)
+  const want = {
+    kind: "changes" as const,
+    id: "bdw_0a1b2c3d4e5f",
+    board: "",
+    all: true as const,
+    count: 2,
+    items: [
+      { slug: "cut-0-8-2", title: "Cut 0.8.2", project: "reylo", detail: "is stuck: waiting on a permission prompt (Bash)." },
+      { slug: "fix-resolver", title: "Fix the resolver", project: "frizz", detail: "came to rest 5m ago: signed off done.", quote: "Fixed — the cache keys on the normalized id." },
+    ],
+  }
+  assert.deepEqual(parseBoardWatchWake(wake), want)
+  assert.doesNotMatch(stripWakeTrailer(wake), /frizzctl/)
+  assert.deepEqual(parseBoardWatchWake(stripWakeTrailer(wake)), want)
+
+  const expired = boardWatchExpiredWakeMessage({ id: "bdw_0a1b2c3d4e5f" })
+  assert.deepEqual(parseBoardWatchWake(expired), { kind: "expired", id: "bdw_0a1b2c3d4e5f", all: true })
+  assert.doesNotMatch(stripWakeTrailer(expired), /frizzctl/)
+  assert.deepEqual(parseBoardWatchWake(stripWakeTrailer(expired)), { kind: "expired", id: "bdw_0a1b2c3d4e5f", all: true })
+})
+
+// ---- THREAD-WATCH WAKES (`frizzctl watch-thread`, 2026-12-10) ---------------------------------------
+test("parseThreadWatchWake: a change round-trips with its quote, project and one-shot flag, trailer on or off", () => {
+  const now = Date.parse("2026-12-10T12:00:00.000Z")
+  const armed = threadWatchWakeMessage({
+    id: "thw_0123456789ab",
+    once: false,
+    nowMs: now,
+    change: {
+      slug: "fix-resolver",
+      title: "Fix the resolver cache",
+      rested: { at: "2026-12-10T11:58:00.000Z", what: "asks a question" },
+      questions: [{ id: "merge-it", question: "Merge it?" }],
+      steps: [],
+      lastLine: "The fix is on `main`.",
+    },
+  })
+  const wantArmed = {
+    kind: "changes" as const,
+    id: "thw_0123456789ab",
+    slug: "fix-resolver",
+    title: "Fix the resolver cache",
+    detail: "came to rest in the human's queue 2m ago: asks a question; new question merge-it: Merge it?",
+    quote: "The fix is on main.",
+    once: false,
+  }
+  assert.deepEqual(parseThreadWatchWake(armed), wantArmed)
+  assert.deepEqual(parseThreadWatchWake(`${armed}\n\n${wakeTimeHeader(now, "2026-12-10T11:00:00.000Z")}`), wantArmed)
+  const stripped = stripWakeTrailer(armed)
+  assert.doesNotMatch(stripped, /frizzctl|watch-thread drop/)
+  // The trailer is what says one-shot, so a stripped wake reads as armed: the divider never shows it.
+  assert.deepEqual(parseThreadWatchWake(stripped), wantArmed)
+
+  const once = threadWatchWakeMessage({
+    id: "thw_0123456789ab",
+    once: true,
+    project: "reylo",
+    nowMs: now,
+    change: { slug: "cut-0-8-2", title: "Cut 0.8.2", questions: [], steps: [], human: ["the human answered question `npm-otp`"], archived: "archived" },
+  })
+  assert.match(once, /`frizzctl thread cut-0-8-2 --project reylo`/)
+  assert.deepEqual(parseThreadWatchWake(once), {
+    kind: "changes",
+    id: "thw_0123456789ab",
+    slug: "cut-0-8-2",
+    title: "Cut 0.8.2",
+    project: "reylo",
+    detail: "the human answered question npm-otp; was marked done (archived)",
+    once: true,
+  })
+  assert.doesNotMatch(stripWakeTrailer(once), /frizzctl|one-shot/)
+})
+
+test("parseThreadWatchWake: expiry and a deleted thread round-trip, and prose does not match", () => {
+  const expired = threadWatchExpiredWakeMessage({ id: "thw_0123456789ab", slug: "fix-resolver", title: "Fix the resolver cache" })
+  const want = { kind: "expired", id: "thw_0123456789ab", slug: "fix-resolver", title: "Fix the resolver cache" }
+  assert.deepEqual(parseThreadWatchWake(expired), want)
+  assert.doesNotMatch(stripWakeTrailer(expired), /frizzctl/)
+  assert.deepEqual(parseThreadWatchWake(stripWakeTrailer(expired)), want)
+
+  const gone = threadWatchGoneWakeMessage({ id: "thw_0123456789ab", slug: "fix-resolver", title: "Fix the resolver cache" })
+  assert.deepEqual(parseThreadWatchWake(gone), { ...want, kind: "gone" })
+
+  assert.equal(parseThreadWatchWake("Why did Thread watch thw_1 on «x» (`x`) fire?"), null)
+  assert.equal(parseThreadWatchWake("Thread watch thw_1 on the board: it rested."), null)
 })

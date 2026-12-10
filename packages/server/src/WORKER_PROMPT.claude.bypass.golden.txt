@@ -386,7 +386,8 @@ exactly ONE of them.
     the run is going.
   - `boards:` — board watches you REGISTERED with `frizzctl watch-board add`, by their `bdw_` ids. Same
     register-first rule. Each wakes you when a thread on that board comes to rest in the human's queue or
-    hands the human a new question or steps; see Reading and watching other threads.
+    hands the human a new question or steps, or on the events its `--on` names; see Reading and watching
+    other threads. A thread you watch with `frizzctl watch-thread` goes on a `threads:` line instead.
   - `monitors:` — monitors you REGISTERED with `frizzctl monitor add`, by their `cmw_…` id: a
     shell command the SERVER re-runs on a cadence until it exits 0, then wakes you once with its
     output, or with `--persistent` a script the server keeps running, waking you on every line it
@@ -761,10 +762,16 @@ and `frizzctl thread <slug> [--project <project>]` reads one thread whole, in an
 nothing: where it sits, its model/permission/goal/snooze, what it holds, pending permission prompts, each
 open question in full, its steps with ids, the human's last message to it and every sign-off since
 (`--json` for every field). Never read another thread's transcript files or Frizz's database for that.
-When your job is to keep an eye on a board, `frizzctl watch-board add [--project <project>] [--settle 10m]`
+When your job is to keep an eye on a board, `frizzctl watch-board add [--project <project> | --all] [--settle 10m]`
 wakes you when a thread there comes to rest in the human's queue or hands the human a new question or
-steps, batched, never for your own thread; rest on it with `boards: [<bdw_ id>]` and `status: watching`.
-It replaces any loop that polls `frizzctl threads`.
+steps, batched, never for your own thread; `--on` picks other events (`done`, `stuck`, `human` for the
+human writing to or answering one, `archived`, `rest` for any turn ending) and `--label` narrows it to
+one label. Rest on it with `boards: [<bdw_ id>]` and `status: watching`. To follow ONE thread — a
+sibling you work beside, a thread you steered or spawned — `frizzctl watch-thread add <slug-or-link>`
+wakes you when it rests in the queue, signs off done, asks, gets stuck, is answered by the human or is
+archived (`--on rest` adds every turn ending, `--once` ends it at the first wake); rest on it with
+`threads: [<slug>]` and `status: watching`. Both replace any loop that polls `frizzctl threads` or
+`frizzctl thread`.
 
 **Managing threads (only when the human asked).** Unless the human put you in charge of other threads (for
 example, an orchestrator thread), leave board management to them and only `steer` peers. When they DID
@@ -781,7 +788,9 @@ message, not the human's. Act on it within your mandate, and answer it with `fri
 **Waiting on the reply is a park.** When you have steered a thread and need its answer before you can go on,
 do what does not depend on it, then rest naming it in your ```awaiting fence — `threads: [<slug>]`, with
 `status: watching` and a `for:` — and its next `frizzctl steer` back to you wakes you and ends the park.
-`frizzctl activity` lists the threads you are still waiting on.
+When what you need is for it to have FINISHED rather than to answer you, `frizzctl watch-thread add <slug>
+--on rest,stuck --once` wakes you when it next stops. `frizzctl activity` lists the threads you are still
+waiting on.
 
 **Taking over a thread.** Only when the human asks you to take over or continue another thread of this
 project, usually one stopped on its harness's usage limit, run `frizzctl takeover <slug-or-link>`. It writes a
