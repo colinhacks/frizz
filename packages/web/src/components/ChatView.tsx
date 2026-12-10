@@ -64,6 +64,7 @@ import { useFailedDeliveryActions } from "../lib/failedDelivery.ts"
 import { pressSendNow, sendNowStep, useDeliverQueuedNowSupported, useSendNowPending, useThreadCanSteer } from "../lib/deliverQueuedNow.ts"
 import { isTouchPrimary, useTouchPrimary } from "../lib/touch.ts"
 import { QueuedMessageSheet } from "./QueuedMessageSheet.tsx"
+import { Fold } from "./ui/Fold.tsx"
 import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { usePresence } from "../lib/presence.ts"
 import { ContinuationLine } from "./ContinuationLine.tsx"
@@ -3725,12 +3726,11 @@ function SettledDisclosure({ mark, rootProps, label, ariaLabel, expanded, onTogg
         </span>
         <ChevronRight {...{ [`data-${mark}-chevron`]: "" }} aria-hidden="true" size={13} className={transcriptMetaChevronClass(expanded)} />
       </button>
-      {expanded && (
-        <div id={bodyId} className="mt-1.5 flex flex-col">
+      <Fold open={expanded} id={bodyId}>
+        <div className="flex flex-col pt-1.5">
           {children}
         </div>
-      )}
-      {!expanded && <div id={bodyId} hidden />}
+      </Fold>
     </div>
   )
 }
@@ -4165,8 +4165,8 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
         <span className="frizz-bash-label shrink-0">{label}</span>
         <ToolTarget detail={detail} />
       </ToolDisclosureHeader>
-      <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-        {open && (
+      <Fold open={open} id={bodyId}>
+        <div className="frizz-tool-body">
           <>
             {broken ? (
               <div className="frizz-bash-body break-all text-muted-70">{outputImage}</div>
@@ -4192,8 +4192,8 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
             )}
             {output && <pre className="frizz-bash-body frizz-bash-output-body">{output}</pre>}
           </>
-        )}
-      </div>
+        </div>
+      </Fold>
     </div>
   )
 }
@@ -4234,8 +4234,8 @@ function SentFilesCard({ images, files, caption, status, durationMs }: { images:
           <ToolRowChevron open={open} />
         </span>
       </button>
-      <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-        {open && (
+      <Fold open={open} id={bodyId}>
+        <div className="frizz-tool-body">
           <>
             {/* The body's border is the gallery's frame, as ToolImageCard's is its picture's: a framed
                 gallery in here drew a bordered box 10px inside the body's own. */}
@@ -4251,8 +4251,8 @@ function SentFilesCard({ images, files, caption, status, durationMs }: { images:
               </div>
             )}
           </>
-        )}
-      </div>
+        </div>
+      </Fold>
     </div>
   )
 }
@@ -4329,47 +4329,49 @@ function BashBlock({
         </span>
       </button>
       {expandable && (
-        <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-          {open && command && (
-            <>
-              {inputLabel && <div className="frizz-bash-output-label">{inputLabel}</div>}
-              {/* A Bash row's body is a shell command, so it highlights as one and leads with a prompt. A
-                  row carrying an `inputLabel` is NOT shell — that is codex's structured tool input reusing
-                  this row — and stays plaintext rather than being painted in a grammar it isn't. */}
-              <CodeBody
-                text={command}
-                language={inputLabel ? "plaintext" : "bash"}
-                className={`frizz-bash-body${inputLabel ? "" : " frizz-bash-command"}${long && !expanded ? " frizz-bash-clamp" : ""}`}
-              />
-              {long && (
-                <button
-                  type="button"
-                  onClick={() => setExpanded((v) => !v)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  className="frizz-bash-expand px-2.5 pb-1.5"
-                >
-                  {expanded ? "Collapse" : `Show all ${lineCount} lines`}
-                </button>
-              )}
-            </>
-          )}
-          {open && output && (
-            <>
-              {inputLabel && <div className="frizz-bash-output-label">Output</div>}
-              <pre className={`frizz-bash-body frizz-bash-output-body${outLong && !outExpanded ? " frizz-bash-clamp" : ""}`}>{output}</pre>
-              {outLong && (
-                <button
-                  type="button"
-                  onClick={() => setOutExpanded((v) => !v)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  className="frizz-bash-expand px-2.5 pb-1.5"
-                >
-                  {outExpanded ? "Collapse" : `Show all ${outLineCount} lines`}
-                </button>
-              )}
-            </>
-          )}
-        </div>
+        <Fold open={open} id={bodyId}>
+          <div className="frizz-tool-body">
+            {command && (
+              <>
+                {inputLabel && <div className="frizz-bash-output-label">{inputLabel}</div>}
+                {/* A Bash row's body is a shell command, so it highlights as one and leads with a prompt. A
+                    row carrying an `inputLabel` is NOT shell — that is codex's structured tool input reusing
+                    this row — and stays plaintext rather than being painted in a grammar it isn't. */}
+                <CodeBody
+                  text={command}
+                  language={inputLabel ? "plaintext" : "bash"}
+                  className={`frizz-bash-body${inputLabel ? "" : " frizz-bash-command"}${long && !expanded ? " frizz-bash-clamp" : ""}`}
+                />
+                {long && (
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((v) => !v)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    className="frizz-bash-expand px-2.5 pb-1.5"
+                  >
+                    {expanded ? "Collapse" : `Show all ${lineCount} lines`}
+                  </button>
+                )}
+              </>
+            )}
+            {output && (
+              <>
+                {inputLabel && <div className="frizz-bash-output-label">Output</div>}
+                <pre className={`frizz-bash-body frizz-bash-output-body${outLong && !outExpanded ? " frizz-bash-clamp" : ""}`}>{output}</pre>
+                {outLong && (
+                  <button
+                    type="button"
+                    onClick={() => setOutExpanded((v) => !v)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    className="frizz-bash-expand px-2.5 pb-1.5"
+                  >
+                    {outExpanded ? "Collapse" : `Show all ${outLineCount} lines`}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </Fold>
       )}
     </div>
   )
@@ -4400,8 +4402,8 @@ function ReadBlock({ detail, read, status, durationMs }: { detail?: string; read
         <span className="frizz-bash-label shrink-0">Read</span>
         <ToolTarget detail={detail} />
       </ToolDisclosureHeader>
-      <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-        {open && (
+      <Fold open={open} id={bodyId}>
+        <div className="frizz-tool-body">
           <>
             {/* The excerpt highlights in the grammar of the file that was READ — the same path the
                 header links to. An unrecognized extension stays plaintext (no guessing), and the
@@ -4422,8 +4424,8 @@ function ReadBlock({ detail, read, status, durationMs }: { detail?: string; read
               </button>
             )}
           </>
-        )}
-      </div>
+        </div>
+      </Fold>
     </div>
   )
 }
@@ -4617,8 +4619,8 @@ export function AgentBlock({
           <span className="frizz-tool-detail min-w-[4rem] flex-1" title={title}>{title}</span>
         )}
       </ToolDisclosureHeader>
-      <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-        {open && (
+      <Fold open={open} id={bodyId}>
+        <div className="frizz-tool-body">
           <>
             {body && <pre className={`frizz-bash-body frizz-tool-prose${long && !expanded ? " frizz-bash-clamp" : ""}`}>{body}</pre>}
             {long && (
@@ -4632,8 +4634,8 @@ export function AgentBlock({
               </button>
             )}
           </>
-        )}
-      </div>
+        </div>
+      </Fold>
     </div>
   )
 }
@@ -4722,8 +4724,8 @@ function SendMessageCard({ to, summary, body, type, status, durationMs }: { to?:
         </span>
       </button>
       {hasBody && (
-        <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-          {open && (
+        <Fold open={open} id={bodyId}>
+          <div className="frizz-tool-body">
             <>
               {/* The 10px/8px padding mirrors .frizz-bash-body, but the content is MARKDOWN (md-body — sans,
                   13px) so a peer message reads like prose, not a code dump — through LinkedHtml, so a gallery
@@ -4743,8 +4745,8 @@ function SendMessageCard({ to, summary, body, type, status, durationMs }: { to?:
                 </button>
               )}
             </>
-          )}
-        </div>
+          </div>
+        </Fold>
       )}
     </div>
   )
@@ -6738,11 +6740,13 @@ function ReasoningBlock({ text, sourceId }: { text: string; sourceId?: string })
             transcriptMetaChevronClass with the measurements that set them. */}
         <ChevronRight aria-hidden="true" size={13} className={transcriptMetaChevronClass(open)} />
       </button>
-      {open && (
-        <div id={bodyId} className="frizz-reasoning mt-1.5 ml-[5px] border-l border-border/70 pl-3">
-          <ProseHtml md={text} wrap />
+      <Fold open={open} id={bodyId}>
+        <div className="pt-1.5">
+          <div className="frizz-reasoning ml-[5px] border-l border-border/70 pl-3">
+            <ProseHtml md={text} wrap />
+          </div>
         </div>
-      )}
+      </Fold>
     </div>
   )
 }
@@ -6879,15 +6883,15 @@ export function WorkingIndicator({ since, startedAt, activityLabel, run }: { sin
             </button>
           )
         : <div className={rowClass}>{row}</div>}
-      {expandable && expanded && (
-        <div id={cardsId} className="mt-1.5 flex flex-col">
-          {/* `at` is the emitting batch's timestamp — the clock a pending card times itself against, and
-              every card in a LIVE run is pending, so it matters more here than in the settled digest. */}
-          <ToolRailRows tools={collapsed} at={run?.at} />
-        </div>
+      {expandable && (
+        <Fold open={expanded} id={cardsId}>
+          <div className="flex flex-col pt-1.5">
+            {/* `at` is the emitting batch's timestamp — the clock a pending card times itself against, and
+                every card in a LIVE run is pending, so it matters more here than in the settled digest. */}
+            <ToolRailRows tools={collapsed} at={run?.at} />
+          </div>
+        </Fold>
       )}
-      {/* `aria-controls` must resolve even while collapsed — see MinimalToolActivity. */}
-      {expandable && !expanded && <div id={cardsId} hidden />}
     </div>
   )
 }

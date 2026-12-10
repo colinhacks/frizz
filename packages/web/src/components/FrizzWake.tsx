@@ -38,6 +38,7 @@ import { TranscriptCard } from "./TranscriptCard.tsx"
 import { RecurringPromptLine } from "./RecurringPromptLine.tsx"
 import { VSpace } from "./rhythm.tsx"
 import { DividerHint, DividerQuotedTitle, WAKE_DIVIDER_NARROW_ONLY, WAKE_DIVIDER_WIDE_ONLY, WakeDivider } from "./WakeDivider.tsx"
+import { Fold } from "./ui/Fold.tsx"
 import { projectHref } from "../lib/base-path.ts"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runRefUrl } from "../lib/runWatch.ts"
@@ -289,17 +290,19 @@ function TimerDivider({ wake, sourceId }: { wake: TimerWake; sourceId?: string }
         <span className="shrink-0">Timer</span>
         <DividerHint open={open} />
       </WakeDivider>
-      {open && (
-        // The same ruled aside the reasoning disclosure uses, and PLAIN pre-wrapped text rather than
-        // markdown: this is what the worker typed into `frizzctl timer`, and rendering it as markdown
-        // would restyle a sentence that was never written as any.
-        // Flush LEFT, unlike the reasoning aside this borrows its rule from: that one indents to sit
-        // under its own left-flush label, and this divider's label is centred, so 5px of inset would be
-        // aligned to nothing. The transcript's own edge is the only reference on the row.
-        <div id={bodyId} className="mt-1.5 whitespace-pre-wrap border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
-          {wake.prompt}
+      {/* The same ruled aside the reasoning disclosure uses, and PLAIN pre-wrapped text rather than
+         markdown: this is what the worker typed into `frizzctl timer`, and rendering it as markdown
+         would restyle a sentence that was never written as any.
+         Flush LEFT, unlike the reasoning aside this borrows its rule from: that one indents to sit
+         under its own left-flush label, and this divider's label is centred, so 5px of inset would be
+         aligned to nothing. The transcript's own edge is the only reference on the row. */}
+      <Fold open={open} id={bodyId}>
+        <div className="pt-1.5">
+          <div className="whitespace-pre-wrap border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
+            {wake.prompt}
+          </div>
         </div>
-      )}
+      </Fold>
     </div>
   )
 }
@@ -370,11 +373,13 @@ function ParkDivider({ wake, sourceId, at }: { wake: ParkWake; sourceId?: string
         {sentence}
         <DividerHint open={open} />
       </WakeDivider>
-      {open && (
-        <div id={bodyId} className="mt-1.5 whitespace-pre-wrap border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
-          {wake.items.join("\n")}
+      <Fold open={open} id={bodyId}>
+        <div className="pt-1.5">
+          <div className="whitespace-pre-wrap border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
+            {wake.items.join("\n")}
+          </div>
         </div>
-      )}
+      </Fold>
     </div>
   )
 }
@@ -509,15 +514,17 @@ function CommandWatchDivider({ wake, sourceId, at }: { wake: CommandWatchWake; s
         </span>
         <DividerHint open={open} />
       </WakeDivider>
-      {open && (
-        // The same ruled aside as the timer's and the park's, and plain text like theirs: the command
-        // and what it printed in the mono they were written in, the sentence between them in prose.
-        <div id={bodyId} className="mt-1.5 flex flex-col gap-1.5 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
-          <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.command}</div>
-          <div>{wake.summary}</div>
-          {wake.output !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.output}</div>}
+      {/* The same ruled aside as the timer's and the park's, and plain text like theirs: the command
+         and what it printed in the mono they were written in, the sentence between them in prose. */}
+      <Fold open={open} id={bodyId}>
+        <div className="pt-1.5">
+          <div className="flex flex-col gap-1.5 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
+            <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.command}</div>
+            <div>{wake.summary}</div>
+            {wake.output !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.output}</div>}
+          </div>
         </div>
-      )}
+      </Fold>
     </div>
   )
 }
@@ -560,13 +567,15 @@ function MonitorDivider({ wake, sourceId, at }: { wake: MonitorWake; sourceId?: 
         </span>
         <DividerHint open={open} />
       </WakeDivider>
-      {open && (
-        <div id={bodyId} className="mt-1.5 flex flex-col gap-1.5 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
-          {wake.command !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.command}</div>}
-          <div>{wake.summary}</div>
-          {wake.output !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.output}</div>}
+      <Fold open={open} id={bodyId}>
+        <div className="pt-1.5">
+          <div className="flex flex-col gap-1.5 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
+            {wake.command !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.command}</div>}
+            <div>{wake.summary}</div>
+            {wake.output !== undefined && <div className="whitespace-pre-wrap font-mono text-[12px]">{wake.output}</div>}
+          </div>
         </div>
-      )}
+      </Fold>
     </div>
   )
 }
@@ -620,19 +629,21 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
         )}
         <DividerHint open={open} />
       </WakeDivider>
-      {open && (
-        <div id={bodyId} className="mt-1.5 flex flex-col gap-2 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
-          {wake.items.map((item) => (
-            <div key={item.slug} className="flex flex-col gap-0.5">
-              <div>
-                <a href={`${projectHref(boardSlug)}/thread/${item.slug}`} className={`font-medium text-fg/85 ${DIVIDER_LINK}`}>{item.title}</a>
-                {` — ${item.detail}`}
+      <Fold open={open} id={bodyId}>
+        <div className="pt-1.5">
+          <div className="flex flex-col gap-2 border-l border-border/70 pl-3 text-[13px] text-muted [overflow-wrap:anywhere]">
+            {wake.items.map((item) => (
+              <div key={item.slug} className="flex flex-col gap-0.5">
+                <div>
+                  <a href={`${projectHref(boardSlug)}/thread/${item.slug}`} className={`font-medium text-fg/85 ${DIVIDER_LINK}`}>{item.title}</a>
+                  {` — ${item.detail}`}
+                </div>
+                {item.quote && <div className="text-[12px] text-muted/80">{item.quote}</div>}
               </div>
-              {item.quote && <div className="text-[12px] text-muted/80">{item.quote}</div>}
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
-      )}
+      </Fold>
     </div>
   )
 }

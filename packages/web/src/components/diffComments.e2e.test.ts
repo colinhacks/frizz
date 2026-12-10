@@ -87,9 +87,21 @@ async function openEdits(page: Page, surface: string, groups = 4): Promise<void>
   if (!await page.$(`${surface} .frizz-diff`)) {
     await page.click(`${surface} [data-tool-activity] button`)
     await page.waitForSelector(`${surface} .frizz-diff`, { timeout: 5000 })
+    await unfolded(page, surface)
   }
-  for (const chevron of await page.$$(`${surface} .frizz-diff-header button[aria-expanded="false"]`)) await chevron.click()
+  // One at a time: the next card slides down while the one above it unfolds, and a click aimed at it then misses.
+  for (const chevron of await page.$$(`${surface} .frizz-diff-header button[aria-expanded="false"]`)) {
+    await chevron.click()
+    await unfolded(page, surface)
+  }
   await page.waitForFunction((sel, n) => document.querySelectorAll(`${sel} [data-diff-edit]`).length >= n, { timeout: 5000 }, surface, groups)
+  await unfolded(page, surface)
+}
+
+/** Until every disclosure under `scope` has finished opening or closing (ui/Fold): a row clicked while the
+ *  body above it is still unfolding has moved by the time the click lands. */
+async function unfolded(page: Page, scope: string): Promise<void> {
+  await page.waitForFunction((sel) => !document.querySelector(`${sel} .fold:not([data-fold="static"])`), { timeout: 5000 }, scope)
 }
 
 test("a comment on an edit's lines waits on its rows, survives a reload and every surface, and the next send carries it", { skip: !baseUrl, timeout: 300_000 }, async () => {
@@ -362,8 +374,10 @@ test("on a phone, a tapped line number and a touch selection of code each take a
     }, { timeout: 5000 }, selector)
     await tap(`${surface} [data-tool-activity] button`)
     await page.waitForSelector(`${surface} .frizz-diff`, { timeout: 5000 })
+    await unfolded(page, surface)
     await tap(`${surface} .frizz-diff-header button[aria-expanded="false"]`)
     await page.waitForSelector(`${surface} [data-diff-edit]`, { timeout: 5000 })
+    await unfolded(page, surface)
     const [resolver] = await editKeys(page, surface)
     assert.deepEqual(await numbers(page, surface, resolver), RESOLVER_NUMBERS)
 
@@ -510,6 +524,7 @@ test("a sent comment's location lights the edit it was written on, not the agent
     await inView(page, `${followUp} [data-tool-activity] button`)
     await page.click(`${followUp} [data-tool-activity] button`)
     await page.waitForSelector(`${followUp} .frizz-diff-header button[aria-expanded="false"]`, { timeout: 5000 })
+    await unfolded(page, followUp)
     await page.click(`${followUp} .frizz-diff-header button[aria-expanded="false"]`)
     await page.waitForSelector(`${followUp} [data-diff-edit] [data-diff-row]`, { timeout: 5000 })
     const followUpRows = await page.$$eval(`${followUp} [data-diff-row] .frizz-diff-code`, (rows) => rows.map((r) => r.textContent))
