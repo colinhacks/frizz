@@ -1218,12 +1218,16 @@ function isBoardWatchFenceId(fenceId: string): boolean {
 }
 /** A THREAD WATCH's wakes (SOURCE 20, `frizzctl watch-thread`): one per pass that found the watched thread
  *  changed, keyed by what it reports, one when its `for` runs out and one when the thread is gone. The pass
- *  wakes merge like a board watch's; the two endings end the park and are quiet-window exemptions. */
+ *  wakes merge like a board watch's. A ONE-SHOT watch's pass wake ends the watch, and with it any park that
+ *  names it, so it is a quiet-window exemption like the two endings (wake-store.ts): held, the board would
+ *  queue the watcher on a park with nothing left to honour it for the rest of the window. */
 const THREAD_WATCH_FENCE_PREFIX = "threadwatch"
+const THREAD_WATCH_ONCE_FENCE_PREFIX = "threadwatch-once"
 const THREAD_WATCH_EXPIRED_FENCE_PREFIX = "threadwatch-expired"
 const THREAD_WATCH_GONE_FENCE_PREFIX = "threadwatch-gone"
 function isThreadWatchFenceId(fenceId: string): boolean {
-  return fenceId.startsWith(`${THREAD_WATCH_FENCE_PREFIX}:`) || fenceId.startsWith(`${THREAD_WATCH_EXPIRED_FENCE_PREFIX}:`) || fenceId.startsWith(`${THREAD_WATCH_GONE_FENCE_PREFIX}:`)
+  return [THREAD_WATCH_FENCE_PREFIX, THREAD_WATCH_ONCE_FENCE_PREFIX, THREAD_WATCH_EXPIRED_FENCE_PREFIX, THREAD_WATCH_GONE_FENCE_PREFIX]
+    .some((prefix) => fenceId.startsWith(`${prefix}:`))
 }
 /** The pass's own id for one watch pass: what it reports, so a crash before the cursor lands re-sends the
  *  same wake once and a different report is a different wake. */
@@ -3397,7 +3401,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         if (i.kind !== "thread" || !settledThreadWatches.length) return false
         const key = threadFenceKey(i.value)
         return settledThreadWatches.some((w) => (w.id === key || w.target_slug === key) && outbox.listOpen().some(
-          (d) => d.slug === row.slug && (d.fenceId.startsWith(`${THREAD_WATCH_FENCE_PREFIX}:${w.id}:`) || d.fenceId === `${THREAD_WATCH_EXPIRED_FENCE_PREFIX}:${w.id}` || d.fenceId === `${THREAD_WATCH_GONE_FENCE_PREFIX}:${w.id}`),
+          (d) => d.slug === row.slug && (d.fenceId.startsWith(`${THREAD_WATCH_ONCE_FENCE_PREFIX}:${w.id}:`) || d.fenceId === `${THREAD_WATCH_EXPIRED_FENCE_PREFIX}:${w.id}` || d.fenceId === `${THREAD_WATCH_GONE_FENCE_PREFIX}:${w.id}`),
         ))
       }
       const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i) && !ownReportInFlight(i) && !threadWatchWakeInFlight(i))
@@ -6486,7 +6490,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         const once = w.once === 1
         enqueueCommandWatchWake(
           row,
-          `${THREAD_WATCH_FENCE_PREFIX}:${w.id}:${watchPassKey(changes)}`,
+          `${once ? THREAD_WATCH_ONCE_FENCE_PREFIX : THREAD_WATCH_FENCE_PREFIX}:${w.id}:${watchPassKey(changes)}`,
           threadWatchWakeMessage({ id: w.id, change, ...(board.own ? {} : { project: board.slug }), once, nowMs }),
           `thread watch ${w.id}: ${w.target_slug} ${change.classes?.join(",") ?? "changed"}`,
           nowMs,

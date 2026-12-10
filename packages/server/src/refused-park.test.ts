@@ -282,7 +282,7 @@ test("a thread watch parks a `threads:` line by the watched slug or its id, thro
   await h.scheduler.tick()
   assert.equal(h.storage.getThreadStatusWatch(id)?.state, "fired")
   const sent = h.corrections()
-  assert.deepEqual(sent.map((c) => c.fence_id.split(":")[0]), ["threadwatch"], "the wake, and no park correction")
+  assert.deepEqual(sent.map((c) => c.fence_id.split(":")[0]), ["threadwatch-once"], "the wake, and no park correction")
   assert.match(sent[0]!.message, /^Thread watch thw_0a1b2c3d4e5f on «.+» \(`youare-the-dedicated-copywriter-agent`\): it came to rest/)
   assert.match(sent[0]!.message, /one-shot watch \(`--once`\), so it is no longer armed/)
   await h.scheduler.tick()

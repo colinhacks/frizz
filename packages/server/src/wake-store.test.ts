@@ -89,6 +89,11 @@ test("quiet window: an answer and a limit resume are not held; the exemption is 
   assert.equal(isQuietWindowExempt("cmdwatch-expired:cmw_830cf4a68fbd"), true)
   assert.equal(isQuietWindowExempt("cmdwatch-cancelled:cmw_830cf4a68fbd"), true)
   assert.equal(isQuietWindowExempt("timer:tmr_1"), false)
+  // A thread watch: a one-shot's wake settles its row like a command watch's, so it is not held; an armed
+  // watch's pass wakes merge like a board watch's.
+  assert.equal(isQuietWindowExempt("threadwatch-once:thw_0a1b2c3d4e5f:9f8e7d6c"), true)
+  assert.equal(isQuietWindowExempt("threadwatch:thw_0a1b2c3d4e5f:9f8e7d6c"), false)
+  assert.equal(isQuietWindowExempt("boardwatch:bdw_0a1b2c3d4e5f:9f8e7d6c"), false)
   const { storage, outbox } = store()
   outbox.enqueue(wake("a"), T0)
   outbox.acknowledge(outbox.claim("me", T0, T0 + 30_000, 6)!.id, "me", T0)
