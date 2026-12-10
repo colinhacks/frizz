@@ -156,14 +156,14 @@ function PhoneComposerSkeleton({ reveal }: { reveal: CSSProperties }) {
  * above it is real (ThreadPane.tsx QuestionsPane), so this is two question cards' shapes in the feed's own
  * padding and spacing, fading out toward the bottom as the conversation's does.
  */
-export function QuestionsFeedSkeleton() {
+export function QuestionsFeedSkeleton({ phone = false }: { /** The phone board's view, in its padding (QuestionsFeed). */ phone?: boolean }) {
   const reveal = useSkeletonReveal(THREAD_LOADER_LABEL)
   return (
     <div
       role="status"
       aria-label={THREAD_LOADER_LABEL}
       data-questions-feed-skeleton
-      className="skeleton-reveal flex min-h-0 flex-1 flex-col gap-5 overflow-hidden px-8 pt-6 [mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
+      className={`skeleton-reveal flex min-h-0 flex-1 flex-col overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent)] ${phone ? "gap-4 px-4 pt-4" : "gap-5 px-8 pt-6"}`}
       style={reveal}
     >
       {[0, 1].map((i) => <Bone key={i} className="h-[264px] shrink-0 rounded-xl" />)}

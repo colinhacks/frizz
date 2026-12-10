@@ -181,6 +181,9 @@
       ;(() => {
         const mark = document.getElementById("frizz-boot-mark")
         const path = location.pathname
+        // The questions view's address, a board's `/questions` (lib/router.ts QUESTIONS_PATH), and not a project
+        // that happens to be named questions.
+        const questionsView = /^\/(?:project\/[^/]+|console)\/questions\/?$/.test(path)
         const board = path === "/console" || path.startsWith("/console/") || path.startsWith("/project/") || path.startsWith("/thread/")
         const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches
         // The bones are drawn by the app's stylesheet (styles.css § Placeholders). The dev server injects
@@ -219,15 +222,17 @@
           // board opens on drew the last time it showed (lib/sidebarPresence.ts readPhoneRows, keyed by the phone's
           // scope and the list), and a full screen of them, fading toward the bar, for a list this browser has not
           // drawn. The list is the one MobileBoard opens on (lib/phoneTabMemory.ts initial): the entry's own, else
-          // the Queue for a row that showed asks, else the last list this browser tab showed, else the Queue.
+          // the Queue for a row that showed asks, else the last list this browser tab showed, else the Queue. The
+          // questions view's address always opens its tab (MobileBoard.tsx), whatever was remembered.
           const rows = [["72%","86%"],["58%","79%"],["66%","90%"],["49%","74%"],["61%","83%"],["54%","88%"],["68%","77%"]]
           let count = rows.length
+          let list = "queue"
           try {
             const lists = ["queue", "running", "snoozed", "done"]
             const entry = history.state || {}
             const remembered = (key, row) => ((JSON.parse(sessionStorage.getItem(key) || "[]") || []).find((r) => Array.isArray(r) && r[0] === row) || [])[1]
             const landing = entry.usr && entry.usr.phoneLanding === "asks" ? "queue" : null
-            const list = [remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
+            list = questionsView ? "questions" : [remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
             const stored = localStorage.getItem("frizz-phone-rows:" + (path.startsWith("/project/") ? path.split("/")[2] : "@console") + ":" + list)
             if (stored !== null && Number.isInteger(Number(stored)) && Number(stored) >= 0) count = Math.min(Number(stored), rows.length)
           } catch {}
@@ -240,7 +245,15 @@
             '<span style="display: flex; height: 19px; align-items: center">' + pill(10, line) + "</span></span></div>" +
             (i === shown.length - 1 ? "" : '<div style="margin-left: 46px; height: 1px; background: color-mix(in oklab, var(--color-border) 70%, transparent)"></div>')
           mark.innerHTML = "<div" + (count === rows.length ? ' style="mask-image: linear-gradient(to bottom, black 55%, transparent)"' : "") + ">" + shown.map(row).join("") + "</div>"
-          mark.style.cssText = "position: fixed; left: 0; right: 0; overflow: hidden; pointer-events: none; top: calc(57px + env(safe-area-inset-top)); bottom: calc(50px + env(safe-area-inset-bottom))"
+          // With the questions view switched on, the Queue and the view open under its 48px Threads | Questions switch
+          // (MobileBoard's QUEUE_SWITCH_PX); switched off, the view's address is a page under a 40px header
+          // (QUESTIONS_PAGE_HEADER_PX). The rows leave room for either.
+          let pageHeader = 0
+          try {
+            const on = !!(JSON.parse(localStorage.getItem("frizz.prefs.v1") || "{}") || {}).questionsRow
+            pageHeader = list === "questions" ? (on ? 48 : 40) : list === "queue" && on ? 48 : 0
+          } catch {}
+          mark.style.cssText = "position: fixed; left: 0; right: 0; overflow: hidden; pointer-events: none; top: calc(" + (57 + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(50px + env(safe-area-inset-bottom))"
           mark.dataset.kind = "board"
         }
         window.frizzBootMarkAt = performance.now()

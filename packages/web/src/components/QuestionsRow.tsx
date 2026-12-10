@@ -16,10 +16,11 @@ import { onCapBand } from "./ui/CheckRow.tsx"
 // way while the pane shows them. A link, so ⌘-click opens the feed in a tab of its own.
 //
 // It is drawn whether or not anything is open (AGENTS.md § Controls stay put): with no question it is grayed
-// and still opens the feed, which says so. Not on a phone, which has no pane to show the feed in.
+// and still opens the feed, which says so. Not on a phone, which has no pane to show the feed in: a Threads |
+// Questions switch atop its Queue flips to the view instead (MobileBoard.tsx), behind the same setting.
 //
 // OPT-IN, off by default (maintainer 2026-12-08: "make the questions row opt-in for now … I'm not sure if
-// it's gonna be good or not"): Settings › Experiments › Questions row (lib/prefs.ts). Off, it draws
+// it's gonna be good or not"): Settings › Experiments › Questions view (lib/prefs.ts). Off, it draws
 // nothing, rule included, so the list is what it was before the row existed.
 //
 // Its count is every open question the feed draws, faded ones included, so it can exceed the Queue's: a

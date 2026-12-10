@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { onRadioKey, radioTabIndex } from "../../lib/radioKeys.ts"
+import { AppLink } from "../AppLink.tsx"
 
 // THE APP'S ONE SEGMENTED CONTROL: a few choices side by side, all on screen at once, the chosen one
 // lifted on a raised thumb that slides between them. Settings (Theme, Queue order) and the GitHub picker's
@@ -17,8 +18,11 @@ import { onRadioKey, radioTabIndex } from "../../lib/radioKeys.ts"
 //   a color named `inset`, so `ring-inset` would also set the ring's COLOR to the track's own fill.
 // - `size`: "sm" is the desktop's 24px segment at 12px, "md" the phone's 28px at 13px with a 44px target,
 //   and "auto" is "sm" under a fine pointer and "md" under a touch one.
+// - An option with an `href` is a view with an address of its own, so its segment is a link to it (AGENTS.md
+//   § A control that changes the URL is a link): a plain tap picks it in place, a long-press opens it in a new
+//   tab. A `count` is drawn muted after the label, as the phone's Threads | Questions switch counts each view.
 
-export type SegmentedOption<V extends string> = { value: V; label: string; data?: Record<string, string | undefined> }
+export type SegmentedOption<V extends string> = { value: V; label: string; count?: number; href?: string; data?: Record<string, string | undefined> }
 
 const SIZE = {
   sm: "h-6 text-[12px]",
@@ -66,7 +70,7 @@ export function SegmentedControl<V extends string>({
     observer.observe(track)
     for (const segment of track.querySelectorAll("[data-segment]")) observer.observe(segment)
     return () => observer.disconnect()
-  }, [index, options.length, options.map((o) => o.label).join("\n")])
+  }, [index, options.length, options.map((o) => `${o.label}${o.count ?? ""}`).join("\n")])
 
   return (
     <div
@@ -87,29 +91,44 @@ export function SegmentedControl<V extends string>({
       )}
       {options.map((o, i) => {
         const on = i === index
-        return (
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            tabIndex={radioTabIndex(i, index)}
-            data-segment=""
-            data-on={on ? "" : undefined}
-            {...o.data}
-            onClick={() => onChange(o.value)}
-            onKeyDown={(event) =>
-              onRadioKey(event, i, {
-                count: options.length,
-                pick: (next) => onChange(options[next]!.value),
-                focus: (next) => trackRef.current?.querySelectorAll<HTMLElement>("[data-segment]")[next]?.focus(),
-              })
+        const segment = {
+          role: "radio",
+          "aria-checked": on,
+          "aria-label": o.count === undefined ? undefined : `${o.label}, ${o.count}`,
+          tabIndex: radioTabIndex(i, index),
+          "data-segment": "",
+          "data-on": on ? "" : undefined,
+          ...o.data,
+          onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+            // Space picks a radio. A button does that by itself; a link does not.
+            if (o.href && event.key === " ") {
+              event.preventDefault()
+              onChange(o.value)
+              return
             }
-            className={`relative whitespace-nowrap rounded-[7px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
-              layout === "fit" ? "flex-auto" : ""
-            } ${on ? "text-fg" : "text-muted hover:text-fg"} ${SIZE[size]} ${PAD[layout][size]}`}
-          >
+            onRadioKey(event, i, {
+              count: options.length,
+              pick: (next) => onChange(options[next]!.value),
+              focus: (next) => trackRef.current?.querySelectorAll<HTMLElement>("[data-segment]")[next]?.focus(),
+            })
+          },
+          className: `relative ${o.count === undefined && !o.href ? "" : "flex items-center justify-center gap-1.5"} whitespace-nowrap rounded-[7px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-focus ${
+            layout === "fit" ? "flex-auto" : ""
+          } ${on ? "text-fg" : "text-muted hover:text-fg"} ${SIZE[size]} ${PAD[layout][size]}`,
+        }
+        const body = (
+          <>
             {o.label}
+            {o.count === undefined ? null : <span className="font-normal tabular-nums text-muted">{o.count}</span>}
+          </>
+        )
+        return o.href ? (
+          <AppLink key={o.value} {...segment} href={o.href} onNavigate={() => onChange(o.value)}>
+            {body}
+          </AppLink>
+        ) : (
+          <button key={o.value} type="button" {...segment} onClick={() => onChange(o.value)}>
+            {body}
           </button>
         )
       })}
