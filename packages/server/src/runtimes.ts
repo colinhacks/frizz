@@ -104,7 +104,7 @@ export const CLAUDE_CODE_VERSION = "2.1.337"
 export const CODEX_VERSION = CODEX_APP_SERVER_SUPPORTED_VERSION
 /** The OpenCode 2 CLI Frizz fetches for a machine with no adequate `opencode` of its own. The releaser
  *  moves it (plans/runtime-pin-bumps.md § Moving the OpenCode pin), after the live probe passes on it. */
-export const OPENCODE_VERSION = "2.4.6"
+export const OPENCODE_VERSION = "2.5.1"
 
 /** The runtimes every boot resolves. */
 export type RuntimeBackend = "claude" | "codex"
