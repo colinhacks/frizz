@@ -3,6 +3,7 @@ import { Square, SquareCheckBig, SquareDot } from "lucide-react"
 import type { TranscriptTodo } from "@frizz/shared"
 import { TOOL_ROW_LEAD, TOOL_ROW_TAIL, type ToolRailNode } from "../lib/toolRow.ts"
 import { ToolRowChevron } from "./ToolRow.tsx"
+import { Fold } from "./ui/Fold.tsx"
 
 // THE TO-DO LIST ROW — for the calls that actually list the whole thing out.
 //
@@ -105,25 +106,27 @@ export function TodoBlock({
         </span>
       </button>
       {expandable && (
-        <div id={bodyId} className="frizz-tool-body" hidden={!open}>
-          {open && todos.length > 0 && (
-            <ul className="frizz-todo-list">
-              {todos.map((todo, i) => (
-                <li key={i} className="frizz-todo-row" data-current={todo.status === "in_progress" ? "true" : undefined}>
-                  <TodoMark status={todo.status} />
-                  <span className={`min-w-0 ${TODO_ROW_TEXT[todo.status]}`}>{todo.text}</span>
-                  <span className="sr-only">{` — ${STATUS_WORD[todo.status]}`}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {open && note && (
-            <>
-              <div className="frizz-bash-output-label">Note</div>
-              <pre className="frizz-bash-body frizz-bash-output-body">{note}</pre>
-            </>
-          )}
-        </div>
+        <Fold open={open} id={bodyId}>
+          <div className="frizz-tool-body">
+            {todos.length > 0 && (
+              <ul className="frizz-todo-list">
+                {todos.map((todo, i) => (
+                  <li key={i} className="frizz-todo-row" data-current={todo.status === "in_progress" ? "true" : undefined}>
+                    <TodoMark status={todo.status} />
+                    <span className={`min-w-0 ${TODO_ROW_TEXT[todo.status]}`}>{todo.text}</span>
+                    <span className="sr-only">{` — ${STATUS_WORD[todo.status]}`}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {note && (
+              <>
+                <div className="frizz-bash-output-label">Note</div>
+                <pre className="frizz-bash-body frizz-bash-output-body">{note}</pre>
+              </>
+            )}
+          </div>
+        </Fold>
       )}
     </div>
   )

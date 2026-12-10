@@ -12,6 +12,7 @@ import type { ForkDividerTarget } from "../lib/forkDividers.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { openThread } from "../store.ts"
 import { DividerHint, WakeDivider } from "./WakeDivider.tsx"
+import { Fold } from "./ui/Fold.tsx"
 import { ThreadLinkDivider } from "./ThreadLinkDivider.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
@@ -47,13 +48,15 @@ function ForkList({ slugs, sourceId }: { slugs: string[]; sourceId?: string }) {
         <span className="shrink-0">Forked into {slugs.length} threads</span>
         <DividerHint open={open} />
       </WakeDivider>
-      {open && (
-        // The ruled aside an opened divider shows its body in (FrizzWake's TimerDivider), scrolling past a
-        // dozen so a turn forked a hundred times stays one screen tall.
-        <ul id={listId} data-scroll-view="one" className="m-0 mt-1.5 flex max-h-[320px] list-none flex-col overflow-y-auto border-l border-border/70 p-0 pl-1.5" data-fork-list="">
-          {slugs.map((slug) => <ForkListRow key={slug} slug={slug} />)}
-        </ul>
-      )}
+      {/* The ruled aside an opened divider shows its body in (FrizzWake's TimerDivider), scrolling past a
+         dozen so a turn forked a hundred times stays one screen tall. */}
+      <Fold open={open} id={listId}>
+        <div className="pt-1.5">
+          <ul data-scroll-view="one" className="m-0 flex max-h-[320px] list-none flex-col overflow-y-auto border-l border-border/70 p-0 pl-1.5" data-fork-list="">
+            {slugs.map((slug) => <ForkListRow key={slug} slug={slug} />)}
+          </ul>
+        </div>
+      </Fold>
     </div>
   )
 }

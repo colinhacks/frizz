@@ -170,12 +170,32 @@ test("the line runs through an open body to the next row", { skip: !baseUrl, tim
       if (i > 0) assert.equal(row.top, run[i - 1].bottom, `${row.label}: an open body's air stays inside its row`)
       assert.ok(row.bottom - row.top > 26, `${row.label}: its body is open`)
     }
-    const bodies = await page.$$eval('[data-case="open"] .frizz-bash-header + .frizz-tool-body, [data-case="open"] [data-expanded] + .frizz-tool-body', (nodes) =>
+    const bodies = await page.$$eval('[data-case="open"] .frizz-bash-header + .fold .frizz-tool-body, [data-case="open"] [data-expanded] + .fold .frizz-tool-body', (nodes) =>
       nodes.map((node) => getComputedStyle(node).backgroundColor))
     assert.ok(bodies.length >= 4 && new Set(bodies).size === 1, "every open row draws one inset body")
     // A Bash command's pane says `$`; structured tool input is labelled instead, because it is not shell.
     assert.equal(await page.$eval('[data-case="open"] .frizz-bash-command', (node) => getComputedStyle(node, "::before").content), '"$ "')
     assert.equal(await page.$$eval('[data-case="open"] .frizz-bash-output-label', (nodes) => nodes.map((node) => node.textContent).join(",")), "Input,Output")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("the Todos card unfolds and folds like every other tool body", { skip: !baseUrl, timeout: 60_000 }, async () => {
+  const { browser, page, errors } = await launch(1000)
+  try {
+    await page.goto(`${baseUrl}/tool-rail-fixture.html?open=1`, { waitUntil: "networkidle0" })
+    const card = '[data-case="digest"] [data-todo-card]'
+    await page.waitForFunction((sel) => document.querySelector(`${sel} > .fold[data-fold="static"] .frizz-todo-list`), { timeout: 15_000 }, card)
+    // Closing plays out: the body stays drawn, inert, until its exit has run, then leaves the empty `hidden` target.
+    await page.click(`${card} .frizz-bash-header`)
+    await page.waitForFunction((sel) => {
+      const fold = document.querySelector<HTMLElement>(`${sel} > .fold`)
+      return fold?.dataset.fold === "leaving" && fold.inert && fold.querySelector(".frizz-todo-list")
+    }, { polling: "mutation", timeout: 5_000 }, card)
+    await page.waitForFunction((sel) => document.querySelector<HTMLElement>(`${sel} > [hidden]:not(.fold)`), { timeout: 5_000 }, card)
+    assert.equal(await page.$eval(`${card} .frizz-bash-header`, (node) => node.getAttribute("aria-expanded")), "false")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -1197,6 +1197,35 @@ a[href] {
   }
 }
 
+/* A DISCLOSURE'S BODY ON ITS WAY OUT (ui/Fold): out of the flow at once, so what follows it moves up in one
+   layout and slides there on the compositor, while the body is clipped away where it stood. Everything else
+   about its motion is ui/Fold's, in script, and none of it changes layout. */
+.fold[data-fold="leaving"] {
+  position: relative;
+  height: 0;
+}
+.fold[data-fold="leaving"] > * {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+}
+/* While one moves, the transcript clips what reaches past its end, so none of it is scroll height. At the
+   tail, the rows slid back over the tail's scroll and a closing body's clipped-away box both reached below
+   the last row: the scroll height grew by them, the transcript followed its tail into that, and the reader
+   jumped (25px as a body opened, 26px for two frames as one closed, 2026-12-09). What is drawn past the end
+   is only what the reveal has clipped away already, so the clip cuts nothing the reader sees.
+   The clip edge is the padding box, so it reaches `--fold-room` past the end (ui/Fold `fitRoom`: as far as the
+   scroll range goes, which in a transcript shorter than the pane is the empty pane below it, where a closing body
+   is still on screen). The padding is content-box, on top of the virtualizer's height, and the margin takes it
+   back, so the rows and whatever follows the transcript stay where they are. (`overflow-clip-margin` would say
+   this in one line, and Safari has none.) */
+[data-virtualized-transcript]:has(.fold[data-fold="entering"], .fold[data-fold="leaving"]) {
+  overflow-y: clip;
+  box-sizing: content-box;
+  padding-bottom: var(--fold-room, 0px);
+  margin-bottom: calc(-1 * var(--fold-room, 0px));
+}
+
 /* THE TRANSCRIPT'S FLOATING CONTROLS COME AND GO (ui/PresenceFrame): "Jump to latest", and on a touch
    screen the Comment bar a selection raises and the pending-comments pill. A short rise and fade in, a
    quicker sink and fade out, so none of them pops in or out. Only the paint moves: none
