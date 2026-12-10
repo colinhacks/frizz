@@ -63,6 +63,7 @@ function followers(fold: Element, boundary: Element | null): Element[] {
 }
 
 const rowOf = (el: Element) => el.closest("[data-transcript-row-key]")
+const heightOf = (style: string | null) => /(?:^|;)\s*height:\s*([^;]+)/.exec(style ?? "")?.[1]
 const translateYOf = (style: string | null) => Number(/translateY\((-?[\d.]+)px\)/.exec(style ?? "")?.[1] ?? NaN)
 
 export function Fold({ open, id, children }: {
@@ -184,10 +185,18 @@ export function Fold({ open, id, children }: {
     // The transcript's rows below this one, moved by the virtualizer once it has measured the new height, and the
     // scroll the transcript makes to follow its tail. Both arrive a frame or two after this; until the reveal
     // ends, each move is slid from where it was.
-    const transcript = fold.closest("[data-virtualized-transcript]")
+    const transcript = fold.closest<HTMLElement>("[data-virtualized-transcript]")
     const watch = transcript && new MutationObserver((records) => {
       for (const record of records) {
         const row = record.target as HTMLElement
+        // The transcript's own height, set as the virtualizer measures the row this fold is in: its room is read
+        // again here, in the same pass. A ResizeObserver hears of it a frame late (the rows' observer resized it,
+        // and a shallower target waits for the next frame), and that frame drew the closing body cut short. Its
+        // other style writes are `fitRoom`'s own.
+        if (row === transcript) {
+          if (heightOf(record.oldValue) !== heightOf(row.getAttribute("style"))) fitRoom()
+          continue
+        }
         if (row.parentElement !== transcript) continue
         const was = translateYOf(record.oldValue)
         const now = translateYOf(row.style.transform)
@@ -198,14 +207,29 @@ export function Fold({ open, id, children }: {
     // THE TAIL'S SCROLL, covered row by row and never on the transcript as a whole: a transform on the
     // transcript is overflow, so it grew the scroll height, the tail followed that, and the two chased each other
     // for frames. A row slid back to where it was drawn can still reach past the transcript's end at the tail, so
-    // the transcript clips its overflow while a fold moves (styles.css). Only the scroll this fold caused is covered: the
+    // the transcript clips its overflow while a fold moves (styles.css, `fitRoom`). Only the scroll this fold caused is covered: the
     // reader was at the tail, and no more than the height the body added or took away. A correction the
     // transcript makes for anything else (a row above measured) is its own, and is drawn as it lands.
     let scrollTop = before.scrollTop
     let owed = transcript && before.atTail ? fold.getBoundingClientRect().height - before.height : 0
     let reader = false
     const readerMoved = () => { reader = true }
+    // HOW FAR PAST ITS END THE TRANSCRIPT MAY DRAW while it clips (styles.css): to the end of the scroll range and
+    // no further, so nothing it draws there is scroll height. In a transcript shorter than the pane that is the
+    // empty pane below it, where a closing body is still on screen: clipped at the transcript's own end, all but
+    // its first lines vanished as it began to close (226px of a ten-line Reasoning body, Pullfrog on
+    // colinhacks/frizz#278). At the tail of a long one it is the scroller's bottom air.
+    const fitRoom = () => {
+      if (!scroller || !transcript) return
+      // Measured without it: what it lets the transcript draw is scroll height until it is clipped again, so a room
+      // read with it in place only ever grows.
+      transcript.style.setProperty("--fold-room", "0px")
+      const end = transcript.getBoundingClientRect().bottom - (Number.parseFloat(getComputedStyle(transcript).paddingBottom) || 0)
+      const endInRange = end - scroller.getBoundingClientRect().top - scroller.clientTop + scroller.scrollTop
+      transcript.style.setProperty("--fold-room", `${Math.max(0, Math.floor(scroller.scrollHeight - endInRange))}px`)
+    }
     const onScroll = () => {
+      fitRoom()
       if (!scroller || !transcript || reader) return
       const moved = scroller.scrollTop - scrollTop
       scrollTop = scroller.scrollTop
