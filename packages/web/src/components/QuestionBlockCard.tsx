@@ -520,10 +520,10 @@ function OptionRow({
         {/* The label is the button's accessible name and the trade-off its description; the body is detail. */}
         <div id={labelId} className={`text-[13px] font-medium leading-5 ${live || picked ? "text-fg" : "text-fg/70"}`}>
           <LinkedHtml as="span" className="md-inline" html={labelHtml} />
-          {/* The worker's pick, while it is still a suggestion: once the row is picked or recorded the star
-              says nothing the mark does not (maintainer 2026-12-02: "Why does a star show up on the selected
-              thing? That's totally unnecessary"). */}
-          {recommended && !selected && !picked && <RecommendedStar />}
+          {/* The worker's pick, and it stays once the row is picked or recorded, so the settled card still
+              shows whether the answer took the recommendation (maintainer 2026-12-10, reversing 2026-12-02's
+              hide-on-select). */}
+          {recommended && <RecommendedStar />}
         </div>
         {trade && <div id={tradeId} className="mt-px"><LinkedHtml as="div" className="md-inline text-[12px] leading-[18px] text-muted" html={tradeHtml} /></div>}
         {bodyMd !== undefined && <LinkedHtml className="md-body mt-1.5 text-muted" html={bodyHtml} />}

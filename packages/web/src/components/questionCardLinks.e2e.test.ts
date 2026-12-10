@@ -108,8 +108,7 @@ test("references inside a question card are live, and clicking one does not pick
     ])
     assert.deepEqual(await chips(page), [])
 
-    // The recommended star is part of the row's hit area: it picks A. (It leaves the row once A is
-    // picked, so it is clicked first.)
+    // The recommended star is part of the row's hit area: it picks A.
     await mouseClick(page, `${A} [data-recommended]`)
     assert.deepEqual(await chips(page), [0])
     assert.equal(await page.$eval(`${A} > button`, (b) => b.getAttribute("aria-pressed")), "true")

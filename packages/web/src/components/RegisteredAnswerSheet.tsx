@@ -214,8 +214,8 @@ function OptionRow({ option, multi, on, onClick }: { option: AskedOption; multi:
       <span className="min-w-0 flex-1">
         <span id={labelId} className="block text-[15.5px] font-medium leading-[21px] text-fg">
           <InlineLabel md={option.label} />
-          {/* The star is the worker's suggestion; once the row is picked the mark says it all. */}
-          {option.recommended && !on && <RecommendedStar size={13} />}
+          {/* The worker's suggestion, kept once the row is picked, as on the desktop card. */}
+          {option.recommended && <RecommendedStar size={13} />}
         </span>
         {/* Inline markdown, as the desktop card's trade-off line is: printed as text it showed a code span's
             backticks and left an `owner/repo#123` or a URL dead (2026-12-04). */}
