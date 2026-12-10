@@ -37,6 +37,8 @@ test("a board's boot placeholders are PhoneBoardSkeleton's rows, between MobileB
   assert.equal(bootTop("/project/acme/questions", {}), `calc(${HEADER_PX + Number(pageHeader)}px + env(safe-area-inset-top))`, "off, the questions address draws its rows under the page's header")
   assert.equal(bootTop("/project/acme/questions", { "frizz.prefs.v1": JSON.stringify({ questionsRow: true }) }), `calc(${HEADER_PX}px + env(safe-area-inset-top))`, "on, it is a tab, with no page header")
   assert.equal(bootTop("/project/acme", {}), `calc(${HEADER_PX}px + env(safe-area-inset-top))`)
+  assert.equal(bootTop("/project/questions", {}), `calc(${HEADER_PX}px + env(safe-area-inset-top))`, "a project named questions is a board")
+  assert.equal(bootTop("/console/questions", {}), `calc(${HEADER_PX + Number(pageHeader)}px + env(safe-area-inset-top))`)
 })
 
 // The boot script itself, run against a stub page: what it draws for the lengths the last board stored, on the

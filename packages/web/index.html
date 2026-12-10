@@ -181,6 +181,9 @@
       ;(() => {
         const mark = document.getElementById("frizz-boot-mark")
         const path = location.pathname
+        // The questions view's address, a board's `/questions` (lib/router.ts QUESTIONS_PATH), and not a project
+        // that happens to be named questions.
+        const questionsView = /^\/(?:project\/[^/]+|console)\/questions\/?$/.test(path)
         const board = path === "/console" || path.startsWith("/console/") || path.startsWith("/project/") || path.startsWith("/thread/")
         const phone = typeof matchMedia === "function" && matchMedia("(max-width: 700px), (pointer: coarse) and (max-height: 500px)").matches
         // The bones are drawn by the app's stylesheet (styles.css § Placeholders). The dev server injects
@@ -228,7 +231,7 @@
             const entry = history.state || {}
             const remembered = (key, row) => ((JSON.parse(sessionStorage.getItem(key) || "[]") || []).find((r) => Array.isArray(r) && r[0] === row) || [])[1]
             const landing = entry.usr && entry.usr.phoneLanding === "asks" ? "queue" : null
-            const list = /\/questions\/?$/.test(path) ? "questions" : [remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
+            const list = questionsView ? "questions" : [remembered("frizz.phoneTab.entries", entry.key || "default"), landing, remembered("frizz.phoneTab.lastList", "last")].find((t) => lists.includes(t)) || "queue"
             const stored = localStorage.getItem("frizz-phone-rows:" + (path.startsWith("/project/") ? path.split("/")[2] : "@console") + ":" + list)
             if (stored !== null && Number.isInteger(Number(stored)) && Number(stored) >= 0) count = Math.min(Number(stored), rows.length)
           } catch {}
@@ -244,7 +247,7 @@
           // The questions view's address with its tab switched off is a page under a 40px header (MobileBoard's
           // QUESTIONS_PAGE_HEADER_PX), which the rows leave room for.
           let pageHeader = 0
-          try { pageHeader = /\/questions\/?$/.test(path) && !(JSON.parse(localStorage.getItem("frizz.prefs.v1") || "{}") || {}).questionsRow ? 40 : 0 } catch {}
+          try { pageHeader = questionsView && !(JSON.parse(localStorage.getItem("frizz.prefs.v1") || "{}") || {}).questionsRow ? 40 : 0 } catch {}
           mark.style.cssText = "position: fixed; left: 0; right: 0; overflow: hidden; pointer-events: none; top: calc(" + (57 + pageHeader) + "px + env(safe-area-inset-top)); bottom: calc(50px + env(safe-area-inset-bottom))"
           mark.dataset.kind = "board"
         }
