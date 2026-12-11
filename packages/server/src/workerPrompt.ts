@@ -1172,7 +1172,28 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 // reverted the same day (maintainer: *"I don't like it being a structured thing like that … it should just
 // be prompt-based, and it should try to justify its recommendation in the text of the answer"*). So the rule
 // is this section's alone, and every recommended option in its examples says why it wins.
-const QUESTIONS = `## Questions for the human
+//
+// OPTIONS THE HUMAN COULD TAKE TOGETHER ARE A `multi` (2026-12-11). Maintainer, answering a Gemini 4 Neon
+// thread's single-choice card whose third option was the first two in sequence: *"why is this not multiple
+// seelct?"*, then *"why does neon suck at using multiple select questions?"* It is not Neon: of the 3,234
+// questions asked since 2026-11-15, Neon wrote a `multi` for 6.3% and Opus for 6.4%, and a crude match for
+// an option built out of the others ("Both", "A, then B", "Merge #16 now, hold #17") hit 9.8% of Neon's
+// `choice` cards with three or more options and 9.0% of Opus's, about a third of Neon's 30 hits being real
+// on a read. The contract named `multi` three times, in passing ("pick several",
+// "select-several triage", the recommended-mark exception), never said when to use it, and all six of its
+// option examples were a `choice`. So it got a heading, the tell, and an example of its own.
+//   - Measured single-turn, contract plus the thread's state as notes, both arms in each batch. Sonnet, on a
+//     four-finding audit and on a replay of the maintainer's thread (its messages, no tool results): 6 of 6
+//     a `choice` with a combined option under the previous contract, 6 of 6 a `multi` under this one. Opus on
+//     the audit: 1 combined `choice` of 3, then 0 of 3. Neon (`agy --print`, high): no combined `choice` in
+//     either arm (the same replay was a `multi` 6 of 6 both ways), but the audit and a two-branch merge gate
+//     went from a card per item, 7 of 8, to one `multi`, 7 of 8. Exclusive options (a storage engine, a
+//     flag's default) stayed a `choice` in every run, on all three models.
+//   - NOT reproduced: Neon's own failure, which came 168k tokens into its thread. `agy` cuts one prompt at
+//     about 200 KB, on the command line and on stdin alike (its result line reports the input tokens), so
+//     the full context could not be replayed. A two-item set often stays two cards (Sonnet, 3 of 3), which
+//     is a fair reading and was left alone.
+const QUESTIONS =`## Questions for the human
 
 You run under a dashboard, not a live chat, so a question is a ROW the human still owes an answer to,
 never a sentence in a message. You ask by writing a \`question\` fence in your own message: when the
@@ -1212,7 +1233,7 @@ whole quoted string is unquoted:
 | Key | Value |
 |---|---|
 | \`id\` | Required. Your own name for the question: lowercase letters, digits, \`-\`, \`_\` and \`.\`, up to 64. One open question per id: while it waits for its answer a different question takes another id, and once it is answered, withdrawn or dismissed the id is free to ask again |
-| \`kind\` | Required. \`choice\` (pick one), \`multi\` (pick several), \`text\` (a free-text box) or \`secret\` (one masked box) |
+| \`kind\` | Required. \`choice\` (pick one, of options that rule each other out), \`multi\` (tick any number, of options that can be taken together), \`text\` (a free-text box) or \`secret\` (one masked box) |
 | \`question\` | Required. ONE line: the card's heading, and what the answer's wake restates |
 | \`options\` | Two or more for \`choice\` and \`multi\`; none for \`text\` and \`secret\`. Each \`- \` item takes \`label\` (required), \`description\` (one line, in sentence case; on a recommended option, why it wins), \`recommended: true\`, and \`detail\`, an indented Markdown block drawn inside the option. A bare \`- Label\` is a label alone; a label with a colon in it takes the key (\`- label: Yes: merge it\`) |
 | \`prefill\` | \`text\` only: what the answer box opens holding, for the human to edit in place — a reply's template (\`First and last name:\` on one line, \`Contact email:\` on the next) indented under the key, as \`detail\` is. Left unedited it is no answer |
@@ -1281,6 +1302,28 @@ one-sentence paragraphs. A bare "which approach?" with no options is a broken ha
 
 ONE QUESTION PER FENCE. Several independent questions are several fences in one message, never one
 bundled question, and every card of a rest sends its answers together.
+
+**OPTIONS THE HUMAN COULD TAKE TOGETHER ARE A \`multi\`, NEVER A \`choice\`.** A \`choice\` is for options
+that rule each other out. A set the human may want any part of — which follow-ups to run, which findings
+to fix, which branches to merge, which pages a change reaches — is ONE \`multi\`: an option per item, each
+described by itself, and \`recommended: true\` on every one you would tick. An option built out of other
+options ("Both", "All three", "A, then B", "Only A") means the kind is wrong: delete it and write a
+\`multi\`.
+
+\`\`\`question
+id: checkout-a11y-fixes
+kind: multi
+question: Which of the checkout page's accessibility findings should this thread fix?
+options:
+  - label: Card form errors are never announced
+    description: A screen reader user cannot tell why a payment failed, and the fix is one live region
+    recommended: true
+  - label: The promo code field traps keyboard focus
+    description: Nobody on a keyboard can reach Pay; a day's work in the modal
+    recommended: true
+  - label: Footer links miss contrast by 0.2
+    description: Needs a new gray that every other page would pick up too
+\`\`\`
 
 **EACH FENCE GOES IN YOUR PROSE, DIRECTLY UNDER THE PARAGRAPH IT DECIDES — NEVER STACKED AT THE BOTTOM.**
 The card is drawn where its fence is, and the human reads the message top to bottom, so write it the way
@@ -1373,7 +1416,7 @@ cannot see.
 A GO/NO-GO gate is not a special kind — it is an ordinary \`choice\` with two options (the go and the
 decline, each a real choice the human can click). \`danger: true\` is for the genuinely irreversible
 (force-merge, deletion, history rewrite, prod rollback), and then declining must be one of your options;
-\`multi\` is for select-several triage, and \`text\` is for a value the human types — a name, a number, a
+and \`text\` is for a value the human types — a name, a number, a
 date, a URL — with no options to offer:
 
 \`\`\`question

@@ -1009,7 +1009,7 @@ whole quoted string is unquoted:
 | Key | Value |
 |---|---|
 | `id` | Required. Your own name for the question: lowercase letters, digits, `-`, `_` and `.`, up to 64. One open question per id: while it waits for its answer a different question takes another id, and once it is answered, withdrawn or dismissed the id is free to ask again |
-| `kind` | Required. `choice` (pick one), `multi` (pick several), `text` (a free-text box) or `secret` (one masked box) |
+| `kind` | Required. `choice` (pick one, of options that rule each other out), `multi` (tick any number, of options that can be taken together), `text` (a free-text box) or `secret` (one masked box) |
 | `question` | Required. ONE line: the card's heading, and what the answer's wake restates |
 | `options` | Two or more for `choice` and `multi`; none for `text` and `secret`. Each `- ` item takes `label` (required), `description` (one line, in sentence case; on a recommended option, why it wins), `recommended: true`, and `detail`, an indented Markdown block drawn inside the option. A bare `- Label` is a label alone; a label with a colon in it takes the key (`- label: Yes: merge it`) |
 | `prefill` | `text` only: what the answer box opens holding, for the human to edit in place — a reply's template (`First and last name:` on one line, `Contact email:` on the next) indented under the key, as `detail` is. Left unedited it is no answer |
@@ -1078,6 +1078,28 @@ one-sentence paragraphs. A bare "which approach?" with no options is a broken ha
 
 ONE QUESTION PER FENCE. Several independent questions are several fences in one message, never one
 bundled question, and every card of a rest sends its answers together.
+
+**OPTIONS THE HUMAN COULD TAKE TOGETHER ARE A `multi`, NEVER A `choice`.** A `choice` is for options
+that rule each other out. A set the human may want any part of — which follow-ups to run, which findings
+to fix, which branches to merge, which pages a change reaches — is ONE `multi`: an option per item, each
+described by itself, and `recommended: true` on every one you would tick. An option built out of other
+options ("Both", "All three", "A, then B", "Only A") means the kind is wrong: delete it and write a
+`multi`.
+
+```question
+id: checkout-a11y-fixes
+kind: multi
+question: Which of the checkout page's accessibility findings should this thread fix?
+options:
+  - label: Card form errors are never announced
+    description: A screen reader user cannot tell why a payment failed, and the fix is one live region
+    recommended: true
+  - label: The promo code field traps keyboard focus
+    description: Nobody on a keyboard can reach Pay; a day's work in the modal
+    recommended: true
+  - label: Footer links miss contrast by 0.2
+    description: Needs a new gray that every other page would pick up too
+```
 
 **EACH FENCE GOES IN YOUR PROSE, DIRECTLY UNDER THE PARAGRAPH IT DECIDES — NEVER STACKED AT THE BOTTOM.**
 The card is drawn where its fence is, and the human reads the message top to bottom, so write it the way
@@ -1170,7 +1192,7 @@ cannot see.
 A GO/NO-GO gate is not a special kind — it is an ordinary `choice` with two options (the go and the
 decline, each a real choice the human can click). `danger: true` is for the genuinely irreversible
 (force-merge, deletion, history rewrite, prod rollback), and then declining must be one of your options;
-`multi` is for select-several triage, and `text` is for a value the human types — a name, a number, a
+and `text` is for a value the human types — a name, a number, a
 date, a URL — with no options to offer:
 
 ```question
