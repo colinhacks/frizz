@@ -77,6 +77,15 @@ export const AWAITING_NO_PROSE = "Waiting for an external update."
  *  words. */
 export const STEPS_KIND = "Awaiting human"
 
+/** The kind over a settled steps card once nothing on it is interactive any more: every step ticked done
+ *  (matching a settled question's "Answered"), moved down onto the resting card below (`carriedBelow`), or
+ *  retired without being ticked (dropped, cleared, thread finished or archived). Until 2026-12-10 all three
+ *  kept STEPS_KIND at full contrast over live-looking checkboxes, so a dead card looked identical to an
+ *  active checklist. */
+export const STEPS_COMPLETED_KIND = "Completed"
+export const STEPS_CARRIED_KIND = "Moved below"
+export const STEPS_CLOSED_KIND = "No longer awaiting"
+
 /** The PRs this fence is parked on, in fence order, deduped — clickable, because the fence line is the
  *  only place the ref exists and a card that names a PR without reaching it is a dead end (maintainer
  *  2026-07-31: "obviously this should have a link to the PR being watched").

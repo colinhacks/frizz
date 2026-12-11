@@ -26,14 +26,14 @@
 // and the parent genuinely resumes; measured 15/15 times on a live worker thread, with idle windows as
 // short as 0.13s. This card is what makes that alternation legible.)
 import { Fragment, useContext, useEffect, useState, type ReactNode } from "react"
-import { Bot, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
+import { Bot, Check, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, Clock, GitMerge, GitPullRequestClosed, Hourglass, ListTodo, Radio, RefreshCw, TerminalSquare, X } from "lucide-react"
 import { githubReadingStale, shortCommit, type AwaitingHint, type GithubIssueStatus, type GithubWatchStatus, type ThreadView, type ThreadWatchView } from "@frizz/shared"
 import { awaitingFenceTitle, awaitingStepItems, awaitingSteps, commandRunClause, displayTitle, isDirectSubAgent } from "@frizz/shared"
 import { githubRefUrl } from "../lib/githubRef.ts"
 import { runCounterDanger, runCounterLabel, runRefUrl, runStatusLine, runVerdict, runWatchName } from "../lib/runWatch.ts"
 import { localFileDragProps } from "../lib/localFileDrag.ts"
 import { noteGithubRefs } from "../lib/githubHovercards.ts"
-import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_KIND } from "../lib/awaitingPresentation.ts"
+import { AWAITING_KIND, AWAITING_NO_PROSE, awaitingProseBlock, carriesOwedSteps, prWatchRefs, SHELLS_KIND, showsRestingCard, STEPS_CARRIED_KIND, STEPS_CLOSED_KIND, STEPS_COMPLETED_KIND, STEPS_KIND } from "../lib/awaitingPresentation.ts"
 import { CHILD_DISMISS_NOUN, CHILD_DISMISS_TITLE, CHILD_DISMISS_VERB, CHILD_RESTED_DOT_CLASS, CHILD_STALE_DOT_CLASS, CHILD_STALE_SHELL_TITLE, CHILD_STALE_TITLE, CHILD_THREAD_NEEDS_YOU, CHILD_THREAD_RESTED_TITLE, CHILD_THREAD_STALE_TITLE, CHILD_THREAD_WAITING, CHILD_THREAD_WAITING_TITLE, checksCounterLabel, issueCounterLabel } from "../lib/childOps.ts"
 import { childThreadStartedAt, childThreadState, childThreadWaiting } from "../lib/childThreads.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
@@ -53,7 +53,7 @@ import { restingCardWins, type RungThread } from "./runtimeStatusRung.ts"
 import { ICON_LABEL_NUDGE } from "../lib/iconAlign.ts"
 import { PRIMER, PRIMER_DANGER_LINK } from "../lib/primer.ts"
 import { LinkedHtml } from "./LinkedHtml.tsx"
-import { LiveSteps, StepsList } from "./AwaitingSteps.tsx"
+import { LiveSteps, StepsList, useStepsList } from "./AwaitingSteps.tsx"
 import { CARD_ACTION_EXPLAINER, CardActions, CARD_BODY, CARD_LINK, CARD_PRIMARY_ACTION, TranscriptCard, WRAP_ANYWHERE } from "./TranscriptCard.tsx"
 import { AppLink, threadLinkHref } from "./AppLink.tsx"
 
@@ -1465,12 +1465,37 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // every surface; the whole list and its verbs while the thread rests on them (restingOnSteps), and after
   // that each step's box for as long as the list still owes it (StepsList).
   const steps = awaitingSteps(hints)
+  const stepItems = awaitingStepItems(hints)
   const title = awaitingFenceTitle(hints)
   const stepsLive = thread !== undefined && restingOnSteps(thread, steps)
+  const settledSteps = useStepsList(stepItems, stepsDone, steps.length > 0 && !stepsLive)
   // …AND THE LIST AN EARLIER REST HANDED OVER, while it is still owed and this rest names no steps of its
   // own (lib/awaitingPresentation carriesOwedSteps): the same live list, under the work this rest names.
   // Only on the card that states the rest, since a fence handed in is an earlier one.
   const carried = thread !== undefined && fence === undefined && steps.length === 0 && carriesOwedSteps(thread)
+  // A SETTLED STEPS CARD WITH NO INTERACTIVE CONTROLS LEFT stops claiming "Awaiting human" (2026-12-10,
+  // maintainer: "This is not an interactive element. I think it's already been dismissed. But if that's the
+  // case, then why does it look so fucking interactive?"). Completed steps take Check + "Completed" (as an
+  // answered question takes Check + "Answered"); retired or moved-below unchecked steps step back to the
+  // same `opacity-60` ClosedQuestionCard wears, with dashed unfilled boxes.
+  const stepsState = steps.length === 0 || stepsLive || carried ? "live" : settledSteps.status
+  const stepsDimmed = stepsState === "closed" || stepsState === "carried"
+  const cardIcon = stepsState === "completed"
+    ? Check
+    : steps.length > 0 || carried
+    ? ListTodo
+    : shellsAlone(work)
+    ? TerminalSquare
+    : Hourglass
+  const cardKind = stepsState === "completed"
+    ? STEPS_COMPLETED_KIND
+    : stepsState === "carried"
+    ? STEPS_CARRIED_KIND
+    : stepsState === "closed"
+    ? STEPS_CLOSED_KIND
+    : carried
+    ? STEPS_KIND
+    : awaitingBackgroundKind(work, hints)
   const waiting = awaitsResults(work)
   // THE WORKER'S OWN HANDOFF, opening the card (maintainer 2026-08-24: "the rendered message at the
   // top of the card, followed by a horizontal divider, followed by all of the awaited items"). Until
@@ -1550,6 +1575,8 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
     // smaller radius, a washed-out fill, its own padding, no kind header — for the same job.
     <TranscriptCard
       data-awaiting-background
+      data-steps-state={steps.length > 0 || carried ? stepsState : undefined}
+      className={stepsDimmed ? "opacity-60" : ""}
       // THE GLYPH FOLLOWS THE KIND, and there are exactly three of each. The terminal square goes with
       // the one kind-naming shape ("Background shells running"); the steps' list goes with "Awaiting
       // human"; everything else takes the generic kind and the hourglass, which is honest for it — a
@@ -1561,8 +1588,8 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
       // 2026-10-05, every other one since 2026-10-13, when every block type took the same head. The
       // worker's own `title:` goes under the kind, and is left out when the worker named none: the kind
       // already says what the card is for.
-      icon={steps.length > 0 || carried ? ListTodo : shellsAlone(work) ? TerminalSquare : Hourglass}
-      kind={carried ? STEPS_KIND : awaitingBackgroundKind(work, hints)}
+      icon={cardIcon}
+      kind={cardKind}
       // WRAPPED AT ANY CHARACTER, because this heading is WORKER-AUTHORED. Every other card in the family
       // carries a code-authored label, so the header's wrap-don't-truncate rule never had to survive an
       // unbreakable token; a `title:` naming a branch, a URL or a base64 id is one. Measured at the queue
@@ -1592,7 +1619,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
         : null}
       {steps.length > 0 && (stepsLive
         ? <LiveSteps thread={thread} onReplied={onReplied} onReplyFailed={onReplyFailed} />
-        : <StepsList steps={awaitingStepItems(hints)} done={stepsDone} />)}
+        : <StepsList steps={stepItems} done={stepsDone} state={settledSteps} />)}
       {unrowed.length > 0 && (
         // A WATCHED PR THE TABLE DOES NOT ROW goes here, under the prose, whether there is one or several.
         // ONE used to ride the head's far right, in the slot the GitHub wake card's ref takes, and there it

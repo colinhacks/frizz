@@ -61,24 +61,61 @@ const owed = (todo: HumanTodo) => !todo.done || todo.staged
  *  card, a day up the transcript or held just above it, is the record of the rest that asked: one live
  *  copy of the list on a surface, and one Send on a phone, not two (pullfrog on colinhacks/frizz#163).
  *  Its boxes take ticks again the moment the tail stops carrying them. */
-export function StepsList({ steps, done }: { steps: readonly AwaitingStep[]; done?: StepsReply | null }) {
+/** The card-level state of a settled steps list: at least one box on this card is still interactive
+ *  (`live`), every box was completed (`completed`), the live list moved down to the resting card below
+ *  (`carried`), or the steps were dropped/cleared/finished without being ticked (`closed`). */
+export type StepsListStatus = "live" | "completed" | "carried" | "closed"
+
+export interface StepsListState {
+  thread: TodoThread | undefined
+  rows: readonly { step: AwaitingStep; todo: HumanTodo | undefined; done: boolean }[]
+  carriedBelow: boolean
+  status: StepsListStatus
+}
+
+/** Resolves a settled steps card's rows against the thread's live to-do list, and classifies whether any
+ *  control on this card is still interactive. Shared by AwaitingBackgroundCard (to dim and relabel dead
+ *  cards so they never look interactive) and StepsList (to render the rows). Pass `active: false` when
+ *  the card is not drawing a settled list, to skip looking up the thread. */
+export function useStepsList(steps: readonly AwaitingStep[], done?: StepsReply | null, active = true): StepsListState {
   // From the surface, not a prop: a settled card is drawn inside a memoized message, and the list moves
   // without the message changing. Null in a tree that is no thread's own (a sub-agent's transcript).
   const slug = useContext(ThreadSlugContext)
-  const listed = useThreadHumanTodos(slug)
-  const carriedBelow = useRestingCardCarriesSteps(slug)
-  const thread = useMemo(() => (slug && listed ? { id: slug, humanTodos: listed } : undefined), [slug, listed])
+  const watchedSlug = active ? slug : undefined
+  const listed = useThreadHumanTodos(watchedSlug)
+  const carriedBelow = useRestingCardCarriesSteps(watchedSlug)
+  const thread = useMemo(() => (watchedSlug && listed ? { id: watchedSlug, humanTodos: listed } : undefined), [watchedSlug, listed])
   const todos = useHumanTodos(thread)
+  if (!active || steps.length === 0) return { thread: undefined, rows: [], carriedBelow: false, status: "live" }
   const own = steps.map((step) => ({ step, todo: todos.find((todo) => sameStep(todo.text, step.text)) }))
-  const rows = done ? [...sentAlongside(todos, own.map(({ todo }) => todo)), ...own] : own
+  const raw = done ? [...sentAlongside(todos, own.map(({ todo }) => todo)), ...own] : own
+  const rows = raw.map(({ step, todo }) => ({
+    step,
+    todo,
+    done: todo?.done === true || done === "all" || done?.has(step.text) === true,
+  }))
+  const live = Boolean(thread && !carriedBelow && rows.some(({ todo }) => todo && owed(todo)))
+  const status: StepsListStatus = live
+    ? "live"
+    : rows.every((row) => row.done)
+    ? "completed"
+    : carriedBelow
+    ? "carried"
+    : "closed"
+  return { thread, rows, carriedBelow, status }
+}
+
+export function StepsList({ steps, done, state }: { steps: readonly AwaitingStep[]; done?: StepsReply | null; state?: StepsListState }) {
+  const own = useStepsList(steps, done, state === undefined)
+  const { thread, rows, carriedBelow, status } = state ?? own
   const list = (onTicked?: (event: MouseEvent<HTMLElement>) => void) => (
     <ul className="frizz-todos">
-      {rows.map(({ step, todo }, i) => thread && todo && owed(todo) && !carriedBelow
+      {rows.map(({ step, todo, done: stepDone }, i) => thread && todo && owed(todo) && !carriedBelow
         ? <TodoRow key={i} slug={thread.id} todo={todo} onTicked={onTicked} />
-        : <RecordRow key={i} step={step} done={todo?.done === true || done === "all" || done?.has(step.text) === true} />)}
+        : <RecordRow key={i} step={step} done={stepDone} inert={!stepDone} />)}
     </ul>
   )
-  if (!thread || carriedBelow || !rows.some(({ todo }) => todo && owed(todo))) return <div data-awaiting-steps className={LIST_FRAME}>{list()}</div>
+  if (!thread || status !== "live") return <div data-awaiting-steps className={LIST_FRAME}>{list()}</div>
   return <TickFrame thread={thread}>{list}</TickFrame>
 }
 
@@ -119,18 +156,18 @@ function StepBody({ md }: { md: string }) {
   return <LinkedHtml className="md-body frizz-todo-body" html={html} />
 }
 
-function RecordRow({ step, done }: { step: AwaitingStep; done: boolean }) {
+function RecordRow({ step, done, inert = false }: { step: AwaitingStep; done: boolean; inert?: boolean }) {
   const html = useMarkdownHtml(step.text)
   const labelId = useId()
   return (
-    <li data-human-todo data-done={done} className="frizz-todo">
-      <span role="checkbox" aria-checked={done} aria-disabled="true" aria-labelledby={labelId} className={boxClass(done, false)}>
+    <li data-human-todo data-done={done} data-inert={inert || undefined} className="frizz-todo">
+      <span role="checkbox" aria-checked={done} aria-disabled="true" aria-labelledby={labelId} className={boxClass(done, false, false)}>
         {done && <BoxCheck />}
       </span>
       <div className="min-w-0">
-        {/* The title alone labels the box: the body is how to do it, not its name. */}
+        {/* The title alone labels the box: the body is how to do it, not its name, and a settled or
+            retired row folds its how-to body away, leaving the title as the record. */}
         <div id={labelId}><LinkedHtml className="md-body frizz-todo-text" html={html} /></div>
-        {step.body && !done && <StepBody md={step.body} />}
       </div>
     </li>
   )
@@ -165,7 +202,7 @@ function TodoRow({ slug, todo, onTicked }: { slug: string; todo: HumanTodo; onTi
       }}
       className="frizz-todo cursor-pointer [-webkit-tap-highlight-color:transparent]"
     >
-      <span className={boxClass(todo.done, todo.staged)}>
+      <span className={boxClass(todo.done, todo.staged, true)}>
         {todo.done && <BoxCheck />}
         {/* The box is the control a keyboard and a screen reader reach; the row's click above is the pointer
             and finger shortcut to it. The button hangs past the box so a 16px square is not a 16px target:
@@ -375,10 +412,12 @@ function isTextEntry(el: Element | null): boolean {
 }
 
 // A STAGED TICK WEARS THE SELECTION'S FILL AND A REPORTED ONE THE OUTLINE, the two treatments a question's
-// option has: picked and not sent, or a past pick (QuestionBlockCard's `settledPick`).
-function boxClass(done: boolean, staged: boolean): string {
+// option has: picked and not sent, or a past pick (QuestionBlockCard's `settledPick`). An UNCHECKED live
+// box wears the solid control border and input-well fill (`bg-panel`); an inert unchecked record wears a
+// dashed quiet border with no fill so a dead row never reads as a clickable checkbox.
+function boxClass(done: boolean, staged: boolean, live: boolean): string {
   const state = !done
-    ? "border-control-strong bg-panel"
+    ? (live ? "border-control-strong bg-panel" : "border-dashed border-border-strong")
     : staged
     ? "border-accent bg-accent-fill text-on-accent"
     : "border-control-strong text-fg"

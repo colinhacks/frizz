@@ -1606,7 +1606,8 @@ a[href] {
   border-radius: 4px;
   transform: translateY(calc(8px - 0.5cap));
 }
-.frizz-todo[data-done="true"] .frizz-todo-text {
+.frizz-todo[data-done="true"] .frizz-todo-text,
+.frizz-todo[data-inert="true"] .frizz-todo-text {
   color: color-mix(in srgb, var(--color-muted) 85%, transparent);
 }
 /* A step's body (StepBody): the Markdown under its title, in the title's column, at the prose's own size

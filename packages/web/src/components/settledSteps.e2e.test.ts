@@ -160,8 +160,8 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     }
     await page.setViewport({ width: 900, height: 1000 })
 
-    // SENT, worker mid-turn: the card stays where it was, its box ticked and no longer a control.
-    const record = (ticks: boolean[]) => ({ ...stepsCard, ticks, controls: 0, send: false })
+    // SENT, worker mid-turn: the card stays where it was, its box ticked and no longer a control, headed Completed.
+    const record = (ticks: boolean[]) => ({ ...stepsCard, kind: "Completed", ticks, controls: 0, send: false })
     const running = await read("running")
     assert.deepEqual(running.cards, [record([true, true])], "the steps stay, with the record that they were done")
     assert.equal(running.shellProse, false)
@@ -247,7 +247,7 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     // `held` is the same park as `status: watching`, with the board holding the steps rest as the handoff
     // the thread still queues on, which draws that card live just above the resting one unless it defers.
     const parkedCard = { kind: "Awaiting human", title: "acme/app#391 with the maintainer, and the npm sign-in for 4.2.0", steps: STEPS, ticks: [false, false], controls: 2 }
-    const askedRecord = { ...stepsCard, ticks: [false, false], controls: 0, send: false }
+    const askedRecord = { ...stepsCard, kind: "Moved below", ticks: [false, false], controls: 0, send: false }
     const liveOnce = async () => page.evaluate((sel) => {
       const cards = [...document.querySelectorAll(sel)]
       const last = cards[cards.length - 1] as HTMLElement
@@ -283,6 +283,47 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     await page.waitForFunction(() => (window as unknown as { __sent: string[] }).__sent.length > 0, { timeout: 10_000 })
     assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
     await page.setViewport({ width: 900, height: 1000 })
+
+    // RETIRED WITHOUT TICKING (2026-12-10, maintainer: "This is not an interactive element. I think it's
+    // already been dismissed. But if that's the case, then why does it look so fucking interactive?"): the
+    // card dims, stops claiming "Awaiting human", and replaces the filled live checkboxes with dashed unfilled
+    // marks over muted text.
+    const closed = await read("closed")
+    assert.deepEqual(closed.cards, [{ ...stepsCard, kind: "No longer awaiting", ticks: [false, false], controls: 0, send: false }])
+    const closedStyle = await page.$eval(CARD, (el) => {
+      const box = el.querySelector("[data-awaiting-steps] .frizz-todo-box") as HTMLElement
+      const row = el.querySelector("[data-awaiting-steps] li[data-human-todo]") as HTMLElement
+      return {
+        state: el.getAttribute("data-steps-state"),
+        opacity: Number(getComputedStyle(el).opacity),
+        borderStyle: getComputedStyle(box).borderStyle,
+        backgroundColor: getComputedStyle(box).backgroundColor,
+        inert: row.getAttribute("data-inert"),
+      }
+    })
+    assert.deepEqual(closedStyle, {
+      state: "closed",
+      opacity: 0.6,
+      borderStyle: "dashed",
+      backgroundColor: "rgba(0, 0, 0, 0)",
+      inert: "true",
+    }, "a retired unchecked card is dimmed, dashed, unfilled and marked inert")
+
+    // The moved-below asking card in ?at=parked takes the same dimmed, dashed treatment while the resting card
+    // below stays full-contrast and solid.
+    await read("parked")
+    const parkedStyles = await page.$$eval(CARD, (els) => els.map((el) => {
+      const box = el.querySelector("[data-awaiting-steps] .frizz-todo-box") as HTMLElement
+      return {
+        state: el.getAttribute("data-steps-state"),
+        opacity: Number(getComputedStyle(el).opacity),
+        borderStyle: getComputedStyle(box).borderStyle,
+      }
+    }))
+    assert.deepEqual(parkedStyles, [
+      { state: "carried", opacity: 0.6, borderStyle: "dashed" },
+      { state: "live", opacity: 1, borderStyle: "solid" },
+    ])
 
     assert.deepEqual(errors, [], "no console or page errors")
   } finally {

@@ -217,13 +217,15 @@ export function useThreadSnapshot(slug: string | null | undefined): ThreadView |
 /** One thread's to-do list for the human, read alone: a card listing steps re-renders when the list moves,
  *  not on every delta to a running thread. */
 export function useThreadHumanTodos(slug: string | null | undefined): ThreadView["humanTodos"] {
-  return useSyncExternalStore(onStoreChange, () => threadSnapshotBySlug(slug)?.humanTodos)
+  const read = () => threadSnapshotBySlug(slug)?.humanTodos
+  return useSyncExternalStore(onStoreChange, read, read)
 }
 
 /** Does the thread's resting card carry its owed to-do list (lib/awaitingPresentation restingCardCarriesSteps)?
  *  Read as one boolean, for the same reason as the list above: an earlier steps card asks it. */
 export function useRestingCardCarriesSteps(slug: string | null | undefined): boolean {
-  return useSyncExternalStore(onStoreChange, () => restingCardCarriesSteps(threadSnapshotBySlug(slug)))
+  const read = () => restingCardCarriesSteps(threadSnapshotBySlug(slug))
+  return useSyncExternalStore(onStoreChange, read, read)
 }
 
 // True once the /ws multiplex is the transcript source (server pushes into the cache). Components read

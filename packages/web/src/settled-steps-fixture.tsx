@@ -28,6 +28,8 @@ import "./styles.css"
 //                beside its own two steps (the nub thread of 2026-11-11)
 //   ?at=carried  all three sent with one "Done 3 of 3", which the worker took in mid-turn: it had just
 //                woken on a shell and made a tool call, so the reply is drawn under that call
+//   ?at=closed   the worker moved on and finished without the boxes ever being ticked (e.g. out-of-band
+//                sign-in or steps cleared): nothing is owed on the list any more, so the card is inert
 //
 // `&typed=1` makes every report of everything done the word "Done" alone: the human typing it, or a send
 // from before 2026-11-23, which composed the bare word.
@@ -68,6 +70,7 @@ const PARKED_STATUS = AT === "held" ? "watching" : "needs_input"
 const PARKED_HINTS_AT: AwaitingHint[] = PARKED_HINTS.map((hint) => (hint.kind === "status" ? { ...hint, value: PARKED_STATUS } : hint))
 const PARKED_FENCE = `\`\`\`awaiting\nprs: [acme/app#391]\nstatus: ${PARKED_STATUS}\nfor: 180d\ntitle: ${PARKED_TITLE}\n\`\`\``
 const LATER_FENCE = "```awaiting\nprs: [acme/app#391]\nstatus: watching\nfor: 1d\n---\nPublished acme 4.2.0. Watching the follow-up PR for review.\n```"
+const DONE_FENCE = "```done\n- Published acme 4.2.0 to npm.\n```"
 
 const say = (sourceId: string, text: string, min: number) =>
   ({ sourceId, role: "assistant", text, tools: [], parts: [{ kind: "text", text }], at: ago(min) }) as unknown as TranscriptMessage
@@ -110,13 +113,15 @@ const messages: TranscriptMessage[] = CARRIED ? carriedMessages : [
   say("a1", `Building the release artifacts.\n\n${SHELL_FENCE}`, 38),
   signed(say("a2", `The build is green.\n\n${STEPS_FENCE}`, 20)),
   ...(PARKED ? [say("a3", PARKED_FENCE, 2)] : []),
-  ...(AT === "rest" || PARKED ? [] : [human("u2", AT === "asked" ? "Which account should approve it — the bot or mine?" : AT === "partial" ? `Done 1 of 2:\n- [x] Run \`npm login --auth-type=web\` in a terminal on this machine.\n- [ ] Approve the browser prompt with the **acme-bot** account.${PARAMS.get("note") ? "\n\nThe browser prompt never came up." : ""}` : allDone(STEPS_HINTS.filter((h) => h.kind === "step").map((h) => h.value)), 5)]),
+  ...(AT === "rest" || PARKED || AT === "closed" ? [] : [human("u2", AT === "asked" ? "Which account should approve it — the bot or mine?" : AT === "partial" ? `Done 1 of 2:\n- [x] Run \`npm login --auth-type=web\` in a terminal on this machine.\n- [ ] Approve the browser prompt with the **acme-bot** account.${PARAMS.get("note") ? "\n\nThe browser prompt never came up." : ""}` : allDone(STEPS_HINTS.filter((h) => h.kind === "step").map((h) => h.value)), 5)]),
   ...(AT === "moved" ? [signed(say("a3", LATER_FENCE, 1))] : []),
+  ...(AT === "closed" ? [signed(say("a3", `Signed in and published.\n\n${DONE_FENCE}`, 1))] : []),
 ]
 
 // THE LIST AS THE SERVER HOLDS IT in each state (human-todos.ts): both steps owed at rest and after a
 // reply in words, both reported done after "Done 2 of 2", and the second still owed after "Done 1 of 2".
 function todosAt(): HumanTodo[] {
+  if (AT === "closed") return []
   if (CARRIED) {
     // The first rest's second step was never ticked, so the second rest's list dropped it.
     const [first, ...second] = fixtureTodos([FIRST_STEPS[0], ...SECOND_STEPS])
@@ -163,6 +168,7 @@ const thread = {
   ...(AT === "carried-rest" ? { lastFence: { kind: "awaiting", body: SECOND_PROSE, hints: SECOND_HINTS } } : {}),
   humanTodos: todosAt(),
   ...(AT === "moved" ? { lastFence: { kind: "awaiting", body: "Published acme 4.2.0. Watching the follow-up PR for review.", hints: [{ kind: "pr", value: "acme/app#391" }] }, waitStatus: "watching" } : {}),
+  ...(AT === "closed" ? { lastFence: { kind: "done", body: "- Published acme 4.2.0 to npm.", hints: [] } } : {}),
   lastActivityAt: ago(1),
   spawnedAt: ago(41),
 } as unknown as ThreadViewModel
