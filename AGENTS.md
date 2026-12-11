@@ -299,6 +299,18 @@ A thread is drawn in the board's pane, in its drawer and on its full-screen page
 
 A feature built on one surface is built on the other in the same change: a view, an action, a setting, a control, a behavior. The phone draws it its own way (its bar for the rail, its sheets for menus, its page for the pane), so "on both" means reachable and equivalent, not identical. A feature meant for one surface only says so where it forks, with the reason, as `SettingsBody.surfaces.test.ts` lists its one-surface rows. An absence nobody explained is a bug. Verify at a phone width (390px) and a desktop one before calling it done.
 
+# End the category, not just this instance
+
+For every bug fix or pull request, ask what structural change ends the bug's whole category (maintainer 2026-11-27). Name what in the code let it exist — a rule kept in two places that drifted, a hand-kept list that missed an entry, a check on one path and not its siblings, a value no type constrains, a case no test enumerates — and look for the change that makes the category impossible: one source of truth, a type or exhaustive match that refuses the wrong value, one shared code path across surfaces, or a guard test covering the whole class. When a change adds or fixes behavior on one input, surface, control, or platform, check its siblings for the same gap or duplicated helper. Where the structural fix is sound and bounded, take it in the same change; where it is much larger or changes product direction, flag it clearly rather than leaving it unmentioned.
+
+# Judge the idea before the build
+
+Before judging how cleanly a change is built, judge whether the idea makes Frizz better (maintainer 2026-11-30). Check what it costs the product — consistency between phone and desktop and across a thread's surfaces, information lost, or a reversal of a documented decision (the code's dated comments record most of them) — and whether the stated reason holds up. Clean code and green tests do not make a wrong product call right. For a visual or UX change, judge whether it looks and works better than what is there now from real screenshots or recordings, not whether it adds something new.
+
+# No tests that pin UI copy
+
+Do not add regression or guard tests whose subject is a label, title, tooltip, or other UI copy (maintainer 2026-11-30: *"I just don't want the entire UI to be like constrained by these tests that are just going to break if we ever change like a label"*). When two surfaces must show the same wording, the structural fix is a shared constant, not a test asserting the string. Keep tests for logic that can silently regress: state, ordering, parsing, timing, and invariants.
+
 # "Shipped" means merged into the primary branch
 
 Never describe a created, opened, or pushed PR as "shipped." An open PR is implemented, pushed,

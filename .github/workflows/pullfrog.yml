@@ -38,6 +38,23 @@ jobs:
           command -v lsof > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq lsof; }
           npm install -g @nubjs/nub@0.10.0
           nub --version
+      # Pre-install puppeteer's chrome-headless-shell into ~/.cache/puppeteer so UI reviews can call
+      # launchHeadless() (scripts/lib/headless-browser.mjs) without downloading a browser mid-run
+      # (pnpm install --frozen-lockfile skips puppeteer's postinstall script).
+      - name: Resolve puppeteer version
+        id: puppeteer-version
+        run: |
+          ver=$(node -e 'const m = require("node:fs").readFileSync("pnpm-lock.yaml", "utf8").match(/^\s+puppeteer@([^:\s(]+):/m); if (!m) process.exit(1); console.log(m[1])')
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Cache chrome-headless-shell
+        id: puppeteer-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/puppeteer
+          key: puppeteer-headless-shell-${{ runner.os }}-${{ steps.puppeteer-version.outputs.version }}
+      - name: Install chrome-headless-shell
+        if: steps.puppeteer-cache.outputs.cache-hit != 'true'
+        run: npm_config_ignore_scripts=true npx --yes "puppeteer@${{ steps.puppeteer-version.outputs.version }}" browsers install chrome-headless-shell
       - name: Run agent
         uses: pullfrog/pullfrog@v0
         with:
