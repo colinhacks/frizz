@@ -288,7 +288,15 @@ function toolResultText(tc: AcpToolCallUpdate): string {
     else if (c.type === "diff") parts.push(`--- ${(c as { path: string }).path}\n${(c as { newText: string }).newText}`)
   }
   const raw = tc.rawOutput as { output?: unknown } | undefined
-  let text = parts.length ? parts.join("\n") : raw && typeof raw === "object" && typeof raw.output === "string" ? raw.output : typeof tc.rawOutput === "string" ? tc.rawOutput : ""
+  let text = parts.length
+    ? parts.join("\n")
+    : raw && typeof raw === "object" && typeof raw.output === "string"
+      ? raw.output
+      : typeof tc.rawOutput === "string"
+        ? tc.rawOutput
+        : raw && typeof raw === "object" && Object.keys(raw).length > 0
+          ? JSON.stringify(raw)
+          : ""
   const marker = "Command output:\n"
   const at = text.indexOf(marker)
   if (at !== -1 && /^Created At: /.test(text)) text = text.slice(at + marker.length)

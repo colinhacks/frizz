@@ -63,7 +63,7 @@ export interface AntigravityKnownCalls {
 // the person started proves nothing about it. With several children, the first report clears them all,
 // the one reading this file cannot tell apart. `send_message` wakes a child that already exists, so it
 // counts as a dispatch.
-const SUB_AGENT_TOOLS = new Set(["Agent", "send_message"])
+const SUB_AGENT_TOOLS = new Set(["Agent", "send_message", "SendMessage"])
 
 /** The tool calls a transcript already holds. A bridge reattaching to a running agent starts from
  *  these: a call that spans the restart is settled where it was written, and a closing frame the daemon

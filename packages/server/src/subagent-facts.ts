@@ -24,7 +24,7 @@ export interface SubAgentContextUsage {
   window?: number
 }
 
-export function readSubAgentContextUsage(absPath: string, format?: "codex" | "opencode"): SubAgentContextUsage | undefined {
+export function readSubAgentContextUsage(absPath: string, format?: "codex" | "opencode" | "antigravity"): SubAgentContextUsage | undefined {
   let text: string
   let fd: number | undefined
   try {
@@ -40,6 +40,7 @@ export function readSubAgentContextUsage(absPath: string, format?: "codex" | "op
     if (fd !== undefined) try { closeSync(fd) } catch {}
   }
   if (format === "opencode") return writtenContextUsage(text)
+  if (format === "antigravity") return antigravityContextUsage(text)
   return format === "codex" ? codexContextUsage(text) : claudeContextUsage(text)
 }
 
@@ -112,6 +113,29 @@ function codexContextUsage(text: string): SubAgentContextUsage | undefined {
     for (const event of parseCodexLine(lines[i])) {
       if (event.kind === "context-usage") return { tokens: event.tokens, ...(event.window === undefined ? {} : { window: event.window }) }
     }
+  }
+  return undefined
+}
+
+// Antigravity's native transcript records `input_tokens`, `cache_read_tokens`, and `model` on each
+// `PLANNER_RESPONSE` step. Walk newest-first so a long child transcript stops at its latest request.
+function antigravityContextUsage(text: string): SubAgentContextUsage | undefined {
+  const lines = text.split("\n")
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    if (!line?.includes('"PLANNER_RESPONSE"')) continue
+    let rec: { type?: unknown; model?: unknown; input_tokens?: unknown; cache_read_tokens?: unknown }
+    try {
+      rec = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (rec.type !== "PLANNER_RESPONSE") continue
+    const input = typeof rec.input_tokens === "number" && Number.isFinite(rec.input_tokens) && rec.input_tokens >= 0 ? rec.input_tokens : undefined
+    const cached = typeof rec.cache_read_tokens === "number" && Number.isFinite(rec.cache_read_tokens) && rec.cache_read_tokens >= 0 ? rec.cache_read_tokens : undefined
+    if (input === undefined && cached === undefined) continue
+    const model = typeof rec.model === "string" && rec.model.trim() ? rec.model.trim() : undefined
+    return { tokens: (input ?? 0) + (cached ?? 0), ...(model ? { model } : {}) }
   }
   return undefined
 }

@@ -42,8 +42,11 @@ test("antigravity: its tool calls are written in the vocabulary Frizz's cards ar
   assert.deepEqual(antigravityToolShape("read_file", { Path: "/p/a.ts", StartLine: 10, EndLine: 19 }), { name: "Read", input: { file_path: "/p/a.ts", offset: 10, limit: 10 } })
   assert.deepEqual(antigravityToolShape("write_file", { Path: "/p/a.ts", Content: "x" }), { name: "Write", input: { file_path: "/p/a.ts", content: "x" } })
   assert.deepEqual(antigravityToolShape("edit_file", { Path: "/p/a.ts", Target: "old", Replacement: "new" }), { name: "Edit", input: { file_path: "/p/a.ts", old_string: "old", new_string: "new" } })
+  assert.deepEqual(antigravityToolShape("edit_file", { Path: "/p/a.ts", Edits: [{ Target: "a", Replacement: "b" }] }), { name: "MultiEdit", input: { file_path: "/p/a.ts", edits: [{ old_string: "a", new_string: "b" }] } })
   assert.deepEqual(antigravityToolShape("search_web", { query: "acp" }), { name: "WebSearch", input: { query: "acp" } })
   assert.deepEqual(antigravityToolShape("invoke_subagent", { Role: "Reviewer", Prompt: "Review it", TypeName: "general", Model: "gemini-4-neon" }), { name: "Agent", input: { description: "Reviewer", prompt: "Review it", subagent_type: "general", model: "gemini-4-neon" } })
+  assert.deepEqual(antigravityToolShape("invoke_subagent", { Role: "Builder", Prompt: "Build it", TypeName: "self", Model: "inherit" }), { name: "Agent", input: { description: "Builder", prompt: "Build it" } })
+  assert.deepEqual(antigravityToolShape("send_message", { Recipient: "c1", Message: "Hi" }), { name: "SendMessage", input: { to: "c1", message: "Hi" } })
   assert.deepEqual(
     antigravityToolShape("ask_question", { questions: [{ question: "Which?", is_multi_select: true, options: ["A", { label: "B" }] }] }),
     { name: "AskUserQuestion", input: { questions: [{ question: "Which?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] }] } },

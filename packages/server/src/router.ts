@@ -314,6 +314,7 @@ import {
   readTranscriptFile,
   readCodexTranscriptFile,
   readOpencodeChildTranscript,
+  readAntigravityChildTranscript,
   projectTranscriptPageAgentLifecycles,
 } from "./transcript.ts"
 import { readSubAgentContextUsage, readSubAgentLastActivityAt } from "./subagent-facts.ts"
@@ -3235,6 +3236,7 @@ export function createRouter(ctx: AppContext) {
     // A child is a session of its own, so a prompt reaches it directly, and its parent's turn has no say.
     if (row.backend === "opencode") return info.taskId && ctx.opencodeBridge ? { sessionId: row.session_id } : blocked(null)
     if (row.backend === "codex") return blocked("Codex runs its sub-agents inside its own process and exposes no way to address one, so this child can't be steered from here.")
+    if (row.backend === "antigravity") return blocked("Antigravity runs its sub-agents inside its own process and exposes no way to address one, so this child can't be steered from here.")
     if (row.claude_runtime !== "broker" || !ctx.claudeBroker) {
       return blocked("Steering a sub-agent needs the Claude session broker; this thread predates it.")
     }
@@ -3339,6 +3341,11 @@ export function createRouter(ctx: AppContext) {
       return blocked(shell
         ? "Codex runs its background commands inside its own process and exposes no way to end one, so this shell can't be stopped from here."
         : "Codex does not expose per-sub-agent interruption to Frizz, so this child can't be stopped from here.")
+    }
+    if (row.backend === "antigravity") {
+      return blocked(shell
+        ? "Antigravity runs its background commands inside its own process and exposes no way to end one, so this shell can't be stopped from here."
+        : "Antigravity does not expose per-sub-agent interruption to Frizz, so this child can't be stopped from here.")
     }
     if (row.claude_runtime !== "broker" || !ctx.claudeBroker) {
       return blocked(`Stopping a ${noun} needs the Claude session broker; this thread predates it.`)
@@ -3883,7 +3890,13 @@ export function createRouter(ctx: AppContext) {
         const lastActivityAt = info.outputFile ? readSubAgentLastActivityAt(info.outputFile) : undefined
         // A CODEX sub-agent is itself a codex thread, so its "output file" is a rollout in codex's own
         // schema — parse it with the codex reader or the drawer renders empty.
-        const read = info.outputFormat === "codex" ? readCodexTranscriptFile : info.outputFormat === "opencode" ? readOpencodeChildTranscript : readTranscriptFile
+        const read = info.outputFormat === "codex"
+          ? readCodexTranscriptFile
+          : info.outputFormat === "opencode"
+            ? readOpencodeChildTranscript
+            : info.outputFormat === "antigravity"
+              ? readAntigravityChildTranscript
+              : readTranscriptFile
         const messages = mergeSubAgentSteers(
           info.outputFile ? read(info.outputFile) : [],
           ctx.storage.listSubAgentSteers(input.slug, input.id),

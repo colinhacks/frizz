@@ -44,4 +44,8 @@ test("the child's own observed model names the model and edition the cell could 
   assert.equal(subAgentProfileLabel("explorer gpt-5.6-terra/high", "claude-opus-5-5"), "explorer · gpt-5.6-terra › High")
   assert.equal(subAgentProfileLabel("frizz:opus-high", "<synthetic>"), "opus › High")
   assert.equal(subAgentProfileLabel("frizz:opus-high", "some-future-model"), "opus › High")
+  // Antigravity cells and non-Claude observed models format with the same separator.
+  assert.equal(subAgentProfileLabel("gemini-4-neon/high"), "gemini-4-neon › High")
+  assert.equal(subAgentProfileLabel("research gemini-4-neon/high"), "research · gemini-4-neon › High")
+  assert.equal(subAgentProfileLabel(undefined, "gemini-4-neon-high"), "gemini-4-neon › High")
 })

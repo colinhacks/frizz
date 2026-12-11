@@ -50,6 +50,7 @@ import { CODEX_FIRST_FINAL_TITLE_TRANSPORT, CODEX_LEGACY_FIRST_FINAL_TITLE_TRANS
 import { projectAcpTranscript, readAcpTranscriptFile, type AcpUserRecordProjector } from "./backend/acp-transcript.ts"
 import { projectOpencodeTranscript, readOpencodeTranscriptFile, type OpencodeToolCardBuilder } from "./backend/opencode-transcript.ts"
 import { projectAntigravityTranscript, readAntigravityTranscriptFile } from "./backend/antigravity-transcript.ts"
+import { isAntigravityInheritedModel, isAntigravityInheritedType, readAntigravityNativeTranscriptFile } from "./antigravity-subagents.ts"
 import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from "./discover.ts"
 import { isClaudeAuthErrorText, isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
@@ -2198,6 +2199,11 @@ export function readOpencodeChildTranscript(absPath: string): TranscriptMessage[
   return readOpencodeTranscriptFile(absPath, opencodeToolCards, absPath, acpUserRecordProjector)
 }
 
+// An Antigravity sub-agent's drill-in: its native `~/.gemini/antigravity-cli/brain/<id>/...` JSONL.
+export function readAntigravityChildTranscript(absPath: string): TranscriptMessage[] {
+  return readAntigravityNativeTranscriptFile(absPath, opencodeToolCards)
+}
+
 // Expand one tool_use block into transcript tool calls. Usually one, but MultiEdit fans out to one
 // call per sub-edit so each renders as its own diff. Edit/Write/MultiEdit additionally carry a
 // structured `edit` payload (Write's old side is "" — the whole file is new).
@@ -2255,9 +2261,11 @@ function toolCalls(block: any, turn: { turnModel?: string; turnEffort?: string }
     // prompt the expandable body, and block.id the correlation key to the live child + its drawer.
     if (name === "Agent" && typeof input.prompt === "string" && input.prompt.trim()) {
       const description = typeof input.description === "string" && input.description.trim() ? redactToolPayload(input.description.trim()) : undefined
+      const rawType = typeof input.subagent_type === "string" ? redactToolPayload(input.subagent_type) : undefined
+      const rawModel = typeof input.model === "string" ? redactToolPayload(input.model) : undefined
       const subagentType = dispatchProfileCell({
-        subagentType: typeof input.subagent_type === "string" ? redactToolPayload(input.subagent_type) : undefined,
-        model: typeof input.model === "string" ? redactToolPayload(input.model) : undefined,
+        subagentType: isAntigravityInheritedType(rawType) ? undefined : rawType,
+        model: isAntigravityInheritedModel(rawModel) ? undefined : rawModel,
         ...turn,
       })
       const agentId = typeof block.id === "string" ? block.id : undefined
@@ -5790,7 +5798,8 @@ export interface AgentLifecycleProjection {
   outcome?: "completed" | "failed" | "killed"
   // The child's own transcript, which names the edition a cell could not (subagent-profile.ts).
   outputFile?: string
-  outputFormat?: "codex" | "opencode"
+  outputFormat?: "codex" | "opencode" | "antigravity"
+  subagentType?: string
 }
 
 // Overlay the tailer's retained CHILD lifecycle onto Agent launch cards. Provider tool results measure
@@ -5810,7 +5819,9 @@ export function projectTranscriptAgentLifecycles(
     if (!call.agentId) return call
     if (!cache.has(call.agentId)) cache.set(call.agentId, lookup(call.agentId))
     const lifecycle = cache.get(call.agentId)
-    const subagentType = observedDispatchCell(call.subagentType, lifecycle)
+    const subagentType = lifecycle?.outputFormat === "antigravity" && lifecycle.subagentType
+      ? lifecycle.subagentType
+      : observedDispatchCell(call.subagentType, lifecycle)
     const tool = subagentType === call.subagentType ? call : { ...call, subagentType }
     if (tool.agentStatus || !lifecycle?.outcome) return tool
     const start = lifecycle.startedAt ? Date.parse(lifecycle.startedAt) : Number.NaN

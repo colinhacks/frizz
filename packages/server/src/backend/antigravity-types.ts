@@ -64,11 +64,40 @@ export function antigravityToolShape(name: string, rawInput: unknown): { name: s
     }
     case "read_file": return { name: "Read", input: { file_path: path ?? "", ...(typeof input.StartLine === "number" ? { offset: input.StartLine } : {}), ...(typeof input.StartLine === "number" && typeof input.EndLine === "number" ? { limit: Math.max(1, input.EndLine - input.StartLine + 1) } : {}) } }
     case "write_file": return { name: "Write", input: { file_path: path ?? "", content: input.Content ?? "" } }
-    case "edit_file": return { name: "Edit", input: { file_path: path ?? "", old_string: input.Target ?? "", new_string: input.Replacement ?? "" } }
+    case "edit_file": {
+      if (Array.isArray(input.Edits) && input.Edits.length > 0) {
+        return {
+          name: "MultiEdit",
+          input: {
+            file_path: path ?? "",
+            edits: input.Edits.map((raw) => {
+              const e = asObject(raw) ?? {}
+              return { old_string: e.Target ?? "", new_string: e.Replacement ?? "" }
+            }),
+          },
+        }
+      }
+      return { name: "Edit", input: { file_path: path ?? "", old_string: input.Target ?? "", new_string: input.Replacement ?? "" } }
+    }
     case "search_web": return { name: "WebSearch", input: { query: input.query ?? "" } }
-    case "invoke_subagent": return {
-      name: "Agent",
-      input: { description: input.Role ?? "", prompt: input.Prompt ?? "", ...(asString(input.TypeName) ? { subagent_type: input.TypeName } : {}), ...(asString(input.Model) ? { model: input.Model } : {}) },
+    case "invoke_subagent": {
+      // `TypeName: "self"` and `Model: "inherit"` just mean "inherit the parent's config" — omit
+      // them so dispatch cards never print a literal `self` or `inherit` as a role/model.
+      const typeName = asString(input.TypeName)
+      const model = asString(input.Model)
+      return {
+        name: "Agent",
+        input: {
+          description: input.Role ?? "",
+          prompt: input.Prompt ?? "",
+          ...(typeName && typeName.toLowerCase() !== "self" ? { subagent_type: typeName } : {}),
+          ...(model && model.toLowerCase() !== "inherit" ? { model } : {}),
+        },
+      }
+    }
+    case "send_message": return {
+      name: "SendMessage",
+      input: { to: input.Recipient ?? "", message: input.Message ?? "" },
     }
     case "ask_question": return {
       name: "AskUserQuestion",

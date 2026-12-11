@@ -70,8 +70,17 @@ function cellParts(raw: string): SubAgentProfileParts {
 export function subAgentProfileParts(subagentType?: string, observedModel?: string): SubAgentProfileParts | undefined {
   const raw = subagentType?.trim()
   const parts: SubAgentProfileParts | undefined = raw ? cellParts(raw) : undefined
-  const observed = observedModel ? parseClaudeWireId(observedModel) : undefined
-  if (!observed) return parts
+  const observedRaw = observedModel?.trim()
+  const observed = observedRaw ? parseClaudeWireId(observedRaw) : undefined
+  if (!observed) {
+    // Non-Claude observed models (e.g. Antigravity's `gemini-4-neon-high`) still name the runtime
+    // when the dispatch cell itself carried nothing.
+    if (!parts && observedRaw && observedRaw !== "<synthetic>") {
+      const { model, effort } = splitEffort(observedRaw, "-")
+      return { ...modelParts(model), ...(effort ? { effort } : {}) }
+    }
+    return parts
+  }
   const seen = { model: observed.alias, edition: observed.edition }
   if (!parts) return seen
   if (parts.verbatim !== undefined) return { role: parts.verbatim, ...seen }

@@ -31,6 +31,7 @@ import { claudeBrokerDiagnosticLogPath } from "./backend/claude-broker-diagnosti
 import { claudeBrokerRecordPath, readBrokerRecord } from "./backend/claude-broker-host.ts"
 import { parseDeliveryLedger, correlateDeliveryRecord, ageDeliveries, serializeDeliveryLedger, isPromptDeliveryAttachment, ledgerAwaitsTranscript, heldReleaseAt, type DeliveryLedgerItem } from "./delivery-ledger.ts"
 import { createCodexSubAgentTracker, type CodexSubAgentTracker } from "./codex-subagents.ts"
+import { createAntigravitySubAgentTracker, stripAntigravityModelEffort, type AntigravitySubAgentTracker } from "./antigravity-subagents.ts"
 import { defaultCodexHome, readCodexThreadNames, scanForeignRollouts } from "./backend/codex.ts"
 import type { SessionHistorySources } from "./session-history.ts"
 import { liveClaudeSessionIds } from "./session-peer.ts"
@@ -1010,7 +1011,7 @@ interface SubAgentEntry {
   outputFile?: string // the child/shell's output path (from the launch tool_result); its mtime = liveness
   // Transcript SCHEMA of `outputFile` when it isn't Claude's own JSONL. A codex sub-agent's output file
   // is the CHILD's codex rollout, which the drill-in drawer must parse with the codex reader instead.
-  outputFormat?: "codex" | "opencode"
+  outputFormat?: "codex" | "opencode" | "antigravity"
   // A `Monitor`, which is a shell op with no output file frizz can keep: its ack names only a task
   // ("Monitor started (task …)"), and every event it produces arrives as a notification to the worker.
   // The drawer reads those events instead (TailState.monitorEvents, collected by collectMonitorEvents).
@@ -1113,7 +1114,7 @@ interface RetiredSubAgent {
   label: string
   subagentType?: string
   outputFile?: string
-  outputFormat?: "codex" | "opencode" // see SubAgentEntry.outputFormat
+  outputFormat?: "codex" | "opencode" | "antigravity" // see SubAgentEntry.outputFormat
   // ISO8601 of the DISPATCH, carried over from the live entry. A retired row is normally never rendered,
   // but one holding a live fan-out is (see the RESTED anchor in descendantSubtrees), and that row needs
   // the same honest "working for 12m" instant every other child row shows rather than a derived one.
@@ -1291,6 +1292,9 @@ export interface TailState extends FoldState {
   // sub_agent_activity / list_agents plus each child rollout's own turn brackets (codex-subagents.ts).
   // Claude fills them from `trackDispatches` instead, so this stays undefined there.
   codexSubAgents?: CodexSubAgentTracker
+  // ANTIGRAVITY rows only: the sub-agent tracker that correlates `Agent` dispatches with Antigravity's
+  // native brain transcripts (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl`).
+  antigravitySubAgents?: AntigravitySubAgentTracker
   // completed shells retained so an already-open output drawer can render the terminal tail.
   retiredShells: Map<string, RetiredShell>
   // Monitor TASK id → the events it delivered, for the Monitor's drawer. Keyed by task id rather than
@@ -3779,10 +3783,11 @@ function sameForeign(a: { id: string }[], b: { id: string }[]): boolean {
 
 export interface SubAgentLookup {
   outputFile?: string
-  outputFormat?: "codex" | "opencode"
+  outputFormat?: "codex" | "opencode" | "antigravity"
   state: "running" | "stale" | "done"
   direct: boolean
   taskId?: string
+  subagentType?: string
   // Lifecycle instants/outcome let the transcript RPC replace an Agent dispatch CALL's latency with
   // the CHILD's real runtime. Optional for descendants, whose sidecars do not carry a terminal row.
   startedAt?: string
@@ -4037,6 +4042,7 @@ export interface TailerDeps {
   // whether an outside session's unfinished turn may be taken over (Tailer.foreignAdoptable).
   liveClaudeSessions?: () => ReadonlySet<string>
   codexHome?: string // injectable $CODEX_HOME (tests); where a codex sub-agent's child rollout is located
+  antigravityHome?: string // injectable Antigravity appDataDir (tests); where native brain transcripts live
   mtimeMs?: (path: string) => number | undefined // injectable file mtime (tests); a sub-agent transcript's staleness clock
   /** Is a background shell still alive? EXACT, not a heuristic: whichever process holds its
    *  `<taskId>.output` open IS the shell, and when nobody does (an `exec` with its own redirect), a live
@@ -5199,6 +5205,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     if (live) return {
       outputFile: live.outputFile,
       ...(live.outputFormat ? { outputFormat: live.outputFormat } : {}),
+      ...(live.outputFormat === "antigravity" && live.subagentType ? { subagentType: live.subagentType } : {}),
       state: entryStale(state, live, now()) ? "stale" : "running",
       direct: live.kind === "agent",
       ...(live.taskId ? { taskId: live.taskId } : {}),
@@ -5208,6 +5215,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     if (dead) return {
       outputFile: dead.outputFile,
       ...(dead.outputFormat ? { outputFormat: dead.outputFormat } : {}),
+      ...(dead.outputFormat === "antigravity" && dead.subagentType ? { subagentType: dead.subagentType } : {}),
       state: "done",
       direct: false,
       ...(dead.startedAt ? { startedAt: dead.startedAt } : {}),
@@ -5237,7 +5245,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     const state = states.get(slug)
     const row = state ? currentRowFor(state) : undefined
     if (!state || !row || !model) return undefined
-    if (state.model === model && state.contextWindow !== undefined && state.contextWindow > 0) return state.contextWindow
+    const sameModel = state.model === model || (row.backend === "antigravity" && state.model === stripAntigravityModelEffort(model))
+    if (sameModel && state.contextWindow !== undefined && state.contextWindow > 0) return state.contextWindow
     if (!deps.runtimeModelContextWindow || !isBrokerClaudeRow(row)) return undefined
     return deps.runtimeModelContextWindow(row.session_id, model)
   }
@@ -5949,6 +5958,43 @@ export function createTailer(deps: TailerDeps): Tailer {
     }
   }
 
+  // The ANTIGRAVITY counterpart of codexSubAgentOnLine: reads Agent dispatches off Frizz's transcript
+  // and tails Antigravity's native brain transcripts on disk so live state, profile cells, artifact-bar
+  // rows, and the SubAgentSheet drawer reach parity with Claude/Codex/OpenCode.
+  function antigravitySubAgentOnLine(row: SessionRow, state: TailState): ((line: string) => void) | undefined {
+    if (row.backend !== "antigravity") return undefined
+    const tracker = (state.antigravitySubAgents ??= createAntigravitySubAgentTracker({
+      antigravityHome: deps.antigravityHome,
+      sink: {
+        setLive: (id, e) => {
+          if (state.dismissedOps.has(id)) return
+          const previous = state.subAgents.get(id)
+          state.retiredSubAgents.delete(id)
+          state.subAgents.set(id, {
+            kind: "agent",
+            toolUseId: id,
+            label: e.label,
+            startedAt: e.startedAt,
+            ...(e.subagentType ? { subagentType: e.subagentType } : {}),
+            outputFile: e.outputFile ?? previous?.outputFile,
+            outputFormat: "antigravity",
+            ...(e.taskId ?? previous?.taskId ? { taskId: e.taskId ?? previous?.taskId } : {}),
+            ...(e.progress ? { progress: e.progress } : {}),
+          })
+        },
+        retire: (id, finishedAt, status, extra) => {
+          const entry = state.subAgents.get(id)
+          if (!entry) return
+          if (extra?.subagentType) entry.subagentType = extra.subagentType
+          if (extra?.outputFile) entry.outputFile = extra.outputFile
+          if (extra?.taskId) entry.taskId = extra.taskId
+          retireLive(state, entry, finishedAt, status)
+        },
+      },
+    }))
+    return (line: string) => tracker.onLine(line)
+  }
+
   // ---- durable prime cache (tail-cache.ts) ------------------------------------------------------
   // Loaded lazily on the first tick, consumed once per slug. Entries that miss their fence are simply
   // never applied: the row then folds from byte 0, exactly as it always did.
@@ -6010,7 +6056,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // (`state.codexSubAgents`, a live object with methods) and cannot round-trip it — a restored plain
     // blob has no `.poll`. And resuming the parent fold mid-file would skip the `spawn_agent` records
     // in [0, offset) the tracker rebuilds itself from. Codex threads full-replay exactly as before.
-    if (row?.backend === "codex") return false
+    if (row?.backend === "codex" || row?.backend === "antigravity") return false
     const current = measureFence(entry.path, entry.offset)
     if (!current || !fenceMatches(entry, current)) return false
     const decoded = decodeTailState(entry.state)
@@ -6070,7 +6116,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   function cacheSnapshot(state: TailState, row: SessionRow | null): TailCacheEntry | null {
     // Codex rows are never cached — the prime cache predates their live sub-agent tracker and cannot
     // round-trip it (see hydrateFromCache). Never persisting them keeps hydrate a guaranteed miss.
-    if (state.offset <= 0 || ledgerAwaitsTranscript(row?.delivery_ledger) || row?.backend === "codex") return null
+    if (state.offset <= 0 || ledgerAwaitsTranscript(row?.delivery_ledger) || row?.backend === "codex" || row?.backend === "antigravity") return null
     const fence = measureFence(state.path, state.offset)
     if (!fence) return null
     return {
@@ -6771,8 +6817,9 @@ export function createTailer(deps: TailerDeps): Tailer {
         primedRows++
         const primeOffset = state.offset
         const primeLedger = ledgerFold(row, nowMs, state)
-        consume(state, backend, chainOnLine(chainOnLine(primeLedger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)))
+        consume(state, backend, chainOnLine(chainOnLine(chainOnLine(primeLedger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), antigravitySubAgentOnLine(row, state)))
         state.codexSubAgents?.poll(nowMs)
+        state.antigravitySubAgents?.poll(nowMs)
         const primedLedger = primeLedger.finish()
         state.deliveryLedgerSeen = primedLedger.changed ? primedLedger.value : row.delivery_ledger ?? null
         if (primedLedger.changed) transcriptDirty.push(row.slug)
@@ -6847,11 +6894,12 @@ export function createTailer(deps: TailerDeps): Tailer {
       const rowLedger = row.delivery_ledger ?? null
       const ledgerDrifted = rowLedger !== (state.deliveryLedgerSeen ?? null) // a router write with no JSONL advance
       const ledger = ledgerFold(row, nowMs, state)
-      consume(state, backend, chainOnLine(chainOnLine(chainOnLine(chainOnLine(ledger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), crossSessionOnLine), hookFailureOnLine(row)))
+      consume(state, backend, chainOnLine(chainOnLine(chainOnLine(chainOnLine(chainOnLine(ledger.onLine, codexSubAgentOnLine(row, state)), opencodeSubAgentOnLine(row, state)), antigravitySubAgentOnLine(row, state)), crossSessionOnLine), hookFailureOnLine(row)))
       // Child rollouts advance on their OWN clock, so poll every tick — not only when the parent
-      // appended. This is what flips a finished codex child out of the live set (and, once every
-      // child is done, releases the thread from Active into the queue).
+      // appended. This is what flips a finished codex/antigravity child out of the live set (and, once
+      // every child is done, releases the thread from Active into the queue).
       state.codexSubAgents?.poll(nowMs)
+      state.antigravitySubAgents?.poll(nowMs)
       const ledgerResult = ledger.finish()
       state.deliveryLedgerSeen = ledgerResult.changed ? ledgerResult.value : rowLedger
       if (ledgerDrifted || ledgerResult.changed) {
@@ -6967,6 +7015,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       if (sig !== state.subAgentsSig) {
         state.subAgentsSig = sig
         dirty = true
+        if (row.backend === "antigravity" || row.backend === "codex" || row.backend === "opencode") transcriptDirty.push(row.slug)
       }
 
       if (state.lastActivityAt !== prevActivity || state.lastAssistant !== prevAssistant || state.aiTitle !== prevAiTitle) dirty = true
