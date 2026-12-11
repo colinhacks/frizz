@@ -278,10 +278,13 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   // case, and the parameter is what lets one card also state a fence the board has already dropped.
   assert.match(code, /const stated = fence \?\? \(thread\?\.lastFence\?\.kind === "awaiting" \? thread\.lastFence : undefined\)/)
   // A resting card carrying an earlier rest's owed list is a wait on the reader too (2026-12-02,
-  // lib/awaitingPresentation carriesOwedSteps), so it takes the steps' kind and glyph.
-  assert.match(code, /kind=\{carried \? STEPS_KIND : awaitingBackgroundKind\(work, hints\)\}/, "the kind reads the stated fence's hints")
+  // lib/awaitingPresentation carriesOwedSteps), so it takes the steps' kind and glyph; settled steps
+  // relabel through `stepsState` (2026-12-10) while live cards still route through `carried ? STEPS_KIND : awaitingBackgroundKind(work, hints)`.
+  assert.match(code, /const cardKind =[\s\S]*?: carried\s+\? STEPS_KIND\s+: awaitingBackgroundKind\(work, hints\)/, "the kind reads the stated fence's hints")
+  assert.match(code, /kind=\{cardKind\}/, "the card passes cardKind")
   assert.match(code, /const title = awaitingFenceTitle\(hints\)/, "…and so does the title under it")
-  assert.match(code, /icon=\{steps\.length > 0 \|\| carried \? ListTodo : shellsAlone\(work\) \? TerminalSquare : Hourglass\}/, "three kinds, three glyphs, and no fourth — steps are the one wait on the reader")
+  assert.match(code, /const cardIcon = stepsState === "completed"\s+\? Check\s+: steps\.length > 0 \|\| carried\s+\? ListTodo\s+: shellsAlone\(work\)\s+\? TerminalSquare\s+: Hourglass/, "completed steps take Check; live kinds keep their three glyphs")
+  assert.match(code, /icon=\{cardIcon\}/, "the card passes cardIcon")
   assert.match(code, /const prose = awaitingProseBlock\(stated\?\.body\)/)
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
