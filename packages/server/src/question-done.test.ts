@@ -20,7 +20,7 @@ import type { Project } from "./project.ts"
 import { createQuestionFaultBook, QUESTION_FENCE_UNDER_DONE_HINT } from "./question-fences.ts"
 import { createScheduler } from "./scheduler.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
-import { applyRecord, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
+import { applyRecord, humanStepsOf, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
 import { parseTranscript } from "./transcript.ts"
 
 // Every fixture instant sits a week AHEAD of the real clock. The code compares a message's time with
@@ -57,7 +57,7 @@ function world(over: Partial<SessionRow> = {}, opts: { quietWindowMs?: number } 
     lastActivityAt: s.lastActivityAt, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant,
     lastAssistantLine: s.lastAssistantLine, questionSightings: s.questionSightings, pendingQuestion: false,
     lastAssistantAllDone: s.lastAssistantAllDone, lastUserAt: s.lastUserAt, restFromAt: s.restFromAt, questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText,
-    lastFence: s.lastFence, ...extra,
+    lastFence: s.lastFence, humanSteps: humanStepsOf(s), ...extra,
   } as SessionTelemetry)
   const tailer = {
     get: (x: string) => (x === slug ? tele() : undefined), foreignIds: () => [], subAgent: () => undefined,
@@ -121,6 +121,8 @@ test("`frizzctl done`'s refusal and the done fence's correction say the same thi
     "Each one dies unread with a done card. Decide it yourself and withdraw it (`frizzctl unask <id>`), or leave it open and keep working until it is answered.",
   )
   assert.equal(isParkCorrection(`${DONE_FENCE_CORRECTION_LEAD}closed a rest`), true, "folded out of the chat like every other fence correction")
+  assert.match(doneOverOpenQuestionsBody(cases[0], { faded: false }), /do not re-list it/, "standing open questions are not asked to be re-listed")
+  assert.match(doneOverOpenQuestionsBody(cases[0], { faded: true }), /carrying its `id:` alone/, "faded open questions still ask for an id: reference")
 })
 
 // ── The gate, on the fence ──────────────────────────────────────────────────────────────────────────
@@ -141,7 +143,7 @@ test("a ```done fence over an open question draws ONE correction, naming the que
       "Your next message is the rest that counts, and it takes one of two shapes:",
       "",
       "- You withdrew it: sign off done again, and it stands.",
-      "- You still need the answer: write no ```done fence. Sign off with what is new instead, the question named by a ```question fence carrying its `id:` alone under the paragraph it belongs to, which keeps the thread in the human's queue on it, and sign off done once it is answered.",
+      "- You still need the answer: write no ```done fence. That question is already standing on screen in the human's queue — leave it where it is (do not re-list it), say only what is new if anything, and sign off done once it is answered.",
     ].join("\n"))
     assert.equal(w.bumps(), 1, "counted against the corrective cap")
     // What the board says is what it said before: the question first, the done fence still on the row.
@@ -868,5 +870,33 @@ test("the sign-off reminder's cap still comes back only on a sign-off, not when 
     w.user(12, "go on")
     assert.equal(await restOn(w, 13, `Published.\n\n${done}`), false)
     assert.equal(w.storage.getSession("t")?.signoff_nudges, 0)
+  } finally { w.close() }
+})
+
+// The reylo shape (2026-12-10): Sign-off #1 hands over `steps:` beside a running CI watch; CI passes and
+// the worker posts a short update with `status: needs_input` (or bare prose) without re-pasting the steps.
+// Because the thread still owes unticked steps, neither SOURCE 12 (nameless park) nor SOURCE 9 (sign-off
+// reminder) bounces the worker into re-pasting the steps card a second time.
+test("open unticked steps satisfy SOURCE 12 and SOURCE 9 so a post-wake update need not re-paste steps", async () => {
+  const w = world()
+  try {
+    w.user(0, "land it and draft the DM")
+    w.say(1, `Landed.\n\n${fence("awaiting", "title: Send the DM\nsteps:\n  - Send this message in Discord DMs.")}`)
+    await w.tick(2)
+    w.user(3, wake("CI passed", "ci1"))
+    w.say(4, `Main CI passed; only the Discord message is left.\n\n${fence("awaiting", "status: needs_input\nfor: 1d")}`)
+    await w.tick(5)
+    assert.deepEqual(w.deliveries(), [], "status: needs_input over owed steps is not refused as nameless")
+    assert.equal(w.bumps(), 0)
+    // A bare update without any fence over owed steps is not nudged either.
+    w.user(6, wake("Run finished", "ci2"))
+    w.say(7, "Everything is green; waiting on the Discord message.")
+    await w.tick(8)
+    assert.deepEqual(w.deliveries(), [], "bare update over owed steps draws no sign-off nudge")
+    // Negative control: once the step is ticked done, a nameless awaiting fence IS refused again.
+    w.user(9, "Done 1 of 1:\n- [x] Send this message in Discord DMs.")
+    w.say(10, `All set.\n\n${fence("awaiting", "status: needs_input\nfor: 1d")}`)
+    await w.tick(11)
+    assert.ok(w.deliveries().some((id) => id.startsWith("park:nameless:")), "once steps are done, a nameless fence is refused again")
   } finally { w.close() }
 })

@@ -1271,7 +1271,7 @@ function VirtualizedThreadTranscript({
     // the human a picture: a worker only ever does that on purpose (lib/messagePictures). Nor a fork's
     // line (lib/forkDividers): it is Frizz's, not the worker's work, and it is the only place the original
     // says where it was forked, which a fold drew as a bare "Click to expand" (2026-12-04).
-    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || pictures.has(messageRows[i].messageIndex) || forkDividerOf(messageRows[i].message) !== undefined
+    const keeps = (i: number) => questionGroups.byRow.has(i) || placement.placed.has(messageRows[i].messageIndex) || messageRows[i].messageIndex === doneIdx || (pictures.has(messageRows[i].messageIndex) && !closedOnly?.(messageRows[i].messageIndex)) || forkDividerOf(messageRows[i].message) !== undefined
     // Which runs of rows each range hides, first: a shut fold's LEAD (the worker's first words) is drawn as
     // its words alone, its tool calls counted on the hairline under it, so the lead's row has to know.
     const shut = new Map<number, { end: number; key: string; range: FoldRange; to: number }>()
@@ -5150,6 +5150,7 @@ export function ThreadMessage({ m, index, showSendButton }: { m: ChatMessage; in
       shadowedBy={t.shadowedByMessage.get(index)}
       placed={t.placement.placed.get(index)}
       settledPlaced={t.settledPlacement.placed.get(index)}
+      suppressedQuestionIds={t.suppressedQuestionIds.get(index)}
       fenceQuestions={t.fenceQuestions}
     />
   )
@@ -5195,7 +5196,7 @@ export function ThreadMessage({ m, index, showSendButton }: { m: ChatMessage; in
 // `doneLive` — the thread rests on THIS message's ```done card, so it draws Mark as done (ThreadTranscript
 // doneIdx). A thread surface passes it on every row; absent, the card keeps the verb exactly while its
 // awaiting fence would be live (`staleAwaiting`), which is the rule for every other transcript.
-type MessageProps = { m: ChatMessage; answering?: MessageAnswering; paired?: PairedAnswer[] | null; showSendButton?: boolean; staleAwaiting?: boolean; doneLive?: boolean; shadowedBy?: readonly RegisteredQuestionView[]; placed?: readonly RegisteredQuestionView[]; settledPlaced?: readonly SettledQuestion[]; fenceQuestions?: readonly FenceQuestionRow[]; restingCardShown?: boolean; stepsDone?: StepsReply }
+type MessageProps = { m: ChatMessage; answering?: MessageAnswering; paired?: PairedAnswer[] | null; showSendButton?: boolean; staleAwaiting?: boolean; doneLive?: boolean; shadowedBy?: readonly RegisteredQuestionView[]; placed?: readonly RegisteredQuestionView[]; settledPlaced?: readonly SettledQuestion[]; suppressedQuestionIds?: ReadonlySet<string>; fenceQuestions?: readonly FenceQuestionRow[]; restingCardShown?: boolean; stepsDone?: StepsReply }
 // EVERY MESSAGE SAYS WHEN IT WAS SAID ON HOVER — `Today at 8:33 AM` as the browser's own tooltip
 // (lib/messageTime). Here, around every branch of the body, so a bubble, a prose turn, a tool run and a
 // hairline all carry it on every surface, the sub-agent sheet's included. `contents` keeps the wrapper
@@ -5225,7 +5226,7 @@ function ThreadProviderErrorCard({ error }: { error: ProviderError }) {
   return <ProviderErrorCard error={error} provider={provider} />
 }
 
-function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, doneLive, shadowedBy, placed, settledPlaced, fenceQuestions, restingCardShown, stepsDone }: MessageProps) {
+function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, doneLive, shadowedBy, placed, settledPlaced, suppressedQuestionIds, fenceQuestions, restingCardShown, stepsDone }: MessageProps) {
   // ANSWERING ON A PHONE happens in a sheet, one question at a time (MobileAnswerSheet) — the cards in
   // the transcript stay READ-ONLY there, so the questions are still visible in the context that
   // produced them but a 44pt-thumb answer never has to land on a 24pt chip inside a scrolling message.
@@ -5482,11 +5483,10 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
           // By the row the name meant IN THIS MESSAGE: an id asked again once its question settled names a
           // newer row, and this message's fence still draws the one it asked (lib/questionOwners).
           const row = resolveQuestionName(followsUp ? followsUp.parent : seg.fence.id, fenceQuestions ?? [], m.questionOwners)
-          // EVERY FENCE NAMING A ROW DRAWS IT, ONCE PER MESSAGE (maintainer 2026-11-06, choosing the full
-          // card over a one-line row). Until then only the card's own slot drew anything, so each handoff
-          // that named an open question again took its card and left the previous handoff's lead-in over
-          // empty space.
-          if (row && placedDrawn.has(row.id)) continue
+          // ONCE PER MESSAGE AND ONCE PER STRETCH: `placedDrawn` prevents duplicates within one message,
+          // and `suppressedQuestionIds` skips same-stretch repeats after automation wakes as well as
+          // post-answer `id:` references (lib/questionShadow suppressedQuestionIdsByMessage).
+          if (row && (placedDrawn.has(row.id) || suppressedQuestionIds?.has(row.id))) continue
           if (row?.closed) {
             // CLOSED WITHOUT AN ANSWER — dismissed or withdrawn. The fence that asked it draws the question
             // closed, saying which (ClosedQuestionCard), from its own spec; a reference or a follow-up that

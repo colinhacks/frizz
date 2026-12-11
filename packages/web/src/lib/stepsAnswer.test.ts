@@ -142,6 +142,16 @@ test("what the worker said after the reply was sent never takes it, and what it 
     { role: "user", text: "Done", at: at(10) },
   ].map((m) => ({ kind: undefined, ...m })) as Parameters<typeof stepsDoneReplies>[0]
   assert.deepEqual([...stepsDoneReplies(beforeSend)], [], "written before it: the reply answers that, not the steps")
+  // A structured checklist report (`Done 1 of 1:\n- [x] …`) walks back across a post-wake status update in
+  // the same stretch to tick the `steps:` card that handed it over (when the worker did not re-paste steps).
+  const structuredAfterUpdate = [
+    { role: "user", text: "Ship it.", at: at(0) },
+    { role: "assistant", text: `Built.\n\n${STEPS}`, at: at(1) },
+    { role: "user", text: "CI passed.", wake: true, at: at(3) },
+    { role: "assistant", text: "Main CI passed; only the DNS step is left.", at: at(5) },
+    { role: "user", text: "Done 1 of 1:\n- [x] Approve the DNS record.", at: at(10) },
+  ].map((m) => ({ kind: undefined, ...m })) as Parameters<typeof stepsDoneReplies>[0]
+  assert.deepEqual([...stepsDoneReplies(structuredAfterUpdate)], [[1, "all"]])
 })
 
 // The phone bar's Done means "archive the thread", so it is not offered beside boxes still owed — including

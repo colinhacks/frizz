@@ -307,3 +307,31 @@ test("before a thread's first marked message, the reading above still decides", 
   const quoted = project(human("How do sign-offs work?"), rest(`Each one opens with \`${SIGN_OFF_MARKER}\`.\n\n\`\`\`md\n${SIGN_OFF_MARKER}\n**Fixed** — …\n\`\`\`\n\n${fence("done", "- Explained the marker.")}`), wake("CI passed"), rest(NEEDS_INPUT))
   assert.deepEqual(kept(quoted), ["Each one opens with `<!-- frizz:sign-off -->`.", NEEDS_INPUT.split("\n")[0]])
 })
+
+test("a bare same-stretch question re-listing or bare steps restatement after an automation wake leaves the earlier sign-off standing", () => {
+  const ask = "Merge acme/app#257?\n\n```question\nid: merge-257\nkind: choice\nquestion: Merge acme/app#257?\noptions:\n  - Merge it\n  - Close it\n```"
+  const bareRef = "```question\nid: merge-257\n```"
+  const bareRefWithPark = `${bareRef}\n\n${QUIET}`
+  // After an automation wake in the same stretch, a bare `id:` re-listing (with or without a quiet park)
+  // is not marked as a second sign-off, so collapsing folds it with the wake.
+  assert.deepEqual(marked(project(human("Review acme/app#257."), rest(ask), wake("New review comment"), rest(bareRef))), ["Merge acme/app#257?"])
+  assert.deepEqual(marked(project(human("Review acme/app#257."), rest(ask), wake("CI passed"), rest(bareRefWithPark))), ["Merge acme/app#257?"])
+  // Once the human comes in, a bare reference in the new stretch IS a sign-off again.
+  assert.equal(marked(project(human("Review acme/app#257."), rest(ask), human("Did CI pass?"), rest(bareRef))).length, 2)
+
+  // The reylo shape (2026-12-10): Sign-off #1 posts steps + runs; CI passes; Sign-off #2 writes an update;
+  // Sign-off #3 re-pastes the exact same steps with runs/body dropped. The bare steps repeat folds cleanly.
+  const stepsWithRuns = fence("awaiting", "runs: [acme/app/actions/runs/1]\nstatus: needs_input\nfor: 6h\ntitle: Send the update\nsteps:\n  - Send this message in Discord DMs.\n---\nCI is still running.")
+  const stepsBare = fence("awaiting", "title: Send the update\nsteps:\n  - Send this message in Discord DMs.")
+  const reyloSteps = project(
+    human("Land it and draft the update."),
+    rest(`Landed.\n\n${stepsWithRuns}`),
+    wake("CI passed"),
+    rest("CI passed. Only the DM is left."),
+    wake("Park correction"),
+    rest(stepsBare),
+  )
+  assert.deepEqual(marked(reyloSteps), ["Landed.", "CI passed. Only the DM is left."])
+  // After a human turn, the same bare steps fence IS a new sign-off.
+  assert.equal(marked(project(human("Land it."), rest(`Landed.\n\n${stepsWithRuns}`), human("Not yet."), rest(stepsBare))).length, 2)
+})

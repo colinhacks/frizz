@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { fenceRestatesRegistered, fenceStandsFor, markerIdsIn, placedFrom, placementNamesIn, placeQuestions, questionNames, registeredStandingAt, resolveQuestionName } from "./questionShadow.ts"
+import { fenceRestatesRegistered, fenceStandsFor, markerIdsIn, placedFrom, placementNamesIn, placeQuestions, questionNames, registeredStandingAt, resolveQuestionName, suppressedQuestionIdsByMessage } from "./questionShadow.ts"
 import { questionClaims, questionsByAnchor } from "./questionAnchor.ts"
 import { type MessageSegment, splitQuestionBlocks } from "./questionBlocks.ts"
 
@@ -358,25 +358,59 @@ const REPORT = { role: "user", at: at(9), text: "The audit is done.", peerFrom: 
 const RECAP = { role: "assistant", at: at(10), text: `Nothing has changed. This is what's open:\n\n${REF_FENCE("settings-store")}` }
 const WOKEN = [...ASKED, STEER, CORRECTION, REPORT, RECAP]
 
-test("a recap written after a wake, before the human's next turn, takes the card's home: the newest naming", () => {
-  assert.deepEqual([...placeQuestions(WOKEN, [FENCED_ROW]).placed.keys()], [5])
+test("a recap written after a wake, before the human's next turn, leaves the card's home on the original write-up", () => {
+  assert.deepEqual([...placeQuestions(WOKEN, [FENCED_ROW]).placed.keys()], [1])
   assert.equal(questionClaims(WOKEN).get("settings-store"), 1, "the write-up keeps the claim")
   assert.deepEqual([...questionsByAnchor(WOKEN, [FENCED_ROW]).keys()], [1])
   // Negative control: the same recap after the human TYPED takes the card, as it always has.
   const typed = [...ASKED, { role: "user", at: at(8), text: "Do the docs first." }, RECAP]
   assert.deepEqual([...placeQuestions(typed, [FENCED_ROW]).placed.keys()], [3])
-  // A triage thread's dozen reports each re-listing the question: the newest holds it.
+  // A triage thread's dozen reports each re-listing the question in one stretch: the first holds it.
   const reports = [...WOKEN, CORRECTION, { ...RECAP, at: at(11) }, CORRECTION, { ...RECAP, at: at(12) }]
-  assert.deepEqual([...placeQuestions(reports, [FENCED_ROW]).placed.keys()], [9])
+  assert.deepEqual([...placeQuestions(reports, [FENCED_ROW]).placed.keys()], [1])
 })
 
-test("the newest SIGN-OFF naming a question holds its card, not narration written after it", () => {
+test("the FIRST sign-off of a stretch naming a question holds its card, not a later wake recap or unmarked narration", () => {
   const signedWriteUp = WOKEN.map((m, i) => (i === 1 ? { ...m, signOff: true } : m))
   // The recap at 5 is narration (no sign-off mark): the write-up keeps the card.
   assert.deepEqual([...placeQuestions(signedWriteUp, [FENCED_ROW]).placed.keys()], [1])
-  // Marked as a sign-off too, the recap is the newer handoff and takes it.
+  // Marked as a sign-off too, the first sign-off (the write-up) still holds it so the card is not pulled out of its context.
   const signedRecap = signedWriteUp.map((m, i) => (i === 5 ? { ...m, signOff: true } : m))
-  assert.deepEqual([...placeQuestions(signedRecap, [FENCED_ROW]).placed.keys()], [5])
+  assert.deepEqual([...placeQuestions(signedRecap, [FENCED_ROW]).placed.keys()], [1])
+  // If an unmarked mid-turn message asked it and a later sign-off named it, the sign-off holds it.
+  const unmarkedThenSigned = WOKEN.map((m, i) => (i === 5 ? { ...m, signOff: true } : m))
+  assert.deepEqual([...placeQuestions(unmarkedThenSigned, [FENCED_ROW]).placed.keys()], [5])
+})
+
+test("suppressedQuestionIdsByMessage deduplicates within one stretch, preserves across human turns, and hides post-answer refs", () => {
+  // Same stretch: Sign-off 1 (index 1) asks the question, wake arrives, Sign-off 2 (index 5) references it.
+  // Sign-off 1 keeps the card; Sign-off 2 suppresses it so no duplicate card renders back-to-back.
+  const twoSignOffs = WOKEN.map((m, i) => (i === 1 || i === 5 ? { ...m, signOff: true } : m))
+  const sup = suppressedQuestionIdsByMessage(twoSignOffs, [FENCED_ROW])
+  assert.equal(sup.get(1), undefined)
+  assert.deepEqual([...(sup.get(5) ?? [])], [FENCED_ROW.id])
+
+  // Unmarked narration at 1, Sign-off A at 5, Sign-off B at 7: Sign-off A is canonical; 1 and 7 both suppress.
+  const narrationThenTwo = [...WOKEN.map((m, i) => (i === 5 ? { ...m, signOff: true } : m)), CORRECTION, { ...RECAP, at: at(11), signOff: true }]
+  const sup2 = suppressedQuestionIdsByMessage(narrationThenTwo, [FENCED_ROW])
+  assert.deepEqual([...(sup2.get(1) ?? [])], [FENCED_ROW.id])
+  assert.equal(sup2.get(5), undefined)
+  assert.deepEqual([...(sup2.get(7) ?? [])], [FENCED_ROW.id])
+
+  // Across a human turn (different stretches): neither stretch suppresses the other.
+  const acrossHuman = [...ASKED.map((m, i) => (i === 1 ? { ...m, signOff: true } : m)), { role: "user", at: at(8), text: "Not yet." }, { ...RECAP, at: at(10), signOff: true }]
+  assert.equal(suppressedQuestionIdsByMessage(acrossHuman, [FENCED_ROW]).size, 0)
+
+  // Post-answer `id:` reference (reylo 01:19:31): stamped AFTER settledAt, so suppressed even in a new stretch.
+  const settledRow = { ...FENCED_ROW, settledAt: at(12) }
+  const afterAnswer = [
+    ...ASKED.map((m, i) => (i === 1 ? { ...m, signOff: true } : m)),
+    { role: "user", at: at(12), wake: true as const, text: "Answers to earlier questions:\n1. `settings-store` → SQLite" },
+    { role: "assistant", at: at(14), signOff: true, text: `Good choice.\n\n${REF_FENCE("settings-store")}` },
+  ]
+  const supAfter = suppressedQuestionIdsByMessage(afterAnswer, [settledRow])
+  assert.equal(supAfter.get(1), undefined, "the asking card stays visible")
+  assert.deepEqual([...(supAfter.get(3) ?? [])], [FENCED_ROW.id], "post-answer id: ref draws no duplicate Answered card")
 })
 
 test("the human's next turn ends the hold: a reference after it takes the card", () => {

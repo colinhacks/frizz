@@ -78,8 +78,8 @@
 //     had no sign-off at all and folded nothing: 143 messages on one thread, under four questions asked at
 //     its 81st. Such a message is kept on the same terms as a rest's: a fence alone, or the standing fence
 //     again, keeps nothing.
-import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, carriesSignOffMarker, SIGNOFF_NUDGE_MARKER, signalFenceOf, stripSignOffMarker, type TranscriptMessage, type TranscriptPart } from "@frizz/shared"
-import { asksQuestion, parseSignalFence, restatesSignOff, signalFenceAlone, signalFenceText } from "./tailer.ts"
+import { awaitingStatus, awaitingSteps, BURIED_ANSWERS_HEADER, carriesDoneRegistration, carriesSignOffMarker, mayHoldQuestionFence, questionFenceBlocks, SIGNOFF_NUDGE_MARKER, signalFenceOf, stripSignOffMarker, type TranscriptMessage, type TranscriptPart } from "@frizz/shared"
+import { asksQuestion, awaitingStepsSignature, bareStepsSignature, parseSignalFence, questionFencesOnly, restatesSignOff, signalFenceAlone, signalFenceText } from "./tailer.ts"
 
 /** What one rest said about the human: written for them, a quiet park, or no fence at all. */
 export type RestReading = "signOff" | "quiet" | "bare"
@@ -202,12 +202,41 @@ interface Rest {
   midTurn: number[]
 }
 
+/** Every valid question-fence id named by `text` (lowercased), in order. */
+function questionIdsIn(text: string): { id: string; ref: boolean }[] {
+  if (!mayHoldQuestionFence(text)) return []
+  const out: { id: string; ref: boolean }[] = []
+  for (const b of questionFenceBlocks(text)) {
+    if (b.read.form === "invalid") continue
+    out.push({ id: b.read.id.toLowerCase(), ref: b.read.form === "ref" })
+  }
+  return out
+}
+
+/** Does `text` only re-list question ids already named earlier in the same stretch (no prose, no new ask)?
+ *  Matches scheduler SOURCE 18's `relisted` fault so collapsing folds a post-wake bare re-listing behind the
+ *  hairline instead of stamping it `signOff: true` and drawing the same card back-to-back. */
+function relistsStretchQuestions(text: string, namedInStretch: ReadonlySet<string>): boolean {
+  if (namedInStretch.size === 0 || !questionFencesOnly(text)) return false
+  const ids = questionIdsIn(text)
+  return ids.length > 0 && ids.every((q) => namedInStretch.has(q.id))
+}
+
+function noteStretchQuestions(text: string, namedInStretch: Set<string>): void {
+  for (const q of questionIdsIn(text)) namedInStretch.add(q.id)
+}
+
 /** Every rest in the projection, oldest first, with what it said. */
 export function readRests(messages: readonly TranscriptMessage[]): Rest[] {
   const rests: Rest[] = []
   let turnStart = 0
   // The fence of the newest sign-off since the human last came in: what a rest repeating it leaves standing.
   let standing: string | undefined
+  // The normalized `steps:` signature of the stretch's latest steps card: a bare re-paste of the exact same
+  // steps after an automation wake (even with `runs:`/`for:` changed) leaves the earlier card standing.
+  let standingSteps: string | undefined
+  // Every question id already named in this stretch: a bare re-listing after an automation wake folds too.
+  const namedQuestions = new Set<string>()
   // The human came in since the last rest: the next one is the worker's reply to them.
   let answering = false
   for (let r = 0; r < messages.length; r++) {
@@ -221,27 +250,53 @@ export function readRests(messages: readonly TranscriptMessage[]): Rest[] {
       const m = messages[i]
       if (humanCameIn(m)) {
         standing = undefined
+        standingSteps = undefined
+        namedQuestions.clear()
         answering = true
       } else if (m.kind === "event" && m.boundary === "human") {
         // Snooze / Mark as done divides stretches without sending a prompt to the worker: clear the
         // standing fence so a later rest is not suppressed as restating pre-action history, while
         // leaving `answering` false so quiet-park one-liners still fold.
         standing = undefined
+        standingSteps = undefined
+        namedQuestions.clear()
       }
       if (i === at || m.role !== "assistant" || m.kind || !m.text.trim() || readingOf(m) !== "signOff") continue
-      if (signalFenceAlone(m.text) || restatesSignOff(m.text, standing)) continue
+      if (
+        signalFenceAlone(m.text) ||
+        restatesSignOff(m.text, standing) ||
+        relistsStretchQuestions(m.text, namedQuestions) ||
+        (standingSteps !== undefined && bareStepsSignature(m.text) === standingSteps)
+      ) continue
       midTurn.push(i)
       standing = fenceOf(m)
+      noteStretchQuestions(m.text, namedQuestions)
+      const steps = awaitingStepsSignature(m.text)
+      if (steps !== undefined) standingSteps = steps
+      else if (parseSignalFence(m.text)?.clearsSteps) standingSteps = undefined
     }
     // A registration signs the turn off whatever prose follows it: workers append a pointer after
     // `frizzctl done` ("the write-up is above"), and that afterword is what the turn ends on.
     let registered = -1
     for (let i = turnStart; i < r; i++) if (messages[i].role === "assistant" && carriesDoneRegistration(messages[i])) registered = i
     const reading = registered >= 0 ? "signOff" : readingOf(messages[at]) ?? "bare"
-    // The fence alone, or the standing sign-off's fence again, with nothing new: the sign-off before stands
-    // (see the header).
-    const stands = registered < 0 && reading === "signOff" && at >= 0 && (signalFenceAlone(messages[at].text) || restatesSignOff(messages[at].text, standing))
-    if (reading === "signOff" && !stands) standing = at >= 0 ? fenceOf(messages[at]) : undefined
+    // The fence alone, the standing sign-off's fence or steps again, or a bare question re-listing of ids
+    // already named in this stretch, with nothing new: the sign-off before stands (see the header).
+    const stands = registered < 0 && reading === "signOff" && at >= 0 && (
+      signalFenceAlone(messages[at].text) ||
+      restatesSignOff(messages[at].text, standing) ||
+      relistsStretchQuestions(messages[at].text, namedQuestions) ||
+      (standingSteps !== undefined && bareStepsSignature(messages[at].text) === standingSteps)
+    )
+    if (reading === "signOff" && !stands) {
+      standing = at >= 0 ? fenceOf(messages[at]) : undefined
+      if (at >= 0) {
+        noteStretchQuestions(messages[at].text, namedQuestions)
+        const steps = awaitingStepsSignature(messages[at].text)
+        if (steps !== undefined) standingSteps = steps
+        else if (parseSignalFence(messages[at].text)?.clearsSteps) standingSteps = undefined
+      }
+    }
     const marked = stands ? -1 : at >= 0 ? at : registered
     const writeUp = marked >= 0 ? writeUpBefore(messages, turnStart, marked) : -1
     const prevNudged = rests.at(-1)?.nudged === true

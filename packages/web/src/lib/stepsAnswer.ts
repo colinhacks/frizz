@@ -6,6 +6,8 @@ import { rpc } from "../api/rpc.ts"
 import type { ChatMessage } from "../hooks.ts"
 import { showToast } from "../store.ts"
 import { restingCardCarriesSteps } from "./awaitingPresentation.ts"
+import { splitFenceBlocks } from "./fenceBlocks.ts"
+import { isHumanTurn } from "./messagePresentation.ts"
 
 // THE HUMAN'S TO-DO LIST, FROM THE BROWSER'S SIDE (2026-11-09, maintainer: "The user can indicate which
 // things they've completed and which ones they haven't, and it's a single, coherent, human-facing to-do
@@ -180,19 +182,31 @@ export function repliedSteps(text: string): StepsReply | null {
  *  from a reply passes over what said nothing to the human (a tool call alone, an event line) and what was
  *  written after the reply was sent. The worker's prose before the send still ends its rest: a "Done"
  *  typed under "Still waiting on the DNS record." answers that, not the steps above it. */
-export function stepsDoneReplies(messages: readonly Pick<ChatMessage, "role" | "kind" | "text" | "at">[]): ReadonlyMap<number, StepsReply> {
+export function stepsDoneReplies(messages: readonly Pick<ChatMessage, "role" | "kind" | "text" | "at" | "wake" | "queued" | "peerFrom" | "agentInstruction" | "sessionPeer" | "boundary">[]): ReadonlyMap<number, StepsReply> {
   const replies = new Map<number, StepsReply>()
   for (let j = 0; j < messages.length; j++) {
     const reply = messages[j]
-    const said = reply.role === "user" ? repliedSteps(reply.text) : null
-    if (!said) continue
+    const report = reply.role === "user" ? stepsReportOf(wordsUnderAnswers(reply.text)) : null
+    if (!report) continue
+    const said: StepsReply = report.all ? "all" : new Set(report.rows.filter((row) => row.done).map((row) => row.text))
     const sentAt = instant(reply.at)
+    // A structured checklist report (`Done 1 of 1:\n- [x] …`) names its exact steps, so it can walk back
+    // across a post-wake status update in the same stretch to pair with the `steps:` card that handed them
+    // over (e.g. when a CI run passed after the steps card and the worker did not re-paste the steps). A bare
+    // "Done" typed by hand still stops at the first agent prose, as before.
+    const structured = report.rows.length > 0
     for (let i = j - 1; i >= 0; i--) {
       const m = messages[i]
+      if (isHumanTurn(m)) break
       if (m.role !== "assistant" || m.kind === "event" || !m.text.trim()) continue
       if (instant(m.at) > sentAt && sentAt !== Number.NEGATIVE_INFINITY) continue
-      if (m.text.includes("```awaiting") && !replies.has(i)) replies.set(i, said)
-      break
+      const hasSteps = m.text.includes("```awaiting") && splitFenceBlocks(m.text).some((s) => s.kind === "fence" && s.fenceKind === "awaiting" && awaitingSteps(s.hints).length > 0)
+      if (hasSteps) {
+        if (!replies.has(i)) replies.set(i, said)
+        if (!structured) break
+        continue
+      }
+      if (!structured) break
     }
   }
   return replies

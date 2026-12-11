@@ -25,6 +25,7 @@ import { restingCardWins } from "../components/runtimeStatusRung.ts"
 import { awaitingDefersToQuestions, awaitingProseBlock, showsRestingCard } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"
+import { stretchBounds } from "./stretchFolds.ts"
 
 export interface FenceLike {
   body: string
@@ -140,15 +141,74 @@ export function restOf(thread: ThreadView | undefined, running: boolean): { fenc
  *  wake still draws once under a wall-clock snooze (pullfrog on colinhacks/frizz#166). Except the title-only
  *  re-rest: it is still one wait with the sign-off above it, so it folds into THAT card instead, and the pair
  *  stays one card either way. */
+/** Same-stretch `steps:` deduplication for stretches the thread is NOT currently resting on (historical
+ *  stretches, or the newest stretch while running / resting on something else). Within ONE stretch (no
+ *  human turn in between — only automation wakes), when two messages carry `steps:` fences where one
+ *  restates the other, only ONE keeps its card:
+ *  - If a later fence adds NEW steps on top of an earlier one (`restatesFence(later, earlier)` without the
+ *    converse), the later fence supersedes the earlier one.
+ *  - If both carry the EXACT same steps, the first visible sign-off keeps the card (aligned with
+ *    `stretchFolds` and `suppressedQuestionIdsByMessage`), and the later repeat hides its duplicate card. */
+export function restatedStepsInStretches(
+  messages: readonly (HumanTurnLike & { text: string; signOff?: boolean; fenceRefused?: boolean })[],
+  skipStretchEndingAt?: number,
+): ReadonlySet<number> {
+  const out = new Set<number>()
+  for (const { start, end } of stretchBounds(messages)) {
+    if (skipStretchEndingAt !== undefined && skipStretchEndingAt > start && skipStretchEndingAt <= end) continue
+    const entries: { i: number; signOff: boolean; fences: FenceLike[] }[] = []
+    for (let i = Math.max(start + 1, 0); i <= end; i++) {
+      const m = messages[i]
+      if (m.role !== "assistant" || m.kind || m.fenceRefused || !m.text.includes("```awaiting")) continue
+      const fences = splitFenceBlocks(m.text).flatMap((s) => (s.kind === "fence" && s.fenceKind === "awaiting" && awaitingSteps(s.hints).length > 0 ? [s] : []))
+      if (fences.length > 0) entries.push({ i, signOff: m.signOff === true, fences })
+    }
+    if (entries.length <= 1) continue
+    // Walk pairs in order: a strict superset later hides the earlier subset; an exact repeat keeps the first
+    // sign-off (or first entry if none is a sign-off) and hides later copies.
+    const kept: typeof entries = []
+    for (const entry of entries) {
+      let hidden = false
+      for (let k = kept.length - 1; k >= 0; k--) {
+        const prev = kept[k]
+        const entryCoversPrev = prev.fences.every((pf) => entry.fences.some((ef) => restatesFence(ef, pf)))
+        const prevCoversEntry = entry.fences.every((ef) => prev.fences.some((pf) => restatesFence(pf, ef)))
+        if (entryCoversPrev && prevCoversEntry) {
+          if (!prev.signOff && entry.signOff) {
+            out.add(prev.i)
+            kept.splice(k, 1)
+          } else {
+            out.add(entry.i)
+            hidden = true
+            break
+          }
+        } else if (entryCoversPrev) {
+          out.add(prev.i)
+          kept.splice(k, 1)
+        }
+      }
+      if (!hidden) kept.push(entry)
+    }
+  }
+  return out
+}
+
 export function restingStatement(
-  messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier" })[],
+  messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier"; signOff?: boolean; fenceRefused?: boolean })[],
   cut: number,
   fence: FenceLike | undefined,
   cardWins: boolean,
 ): { restated: ReadonlySet<number>; handoff: string | undefined } {
   const card = restingCardFence(messages, cut, fence)
   const carried = card !== fence
-  if (!cardWins) return { restated: carried ? new Set([cut]) : restatedByRestingCard(messages, cut, fence), handoff: undefined }
-  return { restated: restatedByRestingCard(messages, cut, card), handoff: carried ? card?.body : undefined }
+  const liveRestated = !cardWins
+    ? (carried ? new Set([cut]) : restatedByRestingCard(messages, cut, fence))
+    : restatedByRestingCard(messages, cut, card)
+  const activeStepsRest = card !== undefined && awaitingSteps(card.hints).length > 0 ? cut : undefined
+  const historical = restatedStepsInStretches(messages, activeStepsRest)
+  if (historical.size === 0) return { restated: liveRestated, handoff: cardWins && carried ? card?.body : undefined }
+  const merged = new Set(liveRestated)
+  for (const i of historical) merged.add(i)
+  return { restated: merged, handoff: cardWins && carried ? card?.body : undefined }
 }
 

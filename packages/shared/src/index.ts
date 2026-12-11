@@ -2562,11 +2562,12 @@ export function doneOpenQuestionsRefusal(questions: readonly DoneBlockingQuestio
  *
  *  The command's refusal can stop at the two ways out, because nothing was recorded. A fence already was:
  *  the message that carries it is the thread's rest, so the last paragraph says what the NEXT message has
- *  to be for each way out. The reference is asked for whether or not the question has faded: it is right
- *  in both cases, and a bare rest behind a question the human has typed past would be nudged for a missing
- *  sign-off, a second correction earned by following the first. */
-export function doneOverOpenQuestionsBody(questions: readonly DoneBlockingQuestion[]): string {
+ *  to be for each way out. Only when a question has FADED (human typed past it) does it ask for an `id:`
+ *  reference: an already-standing question is on screen in the same stretch, and asking the worker to
+ *  re-list it produced back-to-back duplicate question cards (observed 2026-12-10 on 415cb481). */
+export function doneOverOpenQuestionsBody(questions: readonly DoneBlockingQuestion[], opts: { faded?: boolean } = {}): string {
   const one = questions.length === 1
+  const faded = opts.faded ?? true
   return [
     `closed a rest while ${one ? "a question" : "questions"} of this thread ${one ? "is" : "are"} still open, so the human is shown a finished thread and ${one ? "an unanswered question" : "unanswered questions"} at once, and archiving on the done card ends ${one ? "the question" : "them"} unread.`,
     "",
@@ -2575,9 +2576,13 @@ export function doneOverOpenQuestionsBody(questions: readonly DoneBlockingQuesti
     "Your next message is the rest that counts, and it takes one of two shapes:",
     "",
     `- You withdrew ${one ? "it" : "every one"}: sign off done again, and it stands.`,
-    one
-      ? "- You still need the answer: write no ```done fence. Sign off with what is new instead, the question named by a ```question fence carrying its `id:` alone under the paragraph it belongs to, which keeps the thread in the human's queue on it, and sign off done once it is answered."
-      : "- You still need an answer: write no ```done fence. Sign off with what is new instead, each question you still need named by a ```question fence carrying its `id:` alone under the paragraph it belongs to, which keeps the thread in the human's queue on them, and sign off done once they are answered.",
+    faded
+      ? one
+        ? "- You still need the answer: write no ```done fence. Sign off with what is new instead, the question named by a ```question fence carrying its `id:` alone under the paragraph it belongs to, which keeps the thread in the human's queue on it, and sign off done once it is answered."
+        : "- You still need an answer: write no ```done fence. Sign off with what is new instead, each question you still need named by a ```question fence carrying its `id:` alone under the paragraph it belongs to, which keeps the thread in the human's queue on them, and sign off done once they are answered."
+      : one
+        ? "- You still need the answer: write no ```done fence. That question is already standing on screen in the human's queue — leave it where it is (do not re-list it), say only what is new if anything, and sign off done once it is answered."
+        : "- You still need an answer: write no ```done fence. Those questions are already standing on screen in the human's queue — leave them where they are (do not re-list them), say only what is new if anything, and sign off done once they are answered.",
   ].join("\n")
 }
 

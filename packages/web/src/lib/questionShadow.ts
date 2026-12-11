@@ -20,10 +20,11 @@
 // the human has not seen elsewhere on the page. The text rule is deliberately loose about markup (the
 // fence wraps `code` and [links](…) that the registration's plain string cannot carry) and about
 // trailing prose (the worker appends a parenthetical), and strict about the question itself.
-import { type AskedQuestion, mayHoldQuestionFence, questionHandles, type RegisteredQuestionView } from "@frizz/shared"
+import { type AskedQuestion, mayHoldQuestionFence, questionFenceBlocks, questionHandles, type RegisteredQuestionView } from "@frizz/shared"
 import { isHumanTurn } from "./messagePresentation.ts"
 import { type AnchorMessage, questionsByAnchor, restEnd } from "./questionAnchor.ts"
 import { type MessageSegment, parseQuestionBlock, questionFenceIdsIn, splitQuestionBlocks } from "./questionBlocks.ts"
+import { stretchBounds } from "./stretchFolds.ts"
 
 /** The rest a question's anchor closes: the index of its first message — the one after the previous
  *  human turn — or 0 for an anchor above the loaded window, whose rest is off the page entirely. */
@@ -320,9 +321,12 @@ export function placeQuestions<Q extends Pick<RegisteredQuestionView, "id"> & { 
         humanSince = false
       }
       if (stretch.length === 0) continue
-      // The newest SIGN-OFF naming it, or the newest naming when no sign-off of the stretch does.
+      // The FIRST sign-off of the stretch naming it (where the setup prose lives), or the first naming when
+      // no sign-off of the stretch does. Aligned with `stretchFolds` (since 2026-11-16 every sign-off in a
+      // stretch stays visible): an automation wake's follow-up sign-off in the same stretch must not steal the
+      // card out of the write-up that introduced it or duplicate it back-to-back.
       const signed = stretch.filter((i) => messages[i].signOff === true)
-      const at = signed.length > 0 ? signed[signed.length - 1] : stretch[stretch.length - 1]
+      const at = signed.length > 0 ? signed[0] : stretch[0]
       const here = placed.get(at)
       if (here) here.push(q)
       else placed.set(at, [q])
@@ -330,6 +334,76 @@ export function placeQuestions<Q extends Pick<RegisteredQuestionView, "id"> & { 
     }
   }
   return { placed, placedIds }
+}
+
+/** Question row ids that should NOT draw a card in each message — keyed by message index (absent on
+ *  messages that suppress nothing, preserving Message's memo boundary).
+ *
+ *  Aligns question rendering with collapsing (`stretchBounds` from lib/stretchFolds):
+ *  1. Within ONE stretch (between human turns — separated only by automation wakes), each question row has
+ *     ONE canonical slot: the FIRST kept sign-off in that stretch naming it (or the first naming in the
+ *     stretch when no kept sign-off does). Every other naming of the same row inside that SAME stretch is
+ *     suppressed, so two visible back-to-back sign-offs never draw the same card twice. Across a human turn
+ *     (a different stretch), each stretch computes its own slot independently.
+ *  2. An `id:`-only reference (`form === "ref"`) stamped AFTER the row was already answered (`settledAt`)
+ *     is always suppressed: the question is already closed and answered above, so drawing a read-only
+ *     `Answered` copy below the `Answers` bubble only repeats it. */
+export function suppressedQuestionIdsByMessage<
+  Q extends { id: string; spec?: AskedQuestion; handle?: string; settledAt?: string },
+>(
+  messages: readonly AnchorMessage[],
+  rows: readonly Q[] | undefined,
+  closedOnly?: (i: number) => boolean,
+): Map<number, ReadonlySet<string>> {
+  const out = new Map<number, Set<string>>()
+  if (!rows?.length || messages.length === 0) return out
+  const add = (at: number, rowId: string) => {
+    let set = out.get(at)
+    if (!set) out.set(at, (set = new Set()))
+    set.add(rowId)
+  }
+  for (const { start, end } of stretchBounds(messages)) {
+    const namings = new Map<string, number[]>()
+    for (let i = Math.max(start + 1, 0); i <= end; i++) {
+      const m = messages[i]
+      if (m.role !== "assistant" || m.kind || !m.text || !mayHoldQuestionFence(m.text)) continue
+      const msgAtMs = m.at ? Date.parse(m.at) : Number.NaN
+      const askedHere = new Set<string>()
+      const refsHere = new Set<string>()
+      const seenHere = new Set<string>()
+      for (const b of questionFenceBlocks(m.text)) {
+        if (b.read.form === "invalid") continue
+        const id = b.read.id.toLowerCase()
+        if (m.refusedFences?.has(id)) continue
+        const target = b.read.form === "ask" && b.read.when ? b.read.when.parent.toLowerCase() : id
+        const row = resolveQuestionName(target, rows, m.questionOwners)
+        if (!row) continue
+        if (b.read.form === "ref") refsHere.add(row.id)
+        else askedHere.add(row.id)
+        seenHere.add(row.id)
+      }
+      for (const rowId of seenHere) {
+        const row = rows.find((r) => r.id === rowId)!
+        const settledMs = row.settledAt ? Date.parse(row.settledAt) : Number.NaN
+        if (!askedHere.has(rowId) && refsHere.has(rowId) && Number.isFinite(msgAtMs) && Number.isFinite(settledMs) && msgAtMs > settledMs) {
+          add(i, rowId)
+          continue
+        }
+        const list = namings.get(rowId)
+        if (list) list.push(i)
+        else namings.set(rowId, [i])
+      }
+    }
+    for (const [rowId, indices] of namings) {
+      if (indices.length <= 1) continue
+      const signed = indices.filter((i) => messages[i].signOff === true && !closedOnly?.(i))
+      const home = signed.length > 0 ? signed[0] : indices[0]
+      for (const i of indices) {
+        if (i !== home) add(i, rowId)
+      }
+    }
+  }
+  return out
 }
 
 /** The placement as a surface that draws messages from `start` onward can honour it: a card placed by a

@@ -4,6 +4,7 @@ import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
 import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_OUTLIVE_HUMAN_FROM, QUESTION_FENCES_REGISTER_FROM, standingQuestions, syncQuestionFences, type QuestionFaultBook } from "./question-fences.ts"
+import { humanTodoView } from "./human-todos.ts"
 import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadQuestionRow } from "./storage.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
@@ -2792,6 +2793,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const needsInput = needsInputRequired(row.spawned_at)
       const questionRows = deps.storage.listThreadQuestions(row.slug)
       const standing = standingQuestions(questionRows, tele, deps.questionFaults?.of(row.slug))
+      const hasSteps = hasOwedSteps(row, tele)
       if (outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(QUESTION_FENCE_CAUSE, spokeAt)))) continue
       // SOURCE 18 took a bare rest that left out an open question: its correction already says what to write.
       if (signOffFaultRests.get(row.slug) === spokeAt) continue
@@ -2802,6 +2804,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         tele.pendingQuestion ||
         registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele)) !== undefined ||
         standing.length > 0 ||
+        hasSteps ||
         answersInFlight(questionRows, answersReceivedAt(tele), row.recurring_on_rest === 1 && Boolean(row.recurring_prompt?.trim())) !== undefined ||
         (!needsInput && deps.storage.listThreadWatches(row.slug, { armedOnly: true }).length > 0)
       ) {
@@ -3043,14 +3046,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // paragraph, when the same rest has both wrong: a fence that could not register, and a done fence
       // signing off over another question that did. One rest, one message, one bump — SOURCE 15 stands
       // down for a rest this correction took, and this is why it can.
-      const underDone = correctionAllowedSinceHuman(row.slug, DONE_OVER_QUESTION_CAUSE, tele) ? questionsUnderDoneFence(row, tele, rows) : []
+      const underDone = correctionAllowedSinceHuman(row.slug, DONE_OVER_QUESTION_CAUSE, tele) ? questionsUnderDoneFence(row, tele, rows) : { questions: [], faded: false }
       // WITH NOTHING ELSE OPEN, THE DONE FENCE IS NOT YET WRONG — and it is about to be. The worker's fix
       // for this message is the same message with the fence repaired, done fence and all, which SOURCE 15
       // then corrects at the next rest. So the correction says so now, in one sentence, for exactly the
       // rest that closed on a done fence; every other rest gets the text unchanged.
-      const closedOnDone = underDone.length === 0 && tele.lastFence?.kind === "done"
-      const correction = underDone.length > 0
-        ? `${questionFenceCorrection(faults, { typedPast })}\n\nSeparately, your \`\`\`done fence ${doneOverOpenQuestionsBody(underDone)}`
+      const closedOnDone = underDone.questions.length === 0 && tele.lastFence?.kind === "done"
+      const correction = underDone.questions.length > 0
+        ? `${questionFenceCorrection(faults, { typedPast })}\n\nSeparately, your \`\`\`done fence ${doneOverOpenQuestionsBody(underDone.questions, { faded: underDone.faded })}`
         : questionFenceCorrection(faults, { closedOnDone, typedPast })
       const item = outbox.enqueue({
         id: deliveryId,
@@ -3063,7 +3066,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }, nowMs).delivery
       deps.storage.countParkBump(row.slug, spokeAt)
       noteCorrectionSinceHuman(row.slug, QUESTION_FENCE_CAUSE, tele)
-      if (underDone.length > 0) noteCorrectionSinceHuman(row.slug, DONE_OVER_QUESTION_CAUSE, tele)
+      if (underDone.questions.length > 0) noteCorrectionSinceHuman(row.slug, DONE_OVER_QUESTION_CAUSE, tele)
       log(`waker: queued ${row.slug} — ${item.reason}`)
       checkpoint("after-enqueue", item)
     }
@@ -3151,21 +3154,40 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     correctionsSinceHuman.set(slug, sent)
   }
 
+  /** Does this thread currently owe the human unticked `steps:` (the same reading `board.ts` uses)?
+   *  Matches `standingQuestions`: while steps are still unticked, a worker woken by a parallel CI/watch
+   *  finishing can rest on `status: needs_input` without re-pasting the `steps:` fence. */
+  function hasOwedSteps(row: SessionRow, tele: SessionTelemetry): boolean {
+    if (!tele.humanSteps?.length) return false
+    const ticks = deps.storage.humanTodoTicksBySlug?.().get(row.slug)
+    const todos = humanTodoView(tele.humanSteps, ticks, {
+      finished: tele.lastFence?.kind === "done",
+      retiredAt: deps.storage.getThreadDone(row.slug)?.doneAt,
+    })
+    return todos.some((t) => !t.done)
+  }
+
   /** The open questions a ```done fence closed this rest over, by the worker's own ids — empty unless the
-   *  rest is that shape. The caller has already established an idle rest the agent ended. */
-  function questionsUnderDoneFence(row: SessionRow, tele: SessionTelemetry, rows: readonly ThreadQuestionRow[]): DoneBlockingQuestion[] {
-    if (tele.lastFence?.kind !== "done") return []
+   *  rest is that shape — plus whether any open question has faded (human typed past it). The caller has
+   *  already established an idle rest the agent ended. */
+  function questionsUnderDoneFence(row: SessionRow, tele: SessionTelemetry, rows: readonly ThreadQuestionRow[]): { questions: DoneBlockingQuestion[]; faded: boolean } {
+    if (tele.lastFence?.kind !== "done") return { questions: [], faded: false }
     // A thread on the legacy contract keeps the free-form question fence and was never under this gate.
-    if (questionFencesLive(row.spawned_at)) return []
+    if (questionFencesLive(row.spawned_at)) return { questions: [], faded: false }
     const spokeAt = tele.lastAssistantAt
-    if (!spokeAt || !(Date.parse(spokeAt) >= DONE_GATE_FROM_MS)) return []
-    if (answersInFlight(rows, answersReceivedAt(tele), autonomousGoalOf(row) !== undefined) !== undefined) return []
+    if (!spokeAt || !(Date.parse(spokeAt) >= DONE_GATE_FROM_MS)) return { questions: [], faded: false }
+    if (answersInFlight(rows, answersReceivedAt(tele), autonomousGoalOf(row) !== undefined) !== undefined) return { questions: [], faded: false }
+    const standingIds = new Set(standingQuestions(rows, tele, deps.questionFaults?.of(row.slug)).map((q) => q.id))
+    let faded = false
     // Named as `frizzctl done` names them (router markOwnDone), unreadable rows left out as there.
-    return rows.flatMap((q) => {
+    const questions = rows.flatMap((q) => {
       if (q.state !== "open") return []
       const spec = safeQuestionSpec(q.spec)
-      return spec ? [{ id: q.handle ?? q.id, question: spec.question }] : []
+      if (!spec) return []
+      if (!standingIds.has(q.id)) faded = true
+      return [{ id: q.handle ?? q.id, question: spec.question }]
     })
+    return { questions, faded }
   }
 
   function evalDoneOverQuestions(nowMs: number): void {
@@ -3179,7 +3201,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
       if (tele.authFault || tele.apiFault) continue
       const blocking = questionsUnderDoneFence(row, tele, deps.storage.listThreadQuestions(row.slug))
-      if (blocking.length === 0) continue
+      if (blocking.questions.length === 0) continue
       // SOURCE 14 took this rest, and its message carried this one (see there). Whatever became of that
       // delivery, the rest has had its correction.
       if (outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(QUESTION_FENCE_CAUSE, spokeAt)))) continue
@@ -3193,8 +3215,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         sessionId: row.session_id,
         fenceId,
         hintKey: fenceId,
-        message: `${DONE_FENCE_CORRECTION_LEAD}${doneOverOpenQuestionsBody(blocking)}\n\n${wakeTimeHeader(nowMs, spokeAt)}`,
-        reason: `done fence over ${blocking.length} open question(s)`,
+        message: `${DONE_FENCE_CORRECTION_LEAD}${doneOverOpenQuestionsBody(blocking.questions, { faded: blocking.faded })}\n\n${wakeTimeHeader(nowMs, spokeAt)}`,
+        reason: `done fence over ${blocking.questions.length} open question(s)`,
       }, nowMs).delivery
       deps.storage.countParkBump(row.slug, spokeAt)
       noteCorrectionSinceHuman(row.slug, DONE_OVER_QUESTION_CAUSE, tele)
@@ -3430,7 +3452,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // thread by itself. Refused here, that rest had no valid shape at all but a new sign-off restating the
       // last one, which is the repetition the rule exists to end.
       const onQuestion = park.items.length === 0 && standingQuestions(deps.storage.listThreadQuestions(row.slug), tele, deps.questionFaults?.of(row.slug)).length > 0
-      const nameless = park.items.length === 0 && !parkOnHuman(park) && !onParent && !onQuestion
+      // UNTICKED `steps:` NAME THE HUMAN THE SAME WAY (2026-12-10): when a parallel CI run or shell finishes
+      // while the thread still owes human steps, resting on `status: needs_input` without re-pasting the
+      // `steps:` fence is valid — refusing it forced the worker to paste the entire to-do card a second time.
+      const onSteps = park.items.length === 0 && hasOwedSteps(row, tele)
+      const nameless = park.items.length === 0 && !parkOnHuman(park) && !onParent && !onQuestion && !onSteps
       // HONOURED ⇒ the corrective allowance comes back. A park frizz can actually honour is the one
       // event that proves a correction landed, and — unlike any activity signal — not one frizz can
       // cause by correcting. Guarded on a non-zero count so this is a transition, not a write on every
@@ -3453,7 +3479,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // but the duration: say just that.
       // Only on a QUIET park: one that answers `needs_input` (or nothing) queues the thread for the human
       // anyway, and correcting it would wake the worker and spend a bump for nothing.
-      const noFor = quiet && park.forMs === null && !parkOnHuman(park) && !onParent && !onQuestion && park.items.length > 0
+      const noFor = quiet && park.forMs === null && !parkOnHuman(park) && !onParent && !onQuestion && !onSteps && park.items.length > 0
       // NOT ON A REST WHOSE ```question FENCE FAILED (2026-10-13). That fence's correction (SOURCE 14) counts
       // against this same cap, and evalQuestionFences runs first in the tick — so a broken question fence
       // written beside a valid park was counted and then handed straight back here, and a worker that kept

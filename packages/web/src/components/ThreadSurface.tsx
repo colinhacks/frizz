@@ -12,7 +12,7 @@ import { lastAssistantIndex } from "../lib/lastAssistant.ts"
 import { useRegisteredDoneBody } from "../lib/registeredDoneBody.ts"
 import { lastHumanTurnIndex } from "../lib/messagePresentation.ts"
 import { useOpsHeldForTranscript } from "../lib/opsAhead.ts"
-import { placeQuestions, registeredStandingAt, type QuestionPlacement } from "../lib/questionShadow.ts"
+import { namesOnlyClosedQuestions, placeQuestions, registeredStandingAt, suppressedQuestionIdsByMessage, type QuestionPlacement } from "../lib/questionShadow.ts"
 import { sameItems, shareLists, shareMap, useSameWhileEqual, useShared } from "../lib/sameWhileEqual.ts"
 import { useTranscriptHeldForBoard } from "../lib/restAhead.ts"
 import { queuedRunOf, type QueuedRun } from "../lib/restReply.ts"
@@ -241,6 +241,9 @@ export interface ThreadTranscript {
   placement: QuestionPlacement<RegisteredQuestionView>
   /** Where each ANSWERED question's card stood when it was answered (lib/settledQuestions). */
   settledPlacement: SettledPlacement<SettledQuestion>
+  /** Question row ids suppressed in each message (same-stretch duplicates after automation wakes, and
+   *  post-answer `id:` references — lib/questionShadow suppressedQuestionIdsByMessage). */
+  suppressedQuestionIds: ReadonlyMap<number, ReadonlySet<string>>
   /** Question↔answer pairing for "Answers:" user messages, over the whole list because the lookback
    *  needs it. null — a stable primitive — at every ordinary index, so the memoized Message only sees a
    *  `paired` prop change on an actual answers-message. */
@@ -382,6 +385,13 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   const settledNow = useMemo(() => settledQuestionPositions(messages, settledQuestions), [messages, settledQuestions])
   const settledPlaced = useShared(settledNow.placed, shareLists)
   const settledPlacement = useMemo(() => ({ ...settledNow, placed: settledPlaced }), [settledNow, settledPlaced])
+  const suppressedQuestionIds = useShared(
+    useMemo(
+      () => suppressedQuestionIdsByMessage(messages, fenceQuestions, fenceQuestions ? (i) => namesOnlyClosedQuestions(messages[i], fenceQuestions) : undefined),
+      [messages, fenceQuestions],
+    ),
+    (prev, next) => shareMap(prev, next, (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x))),
+  )
   const paired = useShared(useMemo(() => pairAllAnswers(messages), [messages]), replaceEqualDeep)
   const stepsDone = useShared(useMemo(() => stepsDoneReplies(messages), [messages]), shareStepsDone)
   const inFlightAnswers = useMemo(() => unrenderedAnswers(messages, thread?.answersInFlight), [messages, thread?.answersInFlight])
@@ -411,12 +421,13 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
       shadowedByMessage,
       placement,
       settledPlacement,
+      suppressedQuestionIds,
       paired,
       inFlightAnswers,
       answeringForMessage,
       opsThread,
     }),
-    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, liveRestIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, paired, inFlightAnswers, answeringForMessage, opsThread],
+    [thread, messages, running, lastAgentIdx, awaitingCut, heldIdx, liveRestIdx, restingShown, restated, restingHandoff, doneIdx, stepsDone, openQuestions, fencesLive, fenceQuestions, shadowedByMessage, placement, settledPlacement, suppressedQuestionIds, paired, inFlightAnswers, answeringForMessage, opsThread],
   )
 
   // The surface is the zone and its prompt box the intake (lib/fileDrop). Files given while no box is

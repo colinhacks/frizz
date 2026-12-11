@@ -1735,6 +1735,30 @@ export function signalFenceText(text: string | undefined): string | undefined {
   return signal ? norm.slice(signal.start, signal.end).replace(/\s+/g, " ").trim() : undefined
 }
 
+/** Normalized step-text signature of an ```awaiting fence's `steps:`, or undefined when the message carries
+ *  none. Used to recognize a post-wake rest that re-pastes the same `steps:` card (with or without `runs:`
+ *  or `for:` changed) so collapsing folds it instead of drawing a duplicate `Awaiting human` card. */
+export function awaitingStepsSignature(text: string | undefined): string | undefined {
+  if (typeof text !== "string") return undefined
+  const fence = parseSignalFence(text)
+  if (fence?.kind !== "awaiting") return undefined
+  const items = awaitingStepItems(fence.hints)
+  if (items.length === 0) return undefined
+  return items.map((s) => s.text.replace(/\s+/g, " ").trim()).join("\0")
+}
+
+/** Same as `awaitingStepsSignature`, but ONLY when the message is a bare `steps:` fence with no prose outside
+ *  it, no body under `---`, and no question — a restatement that adds nothing to the earlier card. */
+export function bareStepsSignature(text: string | undefined): string | undefined {
+  if (typeof text !== "string" || asksQuestion(text)) return undefined
+  const norm = text.replace(/\r\n/g, "\n")
+  const signal = signalFenceOf(norm)
+  if (!signal || norm.slice(0, signal.start).trim() !== "") return undefined
+  const fence = parseSignalFence(norm)
+  if (fence?.kind !== "awaiting" || fence.body.trim() !== "") return undefined
+  return awaitingStepsSignature(norm)
+}
+
 /** Is this message the signal fence of the sign-off before it again, word for word, and nothing else?
  *  `standing` is that sign-off's fence (signalFenceText). A worker woken by a wake that changes nothing
  *  often rests by pasting its last fence back, steps and all (pullfrog-app, 2026-11-12: the same
@@ -3455,9 +3479,19 @@ function settleHumanSteps(state: FoldState, replyText: string): void {
   }
   const steps = state.lastFence?.kind === "awaiting" ? awaitingStepItems(state.lastFence.hints) : []
   const atMs = Date.parse(state.handoffAt ?? "")
-  if (steps.length === 0 || !Number.isFinite(atMs)) return
-  const listed = foldHumanSteps(state.humanSteps ?? [], steps, atMs)
-  state.humanSteps = repliesStepsDone(replyText) ? closeHumanSteps(listed, steps.map((step) => step.text), atMs) : listed
+  const listed = steps.length > 0 && Number.isFinite(atMs) ? foldHumanSteps(state.humanSteps ?? [], steps, atMs) : state.humanSteps
+  if (!listed?.length) return
+  const closeAt = Number.isFinite(atMs) ? atMs : Date.parse(state.lastAssistantAt ?? "") || Date.now()
+  if (steps.length > 0 && repliesStepsDone(replyText)) {
+    state.humanSteps = closeHumanSteps(listed, steps.map((step) => step.text), closeAt)
+    return
+  }
+  const report = stepsReportOf(stripHumanGapNote(replyText))
+  if (report?.all && report.rows.length > 0) {
+    state.humanSteps = closeHumanSteps(listed, report.rows.map((r) => r.text), closeAt)
+    return
+  }
+  state.humanSteps = listed
 }
 
 // The list with the fence the thread is resting on now, which has not settled yet. One value per fence

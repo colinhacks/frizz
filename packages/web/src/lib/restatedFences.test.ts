@@ -149,3 +149,40 @@ test("a snoozed thread draws a pasted-back fence once, in place of the resting c
   // The fence the thread rests on is the same either way; only who states it differs.
   assert.deepEqual(restOf(restingOn(STEPS, snoozed), false).fence, restOf(restingOn(STEPS), false).fence)
 })
+
+test("historical stretches deduplicate repeated same-stretch steps cards too, while preserving copies across human turns", () => {
+  const MORE_STEPS = "title: Add Lubos\nsteps:\n  - In Justworks, add Lubos Venntures Limited as an international contractor.\n  - Send the welcome email."
+  // Two identical steps fences in an older stretch (only a wake between them), then the human replied:
+  // the first sign-off keeps the card and the post-wake repeat is hidden.
+  const sameStretch = [
+    { role: "user", text: "Handle Justworks." },
+    { ...say(`Landed.\n\n${fence(STEPS)}`), signOff: true },
+    wake("CI passed"),
+    { ...say(fence(STEPS)), signOff: true },
+    { role: "user", text: "Done 1 of 1:\n- [x] Add Lubos in Justworks." },
+    { ...say("Got it."), signOff: true },
+  ]
+  assert.deepEqual([...restingStatement(sameStretch, 5, undefined, false).restated], [3])
+
+  // A strict superset later in the same stretch supersedes the earlier subset.
+  const superset = [
+    { role: "user", text: "Handle Justworks." },
+    { ...say(`First step.\n\n${fence(STEPS)}`), signOff: true },
+    wake("CI passed"),
+    { ...say(`Two steps now.\n\n${fence(MORE_STEPS)}`), signOff: true },
+    { role: "user", text: "Done" },
+    { ...say("Thanks."), signOff: true },
+  ]
+  assert.deepEqual([...restingStatement(superset, 5, undefined, false).restated], [1])
+
+  // Across a human turn (different stretches): both keep their cards.
+  const acrossHuman = [
+    { role: "user", text: "Handle Justworks." },
+    { ...say(fence(STEPS)), signOff: true },
+    { role: "user", text: "Not yet." },
+    { ...say(fence(STEPS)), signOff: true },
+    { role: "user", text: "Done" },
+    { ...say("Thanks."), signOff: true },
+  ]
+  assert.deepEqual([...restingStatement(acrossHuman, 5, undefined, false).restated], [])
+})
