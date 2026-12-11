@@ -81,7 +81,7 @@ export function selectCodexHostKind(
   if (flagValue === "1" || flagValue === "true") return nativeSupported ? "native" : "daemon"
   return nativeSupported ? "native" : "daemon"
 }
-export const CODEX_APP_SERVER_SUPPORTED_VERSION = "0.176.0"
+export const CODEX_APP_SERVER_SUPPORTED_VERSION = "0.177.0"
 // THE FLOOR IS ITS OWN NUMBER, AND A PIN BUMP DOES NOT MOVE IT. The pin above is what a NEW app-server
 // is started on. This is the oldest one a bridge will keep TALKING to: an app-server that outlived
 // Update & Restart still runs the build it was started on, and until 2026-11-10 the pin was also the
@@ -103,8 +103,8 @@ export const CODEX_APP_SERVER_MINIMUM_VERSION = "0.167.0"
 // The ACCEPTANCE RULE is deliberately not that exact coordinate — see codexVersionVerdict below.
 export const CODEX_APP_SERVER_PROTOCOL_REVISION = Object.freeze({
   packageVersion: CODEX_APP_SERVER_SUPPORTED_VERSION,
-  sourceTag: "rust-v0.176.0",
-  sourceCommit: "131c5624e2f3e6f26b062c41594b1a53d8eb1981",
+  sourceTag: "rust-v0.177.0",
+  sourceCommit: "bc9a4ef2a0554de1e1f8f31733098cf4879efcab",
 })
 /** Numeric semver compare; a version that will not parse sorts BELOW everything (fails closed). */
 export function compareCodexVersions(a: string, b: string): number {
