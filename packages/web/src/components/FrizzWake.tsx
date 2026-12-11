@@ -585,34 +585,106 @@ function MonitorDivider({ wake, sourceId, at }: { wake: MonitorWake; sourceId?: 
   )
 }
 
-// ---- THE BOARD-WATCH HAIRLINE ----------------------------------------------------------------------
-// A `frizzctl watch-board` (2026-12-07): an orchestrator thread watching a board for threads that
-// changed for the human (came to rest in the queue, asked a question, or handed over steps), and
-// expiry when its `for` runs out. Its formatters stayed in packages/server with no parser in
+// ---- THE WATCH HAIRLINES ---------------------------------------------------------------------------
+// A `frizzctl watch-board` (2026-12-07) or `frizzctl watch-thread` (2026-12-10): an orchestrator thread
+// following a board, or one other thread, woken when a thread there changes for the human, and once more
+// when the watch runs out. The board watch's formatters stayed in packages/server with no parser in
 // @frizz/shared until 2026-12-08, so every wake fell through to the raw-prose card and dumped its
 // `frizzctl thread` / `frizzctl steer` / `frizzctl watch-board drop` instructions at the operator.
 //
-// Changes wear an expandable hairline, like a monitor event: one changed thread names the board and
-// thread on a wide row (count alone on a narrow row, so the title is never squeezed to «»); several
-// threads give the count. Clicking opens the changed threads with clickable links and their summary,
-// dropping every agent-facing command. Expiry is a plain one-line hairline, like a lapsed PR watch.
+// A change is an expandable hairline that names the thread and says in the reader's words what it did:
+// `«Fix the resolver cache» asked you a question`, `You answered npm-otp on «Cut the 0.8.2 release»`. One
+// word beside the title (`Rested: «…»`, `«…» +1`) said nothing anyone could act on (maintainer
+// 2026-12-10: "a hairline that just says done is not useful", then "I just wanted you to have better
+// labels"). Clicking opens each changed thread as a link, the whole of what changed and the first line of
+// its newest message, and none of the commands addressed to the worker. The age stays off a narrow row,
+// where the title needs the room.
+
+/** One reading of a watch change: words before the thread's title, after it, or both. */
+type WatchPhrase = { lead?: string; tail?: string }
+
+/** What a watched thread did, from the server's detail (`watchChangeClauses` joined with "; "), for a
+ *  wide row and a narrow one. Both are short on purpose: a narrow row keeps its phrase to about 65px and a
+ *  wide one to about 120px, so the title beside it keeps about 90px on a 390px phone and on the narrowest
+ *  desktop column, where "Click to expand" and the age take the rest. The headline is the clause that
+ *  matters most to the human: a stuck thread first, then a rest and what it waits on, then what the human
+ *  did. */
+function watchNews(detail: string): { wide: WatchPhrase; narrow: WatchPhrase } {
+  const said = (wide: string, narrow = wide) => ({ wide: { tail: wide }, narrow: { tail: narrow } })
+  const clauses = detail.replace(/\.$/, "").split("; ")
+  const head = clauses.find((c) => c.startsWith("is stuck: ")) ?? clauses[0] ?? ""
+  if (head.startsWith("came to rest") || head.startsWith("is stuck: ")) {
+    // What a rest waits on, or why a stuck thread stopped, follows the clause's first colon.
+    const why = head.slice(head.indexOf(": ") + 2).replace(/^it /, "")
+    const asks = why.match(/^asks (a question|\d+ questions)/)
+    const steps = why.match(/^hands over (a step|\d+ steps)/)
+    if (why.startsWith("waits on a permission prompt")) return said("needs approval", "needs you")
+    if (why.startsWith("waits on a native question")) return said("asked a question", "asked you")
+    if (asks) return said(`asked ${asks[1]}`, "asked you")
+    if (steps) return said(`handed you ${steps[1]}`, "needs you")
+    if (why.startsWith("stopped on a usage limit")) return said("hit a usage limit", "hit a limit")
+    if (why.startsWith("stopped mid-turn")) return said("stopped mid-turn", "crashed")
+    if (why.startsWith("stopped on a provider error")) return said("hit an error", "errored")
+    if (why.includes("refused its sign-in")) return said("was signed out", "signed out")
+    if (why.startsWith("signed off done")) return said("signed off done", "is done")
+    if (why.startsWith("handed off to its parent")) return said("reported back", "reported")
+    if (why.startsWith("handed off a report")) return said("sent a report", "reported")
+    if (why.startsWith("parked")) return said("is parked")
+    if (why.startsWith("rested on its fence alone")) return said("had nothing new", "rested")
+    return said("came to rest", "rested")
+  }
+  const questions = clauses.filter((c) => c.startsWith("new question ")).length
+  if (questions) return said(`asked ${questions === 1 ? "a question" : `${questions} questions`}`, "asked you")
+  const steps = head.match(/^handed the human (a step|\d+ steps)/)
+  if (steps) return said(`handed you ${steps[1]}`, "needs you")
+  // What the human did has the human as its subject, so its words go before the title.
+  if (head.startsWith("the human answered")) return { wide: { lead: "You answered" }, narrow: { lead: "Answered" } }
+  if (head.startsWith("the human dismissed")) return { wide: { lead: "You dismissed" }, narrow: { lead: "You dismissed" } }
+  if (head.startsWith("the human wrote")) return { wide: { lead: "You wrote to" }, narrow: { lead: "Messaged" } }
+  if (head.startsWith("the human ticked")) return said("step ticked")
+  if (head.startsWith("it was snoozed")) return said("was snoozed", "snoozed")
+  if (head.startsWith("its snooze was lifted")) return said("woke early")
+  if (head.startsWith("was marked done")) return said("was marked done", "marked done")
+  if (head.startsWith("was reopened")) return said("was reopened", "reopened")
+  return said("changed")
+}
+
+/** A watch change's two readings, one shown at a time by the row's width. */
+function WatchNewsLabel({ title, narrow, wide, note }: { title: string; narrow: WatchPhrase; wide: WatchPhrase; note?: string }) {
+  return (
+    <>
+      <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
+        <DividerQuotedTitle lead={narrow.lead} title={title} tail={narrow.tail} leadStays />
+      </span>
+      <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
+        <DividerQuotedTitle lead={wide.lead} title={title} tail={wide.tail} note={note} leadStays />
+      </span>
+    </>
+  )
+}
+
 function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourceId?: string; at?: string }) {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   if (wake.kind === "expired") {
     const label = wake.all ? "Board watch expired on every board" : wake.board ? `Board watch expired on ${wake.board}` : "Board watch expired"
     return (
-      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={label} at={at}>
+      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={label} at={at} ageWideOnly>
         <span className={`min-w-0 truncate ${WAKE_DIVIDER_WIDE_ONLY}`}>{label}</span>
-        <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>Watch expired</span>
+        <span className={`flex min-w-0 items-center ${WAKE_DIVIDER_NARROW_ONLY}`}>
+          <span className="min-w-0 truncate">{wake.all ? "Every board" : wake.board ? `${wake.board} board` : "Board"}</span>
+          <span className="shrink-0">&nbsp;unwatched</span>
+        </span>
       </WakeDivider>
     )
   }
-  const count = `${wake.count} ${wake.count === 1 ? "thread" : "threads"}`
-  const only = wake.items.length === 1 && wake.count === 1 ? wake.items[0] : null
+  const first = wake.items[0]!
+  const news = watchNews(first.detail)
+  const more = wake.count - 1
   const boardSlug = wake.project ?? wake.board
-  // A watch over every board names each thread's own board; one board's names it once, in the lead.
-  const boardLabel = wake.all ? (only?.project ?? "All boards") : `${wake.board} board`
+  // Several threads name the first and how many more, and one board's wake names that board on a wide
+  // row; what each did, and each one's board on a wake from every board, is in the fold.
+  const several = { tail: `and ${more} more` }
   return (
     <div data-frizz-msg={sourceId} className="flex flex-col">
       <WakeDivider
@@ -625,19 +697,10 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
         ariaControls={bodyId}
         ariaLabel={`${open ? "Collapse" : "Expand"} board watch update on ${wake.all ? "every board" : wake.board}`}
       >
-        {/* Narrow, the thread by name and what it did, or the first one and how many more: "Board" named
-            nothing, and neither did "2 threads", which did not fit beside "expand" either. */}
-        <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
-          <DividerQuotedTitle title={wake.items[0]!.title} tail={only ? watchLead(only.detail).tail : `+${wake.count - 1}`} />
-        </span>
-        {only ? (
-          <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
-            <DividerQuotedTitle lead={`${boardLabel}:`} title={only.title} leadStays />
-          </span>
+        {more === 0 ? (
+          <WatchNewsLabel title={first.title} narrow={news.narrow} wide={news.wide} />
         ) : (
-          <span className={`min-w-0 truncate ${WAKE_DIVIDER_WIDE_ONLY}`}>
-            {`${wake.all ? "All boards" : boardLabel} — ${count} changed`}
-          </span>
+          <WatchNewsLabel title={first.title} narrow={several} wide={several} note={wake.all ? undefined : `on ${wake.board}`} />
         )}
         <DividerHint open={open} wideOnly />
       </WakeDivider>
@@ -661,54 +724,22 @@ function BoardWatchDivider({ wake, sourceId, at }: { wake: BoardWatchWake; sourc
   )
 }
 
-// ---- THE THREAD-WATCH HAIRLINE ---------------------------------------------------------------------
-// A `frizzctl watch-thread` (2026-12-10): this thread follows ONE other thread and is woken when that one
-// rests, signs off, asks, gets stuck, is moved by the human or is archived. The hairline says which, with
-// the thread's title; clicking opens a link to it, what changed, and the first line of its newest
-// message. The commands addressed to the worker are never drawn. Expiry and a deleted thread are plain
-// one-line hairlines, like a board watch's expiry.
-
-/** What one watch change says, from its detail: the wide row's lead (`Done: «title»`) and the narrow row's
- *  outcome after the title (`«title» done`). The narrow row names the THREAD first: its outcome alone
- *  (`Done · expand`) said what happened to no thread in particular (maintainer 2026-12-10). Shared by the
- *  thread watch and a board watch's single-thread wake. */
-function watchLead(detail: string): { wide: string; tail: string } {
-  const lead = (wide: string, tail = wide.toLowerCase()) => ({ wide, tail })
-  if (/signed off done/.test(detail)) return lead("Done")
-  if (/came to rest/.test(detail)) return lead("Rested")
-  if (/is stuck/.test(detail)) return lead("Stuck")
-  if (/^new question/.test(detail)) return lead("Asked")
-  if (/^handed the human/.test(detail)) return lead("Steps")
-  if (/^the human (answered|dismissed)/.test(detail)) return lead("Answered")
-  if (/^the human wrote/.test(detail)) return lead("Replied")
-  if (/^the human ticked/.test(detail)) return lead("Step ticked", "ticked")
-  if (/^it was snoozed|^its snooze/.test(detail)) return lead("Snoozed")
-  if (/^was reopened/.test(detail)) return lead("Reopened")
-  if (/^was marked done/.test(detail)) return lead("Marked done")
-  return lead("Changed")
-}
-
 function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sourceId?: string; at?: string }) {
   const [open, setOpen] = useState(false)
   const bodyId = useId()
   if (wake.kind !== "changes") {
-    const label = wake.kind === "expired" ? "Thread watch expired on" : "Watched thread deleted:"
+    const expired = wake.kind === "expired"
     return (
-      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={`${label} ${wake.title}`} at={at} ageWideOnly={wake.kind === "gone"}>
-        <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
-          <DividerQuotedTitle lead={label} title={wake.title} leadStays />
-        </span>
-        {wake.kind === "expired" ? (
-          <span className={`min-w-0 truncate ${WAKE_DIVIDER_NARROW_ONLY}`}>Watch expired</span>
-        ) : (
-          <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
-            <DividerQuotedTitle title={wake.title} tail="deleted" />
-          </span>
-        )}
+      <WakeDivider icon={Eye} sourceId={sourceId} marker="event" ariaLabel={`${expired ? "Thread watch expired on" : "Watched thread deleted:"} ${wake.title}`} at={at} ageWideOnly>
+        <WatchNewsLabel
+          title={wake.title}
+          narrow={{ tail: expired ? "unwatched" : "deleted" }}
+          wide={expired ? { lead: "Thread watch expired on" } : { lead: "Watched thread", tail: "was deleted" }}
+        />
       </WakeDivider>
     )
   }
-  const lead = watchLead(wake.detail)
+  const news = watchNews(wake.detail)
   const href = wake.project ? `${projectHref(wake.project)}/thread/${wake.slug}` : threadLinkHref(wake.slug)
   return (
     <div data-frizz-msg={sourceId} className="flex flex-col">
@@ -722,12 +753,7 @@ function ThreadWatchDivider({ wake, sourceId, at }: { wake: ThreadWatchWake; sou
         ariaControls={bodyId}
         ariaLabel={`${open ? "Collapse" : "Expand"} thread watch update on ${wake.title}`}
       >
-        <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_NARROW_ONLY}`}>
-          <DividerQuotedTitle title={wake.title} tail={lead.tail} />
-        </span>
-        <span className={`flex min-w-0 items-center gap-1 ${WAKE_DIVIDER_WIDE_ONLY}`}>
-          <DividerQuotedTitle lead={`${lead.wide}:`} title={wake.title} leadStays />
-        </span>
+        <WatchNewsLabel title={wake.title} narrow={news.narrow} wide={news.wide} />
         <DividerHint open={open} wideOnly />
       </WakeDivider>
       <Fold open={open} id={bodyId}>
