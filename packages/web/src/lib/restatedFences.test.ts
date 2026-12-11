@@ -185,4 +185,19 @@ test("historical stretches deduplicate repeated same-stretch steps cards too, wh
     { ...say("Thanks."), signOff: true },
   ]
   assert.deepEqual([...restingStatement(acrossHuman, 5, undefined, false).restated], [])
+
+  // Rigor with collapsing (`doneTurnStart`): a pre-`done` steps sign-off folded by collapsing yields to a
+  // visible post-`done` sign-off carrying the same steps in the same stretch.
+  const doneThenReopen = [
+    { role: "user", text: "Handle Justworks." },
+    { ...say(`First.\n\n${fence(STEPS)}`), signOff: true },
+    { role: "assistant", kind: "event", boundary: "rest", text: "Agent rested" },
+    { ...say("Done.\n\n```done\n- Shipped.\n```"), signOff: true },
+    { role: "assistant", kind: "event", boundary: "rest", text: "Agent rested" },
+    wake("Peer steer: reverted"),
+    { ...say(`Reopened.\n\n${fence(STEPS)}`), signOff: true },
+    { role: "user", text: "Done" },
+    { ...say("Thanks."), signOff: true },
+  ]
+  assert.deepEqual([...restingStatement(doneThenReopen, 8, undefined, false).restated], [1])
 })

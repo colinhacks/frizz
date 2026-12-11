@@ -24,7 +24,7 @@ import { type AskedQuestion, mayHoldQuestionFence, questionFenceBlocks, question
 import { isHumanTurn } from "./messagePresentation.ts"
 import { type AnchorMessage, questionsByAnchor, restEnd } from "./questionAnchor.ts"
 import { type MessageSegment, parseQuestionBlock, questionFenceIdsIn, splitQuestionBlocks } from "./questionBlocks.ts"
-import { stretchBounds } from "./stretchFolds.ts"
+import { keptSignOffIndices, stretchBounds } from "./stretchFolds.ts"
 
 /** The rest a question's anchor closes: the index of its first message — the one after the previous
  *  human turn — or 0 for an anchor above the loaded window, whose rest is off the page entirely. */
@@ -288,13 +288,22 @@ export function markerIdsIn(text: string): string[] {
  *  meantime"). From 2026-11-10 it was live in every message of the stretch naming it, which drew each
  *  re-listing as another live card; 2026-11-11 answered both reports at the source instead — the re-listing
  *  is refused, and the newest sign-off is complete and the only message of the stretch left unfolded. */
+export interface StretchSignOffOpts {
+  /** Precomputed kept sign-off indices (lib/stretchFolds keptSignOffIndices) so collapsing, placement,
+   *  and deduplication share one reading. Computed from `messages` and `closedOnly` when omitted. */
+  keptSignOffs?: ReadonlySet<number>
+  closedOnly?: (i: number) => boolean
+}
+
 export function placeQuestions<Q extends Pick<RegisteredQuestionView, "id"> & { askedAt: string; spec?: AskedQuestion }>(
   messages: readonly AnchorMessage[],
   questions: readonly Q[],
+  opts?: StretchSignOffOpts,
 ): QuestionPlacement<Q> {
   const placed = new Map<number, Q[]>()
   const placedIds = new Set<string>()
   if (questions.length === 0) return { placed, placedIds }
+  const kept = opts?.keptSignOffs ?? keptSignOffIndices(messages, opts?.closedOnly)
   // One parse per marker-bearing message, however many questions are open.
   const markersAt = new Map<number, string[]>()
   const markersOf = (i: number): string[] => {
@@ -321,11 +330,9 @@ export function placeQuestions<Q extends Pick<RegisteredQuestionView, "id"> & { 
         humanSince = false
       }
       if (stretch.length === 0) continue
-      // The FIRST sign-off of the stretch naming it (where the setup prose lives), or the first naming when
-      // no sign-off of the stretch does. Aligned with `stretchFolds` (since 2026-11-16 every sign-off in a
-      // stretch stays visible): an automation wake's follow-up sign-off in the same stretch must not steal the
-      // card out of the write-up that introduced it or duplicate it back-to-back.
-      const signed = stretch.filter((i) => messages[i].signOff === true)
+      // The FIRST kept sign-off of the stretch naming it (aligned with lib/stretchFolds keptSignOffIndices —
+      // honoring both `closedOnly` and `doneTurnStart`), or the first naming when no kept sign-off does.
+      const signed = stretch.filter((i) => kept.has(i))
       const at = signed.length > 0 ? signed[0] : stretch[0]
       const here = placed.get(at)
       if (here) here.push(q)
@@ -339,12 +346,13 @@ export function placeQuestions<Q extends Pick<RegisteredQuestionView, "id"> & { 
 /** Question row ids that should NOT draw a card in each message — keyed by message index (absent on
  *  messages that suppress nothing, preserving Message's memo boundary).
  *
- *  Aligns question rendering with collapsing (`stretchBounds` from lib/stretchFolds):
+ *  Aligns question rendering with collapsing (`stretchBounds` + `keptSignOffIndices` from lib/stretchFolds):
  *  1. Within ONE stretch (between human turns — separated only by automation wakes), each question row has
- *     ONE canonical slot: the FIRST kept sign-off in that stretch naming it (or the first naming in the
- *     stretch when no kept sign-off does). Every other naming of the same row inside that SAME stretch is
- *     suppressed, so two visible back-to-back sign-offs never draw the same card twice. Across a human turn
- *     (a different stretch), each stretch computes its own slot independently.
+ *     ONE canonical slot: the FIRST kept sign-off in that stretch naming it (honoring `closedOnly` and
+ *     `doneTurnStart`), or the first naming in the stretch when no kept sign-off does. Every other naming
+ *     of the same row inside that SAME stretch is suppressed, so two visible back-to-back sign-offs never
+ *     draw the same card twice and a folded pre-`done` or withdrawn sign-off never suppresses a visible one.
+ *     Across a human turn (a different stretch), each stretch computes its own slot independently.
  *  2. An `id:`-only reference (`form === "ref"`) stamped AFTER the row was already answered (`settledAt`)
  *     is always suppressed: the question is already closed and answered above, so drawing a read-only
  *     `Answered` copy below the `Answers` bubble only repeats it. */
@@ -353,10 +361,11 @@ export function suppressedQuestionIdsByMessage<
 >(
   messages: readonly AnchorMessage[],
   rows: readonly Q[] | undefined,
-  closedOnly?: (i: number) => boolean,
+  opts?: StretchSignOffOpts,
 ): Map<number, ReadonlySet<string>> {
   const out = new Map<number, Set<string>>()
   if (!rows?.length || messages.length === 0) return out
+  const kept = opts?.keptSignOffs ?? keptSignOffIndices(messages, opts?.closedOnly)
   const add = (at: number, rowId: string) => {
     let set = out.get(at)
     if (!set) out.set(at, (set = new Set()))
@@ -396,7 +405,7 @@ export function suppressedQuestionIdsByMessage<
     }
     for (const [rowId, indices] of namings) {
       if (indices.length <= 1) continue
-      const signed = indices.filter((i) => messages[i].signOff === true && !closedOnly?.(i))
+      const signed = indices.filter((i) => kept.has(i))
       const home = signed.length > 0 ? signed[0] : indices[0]
       for (const i of indices) {
         if (i !== home) add(i, rowId)

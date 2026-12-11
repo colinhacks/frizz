@@ -20,12 +20,12 @@
 // Only since the human last came in. Before that, an earlier card answers an earlier message, and a step
 // handed again later is a second attempt, not a copy.
 
-import { awaitingFenceTitle, awaitingSteps, type AwaitingHint, type ThreadView } from "@frizz/shared"
+import { awaitingFenceTitle, awaitingSteps, type AwaitingHint, type DoneRegistrationLike, type ThreadView } from "@frizz/shared"
 import { restingCardWins } from "../components/runtimeStatusRung.ts"
 import { awaitingDefersToQuestions, awaitingProseBlock, showsRestingCard } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn, type HumanTurnLike } from "./messagePresentation.ts"
-import { stretchBounds } from "./stretchFolds.ts"
+import { keptSignOffIndices, stretchBounds } from "./stretchFolds.ts"
 
 export interface FenceLike {
   body: string
@@ -150,10 +150,12 @@ export function restOf(thread: ThreadView | undefined, running: boolean): { fenc
  *  - If both carry the EXACT same steps, the first visible sign-off keeps the card (aligned with
  *    `stretchFolds` and `suppressedQuestionIdsByMessage`), and the later repeat hides its duplicate card. */
 export function restatedStepsInStretches(
-  messages: readonly (HumanTurnLike & { text: string; signOff?: boolean; fenceRefused?: boolean })[],
+  messages: readonly (HumanTurnLike & DoneRegistrationLike & { text: string; signOff?: boolean; fenceRefused?: boolean })[],
   skipStretchEndingAt?: number,
+  keptSignOffs?: ReadonlySet<number>,
 ): ReadonlySet<number> {
   const out = new Set<number>()
+  const keptSet = keptSignOffs ?? keptSignOffIndices(messages)
   for (const { start, end } of stretchBounds(messages)) {
     if (skipStretchEndingAt !== undefined && skipStretchEndingAt > start && skipStretchEndingAt <= end) continue
     const entries: { i: number; signOff: boolean; fences: FenceLike[] }[] = []
@@ -161,11 +163,11 @@ export function restatedStepsInStretches(
       const m = messages[i]
       if (m.role !== "assistant" || m.kind || m.fenceRefused || !m.text.includes("```awaiting")) continue
       const fences = splitFenceBlocks(m.text).flatMap((s) => (s.kind === "fence" && s.fenceKind === "awaiting" && awaitingSteps(s.hints).length > 0 ? [s] : []))
-      if (fences.length > 0) entries.push({ i, signOff: m.signOff === true, fences })
+      if (fences.length > 0) entries.push({ i, signOff: keptSet.has(i), fences })
     }
     if (entries.length <= 1) continue
     // Walk pairs in order: a strict superset later hides the earlier subset; an exact repeat keeps the first
-    // sign-off (or first entry if none is a sign-off) and hides later copies.
+    // kept sign-off (aligned with lib/stretchFolds keptSignOffIndices) and hides later copies.
     const kept: typeof entries = []
     for (const entry of entries) {
       let hidden = false
@@ -194,10 +196,11 @@ export function restatedStepsInStretches(
 }
 
 export function restingStatement(
-  messages: readonly (HumanTurnLike & { text: string; keptSignOff?: "newest" | "earlier"; signOff?: boolean; fenceRefused?: boolean })[],
+  messages: readonly (HumanTurnLike & DoneRegistrationLike & { text: string; keptSignOff?: "newest" | "earlier"; signOff?: boolean; fenceRefused?: boolean })[],
   cut: number,
   fence: FenceLike | undefined,
   cardWins: boolean,
+  keptSignOffs?: ReadonlySet<number>,
 ): { restated: ReadonlySet<number>; handoff: string | undefined } {
   const card = restingCardFence(messages, cut, fence)
   const carried = card !== fence
@@ -205,7 +208,7 @@ export function restingStatement(
     ? (carried ? new Set([cut]) : restatedByRestingCard(messages, cut, fence))
     : restatedByRestingCard(messages, cut, card)
   const activeStepsRest = card !== undefined && awaitingSteps(card.hints).length > 0 ? cut : undefined
-  const historical = restatedStepsInStretches(messages, activeStepsRest)
+  const historical = restatedStepsInStretches(messages, activeStepsRest, keptSignOffs)
   if (historical.size === 0) return { restated: liveRestated, handoff: cardWins && carried ? card?.body : undefined }
   const merged = new Set(liveRestated)
   for (const i of historical) merged.add(i)

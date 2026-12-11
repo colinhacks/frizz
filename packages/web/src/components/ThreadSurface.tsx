@@ -21,6 +21,7 @@ import { useSendNowKey } from "../lib/sendNowKey.ts"
 import { ComposerSendContext, SendScopeContext, useComposerSendHandle, useComposerSendPresent, useSendScope, type SendScope } from "../lib/sendScope.tsx"
 import { settledQuestionPositions, type SettledPlacement } from "../lib/settledQuestions.ts"
 import { latestSignOffs, restingDoneIndex, stretchSignOffs } from "../lib/signOffs.ts"
+import { keptSignOffIndices } from "../lib/stretchFolds.ts"
 import { stepsDoneReplies, type StepsReply } from "../lib/stepsAnswer.ts"
 import { replaceEqualDeep } from "@tanstack/react-query"
 import { QueueDismissContext, QueuedRunContext, RestSnoozeInBarContext, ThreadSlugContext, type RestSnoozeInBar, type SurfaceExit } from "../lib/threadContexts.ts"
@@ -370,26 +371,33 @@ export function useThreadSurface(source: ThreadSurfaceSource, options: ThreadSur
   // own answer, so under a snooze, a fault or a frozen ask every fence keeps a card of its own.
   const rest = useMemo(() => restOf(thread, running), [thread, running])
   const restingShown = rest.cardWins
-  // One card for one wait: a re-rest on the same title with no words of its own carries the sign-off's body
-  // down into the resting card, and the sign-off joins the fences the card restates (lib/restatedFences).
-  const { restated, handoff: restingHandoff } = useMemo(() => restingStatement(messages, awaitingCut, rest.fence, rest.cardWins), [messages, awaitingCut, rest.fence, rest.cardWins])
   const doneIdx = useMemo(() => (running ? -1 : restingDoneIndex(messages, lastAgentIdx, lastHumanTurnIndex(messages))), [running, messages, lastAgentIdx])
   const fencesLive = questionFencesLive(thread?.spawnedAt)
   const closedSpecs = useClosedQuestionSpecs(thread)
   // Two values go to EVERY message whole; the rest are maps a message reads its own entry of.
   const fenceQuestions = useSameWhileEqual(useFenceQuestions(fencesLive, openQuestions, settledQuestions, thread, closedSpecs), sameItems)
+  // One kept-sign-off reading shared with collapsing (lib/stretchFolds keptSignOffIndices), honoring both
+  // `closedOnly` and `doneTurnStart` so placement, question dedup, and steps dedup never disagree with folds.
+  const closedOnly = useMemo(
+    () => (fenceQuestions ? (i: number) => namesOnlyClosedQuestions(messages[i], fenceQuestions) : undefined),
+    [messages, fenceQuestions],
+  )
+  const keptSignOffs = useMemo(() => keptSignOffIndices(messages, closedOnly), [messages, closedOnly])
+  // One card for one wait: a re-rest on the same title with no words of its own carries the sign-off's body
+  // down into the resting card, and the sign-off joins the fences the card restates (lib/restatedFences).
+  const { restated, handoff: restingHandoff } = useMemo(
+    () => restingStatement(messages, awaitingCut, rest.fence, rest.cardWins, keptSignOffs),
+    [messages, awaitingCut, rest.fence, rest.cardWins, keptSignOffs],
+  )
   const shadowedByMessage = useShared(useMemo(() => registeredStandingAt(messages, openQuestions), [messages, openQuestions]), shareLists)
-  const placedNow = useMemo(() => placeQuestions(messages, openQuestions), [messages, openQuestions])
+  const placedNow = useMemo(() => placeQuestions(messages, openQuestions, { keptSignOffs }), [messages, openQuestions, keptSignOffs])
   const placed = useShared(placedNow.placed, shareLists)
   const placement = useMemo(() => ({ ...placedNow, placed }), [placedNow, placed])
-  const settledNow = useMemo(() => settledQuestionPositions(messages, settledQuestions), [messages, settledQuestions])
+  const settledNow = useMemo(() => settledQuestionPositions(messages, settledQuestions, { closedOnly }), [messages, settledQuestions, closedOnly])
   const settledPlaced = useShared(settledNow.placed, shareLists)
   const settledPlacement = useMemo(() => ({ ...settledNow, placed: settledPlaced }), [settledNow, settledPlaced])
   const suppressedQuestionIds = useShared(
-    useMemo(
-      () => suppressedQuestionIdsByMessage(messages, fenceQuestions, fenceQuestions ? (i) => namesOnlyClosedQuestions(messages[i], fenceQuestions) : undefined),
-      [messages, fenceQuestions],
-    ),
+    useMemo(() => suppressedQuestionIdsByMessage(messages, fenceQuestions, { keptSignOffs }), [messages, fenceQuestions, keptSignOffs]),
     (prev, next) => shareMap(prev, next, (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x))),
   )
   const paired = useShared(useMemo(() => pairAllAnswers(messages), [messages]), replaceEqualDeep)

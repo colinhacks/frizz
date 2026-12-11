@@ -37,7 +37,7 @@ import { splitFenceBlocks } from "./fenceBlocks.ts"
 
 export interface SignOffMsgLike {
   role: string
-  text: string
+  text?: string
   signOff?: boolean
   wake?: boolean
   queued?: boolean
@@ -49,7 +49,7 @@ const delivered = (m: SignOffMsgLike) => m.role === "user" && !m.queued
 
 // Frizz's own reminder to sign off (scheduler SOURCE 9), read by its opening marker as parseRecurringPrompt
 // reads it.
-const isSignOffNudge = (m: SignOffMsgLike) => m.wake === true && m.text.trimStart().startsWith(SIGNOFF_NUDGE_MARKER)
+const isSignOffNudge = (m: SignOffMsgLike) => m.wake === true && (m.text ?? "").trimStart().startsWith(SIGNOFF_NUDGE_MARKER)
 
 /** The NEWEST sign-off after `from` (the human's last turn), oldest first, as the messages it spans: the
  *  newest marked message, the write-up it is an afterword to in its own turn (the server marks both, server
@@ -95,7 +95,7 @@ export function stretchSignOffs(messages: readonly SignOffMsgLike[], from: numbe
   return out
 }
 
-const carriesDone = (m: SignOffMsgLike) => splitFenceBlocks(m.text).some((s) => s.kind === "fence" && s.fenceKind === "done")
+const carriesDone = (m: SignOffMsgLike) => splitFenceBlocks(m.text ?? "").some((s) => s.kind === "fence" && s.fenceKind === "done")
 
 /** The first message of the newest turn after `from`, up to `to`, that signed off done: a sign-off on a
  *  ```done fence, or a completed `frizzctl done` (shared carriesDoneRegistration). -1 when none did. Every

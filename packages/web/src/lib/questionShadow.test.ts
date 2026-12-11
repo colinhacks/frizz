@@ -411,6 +411,22 @@ test("suppressedQuestionIdsByMessage deduplicates within one stretch, preserves 
   const supAfter = suppressedQuestionIdsByMessage(afterAnswer, [settledRow])
   assert.equal(supAfter.get(1), undefined, "the asking card stays visible")
   assert.deepEqual([...(supAfter.get(3) ?? [])], [FENCED_ROW.id], "post-answer id: ref draws no duplicate Answered card")
+
+  // Rigor with collapsing (`doneTurnStart`): a pre-`done` sign-off folded by `stretchFoldRanges` does NOT
+  // claim the stretch's slot over a visible post-`done` sign-off naming the same question.
+  const doneThenReopen = [
+    ASKED[0],
+    { ...ASKED[1], signOff: true },
+    { role: "assistant", kind: "event", boundary: "rest", text: "Agent rested" },
+    { role: "assistant", at: at(7), signOff: true, text: "All landed.\n\n```done\n- Shipped.\n```" },
+    { role: "assistant", kind: "event", boundary: "rest", text: "Agent rested" },
+    STEER,
+    { ...RECAP, at: at(10), signOff: true },
+  ]
+  assert.deepEqual([...placeQuestions(doneThenReopen, [FENCED_ROW]).placed.keys()], [6], "placeQuestions picks the visible post-done sign-off")
+  const supDone = suppressedQuestionIdsByMessage(doneThenReopen, [FENCED_ROW])
+  assert.equal(supDone.get(6), undefined, "the visible post-done sign-off keeps its card")
+  assert.deepEqual([...(supDone.get(1) ?? [])], [FENCED_ROW.id], "the folded pre-done sign-off yields the slot")
 })
 
 test("the human's next turn ends the hold: a reference after it takes the card", () => {

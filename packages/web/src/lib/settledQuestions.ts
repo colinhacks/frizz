@@ -79,6 +79,7 @@ export type SettledAnchorMessage = AnchorMessage & { queued?: boolean }
 export function settledQuestionPositions<S extends SettledPositionable>(
   messages: readonly SettledAnchorMessage[],
   settled: readonly S[],
+  opts?: { closedOnly?: (i: number) => boolean },
 ): SettledPlacement<S> {
   const placed = new Map<number, S[]>()
   const anchored = new Map<number, S[]>()
@@ -102,7 +103,7 @@ export function settledQuestionPositions<S extends SettledPositionable>(
     const cut = Number.isFinite(settledAtMs) ? prefixLength(messages, settledAtMs) : landedLength(messages)
     if (cut === 0) continue
     const prefix = messages.slice(0, cut)
-    const placement = placeQuestions(prefix, batch)
+    const placement = placeQuestions(prefix, batch, opts)
     for (const [at, group] of placement.placed) add(placed, at, group)
     const unplaced = batch.filter((s) => !placement.placedIds.has(s.id))
     for (const [anchor, group] of questionsByAnchor(prefix, unplaced)) {

@@ -59,7 +59,8 @@ export interface FoldRange {
 /** Says something to the human: an agent message with prose outside its signal fences (a bare park
  *  fence says nothing). */
 function hasWords(m: FoldMsg): boolean {
-  return m.role === "assistant" && !m.kind && m.text.trim() !== "" && splitFenceBlocks(m.text).some((s) => s.kind === "prose")
+  const text = m.text ?? ""
+  return m.role === "assistant" && !m.kind && text.trim() !== "" && splitFenceBlocks(text).some((s) => s.kind === "prose")
 }
 
 /** One stretch: the human turn that opens it (-1 when the page opens mid-stretch, its opener further up)
@@ -78,6 +79,35 @@ export function stretchBounds(messages: readonly HumanTurnLike[]): Stretch[] {
   return starts.map((start, k) => ({ start, end: k + 1 < starts.length ? starts[k + 1] - 1 : messages.length - 1 }))
 }
 
+/** The sign-offs a stretch KEEPS IN VIEW, oldest first — the single source of truth shared by collapsing
+ *  (`stretchFoldRanges`), question placement (`placeQuestions`), same-stretch question deduplication
+ *  (`suppressedQuestionIdsByMessage`), and historical `steps:` deduplication (`restatedStepsInStretches`).
+ *  Drops earlier sign-offs whose questions were all withdrawn (`closedOnly`, once a later sign-off follows)
+ *  and every sign-off before the stretch's `done` turn (`doneTurnStart`). */
+export function keptStretchSignOffs(
+  messages: readonly FoldMsg[],
+  stretch: Stretch,
+  closedOnly?: (i: number) => boolean,
+): number[] {
+  const signOffs = stretchSignOffs(messages.slice(0, stretch.end + 1), stretch.start, closedOnly)
+  // Once the stretch signed off done, its sign-offs from that turn on (lib/signOffs doneTurnStart).
+  const done = doneTurnStart(messages, stretch.start, stretch.end)
+  const sinceDone = done < 0 ? [] : signOffs.filter((i) => i >= done)
+  return sinceDone.length > 0 ? sinceDone : signOffs
+}
+
+/** Every sign-off index kept in view across all stretches of `messages`. */
+export function keptSignOffIndices(
+  messages: readonly FoldMsg[],
+  closedOnly?: (i: number) => boolean,
+): Set<number> {
+  const out = new Set<number>()
+  for (const stretch of stretchBounds(messages)) {
+    for (const i of keptStretchSignOffs(messages, stretch, closedOnly)) out.add(i)
+  }
+  return out
+}
+
 /** Every range to fold, oldest first. A page that opens mid-stretch folds that stretch too: its sign-offs
  *  still answer the human's message, which is only further up. `closedOnly(i)`: message `i` names
  *  questions and every one was withdrawn or dismissed (lib/signOffs stretchSignOffs). */
@@ -85,11 +115,7 @@ export function stretchFoldRanges(messages: readonly FoldMsg[], opts: { running:
   const stretches = stretchBounds(messages)
   const out: FoldRange[] = []
   stretches.forEach(({ start, end }, k) => {
-    const signOffs = stretchSignOffs(messages.slice(0, end + 1), start, opts.closedOnly)
-    // Once the stretch signed off done, its sign-offs from that turn on (lib/signOffs doneTurnStart).
-    const done = doneTurnStart(messages, start, end)
-    const sinceDone = done < 0 ? [] : signOffs.filter((i) => i >= done)
-    const kept = sinceDone.length > 0 ? sinceDone : signOffs
+    const kept = keptStretchSignOffs(messages, { start, end }, opts.closedOnly)
     if (kept.length === 0) {
       // Typed past with no sign-off in it: the lead, then one hairline over the rest (see the header).
       if (k + 1 === stretches.length) return
