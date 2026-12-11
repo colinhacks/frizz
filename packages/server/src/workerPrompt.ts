@@ -1195,6 +1195,25 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 //     about 200 KB, on the command line and on stdin alike (its result line reports the input tokens), so
 //     the full context could not be replayed. A two-item set often stays two cards (Sonnet, 3 of 3), which
 //     is a fair reading and was left alone.
+//
+// MEASURED AND LEFT ALONE (2026-12-11), so nobody repeats it. Asked for other gaps of the `multi` kind, a
+// read of every question since 2026-11-15 found none in the grammar:
+//   - `prefill` is in no stored question because it is a week old (2026-12-04), not because it is untaught:
+//     under this contract Neon, Sonnet and Opus each gave a several-value ask a `prefill` form in every run
+//     (22 of 22), and an example added for it changed nothing, so it was not kept.
+//   - `danger`, `when:`, `detail`, `text` and `secret` are all in use, and the 13 `danger` cards were each
+//     an act that could not be taken back (a deletion, a payment, a public push).
+//   - Of the option cards the maintainer answered, he clicked 74% of Opus's, 84% of Neon's and 84% of Fable's,
+//     and typed a reply to the rest. Those 477 typed replies, read one by one: 26% named a listed option
+//     and added a note (the card worked), 24% could not be judged from the card (a term the worker coined,
+//     no numbers or example, a claim with nothing behind it), 18% wanted an option that was not listed, 12%
+//     rejected the premise, 7% said not to ask, 5% wanted several options together (the `multi` rule
+//     above) and 3% were a value to type. The second, third and fourth are what the self-contained,
+//     own-vocabulary and recommendation rules already ask for; nothing mechanical marks those cards. One
+//     with no context was no likelier to be typed at than one with (20% of the could-not-judge cards had
+//     none, against 34% of the clicked ones), so "the context is optional" stays.
+//   - A typed reply that asks something back was followed by the same decision on a new card 58% of the time,
+//     and that card was then clicked more often than not (35 of 64), so re-asking was left as it is.
 const QUESTIONS =`## Questions for the human
 
 You run under a dashboard, not a live chat, so a question is a ROW the human still owes an answer to,
