@@ -116,17 +116,20 @@ test("the contract teaches the structured question fence, and none of the gramma
   for (const backend of ["claude", "codex", "acp"] as const) {
     const prompt = buildWorkerPrompt(backend)
     const c = prompt.replace(/\s+/g, " ")
-    // Every fence in the contract is one a worker could copy, so every one must READ: six asks of every
+    // Every fence in the contract is one a worker could copy, so every one must READ: seven asks of every
     // kind the examples need, one follow-up, and the reference form.
     const reads = questionFenceBlocks(prompt).map((b) => b.read)
     assert.deepEqual(reads.filter((r) => r.form === "invalid"), [], backend)
-    assert.deepEqual(reads.map((r) => r.form), ["ask", "ask", "ask", "ask", "ask", "ask", "ref"], backend)
+    assert.deepEqual(reads.map((r) => r.form), ["ask", "ask", "ask", "ask", "ask", "ask", "ask", "ref"], backend)
     const asked = questionFencesIn(prompt)
     // …and they assemble as one message would: the `when:` follow-up hangs on its parent's option.
     assert.deepEqual(asked.faults, [], backend)
     assert.ok(reads.some((r) => r.form === "ask" && r.spec.secret), `${backend}: the examples show a secret`)
     // A free-text ask is shown too: with a table row and no example, a model asked for a name in prose.
     assert.ok(reads.some((r) => r.form === "ask" && !r.spec.secret && !r.spec.options), `${backend}: the examples show a text question`)
+    // And a `multi`: while every option example was a `choice`, a set the human could take any part of
+    // came back as a `choice` with a "Both" option (2026-12-11; the measurements are beside QUESTIONS).
+    assert.ok(reads.some((r) => r.form === "ask" && r.spec.kind === "multi"), `${backend}: the examples show a multi`)
     // The grammar's moving parts, each taught where a worker reads it.
     assert.match(c, /every value is read VERBATIM to the end of its line/)
     assert.match(c, /Below the `---` is the question's CONTEXT/)
