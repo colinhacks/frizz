@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
 import { carriesNetworkResumeWake } from "@frizz/shared"
-import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker } from "@frizz/shared"
+import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -1486,6 +1486,7 @@ function dropForkInheritance(state: TailState): void {
   // The copy's last fence too: the fork's first message would otherwise settle its `steps:` onto the
   // fork's list as owed (settleHumanSteps).
   state.lastFence = undefined
+  state.lastAssistantMarked = false
   state.handoffAt = undefined
   state.stepsDoneAt = undefined
   state.pendingAsk = undefined
@@ -1792,6 +1793,12 @@ function signsOffWithFence(text: string): boolean {
 /** Fold one assistant text into the two readings a rest takes from it: whether it says nothing new (the
  *  fence alone, or the standing sign-off's fence again), and, when it is a new sign-off, its fence as the
  *  one a later rest would have to repeat. */
+/** Does this assistant text carry the worker's sign-off marker on a line of its own, with words besides
+ *  it? `said` is the text with the marker stripped. The marker alone says nothing to hand off. */
+function markedSignOff(raw: string, said: string): boolean {
+  return carriesSignOffMarker(raw) && said.trim().length > 0
+}
+
 function noteAssistantSignOff(state: FoldState, text: string): void {
   state.lastAssistantFenceAlone = signalFenceAlone(text) || restatesSignOff(text, state.signOffFence)
   if (!state.lastAssistantFenceAlone && signsOffWithFence(text)) state.signOffFence = signalFenceText(text)
@@ -3289,6 +3296,7 @@ export function applyRecord(state: TailState, rec: Record): void {
       // Read as the human reads it: the worker's sign-off marker is plumbing (shared sign-off-marker.ts),
       // never the preview's first line, and a marked re-listing is still the re-listing.
       const said = stripSignOffMarker(raw)
+      state.lastAssistantMarked = markedSignOff(raw, said)
       setAssistantPreview(state, said)
       // Track whether THIS (now the latest) assistant text carries an unanswered question fence.
       state.lastAssistantHasQuestion = hasQuestionBlock(said)
@@ -3343,6 +3351,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // too, so it is only the first gate. The question asks the narrower one below the row-order key.
     state.lastAssistantAllDone = false
     state.lastAssistantFenceAlone = false
+    state.lastAssistantMarked = false
     state.lastAssistantFencesOnly = false
     // Whatever kind of turn this is, the worker now holds its text: a wake's token in it is that wake arriving.
     noteWakeTokens(state, userMessageText(rec.message?.content))
@@ -3425,6 +3434,7 @@ export function applyRecord(state: TailState, rec: Record): void {
 // backend fences only on the final message; a codex `commentary` block must never excuse the thread).
 function applyFinalText(state: FoldState, raw: string): void {
   const text = stripSignOffMarker(raw)
+  state.lastAssistantMarked = markedSignOff(raw, text)
   setAssistantPreview(state, text)
   state.lastAssistantHasQuestion = hasQuestionBlock(text)
   state.lastAssistantAllDone = saysAllDone(text)
@@ -3559,6 +3569,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.strayFence = undefined
       state.lastAssistantAllDone = false
       state.lastAssistantFenceAlone = false
+      state.lastAssistantMarked = false
       state.lastAssistantFencesOnly = false
       state.lastAssistantHasQuestion = false
       if (typeof ev.at === "string") state.lastAssistantAt = ev.at
@@ -3641,6 +3652,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.turn = "in-flight"
       state.lastAssistantAllDone = false
       state.lastAssistantFenceAlone = false
+      state.lastAssistantMarked = false
       state.lastAssistantFencesOnly = false
       settleHumanSteps(state, ev.text ?? "")
       if (!ev.synthetic) noteHumanTurnForSignOff(state, ev.text ?? "")
@@ -7426,7 +7438,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------

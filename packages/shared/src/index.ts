@@ -4819,6 +4819,10 @@ export const ThreadView = z.object({
   // human, whose sign-off before still stands. A thread a standing card keeps in the queue rests this way
   // at every wake it handles quietly, so a board watch (board-watch.ts) does not report the rest itself.
   restFenceAlone: z.literal(true).optional(),
+  // True when that newest message opens with the worker's sign-off marker and says something besides it
+  // (tailer lastAssistantMarked): the worker handed this rest to the human, so it is a sign-off with or
+  // without a fence, and the web draws no "Rested without a sign-off" card under it (RestedCard).
+  restMarked: z.literal(true).optional(),
   // The newest tool call the agent has issued and not yet had a result for (Claude session threads),
   // in the shape `toolActivityLabel` reads, so a list row can say "Running the focused tests" with the
   // gerund the chat's working indicator shows. Absent between calls, at rest, and for other backends.

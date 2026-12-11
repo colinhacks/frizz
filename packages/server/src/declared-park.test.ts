@@ -404,7 +404,7 @@ test("an awaiting fence naming NOTHING is bumped, with how to register a real wa
     assert.match(rows[0].message, /`frizzctl timer set`/)
     assert.match(rows[0].message, /`frizzctl activity`/, "…and where to get the ids")
     // …and the other honest exit: if it is not waiting, it is done.
-    assert.match(rows[0].message, /you are not awaiting — you are done/)
+    assert.match(rows[0].message, /you are not awaiting\. End with ```done/)
   } finally { h.close() }
 })
 
@@ -480,7 +480,10 @@ test("a nameless fence with nothing running is told it is not awaiting at all", 
     const msg = h.queued()[0].message
     assert.match(msg, /You have NOTHING running right now/)
     // The question fence is retired (2026-09-11); a registered question is the other way out.
-    assert.match(msg, /finish in\s*```done, or ask the human in a ```question fence/s)
+    assert.match(msg, /this thread is not awaiting\./)
+    // …and the three ways out, a marked write-up with no fence among them (2026-12-11).
+    assert.match(msg, /End with ```done, ask the human in a\s+```question fence/)
+    assert.match(msg, /rest on that write-up with no fence, opened with `<!-- frizz:sign-off -->`/)
   } finally { h.close() }
 })
 

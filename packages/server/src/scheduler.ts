@@ -2801,6 +2801,16 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(SIGNOFF_INCOMPLETE_CAUSE, spokeAt)))) continue
       if (
         tele.lastFence ||
+        // THE WORKER'S OWN MARK IS A SIGN-OFF, FENCE OR NOT (2026-12-11). The contract counts prose with no
+        // fence as a sign-off and tells the worker to open it with `<!-- frizz:sign-off -->`; this pass still
+        // read only fences, so a marked write-up with nothing running and no done to claim (a research
+        // answer on a project that keeps those open as a conversation) was told "you rested without a
+        // fence". The fence that fits, `status: needs_input` naming nothing, is refused as a park that
+        // names nothing, so the worker answered each reminder with a line about staying open, and the
+        // thread ended on the last of them under "Rested without a sign-off" with its real write-up
+        // folded above (maintainer: "how tf did this rest withot a signoff"). The board queues the rest
+        // as the handoff it is either way.
+        tele.lastAssistantMarked ||
         tele.pendingQuestion ||
         registeredDoneFence(deps.storage.getThreadDone(row.slug), doneEndsAt(tele)) !== undefined ||
         standing.length > 0 ||
@@ -3749,8 +3759,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           "The frontmatter is YAML: PLURAL keys, each taking a list, and your prose below the `---`.",
           "Use `frizzctl activity` to read it all back as a ready-to-paste fence.",
           "",
-          "AND IF YOU ARE NOT WAITING ON ANYTHING, you are not awaiting — you are done. End with ```done,",
-          "or ask the human in a ```question fence if you need them.",
+          "AND IF YOU ARE NOT WAITING ON ANYTHING, you are not awaiting. End with ```done, ask the human in a",
+          "```question fence if you need them, or, when what you wrote is for the human to read and the work",
+          "is not done, rest on that write-up with no fence, opened with `<!-- frizz:sign-off -->`.",
         ].join("\n")
         // THESE TWO LIVE IN @frizz/shared, beside the parsers that read them back. Same rule as
         // `limitResumeSteer`: a formatter the chat cannot parse falls through FrizzWake's legacy
@@ -3803,7 +3814,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         ? `${head}\n${ops.join("\n")}`
         : cause === "expired"
         ? head
-        : `${head}\n\nYou have NOTHING running right now — no shell, no sub-agent, no timer, no registered\npull request. There is nothing that could wake you, so this thread is not awaiting: finish in\n\`\`\`done, or ask the human in a \`\`\`question fence.`
+        : `${head}\n\nYou have NOTHING running right now — no shell, no sub-agent, no timer, no registered\npull request. There is nothing that could wake you, so this thread is not awaiting.`
       // THE CONSECUTIVE CAP, and the reason SOURCE 12 needed one. A correction is only worth sending to a
       // worker that can act on it, and a worker whose contract froze before this grammar existed cannot:
       // no fence it knows how to write will pass the check. Uncapped, that is a closed loop — bump, wake,

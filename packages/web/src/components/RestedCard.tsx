@@ -19,7 +19,7 @@ import { CARD_BODY, TranscriptCard } from "./TranscriptCard.tsx"
 
 export type RestedCardThread = Pick<
   ThreadView,
-  "kind" | "foreign" | "runtime" | "needsYou" | "crashed" | "lastFence" | "questions" | "answersInFlight" | "pendingQuestion" | "pendingAsk" | "pendingInteraction" | "awaitingBackground" | "limitPause" | "networkBlock" | "providerFault" | "providerError" | "lastAssistantAt" | "closedQuestions"
+  "kind" | "foreign" | "runtime" | "needsYou" | "crashed" | "lastFence" | "questions" | "answersInFlight" | "pendingQuestion" | "pendingAsk" | "pendingInteraction" | "awaitingBackground" | "limitPause" | "networkBlock" | "providerFault" | "providerError" | "lastAssistantAt" | "closedQuestions" | "restMarked"
 > & {
   /** Which ```question grammar the thread speaks (shared questionFencesLive) — see the last check below. */
   spawnedAt?: ThreadView["spawnedAt"]
@@ -51,6 +51,9 @@ export function showsRestedCard(thread: RestedCardThread | undefined, lastAssist
   // stays on them until the board says the worker is running, so the beat between the two never reads as
   // a rest that asked nothing (measured at 25ms on a real worker, 2026-10-12).
   if (thread.lastFence || thread.pendingQuestion || hasStandingQuestion(thread)) return false
+  // A MESSAGE THE WORKER MARKED FOR THE HUMAN IS ITS SIGN-OFF, fence or not (2026-12-11; server tailer
+  // lastAssistantMarked, scheduler SOURCE 9). Without this the card claimed no sign-off directly under one.
+  if (thread.restMarked) return false
   // AN ANSWER IN FLIGHT IS NOT A BARE REST. The human answered a registered question and the worker has
   // not been handed it yet; the registered-question slot draws their answer for those seconds, and this
   // card claiming nobody signed anything off is both wrong and the louder of the two. The same field

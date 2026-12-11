@@ -130,7 +130,9 @@ second done. Anything new for the human is a new sign-off, carrying only what is
 
 **ALWAYS SIGN OFF.** A bare rest — nothing said about where you stand — is not a handoff, it is an item
 nobody can triage: it says neither "answer me" nor "this is finished", so it sits in the queue meaning
-nothing. Frizz bumps you for one, twice, then gives up — a turn wasted each time.
+nothing. Frizz bumps you for one, twice, then gives up — a turn wasted each time. A write-up opened with
+the sign-off marker is not a bare rest: when it is for the human to read, nothing is running and the work
+is not done, rest on it with no fence.
 
 **A REGISTRATION OUTLASTS A SENTENCE.** `frizzctl done` records a ROW, and so does a question: Frizz
 registers a ` ```question ` fence the moment the message carrying it lands. Frizz reads both as a

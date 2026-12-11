@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createStorage, type SessionRow } from "./storage.ts"
-import { NEEDS_INPUT_REQUIRED_AT, QUESTION_FENCE_RETIRED_AT, retiredAwaitingKindsIn, SIGNOFF_NUDGE_MARKER, SIGNOFF_NUDGE_MESSAGE } from "@frizz/shared"
+import { NEEDS_INPUT_REQUIRED_AT, QUESTION_FENCE_RETIRED_AT, retiredAwaitingKindsIn, SIGN_OFF_MARKER, SIGNOFF_NUDGE_MARKER, SIGNOFF_NUDGE_MESSAGE } from "@frizz/shared"
 import { Bus } from "./bus.ts"
 import type { Project } from "./project.ts"
 import { applyRecord, createTailer, newTailState, type SessionTelemetry, type Tailer } from "./tailer.ts"
@@ -259,6 +259,63 @@ for (const [what, spawnedAt, nudged] of [
       resume: async (_slug, message) => { delivered.push(message) },
       log: () => {},
     })
+    try {
+      await s.tick()
+      const nudges = storage.db
+        .prepare("SELECT message FROM wake_delivery WHERE thread_slug = ? AND fence_id LIKE 'signoff:%' AND state = 'delivered'")
+        .all(slug) as { message: string }[]
+      assert.equal(nudges.length, nudged ? 1 : 0)
+    } finally { void s.stop(); tailer.stop(); storage.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
+}
+
+// THE WORKER'S OWN MARK IS A SIGN-OFF, FENCE OR NOT (2026-12-11). A research answer on a project that keeps
+// those open as a conversation had nothing running and no done to claim, so it rested on a marked write-up
+// with no fence, was told "you rested without a fence" three times, and ended under "Rested without a
+// sign-off". Driven through the REAL tailer, because the reading lives in its fold. The marker alone says
+// nothing, and a marked line the turn went on past (a tool call after it) was not what it rested on.
+for (const [what, records, nudged] of [
+  ["a marked write-up with no fence", [
+    { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: `${SIGN_OFF_MARKER}\nThree camps in the replies. Nothing to act on yet.` }] } },
+  ], false],
+  ["the marker alone", [
+    { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: SIGN_OFF_MARKER }] } },
+  ], true],
+  ["a marked line the turn went on past", [
+    { type: "assistant", timestamp: "2026-08-12T00:00:01.000Z", message: { content: [{ type: "text", text: `${SIGN_OFF_MARKER}\nHalfway there.` }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } },
+    { type: "user", timestamp: "2026-08-12T00:00:02.000Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
+    { type: "assistant", timestamp: "2026-08-12T00:00:03.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: "Staying open." }] } },
+  ], true],
+] as const) {
+  test(`${what}: nudged=${nudged}`, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "frizz-signoff-marked-"))
+    const logDir = join(dir, "-a-project")
+    mkdirSync(logDir, { recursive: true })
+    const storage = createStorage(join(dir, "ui.db"), "p")
+    const slug = "resting"
+    storage.upsertSession({
+      slug, session_id: "sid", thread_name: `frizz-${slug}`, spawned_at: new Date().toISOString(),
+      last_read_at: null, unread: 0, exited: 0, archived: 0, rested_at: null, title_auto: 1,
+      title: slug, state: "open", meta: null, seen_at: null, transcript_id: null,
+    } as SessionRow)
+    writeFileSync(join(logDir, "sid.jsonl"), [
+      { type: "user", timestamp: "2026-08-12T00:00:00.000Z", message: { role: "user", content: "anything to learn here?" } },
+      ...records,
+    ].map((l) => JSON.stringify(l) + "\n").join(""))
+    const tailer = createTailer({
+      project: { cwdSlug: "x" } as Project,
+      storage,
+      bus: new Bus(),
+      onChange: () => {},
+      now: () => Date.now(),
+      paneDead: () => false,
+      sessionLogDir: logDir,
+    })
+    tailer.tick()
+    const tele = tailer.get(slug)
+    assert.equal(tele?.turn, "idle")
+    assert.equal(tele?.lastAssistantMarked ?? false, !nudged)
+    const s = createScheduler({ wakeQuietWindowMs: 0, storage, tailer, resume: async () => {}, log: () => {} })
     try {
       await s.tick()
       const nudges = storage.db
