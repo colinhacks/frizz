@@ -49,7 +49,7 @@ test("the hand-over gives the message its placed questions, and the stack at eac
   assert.equal((chat.match(/\bplaced=\{/g) ?? []).length, 1, "ThreadMessage is the only site that passes it")
   // The placement is the surface's, over the whole list. The pane draws a window of it, so it narrows
   // the same placement for its anchors (placedFrom) rather than computing one of its own.
-  assert.equal((shell.match(/placeQuestions\(messages, openQuestions\), \[messages, openQuestions\]\)/g) ?? []).length, 1)
+  assert.equal((shell.match(/placeQuestions\(messages, openQuestions, \{ keptSignOffs \}\), \[messages, openQuestions, keptSignOffs\]\)/g) ?? []).length, 1)
   // The Send rides the rest a placed card sits in (placedRestEnds), never "any card placed anywhere": a
   // card placed at an older rest with a Send at the tail and nothing above it is the 2026-09-13 report.
   assert.equal((chat.match(/placedRestEnds\(messages, placement\)/g) ?? []).length, 1, "the thread page groups its Sends by rest")
