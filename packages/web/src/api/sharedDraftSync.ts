@@ -1,12 +1,13 @@
 import { useEffect } from "react"
-import { draftStore } from "../lib/drafts.ts"
-import { SharedDraftSync } from "../lib/sharedDrafts.ts"
+import { browserStorage, draftStore } from "../lib/drafts.ts"
+import { browserDraftOrigin, SharedDraftSync } from "../lib/sharedDrafts.ts"
 import { rpc } from "./rpc.ts"
 import { readAndAnswerHost, useReadAndAnswerHost } from "./supervisorStatus.ts"
 
 // This page's half of the drafts shared between devices (lib/sharedDrafts.ts). `rpc` is the page's own
 // project, or on the Console the launching one; the store is machine-wide, so either answers.
-const origin = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).slice(2)
+const mint = () => (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : Math.random().toString(36).slice(2))
+const origin = browserDraftOrigin(browserStorage("localStorage"), mint)
 export const sharedDraftSync = new SharedDraftSync(draftStore, () => rpc, origin)
 // A session limited to reading and answering may not write drafts (server remote-gate.ts), and a page on a
 // public name does not know yet which it is, so it writes none until the supervisor says (readAndAnswerHost).

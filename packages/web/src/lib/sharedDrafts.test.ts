@@ -3,7 +3,7 @@ import test from "node:test"
 import type { SetSharedDraftInput } from "@frizz/shared"
 import { SharedDraftStore } from "../../../server/src/shared-drafts.ts"
 import { DraftStore, draftKey } from "./drafts.ts"
-import { isSharedDraftKey, SharedDraftSync } from "./sharedDrafts.ts"
+import { browserDraftOrigin, isSharedDraftKey, SharedDraftSync } from "./sharedDrafts.ts"
 
 class MemoryStorage {
   values = new Map<string, string>()
@@ -20,6 +20,11 @@ class FakeServer {
   writes: SetSharedDraftInput[] = []
   /** While set, each write's answer waits for it: an acknowledgement on a slow link. */
   slow: Promise<void> | null = null
+  /** While set, pushes wait here until `deliver` hands them on, in order: a socket behind its requests. */
+  queued: (() => void)[] | null = null
+  deliver(count: number): void {
+    for (const push of this.queued?.splice(0, count) ?? []) push()
+  }
   store = this.fresh()
   api = {
     sharedDrafts: async () => this.store.list(),
@@ -33,7 +38,11 @@ class FakeServer {
   }
   private fresh(): SharedDraftStore {
     const store = new SharedDraftStore(() => this.clock)
-    store.subscribe((draft) => queueMicrotask(() => { for (const page of this.pages) page.receive(draft) }))
+    store.subscribe((draft) => {
+      const push = () => { for (const page of this.pages) page.receive(draft) }
+      if (this.queued) this.queued.push(push)
+      else queueMicrotask(push)
+    })
     return store
   }
   restart(): void {
@@ -56,6 +65,30 @@ function storedDraft(value: string, ageMs: number): DraftStore {
   return new DraftStore(storage)
 }
 const DAYS = 86_400_000
+
+test("a tab's late echo never writes over what was typed since in another tab of the same browser", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  let minted = 0
+  const tab = () => server.page(browserDraftOrigin(storage, () => `browser-${++minted}`), new DraftStore(storage))
+  const typing = tab()
+  const other = tab()
+  assert.equal(typing.sync.origin, other.sync.origin, "every tab of one browser sends under one origin")
+  typing.sync.start()
+  other.sync.start()
+  await settle()
+
+  server.queued = []
+  typing.drafts.set(KEY, "hel")
+  await settle()
+  typing.drafts.set(KEY, "hello")
+  await settle()
+  server.deliver(1) // the push of "hel" reaches the other tab after "hello" was typed
+  typing.drafts.refresh() // the storage event the other tab's write would send the typing one
+  assert.equal(typing.drafts.get(KEY), "hello")
+  server.deliver(1)
+  assert.equal(server.store.list().find((d) => d.key === KEY)?.value, "hello")
+})
 
 test("an edit on one device shows up in the other device's new-thread box", async () => {
   const server = new FakeServer()

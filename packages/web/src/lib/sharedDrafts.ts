@@ -17,8 +17,12 @@ import type { DraftStore } from "./drafts.ts"
 //  - AN EDIT HERE BEATS A WRITE FROM ELSEWHERE THAT CROSSES IT. While this page has an edit waiting to go or
 //    on its way, another device's value is held, and taken only if the server dated it after this page's own.
 //    A box that moved while its write was out, a send's clear above all, is sent again once the write lands.
-//  - A PAGE IGNORES ITS OWN ECHO, by the `origin` it sent, and the tab that was typed in is the one that
-//    sends: the other tabs of the browser hear the edit through localStorage and send nothing.
+//  - A BROWSER IGNORES ITS OWN ECHO. Every tab of one browser sends under ONE `origin` (browserDraftOrigin),
+//    so the server pushes a tab's edit to no tab of the same browser, and the tab that was typed in is the one
+//    that sends: the others hear the edit through localStorage and send nothing. With an origin per tab, every
+//    other open tab took the typing tab's own echo, a keystroke or more behind, and wrote it back over the
+//    words in localStorage, which the typing tab then adopted: its box dropped characters as it was typed in,
+//    once per open tab (2026-12-11, four project tabs open: "what i'm writing in the prompt box keeps getting lost").
 //  - ON (RE)CONNECT THE NEWER COPY WINS. A box edited since it last matched the server is sent; one that
 //    still matched takes the server's; a copy this page never agreed with the server on (it has just opened,
 //    or another tab typed it) is weighed by its `touchedAt` against the server's time, on a read or a push,
@@ -35,6 +39,25 @@ export const SHARED_DRAFT_SEND_DELAY_MS = 250
 export const SHARED_DRAFT_MAX_WAIT_MS = 1000
 
 export const isSharedDraftKey = (key: string): boolean => SHARED_DRAFT_KEY.test(key)
+
+export const DRAFT_ORIGIN_STORAGE_KEY = "frizz-draft-origin"
+
+/**
+ * The `origin` every tab of this browser sends its drafts under: kept beside the drafts in localStorage, which
+ * all of them share, and minted by the first tab that finds none. A browser that keeps no site data gets one
+ * per tab, and its tabs share no drafts through storage either.
+ */
+export function browserDraftOrigin(storage: Pick<Storage, "getItem" | "setItem"> | undefined, mint: () => string): string {
+  try {
+    const kept = storage?.getItem(DRAFT_ORIGIN_STORAGE_KEY)
+    if (kept) return kept
+  } catch {}
+  const minted = mint()
+  try {
+    storage?.setItem(DRAFT_ORIGIN_STORAGE_KEY, minted)
+  } catch {}
+  return minted
+}
 
 export interface SharedDraftApi {
   sharedDrafts(): Promise<SharedDraft[]>

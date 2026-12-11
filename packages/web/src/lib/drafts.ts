@@ -90,7 +90,7 @@ function unexpired(snapshot: DraftSnapshot, now = Date.now()): DraftSnapshot {
 
 // Reading the property can itself throw (a browser set to block site data), and a page without storage
 // still has to be typed into: the store then keeps to this tab's memory, as it does under Node.
-function browserStorage(area: "localStorage" | "sessionStorage"): Storage | undefined {
+export function browserStorage(area: "localStorage" | "sessionStorage"): Storage | undefined {
   try { return typeof window === "undefined" ? undefined : window[area] } catch { return undefined }
 }
 
