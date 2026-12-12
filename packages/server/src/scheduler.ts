@@ -3759,9 +3759,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           "The frontmatter is YAML: PLURAL keys, each taking a list, and your prose below the `---`.",
           "Use `frizzctl activity` to read it all back as a ready-to-paste fence.",
           "",
+          "If you can still advance the task, keep working.",
           "AND IF YOU ARE NOT WAITING ON ANYTHING, you are not awaiting. End with ```done, ask the human in a",
-          "```question fence if you need them, or, when what you wrote is for the human to read and the work",
-          "is not done, rest on that write-up with no fence, opened with `<!-- frizz:sign-off -->`.",
+          "```question fence about a decision, or, only for a complete answer with nothing left to do or decide,",
+          "rest on that write-up with no fence, opened with `<!-- frizz:sign-off -->`.",
         ].join("\n")
         // THESE TWO LIVE IN @frizz/shared, beside the parsers that read them back. Same rule as
         // `limitResumeSteer`: a formatter the chat cannot parse falls through FrizzWake's legacy

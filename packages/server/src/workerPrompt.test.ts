@@ -351,6 +351,7 @@ test("only a bypass Antigravity contract teaches monitors, gated on the mode alo
 // reminder alone and every test stayed green, since each copy was pinned only to itself. Each rule here is
 // checked in both, so a change to one copy fails until the other agrees.
 const WHERE_A_REST_GOES = [
+  "even in a discussion, a decision belongs in a ` ```question ` fence",
   "routine progress while your own sub-agents or shells keep working",
   "in the transcript without queuing the thread",
 ]

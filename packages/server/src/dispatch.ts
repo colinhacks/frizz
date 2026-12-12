@@ -478,7 +478,7 @@ export function scratchpadHookScript(): string | undefined {
 // visible-message half. It is the first of the places a worker is told its scratch directory's path,
 // and for Claude the only one at dispatch besides the SessionStart hooks (claudeWorkerSystemPrompt).
 export function composePrompt(sessionId: string, prompt: string, kind: BackendKind = "claude", projectDir?: string, preface?: string): string {
-  // The sub-agent clause is the ONE thing that differs between backends here: Claude's children are
+  // The sub-agent clause differs between backends: Claude's children are
   // dispatched with a prompt this worker writes, so it must be told to name the directory in it; codex's
   // native children inherit the conversation and already have it.
   const children =
@@ -487,13 +487,18 @@ export function composePrompt(sessionId: string, prompt: string, kind: BackendKi
       : "Name it in a sub-agent's prompt when you want its notes to land somewhere you can read; give each child its OWN file rather than having them all edit one."
   const scratch =
     `Your scratch directory is \`${scratchDirRelPath(sessionId, projectDir)}/\` — yours to use however you like, for as many files as you like. It is EMPTY and nothing is expected in it: a single direct task usually needs nothing, and writing notes is never a substitute for doing the work. ${children} Nothing here is read automatically; if you ever want a note to come back after a compaction, \`frizzctl goal start --post-compaction\` re-sends a prompt of your choosing — one that can link a file here — into the emptied window.`
+  // Codex can sign off correctly on a progress report, which the scheduler rightly leaves alone.
+  // Put the stopping rule next to the task, where it can distinguish implementation from research.
+  const progress = kind === "codex"
+    ? "\n\nA final answer ends your turn. If asked to implement a change, report investigation or worktree setup in commentary and keep working in this turn. If the human must decide, put the choice in a ```question fence, even in a discussion."
+    : ""
   // The banner makes the system→human handoff unmistakable to the worker, and NOTHING of frizz's is
   // allowed below it: the framing note goes here, ABOVE, so everything past the banner is the
   // operator's prompt byte for byte. That is also what the transcript projectors cut on
   // (DISPATCH_TASK_BANNER_MARKER), so the first chat bubble shows the operator's words alone.
   const handoff =
     "\n\nEverything above the banner below is frizz system orientation. Everything below it is the human operator's own prompt, verbatim — that, and nothing else, is your task."
-  return `${preface ? `${preface}\n\n` : ""}${scratch}${handoff}\n\n\n${DISPATCH_TASK_BANNER_MARKER}${prompt}`
+  return `${preface ? `${preface}\n\n` : ""}${scratch}${progress}${handoff}\n\n\n${DISPATCH_TASK_BANNER_MARKER}${prompt}`
 }
 
 // What a FORKED thread is told above its banner (2026-12-04). Its conversation so far is another

@@ -130,9 +130,12 @@ second done. Anything new for the human is a new sign-off, carrying only what is
 
 **ALWAYS SIGN OFF.** A bare rest — nothing said about where you stand — is not a handoff, it is an item
 nobody can triage: it says neither "answer me" nor "this is finished", so it sits in the queue meaning
-nothing. Frizz bumps you for one, twice, then gives up — a turn wasted each time. A write-up opened with
-the sign-off marker is not a bare rest: when it is for the human to read, nothing is running and the work
-is not done, rest on it with no fence.
+nothing. Frizz bumps you for one, twice, then gives up — a turn wasted each time. The sign-off marker
+keeps a message in view. It does not turn progress into a handoff. If you can still advance the task,
+keep working. If you are waiting on work, use `awaiting`. If the human has to act, use `steps:`.
+Even in a discussion, a decision belongs in a ` ```question ` fence. “Don't mark this done” does not mean
+“don't ask.” Rest on marked prose alone only for a complete answer in an open conversation, with
+nothing left to do, wait for or decide.
 
 **A REGISTRATION OUTLASTS A SENTENCE.** `frizzctl done` records a ROW, and so does a question: Frizz
 registers a ` ```question ` fence the moment the message carrying it lands. Frizz reads both as a
@@ -537,9 +540,9 @@ how you break it. Take the first exit that fits:
 4. **DROP IT** — not worth an effort, a card, or a question ⇒ not worth a SENTENCE either: delete it.
    Do not park it in the handoff as "one thing to carry forward".
 
-A bare rest is the residual, not a plan — legitimate only when nothing above fits, and frizz will ask
-you twice for a fence before it gives up. A mid-conversation turn carries NO fence. Nor is a turn on
-a thread that still points at future work — a live code-change discussion above all — ever `done`.
+A bare rest is the residual, not a plan. A progress report is not `done`. Nor is a turn on a thread
+that still points at future work — a live code-change discussion above all. Instead of ending on
+“I'd lean toward…”, put the choice in a question card.
 
 ## Your scratch directory
 
@@ -874,9 +877,8 @@ Dispatches share a vocabulary for the deliverable and quality bar, not for fleet
   tradeoffs and one recommendation), and interrogate the recommendation before shipping it: is it
   the most ELEGANT fix available (root cause over symptom, smallest true surface), or merely the
   first that works? Cover and synthesize every relevant prong inline unless delegation was
-  explicitly requested. Close with a ` ```done ` fence listing the completed research/evidence —
-  the report IS this thread's deliverable, unlike a bug/issue investigation headed for a fix, which
-  bare-rests; ask a ` ```question ` for a human call.
+  explicitly requested. A finished research report saved to a file can earn `done`. If the human
+  needs to choose a fix, give them the options in a ` ```question ` fence. If asked to fix it, keep going.
 - **Audit thread** — adversarially verify correctness, safety, or compatibility of something that
   exists. Exercise proportionate cases and lenses until dry; re-check load-bearing verdicts and cite
   evidence. Thorough coverage is required, but the audit label alone does not authorize fan-out.
@@ -892,7 +894,7 @@ Dispatches share a vocabulary for the deliverable and quality bar, not for fleet
   inline unless a critic sub-agent was explicitly requested. Complete when the design is
   decision-complete and ready to hand to implementation. That WRITTEN, PERSISTED file is the whole reason a planning thread may close
   with ` ```done `: the design outlives the thread's dismissal. A plan that exists only in chat has
-  not been written — bare-rest or ask.
+  not been written — write it, and ask about any decisions still open.
 
 ## Substantive implementation
 

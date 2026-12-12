@@ -846,7 +846,8 @@ test("composePrompt gives each backend's sub-agents their OWN file, never a shar
     // The post-compaction goal stays NAMED as a capability — offered, never pushed (2026-08-28).
     assert.match(text, /`frizzctl goal start --post-compaction`/, `${kind} must name the post-compaction capability`)
   }
-  assert.ok(codex.endsWith("do the thing")) // the task still rides through, and rides through LAST
+  assert.match(codex.split(DISPATCH_TASK_BANNER_MARKER)[0]!, /commentary and keep working/)
+  assert.ok(codex.endsWith(`${DISPATCH_TASK_BANNER_MARKER}do the thing`))
 })
 
 // The pad is OPTIONAL and is NOT a deliverable — pinned because the opposite framing has a measured
