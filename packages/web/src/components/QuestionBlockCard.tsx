@@ -389,8 +389,9 @@ export function QuestionBody({
                   // A CLICK in a box still holding the question's starting text untouched makes that text the
                   // human's, so it goes back as it stands. Focus alone does not: tabbing through the card on
                   // the way to the prompt box must not stage a guess nobody confirmed (found by review on
-                  // colinhacks/frizz#280). Typing confirms it too, through onChange.
-                  onPointerDown={() => {
+                  // colinhacks/frizz#280). Typing confirms it too, through onChange. A COMPLETED click, not a
+                  // press: a right-click or a press dragged away is not one.
+                  onClick={() => {
                     if (untouchedPrefill) interactive.onText(freetext)
                   }}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}

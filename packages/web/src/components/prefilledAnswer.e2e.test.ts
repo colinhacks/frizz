@@ -184,3 +184,41 @@ test("Enter in the desktop box confirms an untouched prefill and sends it", {
     await browser.close()
   }
 })
+
+// A PRESS IS NOT A CLICK. A swipe that starts in the phone's box, or a right-click on the desktop's, staged
+// the guess while confirming nothing (found by review on colinhacks/frizz#280).
+test("a swipe from the phone's box and a right-click on the desktop's leave an untouched prefill behind", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const phone = await open(true)
+  try {
+    await openSheet(phone.page)
+    const box = await phone.page.$eval("[data-answer-text]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+    })
+    await phone.page.touchscreen.touchStart(box.x, box.y)
+    for (let i = 1; i <= 6; i++) await phone.page.touchscreen.touchMove(box.x, box.y - i * 20)
+    await phone.page.touchscreen.touchEnd()
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(await phone.page.$("[data-answer-skip]") !== null, true, "the step still offers no answer")
+    assert.deepEqual(phone.errors, [])
+  } finally {
+    await phone.browser.close()
+  }
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    await page.waitForSelector('textarea[data-surface="questionAnswer"]')
+    await page.click('textarea[data-surface="questionAnswer"]', { button: "right" })
+    await page.keyboard.press("Escape")
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Hold off on the release for now.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
