@@ -192,7 +192,8 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ result: { inRepo: !params.has("norepo"), authed: true } })
   if (url.pathname === "/_frizz/rpc/codexModels") return json({ result: codexModels })
   if (url.pathname === "/_frizz/rpc/claudeModels" || url.pathname === "/_frizz/rpc/acpAgents") return json({ result: [] })
-  if (url.pathname === "/_frizz/rpc/mcpStatus") return json({ result: { backend: preferences.backend, servers: [{ name: "linear", state: params.has("plugattention") ? "needs-auth" : "connected" }, { name: "sentry", state: "connected" }] } })
+  if (url.pathname === "/_frizz/rpc/mcpStatus") return json({ result: { backend: preferences.backend, supported: true, servers: [{ name: "linear", state: params.has("plugattention") ? "needs-auth" : "connected" }, { name: "sentry", state: "connected" }] } })
+  if (url.pathname === "/_frizz/rpc/mcpSignInPoll") return json({ result: { state: "waiting" } })
   return nativeFetch(input, init)
 }
 

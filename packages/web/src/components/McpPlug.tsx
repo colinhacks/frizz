@@ -222,7 +222,7 @@ function MenuNote({ children }: { children: React.ReactNode }) {
 
 // ---- one server ------------------------------------------------------------------------------------
 
-interface Attempt { id: string; authUrl?: string }
+interface Attempt { id: string; authUrl?: string; opened?: boolean }
 
 function McpRow({ target, backend, server, ignored, onSettled }: {
   target: McpTarget
@@ -261,15 +261,21 @@ function McpRow({ target, backend, server, ignored, onSettled }: {
   const signIn = async () => {
     setError(null)
     setStarting(true)
-    // Opened NOW, inside the click, and pointed at the provider once the server answers: a tab opened after
-    // an await is a popup the browser blocks.
-    const tab = window.open("", "_blank", "noopener,noreferrer")
+    // Reserve the tab during the click. Passing noopener to open() returns null even on success,
+    // so sever the opener ourselves and follow a noreferrer link in that same blank document.
+    const tab = window.open("", "_blank")
+    if (tab) tab.opener = null
+    const link = tab?.document.createElement("a")
     try {
       const started = await rpc.mcpSignIn({ target, server: server.name })
       if (started.authUrl && /^https?:\/\//i.test(started.authUrl)) {
-        if (tab) { tab.opener = null; tab.location.href = started.authUrl }
-        else window.open(started.authUrl, "_blank", "noopener,noreferrer")
-        setAttempt({ id: started.attemptId, authUrl: started.authUrl })
+        const opened = !!link && !tab?.closed
+        if (opened) {
+          link.href = started.authUrl
+          link.rel = "noreferrer"
+          link.click()
+        }
+        setAttempt({ id: started.attemptId, authUrl: started.authUrl, opened })
       } else {
         tab?.close()
         setAttempt({ id: started.attemptId })
@@ -362,8 +368,10 @@ function SignInCard({ attempt, server }: { attempt: Attempt; server: string }) {
       </div>
       {attempt.authUrl && (
         <div className="mcp-signin-sub">
-          The sign-in page opened in a new tab.{" "}
-          <a href={attempt.authUrl} target="_blank" rel="noopener noreferrer" className="text-fg underline underline-offset-2">Open it again</a>
+          {attempt.opened && "The sign-in page opened in a new tab. "}
+          <a href={attempt.authUrl} target="_blank" rel="noopener noreferrer" className="text-fg underline underline-offset-2">
+            {attempt.opened ? "Open it again" : "Open sign-in page"}
+          </a>
         </div>
       )}
       <div className="mcp-signin-sub mt-2">On another device? Finish there, then paste the address its last page landed on:</div>
