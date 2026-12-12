@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { fencedInteriors, mayHoldQuestionFence, questionFenceOpener } from "./code-fences.ts"
-import { AskedQuestionSchema, askedQuestionFaults } from "./index.ts"
+import { AskedQuestionSchema, PREFILL_MAX, QuestionAnswerSchema, askedQuestionFaults } from "./index.ts"
 import { assembleQuestionFences, questionFenceBlocks, questionFenceDraft, questionFencesIn, questionHandles, readQuestionFence } from "./question-fence.ts"
 
 const fence = (body: string, ticks = "```") => `${ticks}question\n${body}\n${ticks}`
@@ -885,4 +885,11 @@ test("a text question's prefill is its answer box's starting text, and only a te
   assert.equal(choice.form, "invalid")
   assert.match(choice.form === "invalid" ? choice.faults.join("\n") : "", /`prefill:` is the starting text of a `text` question/)
   assert.ok(AskedQuestionSchema.safeParse(block.form === "ask" ? block.spec : null).success)
+})
+
+// Confirmed unchanged, a prefill IS the answer, so the longest one a question accepts must send.
+test("an answer can carry the longest prefill a question accepts", () => {
+  const longest = "x".repeat(PREFILL_MAX)
+  assert.ok(AskedQuestionSchema.safeParse({ question: "Q?", kind: "question", prefill: longest }).success)
+  assert.ok(QuestionAnswerSchema.safeParse({ questionId: "q", question: "Q?", chosen: [], text: longest }).success)
 })

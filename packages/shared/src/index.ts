@@ -4013,6 +4013,12 @@ const AskedOptionSchema: z.ZodType<AskedOption> = z.lazy(() => z.object({
   followUps: z.array(AskedQuestionSchema).optional(),
 }).strict())
 
+/** The longest starting text (`prefill`) a question may carry, and so the longest typed answer: a prefill
+ *  confirmed unchanged IS the answer, so an answer capped below it would refuse the whole send, note and
+ *  other answers included. One number for both, raised on the answer's side (it was 8,000 until
+ *  2026-12-12) so no stored or already-asked question changes. */
+export const PREFILL_MAX = 20000
+
 export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.object({
   // 4000, not the 600 it launched with (2026-09-03): this field is the whole card context — everything
   // the human needs to answer cold — and a question that carries its own evidence needs the room. The
@@ -4022,7 +4028,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   context: z.string().trim().max(20000).optional(),
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
-  prefill: z.string().max(20000).optional(),
+  prefill: z.string().max(PREFILL_MAX).optional(),
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
   // UNBOUNDED, deliberately. This carried `.max(8)` from launch until 2026-09-03, when the maintainer
@@ -4210,7 +4216,7 @@ export const QuestionAnswerSchema: z.ZodType<QuestionAnswer> = z.lazy(() => z.ob
   // No count cap: a `multi` may carry any number of options (see AskedQuestionSchema), and the human
   // may pick every one of them. The per-item cap is the option label's.
   chosen: z.array(z.string().max(400)),
-  text: z.string().max(8000).optional(),
+  text: z.string().max(PREFILL_MAX).optional(),
   followUps: z.array(QuestionAnswerSchema).optional(),
 }).strict())
 
