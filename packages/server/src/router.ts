@@ -250,7 +250,6 @@ import {
   type ClosedQuestionSpecView,
   AskedQuestionSchema,
   askedQuestionFaults,
-  newPrefillFaults,
   secretAnswerText,
   type AskedQuestion,
   questionHandles,
@@ -6567,7 +6566,7 @@ export function createRouter(ctx: AppContext) {
         // REFUSED, not stored, and named one fault at a time in the worker's own vocabulary — a shape
         // zod accepts can still be a question nobody can answer (a `multi` with no options renders as a
         // free-text box, silently).
-        const faults = input.questions.flatMap((q) => [...askedQuestionFaults(q), ...newPrefillFaults(q)])
+        const faults = input.questions.flatMap((q) => askedQuestionFaults(q))
         if (faults.length > 0) throw new Error(faults.join("\n"))
         // NO CAP ON THE OPEN SET. Twelve was refused here until 2026-09-03 ("a worker holding more than
         // this is refusing to decide"); the maintainer had it removed with the tool's other count caps.

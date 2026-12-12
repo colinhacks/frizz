@@ -4013,21 +4013,6 @@ const AskedOptionSchema: z.ZodType<AskedOption> = z.lazy(() => z.object({
   followUps: z.array(AskedQuestionSchema).optional(),
 }).strict())
 
-/** The longest typed answer one question carries. A NEW `prefill` is capped at it too: confirmed unchanged
- *  it IS the answer, and a longer one would make the whole send, note and other answers included, fail. */
-export const ANSWER_TEXT_MAX = 8000
-
-/** A NEW question's starting texts that its answer could not carry, every node of its tree. Checked where a
- *  node is submitted (the `ask` RPC's trees here, a ```question fence in readQuestionFence), never by
- *  askedQuestionFaults, which also re-reads SAVED trees when a late follow-up attaches: a branch stored
- *  before this cap (2026-12-12) must not refuse a valid new one beside it. */
-export function newPrefillFaults(q: AskedQuestion, path = "question"): string[] {
-  const own = q.prefill !== undefined && q.prefill.length > ANSWER_TEXT_MAX
-    ? [`${path}: the starting text (\`prefill\`) is ${q.prefill.length} characters; the limit is ${ANSWER_TEXT_MAX}, the longest answer it can come back as`]
-    : []
-  return [...own, ...(q.options ?? []).flatMap((o) => (o.followUps ?? []).flatMap((child) => newPrefillFaults(child, `${path} → ${o.label}`)))]
-}
-
 export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.object({
   // 4000, not the 600 it launched with (2026-09-03): this field is the whole card context — everything
   // the human needs to answer cold — and a question that carries its own evidence needs the room. The
@@ -4037,9 +4022,6 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   context: z.string().trim().max(20000).optional(),
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
-  // A STORED row's cap, kept where it was: a question registered before new prefills were held to
-  // ANSWER_TEXT_MAX (newPrefillFaults, 2026-12-12) must still parse, or the board would drop it, and its
-  // whole tree with it, while it stays open in storage.
   prefill: z.string().max(20000).optional(),
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
@@ -4228,7 +4210,7 @@ export const QuestionAnswerSchema: z.ZodType<QuestionAnswer> = z.lazy(() => z.ob
   // No count cap: a `multi` may carry any number of options (see AskedQuestionSchema), and the human
   // may pick every one of them. The per-item cap is the option label's.
   chosen: z.array(z.string().max(400)),
-  text: z.string().max(ANSWER_TEXT_MAX).optional(),
+  text: z.string().max(8000).optional(),
   followUps: z.array(QuestionAnswerSchema).optional(),
 }).strict())
 
@@ -7145,7 +7127,7 @@ export interface ControlQuestionAnswer {
 export const ControlQuestionAnswerSchema: z.ZodType<ControlQuestionAnswer> = z.lazy(() => z.object({
   questionId: z.string().trim().min(1).max(200),
   chosen: z.array(z.string().max(400)).optional(),
-  text: z.string().max(ANSWER_TEXT_MAX).optional(),
+  text: z.string().max(8000).optional(),
   followUps: z.array(ControlQuestionAnswerSchema).optional(),
 }).strict())
 

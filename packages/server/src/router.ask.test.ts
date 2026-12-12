@@ -13,7 +13,7 @@ import { execFile } from "node:child_process"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AskedQuestion, BoardSnapshot, Settings } from "@frizz/shared"
-import { ANSWER_TEXT_MAX, AnswerQuestionsInput, AskInput, BURIED_ANSWERS_HEADER, parseQuestionsCancelledWake, questionAnswerMessage, questionsCancelledWakeMessage, secretAnswerText } from "@frizz/shared"
+import { AnswerQuestionsInput, AskInput, BURIED_ANSWERS_HEADER, parseQuestionsCancelledWake, questionAnswerMessage, questionsCancelledWakeMessage, secretAnswerText } from "@frizz/shared"
 import type { BoardManager } from "./board.ts"
 import { createRouter } from "./router.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
@@ -699,23 +699,6 @@ test("a secret request is allowed on an autonomous thread, and arming a Goal doe
     // And a NEW secret request is accepted on the now-autonomous thread, while a mixed batch is not.
     assert.equal((await h.router.ask.handler({ input: { slug: "t", questions: [secretAsk("Another?")] } })).registered.length, 1)
     await assert.rejects(() => h.router.ask.handler({ input: { slug: "t", questions: [secretAsk("B?"), simple("C?")] } }), /running autonomously/)
-  } finally { h.close() }
-})
-
-// Confirmed unchanged, a prefill comes back as the answer, so one longer than an answer can carry is refused
-// with the tree that holds it, at any depth.
-test("a starting text longer than its answer could carry is refused, at the root or on a follow-up", async () => {
-  const h = harness()
-  try {
-    h.storage.upsertSession(row("t"))
-    const long = "x".repeat(ANSWER_TEXT_MAX + 1)
-    await assert.rejects(() => h.router.ask.handler({ input: { slug: "t", questions: [{ question: "Which branch?", kind: "question", prefill: long }] } }), /prefill/)
-    await assert.rejects(() => h.router.ask.handler({ input: { slug: "t", questions: [{
-      question: "Release?", kind: "question",
-      options: [{ label: "Yes", followUps: [{ question: "Which branch?", kind: "question", prefill: long }] }, { label: "No" }],
-    }] } }), /prefill/)
-    assert.deepEqual(h.storage.listThreadQuestions("t", { openOnly: true }), [])
-    assert.equal((await h.router.ask.handler({ input: { slug: "t", questions: [{ question: "Which branch?", kind: "question", prefill: "x".repeat(ANSWER_TEXT_MAX) }] } })).registered.length, 1)
   } finally { h.close() }
 })
 

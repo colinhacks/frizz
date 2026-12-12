@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { fencedInteriors, mayHoldQuestionFence, questionFenceOpener } from "./code-fences.ts"
-import { ANSWER_TEXT_MAX, AskedQuestionSchema, QuestionAnswerSchema, askedQuestionFaults, newPrefillFaults } from "./index.ts"
+import { AskedQuestionSchema, askedQuestionFaults } from "./index.ts"
 import { assembleQuestionFences, questionFenceBlocks, questionFenceDraft, questionFencesIn, questionHandles, readQuestionFence } from "./question-fence.ts"
 
 const fence = (body: string, ticks = "```") => `${ticks}question\n${body}\n${ticks}`
@@ -885,19 +885,4 @@ test("a text question's prefill is its answer box's starting text, and only a te
   assert.equal(choice.form, "invalid")
   assert.match(choice.form === "invalid" ? choice.faults.join("\n") : "", /`prefill:` is the starting text of a `text` question/)
   assert.ok(AskedQuestionSchema.safeParse(block.form === "ask" ? block.spec : null).success)
-})
-
-// Confirmed unchanged, a prefill IS the answer, so a NEW one the answer cannot carry is refused where it is
-// submitted: its own fence, or anywhere in a tree the `ask` RPC is handed. A SAVED one already longer still
-// reads, and the tree checks a late follow-up's attachment runs leave it alone, so it blocks nothing.
-test("a new prefill is no longer than the answer it can come back as, and a saved one still reads", () => {
-  const fits = "x".repeat(ANSWER_TEXT_MAX)
-  assert.ok(QuestionAnswerSchema.safeParse({ questionId: "q", question: "Q?", chosen: [], text: fits }).success)
-  assert.equal(readQuestionFence(`id: t\nkind: text\nquestion: Q?\nprefill: ${fits}`).form, "ask")
-  assert.equal(readQuestionFence(`id: t\nkind: text\nquestion: Q?\nprefill: ${fits}x`).form, "invalid")
-  const branch = { question: "Q?", kind: "question" as const, options: [{ label: "Yes", followUps: [{ question: "Which?", kind: "question" as const, prefill: `${fits}x` }] }, { label: "No" }] }
-  assert.deepEqual(newPrefillFaults({ question: "Q?", kind: "question", prefill: fits }), [])
-  assert.match(newPrefillFaults(branch).join("\n"), /Yes.*prefill/)
-  assert.deepEqual(askedQuestionFaults(branch), [])
-  assert.ok(AskedQuestionSchema.safeParse(branch).success)
 })
