@@ -909,3 +909,23 @@ test("antigravity-bridge: a reading that cannot be had is held, so a poll does n
     assert.equal(usageRuns(), 2)
   } finally { await teardown(failing) }
 })
+
+test("antigravity-bridge: update_steps records as TodoWrite and projects onto TodoBlock", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ ...base, cwd: r.stateDir, prompt: "STEPS", userText: "STEPS" })
+    await untilIdle(r)
+    const raw = readFileSync(antigravityTranscriptPath(r.stateDir, "s1"), "utf8")
+    const messages = projectAntigravityTranscript(raw, "antigravity:s1", opencodeToolCards)
+    const [card] = messages.flatMap((m) => m.tools)
+    assert.ok(card)
+    assert.equal(card.name, "TodoWrite")
+    assert.equal(card.status, "completed")
+    assert.deepEqual(card.todos, [
+      { text: "Check setup", status: "completed" },
+      { text: "Run task", status: "in_progress" },
+      { text: "Finish up", status: "pending" },
+    ])
+    assert.equal(finalTexts(r).at(-1), "STEPS OK")
+  } finally { await teardown(r) }
+})

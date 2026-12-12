@@ -90,14 +90,18 @@ test("a TaskUpdate is titled by the CHANGE it makes, with no list reconstructed"
 })
 
 test("the legacy Claude TodoWrite ships the whole list in its INPUT, so it is a checklist", () => {
-  const [write] = allTools(projectClaudeTranscript(claudeLog([
+  const [write, empty, malformed] = allTools(projectClaudeTranscript(claudeLog([
     call("TodoWrite", { todos: [
       { content: "Read the config parser", status: "completed", activeForm: "Reading" },
       { content: "Add the envFile field", status: "in_progress", activeForm: "Adding" },
       { content: "Update the docs", status: "pending", activeForm: "Updating" },
     ] }, "tu1"),
+    call("TodoWrite", { todos: [] }, "tu2"),
+    call("TodoWrite", {}, "tu3"),
   ])))
   assert.deepEqual(rows(write), ["x Read the config parser", "> Add the envFile field", "  Update the docs"])
+  assert.deepEqual(empty.todos, [], "an explicit empty array renders as an empty checklist")
+  assert.equal(malformed.todos, undefined, "a missing todos array stays a generic card")
 })
 
 test("two consecutive lists never fold into a ×2 repeat count", () => {

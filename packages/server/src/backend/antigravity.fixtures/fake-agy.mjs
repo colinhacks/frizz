@@ -104,6 +104,28 @@ function endTurn(sessionId, s, result) {
 
 async function runPrompt(sessionId, s, prompt) {
   if (prompt.trim() === "/compact") return endTurn(sessionId, s, { stopReason: "end_turn" })
+  if (prompt.includes("STEPS")) {
+    // Exact wire shape measured from real `agy acp`: single already-completed `tool_call` frame.
+    const callId = `call_steps_${++callSeq}`
+    notify(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: callId,
+      name: "update_steps",
+      status: "completed",
+      kind: "other",
+      title: "Run update_steps",
+      rawInput: {
+        steps: [
+          { status: "done", title: "Check setup" },
+          { status: "in_progress", title: "Run task" },
+          { status: "pending", title: "Finish up" },
+        ],
+      },
+    })
+    notify(sessionId, { sessionUpdate: "agent_message_chunk", content: text("STEPS OK") })
+    notify(sessionId, { sessionUpdate: "usage_update", used: 1200, size: 1000000 })
+    return endTurn(sessionId, s, { stopReason: "end_turn" })
+  }
   const echo = /^ECHO (\S+)$/m.exec(prompt)?.[1]
   if (echo) {
     // A model takes a moment to start. An answer sent at once can share one read with the return of the

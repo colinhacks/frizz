@@ -152,6 +152,7 @@ export const AcpToolCallUpdate = z.object(ToolCallFields).passthrough()
 export type AcpToolCallUpdate = z.infer<typeof AcpToolCallUpdate>
 
 export const AcpPlanEntry = z.object({ content: z.string(), priority: z.string().optional(), status: z.string().optional() }).passthrough()
+export type AcpPlanEntry = z.infer<typeof AcpPlanEntry>
 
 // Every variant Frizz renders, each parsed on its own so one malformed field never poisons the rest.
 export const AcpSessionUpdateKnown = z.discriminatedUnion("sessionUpdate", [

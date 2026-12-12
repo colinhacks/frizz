@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { antigravityToolCalls, cleanAntigravityReasoning, projectAntigravityTranscript } from "./antigravity-transcript.ts"
+import { opencodeToolCards } from "../transcript.ts"
 
 // What the bridge asks of a transcript when it reattaches to a running agent.
 
@@ -79,4 +80,31 @@ test("antigravity-transcript: strips the thinking placeholder and keeps tool run
       ["assistant", "message", 1, "Fixed."],
     ],
   )
+})
+
+test("antigravity-transcript: shaped TodoWrite and legacy raw update_steps both project onto TodoBlock rows", () => {
+  const raw = [
+    { kind: "user-message", at: "t0", text: "Plan and execute", synthetic: false },
+    { kind: "turn-start", at: "t0" },
+    { kind: "tool-call", at: "t1", id: "c1", name: "TodoWrite", input: { todos: [{ content: "Read config", status: "completed" }, { content: "Patch bridge", status: "in_progress" }] } },
+    { kind: "tool-result", at: "t1", id: "c1", text: "" },
+    // Recorded before antigravityToolShape mapped update_steps onto TodoWrite.
+    { kind: "tool-call", at: "t2", id: "c2", name: "update_steps", input: { steps: [{ title: "Read config", status: "done" }, { title: "Patch bridge", status: "done" }, { title: "Verify", status: "pending" }] } },
+    { kind: "tool-result", at: "t2", id: "c2", text: "" },
+    { kind: "turn-end", at: "t3", successful: true },
+  ].map((r) => JSON.stringify(r)).join("\n") + "\n"
+
+  const tools = projectAntigravityTranscript(raw, "antigravity:s1", opencodeToolCards).flatMap((m) => m.tools)
+  assert.equal(tools.length, 2)
+  assert.deepEqual(tools[0]!.todos, [
+    { text: "Read config", status: "completed" },
+    { text: "Patch bridge", status: "in_progress" },
+  ])
+  assert.equal(tools[0]!.status, "completed")
+  assert.deepEqual(tools[1]!.todos, [
+    { text: "Read config", status: "completed" },
+    { text: "Patch bridge", status: "completed" },
+    { text: "Verify", status: "pending" },
+  ])
+  assert.equal(tools[1]!.status, "completed")
 })

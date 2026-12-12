@@ -323,3 +323,43 @@ test("acp-transcript: a pre-reasoning tool call closes on the first thought, and
   assert.equal(idlessMsgs[1]!.text, "Plan.\n\nThinking.\n\nStill streaming.\n\nMid-stream thought.")
   assert.equal(idlessMsgs[2]!.text, "First note.\n\nSecond note.\n\nPart A + Part B")
 })
+
+test("acp-transcript: acp-plan renders as a completed TodoBlock checklist and is ignored by the fold", () => {
+  const planRec: AcpRecord = {
+    kind: "acp-plan",
+    at: T(2),
+    entries: [
+      { content: "Inspect diff", status: "completed", priority: "high" },
+      { content: "Wire ACP plan", status: "in_progress" },
+      { content: "Run tests", status: "pending" },
+    ],
+  }
+  assert.deepEqual(parseAcpLine(JSON.stringify(planRec)), [], "the fold never sees acp-plan")
+
+  const raw = ([
+    { kind: "user-message", at: T(1), text: "ship it", synthetic: false },
+    { kind: "turn-start", at: T(1) },
+    { kind: "assistant-text", at: T(1), text: "Starting.", final: false, messageId: "m1" },
+    planRec,
+    { kind: "acp-plan", at: T(3), entries: [] },
+    { kind: "assistant-text", at: T(4), text: "Finished.", final: true, messageId: "m2" },
+    { kind: "turn-end", at: T(4), finalText: "Finished.", successful: true },
+  ] as AcpRecord[]).map((r) => JSON.stringify(r)).join("\n")
+
+  const msgs = projectAcpTranscript(raw, "acp:s")
+  assert.equal(msgs.length, 2)
+  const a = msgs[1]!
+  assert.deepEqual(a.parts.map((p) => p.kind), ["text", "tools", "text"])
+  assert.equal(a.text, "Starting.\n\nFinished.")
+  assert.equal(a.tools.length, 2)
+  assert.deepEqual(a.tools[0], {
+    name: "Todos",
+    status: "completed",
+    todos: [
+      { text: "Inspect diff", status: "completed" },
+      { text: "Wire ACP plan", status: "in_progress" },
+      { text: "Run tests", status: "pending" },
+    ],
+  })
+  assert.deepEqual(a.tools[1], { name: "Todos", status: "completed", todos: [] })
+})

@@ -99,6 +99,22 @@ export function antigravityToolShape(name: string, rawInput: unknown): { name: s
       name: "SendMessage",
       input: { to: input.Recipient ?? "", message: input.Message ?? "" },
     }
+    case "update_steps": {
+      if (!Array.isArray(input.steps)) return { name: "TodoWrite", input: {} }
+      const todos = input.steps.flatMap((raw) => {
+        const step = asObject(raw)
+        const content = asString(step?.title) ?? asString(step?.content) ?? asString(step?.text)
+        if (!content) return []
+        const rawStatus = asString(step?.status)
+        // Antigravity's `done` is `completed`; `skipped` and `failed` fall back to `pending` under the
+        // existing 3-state TodoBlock, matching OpenCode's `cancelled`.
+        const status = rawStatus === "done" || rawStatus === "completed" ? "completed"
+          : rawStatus === "in_progress" ? "in_progress"
+          : "pending"
+        return [{ content, status }]
+      })
+      return { name: "TodoWrite", input: { todos } }
+    }
     case "ask_question": return {
       name: "AskUserQuestion",
       input: {

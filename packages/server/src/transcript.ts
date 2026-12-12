@@ -56,6 +56,7 @@ import { isClaudeAuthErrorText, isMonitorTimeoutEvent, isSyntheticPlaceholder, p
 import { faultSummary, log as frizzLog } from "./logging.ts"
 import { projectSignOffs } from "./sign-offs.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
+import { capTodoText, TODO_ROWS_MAX, todoRows, todoStatus } from "./todo-rows.ts"
 import { BACKGROUND_JOB_REFUSAL, hasEscapingBackgroundJob } from "../../../cc-worker/hooks/bash-background.mjs"
 import { frizzTempDir, isPromptAttachmentPath } from "./frizz-paths.ts"
 import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts"
@@ -2362,37 +2363,10 @@ function strField(v: unknown): string | undefined {
 //                 honest one-line title instead — the fix that actually mattered, since the generic
 //                 detail fallback was picking their `description` and turning a paragraph-long
 //                 maintainer ruling into the card's title.
-//   codex         `update_plan`, and Claude's legacy `TodoWrite` — the WHOLE list on every call, in the
-//                 INPUT. Nothing to accumulate; the call is already the list.
-type TodoStatus = TranscriptTodo["status"]
-
-function todoStatus(v: unknown): TodoStatus | undefined {
-  return v === "pending" || v === "in_progress" || v === "completed" ? v : undefined
-}
-
-// The rows of a whole-list payload: `{todos:[{content, status}]}` (TodoWrite) or `{plan:[{step, status}]}`
-// (codex update_plan). Bounded so a pathological call can't mount ten thousand rows.
-const TODO_ROWS_MAX = 200
-function todoRows(raw: unknown): TranscriptTodo[] | undefined {
-  if (!Array.isArray(raw)) return undefined
-  const out: TranscriptTodo[] = []
-  for (const item of raw.slice(0, TODO_ROWS_MAX)) {
-    if (!item || typeof item !== "object") continue
-    const row = item as Record<string, unknown>
-    const text = strField(row.content) ?? strField(row.subject) ?? strField(row.step) ?? strField(row.text)
-    if (!text) continue
-    out.push({ text: capTodoText(text), status: todoStatus(row.status) ?? "pending" })
-  }
-  return out.length ? out : undefined
-}
-
-// A row is a one-line title. Cap it so a model that wrote a paragraph into a `subject` can't stretch
-// the card — the client truncates for display, but the payload should stay light too.
-const TODO_TEXT_CAP = 300
-function capTodoText(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim()
-  return detached(flat.length > TODO_TEXT_CAP ? `${flat.slice(0, TODO_TEXT_CAP - 1)}…` : flat)
-}
+//   codex         `update_plan`, Claude's legacy `TodoWrite`, OpenCode's `todowrite` and Antigravity's
+//                 `update_steps` (the last two shaped onto `TodoWrite`), plus ACP's `plan` update
+//                 (acp-transcript.ts) — the WHOLE list on every call/update. Nothing to accumulate; the
+//                 record is already the list.
 
 // A whole-list call → the checklist card. `input` carries the model's own commentary when it wrote any
 // (a codex plan `explanation`), rendered as a second pane below the list.
@@ -2426,7 +2400,7 @@ function claudeTodoCall(name: string, input: Record<string, unknown>): Transcrip
     return { name, detail, input: body ? capToolInput(body) : undefined }
   }
   if (name === "TodoWrite") {
-    const rows = todoRows(input.todos)
+    const rows = todoRows(input.todos, { allowEmpty: true })
     return rows ? wholeListTodoCall(name, rows) : undefined
   }
   return undefined

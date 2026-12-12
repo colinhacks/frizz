@@ -51,6 +51,32 @@ test("antigravity: its tool calls are written in the vocabulary Frizz's cards ar
     antigravityToolShape("ask_question", { questions: [{ question: "Which?", is_multi_select: true, options: ["A", { label: "B" }] }] }),
     { name: "AskUserQuestion", input: { questions: [{ question: "Which?", multiSelect: true, options: [{ label: "A" }, { label: "B" }] }] } },
   )
+  assert.deepEqual(
+    antigravityToolShape("update_steps", {
+      steps: [
+        { status: "done", title: "Inspect setup" },
+        { status: "in_progress", title: "Wire backend" },
+        { status: "pending", title: "Run tests" },
+        { status: "skipped", title: "Optional lint" },
+        { status: "failed", title: "Old probe" },
+        { status: "done", title: "" },
+      ],
+    }),
+    {
+      name: "TodoWrite",
+      input: {
+        todos: [
+          { content: "Inspect setup", status: "completed" },
+          { content: "Wire backend", status: "in_progress" },
+          { content: "Run tests", status: "pending" },
+          { content: "Optional lint", status: "pending" },
+          { content: "Old probe", status: "pending" },
+        ],
+      },
+    },
+  )
+  assert.deepEqual(antigravityToolShape("update_steps", { steps: [] }), { name: "TodoWrite", input: { todos: [] } })
+  assert.deepEqual(antigravityToolShape("update_steps", "not an object"), { name: "TodoWrite", input: {} })
   // A tool with no counterpart keeps its own name and input, and draws as a plain row.
   assert.deepEqual(antigravityToolShape("manage_task", { op: "list" }), { name: "manage_task", input: { op: "list" } })
   assert.deepEqual(antigravityToolShape("run_command", "not an object"), { name: "Bash", input: { command: "" } })

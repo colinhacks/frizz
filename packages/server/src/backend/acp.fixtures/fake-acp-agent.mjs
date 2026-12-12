@@ -121,6 +121,31 @@ async function handle(msg) {
       // Recorded from `opencode acp` 2.0.27 (2026-11-06), paths and ids shortened. WIRE_SHELL is a shell
       // call whose command is not on its `tool_call`; WIRE_CHILD is a sub-agent's updates, forwarded on
       // the parent's session id under `_meta["opencode/child-session"]`.
+      if (text.includes("WIRE_PLAN")) {
+        const _meta = { "opencode/child-session": { id: "ses_child", parentID: sessionId, depth: 1, title: "Child" } }
+        notify(sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Planning the steps." } })
+        notify(sessionId, {
+          sessionUpdate: "plan",
+          entries: [
+            { content: "Inspect diff", status: "completed", priority: "high" },
+            { content: "Patch bridge", status: "in_progress", priority: "medium" },
+            { content: "Run tests", status: "pending", priority: "low" },
+          ],
+        })
+        // A child sub-agent's plan update must be ignored on the parent transcript.
+        notify(sessionId, { sessionUpdate: "plan", entries: [{ content: "Child private step", status: "in_progress" }], _meta })
+        notify(sessionId, { sessionUpdate: "agent_message_chunk", messageId: "m_plan", content: { type: "text", text: "All steps finished." } })
+        // A closing plan update after the answer must not wipe the turn's finalText.
+        notify(sessionId, {
+          sessionUpdate: "plan",
+          entries: [
+            { content: "Inspect diff", status: "completed" },
+            { content: "Patch bridge", status: "completed" },
+            { content: "Run tests", status: "completed" },
+          ],
+        })
+        return reply({ stopReason: "end_turn" })
+      }
       if (text.includes("WIRE_SHELL")) {
         const cwd = "/tmp/project"
         notify(sessionId, { sessionUpdate: "tool_call", toolCallId: "call_sh", name: "shell", title: "shell", kind: "execute", status: "pending", locations: [{ path: cwd }], rawInput: { cwd } })

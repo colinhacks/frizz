@@ -9316,10 +9316,10 @@ export const TranscriptEdit = z.object({
 })
 export type TranscriptEdit = z.infer<typeof TranscriptEdit>
 
-// One row of an agent's built-in TO-DO LIST. Set only for a call that ITSELF carries the whole list —
-// Claude Code's `TaskList` (whose result enumerates every task), codex's `update_plan` and Claude's
-// legacy `TodoWrite` (both of which pass the entire list on every call). The server normalizes those
-// onto this one row so one client card renders all three.
+// One row of an agent's built-in TO-DO LIST. Set only for a call or update that ITSELF carries the whole
+// list — Claude Code's `TaskList` (whose result enumerates every task), Codex's `update_plan`, Claude's
+// legacy `TodoWrite`, OpenCode's `todowrite`, Antigravity's `update_steps`, and ACP's `plan` update. The
+// server normalizes all of them onto this one row so one client card renders every harness.
 //
 // Deliberately NOT reconstructed for Claude's per-task deltas (`TaskCreate`/`TaskUpdate`, whose payload
 // is `{taskId:"3", status:"completed"}` and nothing more). Deriving a list from them would mean the

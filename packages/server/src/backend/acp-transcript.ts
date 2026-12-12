@@ -2,7 +2,9 @@ import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, 
 import { dirname, join } from "node:path"
 import type { TranscriptMessage, TranscriptToolCall } from "@frizz/shared"
 import type { AgentBackend, BuiltCommand, FoldState, NormalizedEvent, ResumeOpts, SpawnOpts } from "./types.ts"
+import type { AcpPlanEntry } from "./acp-types.ts"
 import { applyEvent } from "../tailer.ts"
+import { todoRows } from "../todo-rows.ts"
 
 // The ACP backend's transcript: a JSONL file FRIZZ writes, one per thread, at
 // `<stateDir>/acp/<frizzSessionId>.jsonl`.
@@ -51,11 +53,16 @@ export type AcpContractReason = "compaction" | "fresh-session"
  *  use for a tool's input, and a second `tool-call` record would count as a second call. */
 export interface AcpToolInputRecord { kind: "acp-tool-input"; at: string; id: string; input: unknown; acp?: { title?: string; locations?: string[] } }
 
+/** An ACP `session/update` `plan` notification — the agent's whole checklist, replace semantics.
+ *  Only the drawer's projection reads it (as a completed TodoBlock card); the fold ignores it. */
+export interface AcpPlanRecord { kind: "acp-plan"; at: string; entries: AcpPlanEntry[] }
+
 export type AcpRecord =
   | AcpSessionHeader
   | AcpNote
   | AcpContractRecord
   | AcpToolInputRecord
+  | AcpPlanRecord
   | (NormalizedEvent & { messageId?: string; step?: string; acp?: { kind?: string; title?: string; locations?: string[]; input?: unknown } })
 
 const EVENT_KINDS: ReadonlySet<string> = new Set([
@@ -74,14 +81,14 @@ export function parseAcpRecord(line: string): AcpRecord | undefined {
   try { raw = JSON.parse(line) } catch { return undefined }
   if (!raw || typeof raw !== "object" || typeof (raw as { kind?: unknown }).kind !== "string") return undefined
   const kind = (raw as { kind: string }).kind
-  if (kind === "acp-session" || kind === "acp-note" || kind === "acp-contract" || kind === "acp-tool-input" || kind.startsWith("opencode-") || EVENT_KINDS.has(kind)) return raw as AcpRecord
+  if (kind === "acp-session" || kind === "acp-note" || kind === "acp-contract" || kind === "acp-tool-input" || kind === "acp-plan" || kind.startsWith("opencode-") || EVENT_KINDS.has(kind)) return raw as AcpRecord
   return undefined
 }
 
 /** The tailer's view: only the events, with the transcript-only fields stripped. */
 export function parseAcpLine(line: string): NormalizedEvent[] {
   const rec = parseAcpRecord(line)
-  if (!rec || rec.kind === "acp-session" || rec.kind === "acp-note" || rec.kind === "acp-contract" || rec.kind === "acp-tool-input" || rec.kind.startsWith("opencode-")) return []
+  if (!rec || rec.kind === "acp-session" || rec.kind === "acp-note" || rec.kind === "acp-contract" || rec.kind === "acp-tool-input" || rec.kind === "acp-plan" || rec.kind.startsWith("opencode-")) return []
   const { messageId: _m, step: _s, acp: _a, ...ev } = rec as NormalizedEvent & { messageId?: string; step?: string; acp?: unknown }
   return [ev as NormalizedEvent]
 }
@@ -438,6 +445,15 @@ export function projectAcpTranscript(raw: string, identityPrefix = "acp", userPr
       case "acp-tool-input": {
         const call = openTools.get(rec.id)
         if (call) applyToolInput(call, rec.input, rec.acp)
+        break
+      }
+      case "acp-plan": {
+        const todos = todoRows(rec.entries, { allowEmpty: true })
+        if (!todos) break
+        const msg = openAssistant(i, rec.at)
+        currentMessageId = undefined
+        thoughtSinceText = false
+        appendTool(msg, { name: "Todos", status: "completed", todos })
         break
       }
       case "tool-result": {

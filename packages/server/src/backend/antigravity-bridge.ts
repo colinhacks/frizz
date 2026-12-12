@@ -1368,6 +1368,9 @@ export class AntigravityBridge {
         }
         return
       case "plan":
+        // `agy acp` reports checklist updates as `update_steps` tool calls (shaped onto `TodoWrite` in
+        // antigravity-types.ts), not ACP `plan` frames. Leaving this a no-op also avoids duplicate cards if
+        // a future CLI ever emits both for the same update.
       case "user_message_chunk":
       case "compaction_summary_chunk":
         return

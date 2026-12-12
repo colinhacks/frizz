@@ -7,8 +7,9 @@ import { Fold } from "./ui/Fold.tsx"
 
 // THE TO-DO LIST ROW — for the calls that actually list the whole thing out.
 //
-// Claude Code's `TaskList` (its result enumerates every task), codex's `update_plan` and the legacy
-// `TodoWrite` (both pass the entire list on every call). Their siblings TaskCreate/TaskUpdate are
+// Claude Code's `TaskList` (its result enumerates every task), Codex's `update_plan`, Claude's legacy
+// `TodoWrite`, OpenCode's `todowrite`, Antigravity's `update_steps`, and ACP's `plan` update (each passes
+// the entire list on every call/update). Their siblings TaskCreate/TaskUpdate are
 // per-task deltas that carry no list, and the projector deliberately does not accumulate one for them
 // (see transcript.ts) — they stay ordinary tool cards, just with an honest title instead of the
 // paragraph-long `description` the generic detail fallback used to promote.

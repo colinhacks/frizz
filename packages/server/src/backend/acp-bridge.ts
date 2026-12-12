@@ -3,6 +3,7 @@ import { INTERACTION_PROTOCOL_VERSION, InteractionRequest, type InteractionReque
 import type { InteractionSessionScope, InteractionStore } from "../interaction-store.ts"
 import { redactCredentialSyntax } from "../credential-redaction.ts"
 import { log } from "../logging.ts"
+import { TODO_ROWS_MAX } from "../todo-rows.ts"
 import { acpAgentSpecs, resolveAcpAgent, type AcpAgentInput, type AcpAgentSpec, type ResolvedAcpAgent } from "./acp-agents.ts"
 import { AcpConnection, AcpConnectionClosed, AcpRemoteError, AcpRequestError, spawnAcpChild, type AcpSpawn } from "./acp-rpc.ts"
 import { daemonAcpHost, directAcpHost, liveAcpDaemonRecord, stopAcpDaemon, type AcpHost } from "./acp-host.ts"
@@ -1065,7 +1066,21 @@ export class AcpBridge {
         // the history the contract lived in.
         if (update.status === "completed") this.compacted(live)
         return
-      case "plan":
+      case "plan": {
+        if (!turn) return
+        this.flushThought(live)
+        this.flushText(live, false)
+        live.writer.append({
+          kind: "acp-plan",
+          at: this.now(),
+          entries: update.entries.slice(0, TODO_ROWS_MAX).map((entry) => ({
+            content: clip(entry.content, 500),
+            ...(entry.status ? { status: entry.status } : {}),
+            ...(entry.priority ? { priority: entry.priority } : {}),
+          })),
+        })
+        return
+      }
       case "user_message_chunk":
       case "compaction_summary_chunk":
         return

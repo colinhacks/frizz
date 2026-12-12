@@ -823,3 +823,37 @@ test("acp-bridge: a prompt the agent never read leaves a card that says so", asy
     assert.match(error.error.details ?? "", /did not read this message/)
   } finally { await teardown(r) }
 })
+
+test("acp-bridge: plan updates record as TodoBlock checklists, ignore child plans, and keep finalText", async () => {
+  const r = rig()
+  try {
+    await r.bridge.spawnDispatch({ threadSlug: "t1", sessionId: "s1", cwd: r.stateDir, agentId: "fake", prompt: "WIRE_PLAN", userText: "WIRE_PLAN" })
+    await untilIdle(r, "s1")
+    const recs = records(r, "s1")
+    const plans = recs.filter((x) => x.kind === "acp-plan")
+    assert.equal(plans.length, 2, "parent's two plan updates are kept and the child's is ignored")
+    const end = recs.find((x) => x.kind === "turn-end") as { finalText?: string }
+    assert.equal(end.finalText, "All steps finished.", "a closing plan update after the answer preserves finalText")
+
+    const raw = readFileSync(acpTranscriptPath(r.stateDir, "s1"), "utf8")
+    const state = newTailState("t1", "s1", "/x")
+    const backend = createAcpBackend({ stateDir: r.stateDir })
+    for (const line of raw.split("\n")) backend.foldLine(state, line)
+    assert.equal(state.turn, "idle")
+    assert.equal(state.lastAssistant, "All steps finished.")
+
+    const msgs = projectAcpTranscript(raw, "acp:s1")
+    const todos = msgs.flatMap((m) => m.tools).filter((t) => t.todos)
+    assert.equal(todos.length, 2)
+    assert.deepEqual(todos[0]!.todos, [
+      { text: "Inspect diff", status: "completed" },
+      { text: "Patch bridge", status: "in_progress" },
+      { text: "Run tests", status: "pending" },
+    ])
+    assert.deepEqual(todos[1]!.todos, [
+      { text: "Inspect diff", status: "completed" },
+      { text: "Patch bridge", status: "completed" },
+      { text: "Run tests", status: "completed" },
+    ])
+  } finally { await teardown(r) }
+})
