@@ -374,14 +374,24 @@ export function QuestionBody({
                     // Enter (or ⌘/Ctrl-Enter) sends the staged answers; Shift/Option-Enter write a newline.
                     if (shouldSubmitStagedEnter(boxKey(e))) {
                       e.preventDefault()
-                      interactive.onSubmit()
+                      if (!untouchedPrefill) return interactive.onSubmit()
+                      // Enter on the worker's starting text untouched confirms it and sends it. The send
+                      // waits for the render that stages it, and takes the card's send as of that render.
+                      interactive.onText(freetext)
+                      setTimeout(() => submitRef.current?.())
                     }
                   }}
                   // SINGLE: entering the box MOVES the selection here — a chosen row lets go. MULTI keeps its
-                  // toggled set (the note only adds to it). Entering a box that still holds the question's
-                  // starting text untouched makes that text the human's, so Enter here sends it as it stands.
+                  // toggled set (the note only adds to it).
                   onFocus={() => {
-                    if ((!isMulti && chosen !== null) || untouchedPrefill) interactive.onText(freetext)
+                    if (!isMulti && chosen !== null) interactive.onText(freetext)
+                  }}
+                  // A CLICK in a box still holding the question's starting text untouched makes that text the
+                  // human's, so it goes back as it stands. Focus alone does not: tabbing through the card on
+                  // the way to the prompt box must not stage a guess nobody confirmed (found by review on
+                  // colinhacks/frizz#280). Typing confirms it too, through onChange.
+                  onPointerDown={() => {
+                    if (untouchedPrefill) interactive.onText(freetext)
                   }}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
                   className={`${TEXT_INPUT} resize-none overflow-hidden`}

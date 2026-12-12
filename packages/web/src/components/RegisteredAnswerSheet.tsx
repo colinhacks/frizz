@@ -252,7 +252,8 @@ export function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolea
 
 function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering; step: AnswerStep; autoFocus: boolean; placeholder: string }) {
   const ref = useRef<HTMLTextAreaElement>(null)
-  const text = a.answerFor(step.q, step.path).text
+  const { text, prefilled } = a.answerFor(step.q, step.path)
+  const untouched = prefilled === true
   const multi = step.spec.kind === "multi"
   // Auto-grow to the content, as the desktop card's box does (reset to auto first so it can shrink).
   useLayoutEffect(() => {
@@ -283,7 +284,12 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
         // the producers' shared contract (RegisteredQuestionCards onText), so what the review shows and
         // what the payload carries cannot disagree.
         onFocus={() => {
-          if (!multi) a.onText(step.q, step.path, false, text)
+          if (!multi && !untouched) a.onText(step.q, step.path, false, text)
+        }}
+        // The worker's starting text untouched is confirmed by a tap in the box (or by Continue), never by
+        // focus alone, which a keyboard reaches by tabbing past (QuestionBlockCard's box does the same).
+        onPointerDown={() => {
+          if (untouched) a.onText(step.q, step.path, multi, text)
         }}
         className={SHEET_TEXTAREA}
       />

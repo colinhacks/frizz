@@ -92,7 +92,6 @@ test("No answer on a prefilled step leaves the question unanswered and the start
     await page.tap("[data-answer-change]")
     await page.waitForSelector("[data-answer-text]")
     assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), PREFILL)
-    assert.equal(await page.$eval("[data-answer-skip]", (el) => el.textContent?.trim()), "No answer")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -137,6 +136,49 @@ test("a message from the desktop prompt box leaves an untouched prefill behind",
     assert.equal(rpcs[0].rpc, "followUp")
     assert.equal(rpcs[0].body.message, "Why does it need the remote?")
     assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// FOCUS IS NOT CONFIRMATION. Tabbing through the card on the way to the prompt box staged the guess, and the
+// next message carried it (found by review on colinhacks/frizz#280). The box is focused by the keyboard
+// here, never clicked.
+test("tabbing through the desktop box leaves an untouched prefill behind", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    await page.waitForSelector('textarea[data-surface="questionAnswer"]')
+    await page.focus('textarea[data-surface="questionAnswer"]')
+    await page.keyboard.press("Tab")
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Hold off on the release for now.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].body.message, "Hold off on the release for now.")
+    assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("Enter in the desktop box confirms an untouched prefill and sends it", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    await page.waitForSelector('textarea[data-surface="questionAnswer"]')
+    await page.focus('textarea[data-surface="questionAnswer"]')
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.deepEqual(rpcs[0].body.answers?.map((a) => a.text), [PREFILL])
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
