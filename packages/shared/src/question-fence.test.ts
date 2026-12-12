@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 import { fencedInteriors, mayHoldQuestionFence, questionFenceOpener } from "./code-fences.ts"
-import { AskedQuestionSchema, askedQuestionFaults } from "./index.ts"
+import { ANSWER_TEXT_MAX, AskedQuestionSchema, QuestionAnswerSchema, askedQuestionFaults } from "./index.ts"
 import { assembleQuestionFences, questionFenceBlocks, questionFenceDraft, questionFencesIn, questionHandles, readQuestionFence } from "./question-fence.ts"
 
 const fence = (body: string, ticks = "```") => `${ticks}question\n${body}\n${ticks}`
@@ -885,4 +885,14 @@ test("a text question's prefill is its answer box's starting text, and only a te
   assert.equal(choice.form, "invalid")
   assert.match(choice.form === "invalid" ? choice.faults.join("\n") : "", /`prefill:` is the starting text of a `text` question/)
   assert.ok(AskedQuestionSchema.safeParse(block.form === "ask" ? block.spec : null).success)
+})
+
+// Confirmed unchanged, a prefill IS the answer, so one the answer cannot carry would make the whole send fail.
+test("a prefill is no longer than the answer it can come back as", () => {
+  const fits = "x".repeat(ANSWER_TEXT_MAX)
+  assert.ok(QuestionAnswerSchema.safeParse({ questionId: "q", question: "Q?", chosen: [], text: fits }).success)
+  assert.equal(readQuestionFence(`id: t\nkind: text\nquestion: Q?\nprefill: ${fits}`).form, "ask")
+  const over = readQuestionFence(`id: t\nkind: text\nquestion: Q?\nprefill: ${fits}x`)
+  assert.equal(over.form, "invalid")
+  assert.equal(AskedQuestionSchema.safeParse({ question: "Q?", kind: "question", prefill: `${fits}x` }).success, false)
 })

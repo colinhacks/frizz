@@ -42,7 +42,7 @@
 import { parse as parseYaml } from "yaml"
 import { fencedInteriors, mayHoldQuestionFence, questionFenceClose, questionFenceOpener } from "./code-fences.ts"
 import type { AskedOption, AskedQuestion } from "./index.ts"
-import { ASK_MAX_DEPTH, askedQuestionFaults } from "./index.ts"
+import { ANSWER_TEXT_MAX, ASK_MAX_DEPTH, askedQuestionFaults } from "./index.ts"
 
 /** The four answer shapes a question fence declares, each explicit (maintainer 2026-10-13: "we need to have
  *  some pretty explicit options in terms of specifying multiple-choice answers versus other kinds"). */
@@ -494,7 +494,7 @@ function readFence(body: string, fence: "`" | "~"): { read: QuestionFenceRead; d
   const prefillValue = fm.keys.get("prefill")
   const prefill = prefillValue ? markdownOf(prefillValue) : undefined
   if (prefillValue && kind && kind !== "text") faults.push(`\`prefill:\` is the starting text of a \`text\` question's answer box — a \`${kind}\` question has no such box`)
-  if (prefill && prefill.length > CONTEXT_MAX) faults.push(`\`prefill:\` is ${prefill.length} characters; the limit is ${CONTEXT_MAX}`)
+  if (prefill && prefill.length > ANSWER_TEXT_MAX) faults.push(`\`prefill:\` is ${prefill.length} characters; the limit is ${ANSWER_TEXT_MAX}, the longest answer it can come back as`)
   const dangerValue = fm.keys.get("danger")
   const danger = dangerValue ? booleanOf(dangerValue, "danger", faults) : undefined
 

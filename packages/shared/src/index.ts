@@ -4013,6 +4013,10 @@ const AskedOptionSchema: z.ZodType<AskedOption> = z.lazy(() => z.object({
   followUps: z.array(AskedQuestionSchema).optional(),
 }).strict())
 
+/** The longest typed answer one question carries. A `prefill` is capped at it too: confirmed unchanged it
+ *  IS the answer, and a longer one would make the whole send, note and other answers included, fail. */
+export const ANSWER_TEXT_MAX = 8000
+
 export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.object({
   // 4000, not the 600 it launched with (2026-09-03): this field is the whole card context — everything
   // the human needs to answer cold — and a question that carries its own evidence needs the room. The
@@ -4022,7 +4026,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   context: z.string().trim().max(20000).optional(),
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
-  prefill: z.string().max(20000).optional(),
+  prefill: z.string().max(ANSWER_TEXT_MAX).optional(),
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
   // UNBOUNDED, deliberately. This carried `.max(8)` from launch until 2026-09-03, when the maintainer
@@ -4210,7 +4214,7 @@ export const QuestionAnswerSchema: z.ZodType<QuestionAnswer> = z.lazy(() => z.ob
   // No count cap: a `multi` may carry any number of options (see AskedQuestionSchema), and the human
   // may pick every one of them. The per-item cap is the option label's.
   chosen: z.array(z.string().max(400)),
-  text: z.string().max(8000).optional(),
+  text: z.string().max(ANSWER_TEXT_MAX).optional(),
   followUps: z.array(QuestionAnswerSchema).optional(),
 }).strict())
 
@@ -7127,7 +7131,7 @@ export interface ControlQuestionAnswer {
 export const ControlQuestionAnswerSchema: z.ZodType<ControlQuestionAnswer> = z.lazy(() => z.object({
   questionId: z.string().trim().min(1).max(200),
   chosen: z.array(z.string().max(400)).optional(),
-  text: z.string().max(8000).optional(),
+  text: z.string().max(ANSWER_TEXT_MAX).optional(),
   followUps: z.array(ControlQuestionAnswerSchema).optional(),
 }).strict())
 
