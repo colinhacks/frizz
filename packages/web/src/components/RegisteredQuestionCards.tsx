@@ -58,6 +58,9 @@ export interface RegisteredAnswering {
   answersOf: (q: RegisteredQuestionView) => ReadonlyMap<string, BlockAnswer>
   onChip: (q: RegisteredQuestionView, path: string, isMulti: boolean, optIdx: number) => void
   onText: (q: RegisteredQuestionView, path: string, isMulti: boolean, text: string) => void
+  /** Return a box still holding its question's starting text, unedited, to untouched: no answer again. A
+   *  box whose text the human changed is left alone. */
+  untouch: (q: RegisteredQuestionView, path: string) => void
   dismiss: (id: string) => void
   dismissing: boolean
   /** Send EVERY staged answer on the thread — placed or at an anchor, this rest's or an older one.
@@ -311,6 +314,14 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
       // as the fence producer does. The card's onFocus calls this with the text unchanged for exactly
       // that reason, so writing the draft alone left the chip lit beside a focused box (2026-08-28).
       if (!isMulti) draftStore.clear(draftKey.questionPick(projectDir, slug, q.id, path))
+    },
+    untouch: (q, path) => {
+      const spec = questionSpecAt(q.spec, path)
+      if (!slug || spec?.prefill === undefined) return
+      const key = draftKey.question(projectDir, slug, q.id, path)
+      if ((draftStore.get(key) ?? spec.prefill) !== spec.prefill) return
+      draftStore.clear(key)
+      draftStore.clear(draftKey.questionEdited(projectDir, slug, q.id, path))
     },
     dismiss: (id) => dismiss.mutate(id),
     dismissing: dismiss.isPending,
@@ -713,6 +724,7 @@ export function LiveSection({ q, a, titled = false }: { q: RegisteredQuestionVie
         answer: a.answerFor(q, node.path),
         onChip: (optIdx) => a.onChip(q, node.path, node.spec.kind === "multi", optIdx),
         onText: (text) => a.onText(q, node.path, node.spec.kind === "multi", text),
+        ...(node.spec.prefill !== undefined ? { onUntouch: () => a.untouch(q, node.path) } : {}),
         onSubmit: a.submit,
         ...(a.readAndAnswerHost ? { optionsOnly: true } : {}),
       }}

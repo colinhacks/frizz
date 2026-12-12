@@ -35,22 +35,21 @@ import { SecretCaption } from "./SecretCaption.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
 import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 
-/** How long a click in a prefilled answer box waits before it confirms: past a double- or triple-click,
- *  whose later clicks select a word or a line. */
-const PREFILL_CLICK_SETTLE_MS = 350
-
-/** A CLICK IN A BOX STILL HOLDING THE WORKER'S STARTING TEXT CONFIRMS IT, unless the click selects text. A
- *  drag that ends in the box still delivers a click with a selection made, and a double-click's FIRST click
- *  sees none yet, since only its second selects the word (both found by review on colinhacks/frizz#280).
- *  So a later click of a multi-click confirms nothing, and a first one waits out the multi-click window,
- *  then confirms only if nothing is selected. It confirms the box's value as it is then, so text typed in
- *  the wait is never overwritten. The desktop card's box and the phone sheet's both go through here. */
-export function confirmPrefillOnClick(e: MouseEvent<HTMLTextAreaElement>, confirm: (text: string) => void): void {
-  if (e.detail > 1) return
+/** A CLICK IN A BOX STILL HOLDING THE WORKER'S STARTING TEXT CONFIRMS IT, AT ONCE, unless the click leaves
+ *  text selected: a drag that ends in the box still delivers a click, with a selection made (found by review
+ *  on colinhacks/frizz#280). A double- or triple-click's later presses take the confirmation back
+ *  (`untouchPrefillOnMultiClick`), since its first click confirmed before the second selected a word. No
+ *  timer: waiting out the multi-click window lost to a slow double-click, and to a send made inside the
+ *  wait. The desktop card's box and the phone sheet's both go through here. */
+export function confirmPrefillOnClick(e: MouseEvent<HTMLTextAreaElement>, untouched: boolean, confirm: (text: string) => void): void {
   const box = e.currentTarget
-  setTimeout(() => {
-    if (box.isConnected && box.selectionStart === box.selectionEnd) confirm(box.value)
-  }, PREFILL_CLICK_SETTLE_MS)
+  if (untouched && e.detail <= 1 && box.selectionStart === box.selectionEnd) confirm(box.value)
+}
+
+/** The later presses of a multi-click select a word or a line: they return a box still holding the
+ *  starting text, unedited, to untouched (the controller checks the text, so an edit is never undone). */
+export function untouchPrefillOnMultiClick(e: MouseEvent<HTMLTextAreaElement>, untouch: (() => void) | undefined): void {
+  if (e.detail > 1) untouch?.()
 }
 
 export interface BlockInteractive {
@@ -61,6 +60,9 @@ export interface BlockInteractive {
    *  call is what unselects the chip. Two producers wrote only the text and left the chip lit beside
    *  a focused box until 2026-08-28. MULTI keeps its toggled set. */
   onText: (text: string) => void
+  /** Return a box still holding the question's starting text, unedited, to untouched (no answer). Only a
+   *  question with a `prefill` passes it. */
+  onUntouch?: () => void
   onSubmit: () => void
   /** No free-text row: a read-and-answer session picks listed options and types nothing. */
   optionsOnly?: boolean
@@ -410,9 +412,8 @@ export function QuestionBody({
                   // colinhacks/frizz#280). Typing confirms it too, through onChange. A COMPLETED click, not a
                   // press: a right-click or a press dragged away is not one, and nor is a drag that selects
                   // text, which still ends in a click.
-                  onClick={(e) => {
-                    if (untouchedPrefill) confirmPrefillOnClick(e, interactive.onText)
-                  }}
+                  onClick={(e) => confirmPrefillOnClick(e, untouchedPrefill, interactive.onText)}
+                  onMouseDown={(e) => untouchPrefillOnMultiClick(e, interactive.onUntouch)}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
                   className={`${TEXT_INPUT} resize-none overflow-hidden`}
                 />

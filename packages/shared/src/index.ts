@@ -7133,7 +7133,7 @@ export interface ControlQuestionAnswer {
 export const ControlQuestionAnswerSchema: z.ZodType<ControlQuestionAnswer> = z.lazy(() => z.object({
   questionId: z.string().trim().min(1).max(200),
   chosen: z.array(z.string().max(400)).optional(),
-  text: z.string().max(8000).optional(),
+  text: z.string().max(PREFILL_MAX).optional(),
   followUps: z.array(ControlQuestionAnswerSchema).optional(),
 }).strict())
 

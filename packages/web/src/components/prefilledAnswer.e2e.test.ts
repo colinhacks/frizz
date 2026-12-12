@@ -317,3 +317,76 @@ test("double-clicking a word in the desktop box leaves an untouched prefill behi
     await browser.close()
   }
 })
+
+// NO TIMER DECIDES IT. A click confirms at once, and a multi-click's later presses take it back, so neither a
+// slow double-click, nor a send made right after the click, nor a selection cleared with an arrow key lands
+// on the wrong side of a wait (found by review on colinhacks/frizz#280).
+test("a slow double-click, a send straight after a click, and a cleared selection all decide the prefill alike", {
+  skip: !baseUrl,
+  timeout: 90_000,
+}, async () => {
+  const box = 'textarea[data-surface="questionAnswer"]'
+  const note = async (page: Awaited<ReturnType<typeof open>>["page"], sent: Awaited<ReturnType<typeof open>>["sent"]) => {
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Hold off on the release for now.")
+    await page.keyboard.press("Enter")
+    return (await sent())[0].body.answers?.map((a) => a.text)
+  }
+  // A double-click with 450ms between its presses, inside Windows' 500ms default.
+  {
+    const { browser, page, errors, sent } = await open(false)
+    try {
+      const r = (await (await page.waitForSelector(box))!.boundingBox())!
+      // Through CDP, which takes each press's click count as given.
+      const cdp = await page.createCDPSession()
+      const at = { x: r.x + 22, y: r.y + r.height / 4, button: "left" as const }
+      const press = async (clickCount: number) => {
+        await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", clickCount, ...at })
+        await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", clickCount, ...at })
+      }
+      await press(1)
+      await new Promise((res) => setTimeout(res, 450))
+      await press(2)
+      assert.equal(await page.$eval(box, (el) => {
+        const t = el as HTMLTextAreaElement
+        return t.value.slice(t.selectionStart, t.selectionEnd)
+      }), "main", "the second press selected the word")
+      assert.deepEqual(await note(page, sent), undefined, "the slow double-click staged nothing")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+  // A click, then the note sent at once: the click already confirmed.
+  {
+    const { browser, page, errors, sent } = await open(false)
+    try {
+      await page.waitForSelector(box)
+      await page.click(box)
+      assert.deepEqual(await note(page, sent), [PREFILL], "the click confirmed before the send")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+  // A drag that selects, then an arrow key that clears the selection.
+  {
+    const { browser, page, errors, sent } = await open(false)
+    try {
+      const r = await page.$eval(box, (el) => {
+        const b = el.getBoundingClientRect()
+        const cs = getComputedStyle(el)
+        return { x: b.x + parseFloat(cs.paddingLeft), y: b.y + parseFloat(cs.paddingTop) + 6 }
+      })
+      await page.mouse.move(r.x + 1, r.y)
+      await page.mouse.down()
+      await page.mouse.move(r.x + 20, r.y, { steps: 5 })
+      await page.mouse.up()
+      await page.keyboard.press("ArrowRight")
+      assert.deepEqual(await note(page, sent), undefined, "the cleared selection staged nothing")
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  }
+})
