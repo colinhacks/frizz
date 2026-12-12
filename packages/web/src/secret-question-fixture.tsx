@@ -55,6 +55,7 @@ function Sheet() {
     answersOf: () => new Map([["question", answer]]),
     onChip: () => {},
     onText: (_q, _path, _multi, next) => setText(next),
+    untouch: () => {},
     dismiss: () => {},
     dismissing: false,
     submit: () => {},

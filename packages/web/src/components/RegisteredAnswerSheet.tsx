@@ -14,7 +14,7 @@ import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { InlineLabel, QUESTION_PROSE } from "./PhoneQuestionCards.tsx"
 import { OptionHitRow } from "./OptionHitRow.tsx"
-import { RecommendedStar } from "./QuestionBlockCard.tsx"
+import { RecommendedStar, confirmPrefillOnClick, untouchPrefillOnMultiClick } from "./QuestionBlockCard.tsx"
 import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
 // ANSWERING REGISTERED QUESTIONS ON A PHONE (mockup v2 §3): a bottom sheet, one question per step, then
@@ -252,7 +252,8 @@ export function Mark({ multi, on, dashed = false }: { multi: boolean; on: boolea
 
 function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering; step: AnswerStep; autoFocus: boolean; placeholder: string }) {
   const ref = useRef<HTMLTextAreaElement>(null)
-  const text = a.answerFor(step.q, step.path).text
+  const { text, prefilled } = a.answerFor(step.q, step.path)
+  const untouched = prefilled === true
   const multi = step.spec.kind === "multi"
   // Auto-grow to the content, as the desktop card's box does (reset to auto first so it can shrink).
   useLayoutEffect(() => {
@@ -283,8 +284,14 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
         // the producers' shared contract (RegisteredQuestionCards onText), so what the review shows and
         // what the payload carries cannot disagree.
         onFocus={() => {
-          if (!multi) a.onText(step.q, step.path, false, text)
+          if (!multi && !untouched) a.onText(step.q, step.path, false, text)
         }}
+        // The worker's starting text untouched is confirmed by a tap in the box (or by Continue), never by
+        // focus alone, which a keyboard reaches by tabbing past (QuestionBlockCard's box does the same). A
+        // completed tap, not a touch: a swipe that starts in the box scrolls the sheet and confirms nothing,
+        // and a selection made in it copies rather than confirms.
+        onClick={(e) => confirmPrefillOnClick(e, untouched, (value) => a.onText(step.q, step.path, multi, value))}
+        onMouseDown={(e) => untouchPrefillOnMultiClick(e, () => a.untouch(step.q, step.path))}
         className={SHEET_TEXTAREA}
       />
     </div>
@@ -330,25 +337,41 @@ function StepFooter({ a, step, first, writing, onBack, onNext }: {
 }) {
   const answer = a.answerFor(step.q, step.path)
   const answered = nodeAnswered(step.spec, answer)
+  // The box still holds the worker's starting text untouched: no answer yet, but Continue confirms it as
+  // it stands, which makes it the answer (registeredQuestion typedAnswerText).
+  const untouched = answer.prefilled === true
   const options = step.spec.options ?? []
   const typedInstead = step.spec.kind !== "multi" && answer.chosen === null && answer.text.trim() !== ""
   // Continue where a tap cannot mean "done": a multi-select, a free-text question, and a single-choice
   // step the human is writing an answer on instead of picking one.
   const continues = step.spec.kind === "multi" || options.length === 0 || writing || typedInstead
+  // THE QUIET BUTTON SAYS WHAT IT DOES TO THE ANSWER. It read "Skip", which beside a prefilled box was
+  // taken for "send it as it is" (2026-12-12), so it names the outcome instead, in the words the review
+  // then shows on that question's row (NO_ANSWER; "Leave unanswered" pushed Continue off a 390px screen).
+  // Beside an untouched starting text it leaves the box as it is: that text is no answer until confirmed.
+  // Once something the human chose is kept on a single-choice step, the same button is just "Next".
   return (
     <SheetFooter>
       <button type="button" data-answer-back disabled={first} onClick={onBack} className={`${BTN} ${QUIET} disabled:opacity-35`}>
         Back
       </button>
       <span className="flex-1" />
-      {/* "Skip" leaves the step as it is; once something is kept on it, the same button is just "Next". */}
       {!(continues && answered) && (
         <button type="button" data-answer-skip onClick={onNext} className={`${BTN} ${QUIET}`}>
-          {answered ? "Next" : "Skip"}
+          {answered ? "Next" : NO_ANSWER}
         </button>
       )}
       {continues && (
-        <button type="button" data-answer-continue disabled={!answered} onClick={onNext} className={`${BTN} ${SOLID} px-6 disabled:opacity-35`}>
+        <button
+          type="button"
+          data-answer-continue
+          disabled={!answered && !untouched}
+          onClick={() => {
+            if (untouched) a.onText(step.q, step.path, step.spec.kind === "multi", answer.text)
+            onNext()
+          }}
+          className={`${BTN} ${SOLID} px-6 disabled:opacity-35`}
+        >
           Continue
         </button>
       )}
@@ -373,7 +396,7 @@ function ReviewStep({ a, steps, onChange }: { a: RegisteredAnswering; steps: rea
           <button key={s.key} type="button" data-answer-change={s.key} onClick={() => onChange(s.key)} className="block w-full border-t border-border px-[18px] py-2.5 text-left outline-none active:bg-hover focus-visible:bg-hover">
             <span className="line-clamp-2 block text-[13px] leading-[18px] text-muted">{plainQuestion(s.spec.question)}</span>
             <span className="mt-0.5 flex items-baseline justify-between gap-2.5">
-              <span className={`min-w-0 break-words text-[15.5px] leading-[21px] ${said === null ? "text-muted" : "font-medium text-fg"}`}>{said ?? "Skipped"}</span>
+              <span className={`min-w-0 whitespace-pre-line break-words text-[15.5px] leading-[21px] ${said === null ? "text-muted" : "font-medium text-fg"}`}>{said ?? NO_ANSWER}</span>
               <span className="shrink-0 text-[13.5px] text-muted">Change</span>
             </span>
           </button>
@@ -442,6 +465,9 @@ function ReviewFooter({ a, onSent }: { a: RegisteredAnswering; onSent: () => voi
 // ── chrome ───────────────────────────────────────────────────────────────────────────────────────
 
 const BTN = SHEET_BUTTON
+/** A step's quiet button and the review row of a question left without an answer: one wording, so the
+ *  button says what the review will show. */
+const NO_ANSWER = "No answer"
 const QUIET = SHEET_BUTTON_QUIET
 const SOLID = SHEET_BUTTON_SOLID
 

@@ -109,17 +109,20 @@ export function liveQuestionNodes(
   return out
 }
 
-/** The text a node's answer carries: what is in its box, trimmed, unless that is still the question's
- *  starting text (`prefill`) as it was asked — a template nobody filled in says nothing. */
-export function typedAnswerText(spec: AskedQuestion, answer: BlockAnswer | undefined): string {
-  const text = answer?.text.trim() ?? ""
-  return spec.prefill !== undefined && text === spec.prefill.trim() ? "" : text
+/** The text a node's answer carries: what is in its box, trimmed. A box still holding the question's
+ *  starting text (`prefill`) untouched carries nothing, so a template nobody filled in never rides a send
+ *  made for something else: a note in the prompt box, or another question's answer. Once the human has
+ *  been in the box (a click into it, or the phone sheet's Continue), the same text is theirs and is the
+ *  answer. Until 2026-12-12 even that counted as nothing, so a right guess could not be confirmed as it
+ *  stood; the human typed a stray "." onto it to get past. */
+export function typedAnswerText(answer: BlockAnswer | undefined): string {
+  return answer?.prefilled ? "" : answer?.text.trim() ?? ""
 }
 
 /** Has this node been answered at all? A pick, a toggle, or typed text — any one is an answer. */
 export function nodeAnswered(spec: AskedQuestion, answer: BlockAnswer | undefined): boolean {
   if (!answer) return false
-  if (typedAnswerText(spec, answer)) return true
+  if (typedAnswerText(answer)) return true
   if (spec.kind === "multi") return (answer.chosenSet ?? []).length > 0
   return answer.chosen !== null
 }
@@ -145,7 +148,7 @@ export function registeredAnswer(
       : taken !== null ? [labels[taken]].filter((l) => l !== undefined) : []
     // Single-select: the text rides only when it IS the answer (no chip taken) — text beside a chosen
     // chip is an unselected draft the human kept, not part of the reply. Multi: always colour on top.
-    const text = node.kind === "multi" || taken === null ? typedAnswerText(node, answer) : undefined
+    const text = node.kind === "multi" || taken === null ? typedAnswerText(answer) : undefined
     const followUps = taken === null
       ? []
       : (node.options?.[taken]?.followUps ?? []).map((child, i) => build(child, childPath(path, taken, i)))
