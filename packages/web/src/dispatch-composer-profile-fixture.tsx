@@ -87,6 +87,8 @@ window.fetch = async (input, init) => {
   }
   if (url.pathname === "/_frizz/rpc/threadSkills") return json({ skills: params().has("skills") ? FIXTURE_SKILLS : [] })
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
+  // `?signedOut` answers that Claude is signed out (the sheet's "Not signed in" beside the Claude heading).
+  if (url.pathname === "/_frizz/rpc/authStatus" && params().has("signedOut")) return json({ claude: "signed-out", codex: "signed-in" })
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
   if (url.pathname === "/_frizz/rpc/projectsList") return json(consoleProjects ?? (fixtureProject ? [fixtureProject] : []))
   if (url.pathname === "/_frizz/rpc/projectsRailCounts") return json(Object.fromEntries((consoleProjects ?? []).map((p) => [p.id, { queued: 0, running: 0 }])))

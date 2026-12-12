@@ -601,13 +601,16 @@ type ClaudePermission = "auto" | "bypassPermissions"
 //
 // And THE MODE A NEW CLAUDE THREAD STARTS IN, read-only, right-justified on the Claude heading (2026-12-13). It
 // sat under the project's name in the new-thread page's header until then (colinhacks/frizz#132), where it split
-// the header's 56px into two targets, 28px for the project picker and 27px for itself. Here it sits with the models it applies to, as the desktop's selector sits joined to the model chip, and it
-// reads the same whichever model is checked: it is the project's setting for Claude, not the checked model's.
+// the header's 56px into two targets, 28px for the project picker and 27px for itself. Here it sits with the
+// models it applies to, as the desktop's selector sits joined to the model chip, and it reads the same whichever
+// model is checked: it is the project's setting for Claude, not the checked model's. A signed-out Claude says
+// "Not signed in" instead: no Claude thread can start until then, and at 320px the two marks truncated the
+// heading's own name to "Clau…".
 function GroupMarks({ group, permission }: { group: ProfileGridGroup; permission?: ClaudePermission }) {
   return (
     <>
       {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
-      {permission && (
+      {permission && !group.signedOut && (
         <span data-mobile-model-permission={permission === "bypassPermissions" ? "bypass" : "auto"} className="ml-auto shrink-0">
           {CLAUDE_LAUNCH_PERMISSION_LINE[permission]}
         </span>

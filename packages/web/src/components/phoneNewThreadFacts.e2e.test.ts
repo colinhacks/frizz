@@ -100,6 +100,15 @@ test("the model sheet names the mode beside Claude's heading, whichever model is
       await browser.close()
     }
   }
+  // A signed-out Claude: its heading says so, and the mode waits until a Claude thread can start.
+  const { browser, page, errors } = await open("backend=claude&project=frizz&signedOut")
+  try {
+    assert.deepEqual(await sheetMark(page), [])
+    assert.equal(await present(page, '[data-mobile-model-group="claude"] [data-mobile-model-signed-out]'), true)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
 })
 
 test("at 375px the tool row holds one line, with every chip on one line", { skip: !baseUrl, timeout: 90_000 }, async () => {
