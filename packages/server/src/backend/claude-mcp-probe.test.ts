@@ -21,7 +21,7 @@ function project(servers: Record<string, unknown>) {
 }
 
 // A CLI session that never runs a turn: it answers status reads from `reading` and ends when closed.
-function fakeFactory(reading: (call: number) => ClaudeMcpServerReading[]) {
+function fakeFactory(reading: (call: number) => ClaudeMcpServerReading[], reconnect?: (name: string) => void) {
   const started: Array<{ options: ClaudeQueryStartOptions; closed: () => boolean }> = []
   const factory: ClaudeQueryFactory = {
     start(options) {
@@ -30,6 +30,7 @@ function fakeFactory(reading: (call: number) => ClaudeMcpServerReading[]) {
       let calls = 0
       const handle = {
         async mcpServerStatus() { return reading(calls++) },
+        async reconnectMcpServer(name: string) { reconnect?.(name) },
         async mcpAuthenticate() { return { authUrl: "https://auth.example/authorize", requiresUserAction: true, callbackPort: 61234 } },
         async close() { closed = true; end?.() },
         async *[Symbol.asyncIterator]() { if (!closed) await new Promise<void>((resolve) => { end = resolve }) },
@@ -96,4 +97,49 @@ test("a sign-in holds the session past its idle timeout until it is released", a
   assert.equal(started[0]!.closed(), true, "idle once released")
   assert.equal(await probe.serverStatus("notion"), undefined, "no session, so nothing to read")
   await probe.close()
+})
+
+test("Sign in uses a saved login rather than starting OAuth again, even with a stale probe", async () => {
+  const p = project({ notion: NOTION })
+  for (const cached of [false, true]) {
+    let connected = !cached
+    const { factory } = fakeFactory(
+      () => [{ name: "notion", status: connected ? "connected" : "needs-auth" }],
+      () => { connected = true },
+    )
+    const probe = createClaudeMcpProbe({ projectDir: p.dir, executablePath: "claude", env: p.env, factory })
+    try {
+      if (cached) assert.equal((await probe.status())[0]?.status, "needs-auth")
+      assert.deepEqual(await probe.authenticate("notion"), { requiresUserAction: false })
+    } finally { await probe.close() }
+  }
+})
+
+test("Reload retries cached missing logins, but not an active sign-in or a healthy connection", async () => {
+  const p = project({ notion: NOTION })
+  let saved = false
+  let connected = false
+  let retries = 0
+  const { factory } = fakeFactory(
+    () => [{ name: "notion", status: connected ? "connected" : "needs-auth" }],
+    () => {
+      retries++
+      if (!saved) throw new Error("Server status: needs-auth")
+      connected = true
+    },
+  )
+  const probe = createClaudeMcpProbe({ projectDir: p.dir, executablePath: "claude", env: p.env, factory })
+  try {
+    await probe.status()
+    assert.equal((await probe.authenticate("notion")).requiresUserAction, true, "no saved login, so start OAuth")
+    assert.equal(retries, 1)
+    saved = true
+    await probe.status({ reload: true })
+    probe.release("notion")
+    await probe.status()
+    assert.equal(retries, 1, "neither an active listener nor a background read triggers a reconnect")
+    assert.equal((await probe.status({ reload: true }))[0]?.status, "connected")
+    await probe.status({ reload: true })
+    assert.equal(retries, 2, "a healthy connection stays put")
+  } finally { await probe.close() }
 })

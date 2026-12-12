@@ -2,7 +2,7 @@
 // a real forked daemon — no real claude, no network). Proves: a tool-permission escalation the daemon
 // relays is journaled as a provider-neutral approval interaction (provider.kind "claude",
 // payload.kind "permission-approval"), and the human's dashboard decision is applied back to the daemon.
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -240,6 +240,37 @@ for (const [title, requested, noted] of [
     }
   })
 }
+
+test("MCP reload retries unchanged servers waiting on a login, leaving healthy and newly added servers alone", { timeout: 20_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cbrk-mcp-"))
+  const exe = join(dir, "fake-claude--basic.mjs")
+  copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
+  const bridge = createClaudeAgentBrokerBridge({
+    stateDir: dir, executablePath: exe,
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", CLAUDE_CONFIG_DIR: join(dir, "config") },
+  })
+  const sessionId = randomUUID()
+  const threadSlug = "mcp-thread"
+  const reconnects = () => readFileSync(join(dir, "capture.jsonl"), "utf8").split("\n").filter(Boolean)
+    .map((line) => JSON.parse(line) as { kind: string; serverName: string }).filter((row) => row.kind === "mcp-reconnect").map((row) => row.serverName)
+  try {
+    mkdirSync(join(dir, ".claude"))
+    writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify({ enableAllProjectMcpServers: true }))
+    const servers = { "better-stack": { type: "http", url: "https://healthy.example" } }
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: servers }))
+    await bridge.spawnDispatch({ threadSlug, sessionId, cwd: dir, prompt: "start" })
+    // The fixture reports better-stack connected and notion waiting on a login.
+    writeFileSync(join(dir, ".mcp.json"), JSON.stringify({ mcpServers: { ...servers, notion: { type: "http", url: "https://auth.example" } } }))
+    await bridge.reloadMcpServersEverywhere()
+    assert.deepEqual(reconnects(), [])
+    await bridge.reloadMcpServersEverywhere()
+    assert.deepEqual(reconnects(), ["notion"])
+  } finally {
+    bridge.releaseSession(threadSlug, sessionId, "session-deleted")
+    bridge.close()
+    await rmEventually(dir)
+  }
+})
 
 // ---- freshProcess: the usage-limit latch escape hatch ----------------------------------------------
 // A `claude` that has taken a usage-limit 429 refuses every later input until its reset instant, so the

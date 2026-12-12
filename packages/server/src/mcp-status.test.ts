@@ -1,5 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { setImmediate } from "node:timers/promises"
 import { createMcpService, loopbackRedirectPort, type McpServiceDeps } from "./mcp-status.ts"
 import { deferRuntime, ensureRuntime, resetDeferredRuntimes } from "./runtime-deferral.ts"
 import type { ClaudeMcpProbe } from "./backend/claude-mcp-probe.ts"
@@ -71,7 +72,8 @@ test("an ACP agent reads as unsupported, named", async () => {
   assert.equal((await mcp.status({ backend: "acp", model: "acp:unknown@x" })).agent, "This agent")
 })
 
-test("a Claude sign-in settles when the probe sees the server connect, then reaches the running threads", async () => {
+test("a Claude sign-in reaches the running threads when the probe connects", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
   let connected = false
   const probe = fakeProbe({ serverStatus: async () => ({ name: "notion", status: connected ? "connected" : "needs-auth", remote: true }) })
   const reconnected: string[] = []
@@ -80,12 +82,50 @@ test("a Claude sign-in settles when the probe sees the server connect, then reac
   const started = await mcp.signIn({ backend: "claude" }, "notion")
   assert.equal(started.authUrl, AUTH_URL)
   assert.equal(mcp.poll(started.attemptId).state, "waiting")
+  await setImmediate()
+  assert.deepEqual(reconnected, [])
   connected = true
-  await new Promise((resolve) => setTimeout(resolve, 1_700))
+  t.mock.timers.tick(2_000)
+  await setImmediate()
   assert.equal(mcp.poll(started.attemptId).state, "done")
   assert.deepEqual(reconnected, ["notion"])
   assert.deepEqual(probe.released, ["notion"], "the probe is no longer held open for it")
   await mcp.close()
+})
+
+test("a saved login isn't success until the thread that asked has reconnected", async () => {
+  const probe = fakeProbe({
+    authenticate: async () => ({ requiresUserAction: false }),
+    serverStatus: async () => ({ name: "notion", status: "connected" }),
+  })
+  let finish!: () => void
+  let status: "needs-auth" | "connected" | "unreachable" = "needs-auth"
+  const bridge = {
+    binding: () => ({ state: "active" }),
+    reconnectMcpServerEverywhere: async () => {
+      await new Promise<void>((resolve) => { finish = resolve })
+      return 1 // This could just be another session.
+    },
+    mcpServerStatus: async ({ sessionId }: { sessionId: string }) => {
+      assert.equal(sessionId, "s1")
+      if (status === "unreachable") throw new Error("no reply")
+      return [{ name: "notion", status }]
+    },
+  }
+  const mcp = createMcpService(deps({ claudeProbe: () => probe, claudeBroker: bridge as unknown as ClaudeAgentBrokerBridge }))
+  try {
+    for (const result of ["needs-auth", "unreachable", "connected"] as const) {
+      const { attemptId, authUrl } = await mcp.signIn({ slug: "claude-thread" }, "notion")
+      assert.equal(authUrl, undefined)
+      await setImmediate()
+      assert.equal(mcp.poll(attemptId).state, "waiting")
+      status = result
+      finish()
+      await setImmediate()
+      assert.equal(mcp.poll(attemptId).state, result === "connected" ? "done" : "failed")
+    }
+    assert.deepEqual(probe.released, ["notion", "notion", "notion"])
+  } finally { await mcp.close() }
 })
 
 test("the paste box delivers only to this attempt's own loopback port", async () => {

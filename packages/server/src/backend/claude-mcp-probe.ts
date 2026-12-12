@@ -38,8 +38,8 @@ const SETTLE_MS = 8_000
 const SETTLE_POLL_MS = 250
 
 export interface ClaudeMcpProbe {
-  /** Every server a new Claude thread in this project mounts, with its state. */
-  status(): Promise<ClaudeMcpServerReading[]>
+  /** Every server a new Claude thread mounts. Only an explicit reload retries missing logins. */
+  status(options?: { reload?: boolean }): Promise<ClaudeMcpServerReading[]>
   /** Start `name`'s sign-in in the probe session. Holds the session open until `release(name)`. */
   authenticate(name: string): Promise<ClaudeMcpAuthStart>
   /** One server's state, read fresh — for watching a sign-in land. */
@@ -130,11 +130,19 @@ export function createClaudeMcpProbe(options: ClaudeMcpProbeOptions): ClaudeMcpP
   }
 
   return {
-    async status() {
+    async status({ reload = false } = {}) {
       const all = config()
       const remote = Object.fromEntries(Object.entries(all).filter(([, server]) => isRemote(server)))
+      const cached = session?.handle
       const handle = await ensure(remote)
-      const live = handle ? await read(handle) : []
+      let live = handle ? await read(handle) : []
+      if (reload && handle && handle === cached) {
+        const stale = live.filter((row) => row.status === "needs-auth" && !holds.has(row.name))
+        if (stale.length) {
+          await Promise.allSettled(stale.map((row) => handle.reconnectMcpServer(row.name)))
+          live = await read(handle)
+        }
+      }
       const byName = new Map(live.map((row) => [row.name, row]))
       return Object.entries(all).map(([name, server]) => isRemote(server)
         ? (byName.get(name) ?? { name, status: "pending" as const, remote: true })
@@ -144,13 +152,24 @@ export function createClaudeMcpProbe(options: ClaudeMcpProbeOptions): ClaudeMcpP
     async authenticate(name) {
       const remote = Object.fromEntries(Object.entries(config()).filter(([, server]) => isRemote(server)))
       if (!(name in remote)) throw new Error(`${name} is not a remote MCP server of this project, so it has no sign-in`)
+      const cached = session?.handle
       const handle = await ensure(remote)
       if (!handle) throw new Error("No remote MCP server to sign in to")
-      // Let the server's first handshake land first: authenticating a server the CLI is still connecting
-      // to races its own discovery of the same OAuth metadata.
-      await read(handle)
       holds.add(name)
       try {
+        // Wait for the first handshake: authenticating a server the CLI is still connecting to
+        // races its own discovery of the same OAuth metadata.
+        let rows = await read(handle)
+        // A different session may have saved a login since this probe connected. Claude's
+        // mcpAuthenticate clears it, even while the old connection still reports connected.
+        // Reconnect reads the shared store without starting OAuth; it rejects on needs-auth.
+        if (handle === cached) {
+          await handle.reconnectMcpServer(name).catch(() => {})
+          rows = await read(handle)
+        }
+        const row = rows.find((row) => row.name === name)
+        if (row?.status === "connected") return { requiresUserAction: false }
+        if (row?.status !== "needs-auth") throw new Error(row?.error ?? `Couldn’t check the sign-in for ${name}. Try Reload.`)
         return await handle.mcpAuthenticate(name)
       } catch (error) {
         holds.delete(name)

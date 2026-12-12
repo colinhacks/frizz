@@ -1034,7 +1034,16 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
         const record = liveBrokerRecord(claudeBrokerRecordPath(deps.stateDir, session.sessionId))
         if (!record?.capabilities?.includes(CLAUDE_BROKER_CAPABILITY_MCP_RELOAD)) { outcomes.push({ threadSlug, outcome: "stale" }); return }
         try {
-          outcomes.push({ threadSlug, outcome: "reloaded", reload: await session.client.reloadMcpServers() })
+          const reload = await session.client.reloadMcpServers()
+          // setMcpServers keeps unchanged connections, including a needs-auth verdict from before
+          // another session saved the login. Retry just those. A still-missing login rejects the
+          // reconnect but is a normal status, not a failure to reload the configuration.
+          if (reload.unchanged > 0) {
+            const rows = await session.client.mcpServerStatus()
+            const stale = rows.filter((row) => row.status === "needs-auth" && !reload.added.includes(row.name) && !reload.changed.includes(row.name))
+            await Promise.allSettled(stale.map((row) => session.client.reconnectMcpServer(row.name)))
+          }
+          outcomes.push({ threadSlug, outcome: "reloaded", reload })
         } catch (error) {
           outcomes.push({ threadSlug, outcome: "failed", error: error instanceof Error ? error.message : String(error) })
         }

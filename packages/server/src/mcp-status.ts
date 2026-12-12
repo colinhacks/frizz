@@ -161,7 +161,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
     return (id && deps.acpAgentLabel(id)) || "This agent"
   }
 
-  const claudeServers = async (resolved: Resolved): Promise<ClaudeMcpServerReading[]> => {
+  const claudeServers = async (resolved: Resolved, reload = false): Promise<ClaudeMcpServerReading[]> => {
     if (resolved.thread?.brokered && deps.claudeBroker) {
       try {
         return withoutFrizz(await deps.claudeBroker.mcpServerStatus({ threadSlug: resolved.thread.slug, sessionId: resolved.thread.sessionId }))
@@ -169,7 +169,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
         // No running daemon, or one older than mcp-v1: fall through to what its next session would get.
       }
     }
-    return withoutFrizz(await (await probe()).status())
+    return withoutFrizz(await (await probe()).status({ reload }))
   }
 
   const settle = (attempt: Attempt, state: McpSignInState, error?: string): void => {
@@ -177,15 +177,12 @@ export function createMcpService(deps: McpServiceDeps): McpService {
     attempt.state = state
     if (error) attempt.error = error.slice(0, 2000)
     attempt.settledAt = now()
-    clearInterval(attempt.timer)
+    clearTimeout(attempt.timer)
     attempt.unsubscribe?.()
     if (attempt.backend === "claude") {
       try { deps.claudeProbe().release(attempt.server) } catch {}
-    }
-    if (state === "done") {
-      // The sign-in saved a token the running sessions do not know about yet.
-      if (attempt.backend === "claude") void deps.claudeBroker?.reconnectMcpServerEverywhere(attempt.server).catch(() => 0)
-      else void deps.codexAppServer?.reloadMcpServers().catch(() => {})
+    } else if (state === "done") {
+      void deps.codexAppServer?.reloadMcpServers().catch(() => {})
     }
   }
 
@@ -206,7 +203,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
 
   const view = (attempt: Attempt): McpSignInPollResult => ({ state: attempt.state, ...(attempt.error ? { error: attempt.error } : {}) })
 
-  const statusOf = async (target: McpTarget): Promise<McpStatusResult> => {
+  const statusOf = async (target: McpTarget, reload = false): Promise<McpStatusResult> => {
     const resolved = resolve(target)
     if (resolved.backend === "acp" || resolved.backend === "opencode" || resolved.backend === "antigravity") return { backend: resolved.backend, agent: resolved.agent, supported: false, servers: [] }
     if (resolved.backend === "codex") {
@@ -218,7 +215,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       return { backend: "codex", agent: resolved.agent, supported: true, servers: rows.map(toReading) }
     }
     try {
-      return { backend: "claude", agent: resolved.agent, supported: true, servers: (await claudeServers(resolved)).map(toReading) }
+      return { backend: "claude", agent: resolved.agent, supported: true, servers: (await claudeServers(resolved, reload)).map(toReading) }
     } catch (error) {
       if (error instanceof McpUnavailable) return { backend: "claude", agent: resolved.agent, supported: true, servers: [], note: error.message }
       throw error
@@ -264,7 +261,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       let note: string | undefined
       if (resolved.thread && !mine) note = "This thread’s Claude session isn’t running. Its next turn starts with the project’s MCP servers as they read then."
       else if (mine?.outcome === "stale") note = "This thread’s Claude session predates MCP reload. It gets the project’s MCP servers as they read now when its session next starts."
-      const status = await statusOf(target)
+      const status = await statusOf(target, true)
       return {
         backend: "claude",
         agent: resolved.agent,
@@ -284,7 +281,7 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       sweep()
       const resolved = resolve(target)
       if (resolved.backend === "acp" || resolved.backend === "opencode" || resolved.backend === "antigravity") throw new Error(`${resolved.agent} doesn't support MCP sign-in from Frizz`)
-      // One live attempt per server: a second click reuses it rather than racing two listeners.
+      // One live attempt per server: a second click supersedes the earlier attempt.
       for (const attempt of attempts.values()) {
         if (attempt.state === "waiting" && attempt.server === server && attempt.backend === resolved.backend) {
           settle(attempt, "cancelled")
@@ -314,15 +311,37 @@ export function createMcpService(deps: McpServiceDeps): McpService {
       const started = await claude.authenticate(server)
       attempt.redirectPort = started.callbackPort ?? loopbackRedirectPort(started.authUrl)
       attempts.set(attempt.id, attempt)
-      // The CLI finishes the sign-in on its own and reconnects the server; watch the probe for that.
-      attempt.timer = setInterval(() => {
+      // The probe can be connected while the thread still has no tools. Wait for the reconnect
+      // before the menu refetches, and check the asking thread, not the count of successful peers.
+      const check = async () => {
         if (attempt.state !== "waiting") return
         if (now() >= attempt.expiresAt) { settle(attempt, "expired"); return }
-        void claude.serverStatus(server).then((row) => {
-          if (row?.status === "connected") settle(attempt, "done")
-        }, () => {})
-      }, WATCH_MS)
-      attempt.timer.unref?.()
+        const row = await claude.serverStatus(server).catch(() => undefined)
+        if (attempt.state !== "waiting") return
+        if (row?.status !== "connected") {
+          attempt.timer = setTimeout(check, WATCH_MS)
+          attempt.timer.unref?.()
+          return
+        }
+        try {
+          const broker = deps.claudeBroker
+          const thread = resolved.thread
+          await broker?.reconnectMcpServerEverywhere(server)
+          if (attempt.state !== "waiting") return
+          if (thread?.brokered && broker?.binding(thread.slug, thread.sessionId)) {
+            // Unlike a menu read, do not fall back to the probe if a live thread fails to answer.
+            const live = await broker.mcpServerStatus({ threadSlug: thread.slug, sessionId: thread.sessionId })
+            if (!live.some((r) => r.name === server && r.status === "connected")) {
+              settle(attempt, "failed", `Signed in to ${server}, but this thread didn’t connect. Try Reload.`)
+              return
+            }
+          }
+          settle(attempt, "done")
+        } catch (error) {
+          settle(attempt, "failed", error instanceof Error ? error.message : String(error))
+        }
+      }
+      void check()
       return { attemptId: attempt.id, ...(started.authUrl ? { authUrl: started.authUrl } : {}), state: attempt.state }
     },
 
