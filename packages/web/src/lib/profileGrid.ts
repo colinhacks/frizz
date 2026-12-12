@@ -108,7 +108,7 @@ const CEILING_EFFORTS = ["ultra", "ultracode"]
 
 // Column order for the matrix. The ceiling sorts last, and a model that cannot honour it simply
 // renders an empty cell in that column.
-const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", ...CEILING_EFFORTS]
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", ...CEILING_EFFORTS, "persistent"]
 
 export function profileGridEfforts(groups: readonly ProfileGridGroup[]): string[] {
   const efforts = new Set(profileGridMatrixGroups(groups).flatMap((group) => profileGridListedOptions(group).flatMap((option) => option.efforts)).filter(Boolean))

@@ -218,7 +218,7 @@ export function claudeEfforts(model: string | undefined): string[] {
 // The full effort ordering, low→high — used to clamp a stored effort into a codex model's supported set,
 // and to order the profile grid's columns. "ultracode" sorts last to match how Claude Code's own
 // /effort lists it; it RUNS at xhigh but carries orchestration on top, so it is the ladder's ceiling.
-const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra", "ultracode", "persistent"]
 
 /**
  * THE word a person reads for an effort level, on every surface: the picker's cells and selects, the

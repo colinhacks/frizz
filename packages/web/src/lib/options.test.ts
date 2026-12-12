@@ -66,6 +66,7 @@ test("codexEffortForModel: keeps a supported effort, clamps an unsupported one d
   const g55 = codexModelFor("gpt-5.5", LIVE_CODEX)!
   assert.equal(codexEffortForModel(sol, "max"), "max") // 5.6 supports max → kept (the old blanket clamp was WRONG here)
   assert.equal(codexEffortForModel(sol, "ultra"), "ultra")
+  assert.equal(codexEffortForModel(sol, "persistent"), "ultra") // models without persistent clamp down to ultra
   assert.equal(codexEffortForModel(g55, "max"), "xhigh") // 5.5 stops at xhigh → clamp down
   assert.equal(codexEffortForModel(g55, "ultra"), "xhigh")
   assert.equal(codexEffortForModel(g55, "high"), "high")

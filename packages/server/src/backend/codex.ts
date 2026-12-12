@@ -49,13 +49,13 @@ export const CODEX_LEGACY_FIRST_FINAL_TITLE_TRANSPORT =
   "FRIZZ TITLE TRANSPORT (required): on your first final answer, put one concise `# Title` H1 on its first line before the answer. Frizz removes that H1 from chat and uses it only as this thread's automatic title."
 
 // ---- codex reasoning-effort universe ----
-// Codex reasoning-effort universe (per ~/.codex/models_cache.json): low/medium/high/xhigh/max/ultra.
-// It is PER-MODEL which of these a given model accepts (gpt-5.6-sol/terra → all six, luna → …max, 5.5 →
-// …xhigh) — that gating happens in the UI, which offers only the chosen model's cache `efforts`. This
-// server-side check is just the OUTER universe: pass through any real codex effort (no more max→xhigh
-// clamp, which WRONGLY downgraded a 5.6 model that supports max/ultra); only a genuinely-unknown value →
-// undefined (codex then uses the model's default_reasoning_level).
-const CODEX_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra"])
+// Codex reasoning-effort universe (per ~/.codex/models_cache.json): low/medium/high/xhigh/max/ultra/persistent.
+// It is PER-MODEL which of these a given model accepts (gpt-6.3-astra → all seven, sol/terra → low..ultra,
+// luna → …max, 5.5 → …xhigh) — that gating happens in the UI, which offers only the chosen model's cache
+// `efforts`. This server-side check is just the OUTER universe: pass through any real codex effort (no more
+// max→xhigh clamp, which WRONGLY downgraded a 5.6 model that supports max/ultra); only a genuinely-unknown
+// value → undefined (codex then uses the model's default_reasoning_level).
+const CODEX_EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"])
 export function codexEffort(effort?: string): string | undefined {
   if (!effort) return undefined
   if (CODEX_EFFORTS.has(effort)) return effort
