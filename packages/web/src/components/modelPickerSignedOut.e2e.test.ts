@@ -204,12 +204,12 @@ test("Codex lists only the frontier models in the grid, folds older versions und
     const codexRows = await page.$$eval("[data-profile-grid-row^='gpt-']", (rows) =>
       rows.map((row) => row.getAttribute("data-profile-grid-row")),
     )
-    assert.deepEqual(codexRows, ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"])
+    assert.deepEqual(codexRows, ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
     // Open Codex's Other models submenu and pick an older version: commits with its defaultEffort ("medium"), never "".
     await page.hover("[data-profile-grid-more='codex'] .profile-grid-dropdown")
     await page.waitForSelector(".profile-grid-submenu")
     const olderLabels = await page.$$eval('.profile-grid-submenu [role="menuitemradio"]', (els) => els.map((el) => el.textContent?.trim()))
-    assert.deepEqual(olderLabels, ["GPT-6.1 Sol", "GPT-6 Astra", "GPT-6 Sol", "GPT-5.6 Sol", "GPT-5.6 Terra", "GPT-5.6 Luna"])
+    assert.deepEqual(olderLabels, ["GPT-6.2 Astra", "GPT-6.1 Sol", "GPT-6 Astra", "GPT-6 Sol", "GPT-5.6 Luna"])
     await page.evaluate(() => [...document.querySelectorAll('.profile-grid-submenu [role="menuitemradio"]')].find((el) => el.textContent?.trim() === "GPT-6 Astra")!.setAttribute("data-pick", ""))
     await page.click(".profile-grid-submenu [data-pick]")
     await page.waitForSelector(".profile-grid-menu", { hidden: true })

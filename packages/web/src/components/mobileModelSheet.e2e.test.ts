@@ -90,7 +90,7 @@ test("a dropdown group is one row until it is opened, and opening it lists its m
     assert.deepEqual(triggers, [["opencode", "false"], ["acp:cursor", "false"], ["acp:gemini", "false"]])
     assert.deepEqual(await rowsOf(page, "opencode:"), [])
     // The grid groups keep their rows, as before.
-    assert.deepEqual(await rowsOf(page, "gpt-6"), ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"])
+    assert.deepEqual(await rowsOf(page, "gpt-6"), ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"])
 
     // Opening OpenCode asks for its list, which the fixture answers 400ms later.
     await page.$eval("[data-mobile-model-dropdown='opencode']", (el) => el.scrollIntoView({ block: "center" }))

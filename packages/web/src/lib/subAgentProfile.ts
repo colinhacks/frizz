@@ -1,7 +1,7 @@
 import { parseClaudeWireId } from "@frizz/shared"
 import { effortLabel } from "./options.ts"
 
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"])
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode", "persistent"])
 const CLAUDE_FAMILIES = new Set(["fable", "opus", "sonnet", "haiku"])
 
 function splitEffort(value: string, separator: "/" | "-"): { model: string; effort?: string } {

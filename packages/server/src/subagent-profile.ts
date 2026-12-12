@@ -43,7 +43,7 @@ import { readObservedChildModel } from "./subagent-model.ts"
 // resolves it, and that binary may predate the pin this server would look it up in. The cell keeps the
 // bare family, and the drawer fills the edition in from the child's own transcript (router
 // `subAgentTranscript`'s `model`).
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode"])
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max", "ultra", "ultracode", "persistent"])
 
 // Claude writes `<synthetic>` as the model on the records it fabricates itself (an API-error bubble).
 // Nothing was dispatched at that model and no child could inherit it.

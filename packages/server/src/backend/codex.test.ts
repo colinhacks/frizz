@@ -943,6 +943,7 @@ test("codexEffort: passes through codex's full universe (incl. max/ultra), unkno
   // max→xhigh clamp WRONGLY downgraded a 5.6 model that supports them).
   assert.equal(codexEffort("max"), "max")
   assert.equal(codexEffort("ultra"), "ultra")
+  assert.equal(codexEffort("persistent"), "persistent")
   assert.equal(codexEffort(undefined), undefined)
   assert.equal(codexEffort("bogus"), undefined)
 })

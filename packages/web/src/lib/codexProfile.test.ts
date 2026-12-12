@@ -37,12 +37,12 @@ test("codexProfileGroupFromModels keeps the latest version of each line in the g
   assert.equal(group.moreLabel, "Other models")
   assert.deepEqual(
     profileGridListedOptions(group).map((o) => o.model),
-    ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"],
+    ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
     "only the latest Sol, Astra, Terra, and Luna sit in the primary effort grid, in cache priority order",
   )
   assert.deepEqual(
     profileGridListedMoreOptions(group).map((o) => o.model),
-    ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna"],
+    ["gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna"],
     "superseded versions live in Other models, preserving priority order",
   )
   // Older models stay known, selectable, and render their exact readout.
