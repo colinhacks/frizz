@@ -4013,10 +4013,20 @@ const AskedOptionSchema: z.ZodType<AskedOption> = z.lazy(() => z.object({
   followUps: z.array(AskedQuestionSchema).optional(),
 }).strict())
 
-/** The longest typed answer one question carries. A NEW `prefill` is capped at it too (askedQuestionFaults):
- *  confirmed unchanged it IS the answer, and a longer one would make the whole send, note and other answers
- *  included, fail. */
+/** The longest typed answer one question carries. A NEW `prefill` is capped at it too: confirmed unchanged
+ *  it IS the answer, and a longer one would make the whole send, note and other answers included, fail. */
 export const ANSWER_TEXT_MAX = 8000
+
+/** A NEW question's starting texts that its answer could not carry, every node of its tree. Checked where a
+ *  node is submitted (the `ask` RPC's trees here, a ```question fence in readQuestionFence), never by
+ *  askedQuestionFaults, which also re-reads SAVED trees when a late follow-up attaches: a branch stored
+ *  before this cap (2026-12-12) must not refuse a valid new one beside it. */
+export function newPrefillFaults(q: AskedQuestion, path = "question"): string[] {
+  const own = q.prefill !== undefined && q.prefill.length > ANSWER_TEXT_MAX
+    ? [`${path}: the starting text (\`prefill\`) is ${q.prefill.length} characters; the limit is ${ANSWER_TEXT_MAX}, the longest answer it can come back as`]
+    : []
+  return [...own, ...(q.options ?? []).flatMap((o) => (o.followUps ?? []).flatMap((child) => newPrefillFaults(child, `${path} → ${o.label}`)))]
+}
 
 export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.object({
   // 4000, not the 600 it launched with (2026-09-03): this field is the whole card context — everything
@@ -4028,7 +4038,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   header: z.string().trim().max(24).optional(),
   kind: AskQuestionKind,
   // A STORED row's cap, kept where it was: a question registered before new prefills were held to
-  // ANSWER_TEXT_MAX (askedQuestionFaults, 2026-12-12) must still parse, or the board would drop it, and its
+  // ANSWER_TEXT_MAX (newPrefillFaults, 2026-12-12) must still parse, or the board would drop it, and its
   // whole tree with it, while it stays open in storage.
   prefill: z.string().max(20000).optional(),
   danger: z.boolean().optional(),
@@ -4067,8 +4077,6 @@ export function askedQuestionFaults(q: AskedQuestion): string[] {
     // A STARTING TEXT BELONGS TO A FREE-TEXT BOX. Beside options it would stand in a box the human opens
     // only to write a different answer; in a secret's masked box it would be read by nobody.
     if (node.prefill !== undefined && (options.length > 0 || node.secret)) faults.push(`${path}: a starting text (\`prefill\`) is for a free-text question — ${node.secret ? "a secret's box is masked" : "this one has options"}`)
-    // …and it fits the answer it comes back as when the human confirms it unchanged.
-    if (node.prefill !== undefined && node.prefill.length > ANSWER_TEXT_MAX) faults.push(`${path}: the starting text (\`prefill\`) is ${node.prefill.length} characters; the limit is ${ANSWER_TEXT_MAX}, the longest answer it can come back as`)
     // A `multi` is exempt: its recommendation is a SET — every option the worker would tick.
     if (node.kind !== "multi" && options.filter((o) => o.recommended).length > 1) faults.push(`${path}: only ONE option may be \`recommended\` on a pick-one question — a recommendation on two of three choices says nothing (a \`multi\` may mark every option worth ticking)`)
     // FOLLOW-UPS HANG OFF AN OPTION, so a free-text question cannot carry one: there is no answer to
