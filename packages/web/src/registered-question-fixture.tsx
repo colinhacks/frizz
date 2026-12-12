@@ -28,6 +28,9 @@ import "./styles.css"
 //                 must render ONCE.
 //   ?table=1    — an option whose body carries a TABLE, a blockquote and a code fence: the blocks whose
 //                 opaque panel fills clashed with a selected chip's accent tint (screenshot 2026-09-02).
+//   ?prefill=1  — a `text` question whose box opens on the worker's two-line guess (`prefill`), and whose
+//                 context asks for the box back unchanged if the guess is right.
+//                 Add &phone=1 for the phone's bar and answer sheet.
 //   ?wide=1     — a `multi` over THIRTY options: no count cap (2026-09-03), and lettering past Z into AA.
 //   ?placed=1   — PER-QUESTION PLACEMENT (2026-09-11): two questions open at one rest; the handoff carries
 //                 an empty ```question qst_… marker for ONE of them, mid-prose. That card must render in
@@ -191,6 +194,17 @@ const TABLE: RegisteredQuestionView = {
   },
 }
 
+const PREFILLED: RegisteredQuestionView = {
+  id: "qst_0006ffff",
+  askedAt: ago(2),
+  spec: {
+    question: "Which branch and remote does the release go to?",
+    kind: "question",
+    context: "The guesses below come from the last release: the branch on the first line, the remote on the second. If both guesses are right, send the box back unchanged.",
+    prefill: "main\norigin",
+  },
+}
+
 // ---- THE QUESTION FENCE ----
 const fenceMode = params.get("fence")
 const FENCED: RegisteredQuestionView = {
@@ -271,6 +285,7 @@ const questions = fenceMode === "placed" ? [{ ...GATES, askedAt: ago(1) }, FENCE
   : params.get("tree") === "1" ? [TREE]
   : params.get("many") === "1" ? [SETTINGS, TREE, GATES]
   : params.get("table") === "1" ? [TABLE]
+  : params.get("prefill") === "1" ? [PREFILLED]
   : [SETTINGS]
 
 const tail = "Both stores work. The choice is yours because it is the one thing here that is hard to reverse once there is data in it."

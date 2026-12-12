@@ -26,7 +26,9 @@ export type QuestionKind = "question" | "multi"
 // `chosenSet` is the toggled-on option indices for a `multi` block, where freetext COEXISTS with the
 // selection (it appends color) rather than competing with it. Lives here (not in a component) so the
 // shared answering controller, the queue card, and the thread view all agree.
-export type BlockAnswer = { chosen: number | null; text: string; chosenSet?: number[] }
+// `prefilled` marks `text` as the question's starting text (`prefill`), still as it was asked: it is the
+// answer if sent, but nobody has looked at it yet, so the phone's sheet still opens on that question.
+export type BlockAnswer = { chosen: number | null; text: string; chosenSet?: number[]; prefilled?: boolean }
 
 // The interactivity handed to the shared Message renderer so a LIVE message's ```question blocks become
 // answerable (chips + a per-block freetext line). Absent → the blocks render read-only.

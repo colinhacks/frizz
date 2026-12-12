@@ -46,9 +46,6 @@ export interface BlockInteractive {
   onSubmit: () => void
   /** No free-text row: a read-and-answer session picks listed options and types nothing. */
   optionsOnly?: boolean
-  /** The question's starting text (`prefill`): the box opens holding it, and as long as it still reads
-   *  so it is a template, not an answer, so the row is not drawn as one. */
-  prefill?: string
 }
 
 /** What a question card's ANSWER says, when it is read back: the picked options (indices into the
@@ -191,7 +188,9 @@ export function QuestionBody({
   const chosen = interactive?.answer.chosen ?? null
   const chosenSet = interactive?.answer.chosenSet ?? []
   const freetext = interactive?.answer.text ?? ""
-  const typed = freetext.trim() !== "" && freetext.trim() !== interactive?.prefill?.trim()
+  // A box still holding the question's starting text (`prefill`) is staged like typed text: sent, it is
+  // the answer (registeredQuestion typedAnswerText).
+  const typed = freetext.trim() !== ""
   // The free-text answer is an AUTO-EXPANDING textarea: reset to `auto` so it can SHRINK when text is
   // deleted, then lock to the content height so the row grows line by line as the answer is typed.
   const taRef = useRef<HTMLTextAreaElement>(null)

@@ -56,9 +56,13 @@ export function stepAfter(steps: readonly AnswerStep[], key: string): string | n
 
 /** Where the sheet opens: the first step nothing has been staged on yet, else the review. So closing the
  *  sheet halfway and reopening it lands where the human left off, and a sheet opened over a finished set
- *  goes straight to the step that sends. */
+ *  goes straight to the step that sends. A box still holding the worker's starting text is answered but
+ *  not yet read, so it opens too: the human confirms a guess, never sends it unseen. */
 export function firstOpenStep(steps: readonly AnswerStep[], answersOf: AnswersOf): string | null {
-  return steps.find((s) => !nodeAnswered(s.spec, answersOf(s.q).get(s.path)))?.key ?? null
+  return steps.find((s) => {
+    const answer = answersOf(s.q).get(s.path)
+    return !nodeAnswered(s.spec, answer) || answer?.prefilled === true
+  })?.key ?? null
 }
 
 /** How a staged secret reads wherever the value itself must not: a fixed run, so it says nothing about

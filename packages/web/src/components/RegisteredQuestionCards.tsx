@@ -130,12 +130,15 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     const spec = questionSpecAt(q.spec, path)
     const pick = spec ? decodeQuestionPick(spec, slug ? persistedText.get(draftKey.questionPick(projectDir, slug, q.id, path)) ?? "" : "") : undefined
     const typed = (slug ? persistedText.get(draftKey.question(projectDir, slug, q.id, path)) : undefined) ?? ""
-    // A box that opens on the question's starting text holds it until the human first types there.
+    // A box that opens on the question's starting text holds it until the human first types there, and
+    // sent untouched it is the answer (registeredQuestion typedAnswerText).
     const edited = Boolean(slug && persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)))
+    const prefilled = spec?.prefill !== undefined && !edited
     return {
       chosen: pick?.chosen ?? null,
       chosenSet: pick?.chosenSet ?? [],
-      text: spec?.prefill !== undefined && !edited ? spec.prefill : typed,
+      text: prefilled ? spec.prefill! : typed,
+      ...(prefilled ? { prefilled: true } : {}),
     }
   }
   const answersOf = (q: RegisteredQuestionView): ReadonlyMap<string, BlockAnswer> =>
@@ -705,7 +708,6 @@ export function LiveSection({ q, a, titled = false }: { q: RegisteredQuestionVie
         onText: (text) => a.onText(q, node.path, node.spec.kind === "multi", text),
         onSubmit: a.submit,
         ...(a.readAndAnswerHost ? { optionsOnly: true } : {}),
-        ...(node.spec.prefill !== undefined ? { prefill: node.spec.prefill } : {}),
       }}
     />
   )

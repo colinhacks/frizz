@@ -1,0 +1,118 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+
+// Opt-in, like every other e2e here: start `vite` in packages/web and point this at its origin (or run
+// `nub run test:e2e`, which does both).
+//   FRIZZ_PREFILLED_ANSWER_E2E_URL=http://127.0.0.1:5233 nub --test src/components/prefilledAnswer.e2e.test.ts
+const baseUrl = process.env.FRIZZ_PREFILLED_ANSWER_E2E_URL
+
+// A `text` QUESTION'S STARTING TEXT GOES BACK AS ITS ANSWER WHEN IT IS SENT UNCHANGED. A worker asked with a
+// two-line guess in `prefill` and "if both guesses are right, send the box back unchanged", and the human
+// could not: an unedited prefill counted as no answer, so the sheet's Continue and Send stayed disabled, the
+// note beside it could not go either, and "Skip" read as "send it as it is" (2026-12-12). The
+// fixture's ?prefill=1 is that question; it echoes every RPC it stubs onto the window.
+const PREFILL = "main\norigin"
+type Sent = Array<{ rpc: string; body: { message?: string; answers?: Array<{ chosen: string[]; text?: string }> } }>
+
+async function open(phone: boolean) {
+  const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
+  const browser = await launchHeadless()
+  const page = await browser.newPage()
+  const errors: string[] = []
+  page.on("pageerror", (e) => errors.push(String(e)))
+  await page.setViewport(phone
+    ? { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : { width: 1000, height: 900, deviceScaleFactor: 1 })
+  await page.evaluateOnNewDocument(() => {
+    const w = window as unknown as { rpcs: unknown[] }
+    w.rpcs = []
+    window.addEventListener("fixture-rpc", (e) => w.rpcs.push((e as CustomEvent).detail))
+  })
+  await page.goto(`${baseUrl}/registered-question-fixture.html?font=sans&prefill=1${phone ? "&phone=1" : ""}`, { waitUntil: "networkidle0" })
+  const sent = async (): Promise<Sent> => {
+    await page.waitForFunction(() => (window as unknown as { rpcs: unknown[] }).rpcs.length > 0, { timeout: 5_000 })
+    await new Promise((r) => setTimeout(r, 300))
+    return page.evaluate(() => (window as unknown as { rpcs: Sent }).rpcs)
+  }
+  return { browser, page, errors, sent }
+}
+
+async function openSheet(page: Awaited<ReturnType<typeof open>>["page"]) {
+  await page.waitForSelector("[data-phone-answer-open]")
+  await page.tap("[data-phone-answer-open]")
+  await page.waitForSelector("[data-answer-sheet]")
+  await page.waitForFunction(() => {
+    const sheet = document.querySelector("[data-answer-sheet]")
+    return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
+  })
+}
+
+test("a prefilled answer sent unchanged from the phone's sheet leaves as the prefill, with the note beside it", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(true)
+  try {
+    await openSheet(page)
+    // The sheet opens ON the question, though its box already holds an answer: a guess is confirmed, never
+    // sent unseen.
+    assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), PREFILL)
+    // Every footer button is on screen at a phone's width.
+    const right = await page.$$eval("[data-answer-footer] button", (bs) => Math.max(...bs.map((b) => b.getBoundingClientRect().right)))
+    assert.ok(right <= 390, `the footer fits the screen (right edge ${right}px)`)
+    await page.tap("[data-answer-continue]:not([disabled])")
+    await page.waitForSelector("[data-answer-review]")
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("Push the tags too.")
+    await page.tap("[data-answer-send]:not([disabled])")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].rpc, "followUp")
+    assert.equal(rpcs[0].body.message, "Push the tags too.")
+    assert.deepEqual(rpcs[0].body.answers?.map((a) => a.text), [PREFILL])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("No answer on a prefilled step leaves the question unanswered rather than sending the prefill", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors } = await open(true)
+  try {
+    await openSheet(page)
+    await page.tap("[data-answer-skip]")
+    await page.waitForSelector("[data-answer-review]")
+    assert.equal(await page.$eval("[data-answer-send]", (el) => (el as HTMLButtonElement).disabled), true, "nothing is staged to send")
+    // Back on the step, the box is empty: the prefill is not waiting to go out again.
+    await page.tap("[data-answer-change]")
+    await page.waitForSelector("[data-answer-text]")
+    assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), "")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("the desktop prompt box sends an unedited prefill as the answer, with the note typed there", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    await page.waitForSelector('textarea[data-surface="chatComposer"]')
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Push the tags too.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].rpc, "followUp")
+    assert.equal(rpcs[0].body.message, "Push the tags too.")
+    assert.deepEqual(rpcs[0].body.answers?.map((a) => a.text), [PREFILL])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
