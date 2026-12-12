@@ -887,12 +887,16 @@ test("a text question's prefill is its answer box's starting text, and only a te
   assert.ok(AskedQuestionSchema.safeParse(block.form === "ask" ? block.spec : null).success)
 })
 
-// Confirmed unchanged, a prefill IS the answer, so one the answer cannot carry would make the whole send fail.
-test("a prefill is no longer than the answer it can come back as", () => {
+// Confirmed unchanged, a prefill IS the answer, so a NEW one the answer cannot carry is refused, at the root
+// and on a follow-up alike. A stored one already longer still reads, so its question stays on the board.
+test("a new prefill is no longer than the answer it can come back as, and a stored one still reads", () => {
   const fits = "x".repeat(ANSWER_TEXT_MAX)
   assert.ok(QuestionAnswerSchema.safeParse({ questionId: "q", question: "Q?", chosen: [], text: fits }).success)
-  assert.equal(readQuestionFence(`id: t\nkind: text\nquestion: Q?\nprefill: ${fits}`).form, "ask")
-  const over = readQuestionFence(`id: t\nkind: text\nquestion: Q?\nprefill: ${fits}x`)
-  assert.equal(over.form, "invalid")
-  assert.equal(AskedQuestionSchema.safeParse({ question: "Q?", kind: "question", prefill: `${fits}x` }).success, false)
+  assert.deepEqual(askedQuestionFaults({ question: "Q?", kind: "question", prefill: fits }), [])
+  assert.match(askedQuestionFaults({ question: "Q?", kind: "question", prefill: `${fits}x` }).join("\n"), /prefill/)
+  const branch = { question: "Q?", kind: "question" as const, options: [{ label: "Yes", followUps: [{ question: "Which?", kind: "question" as const, prefill: `${fits}x` }] }, { label: "No" }] }
+  assert.match(askedQuestionFaults(branch).join("\n"), /prefill/)
+  assert.equal(questionFencesIn(`\`\`\`question\nid: t\nkind: text\nquestion: Q?\nprefill: ${fits}x\n\`\`\``).asks.length, 0)
+  assert.ok(AskedQuestionSchema.safeParse({ question: "Q?", kind: "question", prefill: `${fits}x` }).success)
+  assert.ok(AskedQuestionSchema.safeParse(branch).success)
 })
