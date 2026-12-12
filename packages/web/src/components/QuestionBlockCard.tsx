@@ -188,9 +188,11 @@ export function QuestionBody({
   const chosen = interactive?.answer.chosen ?? null
   const chosenSet = interactive?.answer.chosenSet ?? []
   const freetext = interactive?.answer.text ?? ""
-  // A box still holding the question's starting text (`prefill`) is staged like typed text: sent, it is
-  // the answer (registeredQuestion typedAnswerText).
-  const typed = freetext.trim() !== ""
+  // A box still holding the question's starting text (`prefill`) untouched is no answer, so it is not
+  // drawn as one; a click into it makes the text the human's (onFocus below), and it is staged from then
+  // on (registeredQuestion typedAnswerText).
+  const untouchedPrefill = interactive?.answer.prefilled === true
+  const typed = freetext.trim() !== "" && !untouchedPrefill
   // The free-text answer is an AUTO-EXPANDING textarea: reset to `auto` so it can SHRINK when text is
   // deleted, then lock to the content height so the row grows line by line as the answer is typed.
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -376,9 +378,10 @@ export function QuestionBody({
                     }
                   }}
                   // SINGLE: entering the box MOVES the selection here — a chosen row lets go. MULTI keeps its
-                  // toggled set (the note only adds to it).
+                  // toggled set (the note only adds to it). Entering a box that still holds the question's
+                  // starting text untouched makes that text the human's, so Enter here sends it as it stands.
                   onFocus={() => {
-                    if (!isMulti && chosen !== null) interactive.onText(freetext)
+                    if ((!isMulti && chosen !== null) || untouchedPrefill) interactive.onText(freetext)
                   }}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
                   className={`${TEXT_INPUT} resize-none overflow-hidden`}

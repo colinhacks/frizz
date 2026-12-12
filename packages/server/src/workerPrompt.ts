@@ -1258,7 +1258,7 @@ whole quoted string is unquoted:
 | \`kind\` | Required. \`choice\` (pick one, of options that rule each other out), \`multi\` (tick any number, of options that can be taken together), \`text\` (a free-text box) or \`secret\` (one masked box) |
 | \`question\` | Required. ONE line: the card's heading, and what the answer's wake restates |
 | \`options\` | Two or more for \`choice\` and \`multi\`; none for \`text\` and \`secret\`. Each \`- \` item takes \`label\` (required), \`description\` (one line, in sentence case; on a recommended option, why it wins), \`recommended: true\`, and \`detail\`, an indented Markdown block drawn inside the option. A bare \`- Label\` is a label alone; a label with a colon in it takes the key (\`- label: Yes: merge it\`) |
-| \`prefill\` | \`text\` only: what the answer box opens holding, for the human to edit in place — a reply's template (\`First and last name:\` on one line, \`Contact email:\` on the next) indented under the key, as \`detail\` is. Sent unchanged, it comes back as the answer, so a guess the human agrees with takes one tap |
+| \`prefill\` | \`text\` only: what the answer box opens holding, for the human to edit in place — a reply's template (\`First and last name:\` on one line, \`Contact email:\` on the next) indented under the key, as \`detail\` is. Untouched, it is no answer; once the human has been in the box, it comes back as the answer even unchanged, so it can hold a guess to confirm |
 | \`danger\` | \`true\` for the genuinely irreversible: the card turns red and the human's × cannot dismiss it |
 | \`when\` | \`<parent id> = <option label>\`: a follow-up, asked only if that option is picked (below) |
 

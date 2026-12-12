@@ -3969,8 +3969,9 @@ export interface AskedQuestion {
   kind: AskQuestionKind
   /** A free-text question's STARTING TEXT: the answer box opens holding it, for the human to edit in place
    *  — a template of the fields the worker wants back (maintainer 2026-12-04, over a placeholder, which
-   *  vanishes on the first keystroke and takes the fields with it). Sent as it was, it is the answer, so a
-   *  guess the human agrees with is confirmed in one tap (2026-12-12); emptied, the box answers nothing. */
+   *  vanishes on the first keystroke and takes the fields with it). Untouched, it is no answer, so a
+   *  template nobody filled in never rides another send; once the human has been in the box, the text is
+   *  theirs, so a guess they agree with goes back unchanged (2026-12-12). */
   prefill?: string
   /** The destructive gate — force-merge, deletion, history rewrite, prod rollback. It changes TWO
    *  things: the card wears the `risk` tone, and the human's × cannot reach it. A generic close icon is

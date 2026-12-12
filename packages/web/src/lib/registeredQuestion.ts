@@ -110,12 +110,13 @@ export function liveQuestionNodes(
 }
 
 /** The text a node's answer carries: what is in its box, trimmed. A box still holding the question's
- *  starting text (`prefill`) IS answered with it: a worker prefills its guess so the human can confirm it
- *  in one tap. Until 2026-12-12 an unedited prefill counted as no answer, so a right guess could not be
- *  sent back at all, and neither could a note beside it (the sheet's Send needs an answer); the human
- *  typed a stray "." onto it to get past. */
+ *  starting text (`prefill`) untouched carries nothing, so a template nobody filled in never rides a send
+ *  made for something else: a note in the prompt box, or another question's answer. Once the human has
+ *  been in the box (a click into it, or the phone sheet's Continue), the same text is theirs and is the
+ *  answer. Until 2026-12-12 even that counted as nothing, so a right guess could not be confirmed as it
+ *  stood; the human typed a stray "." onto it to get past. */
 export function typedAnswerText(answer: BlockAnswer | undefined): string {
-  return answer?.text.trim() ?? ""
+  return answer?.prefilled ? "" : answer?.text.trim() ?? ""
 }
 
 /** Has this node been answered at all? A pick, a toggle, or typed text — any one is an answer. */

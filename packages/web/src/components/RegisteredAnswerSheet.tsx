@@ -330,7 +330,8 @@ function StepFooter({ a, step, first, writing, onBack, onNext }: {
 }) {
   const answer = a.answerFor(step.q, step.path)
   const answered = nodeAnswered(step.spec, answer)
-  // The box still holds the worker's starting text: Continue sends it as the answer, unedited.
+  // The box still holds the worker's starting text untouched: no answer yet, but Continue confirms it as
+  // it stands, which makes it the answer (registeredQuestion typedAnswerText).
   const untouched = answer.prefilled === true
   const options = step.spec.options ?? []
   const typedInstead = step.spec.kind !== "multi" && answer.chosen === null && answer.text.trim() !== ""
@@ -340,30 +341,30 @@ function StepFooter({ a, step, first, writing, onBack, onNext }: {
   // THE QUIET BUTTON SAYS WHAT IT DOES TO THE ANSWER. It read "Skip", which beside a prefilled box was
   // taken for "send it as it is" (2026-12-12), so it names the outcome instead, in the words the review
   // then shows on that question's row (NO_ANSWER; "Leave unanswered" pushed Continue off a 390px screen).
-  // Beside a box still holding the starting text it empties the box first, since that text would go.
+  // Beside an untouched starting text it leaves the box as it is: that text is no answer until confirmed.
   // Once something the human chose is kept on a single-choice step, the same button is just "Next".
-  const leave = !answered || untouched
   return (
     <SheetFooter>
       <button type="button" data-answer-back disabled={first} onClick={onBack} className={`${BTN} ${QUIET} disabled:opacity-35`}>
         Back
       </button>
       <span className="flex-1" />
-      {(leave || !continues) && (
-        <button
-          type="button"
-          data-answer-skip
-          onClick={() => {
-            if (untouched) a.onText(step.q, step.path, step.spec.kind === "multi", "")
-            onNext()
-          }}
-          className={`${BTN} ${QUIET}`}
-        >
-          {leave ? NO_ANSWER : "Next"}
+      {!(continues && answered) && (
+        <button type="button" data-answer-skip onClick={onNext} className={`${BTN} ${QUIET}`}>
+          {answered ? "Next" : NO_ANSWER}
         </button>
       )}
       {continues && (
-        <button type="button" data-answer-continue disabled={!answered} onClick={onNext} className={`${BTN} ${SOLID} px-6 disabled:opacity-35`}>
+        <button
+          type="button"
+          data-answer-continue
+          disabled={!answered && !untouched}
+          onClick={() => {
+            if (untouched) a.onText(step.q, step.path, step.spec.kind === "multi", answer.text)
+            onNext()
+          }}
+          className={`${BTN} ${SOLID} px-6 disabled:opacity-35`}
+        >
           Continue
         </button>
       )}

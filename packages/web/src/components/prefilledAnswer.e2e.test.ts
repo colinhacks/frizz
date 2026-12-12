@@ -6,11 +6,13 @@ import test from "node:test"
 //   FRIZZ_PREFILLED_ANSWER_E2E_URL=http://127.0.0.1:5233 nub --test src/components/prefilledAnswer.e2e.test.ts
 const baseUrl = process.env.FRIZZ_PREFILLED_ANSWER_E2E_URL
 
-// A `text` QUESTION'S STARTING TEXT GOES BACK AS ITS ANSWER WHEN IT IS SENT UNCHANGED. A worker asked with a
-// two-line guess in `prefill` and "if both guesses are right, send the box back unchanged", and the human
-// could not: an unedited prefill counted as no answer, so the sheet's Continue and Send stayed disabled, the
-// note beside it could not go either, and "Skip" read as "send it as it is" (2026-12-12). The
-// fixture's ?prefill=1 is that question; it echoes every RPC it stubs onto the window.
+// A `text` QUESTION'S STARTING TEXT GOES BACK AS ITS ANSWER ONCE THE HUMAN CONFIRMS IT, AND NEVER BEFORE. A
+// worker asked with a two-line guess in `prefill` and "if both guesses are right, send the box back
+// unchanged", and the human could not: an unedited prefill counted as no answer, so the sheet's Continue and
+// Send stayed disabled, the note beside it could not go either, and "Skip" read as "send it as it is"
+// (2026-12-12). Untouched, it still rides nothing, so a template nobody filled in never goes out with a
+// message meant for something else. The fixture's ?prefill=1 is that question; it echoes every RPC it stubs
+// onto the window.
 const PREFILL = "main\norigin"
 type Sent = Array<{ rpc: string; body: { message?: string; answers?: Array<{ chosen: string[]; text?: string }> } }>
 
@@ -76,7 +78,7 @@ test("a prefilled answer sent unchanged from the phone's sheet leaves as the pre
   }
 })
 
-test("No answer on a prefilled step leaves the question unanswered rather than sending the prefill", {
+test("No answer on a prefilled step leaves the question unanswered and the starting text in place", {
   skip: !baseUrl,
   timeout: 60_000,
 }, async () => {
@@ -86,22 +88,25 @@ test("No answer on a prefilled step leaves the question unanswered rather than s
     await page.tap("[data-answer-skip]")
     await page.waitForSelector("[data-answer-review]")
     assert.equal(await page.$eval("[data-answer-send]", (el) => (el as HTMLButtonElement).disabled), true, "nothing is staged to send")
-    // Back on the step, the box is empty: the prefill is not waiting to go out again.
+    // Back on the step, the starting text is still there to fill in, and still no answer.
     await page.tap("[data-answer-change]")
     await page.waitForSelector("[data-answer-text]")
-    assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), "")
+    assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), PREFILL)
+    assert.equal(await page.$eval("[data-answer-skip]", (el) => el.textContent?.trim()), "No answer")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
   }
 })
 
-test("the desktop prompt box sends an unedited prefill as the answer, with the note typed there", {
+test("the desktop prompt box sends an unedited prefill the human clicked into, with the note typed there", {
   skip: !baseUrl,
   timeout: 60_000,
 }, async () => {
   const { browser, page, errors, sent } = await open(false)
   try {
+    await page.waitForSelector("[data-question-card] textarea")
+    await page.click("[data-question-card] textarea")
     await page.waitForSelector('textarea[data-surface="chatComposer"]')
     await page.click('textarea[data-surface="chatComposer"]')
     await page.keyboard.type("Push the tags too.")
@@ -111,6 +116,27 @@ test("the desktop prompt box sends an unedited prefill as the answer, with the n
     assert.equal(rpcs[0].rpc, "followUp")
     assert.equal(rpcs[0].body.message, "Push the tags too.")
     assert.deepEqual(rpcs[0].body.answers?.map((a) => a.text), [PREFILL])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("a message from the desktop prompt box leaves an untouched prefill behind", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    await page.waitForSelector('textarea[data-surface="chatComposer"]')
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Why does it need the remote?")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].rpc, "followUp")
+    assert.equal(rpcs[0].body.message, "Why does it need the remote?")
+    assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

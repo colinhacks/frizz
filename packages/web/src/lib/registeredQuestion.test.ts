@@ -290,12 +290,14 @@ test("a registered option carries its own label, so the row splits its trade-off
   assert.deepEqual(toParsedQuestion(dashed).question.optionNames, ["Ship — then tag", "Hold"])
 })
 
-test("a question's starting text sent unchanged is the answer, and an edit replaces it", () => {
+test("a question's starting text is no answer until the human has been in the box, then it is, unchanged or edited", () => {
   const guess: AskedQuestion = { question: "Which branch and remote does the release go to?", kind: "question", prefill: "main\norigin" }
-  // The box as it opened: the worker's guess, confirmed in one tap.
-  const unchanged: BlockAnswer = { ...typed("main\norigin"), prefilled: true }
-  assert.equal(nodeAnswered(guess, unchanged), true)
-  assert.deepEqual(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, unchanged]])), { questionId: "qst_4", question: "Which branch and remote does the release go to?", chosen: [], text: "main\norigin" })
+  // The box as it opened: nothing rides a send made for something else.
+  const untouched: BlockAnswer = { ...typed("main\norigin"), prefilled: true }
+  assert.equal(nodeAnswered(guess, untouched), false)
+  assert.equal(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, untouched]])), undefined)
+  // Confirmed as it stands (a click into the box, the sheet's Continue): the worker's guess is the answer.
+  assert.deepEqual(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("main\norigin")]])), { questionId: "qst_4", question: "Which branch and remote does the release go to?", chosen: [], text: "main\norigin" })
   assert.deepEqual(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("main\nupstream")]])), { questionId: "qst_4", question: "Which branch and remote does the release go to?", chosen: [], text: "main\nupstream" })
   // Emptied, it is no answer, as any blank box is.
   assert.equal(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("  \n")]])), undefined)

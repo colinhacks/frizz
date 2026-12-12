@@ -63,7 +63,7 @@ test("the sheet reopens on the first unanswered step, or on the review when ever
   assert.equal(firstOpenStep(answerSteps([STORE, POST], all), all), null)
 })
 
-test("the sheet opens on a question whose box still holds the worker's starting text, though it would send", () => {
+test("the sheet opens on a question whose box still holds the worker's starting text untouched", () => {
   const GUESS = view("q3", { question: "Which branch and remote does the release go to?", kind: "question", prefill: "main\norigin" })
   const unread = staged({ q1: { [ROOT_PATH]: pick(1) }, q3: { [ROOT_PATH]: { ...blank, text: "main\norigin", prefilled: true } } })
   assert.equal(firstOpenStep(answerSteps([STORE, GUESS], unread), unread), stepKey("q3", ROOT_PATH))

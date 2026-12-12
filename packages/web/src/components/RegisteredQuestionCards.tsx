@@ -131,7 +131,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     const pick = spec ? decodeQuestionPick(spec, slug ? persistedText.get(draftKey.questionPick(projectDir, slug, q.id, path)) ?? "" : "") : undefined
     const typed = (slug ? persistedText.get(draftKey.question(projectDir, slug, q.id, path)) : undefined) ?? ""
     // A box that opens on the question's starting text holds it until the human first types there, and
-    // sent untouched it is the answer (registeredQuestion typedAnswerText).
+    // untouched it is no answer (registeredQuestion typedAnswerText).
     const edited = Boolean(slug && persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)))
     const prefilled = spec?.prefill !== undefined && !edited
     return {
