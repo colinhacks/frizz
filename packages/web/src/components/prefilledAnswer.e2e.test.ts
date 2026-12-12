@@ -222,3 +222,34 @@ test("a swipe from the phone's box and a right-click on the desktop's leave an u
     await browser.close()
   }
 })
+
+// A SELECTION IS NOT A CONFIRMATION. A mouse drag that selects text in the box still ends in a click, and
+// staged the whole guess (found by review on colinhacks/frizz#280).
+test("selecting text in the desktop box leaves an untouched prefill behind", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    const box = 'textarea[data-surface="questionAnswer"]'
+    await page.waitForSelector(box)
+    const r = await page.$eval(box, (el) => {
+      const b = el.getBoundingClientRect()
+      const pad = parseFloat(getComputedStyle(el).paddingLeft)
+      return { x: b.x + pad, y: b.y + parseFloat(getComputedStyle(el).paddingTop) + 6 }
+    })
+    await page.mouse.move(r.x + 1, r.y)
+    await page.mouse.down()
+    await page.mouse.move(r.x + 20, r.y, { steps: 5 })
+    await page.mouse.up()
+    assert.ok(await page.$eval(box, (el) => (el as HTMLTextAreaElement).selectionEnd > (el as HTMLTextAreaElement).selectionStart), "the drag selected text")
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Hold off on the release for now.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

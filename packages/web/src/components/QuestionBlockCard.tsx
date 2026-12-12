@@ -390,9 +390,11 @@ export function QuestionBody({
                   // human's, so it goes back as it stands. Focus alone does not: tabbing through the card on
                   // the way to the prompt box must not stage a guess nobody confirmed (found by review on
                   // colinhacks/frizz#280). Typing confirms it too, through onChange. A COMPLETED click, not a
-                  // press: a right-click or a press dragged away is not one.
-                  onClick={() => {
-                    if (untouchedPrefill) interactive.onText(freetext)
+                  // press: a right-click or a press dragged away is not one, and nor is a drag that selects
+                  // text, which still ends in a click.
+                  onClick={(e) => {
+                    const box = e.currentTarget
+                    if (untouchedPrefill && box.selectionStart === box.selectionEnd) interactive.onText(freetext)
                   }}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
                   className={`${TEXT_INPUT} resize-none overflow-hidden`}

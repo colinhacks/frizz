@@ -288,9 +288,11 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
         }}
         // The worker's starting text untouched is confirmed by a tap in the box (or by Continue), never by
         // focus alone, which a keyboard reaches by tabbing past (QuestionBlockCard's box does the same). A
-        // completed tap, not a touch: a swipe that starts in the box scrolls the sheet and confirms nothing.
-        onClick={() => {
-          if (untouched) a.onText(step.q, step.path, multi, text)
+        // completed tap, not a touch: a swipe that starts in the box scrolls the sheet and confirms nothing,
+        // and a selection made in it copies rather than confirms.
+        onClick={(e) => {
+          const box = e.currentTarget
+          if (untouched && box.selectionStart === box.selectionEnd) a.onText(step.q, step.path, multi, text)
         }}
         className={SHEET_TEXTAREA}
       />
