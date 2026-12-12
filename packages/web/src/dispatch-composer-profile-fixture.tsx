@@ -25,13 +25,13 @@ const writes: SetDispatchPreferenceInput[] = []
 // The project settings the model picker's gear edits (AgentSettingsPopover). Every settingsSet the
 // panel makes is recorded, in order, so a test can prove a pick writes once and writes the whole
 // object — and `?settingsDelay=N` holds each write for N ms, which is how the dispatch gate is driven.
-// `?permission=auto` starts the project in Auto instead (the phone page's PhonePermissionNote).
+// `?permission=auto` starts the project in Auto instead (the phone sheet's mark beside the Claude heading).
 let settings: Record<string, unknown> = { permissionMode: params().get("permission") === "auto" ? "auto" : "bypassPermissions", notifications: true, autoCompactWindow: 500000, promptCacheTtl: "auto" }
 const settingsWrites: Record<string, unknown>[] = []
 function params() {
   return new URL(window.location.href).searchParams
 }
-// THE PHONE PAGE'S PERMISSION LINE (phoneNewThreadFacts.e2e.test.ts). `?github` puts the
+// THE PHONE PAGE'S HEADER AND TOOL ROW (phoneNewThreadFacts.e2e.test.ts). `?github` puts the
 // project in a GitHub repo, so the tool row carries its "Issue or PR" chip. `?project=<name>` names the project,
 // with its square, in the page's header; `?project=long` names it something that has to truncate.
 const projectParam = params().get("project")
@@ -39,6 +39,12 @@ const projectName = projectParam === "long" ? "a-project-with-a-name-long-enough
 const fixtureProject = projectName
   ? { id: "id-fixture", slug: "fixture", name: projectName, path: "/fixture/dispatch-composer", lastOpenedAt: "2026-11-30T00:00:00.000Z", stale: false, iconStatus: "none" }
   : undefined
+// `?console` opens the page on All projects, where the header's title is the project picker: the fixture's
+// project and a second one, both open.
+const consoleProjects = params().has("console") && fixtureProject
+  ? [fixtureProject, { ...fixtureProject, id: "id-fixture-2", slug: "fixture-2", name: "frizz", path: "/fixture/frizz" }]
+  : undefined
+if (consoleProjects) window.history.replaceState(null, "", `/console${window.location.search}`)
 const settingsDelay = Number(new URL(window.location.href).searchParams.get("settingsDelay") ?? 0)
 const outcome = new URL(window.location.href).searchParams.get("outcome") === "failure" ? "failure" : "success"
 
@@ -61,6 +67,8 @@ const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const requestUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
   const url = new URL(requestUrl, window.location.origin)
+  // On All projects a call about the picked project goes to that project's prefix; the fixture answers it the same.
+  url.pathname = url.pathname.replace(/^\/_frizz\/[^/]+\/rpc\//, "/_frizz/rpc/")
   if (url.pathname === "/_frizz/rpc/dispatchPreferencesGet") return json(preferences)
   if (url.pathname === "/_frizz/rpc/codexModels") return json(codexModels)
   if (url.pathname === "/_frizz/rpc/acpAgents") return json([])
@@ -80,7 +88,8 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/_frizz/rpc/threadSkills") return json({ skills: params().has("skills") ? FIXTURE_SKILLS : [] })
   if (url.pathname === "/_frizz/rpc/settingsGet") return json(settings)
   if (url.pathname === "/_frizz/rpc/githubStatus") return json({ inRepo: params().has("github"), authed: true })
-  if (url.pathname === "/_frizz/rpc/projectsList") return json(fixtureProject ? [fixtureProject] : [])
+  if (url.pathname === "/_frizz/rpc/projectsList") return json(consoleProjects ?? (fixtureProject ? [fixtureProject] : []))
+  if (url.pathname === "/_frizz/rpc/projectsRailCounts") return json(Object.fromEntries((consoleProjects ?? []).map((p) => [p.id, { queued: 0, running: 0 }])))
   if (url.pathname === "/_frizz/rpc/settingsSet") {
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
     if (settingsDelay > 0) await new Promise((resolve) => window.setTimeout(resolve, settingsDelay))
