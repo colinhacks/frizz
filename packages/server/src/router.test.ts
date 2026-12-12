@@ -623,6 +623,7 @@ test("followUp yields to a live external writer but still answers a thread whose
   // Both threads read in-flight off their rollout; only the timestamps differ.
   const external = "external-writer"
   const stalled = "stalled-writer"
+  let caughtUp = false
   for (const slug of [external, stalled]) {
     h.storage.upsertSession(row(slug))
     h.storage.setBackend(slug, "codex")
@@ -631,7 +632,7 @@ test("followUp yields to a live external writer but still answers a thread whose
   h.ctx.tailer = {
     ...noopTailer,
     get: (slug: string) => ({
-      turn: "in-flight" as const,
+      turn: slug === external && caughtUp ? "idle" : "in-flight",
       permPrompt: false,
       subAgents: [],
       bgShells: [],
@@ -644,11 +645,19 @@ test("followUp yields to a live external writer but still answers a thread whose
 
   const yielded: string[] = []
   install({ bridgeTurn: false, ownedSince: new Date().toISOString() }, yielded)
-  await assert.rejects(
-    h.router.followUp.handler({ input: { slug: external, sessionId: `sid-${external}`, message: "hello" } }),
-    /driven outside Frizz/,
-  )
+  ask(h, external, "qst_store", "Which store?")
+  const input = {
+    slug: external, sessionId: `sid-${external}`, message: "hello", deliveryId: "late-rollout",
+    answers: [{ questionId: "qst_store", question: "Which store?", chosen: ["SQLite"] }],
+  }
+  await assert.rejects(h.router.followUp.handler({ input }), { message: /driven outside Frizz/, retryableDelivery: true })
   assert.deepEqual(yielded, [], "frizz must not race a second writer onto a live external turn")
+
+  // When the bridge saw turn/completed just ahead of the tailer, the same send can now land.
+  caughtUp = true
+  await h.router.followUp.handler({ input })
+  await h.router.followUp.handler({ input })
+  assert.deepEqual(yielded, ["Answers to earlier questions:\n1. “Which store?” → SQLite\n\nSent with these answers:\nhello"])
 
   const delivered: string[] = []
   install({ bridgeTurn: false, ownedSince }, delivered)

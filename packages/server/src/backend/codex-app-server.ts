@@ -659,6 +659,8 @@ export type CodexAppServerDiagnostic =
   // mid-turn daemon death attributable instead of an opaque disconnect.
   | { event: "daemon-replaced"; previousGeneration: string; deathReason: string; deathDetail?: string; deathAt: string | undefined }
 
+class NoActiveTurnError extends Error {}
+
 class RpcProtocolError extends Error {
   readonly code: number
   /** Where the params failed their schema (schemaIssues). Never a value off the wire. */
@@ -2706,7 +2708,7 @@ export class CodexAppServerBridge {
         throw new Error("Codex app-server session detached; cannot steer")
       }
       const expectedTurnId = binding.current_turn_id
-      if (!expectedTurnId) throw new Error("Codex app-server steer requires an active turn")
+      if (!expectedTurnId) throw new NoActiveTurnError("Codex app-server steer requires an active turn")
       const response = TurnSteerResponse.parse(await connection.request("turn/steer", {
         threadId: binding.codex_thread_id,
         clientUserMessageId: this.makeId(),
@@ -2909,10 +2911,9 @@ export class CodexAppServerBridge {
       try {
         result = { turnId: (await this.steerTurn(input)).turnId, mode: "steer" }
       } catch (error) {
-        // Only a definitive server rejection is safe to convert into a fresh turn. Any ambiguous
-        // failure (timeout / closed connection) might have landed the input, so never auto-start a
-        // second turn on it — propagate and let the operator/UI retry deliberately.
-        if (!(error instanceof RpcProtocolError)) throw error
+        // The turn can end during the health check (no steer sent), or after it (steer rejected).
+        // Never convert a timeout or disconnect into a start: the steer might have landed.
+        if (!(error instanceof NoActiveTurnError || error instanceof RpcProtocolError)) throw error
         await this.waitForTurnCleared(input.threadSlug, input.sessionId, 8_000)
         result = { turnId: (await this.startTurn(input)).turnId, mode: "start" }
       }

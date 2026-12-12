@@ -341,7 +341,9 @@ export function beginDelivery(
       return "begin"
     }
     if (!existing.retryable || (existing.state !== "sending" && existing.state !== "failed")) return "duplicate"
-    items[index] = { ...existing, state: "sending", updatedAt: now }
+    // The refusal licensed ONE replay. Until this attempt answers, another copy is a duplicate.
+    const { retryable: _retryable, error: _error, ...rest } = existing
+    items[index] = { ...rest, state: "sending", updatedAt: now }
     storage.setDeliveryLedger(slug, serializeDeliveryLedger(items))
     return "begin"
   }

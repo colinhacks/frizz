@@ -57,6 +57,7 @@ class FakeAppServerProcess extends EventEmitter implements CodexAppServerProcess
   afterInitializeResponse?: () => void
   afterThreadStartResponse?: () => void
   serviceExitCode = 0
+  beforeProbeReply?: () => void
   // What `thread/resume` reports about the thread's LIVE state: `{type:"active"}` while a turn is
   // still running inside this app-server, `{type:"idle"}` once it has ended. Left undefined by
   // default so the existing tests keep exercising the pre-status behavior of an older server.
@@ -147,6 +148,7 @@ class FakeAppServerProcess extends EventEmitter implements CodexAppServerProcess
   private answerClientRequest(message: Message): void {
     const id = message.id as number
     if (message.method === "command/exec") {
+      this.beforeProbeReply?.()
       this.send({ id, result: { exitCode: this.serviceExitCode, stdout: this.serviceExitCode === 0 ? "system/com.apple.configd = {" : "", stderr: "" } })
       return
     }
@@ -1579,6 +1581,22 @@ test("followUp dedupes a repeated deliveryId — the second delivery never opens
   assert.deepEqual(dup, { turnId: first.turnId, mode: first.mode, deduped: true })
   assert.equal(process.clientRequests.filter((message) => message.method === "turn/start").length, startsBefore)
   h.close()
+})
+
+test("followUp starts once if the turn ends while the steer is checking execution health", async () => {
+  const h = harness()
+  try {
+    const ref = { threadSlug: "probe-race", sessionId: "probe-session" }
+    await h.bridge.startDisposableSession({ ...ref, cwd: h.dir })
+    await h.bridge.startTurn({ ...ref, text: "First" })
+    const proc = h.processes[0]!
+    proc.beforeProbeReply = () => proc.completeActiveTurn()
+    const input = { ...ref, text: "Second", deliveryId: "probe-follow-up" }
+    const second = await h.bridge.followUp(input)
+    assert.equal(second.mode, "start")
+    assert.deepEqual(await h.bridge.followUp(input), { ...second, deduped: true })
+    assert.deepEqual(proc.clientRequests.map((m) => m.method).filter((m) => String(m).startsWith("turn/")), ["turn/start", "turn/start"])
+  } finally { h.close() }
 })
 
 test("followUp falls back to a fresh turn when the live steer is rejected (turn ended in the window)", async () => {

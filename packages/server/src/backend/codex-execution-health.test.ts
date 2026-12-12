@@ -14,10 +14,11 @@ test("macOS probes the backend context with a bounded local command, never DNS",
 
 test("failure is attributed to backend or parent without treating protocol success as health", async () => {
   for (const hostHealthy of [true, false]) {
-    for (const result of [{ exitCode: 141 }, { exitCode: 0, stdout: "" }, null, "timeout"]) {
+    for (const result of [{ exitCode: 141 }, { exitCode: 0, stdout: "" }, null]) {
       const health = new CodexExecutionHealth("darwin", async () => hostHealthy)
+      let attempts = 0
       await assert.rejects(health.check({ request: async () => {
-        if (result === "timeout") throw new Error("timed out")
+        attempts++
         return result
       } }, "project test, backend PID 123"), (error: Error) => {
         assert.match(error.message, /backend PID 123/)
@@ -25,8 +26,28 @@ test("failure is attributed to backend or parent without treating protocol succe
         assert.match(error.message, hostHealthy ? /host context is healthy/ : /host context also failed/)
         return true
       })
+      assert.equal(attempts, 1)
     }
   }
+})
+
+test("a missing probe reply gets one shared second chance, not a diagnosis of a dead login session", async () => {
+  let hostChecks = 0
+  const health = new CodexExecutionHealth("darwin", async () => { hostChecks++; return true })
+  let attempts = 0
+  const connection = { request: async () => {
+    if (++attempts === 2) return { exitCode: 0, stdout: "system/com.apple.configd = {" }
+    throw new Error("untrusted wire detail")
+  } }
+  await Promise.all([health.check(connection, "test"), health.check(connection, "test")])
+  assert.equal(attempts, 2)
+  await assert.rejects(health.check(connection, "test"), (error: Error) => {
+    assert.match(error.message, /probe/i)
+    assert.doesNotMatch(error.message, /untrusted|replac|restart/i)
+    return true
+  })
+  assert.equal(attempts, 4)
+  assert.equal(hostChecks, 0, "no launchctl result to compare")
 })
 
 test("concurrent admissions share a probe but later admissions recheck", async () => {

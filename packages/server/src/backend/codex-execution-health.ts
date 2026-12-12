@@ -41,20 +41,26 @@ export class CodexExecutionHealth {
   }
 
   private async probe(connection: ExecutionHealthConnection, scope: string): Promise<void> {
-    let detail: string
+    // A lost command/exec reply says nothing about the login session. Retry just this read once,
+    // inside the shared check, never a turn or a steer. An actual launchctl failure is definitive.
+    const request = () => connection.request("command/exec", {
+      command: MACOS_SERVICE_PROBE,
+      cwd: "/",
+      timeoutMs: MACOS_SERVICE_PROBE_TIMEOUT_MS,
+      sandboxPolicy: { type: "dangerFullAccess" },
+    }, MACOS_SERVICE_PROBE_TIMEOUT_MS + 1_000)
+    let raw: unknown
     try {
-      const raw = await connection.request("command/exec", {
-        command: MACOS_SERVICE_PROBE,
-        cwd: "/",
-        timeoutMs: MACOS_SERVICE_PROBE_TIMEOUT_MS,
-        sandboxPolicy: { type: "dangerFullAccess" },
-      }, MACOS_SERVICE_PROBE_TIMEOUT_MS + 1_000)
-      const result = raw as { exitCode?: unknown; stdout?: unknown; stderr?: unknown } | null
-      if (result?.exitCode === 0 && typeof result.stdout === "string" && result.stdout.includes("system/com.apple.configd = {")) return
-      detail = typeof result?.exitCode === "number" ? `launchctl exited ${result.exitCode}` : "invalid probe response"
-    } catch {
-      detail = "the local service probe failed or timed out"
+      raw = await request().catch(request)
+    } catch (error) {
+      // A provider error message can include request data. Only report the numeric RPC code.
+      const code = (error as { code?: unknown } | null)?.code
+      const reason = typeof code === "number" ? `RPC error ${code}` : "no reply"
+      throw new Error(`Codex's macOS service probe failed twice (${reason}; ${scope}). No new work was sent. Try again.`)
     }
+    const result = raw as { exitCode?: unknown; stdout?: unknown } | null
+    if (result?.exitCode === 0 && typeof result.stdout === "string" && result.stdout.includes("system/com.apple.configd = {")) return
+    const detail = typeof result?.exitCode === "number" ? `launchctl exited ${result.exitCode}` : "invalid probe response"
     const hostHealthy = await this.hostProbe().catch(() => false)
     throw new Error(
       `Codex cannot access macOS system services (${detail}; ${scope}). ` +

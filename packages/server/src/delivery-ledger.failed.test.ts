@@ -116,6 +116,7 @@ test("replays: an accepted or in-flight id is a duplicate, a retryable refusal r
     recordDeliveryFailure(l.storage, "t", "gate", { error: "Another runtime control is in progress", retryable: true })
     assert.equal(l.items().find((i) => i.id === "gate")!.state, "sending", "a retryable refusal waits for the client's replay")
     assert.equal(beginDelivery(l.storage, "t", { id: "gate", text: "c" }), "begin")
+    assert.equal(beginDelivery(l.storage, "t", { id: "gate", text: "c" }), "duplicate", "the replay is itself in flight")
 
     beginDelivery(l.storage, "t", { id: "ambiguous", text: "d" })
     recordDeliveryFailure(l.storage, "t", "ambiguous", { error: "socket hang up", retryable: false })

@@ -295,7 +295,7 @@ import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/
 import { appServerTurnStalled, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
-import { reopenArchivedThreadForFollowUp, resumeThread, wakeParkedThreadForFollowUp } from "./resume.ts"
+import { reopenArchivedThreadForFollowUp, resumeThread, RetryableDeliveryError, wakeParkedThreadForFollowUp } from "./resume.ts"
 import { opencodeModeOf } from "./backend/opencode-types.ts"
 import { antigravityProfileOf } from "./backend/antigravity-types.ts"
 import { opencodeCommandHint, opencodeNativeAvailable } from "./backend/opencode-service.ts"
@@ -2048,8 +2048,10 @@ export function createRouter(ctx: AppContext) {
         )
         const turnLive = ctx.tailer.get(input.slug)?.turn === "in-flight" && !stalled
         if (turnLive && (!binding || binding.currentTurnId === null)) {
-          // Under 160 characters: sendEagerFollowUp toasts this after "Steer failed — " and cuts the rest.
-          throw new Error("This thread is being driven outside Frizz. Wait for that turn to end, then resend.")
+          // turn/completed can beat the rollout's closing record. Nothing was sent: let the
+          // composer's same-id retry wait out that gap, still yielding to a real external writer.
+          ctx.tailer.nudge?.(input.slug)
+          throw new RetryableDeliveryError("This thread is being driven outside Frizz. Wait for that turn to end, then resend.")
         }
         if (!binding || binding.state !== "active") {
           await bridge.resumeOwnedSession(input.slug, row.session_id)
