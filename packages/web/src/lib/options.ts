@@ -50,14 +50,14 @@ export const CLAUDE_DISPATCH_PERMISSION_OPTIONS: SelectOption[] = (["auto", "byp
   title: PERMISSION_MODE_LABELS[m],
 }))
 
-/** What the mode new Claude threads start in means, in the new-thread box's words: the desktop selector's
- *  hover title and the phone's read-only line's tap panel (PhoneNewThreadFacts.tsx) read this one copy. */
+/** What the mode new Claude threads start in means, in the new-thread box's words: the desktop selector's hover title. */
 export const CLAUDE_LAUNCH_PERMISSION_HELP: Record<"auto" | "bypassPermissions", string> = {
   auto: "New Claude threads in this project start in Auto: a classifier reviews each action, and what it won't decide becomes an approval card.",
   bypassPermissions: "New Claude threads in this project start in Bypass: nothing is checked.",
 }
 
-/** The phone's read-only line under the project name: the selector's own label, and the word Settings files it under. */
+/** The phone's read-only mark beside the Claude heading in the model sheet (MobileModelSheet GroupMarks): the
+ *  selector's own label, and the word Settings files it under. */
 export const CLAUDE_LAUNCH_PERMISSION_LINE: Record<"auto" | "bypassPermissions", string> = {
   auto: `${PERMISSION_SHORT.auto} permissions`,
   bypassPermissions: `${PERMISSION_SHORT.bypassPermissions} permissions`,

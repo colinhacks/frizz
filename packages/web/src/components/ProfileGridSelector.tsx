@@ -110,6 +110,9 @@ type ProfileGridSelectorProps = {
   notInstalled?: readonly NotInstalledAgent[]
   // Called each time the menu (or the phone's sheet) opens.
   onOpen?: () => void
+  // The mode a new Claude thread in this project starts in, which the phone's sheet writes beside the Claude
+  // heading. The new-thread box passes it; the desktop draws its own selector beside the chip and reads nothing here.
+  claudePermission?: "auto" | "bypassPermissions"
 }
 
 // ONE selector, two presentations. Below the phone breakpoint the grid popover gives way to a chip and

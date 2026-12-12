@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// THE PHONE'S NEW-THREAD PAGE SAYS WHAT THE DESKTOP BOX SAYS (PhoneNewThreadFacts.tsx): the mode a new Claude
-// thread starts in, under the project's name. It is read by touch, and may not take the prompt's focus, since on an iPhone that drops the keyboard and reflows the
-// page under the panel the tap opened. Headless Chrome has no keyboard, so the prompt keeping `document.activeElement`
-// is what stands in for it. Whether the tool row holds one line at 375px with every chip in it is layout, which
-// only a real browser computes.
+// THE PHONE'S NEW-THREAD PAGE SAYS WHAT THE DESKTOP BOX SAYS: the mode a new Claude thread starts in, read-only,
+// beside the Claude heading in the model sheet (MobileModelSheet GroupMarks), as the desktop joins its selector to
+// the model chip. It sat under the project's name in the header until 2026-12-13, where it took half the header's
+// height from the project picker. Which element a touch lands on, and whether the tool row holds one line at 375px
+// with every chip in it, are layout, which only a real browser computes.
 //
 // Drives dispatch-composer-profile-fixture with `?phone`. Skipped unless FRIZZ_PHONE_NEW_THREAD_FACTS_E2E_URL names
 // a vite serving the fixtures (scripts/e2e-web.mjs sets it):
@@ -15,8 +15,8 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_PHONE_NEW_THREAD_FACTS_E2E_URL
 
 const PROMPT = "[data-phone-new-thread] textarea"
-const NOTE = "[data-phone-new-thread] header [data-phone-permission]"
-const NOTE_PANEL = "[data-phone-permission-panel]"
+const SHEET = "[data-mobile-model-sheet]"
+const MARK = "[data-mobile-model-permission]"
 
 type Page = import("puppeteer").Page
 
@@ -37,10 +37,8 @@ async function open(query: string, viewport = { width: 375, height: 667 }) {
   return { browser, page, errors }
 }
 
-const promptFocused = (page: Page) => page.evaluate((sel) => document.activeElement === document.querySelector(sel), PROMPT)
 const present = (page: Page, sel: string) => page.$(sel).then((el) => el !== null)
 const settingsWrites = (page: Page) => page.evaluate(() => (window as unknown as { dispatchComposerProfileFixture: { settingsWrites: unknown[] } }).dispatchComposerProfileFixture.settingsWrites.length)
-const gone = (page: Page, sel: string) => page.waitForFunction((s) => document.querySelector(s) === null, { timeout: 2_000 }, sel)
 
 /** The tool row holds one line: nothing past its edge, no chip taller than its 32px, the text in each on one line. */
 async function rowFits(page: Page) {
@@ -56,51 +54,60 @@ async function rowFits(page: Page) {
   })
 }
 
-test("the header shows Bypass for a Claude thread, opens its explanation on a tap, and changes nothing", { skip: !baseUrl, timeout: 90_000 }, async () => {
-  const { browser, page, errors } = await open("backend=claude&github&project=frizz")
+/** Open the model sheet from its chip and read which group heading carries the permission mark, and what it says. */
+async function sheetMark(page: Page) {
+  await page.tap("[data-phone-profile-chip]")
+  await page.waitForSelector(SHEET)
+  return page.$$eval(MARK, (marks) => marks.map((mark) => ({
+    group: mark.closest("[data-mobile-model-group]")?.getAttribute("data-mobile-model-group"),
+    mode: mark.getAttribute("data-mobile-model-permission"),
+  })))
+}
+
+test("on All projects the project picker takes the header's full height", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  const { browser, page, errors } = await open("console&backend=claude&project=frizz&permission=auto")
   try {
-    await page.waitForSelector(NOTE)
-    assert.equal(await page.$eval(NOTE, (el) => el.getAttribute("data-phone-permission")), "bypass")
-
-    await page.tap(NOTE)
-    await page.waitForSelector(NOTE_PANEL)
-    assert.equal(await present(page, `${NOTE_PANEL} button, ${NOTE_PANEL} [role="menuitemradio"]`), false, "nothing in it changes the mode")
-    assert.equal(await promptFocused(page), true, "the tap left the caret in the prompt")
-
-    await page.tap(NOTE)
-    await gone(page, NOTE_PANEL)
-    assert.equal(await promptFocused(page), true)
-    assert.equal(await settingsWrites(page), 0, "read-only: the phone writes no permission")
+    await page.waitForSelector("button[data-phone-new-thread-title]")
+    // Every row of pixels down the header, under the name: each one a touch can land on opens the list.
+    const rows = await page.evaluate(() => {
+      const header = document.querySelector("[data-phone-new-thread] header")!.getBoundingClientRect()
+      const x = document.querySelector("[data-phone-new-thread-title]")!.getBoundingClientRect().left + 20
+      const missed: number[] = []
+      for (let y = Math.ceil(header.top); y < header.bottom; y++) {
+        if (!document.elementFromPoint(x, y)?.closest("button[data-phone-new-thread-title]")) missed.push(y)
+      }
+      return { height: header.height, missed }
+    })
+    assert.equal(rows.height, 56)
+    assert.deepEqual(rows.missed, [], "no row of the header under the name answers to anything but the picker")
+    assert.equal(await present(page, "[data-phone-new-thread] header [data-mobile-model-permission]"), false)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
   }
 })
 
-test("Auto reads as Auto, and Codex shows no permission", { skip: !baseUrl, timeout: 90_000 }, async () => {
-  {
-    const { browser, page, errors } = await open("backend=claude&project=frizz&permission=auto")
+test("the model sheet names the mode beside Claude's heading, whichever model is checked, and changes nothing", { skip: !baseUrl, timeout: 90_000 }, async () => {
+  // Bypass, Auto, and a Codex model checked: the mark is Claude's, so it stays on Claude's heading.
+  for (const [query, mode] of [["backend=claude&project=frizz", "bypass"], ["backend=claude&project=frizz&permission=auto", "auto"], ["project=frizz&permission=auto", "auto"]]) {
+    const { browser, page, errors } = await open(query)
     try {
-      await page.waitForSelector(NOTE)
-      assert.equal(await page.$eval(NOTE, (el) => el.getAttribute("data-phone-permission")), "auto")
-      await page.tap(NOTE)
-      await page.waitForSelector(NOTE_PANEL)
+      assert.deepEqual(await sheetMark(page), [{ group: "claude", mode }], query)
+      assert.equal(await present(page, `${SHEET} ${MARK} button, ${MARK}[role]`), false, "nothing in it changes the mode")
+      assert.equal(await settingsWrites(page), 0, "read-only: the phone writes no permission")
       assert.deepEqual(errors, [])
     } finally {
       await browser.close()
     }
   }
-  {
-    // Codex: no permission line, as the desktop shows no selector.
-    const { browser, page, errors } = await open("project=frizz")
-    try {
-      await page.waitForSelector("[data-phone-new-thread-title]")
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      assert.equal(await present(page, NOTE), false, "only Claude's threads start in a project's permission mode")
-      assert.deepEqual(errors, [])
-    } finally {
-      await browser.close()
-    }
+  // A signed-out Claude: its heading says so, and the mode waits until a Claude thread can start.
+  const { browser, page, errors } = await open("backend=claude&project=frizz&signedOut")
+  try {
+    assert.deepEqual(await sheetMark(page), [])
+    assert.equal(await present(page, '[data-mobile-model-group="claude"] [data-mobile-model-signed-out]'), true)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
   }
 })
 
