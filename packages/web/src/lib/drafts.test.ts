@@ -273,3 +273,19 @@ test("a Console key with no project directory keeps its project in the draft key
   // Two projects' dirs keep their same-named threads apart, as on their own pages.
   assert.notEqual(draftKey.followUp("/code/acme", "acme~fix-auth", "s1"), draftKey.followUp("/code/billing", "billing~fix-auth", "s1"))
 })
+
+test("a write that first catches up on another tab's draft emits that catch-up as adopted before its own edit", () => {
+  const storage = new MemoryStorage()
+  const a = new DraftStore(storage)
+  const b = new DraftStore(storage)
+  const events: Array<{ adopted: boolean; aVal: string; bVal: string }> = []
+  b.subscribe((adopted) => events.push({ adopted, aVal: b.get("k-a"), bVal: b.get("k-b") }))
+
+  a.set("k-a", "typed in tab A")
+  // Tab B missed the storage event and now types into a different box.
+  b.set("k-b", "typed in tab B")
+  assert.deepEqual(events, [
+    { adopted: true, aVal: "typed in tab A", bVal: "" },
+    { adopted: false, aVal: "typed in tab A", bVal: "typed in tab B" },
+  ])
+})

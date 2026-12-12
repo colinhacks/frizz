@@ -123,11 +123,8 @@ export class DraftStore {
     // erase the draft another tab just typed and put back the one it just sent. The `storage` event
     // keeps an open tab current, but an event is a thing that can be missed (a page restored from the
     // back/forward cache never got its); re-reading here makes the write correct either way.
-    const adopted = this.adopt(this.read())
-    if (!value && !this.snapshot.entries[key]) {
-      if (adopted) this.emit(true)
-      return
-    }
+    if (this.adopt(this.read())) this.emit(true)
+    if (!value && !this.snapshot.entries[key]) return
     const entries = { ...this.snapshot.entries }
     if (!value) delete entries[key]
     else entries[key] = { value, touchedAt }

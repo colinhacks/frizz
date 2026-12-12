@@ -1,6 +1,6 @@
 import { useEffect } from "react"
 import { browserStorage, draftStore } from "../lib/drafts.ts"
-import { browserDraftOrigin, SharedDraftSync } from "../lib/sharedDrafts.ts"
+import { browserDraftOrigin, DRAFT_ORIGIN_STORAGE_KEY, SharedDraftSync } from "../lib/sharedDrafts.ts"
 import { rpc } from "./rpc.ts"
 import { readAndAnswerHost, useReadAndAnswerHost } from "./supervisorStatus.ts"
 
@@ -26,6 +26,13 @@ export function useSharedDraftWrites(): void {
  */
 export function startSharedDraftSync(): void {
   sharedDraftSync.start()
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    // Two cold tabs opening on empty storage can each mint an origin before the other's lands; adopting the
+    // winner keeps both sending under one origin and ignoring each other's echoes.
+    window.addEventListener("storage", (event) => {
+      if (event.key === DRAFT_ORIGIN_STORAGE_KEY && event.newValue) sharedDraftSync.adoptOrigin(event.newValue)
+    })
+  }
   if (typeof document === "undefined") return
   // Only on coming back from hidden, not on every window focus: a page in front has its socket, which
   // pushes every change, and a read per click between windows would be one more request for nothing.

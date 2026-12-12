@@ -562,3 +562,184 @@ test("typing in one box neither holds back another box's draft nor sends before 
   assert.deepEqual(server.writes.map((w) => w.key), [KEY, answer])
   assert.equal(server.writes[1]?.value, "answer".repeat(8))
 })
+
+test("a sibling tab reconciling while an earlier write is in flight never deletes newer characters", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const origin = browserDraftOrigin(storage, () => "browser-1")
+  const typing = server.page(origin, new DraftStore(storage), 40, 1000)
+  const other = server.page(origin, new DraftStore(storage), 40, 1000)
+  typing.sync.start()
+  other.sync.start()
+  await settle()
+
+  // Tab 1 types "hel" and pauses long enough to send it, then types "lo" before the server dates "hel".
+  typing.drafts.set(KEY, "hel")
+  let land!: () => void
+  const write = server.api.setSharedDraft
+  server.api.setSharedDraft = async (input) => {
+    if (input.value === "hel") {
+      // User keeps typing while the HTTP POST is on the wire, and the server stamps "hel" AFTER that keystroke.
+      typing.drafts.set(KEY, "hello")
+      other.drafts.refresh()
+      server.clock = Math.max(server.clock, Date.now()) + 10
+      const draft = await write(input)
+      await new Promise<void>((resolve) => { land = resolve })
+      return draft
+    }
+    return write(input)
+  }
+  await wait(60)
+  // Tab 2 reconciles (tab switch visibilitychange, or background socket reconnect) while server still holds
+  // "hel" with updatedAt > local.touchedAt.
+  await other.sync.reconcile()
+  typing.drafts.refresh()
+  assert.equal(typing.drafts.get(KEY), "hello", "reconciling another tab must not roll back newer typing")
+  assert.equal(other.drafts.get(KEY), "hello")
+  server.api.setSharedDraft = write
+  land()
+  await wait(80)
+  assert.equal(typing.drafts.get(KEY), "hello")
+  assert.equal(server.store.list().find((d) => d.key === KEY)?.value, "hello")
+})
+
+test("switching to another tab right after sending never resurrects the sent prompt", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const origin = browserDraftOrigin(storage, () => "browser-1")
+  const sending = server.page(origin, new DraftStore(storage), 40, 1000)
+  const other = server.page(origin, new DraftStore(storage), 40, 1000)
+  const phone = server.page("phone")
+  for (const page of [sending, other, phone]) page.sync.start()
+  await settle()
+
+  sending.drafts.set(KEY, "fix the prompt box")
+  await wait(60)
+  assert.equal(phone.drafts.get(KEY), "fix the prompt box")
+
+  // Hold the clear POST on the wire while the user immediately switches to another tab (reconcile).
+  let release!: () => void
+  server.slow = new Promise<void>((resolve) => { release = resolve })
+  sending.drafts.set(KEY, "")
+  other.drafts.refresh()
+  await other.sync.reconcile()
+  sending.drafts.refresh()
+  assert.equal(sending.drafts.get(KEY), "", "the sent prompt stays cleared in the sending tab")
+  assert.equal(other.drafts.get(KEY), "", "and in the tab switched to")
+
+  server.slow = null
+  release()
+  await wait(80)
+  assert.equal(phone.drafts.get(KEY), "", "and the clear still reaches the other device")
+  assert.equal(server.store.list().find((d) => d.key === KEY)?.value, "")
+})
+
+test("clearing a draft in a sibling tab that adopted it from storage still clears the server and other devices", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const origin = browserDraftOrigin(storage, () => "browser-1")
+  const typed = server.page(origin, new DraftStore(storage))
+  const other = server.page(origin, new DraftStore(storage))
+  const phone = server.page("phone")
+  for (const page of [typed, other, phone]) page.sync.start()
+  await settle()
+
+  typed.drafts.set(KEY, "typed in tab 1")
+  other.drafts.refresh()
+  await settle()
+  assert.equal(phone.drafts.get(KEY), "typed in tab 1")
+
+  // Tab 2 adopted the draft through storage (never synced it directly) and now sends/clears it.
+  other.drafts.set(KEY, "")
+  typed.drafts.refresh()
+  await settle()
+  assert.equal(server.store.list().find((d) => d.key === KEY)?.value, "", "tab 2's clear reaches the server")
+  assert.equal(phone.drafts.get(KEY), "", "and clears the phone")
+})
+
+test("clearing or editing a restored draft before the first reconcile finishes is never undone", async () => {
+  const server = new FakeServer()
+  const phone = server.page("phone")
+  phone.sync.start()
+  await settle()
+  phone.drafts.set(KEY, "from phone")
+  await settle()
+
+  // Desktop opens holding that draft, and its initial sharedDrafts read is slow.
+  const drafts = storedDraft("from phone", 0)
+  let finishRead!: () => void
+  const readGate = new Promise<void>((resolve) => { finishRead = resolve })
+  const api = { ...server.api, sharedDrafts: async () => { await readGate; return server.store.list() } }
+  const desktop = new SharedDraftSync(drafts, () => api, "desktop", 0)
+  server.pages.push(desktop)
+  desktop.start()
+
+  // Before the initial read finishes, the user hits Enter (clears the box).
+  drafts.set(KEY, "")
+  await settle()
+  finishRead()
+  await settle()
+  assert.equal(drafts.get(KEY), "", "the initial reconcile must not put back what was just cleared")
+  assert.equal(phone.drafts.get(KEY), "", "the clear reached the other device")
+})
+
+test("two cold tabs that raced to mint origins stop echoing once the loser adopts the winning origin", async () => {
+  const server = new FakeServer()
+  const storage = new MemoryStorage()
+  const first = server.page("cold-1", new DraftStore(storage))
+  const second = server.page("cold-2", new DraftStore(storage))
+  first.sync.start()
+  second.sync.start()
+  await settle()
+
+  // Storage delivered cold-2 as the winner to the first tab.
+  first.sync.adoptOrigin("cold-2")
+  assert.equal(first.sync.origin, "cold-2")
+
+  server.queued = []
+  first.drafts.set(KEY, "hel")
+  await settle()
+  first.drafts.set(KEY, "hello")
+  await settle()
+  server.deliver(1) // late echo of "hel" reaches second tab; ignored because first adopted cold-2
+  first.drafts.refresh()
+  second.drafts.refresh()
+  assert.equal(first.drafts.get(KEY), "hello")
+  assert.equal(second.drafts.get(KEY), "hello")
+  server.deliver(1)
+  assert.equal(server.store.list().find((d) => d.key === KEY)?.value, "hello")
+
+  // And typing in the second tab never echoes back over the first tab either.
+  second.drafts.set(KEY, "hello w")
+  await settle()
+  second.drafts.set(KEY, "hello world")
+  await settle()
+  server.deliver(1)
+  second.drafts.refresh()
+  first.drafts.refresh()
+  assert.equal(second.drafts.get(KEY), "hello world")
+  assert.equal(first.drafts.get(KEY), "hello world")
+  server.deliver(1)
+  assert.equal(server.store.list().find((d) => d.key === KEY)?.value, "hello world")
+})
+
+test("a failed write never replaces unsent local words with an older push that crossed it", async () => {
+  const server = new FakeServer()
+  const desktop = server.page("desktop")
+  desktop.sync.start()
+  await settle()
+
+  const write = server.api.setSharedDraft
+  let failWrite!: () => void
+  server.api.setSharedDraft = async () => {
+    await new Promise<void>((resolve) => { failWrite = resolve })
+    throw new Error("offline")
+  }
+  desktop.drafts.set(KEY, "unsent local words")
+  await settle()
+  desktop.sync.receive({ key: KEY, value: "older phone words", updatedAt: 1, origin: "phone" })
+  failWrite()
+  await settle()
+  server.api.setSharedDraft = write
+  assert.equal(desktop.drafts.get(KEY), "unsent local words")
+})

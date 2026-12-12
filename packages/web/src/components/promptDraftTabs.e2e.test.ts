@@ -87,18 +87,48 @@ test("a draft typed in the board pane is in the thread's /full prompt box in ano
     await full.click(fullBox)
     await full.keyboard.type(", finished on /full")
     await holds(board, paneBox, "typed in the pane, finished on /full")
-    // ...and emptying it in the pane (what a send does) empties /full, so nothing is left to send twice.
+    // ...and emptying it in the pane (what a send does) empties /full AND clears the server even when
+    // switching straight back to /full triggers a visibilitychange reconcile.
     await board.bringToFront()
     await board.click(paneBox)
     await board.$eval(paneBox, (el) => (el as HTMLTextAreaElement).select())
     await board.keyboard.press("Backspace")
+    await full.bringToFront()
     await holds(board, paneBox, "")
     await holds(full, fullBox, "")
+    const draftsAfterPaneClear = async () => ((await api.query("sharedDrafts")) as Array<{ key: string; value: string }>).find((d) => d.key.includes(`:${slug}:`))?.value
+    for (let i = 0; i < 20 && (await draftsAfterPaneClear()) !== ""; i++) await new Promise((r) => setTimeout(r, 50))
+    assert.equal(await draftsAfterPaneClear(), "", "clearing in the pane clears the server even across an immediate tab switch")
+
+    // 2b. Typing across the 250ms sync debounce with a sibling tab switch in the middle never drops characters,
+    // and clearing the adopted draft from the sibling tab clears the server too.
+    const burst = "continuous typing across debounce windows without dropping characters"
+    await board.bringToFront()
+    await board.focus(paneBox)
+    await board.keyboard.type("continuous typing ")
+    await new Promise((r) => setTimeout(r, 280))
+    await board.keyboard.type("across debounce windows ")
+    await full.bringToFront()
+    await board.bringToFront()
+    await board.focus(paneBox)
+    await board.keyboard.type("without dropping characters")
+    await new Promise((r) => setTimeout(r, 400))
+    assert.equal(await board.$eval(paneBox, (el) => (el as HTMLTextAreaElement).value), burst, "every character survived debounce and tab switches")
+    await holds(full, fullBox, burst)
+    await full.bringToFront()
+    await full.click(fullBox)
+    await full.$eval(fullBox, (el) => (el as HTMLTextAreaElement).select())
+    await full.keyboard.press("Backspace")
+    await holds(board, paneBox, "")
+    for (let i = 0; i < 20 && (await draftsAfterPaneClear()) !== ""; i++) await new Promise((r) => setTimeout(r, 50))
+    assert.equal(await draftsAfterPaneClear(), "", "clearing an adopted draft in a sibling tab clears the server too")
 
     // 3. THIS TAB — hiding the sidebar. It is no new page: the pane folds to full screen in place, the
     // same thread in the same composer, and the draft is still in it (and still in the /full tab, which
     // follows it). The address moves to the thread's own path, the one the other tab opened, which is a
     // route of the same board (lib/threadPane.ts), so nothing remounts.
+    await board.bringToFront()
+    await board.click(paneBox)
     await board.keyboard.type("carried to full screen")
     await board.$eval(paneBox, (el) => { (el as HTMLTextAreaElement & { __kept?: boolean }).__kept = true })
     await board.$eval(edge, (el) => (el as HTMLButtonElement).click())
