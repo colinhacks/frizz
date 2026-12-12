@@ -92,6 +92,10 @@ export interface RegisteredTake {
 
 export const RegisteredAnsweringContext = createContext<RegisteredAnswering | null>(null)
 
+/** The draft mark of a prefilled box the human typed in or confirmed. "1" was written on focus as well
+ *  until 2026-12-12, so a box marked "1" that still reads its starting text is read as untouched. */
+const PREFILL_EDITED = "2"
+
 /** The state behind every registered card on a surface. `thread` undefined (a stack that found a
  *  provider above it) yields an inert state nobody reads — hooks cannot be conditional. */
 export function useRegisteredAnswering(thread: ThreadView | undefined): RegisteredAnswering {
@@ -131,8 +135,11 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     const pick = spec ? decodeQuestionPick(spec, slug ? persistedText.get(draftKey.questionPick(projectDir, slug, q.id, path)) ?? "" : "") : undefined
     const typed = (slug ? persistedText.get(draftKey.question(projectDir, slug, q.id, path)) : undefined) ?? ""
     // A box that opens on the question's starting text holds it until the human first types there, and
-    // untouched it is no answer (registeredQuestion typedAnswerText).
-    const edited = Boolean(slug && persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)))
+    // untouched it is no answer (registeredQuestion typedAnswerText). PREFILL_EDITED marks a box the human
+    // typed in or confirmed. A draft carrying the older mark and still reading exactly the starting text
+    // is untouched: before 2026-12-12 merely focusing the phone sheet's box wrote that pair.
+    const mark = slug ? persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)) : undefined
+    const edited = mark === PREFILL_EDITED || (Boolean(mark) && typed !== spec?.prefill)
     const prefilled = spec?.prefill !== undefined && !edited
     return {
       chosen: pick?.chosen ?? null,
@@ -299,7 +306,7 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
         return
       }
       draftStore.set(draftKey.question(projectDir, slug, q.id, path), text)
-      if (questionSpecAt(q.spec, path)?.prefill !== undefined) draftStore.set(draftKey.questionEdited(projectDir, slug, q.id, path), "1")
+      if (questionSpecAt(q.spec, path)?.prefill !== undefined) draftStore.set(draftKey.questionEdited(projectDir, slug, q.id, path), PREFILL_EDITED)
       // SINGLE: the free-text box taking over — a keystroke OR just focusing it — drops the chosen chip,
       // as the fence producer does. The card's onFocus calls this with the text unchanged for exactly
       // that reason, so writing the draft alone left the chip lit beside a focused box (2026-08-28).

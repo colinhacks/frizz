@@ -253,3 +253,37 @@ test("selecting text in the desktop box leaves an untouched prefill behind", {
     await browser.close()
   }
 })
+
+// A DRAFT FROM BEFORE THE CONFIRMATION RULE. Focusing the phone sheet's box used to write the starting text
+// and the edited mark into the tab's drafts, with nothing typed; read now, that pair must stay unconfirmed
+// (found by review on colinhacks/frizz#280). The app writes its own keys first (a keystroke), and the test
+// rewrites them to what the old focus handler stored.
+test("an old draft holding just the starting text stays unconfirmed", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    await page.click('textarea[data-surface="questionAnswer"]')
+    await page.keyboard.type("!")
+    await page.evaluate((prefill) => {
+      const snapshot = JSON.parse(localStorage.getItem("frizz-drafts:v1")!)
+      for (const [key, entry] of Object.entries(snapshot.entries) as Array<[string, { value: string }]>) {
+        if (!key.startsWith("question:")) continue
+        entry.value = key.endsWith(":edited") ? "1" : key.endsWith(":picks") ? entry.value : prefill
+      }
+      localStorage.setItem("frizz-drafts:v1", JSON.stringify(snapshot))
+    }, PREFILL)
+    await page.reload({ waitUntil: "networkidle0" })
+    assert.equal(await page.$eval('textarea[data-surface="questionAnswer"]', (el) => (el as HTMLTextAreaElement).value), PREFILL)
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Hold off on the release for now.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
