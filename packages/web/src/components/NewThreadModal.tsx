@@ -10,7 +10,6 @@ import { newThreadIntake, showToast, store } from "../store.ts"
 import { Composer } from "./Composer.tsx"
 import { GithubTrigger } from "./GithubTrigger.tsx"
 import { NewThreadAgentMarks } from "./AgentMarks.tsx"
-import { PhonePermissionNote } from "./PhoneNewThreadFacts.tsx"
 import { ProfileGridSelector } from "./ProfileGridSelector.tsx"
 import { SETTINGS_WRITE_KEY, settingsQuery, useSettingsAutosave } from "../hooks/useSettingsAutosave.tsx"
 import { LogoutConfirmModal, SignInModal } from "./SignInModal.tsx"
@@ -292,6 +291,8 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
               value={dispatchProfileValue(resolved)}
               onValueChange={(selection) => saveProfile(dispatchProfileUpdate(selection))}
               ariaLabel="Model and effort"
+              // A phone has no selector beside the chip: its sheet names the mode beside the Claude heading.
+              claudePermission={permissionMode ?? undefined}
               title={resolved.modelAvailable && resolved.effortAvailable
                 ? "Model and reasoning effort"
                 : "Saved model or reasoning effort unavailable — choose a supported pair"}
@@ -363,10 +364,6 @@ function useDispatchForm(onDispatched?: () => void, agentMarks?: ReactNode) {
     // The draft's key, which the box keeps its caret under as well (Composer `draftKey`): a box reopened
     // over a kept draft comes back with the selection it was left with, or the caret at the end.
     promptKey,
-    // What the phone's page reads back instead of drawing the selector: the mode a new Claude thread starts in
-    // (PhonePermissionNote), and the agent, since only Claude's threads start in it. Null and undefined until loaded.
-    permissionMode,
-    backend: resolved?.backend,
   }
 }
 
@@ -443,7 +440,7 @@ function PendingDispatch({ prompt, className = "" }: { prompt: string; className
 // the prompt fills the page at 17px; the tool row — attach, the model chip, the GitHub picker — rides
 // on the keyboard. Start returns to the board when the server has the thread, as the dialog does. It draws
 // no quota gauge: the maintainer rejected one between the chips (2026-12-01).
-// Under the project's name, a Claude thread's page says which permission mode it starts in (PhoneNewThreadFacts.tsx).
+// The mode a Claude thread starts in is in the model sheet, beside the Claude heading (MobileModelSheet GroupMarks).
 //
 // The header's title is the project the thread will run in (PhoneProjectTitle). On All projects it is also
 // the picker: its list drops into the band between the header and the keyboard, and the keyboard stays up.
@@ -491,8 +488,6 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
     }
   }, [listOpen, escapeFirst, closeList])
   const pickable = consoleTarget !== undefined && consoleTarget.projects.length > 1
-  // Claude's only, as the desktop's selector is: Codex's axis is a sandbox, and the other agents keep their own.
-  const permission = form.backend === "claude" ? form.permissionMode : null
   // The list stops where the keyboard starts. The page's bottom is the layout viewport's, as useKeyboardInset needs.
   const pageRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(pageRef, listOpen)
@@ -513,9 +508,7 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
           </button>
         </RadixDialog.Close>
         <RadixDialog.Title className="sr-only">{projectName ? `New thread in ${projectName}` : "New thread"}</RadixDialog.Title>
-        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px.
-            Under the name, for a Claude thread, the mode it starts in (PhonePermissionNote): the project's setting,
-            so it reads as the project's, and a second line here costs the prompt no height. */}
+        {/* `pr-2`: a name long enough to truncate keeps its chevron 13px of ink clear of Start, not 5px. */}
         <div className="flex min-w-0 flex-1 pl-1 pr-2">
           {projectName ? (
             <PhoneProjectTitle
@@ -523,9 +516,8 @@ function LocalPhoneNewThreadPage({ onDispatched, consoleTarget, escapeFirst }: {
               name={projectName}
               open={listOpen}
               onToggle={pickable ? () => setListOpen((open) => !open) : undefined}
-              subtitle={permission ? <PhonePermissionNote mode={permission} /> : undefined}
             />
-          ) : permission && <PhonePermissionNote mode={permission} />}
+          ) : null}
         </div>
         <button
           type="button"

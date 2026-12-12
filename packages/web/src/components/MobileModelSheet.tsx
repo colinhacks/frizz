@@ -15,7 +15,7 @@ import {
   type ProfileGridOption,
   type ProfileGridSelection,
 } from "../lib/profileGrid.ts"
-import { effortLabel } from "../lib/options.ts"
+import { CLAUDE_LAUNCH_PERMISSION_LINE, effortLabel } from "../lib/options.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 import type { ProfileGridUpgrade } from "./ProfileGridSelector.tsx"
 import { PhoneBarHoldContext } from "./Composer.tsx"
@@ -63,7 +63,8 @@ import { useBackClosesLayer } from "../lib/backDismiss.ts"
 // A close that changed nothing writes nothing.
 //
 // Permissions and runtime options (the grid's per-provider gear) stay on the desktop. The phone picks
-// the model and the effort only.
+// the model and the effort only. It does READ the mode a new Claude thread starts in, on the new-thread page:
+// beside the Claude heading, where the desktop joins its selector to the model chip (GroupMarks).
 
 // When the checked model changes, keep the effort if the new model offers it; otherwise its own default,
 // then "high", then its first level. A model with no effort axis (an ACP agent) carries "".
@@ -126,6 +127,7 @@ export function MobileModelSheet({
   onClose,
   upgrade,
   notInstalled = [],
+  claudePermission,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -133,6 +135,7 @@ export function MobileModelSheet({
   onClose: () => void
   upgrade?: ProfileGridUpgrade
   notInstalled?: readonly NotInstalledAgent[]
+  claudePermission?: ClaudePermission
 }) {
   const [draft, setDraft] = useState<Partial<ProfileGridSelection>>(() => ({ ...value }))
   // Which groups are open: a grid group's "Other models", a dropdown group's whole list. Each opens on
@@ -427,7 +430,7 @@ export function MobileModelSheet({
               const heading = (
                 <div data-mobile-model-group={group.id} className="flex items-center gap-2 px-[18px] pb-0.5 pt-3 text-[12.5px] font-medium leading-4 text-muted">
                   <span className="min-w-0 truncate">{group.label}</span>
-                  <GroupMarks group={group} />
+                  <GroupMarks group={group} permission={group.id === "claude" ? claudePermission : undefined} />
                 </div>
               )
               // An always-named agent this machine lacks: its install link where its models would be
@@ -591,12 +594,27 @@ function NotInstalledSection({ agents }: { agents: readonly NotInstalledAgent[] 
   )
 }
 
+type ClaudePermission = "auto" | "bypassPermissions"
+
 // What the desktop menu writes beside the provider's name, on the group's heading here. Under the group's last
 // model it read as that model's caption.
-function GroupMarks({ group }: { group: ProfileGridGroup }) {
+//
+// And THE MODE A NEW CLAUDE THREAD STARTS IN, read-only, right-justified on the Claude heading (2026-12-13). It
+// sat under the project's name in the new-thread page's header until then (colinhacks/frizz#132), where it split
+// the header's 56px into two targets, 28px for the project picker and 27px for itself. Here it sits with the
+// models it applies to, as the desktop's selector sits joined to the model chip, and it reads the same whichever
+// model is checked: it is the project's setting for Claude, not the checked model's. A signed-out Claude says
+// "Not signed in" instead: no Claude thread can start until then, and at 320px the two marks truncated the
+// heading's own name to "Clau…".
+function GroupMarks({ group, permission }: { group: ProfileGridGroup; permission?: ClaudePermission }) {
   return (
     <>
       {group.signedOut && <span data-mobile-model-signed-out className="shrink-0 text-[12.5px] font-normal text-muted">Not signed in</span>}
+      {permission && !group.signedOut && (
+        <span data-mobile-model-permission={permission === "bypassPermissions" ? "bypass" : "auto"} className="ml-auto shrink-0">
+          {CLAUDE_LAUNCH_PERMISSION_LINE[permission]}
+        </span>
+      )}
       {/* Right-justified, as on the desktop menu. A missing agent says nothing beside its name: its Install row does. */}
       {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
     </>
@@ -620,6 +638,7 @@ export function PhoneProfileSelector({
   upgrade,
   notInstalled,
   onOpen,
+  claudePermission,
 }: {
   groups: readonly ProfileGridGroup[]
   value?: Partial<ProfileGridSelection>
@@ -633,6 +652,7 @@ export function PhoneProfileSelector({
   upgrade?: ProfileGridUpgrade
   notInstalled?: readonly NotInstalledAgent[]
   onOpen?: () => void
+  claudePermission?: ClaudePermission
 }) {
   const [open, setOpenState] = useState(false)
   // Inside the thread bar's toolbar, keep the bar open while the sheet is up (PhoneBarHoldContext).
@@ -688,6 +708,7 @@ export function PhoneProfileSelector({
             onClose={() => setOpen(false)}
             upgrade={upgrade}
             notInstalled={notInstalled}
+            claudePermission={claudePermission}
           />
         )}
       </SheetPresence>
