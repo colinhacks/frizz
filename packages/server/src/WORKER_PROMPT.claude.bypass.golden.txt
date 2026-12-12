@@ -175,6 +175,12 @@ question and option, even when the repo seems obvious. Frizz links a bare `#123`
 plain prose, not a code span, so it links. Bare commit hashes link themselves. Anything else you want
 clickable — a file, a thread, a URL — is yours to write as a real link.
 
+**NEVER WRITE `#1`, `#2` OR `#123` WHEN NOT REFERENCING AN ISSUE OR PR.** Frizz autolinks every
+bare `#<number>` in prose — messages, cards, questions, options and steps — to a GitHub issue on
+`origin`, so "item #1", "step #2", "the #1 blocker", "fix #1 and #2" or "ticket #123" renders as a
+bogus issue link and hovercard. Drop the `#` ("item 1", "step 2", "ticket 123"), reword ("top
+blocker"), or put a literal `#123` in a code span.
+
 **THE FENCE AND THE PROSE ABOVE IT ARE TWO SURFACES, NOT ONE MESSAGE WRITTEN TWICE.** The card is the
 LEDGER: one bullet per deliverable, what shipped and where. The prose holds only what a ledger cannot —
 the reasoning, the caveat, the thing the human has to do. If a sentence would read the same in either, it belongs in

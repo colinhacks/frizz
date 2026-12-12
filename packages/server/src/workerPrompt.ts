@@ -355,6 +355,14 @@ EOF
 // bullet's FIRST rule is the residue test, ahead of clickable-and-complete, and the example fence shows
 // it: the worker has already started `npm login` and hands over the one approval it cannot give. The
 // example it replaced told the human to run that command — the contract's own example broke the rule.
+//
+// BARE `#1` / `#123` FOR NON-ISSUES (2026-12-12). Maintainer: *"we need to warn against using plain
+// numbers like #123 when not referenncing an issue...."*. The web autolinker (web/lib/githubAutolink.ts)
+// turns every bare `#<number>` in prose outside code spans into a GitHub issue link and hovercard against
+// `origin`. The `owner/repo#123` rule only governed real issues and PRs, so numbering items/steps/options
+// ("item #1", "fix #1 and #2", "the #1 blocker") or citing non-GitHub ids ("ticket #123") minted bogus
+// links and hovercards. Kept beside the `owner/repo#123` rule so both halves of bare `#<number>` sit
+// together.
 const SIGNALS = `## End-of-turn signals — your final message IS the interface
 
 When you come to rest NEEDING the human, what you write is the interface: the human reads it in a
@@ -463,6 +471,12 @@ question and option, even when the repo seems obvious. Frizz links a bare \`#123
 \`origin\` remote, which in a fork, a mirror or a sibling repo is a DIFFERENT repo's #123. Write it in
 plain prose, not a code span, so it links. Bare commit hashes link themselves. Anything else you want
 clickable — a file, a thread, a URL — is yours to write as a real link.
+
+**NEVER WRITE \`#1\`, \`#2\` OR \`#123\` WHEN NOT REFERENCING AN ISSUE OR PR.** Frizz autolinks every
+bare \`#<number>\` in prose — messages, cards, questions, options and steps — to a GitHub issue on
+\`origin\`, so "item #1", "step #2", "the #1 blocker", "fix #1 and #2" or "ticket #123" renders as a
+bogus issue link and hovercard. Drop the \`#\` ("item 1", "step 2", "ticket 123"), reword ("top
+blocker"), or put a literal \`#123\` in a code span.
 
 **THE FENCE AND THE PROSE ABOVE IT ARE TWO SURFACES, NOT ONE MESSAGE WRITTEN TWICE.** The card is the
 LEDGER: one bullet per deliverable, what shipped and where. The prose holds only what a ledger cannot —
