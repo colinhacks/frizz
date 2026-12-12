@@ -14,7 +14,7 @@ import { SecretCaption } from "./SecretCaption.tsx"
 import { MobileBottomSheet, SHEET_BUTTON, SHEET_BUTTON_QUIET, SHEET_BUTTON_SOLID, SheetKeyboardFooter } from "./MobileBottomSheet.tsx"
 import { InlineLabel, QUESTION_PROSE } from "./PhoneQuestionCards.tsx"
 import { OptionHitRow } from "./OptionHitRow.tsx"
-import { RecommendedStar } from "./QuestionBlockCard.tsx"
+import { RecommendedStar, confirmPrefillOnClick } from "./QuestionBlockCard.tsx"
 import { RegisteredAnsweringContext, type RegisteredAnswering } from "./RegisteredQuestionCards.tsx"
 
 // ANSWERING REGISTERED QUESTIONS ON A PHONE (mockup v2 §3): a bottom sheet, one question per step, then
@@ -291,8 +291,7 @@ function FreeText({ a, step, autoFocus, placeholder }: { a: RegisteredAnswering;
         // completed tap, not a touch: a swipe that starts in the box scrolls the sheet and confirms nothing,
         // and a selection made in it copies rather than confirms.
         onClick={(e) => {
-          const box = e.currentTarget
-          if (untouched && box.selectionStart === box.selectionEnd) a.onText(step.q, step.path, multi, text)
+          if (untouched) confirmPrefillOnClick(e, (value) => a.onText(step.q, step.path, multi, value))
         }}
         className={SHEET_TEXTAREA}
       />

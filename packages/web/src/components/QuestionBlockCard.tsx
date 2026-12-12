@@ -21,7 +21,7 @@
 // It lives in its own module rather than in ChatView so BOTH producers can reach it: the interaction
 // surface (InteractionCards.tsx) is imported BY ChatView, so a question card defined inside ChatView
 // could only have been shared through a module cycle.
-import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Fragment, type MouseEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, Check, CircleHelp, KeyRound, ListChecks, Star } from "lucide-react"
 import { SECRET_ANSWER_MASK } from "@frizz/shared"
 import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -34,6 +34,24 @@ import { LinkedHtml } from "./LinkedHtml.tsx"
 import { SecretCaption } from "./SecretCaption.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
 import { ExpandIcon } from "./ui/ExpandIcon.tsx"
+
+/** How long a click in a prefilled answer box waits before it confirms: past a double- or triple-click,
+ *  whose later clicks select a word or a line. */
+const PREFILL_CLICK_SETTLE_MS = 350
+
+/** A CLICK IN A BOX STILL HOLDING THE WORKER'S STARTING TEXT CONFIRMS IT, unless the click selects text. A
+ *  drag that ends in the box still delivers a click with a selection made, and a double-click's FIRST click
+ *  sees none yet, since only its second selects the word (both found by review on colinhacks/frizz#280).
+ *  So a later click of a multi-click confirms nothing, and a first one waits out the multi-click window,
+ *  then confirms only if nothing is selected. It confirms the box's value as it is then, so text typed in
+ *  the wait is never overwritten. The desktop card's box and the phone sheet's both go through here. */
+export function confirmPrefillOnClick(e: MouseEvent<HTMLTextAreaElement>, confirm: (text: string) => void): void {
+  if (e.detail > 1) return
+  const box = e.currentTarget
+  setTimeout(() => {
+    if (box.isConnected && box.selectionStart === box.selectionEnd) confirm(box.value)
+  }, PREFILL_CLICK_SETTLE_MS)
+}
 
 export interface BlockInteractive {
   answer: BlockAnswer
@@ -393,8 +411,7 @@ export function QuestionBody({
                   // press: a right-click or a press dragged away is not one, and nor is a drag that selects
                   // text, which still ends in a click.
                   onClick={(e) => {
-                    const box = e.currentTarget
-                    if (untouchedPrefill && box.selectionStart === box.selectionEnd) interactive.onText(freetext)
+                    if (untouchedPrefill) confirmPrefillOnClick(e, interactive.onText)
                   }}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
                   className={`${TEXT_INPUT} resize-none overflow-hidden`}

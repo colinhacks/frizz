@@ -106,6 +106,8 @@ test("the desktop prompt box sends an unedited prefill the human clicked into, w
   try {
     await page.waitForSelector("[data-question-card] textarea")
     await page.click("[data-question-card] textarea")
+    // The click confirms once a double-click can no longer follow it (confirmPrefillOnClick).
+    await page.waitForFunction(() => document.querySelector("[data-question-text-row]")?.className.includes("bg-selection"))
     await page.waitForSelector('textarea[data-surface="chatComposer"]')
     await page.click('textarea[data-surface="chatComposer"]')
     await page.keyboard.type("Push the tags too.")
@@ -276,6 +278,34 @@ test("an old draft holding just the starting text stays unconfirmed", {
     }, PREFILL)
     await page.reload({ waitUntil: "networkidle0" })
     assert.equal(await page.$eval('textarea[data-surface="questionAnswer"]', (el) => (el as HTMLTextAreaElement).value), PREFILL)
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Hold off on the release for now.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].body.answers, undefined, "the question stays open")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// A DOUBLE-CLICK SELECTS A WORD, AND ITS FIRST CLICK SAW NO SELECTION YET, so it staged the whole guess
+// (found by review on colinhacks/frizz#280).
+test("double-clicking a word in the desktop box leaves an untouched prefill behind", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    const box = (await (await page.waitForSelector('textarea[data-surface="questionAnswer"]'))!.boundingBox())!
+    await page.mouse.click(box.x + 22, box.y + box.height / 4, { count: 2 })
+    const selected = await page.$eval('textarea[data-surface="questionAnswer"]', (el) => {
+      const t = el as HTMLTextAreaElement
+      return t.value.slice(t.selectionStart, t.selectionEnd)
+    })
+    assert.equal(selected, "main", "the double-click selected the word")
+    await new Promise((r) => setTimeout(r, 600))
     await page.click('textarea[data-surface="chatComposer"]')
     await page.keyboard.type("Hold off on the release for now.")
     await page.keyboard.press("Enter")
