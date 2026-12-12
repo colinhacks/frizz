@@ -390,3 +390,28 @@ test("a slow double-click, a send straight after a click, and a cleared selectio
     }
   }
 })
+
+// A MULTI-CLICK TAKES BACK ONLY ITS OWN CONFIRMATION. Double-clicking a word in a box confirmed by an earlier
+// click, or edited back to the starting text, keeps the answer staged (found by review on colinhacks/frizz#280).
+test("double-clicking a word in an already confirmed box keeps the answer staged", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(false)
+  try {
+    const box = 'textarea[data-surface="questionAnswer"]'
+    const r = (await (await page.waitForSelector(box))!.boundingBox())!
+    await page.click(box)
+    await page.waitForFunction(() => document.querySelector("[data-question-text-row]")?.className.includes("bg-selection"))
+    await new Promise((res) => setTimeout(res, 700))
+    await page.mouse.click(r.x + 22, r.y + r.height / 4, { count: 2 })
+    await page.click('textarea[data-surface="chatComposer"]')
+    await page.keyboard.type("Push the tags too.")
+    await page.keyboard.press("Enter")
+    const rpcs = await sent()
+    assert.deepEqual(rpcs[0].body.answers?.map((a) => a.text), [PREFILL])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

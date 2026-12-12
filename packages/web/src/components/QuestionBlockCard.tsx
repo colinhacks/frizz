@@ -37,19 +37,34 @@ import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 
 /** A CLICK IN A BOX STILL HOLDING THE WORKER'S STARTING TEXT CONFIRMS IT, AT ONCE, unless the click leaves
  *  text selected: a drag that ends in the box still delivers a click, with a selection made (found by review
- *  on colinhacks/frizz#280). A double- or triple-click's later presses take the confirmation back
- *  (`untouchPrefillOnMultiClick`), since its first click confirmed before the second selected a word. No
- *  timer: waiting out the multi-click window lost to a slow double-click, and to a send made inside the
- *  wait. The desktop card's box and the phone sheet's both go through here. */
+ *  on colinhacks/frizz#280). A double- or triple-click's later presses take back the confirmation its own
+ *  first click made (`untouchPrefillOnMultiClick`), since that click confirmed before the second selected a
+ *  word; a confirmation from an earlier gesture, or an edit, stands. No timer: waiting out the multi-click
+ *  window lost to a slow double-click, and to a send made inside the wait. The desktop card's box and the
+ *  phone sheet's both go through here. */
 export function confirmPrefillOnClick(e: MouseEvent<HTMLTextAreaElement>, untouched: boolean, confirm: (text: string) => void): void {
   const box = e.currentTarget
-  if (untouched && e.detail <= 1 && box.selectionStart === box.selectionEnd) confirm(box.value)
+  if (!untouched || e.detail > 1 || box.selectionStart !== box.selectionEnd) return
+  confirm(box.value)
+  confirmedThisGesture.add(box)
 }
 
-/** The later presses of a multi-click select a word or a line: they return a box still holding the
- *  starting text, unedited, to untouched (the controller checks the text, so an edit is never undone). */
+/** The boxes whose current multi-click began by confirming the starting text: only that confirmation is
+ *  the gesture's to take back. A new gesture's first press forgets it. */
+const confirmedThisGesture = new WeakSet<HTMLTextAreaElement>()
+
+/** A press in the box: the first of a gesture starts it afresh, and a later one of a double- or
+ *  triple-click (which selects a word or a line) returns the box to untouched if that gesture's own first
+ *  click confirmed it (the controller also checks the text, so an edit is never undone). */
 export function untouchPrefillOnMultiClick(e: MouseEvent<HTMLTextAreaElement>, untouch: (() => void) | undefined): void {
-  if (e.detail > 1) untouch?.()
+  const box = e.currentTarget
+  if (e.detail <= 1) {
+    confirmedThisGesture.delete(box)
+    return
+  }
+  if (!confirmedThisGesture.has(box)) return
+  confirmedThisGesture.delete(box)
+  untouch?.()
 }
 
 export interface BlockInteractive {
