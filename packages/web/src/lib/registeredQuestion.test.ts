@@ -290,9 +290,15 @@ test("a registered option carries its own label, so the row splits its trade-off
   assert.deepEqual(toParsedQuestion(dashed).question.optionNames, ["Ship — then tag", "Hold"])
 })
 
-test("a question's starting text is no answer until it is edited, and an edit is the whole reply", () => {
-  const form: AskedQuestion = { question: "Which contact?", kind: "question", prefill: "Name:\nEmail:" }
-  assert.equal(nodeAnswered(form, typed("Name:\nEmail:")), false)
-  assert.equal(registeredAnswer({ id: "qst_4", spec: form }, new Map([[ROOT_PATH, typed("  Name:\nEmail:\n")]])), undefined)
-  assert.deepEqual(registeredAnswer({ id: "qst_4", spec: form }, new Map([[ROOT_PATH, typed("Name: Ada\nEmail:")]])), { questionId: "qst_4", question: "Which contact?", chosen: [], text: "Name: Ada\nEmail:" })
+test("a question's starting text is no answer until the human has been in the box, then it is, unchanged or edited", () => {
+  const guess: AskedQuestion = { question: "Which branch and remote does the release go to?", kind: "question", prefill: "main\norigin" }
+  // The box as it opened: nothing rides a send made for something else.
+  const untouched: BlockAnswer = { ...typed("main\norigin"), prefilled: true }
+  assert.equal(nodeAnswered(guess, untouched), false)
+  assert.equal(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, untouched]])), undefined)
+  // Confirmed as it stands (a click into the box, the sheet's Continue): the worker's guess is the answer.
+  assert.deepEqual(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("main\norigin")]])), { questionId: "qst_4", question: "Which branch and remote does the release go to?", chosen: [], text: "main\norigin" })
+  assert.deepEqual(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("main\nupstream")]])), { questionId: "qst_4", question: "Which branch and remote does the release go to?", chosen: [], text: "main\nupstream" })
+  // Emptied, it is no answer, as any blank box is.
+  assert.equal(registeredAnswer({ id: "qst_4", spec: guess }, new Map([[ROOT_PATH, typed("  \n")]])), undefined)
 })

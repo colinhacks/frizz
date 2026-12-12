@@ -58,6 +58,9 @@ export interface RegisteredAnswering {
   answersOf: (q: RegisteredQuestionView) => ReadonlyMap<string, BlockAnswer>
   onChip: (q: RegisteredQuestionView, path: string, isMulti: boolean, optIdx: number) => void
   onText: (q: RegisteredQuestionView, path: string, isMulti: boolean, text: string) => void
+  /** Return a box still holding its question's starting text, unedited, to untouched: no answer again. A
+   *  box whose text the human changed is left alone. */
+  untouch: (q: RegisteredQuestionView, path: string) => void
   dismiss: (id: string) => void
   dismissing: boolean
   /** Send EVERY staged answer on the thread — placed or at an anchor, this rest's or an older one.
@@ -91,6 +94,10 @@ export interface RegisteredTake {
 }
 
 export const RegisteredAnsweringContext = createContext<RegisteredAnswering | null>(null)
+
+/** The draft mark of a prefilled box the human typed in or confirmed. "1" was written on focus as well
+ *  until 2026-12-12, so a box marked "1" that still reads its starting text is read as untouched. */
+const PREFILL_EDITED = "2"
 
 /** The state behind every registered card on a surface. `thread` undefined (a stack that found a
  *  provider above it) yields an inert state nobody reads — hooks cannot be conditional. */
@@ -130,12 +137,18 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
     const spec = questionSpecAt(q.spec, path)
     const pick = spec ? decodeQuestionPick(spec, slug ? persistedText.get(draftKey.questionPick(projectDir, slug, q.id, path)) ?? "" : "") : undefined
     const typed = (slug ? persistedText.get(draftKey.question(projectDir, slug, q.id, path)) : undefined) ?? ""
-    // A box that opens on the question's starting text holds it until the human first types there.
-    const edited = Boolean(slug && persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)))
+    // A box that opens on the question's starting text holds it until the human first types there, and
+    // untouched it is no answer (registeredQuestion typedAnswerText). PREFILL_EDITED marks a box the human
+    // typed in or confirmed. A draft carrying the older mark and still reading exactly the starting text
+    // is untouched: before 2026-12-12 merely focusing the phone sheet's box wrote that pair.
+    const mark = slug ? persistedText.get(draftKey.questionEdited(projectDir, slug, q.id, path)) : undefined
+    const edited = mark === PREFILL_EDITED || (Boolean(mark) && typed !== spec?.prefill)
+    const prefilled = spec?.prefill !== undefined && !edited
     return {
       chosen: pick?.chosen ?? null,
       chosenSet: pick?.chosenSet ?? [],
-      text: spec?.prefill !== undefined && !edited ? spec.prefill : typed,
+      text: prefilled ? spec.prefill! : typed,
+      ...(prefilled ? { prefilled: true } : {}),
     }
   }
   const answersOf = (q: RegisteredQuestionView): ReadonlyMap<string, BlockAnswer> =>
@@ -296,11 +309,19 @@ export function useRegisteredAnswering(thread: ThreadView | undefined): Register
         return
       }
       draftStore.set(draftKey.question(projectDir, slug, q.id, path), text)
-      if (questionSpecAt(q.spec, path)?.prefill !== undefined) draftStore.set(draftKey.questionEdited(projectDir, slug, q.id, path), "1")
+      if (questionSpecAt(q.spec, path)?.prefill !== undefined) draftStore.set(draftKey.questionEdited(projectDir, slug, q.id, path), PREFILL_EDITED)
       // SINGLE: the free-text box taking over — a keystroke OR just focusing it — drops the chosen chip,
       // as the fence producer does. The card's onFocus calls this with the text unchanged for exactly
       // that reason, so writing the draft alone left the chip lit beside a focused box (2026-08-28).
       if (!isMulti) draftStore.clear(draftKey.questionPick(projectDir, slug, q.id, path))
+    },
+    untouch: (q, path) => {
+      const spec = questionSpecAt(q.spec, path)
+      if (!slug || spec?.prefill === undefined) return
+      const key = draftKey.question(projectDir, slug, q.id, path)
+      if ((draftStore.get(key) ?? spec.prefill) !== spec.prefill) return
+      draftStore.clear(key)
+      draftStore.clear(draftKey.questionEdited(projectDir, slug, q.id, path))
     },
     dismiss: (id) => dismiss.mutate(id),
     dismissing: dismiss.isPending,
@@ -703,9 +724,9 @@ export function LiveSection({ q, a, titled = false }: { q: RegisteredQuestionVie
         answer: a.answerFor(q, node.path),
         onChip: (optIdx) => a.onChip(q, node.path, node.spec.kind === "multi", optIdx),
         onText: (text) => a.onText(q, node.path, node.spec.kind === "multi", text),
+        ...(node.spec.prefill !== undefined ? { onUntouch: () => a.untouch(q, node.path) } : {}),
         onSubmit: a.submit,
         ...(a.readAndAnswerHost ? { optionsOnly: true } : {}),
-        ...(node.spec.prefill !== undefined ? { prefill: node.spec.prefill } : {}),
       }}
     />
   )

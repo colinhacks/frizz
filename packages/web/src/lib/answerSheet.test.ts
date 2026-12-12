@@ -63,6 +63,15 @@ test("the sheet reopens on the first unanswered step, or on the review when ever
   assert.equal(firstOpenStep(answerSteps([STORE, POST], all), all), null)
 })
 
+test("the sheet opens on a question whose box still holds the worker's starting text untouched", () => {
+  const GUESS = view("q3", { question: "Which branch and remote does the release go to?", kind: "question", prefill: "main\norigin" })
+  const unread = staged({ q1: { [ROOT_PATH]: pick(1) }, q3: { [ROOT_PATH]: { ...blank, text: "main\norigin", prefilled: true } } })
+  assert.equal(firstOpenStep(answerSteps([STORE, GUESS], unread), unread), stepKey("q3", ROOT_PATH))
+  // Once the human has been in the box, the same text is theirs, and the sheet reopens on the review.
+  const read = staged({ q1: { [ROOT_PATH]: pick(1) }, q3: { [ROOT_PATH]: { ...blank, text: "main\norigin" } } })
+  assert.equal(firstOpenStep(answerSteps([STORE, GUESS], read), read), null)
+})
+
 test("the review row says what the payload will carry", () => {
   const single = STORE.spec
   assert.equal(answerSummary(single, blank), null)

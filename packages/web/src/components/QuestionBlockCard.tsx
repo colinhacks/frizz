@@ -21,7 +21,7 @@
 // It lives in its own module rather than in ChatView so BOTH producers can reach it: the interaction
 // surface (InteractionCards.tsx) is imported BY ChatView, so a question card defined inside ChatView
 // could only have been shared through a module cycle.
-import { Fragment, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Fragment, type MouseEvent, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, Check, CircleHelp, KeyRound, ListChecks, Star } from "lucide-react"
 import { SECRET_ANSWER_MASK } from "@frizz/shared"
 import { useInlineMarkdownHtml, useMarkdownHtml } from "../lib/useMarkdown.ts"
@@ -35,6 +35,38 @@ import { SecretCaption } from "./SecretCaption.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
 import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 
+/** A CLICK IN A BOX STILL HOLDING THE WORKER'S STARTING TEXT CONFIRMS IT, AT ONCE, unless the click leaves
+ *  text selected: a drag that ends in the box still delivers a click, with a selection made (found by review
+ *  on colinhacks/frizz#280). A double- or triple-click's later presses take back the confirmation its own
+ *  first click made (`untouchPrefillOnMultiClick`), since that click confirmed before the second selected a
+ *  word; a confirmation from an earlier gesture, or an edit, stands. No timer: waiting out the multi-click
+ *  window lost to a slow double-click, and to a send made inside the wait. The desktop card's box and the
+ *  phone sheet's both go through here. */
+export function confirmPrefillOnClick(e: MouseEvent<HTMLTextAreaElement>, untouched: boolean, confirm: (text: string) => void): void {
+  const box = e.currentTarget
+  if (!untouched || e.detail > 1 || box.selectionStart !== box.selectionEnd) return
+  confirm(box.value)
+  confirmedThisGesture.add(box)
+}
+
+/** The boxes whose current multi-click began by confirming the starting text: only that confirmation is
+ *  the gesture's to take back. A new gesture's first press forgets it. */
+const confirmedThisGesture = new WeakSet<HTMLTextAreaElement>()
+
+/** A press in the box: the first of a gesture starts it afresh, and a later one of a double- or
+ *  triple-click (which selects a word or a line) returns the box to untouched if that gesture's own first
+ *  click confirmed it (the controller also checks the text, so an edit is never undone). */
+export function untouchPrefillOnMultiClick(e: MouseEvent<HTMLTextAreaElement>, untouch: (() => void) | undefined): void {
+  const box = e.currentTarget
+  if (e.detail <= 1) {
+    confirmedThisGesture.delete(box)
+    return
+  }
+  if (!confirmedThisGesture.has(box)) return
+  confirmedThisGesture.delete(box)
+  untouch?.()
+}
+
 export interface BlockInteractive {
   answer: BlockAnswer
   onChip: (optIdx: number, optText: string) => void
@@ -43,12 +75,12 @@ export interface BlockInteractive {
    *  call is what unselects the chip. Two producers wrote only the text and left the chip lit beside
    *  a focused box until 2026-08-28. MULTI keeps its toggled set. */
   onText: (text: string) => void
+  /** Return a box still holding the question's starting text, unedited, to untouched (no answer). Only a
+   *  question with a `prefill` passes it. */
+  onUntouch?: () => void
   onSubmit: () => void
   /** No free-text row: a read-and-answer session picks listed options and types nothing. */
   optionsOnly?: boolean
-  /** The question's starting text (`prefill`): the box opens holding it, and as long as it still reads
-   *  so it is a template, not an answer, so the row is not drawn as one. */
-  prefill?: string
 }
 
 /** What a question card's ANSWER says, when it is read back: the picked options (indices into the
@@ -191,7 +223,11 @@ export function QuestionBody({
   const chosen = interactive?.answer.chosen ?? null
   const chosenSet = interactive?.answer.chosenSet ?? []
   const freetext = interactive?.answer.text ?? ""
-  const typed = freetext.trim() !== "" && freetext.trim() !== interactive?.prefill?.trim()
+  // A box still holding the question's starting text (`prefill`) untouched is no answer, so it is not
+  // drawn as one; a click into it makes the text the human's (onFocus below), and it is staged from then
+  // on (registeredQuestion typedAnswerText).
+  const untouchedPrefill = interactive?.answer.prefilled === true
+  const typed = freetext.trim() !== "" && !untouchedPrefill
   // The free-text answer is an AUTO-EXPANDING textarea: reset to `auto` so it can SHRINK when text is
   // deleted, then lock to the content height so the row grows line by line as the answer is typed.
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -373,7 +409,11 @@ export function QuestionBody({
                     // Enter (or ⌘/Ctrl-Enter) sends the staged answers; Shift/Option-Enter write a newline.
                     if (shouldSubmitStagedEnter(boxKey(e))) {
                       e.preventDefault()
-                      interactive.onSubmit()
+                      if (!untouchedPrefill) return interactive.onSubmit()
+                      // Enter on the worker's starting text untouched confirms it and sends it. The send
+                      // waits for the render that stages it, and takes the card's send as of that render.
+                      interactive.onText(freetext)
+                      setTimeout(() => submitRef.current?.())
                     }
                   }}
                   // SINGLE: entering the box MOVES the selection here — a chosen row lets go. MULTI keeps its
@@ -381,6 +421,14 @@ export function QuestionBody({
                   onFocus={() => {
                     if (!isMulti && chosen !== null) interactive.onText(freetext)
                   }}
+                  // A CLICK in a box still holding the question's starting text untouched makes that text the
+                  // human's, so it goes back as it stands. Focus alone does not: tabbing through the card on
+                  // the way to the prompt box must not stage a guess nobody confirmed (found by review on
+                  // colinhacks/frizz#280). Typing confirms it too, through onChange. A COMPLETED click, not a
+                  // press: a right-click or a press dragged away is not one, and nor is a drag that selects
+                  // text, which still ends in a click.
+                  onClick={(e) => confirmPrefillOnClick(e, untouchedPrefill, interactive.onText)}
+                  onMouseDown={(e) => untouchPrefillOnMultiClick(e, interactive.onUntouch)}
                   placeholder={isMulti ? "Add a note…" : parsed.options.length ? "Something else…" : "Type your answer…"}
                   className={`${TEXT_INPUT} resize-none overflow-hidden`}
                 />

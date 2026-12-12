@@ -142,6 +142,7 @@ function AnswerSheet() {
       setAnswers((prev) => new Map(prev).set(path, { chosen: optIdx, chosenSet: [], text: "" }))
     },
     onText: () => {},
+    untouch: () => {},
     dismiss: () => {},
     dismissing: false,
     submit: () => {},
