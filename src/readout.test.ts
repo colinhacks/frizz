@@ -140,7 +140,7 @@ test("reopening an already-running server reports what it found, not a boot time
   readout.begin("server");
   readout.ready(
     [{ label: "Local", value: "http://127.0.0.1:4923/", accent: true }],
-    "reopened the server already running for this project · run frizz-dev --stop to stop it",
+    "reopened the server already running for this project · run frizz-dev stop to stop it",
     { status: "already running on port 4923" }
   );
   const shown = tty.rendered;
@@ -150,7 +150,7 @@ test("reopening an already-running server reports what it found, not a boot time
   // Ctrl-C would not stop a server this launch does not own.
   assert.equal(shown.includes("press ctrl-c"), false, shown);
   assert.match(shown, /reopened the server already running for this project/);
-  assert.match(shown, /run frizz-dev --stop to stop it/);
+  assert.match(shown, /run frizz-dev stop to stop it/);
 
   // The piped/non-TTY records carry the same distinction.
   const piped = new Capture(false);

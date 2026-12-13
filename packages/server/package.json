@@ -28,6 +28,8 @@
     "./frizz-paths": "./src/frizz-paths.ts",
     "./claim-identity": "./src/claim-identity.ts",
     "./find-on-path": "./src/find-on-path.ts",
+    "./service-identity": "./src/service-identity.ts",
+    "./away-protocol": "./src/away-protocol.ts",
     "./logging": "./src/logging.ts",
     "./claude-retention": "./src/claude-retention.ts"
   },

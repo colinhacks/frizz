@@ -22,12 +22,12 @@ Press **R** in the terminal running Frizz. A walkthrough offers the ways to reac
 Whichever you pick, the board itself stays on localhost, and a frizz.sh subdomain asks for confirmation before it puts the board on the internet. Once the setup is done, the pane shows a QR: scanning it trades a single-use code for a session cookie, so the link stops working the moment it is used. A later launch serves the saved setup without minting a link. Press **L** for one at any time. A session lasts 30 days, after which the device needs a fresh link.
 
 ```sh
-npx frizz --link          # a fresh link for a board that is already running — over SSH, for a headless box
-npx frizz --sessions      # the devices holding a session
-npx frizz --sign-out all  # revoke them
+npx frizz link          # a fresh link for a board that is already running — over SSH, for a headless box
+npx frizz sessions      # the devices holding a session
+npx frizz sign-out all  # revoke them
 ```
 
-A device can sign itself out: **Sign out this device** in Settings ends that browser's session and nothing else. Signing out any other device happens on the host (SSH counts): `frizz --sign-out`, or the **Devices** section of the **R** menu, which lists each signed-in device by its browser and system and when it signed in, and signs out one of them or all. A stolen phone cannot sign out the laptop.
+A device can sign itself out: **Sign out this device** in Settings ends that browser's session and nothing else. Signing out any other device happens on the host (SSH counts): `frizz sign-out`, or the **Devices** section of the **R** menu, which lists each signed-in device by its browser and system and when it signed in, and signs out one of them or all. A stolen phone cannot sign out the laptop.
 
 ## What a remote session can do
 
@@ -155,12 +155,36 @@ Then pick **Tailscale**. Frizz reads this machine's MagicDNS name from the daemo
 
 The rule is the same for Caddy, nginx, ngrok or anything else: terminate TLS wherever you like, proxy to `http://127.0.0.1:9393`, and give Frizz the exact origin a browser will show — scheme and host, no path. Frizz answers only to that `Host` and prints its sign-in link for it.
 
+## Before you leave the machine
+
+Run `npx frizz status` to check whether this computer will stay reachable once you leave it. It reads your login service, remote address, sleep and restart settings, automatic updates, and agent sign-ins without changing anything:
+
+```
+$ npx frizz status
+running: http://127.0.0.1:9393
+supervisor pid: 51234
+version: 0.15.97
+
+While you're away:
+  fail  service  no login service: after a crash or a restart nothing starts Frizz again
+                 fix: npx frizz install-service
+  pass  remote   https://abc.frizz.sh (frizz.sh) reaches the board right now
+  fail  sleep    sleeps after 1m idle on the power adapter; Frizz keeps it awake only while an agent is working
+                 fix: sudo pmset -c sleep 0
+                 fix: or System Settings › Battery › Options › Prevent automatic sleeping on power adapter when the display is off
+  warn  claude   the sign-in in the login keychain expires on 2026-12-16, in 3d
+                 fix: sign in again before you leave: claude auth login
+                 fix: or, for a token that lasts a year: claude setup-token, then put the token under "env" as "CLAUDE_CODE_OAUTH_TOKEN" in ~/.claude/settings.json
+```
+
+Once remote access is set up, every launch also flags a missing login service, idle sleep, or an expiring Claude sign-in.
+
 ## Headless machines
 
 A machine nobody watches still mints links on demand — sign in over SSH and ask the running board for one:
 
 ```sh
-ssh you@box npx frizz --link
+ssh you@box npx frizz link
 ```
 
 The link prints as a QR and a URL, is single-use, and expires in five minutes. The setup itself is made once from an interactive terminal; the saved choice (`cloud.json`, next to Frizz's registry — `~/Library/Application Support/Frizz` on macOS, `~/.frizz` on an install that already has one) is what a headless launch serves.

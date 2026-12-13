@@ -52,17 +52,21 @@ function fake(platform: NodeJS.Platform, options: { fail?: (file: string, args: 
   return { deps, calls, written, removed };
 }
 
-test("the flags parse, and refuse a sandbox or both at once", () => {
+test("the commands parse, and refuse a sandbox or both at once", () => {
   assert.equal(parseCliArgs(["--install-service"]).service, "install");
   assert.equal(parseCliArgs(["--uninstall-service"]).service, "uninstall");
   assert.equal("service" in parseCliArgs([]), false);
-  assert.throws(() => parseCliArgs(["--install-service", "--uninstall-service"]), /choose either/u);
+  assert.throws(() => parseCliArgs(["--install-service", "--uninstall-service"]), /one command at a time/u);
   assert.throws(() => parseCliArgs(["--install-service", "--sandbox"]), /sandbox/u);
   // The service carries --port and nothing else, so any other flag is refused rather than dropped.
   assert.equal(parseCliArgs(["--install-service", "--port", "4000"]).port, 4000);
   assert.equal(parseCliArgs(["--install-service", "--port=4000", "--no-app"]).service, "install");
-  for (const flag of ["--stop", "--status", "--link", "--app", "--debug"])
+  for (const flag of ["--app", "--debug"]) {
     assert.throws(() => parseCliArgs(["--install-service", flag]), (error: Error) => error.message.includes(flag));
+    assert.throws(() => parseCliArgs(["install-service", flag]), (error: Error) => error.message.includes(flag));
+  }
+  for (const other of ["--stop", "--status", "--link", "status"])
+    assert.throws(() => parseCliArgs(["install-service", other]), /one command at a time/u);
 });
 
 test("the launchd agent restarts only a crash and leaves the agents' process groups alone", () => {

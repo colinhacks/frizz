@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { isAbsolute } from "node:path"
 import { findById, findByPath } from "./project-registry.ts"
 import { discoverProjectRoot, hasProjectMarker, isExistingProjectRoot, isHomeDirectory } from "./project-root.ts"
+import { launcherCommand } from "./away-protocol.ts"
 
 /**
  * WHERE A LAUNCH LANDS — the rules about folders, kept where a server release can change them.
@@ -33,6 +34,8 @@ export interface LaunchRouteRequest {
   args?: string[]
   /** A `--sandbox` launch: a throwaway home, where a notice about keeping history does not apply. */
   sandbox?: boolean
+  /** How the person runs the launcher (`npx frizz`, `frizz`, `frizz-dev`), for a notice whose fix names it. */
+  command?: string
 }
 
 export interface LaunchRoute {
@@ -114,13 +117,15 @@ export function routeLaunch(
 /** Read a request body, or say what is wrong with it. */
 export function parseLaunchRouteRequest(body: unknown): LaunchRouteRequest | { error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "expected a JSON object" }
-  const { protocol, dir, args, sandbox } = body as Record<string, unknown>
+  const { protocol, dir, args, sandbox, command } = body as Record<string, unknown>
   if (protocol !== LAUNCH_ROUTE_PROTOCOL) return { error: `unsupported launch protocol ${String(protocol)}` }
   if (typeof dir !== "string" || dir.length === 0 || dir.length > 4096 || !isAbsolute(dir)) return { error: "dir must be an absolute path" }
   if (args !== undefined && !(Array.isArray(args) && args.length <= 64 && args.every((arg) => typeof arg === "string" && arg.length <= 4096)))
     return { error: "args must be a short list of strings" }
   if (sandbox !== undefined && typeof sandbox !== "boolean") return { error: "sandbox must be true or false" }
-  return { protocol: LAUNCH_ROUTE_PROTOCOL, dir, ...(args ? { args: args as string[] } : {}), ...(sandbox ? { sandbox } : {}) }
+  // A command that is not a plain launcher name is dropped rather than refused: it only words a fix.
+  const launcher = launcherCommand(command)
+  return { protocol: LAUNCH_ROUTE_PROTOCOL, dir, ...(args ? { args: args as string[] } : {}), ...(sandbox ? { sandbox } : {}), ...(launcher ? { command: launcher } : {}) }
 }
 
 /**

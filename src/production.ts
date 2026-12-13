@@ -39,6 +39,7 @@ import {
   parseCliArgs,
   prepareSandbox,
   askLaunchRoute,
+  askMachineChecks,
   hostWorkspace,
   probeFrizz,
   readFrizzHealth,
@@ -126,13 +127,24 @@ if (options.help) {
   console.log(
     `Frizz production launcher
 
-Usage: npx ${PACKAGE_NAME} [options]
+Usage: npx ${PACKAGE_NAME} [command] [options]
 
 Run it anywhere. One server serves EVERY project on this machine, each at its own
 /project/<name> URL, so a second run joins the one already going. In a folder that is already a
 project it opens that project's board; anywhere else it opens the dashboard, where projects are
 added. Runs the npm-resolved immutable Frizz package, then opens it in your default browser. Use
 frizz-dev only for a source checkout.
+
+Commands:
+  status                 report the running board (address, pid, version) and whether this
+                         machine stays reachable from a phone once you leave it
+  stop                   stop the running board (running agents keep going)
+  link                   print a fresh single-use access link for the running board
+  sessions               list the devices signed in to the running board
+  sign-out <id|all>      sign one device out, or every one of them
+  install-service        start Frizz at login (launchd, systemd, Task Scheduler);
+                         restarts on crash on macOS and Linux
+  uninstall-service      remove the login service
 
 Options:
   --no-app               print the URL without opening a browser
@@ -141,14 +153,6 @@ Options:
                          own port, deleted when this terminal closes; credentials (Frizz's
                          GitHub sign-in, cloudflared, Claude, Codex, the machine's frizz.sh
                          key) are shared
-  --link                 print a fresh single-use access link for the running board
-  --sessions             list the devices signed in to the running board
-  --sign-out <id|all>    sign one device out, or every one of them
-  --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
-                         restarts on crash on macOS and Linux
-  --uninstall-service    remove the login service
-  --status               report the board running for this project: address, pid, version
-  --stop                 stop the board running for this project (running agents keep going)
   --debug                stream the full event feed to the terminal instead of the compact readout
   -h, --help             show this help
 
@@ -157,7 +161,7 @@ To reach the board from a phone or another machine, press R in the terminal runn
 walkthrough sets up a frizz.sh subdomain (no account needed), a Cloudflare Tunnel,
 Tailscale, or a proxy of your own, and remembers the choice, so a plain launch serves it from then
 on. The board stays on localhost, and a phone signs in with a single-use link: press L for one
-as a QR, or run --link from another shell.`,
+as a QR, or run npx ${PACKAGE_NAME} link from another shell.`,
   );
   process.exit(0);
 }
@@ -187,6 +191,8 @@ let paneHost: PaneHost | null = null;
  * always the cache and could never tell.
  */
 const globalInstall = process.env[GLOBAL_INSTALL_ENV] === "1" || isGlobalInstall(import.meta.dirname);
+/** How this person runs the launcher, for a fix the server words: `frizz install-service`, `npx frizz stop`. */
+const launcherCommand = globalInstall ? PACKAGE_NAME : `npx ${PACKAGE_NAME}`;
 let accessPane: AccessPane | null = null;
 /** Set when this start's session-epoch advance signed remote devices out; the readout says so. */
 let sessionNotice: string | null = null;
@@ -291,6 +297,12 @@ if (options.status) {
   console.log(`supervisor pid: ${running.pid}`);
   console.log(`version: ${running.version ?? "unknown"}`);
   if (running.state && running.state !== "ready") console.log(`state: ${running.state}${running.message ? ` — ${running.message}` : ""}`);
+  // What the board says about leaving this machine (away-check.ts). The record that names this server
+  // holds the token its routes take; a board an older launcher started on a project holds its own.
+  const machine = readStableServerOwner();
+  const token = machine.kind === "running" && machine.port === running.port ? machine.owner.token : readProjectLaunchOwner(control.stateDir)?.token;
+  const checks = token ? await askMachineChecks(running.port, token, { command: launcherCommand, color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR }) : undefined;
+  if (checks?.length) console.log(["", ...checks].join("\n"));
   process.exit(0);
 }
 if (options.sessions || options.signOut !== undefined) {
@@ -419,7 +431,7 @@ function legacyLanding(): LaunchRoute {
 
 /** Where this launch lands: the running server's answer, or the frozen rules when it has none. */
 async function resolveLanding(port: number, ownerToken: string | undefined): Promise<LaunchRoute> {
-  const answered = ownerToken ? await askLaunchRoute(port, ownerToken, launchDir, { sandbox: sandbox !== null }) : undefined;
+  const answered = ownerToken ? await askLaunchRoute(port, ownerToken, launchDir, { sandbox: sandbox !== null, command: launcherCommand }) : undefined;
   if (answered) return answered;
   logger.info("launcher", "the running server did not say where this launch lands; using this launcher's own rules");
   return legacyLanding();

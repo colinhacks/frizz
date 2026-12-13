@@ -459,7 +459,9 @@ test("CLI options default to immutable mode and make source/HMR explicit", () =>
   assert.equal(parseCliArgs(["--foreground"]).foreground, true);
   assert.throws(() => parseCliArgs(["--detach"]), /always runs in the foreground/);
   assert.throws(() => parseCliArgs(["--app", "--no-app"]), /either/);
-  assert.throws(() => parseCliArgs(["one", "two"]), /takes no repository path/);
+  assert.throws(() => parseCliArgs(["./repo"]), /takes no repository path/);
+  assert.throws(() => parseCliArgs(["~/repo"]), /takes no repository path/);
+  assert.throws(() => parseCliArgs(["one", "two"]), /unknown command: one/);
   // The network flags are retired for the R pane. They name the replacement rather than reading as a
   // typo, because they lived in scripts and shell history.
   for (const argv of [["up"], ["--cloud"], ["--host"], ["--host=0.0.0.0"], ["--allowed-host", "x"], ["--public-origin", "https://x.dev"]]) {
@@ -2650,6 +2652,41 @@ test("--sign-out without a device id is refused rather than signing everything o
   assert.throws(() => parseCliArgs(["--sign-out="]), /requires a device id/);
 });
 
+test("every command is a word after frizz, and its older flag still means the same", () => {
+  const same = (command: string[], flag: string[]) => assert.deepEqual(parseCliArgs(command), parseCliArgs(flag), command.join(" "));
+  same(["status"], ["--status"]);
+  same(["stop"], ["--stop"]);
+  same(["link"], ["--link"]);
+  same(["sessions"], ["--sessions"]);
+  same(["sign-out", "abc123"], ["--sign-out", "abc123"]);
+  same(["install-service"], ["--install-service"]);
+  same(["uninstall-service"], ["--uninstall-service"]);
+  same(["install-service", "--port", "4000"], ["--install-service", "--port", "4000"]);
+  assert.equal(parseCliArgs(["status"]).status, true);
+  assert.equal(parseCliArgs(["stop"]).stop, true);
+  assert.equal(parseCliArgs(["sign-out", "all"]).signOut, "all");
+  assert.equal(parseCliArgs(["install-service"]).service, "install");
+  // Flags around a command are still read, wherever the command sits.
+  assert.equal(parseCliArgs(["--port", "4000", "install-service"]).port, 4000);
+  assert.equal(parseCliArgs(["--no-app", "status"]).status, true);
+  assert.throws(() => parseCliArgs(["sign-out"]), /requires a device id/);
+  assert.throws(() => parseCliArgs(["sign-out", "--debug"]), /requires a device id/);
+});
+
+test("frizz runs one command at a time", () => {
+  assert.throws(() => parseCliArgs(["status", "stop"]), /one command at a time/);
+  assert.throws(() => parseCliArgs(["status", "--stop"]), /one command at a time/);
+  assert.throws(() => parseCliArgs(["--stop", "--status"]), /one command at a time/);
+  assert.throws(() => parseCliArgs(["install-service", "uninstall-service"]), /one command at a time/);
+  assert.throws(() => parseCliArgs(["status", "extra"]), /unknown command: extra/);
+  // The same command twice is still one, and a sign-out already lists what is left, as --sessions did beside it.
+  assert.equal(parseCliArgs(["status", "--status"]).status, true);
+  assert.deepEqual(
+    { sessions: parseCliArgs(["--sessions", "--sign-out", "abc"]).sessions, signOut: parseCliArgs(["--sessions", "--sign-out", "abc"]).signOut },
+    { sessions: true, signOut: "abc" },
+  );
+});
+
 test("a device id is not mistaken for a repository path", () => {
   // The positional guard throws on any bare argument, so the value has to be consumed by the flag.
   assert.doesNotThrow(() => parseCliArgs(["--sign-out", "q7mJx_uZ"]));
@@ -2659,7 +2696,7 @@ test("--sandbox parses, refuses the running-board queries, and prepares a dispos
   assert.equal(parseCliArgs(["--sandbox"]).sandbox, true);
   assert.equal(parseCliArgs([]).sandbox, false);
   // The query flags ask the RUNNING board; a sandbox is a fresh one by definition.
-  for (const query of [["--link"], ["--status"], ["--sessions"], ["--sign-out", "abc"]]) {
+  for (const query of [["--link"], ["--status"], ["--sessions"], ["--sign-out", "abc"], ["status"], ["link"], ["sign-out", "abc"], ["stop"]]) {
     assert.throws(() => parseCliArgs(["--sandbox", ...query]), /asks the running board/);
   }
 

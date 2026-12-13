@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream"
 import { FRIZZ_ROUTE_PREFIX } from "@frizz/shared/routes"
 import { LAUNCH_ROUTE_PATH } from "./launch-routing.ts"
 import { REMOTE_SETUP_PATH } from "./remote-setup-protocol.ts"
+import { AWAY_ROUTE_PATH } from "./away-protocol.ts"
 
 // Frizz deliberately binds its control plane to loopback. These are the only browser authorities the
 // product serves; DNS names that merely begin with "localhost" and alternate 127/8 spellings are not
@@ -103,7 +104,7 @@ const DOCUMENT_ROUTE = new RegExp(`^${FRIZZ_ROUTE_PREFIX}(?:/[^/]+)?/local-(?:im
 
 // The control routes a non-browser caller POSTs with no Origin, each behind a token of its own (app.ts).
 const ORIGINLESS_POSTS: ReadonlySet<string> = new Set(
-  ["/control/stop", LAUNCH_ROUTE_PATH, REMOTE_SETUP_PATH].map((path) => `${FRIZZ_ROUTE_PREFIX}${path}`),
+  ["/control/stop", LAUNCH_ROUTE_PATH, REMOTE_SETUP_PATH, AWAY_ROUTE_PATH].map((path) => `${FRIZZ_ROUTE_PREFIX}${path}`),
 )
 
 /** What a gate knows about a request that carries no Origin. `path` is the one the gate routes by. */

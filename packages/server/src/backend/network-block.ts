@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { CLAUDE_CLOUD_PROVIDER_ENV } from "../provider-credential-env.ts"
 
 // ---- ANTHROPIC REFUSED THE NETWORK: the read side and the probe -----------------------------------
 // When the request leaves from a network Anthropic does not serve (an unsupported region, a hosting
@@ -183,7 +184,6 @@ export const sharedAnthropicProbe = cachedProbe(() => probeAnthropicReachable())
 // not read here. A route this misses costs at most NETWORK_BLOCK_MAX_BOUNCES refused continues, after
 // which the card stops promising one (networkBlockAutoResumes).
 const API_HOST = new URL(ANTHROPIC_PROBE_URL).hostname
-const CLOUD_PROVIDER_VARS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] as const
 const API_BASES = new Set([new URL(ANTHROPIC_PROBE_URL).origin, `${new URL(ANTHROPIC_PROBE_URL).origin}:443`])
 
 function settingsEnv(file: string): Record<string, string> {
@@ -257,7 +257,7 @@ export function claudeRouteDiffers(projectDir: string, env: NodeJS.ProcessEnv = 
   // `?` or `#` sends Messages to an endpoint the probe never asked.
   // A cloud provider (Bedrock, Vertex, Foundry) is another endpoint altogether. Read as claude-quota.ts
   // reads the same selectors: set, and not "0" or "false".
-  if (CLOUD_PROVIDER_VARS.some((name) => { const v = pick(name); return v !== undefined && v !== "" && v !== "0" && v.toLowerCase() !== "false" })) return true
+  if (CLAUDE_CLOUD_PROVIDER_ENV.some((name) => { const v = pick(name); return v !== undefined && v !== "" && v !== "0" && v.toLowerCase() !== "false" })) return true
   const base = pick("ANTHROPIC_BASE_URL")
   if (base && !API_BASES.has(base.replace(/\/+$/, "").toLowerCase())) return true
   const proxy = pick("https_proxy", "HTTPS_PROXY") ?? pick("http_proxy", "HTTP_PROXY")

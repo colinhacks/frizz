@@ -109,10 +109,10 @@ Scan to sign in on a phone. Single use, expires in 5 minutes. Press L later for 
 
         <h2>Other devices</h2>
         <p>Each device signs in with its own single-use link, which gives it a session for 30 days. Press <kbd>L</kbd> in the terminal for a new link, or run this from another shell:</p>
-        <pre class="term"><code><span class="prompt">$</span> npx frizz --link</code></pre>
+        <pre class="term"><code><span class="prompt">$</span> npx frizz link</code></pre>
         <p>To see the devices holding a session, or to revoke them, run these on the computer running Frizz:</p>
-        <pre class="term"><code><span class="prompt">$</span> npx frizz --sessions
-<span class="prompt">$</span> npx frizz --sign-out all</code></pre>
+        <pre class="term"><code><span class="prompt">$</span> npx frizz sessions
+<span class="prompt">$</span> npx frizz sign-out all</code></pre>
         <p>A device can sign itself out: <strong>Sign out this device</strong> in Settings ends that browser&#8217;s session and nothing else. Signing out any other device happens on the computer running Frizz, so a stolen phone cannot sign out the laptop.</p>
       </article>
     </main>

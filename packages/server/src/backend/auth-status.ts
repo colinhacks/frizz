@@ -10,6 +10,7 @@ import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { resolveCodexExecutable } from "./codex-executable.ts"
 import { isRuntimeDeferred } from "../runtime-deferral.ts"
 import { asEmail, readClaudeAccountEmail } from "./claude-account.ts"
+import { CLAUDE_CREDENTIAL_ENV, CODEX_CREDENTIAL_ENV } from "../provider-credential-env.ts"
 
 export { claudeAccountFile, readClaudeAccountEmail } from "./claude-account.ts"
 
@@ -85,10 +86,6 @@ export async function readClaudeAuthState(configDir = claudeConfigDir()): Promis
 // usually lives, and which Claude Code applies to itself at start), or an `apiKeyHelper` there. The CLI
 // confirmation below is what catches these on a machine that has the binary. shouldDeferRuntimes runs
 // before any binary exists, so it asks here, and a machine with one of these provisions at boot.
-const CLAUDE_CREDENTIAL_ENV = [
-  "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
-  "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-] as const
 export function readClaudeOtherCredential(env: NodeJS.ProcessEnv = process.env, configDir = claudeConfigDir()): boolean {
   if (CLAUDE_CREDENTIAL_ENV.some((name) => env[name])) return true
   try {
@@ -112,7 +109,7 @@ export function readCodexAuthState(codexHome = defaultCodexHome()): ProviderAuth
   // once had to stay in step with). A user authed that way has NO auth.json, so checking the file alone
   // would falsely block them with no way to recover (the "codex login" the modal suggests isn't how
   // they authed). Honor those keys first.
-  if (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY || process.env.CODEX_ACCESS_TOKEN) return "authed"
+  if (CODEX_CREDENTIAL_ENV.some((name) => process.env[name])) return "authed"
   let raw: string
   try {
     raw = readFileSync(join(codexHome, "auth.json"), "utf8")
@@ -142,7 +139,7 @@ export function readCodexAuthState(codexHome = defaultCodexHome()): ProviderAuth
  * so there is no meaningful ChatGPT account identity to track in that mode.
  */
 export function readCodexAccountId(codexHome = defaultCodexHome()): string | undefined {
-  if (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY || process.env.CODEX_ACCESS_TOKEN) return undefined
+  if (CODEX_CREDENTIAL_ENV.some((name) => process.env[name])) return undefined
   try {
     const doc = JSON.parse(readFileSync(join(codexHome, "auth.json"), "utf8")) as unknown
     if (!doc || typeof doc !== "object") return undefined

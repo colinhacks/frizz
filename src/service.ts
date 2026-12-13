@@ -5,6 +5,30 @@ import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
+import {
+  launchAgentPath,
+  type Run,
+  SERVICE_LABEL,
+  SYSTEMD_UNIT,
+  systemdUnitPath,
+  taskAccount,
+  windowsAccount,
+  windowsStartupPath,
+  windowsTaskName,
+  windowsTaskNamePath,
+} from "@frizz/server/service-identity";
+
+export {
+  launchAgentPath,
+  type Run,
+  SERVICE_LABEL,
+  systemdUnitPath,
+  taskAccount,
+  windowsAccount,
+  windowsStartupPath,
+  windowsTaskName,
+  windowsTaskNamePath,
+};
 
 // `--install-service`: register Frizz with the operating system's own service manager, so the board
 // comes back after a reboot without anyone typing `npx frizz` again.
@@ -32,42 +56,6 @@ import { frizzPaths } from "@frizz/server/frizz-paths";
 
 const execFileAsync = promisify(execFile);
 
-/** The launchd label. frizz.sh is the product's own domain. */
-export const SERVICE_LABEL = "sh.frizz.board";
-/** Task Scheduler's names are one namespace for the whole machine, so each account's task carries its name. */
-export function windowsTaskName(account: string): string {
-  // The domain too: `PC\\alex` and `DOMAIN\\alex` are two accounts with one user name. Joined by `+`,
-  // which a Windows user name cannot contain, so the split is unambiguous whatever the domain holds:
-  // `SALES\\WEST-ALEX` and `SALES-WEST\\ALEX` stay two names.
-  return `Frizz-${account.replace("\\", "+").replace(/[\\/:*?"<>|]/gu, "_")}`;
-}
-
-/**
- * The installing account as Windows names it, and its SID for the task's principal. Over OpenSSH on a
- * machine outside a domain, USERDOMAIN holds the workgroup's name rather than the computer's, and
- * schtasks refuses `WORKGROUP\\alex` ("No mapping between account names and security IDs"), so the
- * account comes from `whoami`. The SID is ASCII whatever code page whoami prints in. The environment
- * is the fallback for a machine where whoami cannot run.
- */
-/**
- * What names the task: the SID when whoami gave one, since it is the one reading of the account that
- * cannot change between install and uninstall. The account's NAME can: whoami prints it in the console's
- * code page, and the fallback reads USERDOMAIN, so a name that read differently at uninstall would leave
- * the task registered behind a launcher script already deleted.
- */
-export function taskAccount(account: { name: string; userId: string }): string {
-  return /^S-1-[\d-]+$/u.test(account.userId) ? account.userId : account.name;
-}
-
-export async function windowsAccount(exec: Run, env: NodeJS.ProcessEnv): Promise<{ name: string; userId: string }> {
-  const out = await exec("whoami", ["/user", "/fo", "csv", "/nh"]).then((r) => r.stdout, () => "");
-  const found = /^"([^"]+)","(S-1-[\d-]+)"\s*$/mu.exec(out);
-  if (found) return { name: found[1]!, userId: found[2]! };
-  const user = env.USERNAME ?? userInfo().username;
-  const name = env.USERDOMAIN ? `${env.USERDOMAIN}\\${user}` : user;
-  return { name, userId: name };
-}
-const SYSTEMD_UNIT = "frizz.service";
 
 /** The variables a service manager would not otherwise give the board: what finds the agents' CLIs, and where Frizz keeps its data. */
 const CARRIED_ENV = ["PATH", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "FRIZZ_KEEP_AWAKE"] as const;
@@ -116,7 +104,7 @@ export function registryServiceProgram(options: {
   const besideNpm = env.npm_execpath ? join(dirname(env.npm_execpath), "npx-cli.js") : undefined;
   const npxFound = findOnPath("npx", env);
   const npx = besideNpm && exists(besideNpm) ? [execPath, besideNpm] : npxFound ? [npxFound] : undefined;
-  if (!npx) throw new Error("could not find npx to run Frizz from; install Frizz with npm i -g frizz and run frizz --install-service");
+  if (!npx) throw new Error("could not find npx to run Frizz from; install Frizz with npm i -g frizz and run frizz install-service");
   if ((options.platform ?? process.platform) === "win32") return [...npx, "--yes", options.packageName];
   const resolve = [...npx, "--yes", options.packageName, options.printLauncherFlag].map(shellQuote).join(" ");
   const script = `launcher=$(${resolve} | tail -n 1) && [ -n "$launcher" ] || exit 1; exec ${shellQuote(execPath)} "$launcher" "$@"`;
@@ -206,10 +194,6 @@ function xml(value: string): string {
   return value.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;").replace(/"/gu, "&quot;");
 }
 
-export function launchAgentPath(home: string): string {
-  return join(home, "Library", "LaunchAgents", `${SERVICE_LABEL}.plist`);
-}
-
 export function launchAgentPlist(spec: ServiceSpec): string {
   const args = serviceArgv(spec).map((arg) => `    <string>${xml(arg)}</string>`).join("\n");
   const env = Object.entries(spec.env)
@@ -251,10 +235,6 @@ ${env}
 </dict>
 </plist>
 `;
-}
-
-export function systemdUnitPath(home: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user", SYSTEMD_UNIT);
 }
 
 /** systemd's own quoting: double quotes, with backslash, quote and `%` (a specifier) escaped. */
@@ -318,7 +298,7 @@ export function windowsLauncherScript(spec: ServiceSpec): string {
   // shell's, so the PATH that found node, npx or nub is set here before the launcher runs.
   const env = Object.entries(spec.env).map(([key, value]) => `env(${vbs(key)}) = ${vbs(value)}`);
   return [
-    "' Starts Frizz with no console window. Written by `frizz --install-service`.",
+    "' Starts Frizz with no console window. Written by `frizz install-service`.",
     'Set shell = CreateObject("WScript.Shell")',
     'Set env = shell.Environment("Process")',
     ...env,
@@ -369,20 +349,9 @@ export function windowsTaskXml(scriptPath: string, userId: string): string {
 `;
 }
 
-export function windowsTaskNamePath(stateDir: string): string {
-  return join(stateDir, "service", "frizz-task-name.txt");
-}
-
 function readText(path: string): string | undefined {
   try { return readFileSync(path, "utf8"); } catch { return undefined; }
 }
-
-export function windowsStartupPath(env: NodeJS.ProcessEnv, home: string): string {
-  const appData = env.APPDATA ?? join(home, "AppData", "Roaming");
-  return join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Frizz.vbs");
-}
-
-export type Run = (file: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 
 /** Start a program and leave it running, for the first launch of a Startup-folder entry. */
 export type Launch = (file: string, args: string[]) => void;
@@ -525,7 +494,7 @@ export async function installService(
     }
   }
 
-  throw new Error(`--install-service does not support ${platform}; it knows launchd (macOS), systemd (Linux) and Task Scheduler (Windows)`);
+  throw new Error(`install-service does not support ${platform}; it knows launchd (macOS), systemd (Linux) and Task Scheduler (Windows)`);
 }
 
 export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport> {
@@ -572,8 +541,8 @@ export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport
     remove(windowsTaskNamePath(deps.stateDir));
     if (!task && !hadStartup) return { lines: ["no Frizz service is installed"] };
     // Deleting a task does not end the process it started; `frizz --stop` does.
-    return { lines: ["removed Frizz service; it will no longer start at sign-in (run frizz --stop to stop a running board)"] };
+    return { lines: ["removed Frizz service; it will no longer start at sign-in (run frizz stop to stop a running board)"] };
   }
 
-  throw new Error(`--uninstall-service does not support ${platform}`);
+  throw new Error(`uninstall-service does not support ${platform}`);
 }

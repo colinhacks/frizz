@@ -57,6 +57,7 @@ import {
   durableReexecArgs,
   adoptSandbox,
   cleanupSandbox,
+  askMachineChecks,
   parseCliArgs,
   prepareSandbox,
   persistLauncher,
@@ -759,7 +760,7 @@ async function claimProjectLaunch(): Promise<
         ? `${lastOwner.role} pid ${lastOwner.pid} owns startup but did not become ready`
         : "another launcher is still publishing project ownership";
       throw new Error(
-        `${detail}; retry, inspect frizz-dev --status, or stop the exact owner with frizz-dev --stop`
+        `${detail}; retry, inspect frizz-dev status, or stop the exact owner with frizz-dev stop`
       );
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -975,7 +976,7 @@ async function openOrPrint(
     reused
       ? // Ctrl-C is the WRONG instruction here: this launch owns nothing and exits immediately, so
         // the server it just reopened would keep running either way.
-        `reopened the server already running for this project · run ${sourceCommand} --stop to stop it`
+        `reopened the server already running for this project · run ${sourceCommand} stop to stop it`
       : options.debug
         ? undefined
         : publicOrigin
@@ -1154,6 +1155,12 @@ if (options.link) {
         );
         process.exitCode = 1;
       }
+      // What the board says about leaving this machine (packages/server/src/away-check.ts).
+      const token = readProjectLaunchOwner(workspace.stateDir)?.token;
+      const checks = token
+        ? await askMachineChecks(before.port, token, { command: sourceCommand, color: Boolean(process.stdout.isTTY) && !process.env.NO_COLOR })
+        : undefined;
+      if (checks?.length) console.log(["", ...checks].join("\n"));
     } else if (before.owner) {
       console.log(
         `broken: supervisor pid ${before.owner.pid} is ${
@@ -1221,7 +1228,7 @@ if (options.link) {
         owner.state ?? "unknown"
       }: ${
         owner.message ?? "no detail"
-      }); fix the source or run frizz-dev --stop`
+      }); fix the source or run frizz-dev stop`
     );
   }
 
@@ -1302,7 +1309,7 @@ if (options.link) {
     }
     if (after.owner)
       throw new Error(
-        `supervisor pid ${after.owner.pid} became unhealthy during launch; run frizz-dev --status`
+        `supervisor pid ${after.owner.pid} became unhealthy during launch; run frizz-dev status`
       );
 
     const allocation = await allocatePort(

@@ -46,7 +46,7 @@ export async function listSessions(port: number): Promise<never> {
   for (const session of live) {
     console.log(`  ${session.id.padEnd(width)}  ${session.label}  ${signedInAgo(session.createdAt)}`);
   }
-  console.log(`\n  frizz --sign-out <id>   sign one out\n  frizz --sign-out all    sign every device out`);
+  console.log(`\n  frizz sign-out <id>   sign one out\n  frizz sign-out all    sign every device out`);
   process.exit(0);
 }
 

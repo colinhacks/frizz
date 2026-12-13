@@ -66,7 +66,7 @@ test("what a signed-in device and the relay can do reads the same in the guide a
 });
 
 test("both name the commands that list and end sessions", () => {
-  for (const command of ["npx frizz --link", "npx frizz --sessions", "npx frizz --sign-out all"]) {
+  for (const command of ["npx frizz link", "npx frizz sessions", "npx frizz sign-out all"]) {
     assert.ok(markdown.includes(command), `docs/remote-access.md does not show ${command}`);
     assert.ok(page.includes(command.replace("npx frizz ", "$ npx frizz ")) || page.includes(command), `site/docs/frizz-sh.html does not show ${command}`);
   }

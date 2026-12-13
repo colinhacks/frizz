@@ -49,6 +49,7 @@ import {
   parseLaunchRoute,
   type LaunchRoute,
 } from "@frizz/server/launch-routing";
+import { AWAY_PROTOCOL, AWAY_ROUTE_PATH, parseAwayRouteAnswer } from "@frizz/server/away-protocol";
 import { seedProjectId } from "@frizz/server/project-registry";
 import { defaultLogRoot, latestLogPath } from "@frizz/server/logging";
 import { DEFAULT_PORT, fallbackPort, FRIZZ_ROUTE_PREFIX } from "@frizz/shared/routes";
@@ -186,12 +187,38 @@ function retiredFlagMessage(flag: string): string {
   return `${flag} was retired — how a board is reached is set up from the running board now: press R in its terminal to pick a frizz.sh subdomain, a Cloudflare Tunnel, Tailscale or a proxy of your own. The choice is remembered, so a plain launch serves it.`;
 }
 
-const SERVICE_FLAGS = new Set(["--install-service", "--uninstall-service", "--no-app", "--port"]);
+/**
+ * What `frizz` does instead of starting or joining a board, one command at a time: `frizz status`,
+ * `frizz stop`, … They were flags until 2026-12-13 (`--status`, `--stop`, …), and a flag that turns the
+ * whole command into a different program reads as one more option of the launch it replaces. The flags
+ * still work, unlisted: a server and a launcher of different ages print each other's advice (a farewell
+ * that says `frizz --stop`, a server that suggests `--link`), and scripts and shell history carry them.
+ */
+export const CLI_COMMANDS = ["status", "stop", "link", "sessions", "sign-out", "install-service", "uninstall-service"] as const;
+export type CliCommand = (typeof CLI_COMMANDS)[number];
+
+const COMMAND_FLAGS: Readonly<Record<string, CliCommand>> = {
+  "--status": "status",
+  "--stop": "stop",
+  "--link": "link",
+  "--sessions": "sessions",
+  "--sign-out": "sign-out",
+  "--install-service": "install-service",
+  "--uninstall-service": "uninstall-service",
+};
+
+const isCommand = (arg: string): arg is CliCommand => (CLI_COMMANDS as readonly string[]).includes(arg);
+
+/** The commands that ask the board already running, which a `--sandbox` launch never has. */
+const RUNNING_BOARD_COMMANDS: ReadonlySet<CliCommand> = new Set(["status", "stop", "link", "sessions", "sign-out"]);
+
+const SIGN_OUT_VALUE = "sign-out requires a device id, or `all` to sign out every device";
 
 export function parseCliArgs(argv: string[]): CliOptions {
   const args = new Set(argv);
   let rawPort: string | undefined;
   let rawSignOut: string | undefined;
+  const commands: CliCommand[] = [];
   const consumed = new Set<number>();
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!;
@@ -212,28 +239,40 @@ export function parseCliArgs(argv: string[]): CliOptions {
       rawPort = arg.slice("--port=".length);
       continue;
     }
-    if (arg === "--sign-out") {
+    // `sign-out <id>` and its older spelling `--sign-out <id>` both take the next word.
+    if (arg === "--sign-out" || arg === "sign-out") {
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith("-"))
-        throw new Error("--sign-out requires a device id, or `all` to sign out every device");
+      if (value === undefined || value.startsWith("-")) throw new Error(SIGN_OUT_VALUE);
       index++;
       consumed.add(index);
       rawSignOut = value;
+      commands.push("sign-out");
       continue;
     }
     if (arg.startsWith("--sign-out=")) {
       rawSignOut = arg.slice("--sign-out=".length);
-      if (!rawSignOut) throw new Error("--sign-out requires a device id, or `all` to sign out every device");
+      if (!rawSignOut) throw new Error(SIGN_OUT_VALUE);
+      commands.push("sign-out");
       continue;
     }
-    if (arg.startsWith("-")) continue;
+    if (arg.startsWith("-")) {
+      const command = COMMAND_FLAGS[arg];
+      if (command) commands.push(command);
+      continue;
+    }
+    if (isCommand(arg)) {
+      commands.push(arg);
+      continue;
+    }
     // ONE SERVER SERVES EVERY PROJECT, so "which repository" is not a question a launch has. The
     // positional was a leftover from one-server-per-repo and it kept the wrong mental model alive:
     // `frizz /some/repo` reads as "serve that repo", when the server it starts serves all of them.
     // Refuse rather than ignore — someone with this in a script deserves to be told where it went.
-    throw new Error(
-      `unexpected argument: ${arg} — Frizz takes no repository path, because one server serves every project on this machine. cd into the directory you want and run it with no arguments.`
-    );
+    if (/[\\/]/u.test(arg) || arg.startsWith(".") || arg.startsWith("~"))
+      throw new Error(
+        `unexpected argument: ${arg} — Frizz takes no repository path, because one server serves every project on this machine. cd into the directory you want and run it with no arguments.`
+      );
+    throw new Error(`unknown command: ${arg} — the commands are ${CLI_COMMANDS.join(", ")}; --help says what each does`);
   }
   let port: number | undefined;
   if (rawPort !== undefined) {
@@ -246,29 +285,19 @@ export function parseCliArgs(argv: string[]): CliOptions {
     "--no-app",
     "--foreground",
     "--detach",
-    "--stop",
-    "--status",
-    "--link",
     "--sandbox",
-    "--sessions",
-    "--sign-out",
     "--help",
     "-h",
     "--dev",
     "--prod",
     "--port",
     "--debug",
-    "--install-service",
-    "--uninstall-service",
+    ...Object.keys(COMMAND_FLAGS),
   ]);
   for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index];
-    if (consumed.has(index)) continue;
+    const arg = argv[index]!;
+    if (consumed.has(index) || !arg.startsWith("-")) continue;
     if (arg === "--port") {
-      index++;
-      continue;
-    }
-    if (arg === "--sign-out") {
       index++;
       continue;
     }
@@ -279,37 +308,36 @@ export function parseCliArgs(argv: string[]): CliOptions {
     throw new Error("--detach is no longer available; frizz-dev always runs in the foreground");
   if (args.has("--app") && args.has("--no-app"))
     throw new Error("choose either --app or --no-app");
-  // A sandbox is a FRESH board by definition, so the flags that query the running one have nothing
+  // `sessions` lists after a sign-out anyway, so the older `--sessions --sign-out <id>` asks for one thing.
+  const chosen = [...new Set(commands)].filter((command, _, all) => command !== "sessions" || !all.includes("sign-out"));
+  if (chosen.length > 1) throw new Error(`run one command at a time: ${chosen.join(" or ")}`);
+  const command = chosen[0];
+  // A sandbox is a FRESH board by definition, so the commands that query the running one have nothing
   // to ask. Refusing beats querying a board that cannot exist and reporting it missing.
-  if (args.has("--sandbox")) {
-    for (const query of ["--stop", "--status", "--link", "--sessions", "--sign-out"]) {
-      if (args.has(query) || argv.some((arg) => arg.startsWith(`${query}=`)))
-        throw new Error(`${query} asks the running board, and --sandbox starts a fresh disposable one — run ${query} without --sandbox`);
-    }
-  }
-  if (args.has("--install-service") && args.has("--uninstall-service"))
-    throw new Error("choose either --install-service or --uninstall-service");
-  if (args.has("--sandbox") && (args.has("--install-service") || args.has("--uninstall-service")))
+  if (args.has("--sandbox") && command) {
+    if (RUNNING_BOARD_COMMANDS.has(command))
+      throw new Error(`${command} asks the running board, and --sandbox starts a fresh disposable one — run ${command} without --sandbox`);
     throw new Error("--sandbox is a disposable board for this terminal, so it cannot be installed as a service");
-  const service = args.has("--install-service") ? "install" : args.has("--uninstall-service") ? "uninstall" : undefined;
+  }
+  const service = command === "install-service" ? "install" : command === "uninstall-service" ? "uninstall" : undefined;
   // The service runs `frizz --no-app`, plus --port when one was given (service.ts). Any other flag would
   // be dropped from it without a word, so it is refused instead.
   if (service) {
-    const dropped = argv.find((arg) => arg.startsWith("-") && !SERVICE_FLAGS.has(arg) && !arg.startsWith("--port="));
-    if (dropped) throw new Error(`${dropped} cannot be combined with --${service}-service (only --port is accepted)`);
+    const dropped = argv.find((arg) => arg.startsWith("-") && arg !== "--no-app" && arg !== "--port" && !arg.startsWith("--port=") && COMMAND_FLAGS[arg] !== command);
+    if (dropped) throw new Error(`${dropped} cannot be combined with ${command} (only --port is accepted)`);
   }
   return {
     noApp: args.has("--no-app"),
     appMode: args.has("--app"),
     // Retain the option in the parsed shape for callers, but normal frizz-dev is always attached.
     foreground: true,
-    stop: args.has("--stop"),
-    link: args.has("--link"),
+    stop: command === "stop",
+    link: command === "link",
     sandbox: args.has("--sandbox"),
-    sessions: args.has("--sessions"),
+    sessions: commands.includes("sessions"),
     ...(rawSignOut !== undefined ? { signOut: rawSignOut } : {}),
     ...(service ? { service } : {}),
-    status: args.has("--status"),
+    status: command === "status",
     help: args.has("--help") || args.has("-h"),
     dev: args.has("--dev"),
     debug: args.has("--debug"),
@@ -494,7 +522,7 @@ export function cleanupSandbox(home: string): void {
 export function helpText(command = "frizz-dev"): string {
   return `Frizz source launcher
 
-Usage: ${command} [options]
+Usage: ${command} [command] [options]
 
 Run it anywhere. One server serves EVERY project on this machine, each at its own
 /project/<name> URL, so a second run joins the one already going. In a folder that is already a
@@ -511,19 +539,19 @@ Options:
                          own port, deleted when this terminal closes; credentials (Frizz's
                          GitHub sign-in, cloudflared, Claude, Codex, the machine's frizz.sh
                          key) are shared
-  --link                 print a fresh single-use access link for the already-running board
-  --sessions             list the devices holding a session on the already-running board
-  --sign-out <id|all>    revoke one device's session, or every one of them
   --debug                stream the full event feed to the terminal instead of the compact readout
-  --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
-                         restarts on crash on macOS and Linux
-  --uninstall-service    remove the login service
-  --status               report this workspace's stable server and artifact
-  --stop                 stop this workspace's UI supervisor (agents keep running)
   -h, --help             show this help
 
-
 Commands:
+  status                 report the running board and artifact, and whether this machine stays
+                         reachable from a phone once you leave it
+  stop                   stop the running board's UI supervisor (agents keep running)
+  link                   print a fresh single-use access link for the already-running board
+  sessions               list the devices holding a session on the already-running board
+  sign-out <id|all>      revoke one device's session, or every one of them
+  install-service        start Frizz at login (launchd, systemd, Task Scheduler);
+                         restarts on crash on macOS and Linux
+  uninstall-service      remove the login service
   build                  build a new immutable candidate from the configured Frizz source checkout
   promote <digest>       explicitly select a verified candidate for this workspace
   restart                restart the currently promoted artifact without building
@@ -532,7 +560,7 @@ To reach the board from a phone or another machine, press R in the terminal runn
 walkthrough sets up a frizz.sh subdomain (no account needed), a Cloudflare Tunnel,
 Tailscale, or a proxy of your own, and remembers the choice, so a plain launch serves it from then
 on. The board stays on localhost, and a phone signs in with a single-use link: press L for one
-as a QR, or run --link from another shell.
+as a QR, or run ${command} link from another shell.
 
 An immutable artifact is the default. --dev is the only explicit unsafe source watcher/HMR mode.
 `;
@@ -602,7 +630,7 @@ export async function askLaunchRoute(
   port: number,
   ownerToken: string,
   dir: string,
-  options: { fetcher?: typeof fetch; args?: readonly string[]; sandbox?: boolean; patienceMs?: number; timeoutMs?: number } = {},
+  options: { fetcher?: typeof fetch; args?: readonly string[]; sandbox?: boolean; command?: string; patienceMs?: number; timeoutMs?: number } = {},
 ): Promise<LaunchRoute | undefined> {
   const fetcher = options.fetcher ?? fetch
   const deadline = Date.now() + (options.patienceMs ?? 6_000)
@@ -614,7 +642,13 @@ export async function askLaunchRoute(
       const response = await fetcher(`http://127.0.0.1:${port}${FRIZZ_ROUTE_PREFIX}${LAUNCH_ROUTE_PATH}`, {
         method: "POST",
         headers: { "content-type": "application/json", [LAUNCH_TOKEN_HEADER]: ownerToken },
-        body: JSON.stringify({ protocol: LAUNCH_ROUTE_PROTOCOL, dir, ...(options.args?.length ? { args: options.args } : {}), ...(options.sandbox ? { sandbox: true } : {}) }),
+        body: JSON.stringify({
+          protocol: LAUNCH_ROUTE_PROTOCOL,
+          dir,
+          ...(options.args?.length ? { args: options.args } : {}),
+          ...(options.sandbox ? { sandbox: true } : {}),
+          ...(options.command ? { command: options.command } : {}),
+        }),
         signal: controller.signal,
       })
       if (response.status === 200) return parseLaunchRoute(await response.json())
@@ -625,6 +659,37 @@ export async function askLaunchRoute(
       clearTimeout(timeout)
     }
     await delay(250)
+  }
+}
+
+/**
+ * `frizz status`'s machine checks: the lines the running board writes about whether this machine would
+ * still reach a phone once you leave it (packages/server/src/away-check.ts). Undefined when the board
+ * did not answer: a server from before the route refuses it at its origin gate (an originless POST it
+ * does not know), and a board that is down is already explained by the status lines above.
+ */
+export async function askMachineChecks(
+  port: number,
+  ownerToken: string,
+  options: { command: string; color: boolean; fetcher?: typeof fetch; timeoutMs?: number },
+): Promise<string[] | undefined> {
+  const controller = new AbortController();
+  // The checks ask the board's public address the way a phone would, which can take seconds.
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
+  timeout.unref?.();
+  try {
+    const response = await (options.fetcher ?? fetch)(`http://127.0.0.1:${port}${FRIZZ_ROUTE_PREFIX}${AWAY_ROUTE_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", [LAUNCH_TOKEN_HEADER]: ownerToken },
+      body: JSON.stringify({ protocol: AWAY_PROTOCOL, command: options.command, color: options.color, port }),
+      signal: controller.signal,
+    });
+    if (response.status !== 200) return undefined;
+    return parseAwayRouteAnswer(await response.json());
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

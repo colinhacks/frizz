@@ -225,6 +225,44 @@ test("the R menu's route answers the launcher holding an owner token, and nobody
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability" }, { protocol: 1, session: "gone", event: { type: "key", key: "q" }, context })).status, 404)
 })
 
+test("the machine checks answer the launcher holding an owner token, and nobody else, nor anyone from away", async () => {
+  const port = 49_179
+  const asked: Array<{ command: string; port: number }> = []
+  const app = originTestApp(port, undefined, {
+    controlToken: "host-capability",
+    machineToken: "machine-capability",
+    awayChecks: async (request) => {
+      asked.push(request)
+      return [{ id: "sleep", status: "fail", summary: "a summary", fix: ["a fix"] }]
+    },
+  })
+  const ask = (headers: Record<string, string>, body: unknown = { protocol: 1, command: "frizz-dev", port: 9393 }) =>
+    app.request(`http://127.0.0.1:${port}/_frizz/control/away`, {
+      method: "POST",
+      headers: { host: `127.0.0.1:${port}`, "content-type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    })
+  for (const token of ["host-capability", "machine-capability"]) {
+    const answered = await ask({ "x-frizz-launch-token": token })
+    assert.equal(answered.status, 200, token)
+    const { protocol, lines } = (await answered.json()) as { protocol: number; lines: string[] }
+    assert.equal(protocol, 1)
+    assert.ok(lines.some((line) => line.includes("a summary")))
+    assert.ok(lines.some((line) => line.includes("a fix")))
+  }
+  assert.deepEqual(asked[0], { command: "frizz-dev", port: 9393 }, "the fixes name the launcher and the board's public port")
+  // A launcher that sends neither gets the registry launcher's name and this server's port.
+  await ask({ "x-frizz-launch-token": "machine-capability" }, { protocol: 1 })
+  assert.deepEqual(asked.at(-1), { command: "npx frizz", port })
+  assert.equal((await ask({})).status, 403)
+  assert.equal((await ask({ "x-frizz-launch-token": "forged" })).status, 403)
+  assert.equal((await ask({ "x-frizz-launch-token": "machine-capability", origin: `http://localhost:${port}` })).status, 403)
+  const away = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", session: "s1", access: "full" })
+  assert.equal((await ask({ "x-frizz-launch-token": "machine-capability", [CALLER_HEADER]: away })).status, 403)
+  assert.equal((await ask({ "x-frizz-launch-token": "machine-capability" }, { protocol: 2 })).status, 400)
+  assert.equal(asked.length, 3, "a refused request reads nothing")
+})
+
 test("HTTP/CORS rejects every cross-loopback Host/Origin pair before reads, preflights, or mutation bodies", async () => {
   const port = 49_177
   let dispatchCalls = 0

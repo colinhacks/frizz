@@ -173,13 +173,24 @@ $ npx frizz --help
 
 Frizz production launcher
 
-Usage: npx frizz [options]
+Usage: npx frizz [command] [options]
 
 Run it anywhere. One server serves EVERY project on this machine, each at its own
 /project/<name> URL, so a second run joins the one already going. In a folder that is already a
 project it opens that project's board; anywhere else it opens the dashboard, where projects are
 added. Runs the npm-resolved immutable Frizz package, then opens it in your default browser. Use
 frizz-dev only for a source checkout.
+
+Commands:
+  status                 report the running board (address, pid, version) and whether this
+                         machine stays reachable from a phone once you leave it
+  stop                   stop the running board (running agents keep going)
+  link                   print a fresh single-use access link for the running board
+  sessions               list the devices signed in to the running board
+  sign-out <id|all>      sign one device out, or every one of them
+  install-service        start Frizz at login (launchd, systemd, Task Scheduler);
+                         restarts on crash on macOS and Linux
+  uninstall-service      remove the login service
 
 Options:
   --no-app               print the URL without opening a browser
@@ -188,14 +199,6 @@ Options:
                          own port, deleted when this terminal closes; credentials (Frizz's
                          GitHub sign-in, cloudflared, Claude, Codex, the machine's frizz.sh
                          key) are shared
-  --link                 print a fresh single-use access link for the running board
-  --sessions             list the devices signed in to the running board
-  --sign-out <id|all>    sign one device out, or every one of them
-  --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
-                         restarts on crash on macOS and Linux
-  --uninstall-service    remove the login service
-  --status               report the board running for this project: address, pid, version
-  --stop                 stop the board running for this project (running agents keep going)
   --debug                stream the full event feed to the terminal instead of the compact readout
   -h, --help             show this help
 
@@ -204,7 +207,7 @@ To reach the board from a phone or another machine, press R in the terminal runn
 walkthrough sets up a frizz.sh subdomain (no account needed), a Cloudflare Tunnel,
 Tailscale, or a proxy of your own, and remembers the choice, so a plain launch serves it from then
 on. The board stays on localhost, and a phone signs in with a single-use link: press L for one
-as a QR, or run --link from another shell.
+as a QR, or run npx frizz link from another shell.
 ```
 <!-- help:end -->
 
@@ -263,7 +266,7 @@ as a QR, or run --link from another shell.
 >
 > To try any of this without touching the board you run, launch a second one with `npx frizz --sandbox` — a throwaway home and project on its own port, deleted on ctrl-c.
 >
-> The board stays bound to `127.0.0.1` in every case. Something in front of it — the frizz.sh relay, the tunnel, Tailscale, your proxy — carries the traffic, and Frizz gates the first visit with a single-use sign-in link shown as a QR. Press **L** for a fresh link any time, or `npx frizz --link` from another shell (over SSH, for a headless box). See [Remote access](docs/remote-access.md) for what each option needs.
+> The board stays bound to `127.0.0.1` in every case. Something in front of it — the frizz.sh relay, the tunnel, Tailscale, your proxy — carries the traffic, and Frizz gates the first visit with a single-use sign-in link shown as a QR. Press **L** for a fresh link any time, or `npx frizz link` from another shell (over SSH, for a headless box). See [Remote access](docs/remote-access.md) for what each option needs.
 
 </details>
 
@@ -272,7 +275,7 @@ as a QR, or run --link from another shell.
 
 > Same answer: press **R** and pick a frizz.sh subdomain (a random address with no account, or your GitHub username through Frizz's GitHub sign-in), a Cloudflare Tunnel, or Tailscale. Each is reachable from anywhere the transport is — a frizz.sh subdomain and a Cloudflare Tunnel from the open internet, Tailscale from your own devices.
 >
-> Frizz has no accounts, so the single-use sign-in link **is** the door: a phone that scans it gets a session; nobody else gets in. A session has full control of the board, apart from minting sign-in links and signing other devices out. On a frizz.sh subdomain you can limit it to reading the board and picking listed options on question cards ([what a remote session can do](docs/remote-access.md#what-a-remote-session-can-do)). Sessions are per device and can be listed and revoked with `npx frizz --sessions` and `npx frizz --sign-out`. Every project added or removed, thread started, message sent and question answered is recorded in `logs/audit.jsonl` under Frizz's data folder, with the session id of the device that did it and whether it came through that public address.
+> Frizz has no accounts, so the single-use sign-in link **is** the door: a phone that scans it gets a session; nobody else gets in. A session has full control of the board, apart from minting sign-in links and signing other devices out. On a frizz.sh subdomain you can limit it to reading the board and picking listed options on question cards ([what a remote session can do](docs/remote-access.md#what-a-remote-session-can-do)). Sessions are per device and can be listed and revoked with `npx frizz sessions` and `npx frizz sign-out`. Every project added or removed, thread started, message sent and question answered is recorded in `logs/audit.jsonl` under Frizz's data folder, with the session id of the device that did it and whether it came through that public address.
 
 </details>
 

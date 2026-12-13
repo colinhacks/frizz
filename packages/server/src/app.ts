@@ -22,7 +22,10 @@ import { CALLER_HEADER, requestOriginFrom, withRequestOrigin } from "./audit.ts"
 import { callerAccess, refuseRemoteRoute, remoteGate, remoteRouteAllowed } from "./remote-gate.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
 import { LAUNCH_ROUTE_PATH, LAUNCH_ROUTE_PROTOCOL, LAUNCH_TOKEN_HEADER, parseLaunchRouteRequest, routeLaunch, type LaunchRouteRequest } from "./launch-routing.ts"
-import { launchNotices } from "./launch-notices.ts"
+import { awayLaunchNotices, launchNotices } from "./launch-notices.ts"
+import { AWAY_PROTOCOL, AWAY_ROUTE_PATH, parseAwayRouteRequest } from "./away-protocol.ts"
+import { renderAway, type AwayCheck } from "./away-check.ts"
+import { machineChecks } from "./away-probes.ts"
 import { REMOTE_SETUP_PATH } from "./remote-setup-protocol.ts"
 import { createRemoteSetupRoute, type RemoteSetupRouteOptions } from "./remote-setup/route.ts"
 import { openableFileRoots, resolveProject } from "./project.ts"
@@ -51,6 +54,8 @@ export interface AppOptions {
   requestOwnerStop?: () => void
   /** Test seam for the launch route: the project resolver, and the home whose registry it reads. */
   launchRouting?: { open?: (dir: string) => { id: string; dir: string; name: string }; home?: string; notices?: (request: LaunchRouteRequest) => string[] }
+  /** Test seam for `frizz status`'s machine checks: what the probes would have judged. */
+  awayChecks?: (request: { command: string; port: number }) => Promise<AwayCheck[]>
   /** Test seams for the R menu's route: the claim, the probes, the GitHub login, how long a wait is held. */
   remoteSetup?: RemoteSetupRouteOptions
 }
@@ -233,12 +238,29 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
     })
     try {
       const landing = routeLaunch(request.dir, open, home)
-      const notices = options.launchRouting?.notices?.(request) ?? launchNotices(request, { home })
+      const notices = options.launchRouting?.notices?.(request) ?? [
+        ...launchNotices(request, { home }),
+        ...(await awayLaunchNotices(request, { port, ...(home ? { home } : {}) })),
+      ]
       return c.json({ protocol: LAUNCH_ROUTE_PROTOCOL, ...landing, ...(notices.length > 0 ? { notices } : {}) })
     } catch (error) {
       // The folder is gone, or cannot be read at all: nothing to classify.
       return c.json({ error: error instanceof Error ? error.message : String(error) }, 400)
     }
+  })
+
+  // `frizz status`'s machine checks (away-check.ts): would this machine still reach a phone once you leave
+  // it? Token-bound like the launch route: the answer describes this OS user's login service, power
+  // settings and sign-ins. The launcher prints the lines as they come, so they change with a server release.
+  app.post(frizzRoute(AWAY_ROUTE_PATH), async (c) => {
+    const supplied = c.req.header(LAUNCH_TOKEN_HEADER)
+    const held = [options.controlToken, options.machineToken].filter((token): token is string => !!token)
+    if (!supplied || !held.some((token) => secretsMatch(supplied, token))) return c.text("Forbidden", 403)
+    const request = parseAwayRouteRequest(await c.req.json().catch(() => undefined))
+    if ("error" in request) return c.json({ error: request.error }, 400)
+    const asked = { command: request.command ?? "npx frizz", port: request.port ?? port }
+    const checks = await (options.awayChecks ?? ((ask) => machineChecks({ ...ask, ...(options.launchRouting?.home ? { home: options.launchRouting.home } : {}) })))(asked)
+    return c.json({ protocol: AWAY_PROTOCOL, lines: renderAway(checks, { color: request.color === true }) })
   })
 
   // The R menu (remote-setup/route.ts): the launcher forwards the keys pressed in its terminal and writes
