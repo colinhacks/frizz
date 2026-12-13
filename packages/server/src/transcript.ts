@@ -52,7 +52,7 @@ import { projectOpencodeTranscript, readOpencodeTranscriptFile, type OpencodeToo
 import { projectAntigravityTranscript, readAntigravityTranscriptFile } from "./backend/antigravity-transcript.ts"
 import { isAntigravityInheritedModel, isAntigravityInheritedType, readAntigravityNativeTranscriptFile } from "./antigravity-subagents.ts"
 import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from "./discover.ts"
-import { isClaudeAuthErrorText, isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
+import { isClaudeAuthErrorRecord, isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
 import { projectSignOffs } from "./sign-offs.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
@@ -1209,18 +1209,12 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
       // "No response requested." — Claude Code's placeholder on a cold resume, not the model speaking
       // (isSyntheticPlaceholder). It drew as an assistant bubble just above the message it was resumed for.
       if (isSyntheticPlaceholder(rec)) return
-      // A synthetic provider AUTH-error record (isApiErrorMessage + the 401/login text) is app
-      // state, not something the model said: its ONLY surface is the trusted recovery card driven by
-      // ThreadView.providerFault. Rendering it as an assistant bubble was the exact dead-end the
-      // claude-auth plan removes ("Please run /login" as a chat message). Other API errors
+      // A synthetic provider AUTH-error record (isClaudeAuthErrorRecord, the fold's own test for
+      // authFault) is app state, not something the model said: its ONLY surface is the trusted recovery
+      // card driven by ThreadView.providerFault. Rendering it as an assistant bubble was the exact
+      // dead-end the claude-auth plan removes ("Please run /login" as a chat message). Other API errors
       // (overloaded, rate-limit) keep their bubble — no card replaces them.
-      if (rec.isApiErrorMessage === true) {
-        const errText = msg.content
-          .filter((b: Raw) => b?.type === "text" && typeof b.text === "string")
-          .map((b: Raw) => b.text)
-          .join("\n")
-        if (isClaudeAuthErrorText(errText)) return
-      }
+      if (isClaudeAuthErrorRecord(rec)) return
       const id = typeof msg.id === "string" ? msg.id : null
       // Never merge into an EVENT line (a compaction note or an "Agent … finished" line sits at the tail
       // with role:"assistant") — an event is punctuation, not a message body.

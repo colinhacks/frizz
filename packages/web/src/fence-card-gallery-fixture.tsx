@@ -360,7 +360,6 @@ function Fixture() {
             slug="g-fault"
             sessionId="s1"
             fault={{ backend: "claude", category: "authentication_required" }}
-            retryText="fix the flaky test"
           />
         </Section>
         <Section label="usage-limit pause">

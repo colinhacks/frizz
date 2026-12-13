@@ -2780,6 +2780,9 @@ test("a synthetic provider AUTH-error record renders NO assistant bubble (the re
     JSON.stringify({ type: "assistant", isApiErrorMessage: true, timestamp: "2026-07-21T00:00:02.000Z", message: { model: "<synthetic>", content: [{ type: "text", text: "API Error: 529 Overloaded" }] } }),
   ].join("\n")
   assert.equal(projectClaudeTranscript(overloaded).some((m) => /529 Overloaded/.test(m.text)), true)
+  // Claude's `authentication_failed` category hides the line whatever it says, as it raises the fault.
+  const expired = JSON.stringify({ type: "assistant", isApiErrorMessage: true, error: "authentication_failed", timestamp: "2026-07-21T00:00:03.000Z", message: { model: "<synthetic>", content: [{ type: "text", text: "Failed to authenticate: this login reached its time limit and cannot be renewed." }] } })
+  assert.equal(projectClaudeTranscript(expired).some((m) => /Failed to authenticate/.test(m.text)), false)
 })
 
 // Claude Code writes "No response requested." as a `<synthetic>` assistant record on a cold resume, just

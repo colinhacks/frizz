@@ -13,7 +13,7 @@ import test from "node:test"
 // sidebarRetryButton.e2e.test.ts.
 const baseUrl = process.env.FRIZZ_TURN_RESTART_CARDS_E2E_URL
 
-test("the provider-fault Retry and limit-pause Continue both send through the eager path", {
+test("the provider-fault and limit-pause cards both continue through the eager path", {
   skip: !baseUrl,
   timeout: 90_000,
 }, async () => {
@@ -30,7 +30,7 @@ test("the provider-fault Retry and limit-pause Continue both send through the ea
     await page.waitForSelector("[data-provider-fault]")
     await page.waitForSelector("[data-limit-pause]")
 
-    // Provider-fault Retry (the first button in the card — the sign-in button follows it).
+    // Provider-fault Continue (the first button in the card — the sign-in button follows it).
     await page.click("[data-provider-fault] button")
     await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("followUpCalls") ?? "[]").length === 1, { timeout: 5_000 })
     // Limit-pause Continue now (its only button).
@@ -42,9 +42,9 @@ test("the provider-fault Retry and limit-pause Continue both send through the ea
 
     const [retry, cont] = calls
     assert.equal(retry.slug, "auth-faulted")
-    assert.equal(retry.message, "fix the flaky test", "the provider-fault card resends the previous message")
+    assert.equal(retry.message, "Continue exactly where you left off.", "the provider-fault card continues, never replaying an old message")
     assert.equal(typeof retry.deliveryId, "string")
-    assert.ok(retry.deliveryId.length > 0, "provider-fault Retry rides the eager path — a ledger deliveryId is present")
+    assert.ok(retry.deliveryId.length > 0, "provider-fault Continue rides the eager path — a ledger deliveryId is present")
 
     assert.equal(cont.slug, "limit-paused")
     assert.equal(cont.message, "Continue exactly where you left off.", "the limit-pause card sends the shared restart message")
@@ -54,7 +54,7 @@ test("the provider-fault Retry and limit-pause Continue both send through the ea
     // The two deliveryIds are distinct — each click mints its own ledger entry.
     assert.notEqual(retry.deliveryId, cont.deliveryId)
 
-    await page.waitForFunction(() => /Retrying|Continuing/.test(document.body.innerText), { timeout: 5_000 })
+    await page.waitForFunction(() => /Continuing/.test(document.body.innerText), { timeout: 5_000 })
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
