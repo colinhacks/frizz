@@ -259,6 +259,8 @@ export interface ThreadTimerDetail {
 
 export interface RpcCallOpts {
   signal?: AbortSignal
+  /** A write sent as the page goes away: the browser finishes it after the page is gone. */
+  keepalive?: boolean
 }
 
 export interface Api {
@@ -525,7 +527,7 @@ export interface Api {
   accountLoginStart(input: AccountLoginStartInput): Promise<AccountLoginStatus>
   accountLoginStatus(input: AccountLoginAttemptInput, opts?: RpcCallOpts): Promise<AccountLoginStatus | null>
   accountLoginSubmit(input: AccountLoginSubmitInput): Promise<AccountLoginSubmitResult>
-  accountLoginCancel(input: AccountLoginAttemptInput): Promise<Record<never, never>>
+  accountLoginCancel(input: AccountLoginAttemptInput, opts?: RpcCallOpts): Promise<Record<never, never>>
   // Machine-scoped: the registry is one file, so the grid reads the same from every project.
   // Which project owns a thread slug. Every URL from the per-project era is unprefixed, so a
   // bookmark that named its project by PORT now resolves against whichever project launched the

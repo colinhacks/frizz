@@ -157,11 +157,24 @@ export function SignInModal({
 
   // Leaving the card (Cancel, Escape, the thread or page going away) ends a sign-in still in flight, so
   // no CLI outlives the card waiting on a code nobody will paste. Refs, so the cleanup sees the last values.
-  const live = useRef<{ attemptId: string | null; phase: string }>({ attemptId: null, phase })
-  live.current = { attemptId, phase }
-  useEffect(() => () => {
-    const { attemptId: id, phase: last } = live.current
-    if (id && last !== "succeeded" && last !== "failed") void rpc.accountLoginCancel({ attemptId: id }).catch(() => {})
+  // The server counts the cards holding an attempt, so each card lets go once, and a tab that closes lets
+  // go too: React unmounts nothing then, so `pagehide` sends it, kept alive past the page. A page the
+  // browser keeps for Back (`persisted`) still holds it.
+  const live = useRef<{ attemptId: string | null; phase: string; released: string | null }>({ attemptId: null, phase, released: null })
+  live.current = { ...live.current, attemptId, phase }
+  useEffect(() => {
+    const release = (keepalive: boolean) => {
+      const { attemptId: id, phase: last, released } = live.current
+      if (!id || released === id || last === "succeeded" || last === "failed") return
+      live.current.released = id
+      void rpc.accountLoginCancel({ attemptId: id }, { keepalive }).catch(() => {})
+    }
+    const onPageHide = (event: PageTransitionEvent) => { if (!event.persisted) release(true) }
+    window.addEventListener("pagehide", onPageHide)
+    return () => {
+      window.removeEventListener("pagehide", onPageHide)
+      release(false)
+    }
   }, [])
 
   const submit = useMutation({

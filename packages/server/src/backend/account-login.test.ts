@@ -2,7 +2,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import type { AccountLoginStatus } from "@frizz/shared"
 import { createAccountLogin, lastMeaningfulLine, loginEnvironment, signInUrlFrom } from "./account-login.ts"
 
@@ -58,7 +58,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (process.env.FAKE_REQUESTS) fs.appendFileSync(process.env.FAKE_REQUESTS, url.pathname + "\\n")
       if (url.pathname === "/success") {
         res.writeHead(200, { "content-type": "text/html" }); res.end("Signed in")
-        send({ method: "account/login/completed", params: { loginId: "login-1", success: true, error: null } })
+        // FAKE_NO_COMPLETION: a Codex that saves its credential and never says so.
+        if (!process.env.FAKE_NO_COMPLETION) send({ method: "account/login/completed", params: { loginId: "login-1", success: true, error: null } })
         // Real Codex may report completion a beat before its credential is on disk: write it late, or never.
         const delay = process.env.FAKE_AUTH_DELAY_MS ?? "300"
         if (delay !== "never") setTimeout(() => {
@@ -247,6 +248,29 @@ test("Codex: the app-server's address, then a pasted callback replayed to its li
   assert.equal(taken.error, undefined)
   const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
   assert.equal(done?.phase, "succeeded")
+})
+
+test("Codex: a credential saved with no completion message still signs the card in", async (t) => {
+  const f = fixture(t, { FAKE_NO_COMPLETION: "1" })
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+})
+
+test("Codex: an explicit relative path to the CLI is relative to where Frizz runs", async (t) => {
+  const f = fixture(t)
+  // Run from the fake's own folder, where `./codex` names it and the home folder holds no such file.
+  const launchedFrom = process.cwd()
+  t.after(() => process.chdir(launchedFrom))
+  process.chdir(dirname(f.codexBin))
+  const { attemptId } = f.login.start("codex", { codexBin: "./codex" })
+  const settled = await until(() => f.login.status(attemptId), (s) => s?.phase !== "starting", "the address")
+  process.chdir(launchedFrom)
+  assert.equal(settled?.phase, "waiting", settled?.detail)
 })
 
 test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {

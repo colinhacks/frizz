@@ -9,7 +9,7 @@ import { FRIZZ_CODEX_CLIENT_NAME } from "./types.ts"
 import { readCodexAuthState } from "./auth-status.ts"
 import { ensureRuntime, isRuntimeDeferred } from "../runtime-deferral.ts"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { readFileSync } from "node:fs"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
 import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from "../loopback-callback.ts"
@@ -246,7 +246,10 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
 
   function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv): void {
     const codex = resolveCodexExecutable(codexBin, { env })
-    const child = spawn(codex.file, [...codex.args, "app-server"], {
+    // An explicit relative path is relative to where Frizz runs, so anchor it before the child moves to
+    // the home folder.
+    const file = /[\\/]/u.test(codex.file) && !isAbsolute(codex.file) ? resolve(codex.file) : codex.file
+    const child = spawn(file, [...codex.args, "app-server"], {
       env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
