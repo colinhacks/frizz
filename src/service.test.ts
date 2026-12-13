@@ -123,6 +123,7 @@ test("the service starts its launcher where install was given, and in home other
   assert.match(systemdUnit({ ...spec, workingDirectory: spec.home }), /^WorkingDirectory=%h$/mu);
   // systemd would trim the space or read the backslash as a continuation, so these are refused.
   for (const dir of ["/Users/a/app ", "/Users/a/app\\", "/Users/a/a\npp"]) assert.throws(() => systemdUnit({ ...spec, workingDirectory: dir }));
+  assert.match(systemdUnit({ ...spec, workingDirectory: "/Users/a/app\u00a0" }), /^WorkingDirectory=\/Users\/a\/app\u00a0$/mu);
   assert.doesNotMatch(windowsLauncherScript(spec), /CurrentDirectory/u);
   const script = windowsLauncherScript({ ...spec, workingDirectory: "C:\\Users\\a\\my \"app\"" });
   // Set before the launcher runs, which inherits it.
