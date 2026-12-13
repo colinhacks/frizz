@@ -1436,6 +1436,20 @@ export function isClaudeAuthErrorText(text: string): boolean {
   return /\b401\b/.test(text) && /authenticat|credential|OAuth/i.test(text)
 }
 
+// IS THIS RECORD CLAUDE REFUSING THE SIGN-IN? What raises authFault, and so the sign-in card. Only a
+// synthetic API-error record qualifies, so quoted or user-written text never does.
+// Claude stamps the category on the record itself, `error: "authentication_failed"`, and that is read
+// first: an expired login that cannot be renewed reads "Failed to authenticate: this login reached its
+// time limit…", with no 401 and no "/login" in it, and drew as plain text with no way to continue
+// until the category was read (Claude Code 2.1.346). The text match stays for builds that wrote the
+// 401 line without a category.
+export function isClaudeAuthErrorRecord(rec: { isApiErrorMessage?: boolean; error?: unknown; message?: { content?: unknown } }): boolean {
+  if (rec.isApiErrorMessage !== true) return false
+  if (rec.error === "authentication_failed") return true
+  const text = allTextBlocks(rec.message?.content)
+  return text !== undefined && isClaudeAuthErrorText(text)
+}
+
 // A PLACEHOLDER NOBODY WROTE: Claude Code's `model: "<synthetic>"` assistant record that is NOT an API
 // error. The one it writes is "No response requested.", on a cold resume, just ahead of the message it
 // was resumed to deliver (17 on this Mac, Claude Code 2.1.270–2.1.318, and no other text). It is not the
@@ -3237,13 +3251,13 @@ export function applyRecord(state: TailState, rec: Record): void {
       noteQuestionFences(state, typeof rec.timestamp === "string" ? rec.timestamp : undefined, allTextBlocks(rec.message?.content))
     }
     // Runtime auth classifier (claude-auth plan): claude records a rejected credential as a SYNTHETIC
-    // assistant record (isApiErrorMessage:true, model "<synthetic>") whose text is the 401/login
-    // recovery line. Keying on the synthetic flag makes user-authored or quoted "401" text
-    // structurally unable to trigger the fault; the text conjunction keeps other API errors
-    // (overloaded, rate-limit) from reading as auth. A later REAL assistant text clears it —
-    // a genuine response is proof the credential works again.
+    // assistant record (isApiErrorMessage:true, model "<synthetic>") categorized
+    // `authentication_failed` or carrying the 401/login recovery line (isClaudeAuthErrorRecord).
+    // Keying on the synthetic flag makes user-authored or quoted "401" text structurally unable to
+    // trigger the fault, and other API errors (overloaded, rate-limit) never read as auth. A later
+    // REAL assistant text clears it — a genuine response is proof the credential works again.
     if (rec.isApiErrorMessage === true) {
-      if (raw !== undefined && isClaudeAuthErrorText(raw)) state.authFault = "authentication_rejected"
+      if (isClaudeAuthErrorRecord(rec)) state.authFault = "authentication_rejected"
     } else if (raw !== undefined) {
       state.authFault = undefined
     }
