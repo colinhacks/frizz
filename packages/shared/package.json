@@ -8,6 +8,7 @@
     "./attachments": "./src/attachments.ts",
     "./boot-view": "./src/boot-view.ts",
     "./claim": "./src/claim.ts",
+    "./local-file-kind": "./src/local-file-kind.ts",
     "./local-image-widths": "./src/local-image-widths.ts",
     "./relay-protocol": "./src/relay-protocol.ts",
     "./routes": "./src/routes.ts",
