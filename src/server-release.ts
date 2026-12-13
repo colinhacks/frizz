@@ -671,16 +671,22 @@ export class ServerReleaseStore {
 
   /**
    * The release a probation last went back from, while it is still newer than `active`, the version
-   * serving now; otherwise undefined (none, an unreadable file). Once `active` has reached or passed it
-   * (a newer update committed, a launcher that started on a newer release) the rejection is over and
-   * its file goes: kept, it would tell the board an update was undone for every launch after.
+   * serving now; otherwise undefined (none, an unreadable file, or one `active` has reached or passed).
+   * Only a read: the file goes when a release at or past it is committed (endRejectionAt), never on a
+   * launch whose newer release may still fail to start and leave the older selection serving.
    */
   rejectedVersion(active: string): string | undefined {
     let version: unknown;
     try { version = record(readJson(this.rejection)).version; } catch { return undefined; }
-    if (typeof version === "string" && VERSION.test(version) && (compareReleaseVersions(version, active) ?? 0) > 0) return version;
-    try { rmSync(this.rejection, { force: true }); } catch { /* read again, and dropped again, next launch */ }
-    return undefined;
+    return typeof version === "string" && VERSION.test(version) && (compareReleaseVersions(version, active) ?? 0) > 0 ? version : undefined;
+  }
+
+  /**
+   * End the saved rejection once `committed`, a release just committed, has reached or passed it: kept,
+   * it would tell the board an update was undone for every launch after.
+   */
+  endRejectionAt(committed: string): void {
+    if (existsSync(this.rejection) && this.rejectedVersion(committed) === undefined) rmSync(this.rejection, { force: true });
   }
 
   private sweeping: Promise<GenerationSweep> | undefined;

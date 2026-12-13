@@ -582,7 +582,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   if (resumed) endProbationAt(resumed.until, active.id);
   // A release this launcher's probation went back from. It is not offered or installed again: it would
   // only stop the same way. Saved, so starting Frizz again does not offer it once more, until a
-  // release at or past it serves (ServerReleaseStore.rejectedVersion).
+  // release at or past it is committed (ServerReleaseStore.endRejectionAt).
   let rejected: string | undefined = store.rejectedVersion(active.version);
   // What an update is downloading while the release before it still serves, for the board's update
   // button (dev-supervisor.ts updateProgress). Undefined outside that download.
@@ -824,6 +824,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       endProbationAt(startedAt + UPDATE_PROBATION_MS, active.id);
       // A newer release than the one gone back from now serves, so the board stops saying an update was undone.
       rejected = store.rejectedVersion(active.version);
+      try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }
       updateAvailable = false;
       updateVersion = undefined;
       sweepOldReleases();
@@ -931,6 +932,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
   store.commit(active);
+  try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }
   sweepOldReleases();
   // In the log as well as on the terminal: a run log opens with the launcher's version and went on to
   // serve whatever the store selected without ever naming it.

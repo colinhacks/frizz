@@ -722,7 +722,7 @@ test("a launcher resumes what is left of a probation, and nothing of one that ha
   assert.deepEqual(resumeProbation(saved, 500_000, minutes), { until: 500_000 + minutes });
 });
 
-test("a release a probation went back from stays rejected until a release at or past it serves", async (t) => {
+test("a release a probation went back from stays rejected until a release at or past it is committed", async (t) => {
   const { store, installer, roots } = setup(t);
   assert.equal(store.rejectedVersion("1.0.0"), undefined);
   store.reject("1.1.0");
@@ -730,11 +730,13 @@ test("a release a probation went back from stays rejected until a release at or 
   store.reject("1.2.0");
   assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "the release gone back from last");
   assert.throws(() => store.reject("latest"));
-  assert.equal(store.rejectedVersion("1.3.0"), undefined, "a newer release serving ends the rejection");
-  assert.equal(existsSync(store.rejection), false);
-  assert.equal(store.rejectedVersion("1.0.0"), undefined, "and it stays ended");
-  store.reject("1.2.0");
-  assert.equal(store.rejectedVersion("1.2.0"), undefined, "the rejected release itself serving ends it too");
+  assert.equal(store.rejectedVersion("1.3.0"), undefined, "a newer release serving is past it");
+  assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "but only committing it ends the rejection: that start may still fail");
+  store.endRejectionAt("1.1.0");
+  assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "an older commit leaves it");
+  store.endRejectionAt("1.2.0");
+  assert.equal(existsSync(store.rejection), false, "the rejected release itself committed ends it");
+  assert.equal(store.rejectedVersion("1.0.0"), undefined);
   writeFileSync(store.rejection, "{");
   assert.equal(store.rejectedVersion("1.0.0"), undefined);
 });
