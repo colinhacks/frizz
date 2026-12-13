@@ -84,6 +84,16 @@ test("the saved list survives a restart, keeps no usable token, and is private t
         chmodSync(dir, 0o700)
       }
       assert.equal(fileShareDirectory(path).resolve(minted.token)?.id, minted.id)
+
+      // A list that cannot be read is not an empty one: a mint must not save itself alone over every link.
+      chmodSync(path, 0o000)
+      try {
+        assert.throws(() => fileShareDirectory(path).mint("/c.html", HOUR))
+        assert.throws(() => fileShareDirectory(path).revoke(minted.id))
+      } finally {
+        chmodSync(path, 0o600)
+      }
+      assert.equal(fileShareDirectory(path).resolve(minted.token)?.id, minted.id)
     }
 
     writeFileSync(path, "{not json")

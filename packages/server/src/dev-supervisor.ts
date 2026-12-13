@@ -623,8 +623,8 @@ class Supervisor implements DevSupervisor {
   private stopping: ChildProcess | null = null
   private childPort: number | undefined
   /**
-   * What the last ready child said about share links: undefined until one has. Kept through a restart,
-   * whose next server is the same one, so a visitor meanwhile hears "try again" rather than "no such link".
+   * What the current child said about share links in its ready message: undefined from its spawn until
+   * then, so a visitor hears "try again" while it starts and is never handed to a server from before them.
    */
   private childShares: boolean | undefined
   private browserRestart: Promise<RestartResult> | null = null
@@ -1498,6 +1498,8 @@ class Supervisor implements DevSupervisor {
       if (options.updateCandidate) this.updateCandidate = child
       this.childPort = privatePort
       this.boot = null
+      // Whatever the last server said, this one has not spoken yet, and it may be older (a rollback).
+      this.childShares = undefined
       let started = false
       let ownershipRejected = false
       let spawnSettled = false

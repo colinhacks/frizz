@@ -1396,8 +1396,8 @@ export class RestartSupervisorProxy {
   /**
    * `GET`/`HEAD /s/<token>` to the server, which keeps the links and judges the token. Never to a server
    * that did not say it answers there: one from before share links would answer with its app. The
-   * visitor's cookie and credentials stay here, so a signed-in visitor's session never rides along to a
-   * route no session gates.
+   * visitor's cookie and credentials stay here, so nothing the server could act on rides along to a route
+   * no session gates; the caller stamp still names a signed-in visitor's session, for the audit record.
    */
   private forwardShare(req: IncomingMessage, res: ServerResponse): void {
     const childPort = this.options.childPort()
@@ -1418,7 +1418,9 @@ export class RestartSupervisorProxy {
     delete headers.authorization
     const upstream = requestHttp({ host: "127.0.0.1", port: childPort, method: req.method, path: req.url, headers }, (upstreamResponse) => {
       res.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers)
-      upstreamResponse.pipe(res)
+      // An answer the server cut short drops the visitor's connection too, rather than leaving it open on
+      // the length it promised.
+      pipeline(upstreamResponse, res, () => undefined)
     })
     res.once("close", () => upstream.destroy())
     upstream.once("error", () => {

@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto"
 import { closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { basename, dirname, isAbsolute, join } from "node:path"
-import { pipeline } from "node:stream"
 import { HTML_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared"
 import { writePrivateAtomic } from "./access-codes.ts"
 import { CALLER_HEADER, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog } from "./audit.ts"
@@ -155,17 +154,26 @@ export function sharesPathForStateDir(stateDir: string): string {
  */
 export function fileShareDirectory(path: string, now: () => number = Date.now): ShareDirectory {
   const load = (): ShareRecord[] => {
+    let text: string
     try {
-      const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown
-      // A hand-edited or truncated file means no links, which fails closed: every link 404s.
-      if (!Array.isArray(parsed)) return []
-      return parsed.filter((r): r is ShareRecord =>
-        !!r && typeof r.id === "string" && typeof r.tokenHash === "string" && typeof r.path === "string"
-        && typeof r.createdAt === "number" && typeof r.expiresAt === "number")
-    } catch {
-      // Missing until the first link.
-      return []
+      text = readFileSync(path, "utf8")
+    } catch (error) {
+      // Missing until the first link. Any other failure is thrown, never read as "no links": a mint would
+      // then save the new link alone and end every other one, and a revoke would miss a live link.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+      throw error
     }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      parsed = undefined
+    }
+    // A hand-edited or truncated file means no links, which fails closed: every link 404s.
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((r): r is ShareRecord =>
+      !!r && typeof r.id === "string" && typeof r.tokenHash === "string" && typeof r.path === "string"
+      && typeof r.createdAt === "number" && typeof r.expiresAt === "number")
   }
   // Unlike sessions.json, a failed write is an error the caller sees: a revocation that never reached the
   // disk would bring the link back at the next start, while the person who revoked it was told it was gone.
@@ -239,13 +247,17 @@ export function shareablePath(rawPath: string, projectDirs: readonly string[]): 
  * The open refuses a symlink where the file was (O_NOFOLLOW), and the descriptor is compared with the
  * path's own entry (lstat), never with where a symlink leads: compared with `stat`, a path swapped to a
  * symlink at the open and back before the re-check served the key it pointed at, 3 times in 400 tries.
+ * It does not wait on a FIFO swapped in at the open (O_NONBLOCK), which would hold the server for every
+ * project; the `isFile` check then refuses it. A FOLDER above the file swapped to a symlink and back can
+ * still slip past, about once in 20,000 opens, and only for a process that can write in the project, which
+ * could as well copy any file it reads there and share the copy.
  */
 export function openShare(record: ShareRecord, projectDirs: readonly string[]): { file: ServedLocalFile; fd: number } | undefined {
   const checked = shareablePath(record.path, projectDirs)
   if (!("path" in checked) || checked.path !== record.path) return undefined
   let fd: number
   try {
-    fd = openSync(checked.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    fd = openSync(checked.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
   } catch {
     return undefined
   }
@@ -294,9 +306,10 @@ export function serveShare(
   token: string,
   options: { shares: ShareDirectory; projectDirs: () => readonly string[]; audit: AuditLog | undefined },
 ): void {
-  const record = options.shares.resolve(token)
+  let record: ShareRecord | undefined
   let opened
   try {
+    record = options.shares.resolve(token)
     opened = record && openShare(record, options.projectDirs())
   } catch {
     opened = undefined
@@ -307,6 +320,7 @@ export function serveShare(
     return
   }
   const { file, fd } = opened
+  const share = record.id
   const headers = shareHeaders(file)
   if (etagMatches(firstHeader(req.headers["if-none-match"]), file.etag)) {
     closeSync(fd)
@@ -325,7 +339,7 @@ export function serveShare(
       action: "shareOpen",
       outcome: "ok",
       project: { id: null, dir: null },
-      detail: { share: record.id },
+      detail: { share },
     })))
   }
   res.writeHead(200, headers)
@@ -335,8 +349,14 @@ export function serveShare(
     return
   }
   // From the descriptor openShare checked, never the path again, and bounded at the size the headers
-  // promised, so a file still being written cannot overrun its length. The stream closes the descriptor.
-  pipeline(createReadStream("", { fd, start: 0, end: file.size - 1 }), res, () => undefined)
+  // promised, so a file still being written cannot overrun its length. One cut short while it streams
+  // drops the connection, so the visitor's browser fails at once rather than waiting on bytes that will
+  // never come. The stream closes the descriptor.
+  const body = createReadStream("", { fd, start: 0, end: file.size - 1 })
+  body.pipe(res, { end: false })
+  body.once("end", () => body.bytesRead < file.size ? res.destroy() : res.end())
+  body.once("error", () => res.destroy())
+  res.once("close", () => body.destroy())
 }
 
 function firstHeader(value: string | string[] | undefined): string | undefined {
