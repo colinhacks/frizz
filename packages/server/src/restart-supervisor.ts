@@ -45,9 +45,8 @@ import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, refuseOrigin, shareGonePage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
-import { localFileHeaders } from "./local-file.ts"
-import { DEFAULT_SHARE_TTL_MS, memoryShareDirectory, servedShare, SHARE_ROUTE, shareablePath, type ShareDirectory } from "./share-links.ts"
-import { createReadStream } from "node:fs"
+import { DEFAULT_SHARE_TTL_MS, memoryShareDirectory, openShare, SHARE_ROUTE, shareablePath, shareHeaders, type ShareDirectory } from "./share-links.ts"
+import { closeSync, createReadStream } from "node:fs"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
@@ -906,7 +905,13 @@ export class RestartSupervisorProxy {
       }
       const body = await readJsonBody(req)
       if (typeof body?.revoke === "string") {
-        const revoked = this.shares.revoke(body.revoke)
+        let revoked
+        try {
+          revoked = this.shares.revoke(body.revoke)
+        } catch (error) {
+          responseJson(res, 500, { error: `the revocation could not be saved, so the link still works: ${(error as Error).message}` })
+          return
+        }
         if (revoked) this.auditSupervisorEvent(req, "shareRevoke", "ok", { share: body.revoke })
         responseJson(res, revoked ? 200 : 404, revoked ? { revoked: body.revoke } : { error: `no live share link has the id ${body.revoke}` })
         return
@@ -930,7 +935,9 @@ export class RestartSupervisorProxy {
       try {
         minted = this.shares.mint(shareable.path, ttlMs)
       } catch (error) {
-        responseJson(res, 400, { error: (error as Error).message })
+        // A bad duration is the caller's; a link that could not be saved is this machine's.
+        const status = error instanceof RangeError ? 400 : 500
+        responseJson(res, status, { error: status === 400 ? (error as Error).message : `the link could not be saved: ${(error as Error).message}` })
         return
       }
       const { token, ...share } = minted
@@ -1356,20 +1363,21 @@ export class RestartSupervisorProxy {
   /** `/s/<token>`: the shared file as it is now, or one 404 for every way a link can open nothing. */
   private serveShare(req: IncomingMessage, res: ServerResponse, token: string): void {
     const record = this.shares.resolve(token)
-    let file
+    let opened
     try {
-      file = record && servedShare(record, this.options.shareHome)
+      opened = record && openShare(record, this.options.shareHome)
     } catch {
-      file = undefined
+      opened = undefined
     }
-    if (!record || !file) {
+    if (!record || !opened) {
       res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex", ...DOCUMENT_ISOLATION_HEADERS })
       res.end(req.method === "HEAD" ? undefined : shareGonePage())
       return
     }
-    // Every shared answer keeps the link out of a Referer and out of a search index, whatever the file is.
-    const headers: Record<string, string> = { ...localFileHeaders(file), "referrer-policy": "no-referrer", "x-robots-tag": "noindex" }
+    const { file, fd } = opened
+    const headers = shareHeaders(file)
     if (etagMatches(req.headers["if-none-match"], file.etag)) {
+      closeSync(fd)
       const { "content-length": _length, ...unchanged } = headers
       res.writeHead(304, unchanged)
       res.end()
@@ -1378,11 +1386,13 @@ export class RestartSupervisorProxy {
     if (req.method === "GET") this.auditSupervisorEvent(req, "shareOpen", "ok", { share: record.id })
     res.writeHead(200, headers)
     if (req.method === "HEAD" || file.size === 0) {
+      closeSync(fd)
       res.end()
       return
     }
-    // Bounded at the size the headers promised, so a file still being written cannot overrun its length.
-    pipeline(createReadStream(file.path, { start: 0, end: file.size - 1 }), res, () => undefined)
+    // From the descriptor openShare checked, never the path again, and bounded at the size the headers
+    // promised, so a file still being written cannot overrun its length. The stream closes the descriptor.
+    pipeline(createReadStream("", { fd, start: 0, end: file.size - 1 }), res, () => undefined)
   }
 
   private handle(req: IncomingMessage, res: ServerResponse): void {

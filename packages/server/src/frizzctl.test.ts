@@ -115,9 +115,9 @@ async function fakeFrizz(answer: (procedure: string, body: any) => { status?: nu
   // reads its project id off that path.
   const stateDir = join(mkdtempSync(join(tmpdir(), "frizzctl-root-")), "projects", "proj-1")
   mkdirSync(stateDir, { recursive: true })
-  writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port }))
+  writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port, pid: process.pid }))
   // The launcher in front of it, which `share` talks to: the same fake, so every call is counted in one place.
-  writeFileSync(join(stateDir, "dev-supervisor.lock"), JSON.stringify({ port, pid: process.pid }))
+  writeFileSync(join(stateDir, "dev-supervisor.lock"), JSON.stringify({ port, pid: process.pid, childPid: process.pid }))
   return { port, seen, stateDir, close: () => { http.close(); http.closeAllConnections() } }
 }
 
@@ -1476,12 +1476,27 @@ test("`share` talks to the launcher that forked the running server, never to the
     assert.deepEqual(launcher.seen.map((s) => s.url), ["/_frizz/control/shares"])
     assert.deepEqual(server.seen, [])
 
-    // A launcher lock naming some other server is not this server's launcher.
+    // The path goes as given, a trailing space included, and the lifetime reads back without rounding.
+    const minted = await run(["share", "report ", "--for", "90m"], { env: worker(server) })
+    assert.equal(minted.code, 0, minted.stderr)
+    assert.match(launcher.seen[1]!.body.path, /report $/)
+    assert.equal(launcher.seen[1]!.body.ttlMs, 90 * 60_000)
+    // A second word is `revoke`'s alone: `share report draft` must not quietly share `report`.
+    const extra = await run(["share", "report", "draft"], { env: worker(server) })
+    assert.notEqual(extra.code, 0)
+    assert.equal(launcher.seen.length, 2)
+
+    // A launcher lock naming some other server is not this server's launcher, and neither is one where
+    // no process is named on either side.
     writeFileSync(launcherLock, JSON.stringify({ port: launcher.port, pid: process.pid, childPid: process.pid + 1 }))
     const stale = await run(["share", "list"], { env: worker(server) })
     assert.equal(stale.code, 1)
     assert.match(stale.stderr, /dev-supervisor\.lock/)
-    assert.equal(launcher.seen.length, 1)
+    writeFileSync(join(server.stateDir, "server.lock"), JSON.stringify({ port: server.port }))
+    writeFileSync(launcherLock, JSON.stringify({ port: launcher.port }))
+    const unnamed = await run(["share", "list"], { env: worker(server) })
+    assert.equal(unnamed.code, 1)
+    assert.equal(launcher.seen.length, 2)
   } finally {
     server.close()
     launcher.close()

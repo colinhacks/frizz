@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, servedShare, shareablePath } from "./share-links.ts"
+import { HTML_PAGE_CSP } from "./local-file.ts"
+import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, SHARE_PAGE_CSP, shareablePath, type ShareRecord } from "./share-links.ts"
 
 const HOUR = 60 * 60_000
 
@@ -56,6 +57,21 @@ test("the saved list survives a restart, keeps no usable token, and is private t
     assert.equal(statSync(join(dir, "shares.json")).mode & 0o777, 0o600)
     assert.equal(fileShareDirectory(dir).resolve(minted.token)?.id, minted.id)
 
+    // A revocation the disk refused is reported, and the link keeps working rather than coming back later.
+    if (process.getuid?.() !== 0) {
+      chmodSync(dir, 0o500)
+      try {
+        const shares = fileShareDirectory(dir)
+        assert.throws(() => shares.revoke(minted.id))
+        assert.equal(shares.resolve(minted.token)?.id, minted.id, "a revocation that was not saved is not applied")
+        assert.throws(() => shares.mint("/b.html", HOUR), "a link that could not be saved is not handed out")
+        assert.deepEqual(shares.list().map((s) => s.id), [minted.id])
+      } finally {
+        chmodSync(dir, 0o700)
+      }
+      assert.equal(fileShareDirectory(dir).resolve(minted.token)?.id, minted.id)
+    }
+
     writeFileSync(join(dir, "shares.json"), "{not json")
     assert.equal(fileShareDirectory(dir).resolve(minted.token), undefined, "an unreadable file opens nothing")
   } finally {
@@ -69,6 +85,11 @@ test("only an ordinary file under the home folder can be shared, never one that 
   try {
     const page = h.file("git/app/plans/proto.html")
     assert.deepEqual(shareablePath(page, h.dir), { path: page })
+    // The path as given, never trimmed: these are two files.
+    const report = h.file("git/app/report")
+    const spaced = h.file("git/app/report ")
+    assert.deepEqual(shareablePath(spaced, h.dir), { path: spaced })
+    assert.deepEqual(shareablePath(report, h.dir), { path: report })
     // Where workers write their prototypes, under a project's own dot-folder.
     const scratch = h.file("git/app/.frizz/threads/abc/proto.html")
     assert.deepEqual(shareablePath(scratch, h.dir), { path: scratch })
@@ -103,20 +124,35 @@ test("a link stops opening its file once the file is gone or its path leads some
   const h = home()
   try {
     const page = h.file("plans/proto.html", "<h1>v1</h1>")
-    const record = memoryShareDirectory().mint(page, HOUR)
-    const served = servedShare({ ...record, tokenHash: "" }, h.dir)
-    assert.equal(served?.html, true)
-    assert.equal(served?.size, "<h1>v1</h1>".length)
+    const minted = memoryShareDirectory().mint(page, HOUR)
+    const record: ShareRecord = { ...minted, tokenHash: "" }
+    const opened = openShare(record, h.dir)
+    assert.equal(opened?.file.html, true)
+    assert.equal(opened?.file.size, "<h1>v1</h1>".length)
+    // What gets served is the descriptor that was checked: a later swap of the path cannot change it.
+    unlinkSync(page)
+    writeFileSync(page, "<h1>swapped in</h1>")
+    assert.equal(readFileSync(opened!.fd, "utf8"), "<h1>v1</h1>")
+    closeSync(opened!.fd)
 
     // A path swapped for a symlink to another file is not the file that was shared.
     const other = h.file("plans/other.html")
     unlinkSync(page)
     symlinkSync(other, page)
-    assert.equal(servedShare({ ...record, tokenHash: "" }, h.dir), undefined)
+    assert.equal(openShare(record, h.dir), undefined)
 
     unlinkSync(page)
-    assert.equal(servedShare({ ...record, tokenHash: "" }, h.dir), undefined)
+    assert.equal(openShare(record, h.dir), undefined)
   } finally {
     h.done()
   }
+})
+
+test("a shared page loads nothing from the network, unlike the board's own preview of it", () => {
+  assert.match(HTML_PAGE_CSP, /default-src https:/, "the board's preview allows a CDN; if that changed, this test is out of date")
+  assert.doesNotMatch(SHARE_PAGE_CSP, /https:|http:|\*/)
+  assert.match(SHARE_PAGE_CSP, /^sandbox allow-scripts /)
+  assert.doesNotMatch(SHARE_PAGE_CSP, /allow-same-origin/)
+  assert.match(SHARE_PAGE_CSP, /connect-src 'none'/)
+  assert.match(SHARE_PAGE_CSP, /default-src data: blob: 'unsafe-inline' 'unsafe-eval'/)
 })

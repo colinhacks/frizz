@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto"
-import { readFileSync, realpathSync, statSync } from "node:fs"
+import { closeSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { HTML_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared/local-file-kind"
 import { writePrivateAtomic } from "./access-codes.ts"
 import { frizzRoots } from "./frizz-paths.ts"
-import { isUnderRoot, localFileEtag, type ServedLocalFile } from "./local-file.ts"
+import { HTML_PAGE_CSP, isUnderRoot, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
 import { normalizeLocalPath } from "./local-path.ts"
 import { refusedSegment } from "./remote-reads.ts"
 
@@ -30,8 +30,21 @@ import { refusedSegment } from "./remote-reads.ts"
 //     through the relay must not be able to publish files from this disk.
 //
 // What a link shows is the file as it is NOW, so a worker that rewrites the page updates it for everyone
-// holding the link. The HTML is served under the same sandbox as the board's own `/local-file`
-// (local-file.ts HTML_PAGE_CSP): scripts run, but with an opaque origin and no network.
+// holding the link. The HTML is served under the board's own `/local-file` sandbox, made stricter: see
+// SHARE_PAGE_CSP.
+
+/**
+ * The board's sandbox for a local HTML page (local-file.ts HTML_PAGE_CSP), less its `https:` allowance.
+ * On the board that allowance lets a mockup pull a font or a library from a CDN, and the page can reach
+ * nothing of the board's. A shared page is different: a script it loaded from anywhere would run inside
+ * it and could read the page and its own address, which IS the link. So a shared page loads nothing from
+ * the network at all, only what it carries inline (`data:`, `blob:`, inline script and style), which is
+ * how workers write prototypes anyway. Navigation is left as the board's policy has it: a link or a
+ * popup the page opens still goes where it points.
+ */
+export const SHARE_PAGE_CSP = HTML_PAGE_CSP.split("; ")
+  .map((directive) => directive.startsWith("default-src ") ? directive.split(" ").filter((source) => source !== "https:").join(" ") : directive)
+  .join("; ")
 
 export const SHARE_ROUTE = /^\/s\/([A-Za-z0-9_-]{43})$/
 export const MAX_SHARE_TTL_MS = 30 * 24 * 60 * 60_000
@@ -57,10 +70,12 @@ export interface MintedShare extends ShareView {
 }
 
 export interface ShareDirectory {
+  /** Throws when the link could not be saved: a link that would die at the next restart is not printed. */
   mint(path: string, ttlMs: number): MintedShare
   /** The live record a token opens, or undefined: unknown, expired and revoked all look the same. */
   resolve(token: string): ShareRecord | undefined
   list(): ShareView[]
+  /** Throws when the revocation could not be saved, so a link is never reported dead while a restart would revive it. */
   revoke(id: string): boolean
 }
 
@@ -70,17 +85,18 @@ function hashToken(token: string): string {
 
 const view = ({ tokenHash: _hash, ...rest }: ShareRecord): ShareView => rest
 
-export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: () => number = Date.now, onChange?: (records: readonly ShareRecord[]) => void): ShareDirectory {
+/** `save` is handed the whole next list and throws if it could not keep it; the change is applied only after. */
+export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: () => number = Date.now, save?: (records: readonly ShareRecord[]) => void): ShareDirectory {
   let records = [...initial]
   const live = () => records.filter((r) => r.expiresAt > now())
-  const changed = () => {
-    records = live()
-    onChange?.(records)
+  const commit = (next: ShareRecord[]) => {
+    save?.(next)
+    records = next
   }
   return {
     mint(path, ttlMs) {
-      if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new Error("a share link needs a duration")
-      if (ttlMs > MAX_SHARE_TTL_MS) throw new Error("a share link lasts at most 30 days")
+      if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new RangeError("a share link needs a duration")
+      if (ttlMs > MAX_SHARE_TTL_MS) throw new RangeError("a share link lasts at most 30 days")
       const token = randomBytes(TOKEN_BYTES).toString("base64url")
       const createdAt = now()
       const record: ShareRecord = {
@@ -90,8 +106,7 @@ export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: 
         createdAt,
         expiresAt: createdAt + ttlMs,
       }
-      records.push(record)
-      changed()
+      commit([...live(), record])
       return { ...view(record), token }
     },
     resolve(token) {
@@ -101,10 +116,8 @@ export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: 
     },
     list: () => live().map(view),
     revoke(id) {
-      const before = records.length
-      records = records.filter((r) => r.id !== id)
-      if (records.length === before) return false
-      changed()
+      if (!records.some((r) => r.id === id)) return false
+      commit(live().filter((r) => r.id !== id))
       return true
     },
   }
@@ -125,14 +138,9 @@ export function fileShareDirectory(stateDir: string, now: () => number = Date.no
   } catch {
     // Missing on first run.
   }
-  return memoryShareDirectory(records, now, (next) => {
-    try {
-      writePrivateAtomic(path, JSON.stringify(next))
-    } catch (error) {
-      // A link whose record never reached the disk stops working at the next start, which fails closed.
-      if (process.env.FRIZZ_DEBUG_SESSIONS) console.error("[shares] flush failed:", error)
-    }
-  })
+  // Unlike sessions.json, a failed write is an error the caller sees: a revocation that never reached the
+  // disk would bring the link back at the next start, while the person who revoked it was told it was gone.
+  return memoryShareDirectory(records, now, (next) => writePrivateAtomic(path, JSON.stringify(next)))
 }
 
 function realOrNull(path: string): string | null {
@@ -155,7 +163,8 @@ function refusedUnder(root: string, path: string): boolean {
  * minting the link; a visitor only ever sees the 404.
  */
 export function shareablePath(rawPath: string, home = homedir()): { path: string } | { error: string } {
-  const asked = normalizeLocalPath(rawPath.trim())
+  // Not trimmed: `report` and `report ` are two files, and the one asked for is the one shared.
+  const asked = normalizeLocalPath(rawPath)
   if (!isAbsolute(asked)) return { error: "give the file's absolute path" }
   const real = realOrNull(asked)
   if (!real) return { error: `no file at ${asked}` }
@@ -178,17 +187,46 @@ export function shareablePath(rawPath: string, home = homedir()): { path: string
   return { path: real }
 }
 
-/** The file a live record still opens, or undefined when it is gone or now leads somewhere else. */
-export function servedShare(record: ShareRecord, home = homedir()): ServedLocalFile | undefined {
+/**
+ * The file a live record still opens, OPENED, or undefined when it is gone or now leads somewhere else.
+ * The descriptor is what gets served, and it is checked to be the very file the path check passed, so a
+ * file swapped in between the check and the open is never sent. The caller owns `fd` and must close it.
+ */
+export function openShare(record: ShareRecord, home = homedir()): { file: ServedLocalFile; fd: number } | undefined {
   const checked = shareablePath(record.path, home)
   if (!("path" in checked) || checked.path !== record.path) return undefined
-  const stat = statSync(checked.path, { bigint: true })
+  const fd = openSync(checked.path, "r")
+  try {
+    const opened = fstatSync(fd, { bigint: true })
+    const now = statSync(checked.path, { bigint: true })
+    const again = shareablePath(record.path, home)
+    if (!opened.isFile() || opened.dev !== now.dev || opened.ino !== now.ino || !("path" in again) || again.path !== record.path) {
+      closeSync(fd)
+      return undefined
+    }
+    return {
+      fd,
+      file: {
+        path: checked.path,
+        size: Number(opened.size),
+        name: basename(checked.path),
+        etag: localFileEtag(opened),
+        pdf: PDF_FILE_EXT.test(checked.path),
+        html: HTML_FILE_EXT.test(checked.path),
+      },
+    }
+  } catch (error) {
+    closeSync(fd)
+    throw error
+  }
+}
+
+/** The answer's headers: the board's for a local file, with the stricter sandbox, and no Referer or index. */
+export function shareHeaders(file: ServedLocalFile): Record<string, string> {
   return {
-    path: checked.path,
-    size: Number(stat.size),
-    name: basename(checked.path),
-    etag: localFileEtag(stat),
-    pdf: PDF_FILE_EXT.test(checked.path),
-    html: HTML_FILE_EXT.test(checked.path),
+    ...localFileHeaders(file),
+    ...(file.html ? { "content-security-policy": SHARE_PAGE_CSP } : {}),
+    "referrer-policy": "no-referrer",
+    "x-robots-tag": "noindex",
   }
 }

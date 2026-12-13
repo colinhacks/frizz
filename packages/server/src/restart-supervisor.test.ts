@@ -2333,7 +2333,7 @@ test("a share link opens one file for a visitor with no session, and only this m
     assert.equal(opened.status, 200)
     assert.equal(opened.body, "<h1>prototype</h1>")
     assert.match(String(opened.headers?.["content-security-policy"]), /sandbox allow-scripts/)
-    assert.doesNotMatch(String(opened.headers?.["content-security-policy"]), /allow-same-origin/)
+    assert.doesNotMatch(String(opened.headers?.["content-security-policy"]), /allow-same-origin|https:/)
     assert.equal(opened.headers?.["referrer-policy"], "no-referrer")
     // The board around it is still gated.
     assert.equal((await proxied(port, "/", { host: "colin.frizz.sh" })).status, 401)

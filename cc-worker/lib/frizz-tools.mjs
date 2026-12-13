@@ -972,7 +972,7 @@ const SHARE = {
     "Frizz. `frizzctl share /abs/path/page.html --for 24h` prints `https://<board>/s/<token>` on this board's " +
     "public address (the Frizz relay or a tunnel; with none, it is refused). Whoever holds the link gets that " +
     "one file and nothing else, with no sign-in: an HTML page opens sandboxed, scripts running but with no " +
-    "network, a PDF inline, anything else as a download. It shows the file as it is when opened, so a page " +
+    "network and nothing loaded from anywhere (not even a CDN), a PDF inline, anything else as a download. A link or popup in the page still goes where it points. It shows the file as it is when opened, so a page " +
     "you rewrite updates for them, and a file you delete or move stops the link.\n\n" +
     "ONLY WHEN THE HUMAN ASKED for the file to be shared: the link publishes it to anyone it reaches. Only " +
     "files under the home folder, never in a hidden folder (a project's `.frizz/threads/` and " +
@@ -2433,18 +2433,24 @@ async function callShares(method, body) {
   return answer
 }
 
-/** @param {number} ms */
+/** A link's lifetime in the house duration grammar, two units at most and none rounded away: `90m` reads
+ *  `1h 30m`, never `2h`. Under a minute left reads `1m`, since a link is never minted for less.
+ * @param {number} ms */
 function shareLeft(ms) {
-  const minutes = Math.max(1, Math.round(ms / 60_000))
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.round(minutes / 60)
-  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`
+  const minutes = Math.max(1, Math.ceil(ms / 60_000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const mins = minutes % 60
+  if (days) return hours ? `${days}d ${hours}h` : `${days}d`
+  if (hours) return mins ? `${hours}h ${mins}m` : `${hours}h`
+  return `${mins}m`
 }
 
 /** The `share` handler: `frizzctl share <path> [--for 24h]`, `share list`, `share revoke <id>`.
  * @param {Record<string, unknown>} args @returns {Promise<string>} */
 async function share(args) {
-  const target = typeof args.target === "string" ? args.target.trim() : ""
+  const raw = typeof args.target === "string" ? args.target : ""
+  const target = raw.trim()
   if (!target) throw new Error("name the file to share, or `list`, or `revoke <id>`")
   if (target === "list") {
     const { shares = [] } = await callShares("GET")
@@ -2458,10 +2464,11 @@ async function share(args) {
     await callShares("POST", { revoke: id })
     return `Revoked ${id}: its link now opens nothing.`
   }
-  const raw = typeof args.for === "string" ? args.for : undefined
-  const seconds = raw === undefined ? 24 * 3600 : durationSeconds(raw)
-  if (seconds === null) throw new Error(`\`--for\` takes a duration like \`30m\`, \`24h\` or \`7d\`, not \`${raw}\``)
-  const minted = await callShares("POST", { path: resolvePath(target), ttlMs: seconds * 1000 })
+  const lasts = typeof args.for === "string" ? args.for : undefined
+  const seconds = lasts === undefined ? 24 * 3600 : durationSeconds(lasts)
+  if (seconds === null) throw new Error(`\`--for\` takes a duration like \`30m\`, \`24h\` or \`7d\`, not \`${lasts}\``)
+  // The path exactly as given, never trimmed: `report` and `report ` are two files.
+  const minted = await callShares("POST", { path: resolvePath(raw), ttlMs: seconds * 1000 })
   return `Shared ${minted.path} as ${minted.id}, for ${shareLeft(minted.expiresAt - minted.createdAt)}:\n${minted.url}\n\n` +
     "Anyone holding this link can open the file, with no sign-in, until it expires. It is printed only now, so " +
     `put it in your message. End it early with \`frizzctl share revoke ${minted.id}\`.`
@@ -2746,7 +2753,10 @@ async function launcherPortWaiting() {
   for (const dir of dirs) {
     try {
       const launcher = JSON.parse(readFileSync(join(dir, "dev-supervisor.lock"), "utf8"))
-      if (launcher?.childPid === server.pid && Number.isInteger(launcher?.port) && pidAlive(launcher?.pid)) return launcher.port
+      // Real process ids on both sides: two locks that name no process would otherwise "match", and this
+      // is where a file path is about to be sent.
+      const named = Number.isInteger(server.pid) && server.pid > 0 && Number.isInteger(launcher?.pid) && launcher.pid > 0
+      if (named && launcher.childPid === server.pid && Number.isInteger(launcher.port) && pidAlive(launcher.pid)) return launcher.port
     } catch {}
   }
   throw new Error(
@@ -4765,7 +4775,8 @@ const CLI = {
   share: {
     group: "This thread",
     summary: "Publish one local file as a link anyone can open until it expires",
-    positional: ["target", "id"],
+    positional: ["target"],
+    then: { revoke: ["id"] },
     examples: ["frizzctl share /abs/path/prototype.html --for 24h", "frizzctl share list", "frizzctl share revoke shr_ab12cd34ef56"],
   },
   worktree: {
