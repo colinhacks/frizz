@@ -211,10 +211,10 @@ test("an account the helper says has no cap on a window says so in place of the 
         helper: "accounts-helper",
         active: "a",
         accounts: [
-          // No account reads a 5h window, and the column still stands for the one with none to read.
+          // No account reads a 5h window, so only a's marker keeps that column standing.
           { id: "a", label: "a@example.com", state: "ok", unlimited: ["5h"], windows: [{ key: "weekly", label: "Weekly", usedPercent: 30 }] },
           { id: "b", label: "b@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 50 }] },
-          { id: "c", label: "c@example.com", state: "ok", unlimited: ["5h"], windows: [{ key: "5h", label: "5h", usedPercent: 25 }] },
+          { id: "c", label: "c@example.com", state: "ok", unlimited: ["weekly"], windows: [{ key: "weekly", label: "Weekly", usedPercent: 25 }] },
         ],
       },
     },
@@ -230,6 +230,6 @@ test("an account the helper says has no cap on a window says so in place of the 
   assert.match(cell("a", "5h"), /data-unlimited/, "no cap, no window: marked unlimited")
   assert.doesNotMatch(cell("a", "5h"), /%|—/)
   assert.match(cell("b", "5h"), />—$/, "no marker, no window: still the dash")
-  assert.doesNotMatch(cell("c", "5h"), /data-unlimited/, "a window of that span wins over the marker")
-  assert.match(cell("c", "5h"), />75%$/)
+  assert.doesNotMatch(cell("c", "weekly"), /data-unlimited/, "a window of that span wins over the marker")
+  assert.match(cell("c", "weekly"), />75%$/)
 })
