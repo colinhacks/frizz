@@ -73,6 +73,7 @@ import {
   assertRequiredExecutables,
 } from "./preflight.ts";
 import { DEFAULT_PORT, fallbackPort } from "@frizz/shared/routes";
+import { runAt } from "@frizz/shared/run-at";
 import { registerProject } from "@frizz/server/project-registry";
 import { resolveProjectLabel } from "@frizz/server/project-identity";
 
@@ -571,13 +572,12 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     logger.info("launcher", `Frizz server ${active.version} is still on probation after its update from ${before.version}, for ${Math.ceil((resumed.until - Date.now()) / 60_000)}m more`);
   } else store.endProbation();
   // The saved copy goes when the probation of the update committed last is over, as the supervisor's does.
-  let probationEnd: ReturnType<typeof setTimeout> | undefined;
+  let cancelProbationEnd: (() => void) | undefined;
   const endProbationAt = (until: number, id: string): void => {
-    clearTimeout(probationEnd);
-    probationEnd = setTimeout(() => {
+    cancelProbationEnd?.();
+    cancelProbationEnd = runAt(until, () => {
       try { store.endProbation(id); } catch { /* read as run out by the next launch (resumeProbation) */ }
-    }, Math.max(0, until - Date.now()));
-    probationEnd.unref();
+    });
   };
   if (resumed) endProbationAt(resumed.until, active.id);
   // A release this launcher's probation went back from. It is not offered or installed again: it would
@@ -838,7 +838,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       if (!before || before.id === active.id) throw new Error("no earlier Frizz server release is held to go back to");
       store.commit(before);
       rejected = active.version;
-      clearTimeout(probationEnd);
+      cancelProbationEnd?.();
       try {
         store.reject(rejected);
         store.endProbation();
