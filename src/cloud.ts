@@ -10,7 +10,7 @@ import { type RelayAccess } from "@frizz/shared/relay-protocol";
 import { loadOrCreateClaimIdentity } from "./identity.ts";
 import { frizzGithubSignIn, type GithubAuthorizer } from "./github-claim-identity.ts";
 import { CLAIM_ZONE, ClaimError, claimName } from "./registrar-client.ts";
-import { connectRelay } from "./relay-connection.ts";
+import { connectRelay, defaultBackoff, SETTLED_MS } from "./relay-connection.ts";
 
 /**
  * `frizz up` — one command for "start the server and reach it from anywhere".
@@ -616,10 +616,13 @@ export async function startRelay(
  */
 export function startTunnel(
   config: CloudConfig,
-  onExit: (code: number | null) => void,
+  /** After the process and its stderr have closed, with the last few KB cloudflared wrote there. */
+  onExit: (code: number | null, signal: NodeJS.Signals | null, output: string) => void,
   onError: (message: string) => void,
   home = homedir(),
   runToken?: string,
+  /** The first time cloudflared reports a connection to Cloudflare's edge. */
+  onRegistered?: () => void,
 ): TunnelHandle {
   // A claimed name runs a REMOTELY-MANAGED tunnel: its ingress lives in Cloudflare, so there is
   // nothing local to configure and the token is the whole identity. A hand-made tunnel keeps the
@@ -640,8 +643,20 @@ export function startTunnel(
       ];
   const binary = findOnPath("cloudflared") ?? "cloudflared";
   const child = spawn(binary, args, {
-    stdio: "ignore",
+    // stderr is read, never printed: cloudflared logs there, and its last lines are how an exit is
+    // told apart from one a restart cannot fix (tunnelExitIsFinal).
+    stdio: ["ignore", "ignore", "pipe"],
     ...(runToken ? { env: { ...process.env, TUNNEL_TOKEN: runToken } } : {}),
+  });
+  let output = "";
+  let registered = false;
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", (chunk: string) => {
+    output = (output + chunk).slice(-TUNNEL_OUTPUT_KEPT);
+    if (!registered && TUNNEL_REGISTERED.test(output)) {
+      registered = true;
+      onRegistered?.();
+    }
   });
   // ENOENT arrives as an 'error' event, and an unhandled one on a ChildProcess THROWS — so without
   // this, `frizz up` on a machine without cloudflared crashed with a stack trace instead of saying
@@ -654,11 +669,144 @@ export function startTunnel(
         : `could not start cloudflared: ${error.message}`,
     );
   });
-  child.once("exit", (code) => onExit(code));
+  // `close`, not `exit`: it waits for stderr to drain, so the output it passes is complete.
+  child.once("close", (code, signal) => onExit(code, signal, output));
   return {
     child,
     // SIGTERM rather than kill(): cloudflared drains its edge connections, which stops Cloudflare
     // serving a 530 to anyone mid-request while it goes away.
-    stop: () => { try { child.kill("SIGTERM"); } catch { /* already gone */ } },
+    //
+    // Only a child that started. One that failed to (cloudflared not installed) has no pid, yet keeps its
+    // handle until the next tick, and Node's kill() then reaches libuv as kill(0, SIGTERM): the signal
+    // goes to this launcher's whole process group, itself included.
+    stop: () => {
+      if (child.pid === undefined) return;
+      try { child.kill("SIGTERM"); } catch { /* already gone */ }
+    },
+  };
+}
+
+/** How much of cloudflared's stderr is kept: enough for the lines before an exit, and no more. */
+const TUNNEL_OUTPUT_KEPT = 8 * 1024;
+
+/** cloudflared's line for a connection to Cloudflare's edge (connection/observer.go). */
+const TUNNEL_REGISTERED = /Registered tunnel connection/;
+
+/**
+ * cloudflared's own words for a setup that fails the same way however often it is run: a token it cannot
+ * read, a credentials or config file that is missing or unreadable, and the edge refusing the tunnel's
+ * secret (the tunnel was deleted, or its token replaced). Anything else, above all an edge it could not
+ * reach, is worth another try.
+ */
+const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
+  /tunnel token is not valid/i,
+  /credentials file .*doesn't exist or is not a file/i,
+  /tunnel credentials file not found/i,
+  /Cannot determine default (?:origin certificate|configuration) path/i,
+  /error parsing YAML in config file/i,
+  /Invalid tunnel secret/i,
+];
+
+/** The line in cloudflared's output that says no restart will help, or null when one might. */
+export function tunnelExitIsFinal(output: string): string | null {
+  const lines = output.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (TUNNEL_FINAL_OUTPUT.some((pattern) => pattern.test(line))) return line;
+  }
+  return null;
+}
+
+export interface TunnelEvents {
+  /** cloudflared exited without being asked to, and will be run again after the delay the message names. */
+  onRestart: (message: string) => void;
+  /** cloudflared cannot run with this setup, and is not run again until the setup changes or Frizz starts again. */
+  onFinal: (message: string) => void;
+}
+
+export interface TunnelRestartOptions {
+  /** Only a test sets these. */
+  backoff?: (attempt: number) => number;
+  settledMs?: number;
+}
+
+/**
+ * Run the tunnel, and run it again whenever it exits on its own.
+ *
+ * Until 2026-12 an exit was only logged, and the public hostname stayed dead until someone restarted
+ * Frizz. cloudflared gives up on its own after a few failed attempts to reach the edge (a launch with
+ * the network still down, a long sleep), so the board fell off the phone exactly when nobody was at the
+ * computer to notice. The relay has always reconnected with backoff (relay-connection.ts); this does the
+ * same for the tunnel, on the same curve.
+ *
+ * It stops trying on a stop (a switch of setup, Off, or shutdown), and when cloudflared says the setup
+ * itself is wrong (tunnelExitIsFinal) or cannot be started at all: running it again would fail the same
+ * way every time. The backoff starts over once a run has held a connection to the edge for as long as
+ * the relay requires of its socket.
+ */
+export function runTunnel(
+  config: CloudConfig,
+  events: TunnelEvents,
+  home = homedir(),
+  runToken?: string,
+  restart: TunnelRestartOptions = {},
+): CloudTransport {
+  const backoff = restart.backoff ?? defaultBackoff;
+  const settledMs = restart.settledMs ?? SETTLED_MS;
+  let attempt = 0;
+  let stopped = false;
+  let current: TunnelHandle | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let settled: ReturnType<typeof setTimeout> | undefined;
+  const run = () => {
+    retry = undefined;
+    if (stopped) return;
+    let ended = false;
+    const handle: TunnelHandle = startTunnel(
+      config,
+      (code, signal, output) => {
+        if (ended) return;
+        ended = true;
+        clearTimeout(settled);
+        if (stopped || current !== handle) return;
+        current = null;
+        const final = tunnelExitIsFinal(output);
+        if (final) {
+          stopped = true;
+          events.onFinal(`cloudflared stopped for ${config.hostname} and will not be restarted until the setup changes: ${final}`);
+          return;
+        }
+        const delay = backoff(attempt++);
+        events.onRestart(`cloudflared exited (${code === null ? signal ?? "no code" : `code ${code}`}); restarting it for ${config.hostname} in ${Math.round(delay / 1000)}s`);
+        retry = setTimeout(run, delay);
+        retry.unref();
+      },
+      (message) => {
+        // It never started (not installed, not executable): nothing a retry changes.
+        if (ended) return;
+        ended = true;
+        if (stopped) return;
+        stopped = true;
+        current = null;
+        events.onFinal(message);
+      },
+      home,
+      runToken,
+      () => {
+        settled = setTimeout(() => { attempt = 0; }, settledMs);
+        settled.unref();
+      },
+    );
+    current = handle;
+  };
+  run();
+  return {
+    stop: () => {
+      stopped = true;
+      clearTimeout(retry);
+      clearTimeout(settled);
+      current?.stop();
+      current = null;
+    },
   };
 }

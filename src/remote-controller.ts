@@ -21,8 +21,9 @@ import {
   readTunnelToken,
   reconcileCloudConfig,
   resolveRunToken,
+  runTunnel,
   startRelay,
-  startTunnel,
+  type TunnelRestartOptions,
   writeCloudConfig,
 } from "./cloud.ts";
 
@@ -52,6 +53,8 @@ export interface RemoteControllerOptions {
   home?: string;
   /** How often a served name renews its lease. Only a test sets this. */
   leaseRenewalMs?: number;
+  /** How quickly an exited tunnel is run again. Only a test sets this. */
+  tunnelRestart?: TunnelRestartOptions;
 }
 
 export interface RemoteController {
@@ -151,18 +154,20 @@ export function createRemoteController(options: RemoteControllerOptions): Remote
             options.say(message);
           }, undefined, forgetSessions)
       : null;
-    transport = startTunnel(
+    // An exit nobody asked for is run again with backoff, as the relay reconnects (runTunnel); only a
+    // setup cloudflared calls wrong, or a binary that will not start, stops it, and the operator hears why.
+    transport = runTunnel(
       next,
-      (code) => {
-        if (code === 0 || code === null) return;
-        options.log.error("tunnel", `cloudflared exited with code ${code}; the public hostname is now unreachable`);
-      },
-      (message) => {
-        options.log.error("tunnel", message);
-        options.say(message);
+      {
+        onRestart: (message) => options.log.warn("tunnel", message),
+        onFinal: (message) => {
+          options.log.error("tunnel", message);
+          options.say(message);
+        },
       },
       home,
       runToken ?? undefined,
+      options.tunnelRestart,
     );
     if (isClaimedConfig(next)) keepLease(next);
     options.log.info("tunnel", `running cloudflared for ${next.hostname}`);

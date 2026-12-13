@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { cloudConfigPath, type CloudConfig, readCloudConfig, writeCloudConfig } from "./cloud.ts";
+import { cloudConfigPath, type CloudConfig, readCloudConfig, type TunnelRestartOptions, tunnelExitIsFinal, writeCloudConfig } from "./cloud.ts";
 import { createRemoteController } from "./remote-controller.ts";
 
 for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[name];
@@ -197,5 +197,101 @@ test("a saved name the registrar had to create again signs out what was signed i
     assert.deepEqual(recreated.calls, ["access read-and-answer", `forget ${RELAY.hostname}`, "relay listener"], "before the relay can carry a session")
   } finally {
     answerRenewed = true;
+  }
+});
+
+/**
+ * A real program on PATH named `cloudflared`, standing in for it: each run notes itself, writes `say` to
+ * stderr, waits `hold` seconds and exits 1. Nothing about spawning is faked.
+ */
+function fakeCloudflared(t: TestContext, { say = "", hold = "0" } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-fake-cloudflared-"));
+  const script = join(dir, "cloudflared");
+  writeFileSync(script, `#!/bin/sh\necho run >> "${join(dir, "runs")}"\nprintf '%s\\n' "$(cat "${join(dir, "say")}")" >&2\nsleep ${hold}\nexit 1\n`);
+  chmodSync(script, 0o755);
+  writeFileSync(join(dir, "say"), say);
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}${delimiter}${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { runs: () => (existsSync(join(dir, "runs")) ? readFileSync(join(dir, "runs"), "utf8").split("\n").filter(Boolean).length : 0) };
+}
+
+function tunnelController(t: TestContext, restart: TunnelRestartOptions) {
+  const home = mkdtempSync(join(tmpdir(), "frizz-tunnel-"));
+  const said: string[] = [];
+  const logged: string[] = [];
+  const controller = createRemoteController({
+    host: { setPublicOrigin() {}, setRelayAccess() {}, relayListener: async () => 1 },
+    port: 1,
+    log: { info() {}, warn: (_scope, message) => logged.push(message), error: (_scope, message) => logged.push(message) },
+    say: (message) => said.push(message),
+    home,
+    tunnelRestart: restart,
+  });
+  t.after(() => {
+    controller.stop();
+    rmSync(home, { recursive: true, force: true });
+  });
+  return { controller, said, logged };
+}
+
+const HAND_MADE: CloudConfig = { hostname: "board.invalid", tunnel: "board" };
+const unixOnly = { skip: process.platform === "win32" ? "the stand-in cloudflared is a shell script" : false };
+
+test("a tunnel that exits on its own is run again, with backoff, until it is stopped", unixOnly, async (t) => {
+  const tunnel = fakeCloudflared(t, { say: "ERR failed to dial to edge with quic: timeout" });
+  const attempts: number[] = [];
+  const { controller, said, logged } = tunnelController(t, { backoff: (attempt) => { attempts.push(attempt); return 20; } });
+  await controller.apply(HAND_MADE);
+  await until(() => tunnel.runs() >= 3, "cloudflared was not run again");
+  assert.deepEqual(attempts.slice(0, 2), [0, 1], "the backoff climbs while no run holds a connection");
+  assert.match(logged[0]!, /cloudflared exited \(code 1\); restarting it for board\.invalid in 0s/);
+  assert.deepEqual(said, [], "a restart is the log's business, not the terminal's");
+
+  controller.stop();
+  // A restart already waiting, or a run already starting, would land within a few backoff periods.
+  const stoppedAt = tunnel.runs();
+  await delay(300);
+  assert.ok(tunnel.runs() <= stoppedAt + 1, "cloudflared kept being run after the stop");
+  const settledAt = tunnel.runs();
+  await delay(300);
+  assert.equal(tunnel.runs(), settledAt, "cloudflared kept being run after the stop");
+});
+
+test("a run that held a connection to the edge starts the backoff over", unixOnly, async (t) => {
+  const tunnel = fakeCloudflared(t, { say: "INF Registered tunnel connection connIndex=0", hold: "0.3" });
+  const attempts: number[] = [];
+  const { controller } = tunnelController(t, { backoff: (attempt) => { attempts.push(attempt); return 20; }, settledMs: 50 });
+  await controller.apply(HAND_MADE);
+  await until(() => tunnel.runs() >= 3);
+  controller.stop();
+  assert.ok(attempts.length >= 2);
+  assert.ok(attempts.every((attempt) => attempt === 0), `every exit followed a settled run, so none should back off further: ${attempts}`);
+});
+
+test("a setup cloudflared calls wrong is not run again, and the operator hears why", unixOnly, async (t) => {
+  const tunnel = fakeCloudflared(t, { say: "2026-12-13T10:00:00Z ERR Provided Tunnel token is not valid." });
+  const { controller, said } = tunnelController(t, { backoff: () => 20 });
+  await controller.apply(HAND_MADE);
+  await until(() => said.length > 0);
+  await delay(200);
+  assert.equal(tunnel.runs(), 1);
+  assert.match(said[0]!, /will not be restarted until the setup changes: .*Provided Tunnel token is not valid\./);
+});
+
+test("cloudflared's own words decide which exits are worth another run", () => {
+  assert.equal(tunnelExitIsFinal("INF Starting tunnel\nERR failed to dial to edge with quic: timeout\n"), null);
+  assert.equal(tunnelExitIsFinal(""), null);
+  for (const line of [
+    "Provided Tunnel token is not valid.",
+    "Tunnel credentials file '/home/me/.cloudflared/x.json' doesn't exist or is not a file",
+    "Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]",
+    "error parsing YAML in config file at /home/me/.cloudflared/frizz.yml: yaml: line 3",
+    'ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret"',
+  ]) {
+    assert.equal(tunnelExitIsFinal(`INF Starting tunnel\n${line}\n`), line);
   }
 });
