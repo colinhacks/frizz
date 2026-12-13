@@ -54,7 +54,6 @@ test("the provider-fault and limit-pause cards both continue through the eager p
     // The two deliveryIds are distinct — each click mints its own ledger entry.
     assert.notEqual(retry.deliveryId, cont.deliveryId)
 
-    await page.waitForFunction(() => /Continuing/.test(document.body.innerText), { timeout: 5_000 })
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

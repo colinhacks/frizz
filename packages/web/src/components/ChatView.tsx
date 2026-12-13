@@ -6023,7 +6023,9 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
 
 // Trusted provider-auth recovery card (claude-auth plan). Rendered ONLY from the server's TYPED
 // providerFault field — never parsed from assistant-authored content — so a model cannot manufacture
-// a sign-in affordance in Chat. "Sign in" opens the same modal as the dispatch gate (copyable
+// a sign-in affordance in Chat. The provider's own line sits directly above it and says why the
+// credential failed (transcript.ts keeps it, since a session Frizz did not start gets no card).
+// "Sign in" opens the same modal as the dispatch gate (copyable
 // `claude auth login` + re-check). "Continue" sends the same follow-up as the limit and network cards
 // (useContinue) once the credential works again, whether the human signed in here or something else
 // renewed it. It used to re-send the human's last message, which on a thread that failed mid-work is an
@@ -6114,7 +6116,7 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   return (
     <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={limitPauseLabel(pause)}>
       {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
-          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
+          card (transcript.ts keeps every API error's bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
         {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}

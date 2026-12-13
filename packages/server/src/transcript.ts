@@ -52,7 +52,7 @@ import { projectOpencodeTranscript, readOpencodeTranscriptFile, type OpencodeToo
 import { projectAntigravityTranscript, readAntigravityTranscriptFile } from "./backend/antigravity-transcript.ts"
 import { isAntigravityInheritedModel, isAntigravityInheritedType, readAntigravityNativeTranscriptFile } from "./antigravity-subagents.ts"
 import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from "./discover.ts"
-import { isClaudeAuthErrorRecord, isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
+import { isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
 import { projectSignOffs } from "./sign-offs.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
@@ -1209,12 +1209,12 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
       // "No response requested." — Claude Code's placeholder on a cold resume, not the model speaking
       // (isSyntheticPlaceholder). It drew as an assistant bubble just above the message it was resumed for.
       if (isSyntheticPlaceholder(rec)) return
-      // A synthetic provider AUTH-error record (isClaudeAuthErrorRecord, the fold's own test for
-      // authFault) is app state, not something the model said: its ONLY surface is the trusted recovery
-      // card driven by ThreadView.providerFault. Rendering it as an assistant bubble was the exact
-      // dead-end the claude-auth plan removes ("Please run /login" as a chat message). Other API errors
-      // (overloaded, rate-limit) keep their bubble — no card replaces them.
-      if (isClaudeAuthErrorRecord(rec)) return
+      // A provider AUTH-error record keeps its bubble, as every other API error does. It was dropped
+      // until 2026-12-13 as app state whose only surface was the sign-in card, but this fold is shared
+      // by every view of the session, and a session Frizz did not start never gets that card
+      // (board.ts, `foreign`), so its thread stopped with no line at all. The line also says what the
+      // card cannot: why the login stopped working ("reached its time limit and cannot be renewed").
+      // The card sits under it, as the usage-limit card sits under the limit line.
       const id = typeof msg.id === "string" ? msg.id : null
       // Never merge into an EVENT line (a compaction note or an "Agent … finished" line sits at the tail
       // with role:"assistant") — an event is punctuation, not a message body.

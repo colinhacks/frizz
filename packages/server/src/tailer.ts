@@ -1436,9 +1436,8 @@ export function isClaudeAuthErrorText(text: string): boolean {
   return /\b401\b/.test(text) && /authenticat|credential|OAuth/i.test(text)
 }
 
-// IS THIS RECORD CLAUDE REFUSING THE SIGN-IN? The one answer the fold (authFault) and the transcript
-// (which hides the line behind the sign-in card) both read, so the card and the hidden line cannot
-// disagree. Only a synthetic API-error record qualifies, so quoted or user-written text never does.
+// IS THIS RECORD CLAUDE REFUSING THE SIGN-IN? What raises authFault, and so the sign-in card. Only a
+// synthetic API-error record qualifies, so quoted or user-written text never does.
 // Claude stamps the category on the record itself, `error: "authentication_failed"`, and that is read
 // first: an expired login that cannot be renewed reads "Failed to authenticate: this login reached its
 // time limit…", with no 401 and no "/login" in it, and drew as plain text with no way to continue
