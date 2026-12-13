@@ -643,8 +643,8 @@ export function startTunnel(
       ];
   const binary = findOnPath("cloudflared") ?? "cloudflared";
   const child = spawn(binary, args, {
-    // stderr is read, never printed: cloudflared logs there, and its last lines are how an exit is
-    // told apart from one a restart cannot fix (tunnelExitIsFinal).
+    // stderr is read, never printed whole: cloudflared logs there, and its last line is the reason an
+    // exit is reported with (tunnelExitReason).
     stdio: ["ignore", "ignore", "pipe"],
     ...(runToken ? { env: { ...process.env, TUNNEL_TOKEN: runToken } } : {}),
   });
@@ -693,49 +693,25 @@ const TUNNEL_OUTPUT_KEPT = 8 * 1024;
 const TUNNEL_REGISTERED = /Registered tunnel connection/;
 
 /**
- * cloudflared's own words for a setup that fails the same way however often it is run: a token it cannot
- * read, a credentials or config file that is missing or unreadable, and the edge refusing the tunnel's
- * secret (the tunnel was deleted, or its token replaced). Anything else, above all an edge it could not
- * reach, is worth another try.
+ * Why cloudflared exited, in its own words: its last line, past any `See 'cloudflared tunnel run --help'.`
+ * hint, with the line it starts on when it runs over several (a YAML error names the file, then indents each
+ * field it could not read). A command that fails prints the error it returned last (cloudflared 2026.11).
+ * Only ever shown: nothing decides from it, so new wording in a later cloudflared costs nothing.
  */
-const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
-  /tunnel token is not valid/i,
-  /credentials file .*doesn't exist or is not a file/i,
-  /tunnel credentials file not found/i,
-  /Cannot determine default (?:origin certificate|configuration) path/i,
-  // A named tunnel with no `cert.pem` to look its id up with.
-  /Error locating origin cert/i,
-  /error parsing YAML in config file/i,
-  /Invalid tunnel secret/i,
-  // A `--config` file that is gone or unreadable: cloudflared 2026.11 prints Go's bare error, in the OS's
-  // words (Windows names a missing file and a missing folder apart). Its log lines carry a timestamp and a
-  // level, so the anchor keeps a runtime error from matching.
-  /^open .+: (?:no such file or directory|permission denied|The system cannot find the (?:file|path) specified\.|Access is denied\.)$/,
-];
-
-/**
- * The error cloudflared exited on: its last line, past any `See 'cloudflared tunnel run --help'.` hint, with
- * the line it starts on when it runs over several (a YAML error names the file, then indents each field it
- * could not read). A command that fails prints the error it returned last (cloudflared 2026.11, every setup
- * error above and an edge it could not find). Any earlier line is a diagnostic it went on past.
- */
-function tunnelExitLine(output: string): string | null {
+export function tunnelExitReason(output: string): string | null {
   const lines = output.split(/\r?\n/).filter((line) => line.trim() && !/^See 'cloudflared\b/.test(line));
   let start = lines.length - 1;
   while (start > 0 && /^\s/.test(lines[start]!)) start--;
   return start < 0 ? null : lines.slice(start).map((line) => line.trim()).join(" ");
 }
 
-/** The line in cloudflared's output that says no restart will help, or null when one might. */
-export function tunnelExitIsFinal(output: string): string | null {
-  const line = tunnelExitLine(output);
-  return line !== null && TUNNEL_FINAL_OUTPUT.some((pattern) => pattern.test(line)) ? line : null;
-}
-
 export interface TunnelEvents {
-  /** cloudflared exited without being asked to, and will be run again after the delay the message names. */
-  onRestart: (message: string) => void;
-  /** cloudflared cannot run with this setup, and is not run again until the setup changes or Frizz starts again. */
+  /**
+   * cloudflared exited without being asked to, and is run again after the delay the message names. `first`
+   * marks the first exit since the tunnel last held a connection: the one worth telling the operator.
+   */
+  onRestart: (message: string, first: boolean) => void;
+  /** cloudflared could not be started at all (not installed, not executable), so it is not run again. */
   onFinal: (message: string) => void;
 }
 
@@ -754,11 +730,15 @@ export interface TunnelRestartOptions {
  * computer to notice. The relay has always reconnected with backoff (relay-connection.ts); this does the
  * same for the tunnel, on the same curve.
  *
- * It stops trying on a stop (a switch of setup, Off, or shutdown), on cloudflared's own graceful exit after a
- * signal (code 0), and when cloudflared says the setup
- * itself is wrong (tunnelExitIsFinal) or cannot be started at all: running it again would fail the same
- * way every time. The backoff starts over once a run has held a connection to the edge for as long as
- * the relay requires of its socket.
+ * It restarts every failed exit, as cloudflared's own service install does (`Restart=on-failure` under
+ * systemd, `KeepAlive` with `SuccessfulExit` false under launchd). It does not try to tell a setup error
+ * from a transient one by cloudflared's wording: a list of its messages drafted for colinhacks/frizz#288
+ * missed a new case in each of five rounds of review, and every miss was a silent restart loop. A setup
+ * error restarted on the capped backoff costs a spawn every 30s, and the operator is told why at once.
+ *
+ * It stops on a stop (a switch of setup, Off, or shutdown), on cloudflared's own graceful exit after a signal
+ * (code 0), and when cloudflared cannot be started at all. The backoff starts over once a run has held a
+ * connection to the edge for as long as the relay requires of its socket.
  */
 export function runTunnel(
   config: CloudConfig,
@@ -790,14 +770,13 @@ export function runTunnel(
         // launcher's terminal, which reaches cloudflared too and lands before the launcher's own drain stops
         // the tunnel: a restart then would bring the hostname back up while the board goes down.
         if (code === 0) return;
-        const final = tunnelExitIsFinal(output);
-        if (final) {
-          stopped = true;
-          events.onFinal(`cloudflared stopped for ${config.hostname} and will not be restarted until the setup changes: ${final}`);
-          return;
-        }
+        const first = attempt === 0;
         const delay = backoff(attempt++);
-        events.onRestart(`cloudflared exited (${code === null ? signal ?? "no code" : `code ${code}`}); restarting it for ${config.hostname} in ${Math.round(delay / 1000)}s`);
+        const reason = tunnelExitReason(output);
+        events.onRestart(
+          `cloudflared exited for ${config.hostname} (${code === null ? signal ?? "no code" : `code ${code}`})${reason ? `: ${reason}` : ""}; running it again in ${Math.round(delay / 1000)}s`,
+          first,
+        );
         retry = setTimeout(() => {
           // The first run's throw reaches the caller; a later one would be uncaught in this timer.
           try { run(); } catch (error) {

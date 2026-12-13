@@ -154,12 +154,15 @@ export function createRemoteController(options: RemoteControllerOptions): Remote
             options.say(message);
           }, undefined, forgetSessions)
       : null;
-    // An exit nobody asked for is run again with backoff, as the relay reconnects (runTunnel); only a
-    // setup cloudflared calls wrong, or a binary that will not start, stops it, and the operator hears why.
+    // A failed exit is run again with backoff, as the relay reconnects (runTunnel). The operator hears the
+    // first failure of a run of them, with cloudflared's reason; the rest go to the log.
     transport = runTunnel(
       next,
       {
-        onRestart: (message) => options.log.warn("tunnel", message),
+        onRestart: (message, first) => {
+          options.log.warn("tunnel", message);
+          if (first) options.say(message);
+        },
         onFinal: (message) => {
           options.log.error("tunnel", message);
           options.say(message);

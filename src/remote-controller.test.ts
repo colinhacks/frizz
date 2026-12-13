@@ -7,7 +7,7 @@ import { delimiter, dirname, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { cloudConfigPath, type CloudConfig, readCloudConfig, type TunnelRestartOptions, tunnelExitIsFinal, writeCloudConfig } from "./cloud.ts";
+import { cloudConfigPath, type CloudConfig, readCloudConfig, tunnelExitReason, type TunnelRestartOptions, writeCloudConfig } from "./cloud.ts";
 import { createRemoteController } from "./remote-controller.ts";
 
 for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[name];
@@ -249,7 +249,8 @@ test("a tunnel that exits on its own is run again, with backoff, until it is sto
   await until(() => tunnel.runs() >= 3, "cloudflared was not run again");
   assert.deepEqual(attempts.slice(0, 2), [0, 1], "the backoff climbs while no run holds a connection");
   assert.ok(logged.length >= 2, "each restart is logged");
-  assert.deepEqual(said, [], "a restart is the log's business, not the terminal's");
+  assert.equal(said.length, 1, "the operator hears the first failure, and the log gets the rest");
+  assert.ok(said[0]!.includes("ERR failed to dial to edge with quic: timeout"), "in cloudflared's own words");
 
   controller.stop();
   // A restart already waiting, or a run already starting, would land within a few backoff periods.
@@ -272,17 +273,6 @@ test("a run that held a connection to the edge starts the backoff over", unixOnl
   assert.ok(attempts.every((attempt) => attempt === 0), `every exit followed a settled run, so none should back off further: ${attempts}`);
 });
 
-test("a setup cloudflared calls wrong is not run again, and the operator hears why", unixOnly, async (t) => {
-  const tunnel = fakeCloudflared(t, { say: "2026-12-13T10:00:00Z ERR Provided Tunnel token is not valid." });
-  const { controller, said } = tunnelController(t, { backoff: () => 20 });
-  await controller.apply(HAND_MADE);
-  await until(() => said.length > 0);
-  await delay(200);
-  assert.equal(tunnel.runs(), 1);
-  assert.equal(said.length, 1);
-  assert.ok(said[0]!.includes("Provided Tunnel token is not valid."), "the operator hears cloudflared's own reason");
-});
-
 test("a tunnel that shut down gracefully on a signal is not run again", unixOnly, async (t) => {
   // cloudflared exits 0 only after a signal, and ctrl-c in the launcher's terminal reaches it first.
   const tunnel = fakeCloudflared(t, { say: "INF Initiating graceful shutdown due to signal interrupt ...", code: 0 });
@@ -295,40 +285,12 @@ test("a tunnel that shut down gracefully on a signal is not run again", unixOnly
   assert.deepEqual(logged, []);
 });
 
-test("cloudflared's own words decide which exits are worth another run", () => {
-  assert.equal(tunnelExitIsFinal("INF Starting tunnel\nERR failed to dial to edge with quic: timeout\n"), null);
-  assert.equal(tunnelExitIsFinal(""), null);
-  // Edge discovery with no network or DNS: cloudflared 2026.11 exits 1 with this, and a restart is what helps.
-  assert.equal(tunnelExitIsFinal("ERR Initiating shutdown error=\"Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: no such host\"\nCould not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com: no such host\n"), null);
-  for (const line of [
-    "Provided Tunnel token is not valid.",
-    "Tunnel credentials file '/home/me/.cloudflared/x.json' doesn't exist or is not a file",
-    "Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]",
-    "error parsing YAML in config file at /home/me/.cloudflared/frizz.yml: yaml: line 3",
-    'ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret"',
-    "open /home/me/.cloudflared/gone.yml: no such file or directory",
-    "open C:\\Users\\me\\.cloudflared\\gone.yml: The system cannot find the file specified.",
-    "open C:\\Users\\me\\gone\\frizz.yml: The system cannot find the path specified.",
-    "open /home/me/.cloudflared/locked.yml: permission denied",
-    "open C:\\Users\\me\\.cloudflared\\locked.yml: Access is denied.",
-  ]) {
-    assert.equal(tunnelExitIsFinal(`INF Starting tunnel\n${line}\n`), line);
-  }
-  // Their real shapes, the error then cloudflared's closing line (cloudflared 2026.11).
-  assert.equal(tunnelExitIsFinal("Provided Tunnel token is not valid.\nSee 'cloudflared tunnel run --help'.\n"), "Provided Tunnel token is not valid.");
-  assert.equal(
-    tunnelExitIsFinal("ERR Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]\nerror parsing tunnel ID: Error locating origin cert: client didn't specify origincert path\n"),
-    "error parsing tunnel ID: Error locating origin cert: client didn't specify origincert path",
-  );
-  // A setup-sounding diagnostic cloudflared went on past is not why it exited: the failure after it is.
-  const discovery = Array.from({ length: 8 }, () => "ERR edge discovery: error looking up Cloudflare edge IPs: the DNS query failed").join("\n");
-  const cert = "ERR Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]";
-  const lookup = "Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: no such host";
-  assert.equal(tunnelExitIsFinal(`${cert}\n${discovery}\n${lookup}\n`), null);
-  assert.equal(tunnelExitIsFinal(`${cert}\n${lookup}\n`), null);
+test("the reason an exit is reported with is the error cloudflared exited on", () => {
+  assert.equal(tunnelExitReason(""), null);
+  assert.equal(tunnelExitReason("INF Starting tunnel\nProvided Tunnel token is not valid.\nSee 'cloudflared tunnel run --help'.\n"), "Provided Tunnel token is not valid.");
   // A YAML error that runs over lines: the file, then each field cloudflared could not read.
-  assert.match(
-    tunnelExitIsFinal("error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `example` into []config.UnvalidatedIngressRule\n") ?? "",
-    /^error parsing YAML in config file .* line 2: cannot unmarshal/,
+  assert.equal(
+    tunnelExitReason("error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `example`\n"),
+    "error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors: line 2: cannot unmarshal !!str `example`",
   );
 });
