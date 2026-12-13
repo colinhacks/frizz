@@ -141,18 +141,19 @@ function serviceEnvNames(service: ServiceProbe): Promise<string[]> {
 
 // ---- Board and remote access ----------------------------------------------------------------------------
 
-async function boardStatus(port: number): Promise<{ version?: string; state?: string } | undefined> {
+async function boardStatus(port: number): Promise<{ version?: string; state?: string; message?: string } | undefined> {
   try {
     const response = await fetch(`http://127.0.0.1:${port}${SUPERVISOR_STATUS_PATH}`, {
       headers: { origin: `http://127.0.0.1:${port}` },
       signal: AbortSignal.timeout(2_000),
     });
     if (!response.ok) return undefined;
-    const body = (await response.json()) as { protocol?: unknown; version?: unknown; state?: unknown };
+    const body = (await response.json()) as { protocol?: unknown; version?: unknown; state?: unknown; message?: unknown };
     if (typeof body.protocol !== "number") return undefined;
     return {
       ...(typeof body.version === "string" ? { version: body.version } : {}),
       ...(typeof body.state === "string" ? { state: body.state } : {}),
+      ...(typeof body.message === "string" && body.message ? { message: body.message } : {}),
     };
   } catch {
     return undefined;

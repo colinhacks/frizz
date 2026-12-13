@@ -74,7 +74,7 @@ export type ServiceProbe =
   | { kind: "unsupported"; platform: string };
 
 /** `serving`: read only when the supervisor reports `failed`, whether the board's app still answers its health route. */
-export type BoardProbe = { running: false } | { running: true; port: number; version?: string; state?: string; serving?: boolean };
+export type BoardProbe = { running: false } | { running: true; port: number; version?: string; state?: string; message?: string; serving?: boolean };
 
 export interface RemoteProbe {
   /** The saved setup (`cloud.json`), or null when there is none. */
@@ -291,8 +291,7 @@ export function checkBoard(probes: AwayProbes): AwayCheck {
     return {
       id: "board",
       status: "warn",
-      summary: `running on 127.0.0.1:${board.port}${version}, but its last update or restart failed`,
-      fix: [`open http://127.0.0.1:${board.port} to read what failed`],
+      summary: `running on 127.0.0.1:${board.port}${version}, but its last update or restart failed${board.message ? `: ${board.message}` : ""}`,
     };
   if (board.state && board.state !== "ready")
     return { id: "board", status: "warn", summary: `running on 127.0.0.1:${board.port}${version}, but ${board.state}` };
