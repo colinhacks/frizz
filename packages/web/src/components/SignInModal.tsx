@@ -253,7 +253,8 @@ export function SignInModal({
         </button>
       </form>
       <p aria-live="polite" className={`mb-4 text-[11.5px] leading-[1.45] [overflow-wrap:anywhere] phone:text-[12.5px] ${problem ? "text-danger" : "text-muted"}`}>
-        {problem ?? paste.hint}
+        {/* While a provider's CLI is still downloading, the line says so in place of the hint. */}
+        {problem ?? (phase === "starting" ? login?.detail : undefined) ?? paste.hint}
         {(ended || start.isError) && (
           <>
             {" "}

@@ -351,11 +351,13 @@ test("a deferred runtime is downloaded before its sign-in starts, and a failed d
   const { attemptId } = f.login.start("claude", { claudeBin: pinned })
   await new Promise((resolve) => setTimeout(resolve, 200))
   assert.equal(f.login.status(attemptId)?.phase, "starting", "no spawn of an absent binary while it downloads")
+  assert.match(f.login.status(attemptId)?.detail ?? "", /Downloading Claude Code/, "the card says why it is waiting")
   assert.equal(existsSync(f.log), false)
   release()
   const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase !== "starting", "the address")
   assert.equal(waiting?.phase, "waiting")
   assert.equal(waiting?.url, CLAUDE_URL)
+  assert.equal(waiting?.detail, undefined)
   f.login.stop()
 
   deferRuntime("codex", async () => { throw new Error("registry unreachable") })

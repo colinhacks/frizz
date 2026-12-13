@@ -7,7 +7,7 @@ import { resolveCodexExecutable } from "./codex-executable.ts"
 import { endDaemonTree } from "./daemon-tree.ts"
 import { FRIZZ_CODEX_CLIENT_NAME } from "./types.ts"
 import { readCodexAuthState } from "./auth-status.ts"
-import { ensureRuntime } from "../runtime-deferral.ts"
+import { ensureRuntime, isRuntimeDeferred } from "../runtime-deferral.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { readFileSync } from "node:fs"
@@ -272,7 +272,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
         if (!live(attempt)) return
         if (readAuth() === "authed" && credentialFile() !== credentialBefore) return settle(attempt, "succeeded")
         if (Date.now() >= deadline) {
-          return settle(attempt, "failed", "Codex said the sign-in finished, but no Codex credential appeared on this machine. Start again, or run the command below.")
+          return settle(attempt, "failed", "The sign-in finished, but no Codex credential appeared on this machine. Start again, or run the command below.")
         }
         await new Promise((resolve) => setTimeout(resolve, CREDENTIAL_POLL_MS))
       }
@@ -330,8 +330,11 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       } finally {
         delivering = false
       }
-      // The callback was taken; Codex is trading the code for a token. account/login/completed settles it.
-      if (live(attempt)) attempt.status = { ...attempt.status, phase: "verifying" }
+      // The listener took the callback. Codex 0.177.4 saves the credential BEFORE its 302 to /success, so
+      // the credential decides from here rather than the completion the hop above brings: a Codex that
+      // ends its flow some other way still signs the card in, and a failed trade still arrives as
+      // account/login/completed with its reason, well inside the wait.
+      if (live(attempt)) void confirmCredential()
       return undefined
     }
   }
@@ -361,9 +364,12 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       // pin WILL land. The card opens before any dispatch, so it brings the runtime down itself, sharing
       // a download already running, and stays "starting" meanwhile. A cancel, a timeout or a newer
       // attempt that lands while it downloads wins: nothing is spawned for an attempt that is gone.
+      // A download can take a minute, so the card says what it is waiting on.
+      if (isRuntimeDeferred(backend)) attempt.status = { ...attempt.status, detail: `Downloading ${backend === "codex" ? "Codex" : "Claude Code"} to run its sign-in…` }
       void ensureProvider(backend).then(
         () => {
           if (byId.get(attemptId) !== attempt || !live(attempt)) return
+          attempt.status = { attemptId, backend, phase: "starting" }
           try {
             if (backend === "codex") startCodex(attempt, bins.codexBin, env)
             else startClaude(attempt, bins.claudeBin, env)
