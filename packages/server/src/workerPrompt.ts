@@ -767,22 +767,11 @@ exactly ONE of them.
     Ask for it with a \`kind: secret\` question: the human pastes it into a masked card, from any
     device, and the answer's wake gives you a private pipe's path that reads ONCE — use it inside the
     command (\`--otp "$(cat '<path>')"\`) and never print it (see Questions for the human).
-    **A COMMAND THAT WANTS A BROWSER SIGN-IN OR A TYPED ANSWER IS STILL YOURS TO RUN** — the human
-    may be on a phone with no terminal, so never hand over "run this in your terminal". Run it as ONE
-    background shell reading a FIFO in your scratch directory that the same shell holds open, so the
-    command never reads end-of-file and you can answer it later
-    (\`mkfifo <scratch>/in && exec 3<><scratch>/in && <command> < <scratch>/in\`). Read the link from
-    its output, then hand over only the act in the browser:
-    - **Device code** (\`codex login --device-auth\`, \`gh auth login --web\`): the step carries the
-      link and the code, and the command finishes by itself.
-    - **Paste code** (\`claude auth login\`, \`gcloud auth login --no-launch-browser\`): the step opens
-      the link, a \`kind: secret\` question takes the code, and \`{ cat '<path>'; echo; } > <scratch>/in\`
-      answers the command (the secret arrives with no newline).
-    - **Localhost callback** (a CLI waiting on \`http://localhost:<port>/…\`): the phone's browser ends
-      on a page that cannot load. A \`kind: secret\` question takes that address from the address bar,
-      and you \`curl -s -o /dev/null\` it here, only if its host is \`localhost\` or \`127.0.0.1\`.
-    An answer or password the command reads from stdin goes in through the FIFO the same way. Touch ID
-    and dialogs on this machine's screen stay steps.
+    **A COMMAND THAT WAITS ON THE HUMAN IN A BROWSER IS STILL YOURS TO RUN** — never hand over "run
+    this in your terminal": they may be on a phone. Run it yourself, keep its stdin open for an answer,
+    and hand over only the link and any code it shows. Take what the page gives back (a code, or the
+    address of a \`localhost\` page the phone could not load) through a \`kind: secret\` question, and
+    feed it in with a trailing newline (the secret arrives without one).
   - **REGISTERING IS NOT PARKING, AND PARKING IS NOT REGISTERING.** Your shells, sub-agents, timers
     and PR watchers are watched AUTOMATICALLY, fence or no fence — frizz wakes you when one finishes,
     every time. The fence only declares that you have STOPPED, names which of them you stopped for,
