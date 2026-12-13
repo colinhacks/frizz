@@ -1464,9 +1464,30 @@ test("orchestrator commands (`projects`, `archive`, `pin`, `rename`, `snooze`, `
   }
 })
 
+/** A stand-in for the launcher's share links, which answer bare JSON rather than an RPC envelope. */
+async function fakeLauncher(): Promise<{ port: number; seen: Seen[]; close(): void }> {
+  const seen: Seen[] = []
+  const http: Server = createServer((req, res) => {
+    let raw = ""
+    req.on("data", (c) => (raw += c))
+    req.on("end", () => {
+      const body = raw ? JSON.parse(raw) : undefined
+      seen.push({ url: req.url ?? "", body })
+      const now = Date.now()
+      const answer = req.method === "GET"
+        ? { shares: [] }
+        : body?.revoke ? { revoked: body.revoke } : { id: "shr_000000000001", path: body?.path, createdAt: now, expiresAt: now + (body?.ttlMs ?? 0), url: "https://board.example/s/x" }
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify(answer))
+    })
+  })
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))
+  return { port: (http.address() as { port: number }).port, seen, close: () => { http.close(); http.closeAllConnections() } }
+}
+
 test("`share` talks to the launcher that forked the running server, never to the server itself", async () => {
   const server = await fakeFrizz()
-  const launcher = await fakeFrizz()
+  const launcher = await fakeLauncher()
   try {
     writeFileSync(join(server.stateDir, "server.lock"), JSON.stringify({ port: server.port, pid: process.pid, projectId: "proj-1" }))
     const launcherLock = join(server.stateDir, "dev-supervisor.lock")
@@ -1481,6 +1502,8 @@ test("`share` talks to the launcher that forked the running server, never to the
     assert.equal(minted.code, 0, minted.stderr)
     assert.match(launcher.seen[1]!.body.path, /report $/)
     assert.equal(launcher.seen[1]!.body.ttlMs, 90 * 60_000)
+    // The lifetime it reports is the one granted, as asked, never a rounded label of it.
+    assert.match(minted.stdout, / for 90m \(until \d{4}-\d\d-\d\d \d\d:\d\d\)/)
     // A second word is `revoke`'s alone: `share report draft` must not quietly share `report`.
     const extra = await run(["share", "report", "draft"], { env: worker(server) })
     assert.notEqual(extra.code, 0)

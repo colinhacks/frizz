@@ -2442,8 +2442,8 @@ async function callShares(method, body) {
   return answer
 }
 
-/** A link's lifetime in the house duration grammar, two units at most and none rounded away: `90m` reads
- *  `1h 30m`, never `2h`. Under a minute left reads `1m`, since a link is never minted for less.
+/** About how long a link has left, in the house duration grammar, two units at most: `1h 30m`. It is a
+ *  glance, so every line that states it also states the exact instant (shareExpiry), which is the truth.
  * @param {number} ms */
 function shareLeft(ms) {
   const minutes = Math.max(1, Math.ceil(ms / 60_000))
@@ -2453,6 +2453,14 @@ function shareLeft(ms) {
   if (days) return hours ? `${days}d ${hours}h` : `${days}d`
   if (hours) return mins ? `${hours}h ${mins}m` : `${hours}h`
   return `${mins}m`
+}
+
+/** The instant a link stops working, in this machine's local time, to the minute: `2026-12-15 14:30`.
+ * @param {number} at */
+function shareExpiry(at) {
+  const d = new Date(at)
+  const two = (/** @type {number} */ n) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
 /** The `share` handler: `frizzctl share <path> [--for 24h]`, `share list`, `share revoke <id>`.
@@ -2465,7 +2473,7 @@ async function share(args) {
     const { shares = [] } = await callShares("GET")
     if (!shares.length) return "No live share links."
     return "Live share links (the links themselves are not kept, only their ids):\n" +
-      shares.map((/** @type {any} */ s) => `  ${s.id}  ${s.path}  (${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
+      shares.map((/** @type {any} */ s) => `  ${s.id}  ${s.path}  (until ${shareExpiry(s.expiresAt)}, about ${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
   }
   if (target === "revoke") {
     const id = typeof args.id === "string" ? args.id.trim() : ""
@@ -2478,7 +2486,9 @@ async function share(args) {
   if (seconds === null) throw new Error(`\`--for\` takes a duration like \`30m\`, \`24h\` or \`7d\`, not \`${lasts}\``)
   // The path exactly as given, never trimmed: `report` and `report ` are two files.
   const minted = await callShares("POST", { path: resolvePath(raw), ttlMs: seconds * 1000 })
-  return `Shared ${minted.path} as ${minted.id}, for ${shareLeft(minted.expiresAt - minted.createdAt)}:\n${minted.url}\n\n` +
+  // The duration exactly as asked for, never re-spelled: a label that rounds would advertise a shorter
+  // exposure than the link really has.
+  return `Shared ${minted.path} as ${minted.id}, for ${lasts ?? "24h"} (until ${shareExpiry(minted.expiresAt)}):\n${minted.url}\n\n` +
     "Anyone holding this link can open the file, with no sign-in, until it expires. It is printed only now, so " +
     `put it in your message. End it early with \`frizzctl share revoke ${minted.id}\`.`
 }
