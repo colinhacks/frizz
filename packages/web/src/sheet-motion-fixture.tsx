@@ -79,7 +79,7 @@ function PagesFixture() {
                   Unpushed
                   <span data-fixture-spinner className="inline-block size-3 animate-spin rounded-full border-2 border-fg border-t-transparent" />
                 </div>
-                {["Hey API", "Hinalo"].map((name) => (
+                {["Acme", "Globex"].map((name) => (
                   <button type="button" key={name} data-fixture-step className="block h-[56px] w-full px-[18px] text-left" onClick={() => setPage("detail")}>
                     {name}
                   </button>
@@ -87,7 +87,7 @@ function PagesFixture() {
               </>
             ) : (
               <>
-                <SheetPageTitle back={() => setPage("list")}>Hey API</SheetPageTitle>
+                <SheetPageTitle back={() => setPage("list")}>Acme</SheetPageTitle>
                 {Array.from({ length: 7 }, (_, i) => (
                   <div key={i} data-fixture-commit className="h-[62px] px-[18px] py-2">
                     Commit {i + 1}

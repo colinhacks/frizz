@@ -73,7 +73,7 @@ from disk too. It is wired through `core.hooksPath`, which is LOCAL config, so i
 git config core.hooksPath scripts/githooks
 ```
 
-**Keep that value RELATIVE, and re-check it whenever the checkout moves.** Git accepts an absolute `core.hooksPath`, and this machine had one — `/Users/colinmcd94/Documents/projects/fray/scripts/githooks`, left from before the directory was renamed to `.../frizz`. Git does not warn when `core.hooksPath` names a directory that does not exist; it simply runs no hooks. Measured 2026-08-11 with a control pair: pointed at a real dir, a failing hook blocks the commit (exit 1); pointed at a missing dir, the identical commit succeeds (exit 0). So the backstop above was silently OFF for every agent commit between the rename and 2026-08-11 — the one guard against a tree-collapsing commit, gone exactly while nobody could tell. `git config core.hooksPath` must print `scripts/githooks`; if it prints an absolute path, reset it.
+**Keep that value RELATIVE, and re-check it whenever the checkout moves.** Git accepts an absolute `core.hooksPath`, and this machine had one — `/Users/<user>/Documents/projects/fray/scripts/githooks`, left from before the directory was renamed to `.../frizz`. Git does not warn when `core.hooksPath` names a directory that does not exist; it simply runs no hooks. Measured 2026-08-11 with a control pair: pointed at a real dir, a failing hook blocks the commit (exit 1); pointed at a missing dir, the identical commit succeeds (exit 0). So the backstop above was silently OFF for every agent commit between the rename and 2026-08-11 — the one guard against a tree-collapsing commit, gone exactly while nobody could tell. `git config core.hooksPath` must print `scripts/githooks`; if it prints an absolute path, reset it.
 
 # Work independently, see it through
 
@@ -118,11 +118,11 @@ A review thread verifies the pull request, pushes its own tweaks to the PR's bra
 - A commit touching `.github/` or the paths that run as code on this Mac (§ No pull requests, above).
 - Every close and every comment to an author. A pull request that breaks a rule written in `AGENTS.md` still goes to him on a card that recommends closing it; nothing is closed or posted until he answers.
 
-**Who the contributors are, and how to write to them.** Match the tone to the contributor when drafting a comment:
+**Who the contributors are, and how to write to them.** Match the tone to the contributor when drafting a comment. Who each one is beyond their handle is in `AGENTS.private.md`, which is gitignored; read it when it's there:
 
-- `mrlubos`: Lubos (Hey API), a collaborator with write access and most of the pull requests, and a friend of the maintainer. Short and direct: no praise opener, no effusive thanks (maintainer 2026-12-01).
-- `amikofalvy`: Andrew Mikofalvy (Inkeep), a collaborator and regular contributor. Direct, with a plain thanks.
-- `ssalbdivad`: David Blass, who works with the maintainer at Pullfrog. Direct, as to a colleague.
+- `mrlubos`: a collaborator with write access and most of the pull requests. Short and direct: no praise opener, no effusive thanks (maintainer 2026-12-01).
+- `amikofalvy`: a collaborator and regular contributor. Direct, with a plain thanks.
+- `ssalbdivad`: a collaborator. Direct, as to a colleague.
 - `8r4x`: an outside contributor who sent the Windows fixes of September 2026 (colinhacks/frizz#29 to colinhacks/frizz#39). Warm thanks, and the reason for any change or close.
 - Anyone else is an outside contributor: thank them first, keep it plain, and give the reason for a close in a sentence.
 - `pullfrog[bot]` reviews pull requests here. Its comments are claims to check, not requests.

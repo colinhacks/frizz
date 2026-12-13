@@ -21,7 +21,7 @@ import { RemoveScroll } from "react-remove-scroll"
 //
 // EVERY PORTALED PANEL ALREADY UP IS A SHARD TOO. Only the newest lock decides, so a panel opened over
 // another from the same surface froze the one under it: the `/` menu, typed with an aside's answer up,
-// cancelled every touchmove on that answer (Lubos, on colinhacks/frizz#264).
+// cancelled every touchmove on that answer (colinhacks/frizz#264).
 //
 // All of these are read ONCE, when the panel mounts: `from` names any element inside the surface the panel opens
 // from (its anchor, its trigger, a marker beside them), and is called then rather than at the caller's

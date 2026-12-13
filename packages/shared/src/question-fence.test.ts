@@ -366,7 +366,7 @@ test("what stays CommonMark: a bare inner fence closes the question, and a detai
 })
 
 test("a bare inner block the question closes right after is part of the question, not its closer", () => {
-  // The rateful thread's reply, verbatim in shape (2026-12-03): three backticks outside, a bare example
+  // A real thread's reply, verbatim in shape (2026-12-03): three backticks outside, a bare example
   // block at the end of the context, and the question's own closer on the next line. Read to the letter it
   // was a question with no example, the example as prose, and an empty code block.
   const example = "First and last name: …\nPhone (with country code): …\nContact email: …"

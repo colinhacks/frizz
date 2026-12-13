@@ -1982,7 +1982,7 @@ test("tailer: stopping a BROKER thread clears its live background shells (the he
   assert.ok(h.changes.n > before, "the shell vanishing marks the board dirty")
 })
 
-// The seven-hour phantom (thread invoices-just-went-out-for-august, 2026-08-02). A broker daemon that
+// The seven-hour phantom (a long-running thread, 2026-08-02). A broker daemon that
 // dies WITHOUT frizz stopping it — SIGKILL, OOM, its own 6h idle-timeout — never gets `exited` stamped,
 // because that column records only a deliberate stop. paneDeadForRow read `exited` alone, so the row
 // stayed "alive" and every background shell the dead process owned kept shimmering on the board. The

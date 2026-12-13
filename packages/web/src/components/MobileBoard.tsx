@@ -1100,7 +1100,7 @@ export function MobileBoard() {
   // from the first paint and its squares fill in when the registry answers.
   // A PROJECT'S IS THE CARD THIS DEVICE KEPT until the registry answers (lib/projectCardKept.ts), so a
   // reload draws the square and the name in its first frame. It read "Frizz", then the board's name alone,
-  // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, Lubos:
+  // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, a report:
   // "the current state is horrible"). On a device that never read the list, a placeholder holds the
   // square's place and the name's, so nothing shifts when they arrive, and the header never says "Frizz":
   // that names no project, and is not this one's name.
@@ -1136,7 +1136,7 @@ export function MobileBoard() {
   // A PROJECT WHOSE QUEUE IS KNOWN TO BE EMPTY OPENS ON ITS EMPTY QUEUE, before its board arrives
   // (2026-12-01). Switching projects drops the board (store.ts resetProjectState), so every switch drew the
   // list blank for a round trip, started the loader and then cut the aurora in at full strength: a flash per
-  // switch, even between two projects with nothing queued (Lubos: "switching between multiple projects with
+  // switch, even between two projects with nothing queued (a report: "switching between multiple projects with
   // empty Queue flashes it every time"). The rail's counts (lib/projectsQueries.ts, polled every 5s while
   // the board is up) already say how many each project has queued, so a zero there draws the empty Queue at once,
   // as opening the Queue tab does, with no loader over it. When the board lands it agrees, and nothing

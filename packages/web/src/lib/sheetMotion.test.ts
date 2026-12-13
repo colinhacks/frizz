@@ -57,8 +57,8 @@ test("a release closes past a quarter of the way down or on a flick, and a tap i
 })
 
 test("a page the layer has shown is a step back, cutting the trail to it, and any other is a step on", () => {
-  assert.deepEqual(stepPages(["projects"], "hey-api"), { direction: "forward", trail: ["projects", "hey-api"] })
-  assert.deepEqual(stepPages(["projects", "hey-api"], "projects"), { direction: "back", trail: ["projects"] })
+  assert.deepEqual(stepPages(["projects"], "acme"), { direction: "forward", trail: ["projects", "acme"] })
+  assert.deepEqual(stepPages(["projects", "acme"], "projects"), { direction: "back", trail: ["projects"] })
   // The ⋯ sheet's Snooze → Custom, then straight back to the actions list.
   assert.deepEqual(stepPages(["actions", "snooze", "snooze-custom"], "actions"), { direction: "back", trail: ["actions"] })
   // An answer's steps, back one.

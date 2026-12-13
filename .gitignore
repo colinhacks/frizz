@@ -1,6 +1,9 @@
 /scratch/
 .frizz/
 
+# the maintainer's machine-only agent notes (AGENTS.md § Fixtures and comments use placeholders)
+/AGENTS.private.md
+
 # per-user Claude Code overrides
 .claude/settings.local.json
 # Claude Code local state + transient agent worktrees (never commit these)
@@ -46,7 +49,7 @@ package.json.publish-backup
 
 # Secrets. Frizz reads no dotenv file and should not start — this rule exists so that a stray one
 # never becomes committable, and it is deliberately broad. Real credentials belong OUTSIDE the repo
-# (~/.frizz-cf-token, the login keychain) or in the platform's own secret store (`wrangler secret put`).
+# (the login keychain, never a plain file) or in the platform's own secret store (`wrangler secret put`).
 .env
 .env.*
 !.env.example

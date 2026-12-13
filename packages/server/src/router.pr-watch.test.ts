@@ -358,12 +358,12 @@ test("issue add: a probe failure refuses the watcher and says it was read as an 
 })
 
 test("add: a refusal a missing GitHub App install explains hands that step over instead of the generic checklist", async () => {
-  const appInstall = "Frizz's GitHub App is not installed on mrlubos, so its sign-in cannot see mrlubos's private repositories."
-  const h = harness({ probe: () => ({ ok: false, reason: "GraphQL: Could not resolve to a Repository with the name 'mrlubos/rateful'. (repository)", appInstall }) })
+  const appInstall = "Frizz's GitHub App is not installed on octocat, so its sign-in cannot see octocat's private repositories."
+  const h = harness({ probe: () => ({ ok: false, reason: "GraphQL: Could not resolve to a Repository with the name 'octocat/private-app'. (repository)", appInstall }) })
   try {
     h.storage.upsertSession(row("t"))
     await assert.rejects(
-      h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "mrlubos/rateful#3", for: "1d" } }),
+      h.router.addOwnPrWatch.handler({ input: { slug: "t", target: "octocat/private-app#3", for: "1d" } }),
       (err: Error) => err.message.endsWith(appInstall) && !err.message.includes("Frizz polls with its OWN"),
     )
     assert.equal(h.storage.listPrWatches("t").length, 0)

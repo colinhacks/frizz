@@ -3281,7 +3281,7 @@ export class CodexAppServerBridge {
 
   /**
    * Codex intentionally snapshots auth.json once per AuthManager. A detached app-server therefore
-   * keeps using the account it started with even after ccbroker atomically switches auth.json. Before
+   * keeps using the account it started with even after another tool atomically switches auth.json. Before
    * starting new model work, replace that stale process — but only after every turn already running
    * in the shared per-project process has reached its own completion event.
    *

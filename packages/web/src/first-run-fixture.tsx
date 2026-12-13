@@ -42,7 +42,7 @@ window.fetch = async (input, init) => {
       codex: { status: "ok", planType: "pro", windows: windows(41, 29) },
     })
   if (url.pathname === "/_frizz/rpc/authStatus")
-    return json({ claude: "authed", codex: "authed", emails: { claude: "colin@pullfrog.com", codex: "colinmcd94@gmail.com" } })
+    return json({ claude: "authed", codex: "authed", emails: { claude: "you@example.com", codex: "you@example.org" } })
   if (url.pathname === "/_frizz/rpc/dispatchPreferencesGet")
     return json({ backend: "claude", claude: { model: "opus", effort: "high", permissionMode: "auto" }, codex: { model: "gpt-5.6-sol", effort: "medium", permissionMode: "default" } })
   if (url.pathname === "/_frizz/rpc/codexModels")

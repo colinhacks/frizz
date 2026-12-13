@@ -19,7 +19,7 @@ const child = (id: string, over: Partial<SubAgentView> = {}): SubAgentView => ({
 const tele = (subAgents: SubAgentView[], retiredSubAgents: RetiredSubAgentView[] = []): SessionTelemetry =>
   ({ turn: "in-flight", permPrompt: false, subAgents, bgShells: [], retiredSubAgents, pendingQuestion: false }) as SessionTelemetry
 const retired = (id: string, status: RetiredSubAgentView["status"]): RetiredSubAgentView =>
-  ({ id, taskId: `a-${id}`, label: `child ${id}`, status, finishedAt: "2026-09-24T03:11:32.528Z" })
+  ({ id, taskId: `a-${id}`, label: `child ${id}`, status, finishedAt: "2026-09-24T03:10:00.000Z" })
 
 // The snapshot is the set the interrupt can kill: running children only, by the dispatch id the tailer
 // keys on, carrying the runtime id the WORKER knows them by (the one it writes in an `agents:` line).
