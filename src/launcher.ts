@@ -840,6 +840,27 @@ export function liveMachineServer(
   return status && typeof status.bootId === "string" && status.bootId ? status : null;
 }
 
+/**
+ * The port the machine's server is reached on when a frizz-dev supervisor fronts it: the public proxy
+ * its launching project's `dev-supervisor.lock` publishes. The machine record's own port is the child's
+ * PRIVATE one behind that proxy, so it is never a port to join. Without this a join probed only
+ * `--port` and the default ports, and a board started with `--port` elsewhere was invisible to it.
+ */
+export function liveMachineServerPort(
+  stateDir: string,
+  adapter: ProcessPlatformAdapter = defaultProcessPlatformAdapter
+): number | undefined {
+  const machine = liveMachineServer(stateDir, adapter);
+  if (!machine?.projectId || !machine.projectDir) return undefined;
+  const ownerStateDir = join(dirname(stateDir), machine.projectId);
+  const owner = liveWorkspaceOwner(
+    ownerStateDir,
+    { projectId: machine.projectId, projectDir: machine.projectDir, stateDir: ownerStateDir },
+    adapter
+  );
+  return owner && owner.port !== machine.port ? owner.port : undefined;
+}
+
 // A config validation failure deliberately leaves the prior healthy child serving while the durable
 // watcher waits for a corrective edit. Health alone therefore cannot make `frizz-dev --status` green: the
 // supervisor lock is the authoritative signal that the newest generation needs attention.

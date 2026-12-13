@@ -51,6 +51,7 @@ import {
   helpText,
   isHostWorkspace,
   liveMachineServer,
+  liveMachineServerPort,
   liveWorkspaceOwner,
   readFrizzHealth,
   durableReexecArgs,
@@ -798,12 +799,19 @@ function ownSlug(): string | undefined {
  * An explicit `--port` is asked FIRST, for the same reason the well-known ones are asked at all: if a
  * Frizz is already serving this project there, joining it is the answer and starting a rival is not.
  * Without it `--port N` skipped the join outright and then died at allocation, because the port it was
- * told to use was held by the very server it should have been using.
+ * told to use was held by the very server it should have been using. Next is the port the machine's
+ * running server published (liveMachineServerPort), so a board started with `--port` elsewhere is found
+ * by a launch that was not given it.
  */
 function joinCandidatePorts(): number[] {
   return [
     ...new Set(
-      [options.port, DEFAULT_DEV_PORT, fallbackPort(DEFAULT_DEV_PORT)].filter(
+      [
+        options.port,
+        liveMachineServerPort(workspace.stateDir),
+        DEFAULT_DEV_PORT,
+        fallbackPort(DEFAULT_DEV_PORT),
+      ].filter(
         (candidate): candidate is number => candidate !== undefined
       )
     ),

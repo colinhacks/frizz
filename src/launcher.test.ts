@@ -38,6 +38,7 @@ import {
   helpText,
   expectedOwnerHealth,
   liveMachineServer,
+  liveMachineServerPort,
   liveWorkspaceOwner,
   parseCliArgs,
   askLaunchRoute,
@@ -3069,6 +3070,17 @@ test("liveMachineServer reads the frizz root's machine address record, live serv
     assert.equal(liveMachineServer(stateDir), null, "no record, no server");
     writeFileSync(record, JSON.stringify({ pid: process.pid, port: 50123, bootId: "boot-a" }));
     assert.equal(liveMachineServer(stateDir)?.bootId, "boot-a");
+    assert.equal(liveMachineServerPort(stateDir), undefined, "a record naming no project has no supervisor to read");
+    const boardDir = join(data, "board");
+    const boardStateDir = join(data, "projects", "board-id");
+    mkdirSync(boardStateDir, { recursive: true });
+    writeFileSync(record, JSON.stringify({ pid: process.pid, port: 50123, bootId: "boot-a", projectId: "board-id", projectDir: boardDir }));
+    assert.equal(liveMachineServerPort(stateDir), undefined, "the record's own port is the child's private one, never a join candidate");
+    writeFileSync(
+      join(boardStateDir, "dev-supervisor.lock"),
+      JSON.stringify({ pid: process.pid, port: 47000, projectId: "board-id", projectDir: boardDir, bootId: "boot-a" })
+    );
+    assert.equal(liveMachineServerPort(stateDir), 47000, "the supervisor's public port, wherever the board was started");
     writeFileSync(record, JSON.stringify({ pid: process.pid, port: 50123 }));
     assert.equal(liveMachineServer(stateDir), null, "a record with no boot id cannot prove a port is this server");
     const dead = spawnChild(process.execPath, ["-e", ""]);
