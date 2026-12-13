@@ -26,6 +26,7 @@ import {
   type ProjectLaunchTarget,
 } from "./project-launch.ts"
 import type { SessionDirectory, SessionRecord } from "./access-codes.ts"
+import { fileShareDirectory } from "./share-links.ts"
 import type { RelayAccess } from "@frizz/shared/relay-protocol"
 import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
 import { RestartSupervisorProxy, type RestartResult } from "./restart-supervisor.ts"
@@ -751,6 +752,8 @@ class Supervisor implements DevSupervisor {
       sessionKey: opts.sessionKey,
       rotateSessionKey: opts.rotateSessionKey,
       sessionDirectory: opts.sessionDirectory,
+      // Beside sessions.json, so a link survives the restart every update and ctrl-C is.
+      shareDirectory: opts.stateDir ? fileShareDirectory(opts.stateDir) : undefined,
       audit: fileAuditLog(auditLogPathForStateDir(opts.launchTarget.stateDir)),
       childPort: () => this.childPort,
       restart: () => this.restartFromBrowser(),

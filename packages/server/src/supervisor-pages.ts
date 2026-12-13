@@ -563,6 +563,17 @@ export function unauthorizedPage(reason?: "unknown" | "expired" | "already-used"
 }
 
 /**
+ * A share link that opens nothing (share-links.ts): never minted, expired, revoked, or its file gone.
+ * One page for all of them, naming no product, so a visitor learns nothing about what lives here.
+ */
+export function shareGonePage(): string {
+  return documentShell({
+    title: "Link unavailable",
+    body: `<h1>Link unavailable</h1><p class="detail">This link has expired or does not exist.</p>`,
+  })
+}
+
+/**
  * A tab that loaded a board URL another site linked to, in place of a bare "Forbidden". The gate that
  * refuses it stays exactly as strict; this only gives the person a way back to the board. Shown on a
  * navigation alone (local-origin.ts isDocumentNavigation): a fetch or an `<img>` keeps the plain 403.

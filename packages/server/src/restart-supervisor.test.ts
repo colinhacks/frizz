@@ -3,7 +3,7 @@ import { createServer, request, type IncomingHttpHeaders, type RequestListener }
 import { connect as netConnect } from "node:net"
 import { once } from "node:events"
 import { test } from "node:test"
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { ATTACHMENT_MAX_BASE64_CHARS } from "@frizz/shared"
@@ -17,10 +17,12 @@ import {
   SUPERVISOR_SESSIONS_PATH,
   SUPERVISOR_SIGN_OUT_PATH,
   SUPERVISOR_OPEN_NOW_PATH,
+  SUPERVISOR_SHARES_PATH,
   type RestartResult,
 } from "./restart-supervisor.ts"
 import { fileSessionDirectory, loadOrCreateSessionKey, readSessionEpoch, rotateSessionKey, SESSION_EPOCH } from "./access-codes.ts"
 import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
+import { memoryShareDirectory } from "./share-links.ts"
 import { CALLER_HEADER, decodeCallerStamp, encodeCallerStamp } from "./audit.ts"
 import { ATTACHMENT_MAX_BODY_BYTES } from "./attachment-intake.ts"
 import { projectStateDir } from "./frizz-paths.ts"
@@ -2284,5 +2286,107 @@ test("every answer either listener gives says no-transform, so no CDN in front o
   } finally {
     await proxy.close().catch(() => undefined)
     await current.close().catch(() => undefined)
+  }
+})
+
+async function sendJson(port: number, path: string, headers: Record<string, string>, body: unknown) {
+  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, method: "POST", headers: { ...headers, "content-type": "application/json" } }, (res) => {
+      let text = ""
+      res.setEncoding("utf8")
+      res.on("data", (chunk) => { text += chunk })
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }))
+    })
+    req.once("error", reject)
+    req.end(JSON.stringify(body))
+  })
+}
+
+test("a share link opens one file for a visitor with no session, and only this machine can mint or revoke one", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "share-home-")))
+  const page = join(home, "plans", "proto.html")
+  mkdirSync(dirname(page), { recursive: true })
+  writeFileSync(page, "<h1>prototype</h1>")
+  const proxy = new RestartSupervisorProxy({
+    port,
+    publicOrigin: "https://colin.frizz.sh",
+    shareDirectory: memoryShareDirectory(),
+    shareHome: home,
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+  })
+  try {
+    await proxy.listen()
+    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const loopback = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }
+
+    const minted = await sendJson(port, SUPERVISOR_SHARES_PATH, loopback, { path: page, ttlMs: 60 * 60_000 })
+    assert.equal(minted.status, 200)
+    const share = JSON.parse(minted.body) as { id: string; url: string; path: string }
+    assert.match(share.url, /^https:\/\/colin\.frizz\.sh\/s\/[A-Za-z0-9_-]{43}$/)
+    const path = new URL(share.url).pathname
+
+    // A visitor with no cookie gets the file, sandboxed, and nothing in it says where it came from.
+    const opened = await proxied(port, path, { host: "colin.frizz.sh" })
+    assert.equal(opened.status, 200)
+    assert.equal(opened.body, "<h1>prototype</h1>")
+    assert.match(String(opened.headers?.["content-security-policy"]), /sandbox allow-scripts/)
+    assert.doesNotMatch(String(opened.headers?.["content-security-policy"]), /allow-same-origin/)
+    assert.equal(opened.headers?.["referrer-policy"], "no-referrer")
+    // The board around it is still gated.
+    assert.equal((await proxied(port, "/", { host: "colin.frizz.sh" })).status, 401)
+
+    // It shows the file as it is now.
+    writeFileSync(page, "<h1>v2</h1>")
+    assert.equal((await proxied(port, path, { host: "colin.frizz.sh" })).body, "<h1>v2</h1>")
+
+    // A token nobody minted: a 404 that names no product.
+    const unknown = await proxied(port, `/s/${"A".repeat(43)}`, { host: "colin.frizz.sh" })
+    assert.equal(unknown.status, 404)
+    assert.ok(!/frizz|board|agent/i.test(unknown.body))
+
+    // Minting, listing and revoking are this machine's: a visitor gets the 401, a signed-in device the 403.
+    assert.equal((await sendJson(port, SUPERVISOR_SHARES_PATH, publicHeaders, { path: page })).status, 401)
+    const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
+    const session = String(exchange.headers?.["set-cookie"]).split(";")[0]!
+    assert.equal((await sendJson(port, SUPERVISOR_SHARES_PATH, { ...publicHeaders, cookie: session }, { path: page })).status, 403)
+    assert.equal((await sendJson(port, SUPERVISOR_SHARES_PATH, { ...publicHeaders, cookie: session }, { revoke: share.id })).status, 403)
+    assert.equal((await proxied(port, SUPERVISOR_SHARES_PATH, { ...publicHeaders, cookie: session })).status, 403)
+
+    // A secret-looking file is refused at the machine too, with the reason.
+    const key = join(home, ".ssh", "id_ed25519")
+    mkdirSync(dirname(key), { recursive: true })
+    writeFileSync(key, "secret")
+    const refused = await sendJson(port, SUPERVISOR_SHARES_PATH, loopback, { path: key })
+    assert.equal(refused.status, 400)
+    assert.match(JSON.parse(refused.body).error, /cannot be shared/)
+
+    const listed = JSON.parse((await proxied(port, SUPERVISOR_SHARES_PATH, loopback)).body) as { shares: { id: string }[] }
+    assert.deepEqual(listed.shares.map((s) => s.id), [share.id])
+    assert.equal((await sendJson(port, SUPERVISOR_SHARES_PATH, loopback, { revoke: share.id })).status, 200)
+    assert.equal((await proxied(port, path, { host: "colin.frizz.sh" })).status, 404)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("a board with no public address mints no share link", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "share-home-")))
+  writeFileSync(join(home, "proto.html"), "<p>x</p>")
+  const proxy = new RestartSupervisorProxy({ port, shareHome: home, childPort: () => current.port, restart: async () => ({ state: "ready" }) })
+  try {
+    await proxy.listen()
+    const loopback = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }
+    assert.equal((await sendJson(port, SUPERVISOR_SHARES_PATH, loopback, { path: join(home, "proto.html") })).status, 409)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+    rmSync(home, { recursive: true, force: true })
   }
 })

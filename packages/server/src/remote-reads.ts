@@ -31,6 +31,7 @@ const SECRET_NAME = new RegExp(
     "(?:.*[._-])?(?:credentials?|secrets?|tokens?|priv(?:ate)?[_-]?key|kubeconfig|firebase-adminsdk|service-account|htpasswd|netrc|npmrc|pgpass|pypirc)(?:[._-].*)?",
     "session-key",
     "sessions\\.json",
+    "shares\\.json",
     "identity\\.key",
     "auth\\.json",
     "server\\.lock",
@@ -47,7 +48,7 @@ const SECRET_NAME = new RegExp(
   "i",
 )
 
-function refusedSegment(segment: string): boolean {
+export function refusedSegment(segment: string): boolean {
   if (segment === "") return false
   return segment.startsWith(".") || SECRET_NAME.test(segment)
 }

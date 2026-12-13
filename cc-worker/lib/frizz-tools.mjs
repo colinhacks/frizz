@@ -963,6 +963,39 @@ const UNLINK = {
   },
 }
 
+// A PUBLIC LINK TO ONE LOCAL FILE, FOR SOMEONE WITH NO FRIZZ (2026-12-14). The launcher keeps the links
+// and answers `/s/<token>` before its sign-in gate: packages/server/src/share-links.ts.
+const SHARE = {
+  name: "share",
+  description:
+    "PUBLISH ONE LOCAL FILE AS A LINK ANYONE CAN OPEN, until it expires — a prototype for someone who has no " +
+    "Frizz. `frizzctl share /abs/path/page.html --for 24h` prints `https://<board>/s/<token>` on this board's " +
+    "public address (the Frizz relay or a tunnel; with none, it is refused). Whoever holds the link gets that " +
+    "one file and nothing else, with no sign-in: an HTML page opens sandboxed, scripts running but with no " +
+    "network, a PDF inline, anything else as a download. It shows the file as it is when opened, so a page " +
+    "you rewrite updates for them, and a file you delete or move stops the link.\n\n" +
+    "ONLY WHEN THE HUMAN ASKED for the file to be shared: the link publishes it to anyone it reaches. Only " +
+    "files under the home folder, never in a hidden folder (a project's `.frizz/threads/` and " +
+    "`.frizz/worktrees/` are fine) and never a key or credential file. A page must carry everything it shows: " +
+    "nothing beside the file is served.\n\n" +
+    "The link is printed ONCE and only its hash is kept, so put it in your message. `--for` is how long it " +
+    "lasts (`30m`, `24h`, `7d`; default `24h`, at most `30d`). `frizzctl share list` shows live links by id, " +
+    "and `frizzctl share revoke <id>` ends one now.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "The file to share (a relative path resolves from your working directory), or `list`, or `revoke`.",
+      },
+      id: { type: "string", description: "For `revoke`: the shr_ id `share` printed or `share list` shows." },
+      for: { type: "string", description: "How long the link lasts, as a DURATION: `30m`, `24h`, `7d`. Default `24h`, at most `30d`." },
+    },
+    required: ["target"],
+    additionalProperties: false,
+  },
+}
+
 // A CHECKOUT THIS THREAD WORKS IN, REGISTERED AS ITS OWN (2026-11-14). The rail then shows what git says
 // changed in it, rooted at the checkout — see packages/server/src/worktree-changes.ts. It names one that
 // exists: Frizz makes no checkout, because how a user isolates work is theirs to choose.
@@ -1799,7 +1832,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, SHARE, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1821,6 +1854,7 @@ const HANDLERS = {
   [ACTIVITY.name]: activity,
   [LINK.name]: link,
   [UNLINK.name]: unlink,
+  [SHARE.name]: share,
   [WORKTREE.name]: worktree,
   [MCP.name]: mcp,
   [STEER.name]: steer,
@@ -2379,6 +2413,60 @@ async function unlink(args) {
   return result?.dropped ? `Removed registration ${id}. No file was deleted and no server was stopped.` : `No registration ${id} on this thread.`
 }
 
+/** One call to the launcher's share links (restart-supervisor.ts SUPERVISOR_SHARES_PATH), on loopback,
+ *  which is what lets it answer: the path refuses every caller that is not on this machine.
+ * @param {"GET" | "POST"} method @param {Record<string, unknown>} [body] @returns {Promise<any>} */
+async function callShares(method, body) {
+  const port = await launcherPortWaiting()
+  let res
+  try {
+    res = await fetch(`http://127.0.0.1:${port}/_frizz/control/shares`, {
+      method,
+      headers: { origin: `http://127.0.0.1:${port}`, ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+  } catch (err) {
+    throw unreachable("share", err)
+  }
+  const answer = await res.json().catch(() => null)
+  if (!res.ok) throw new Error(answer?.error ?? `the board answered ${res.status}`)
+  return answer
+}
+
+/** @param {number} ms */
+function shareLeft(ms) {
+  const minutes = Math.max(1, Math.round(ms / 60_000))
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.round(minutes / 60)
+  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`
+}
+
+/** The `share` handler: `frizzctl share <path> [--for 24h]`, `share list`, `share revoke <id>`.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function share(args) {
+  const target = typeof args.target === "string" ? args.target.trim() : ""
+  if (!target) throw new Error("name the file to share, or `list`, or `revoke <id>`")
+  if (target === "list") {
+    const { shares = [] } = await callShares("GET")
+    if (!shares.length) return "No live share links."
+    return "Live share links (the links themselves are not kept, only their ids):\n" +
+      shares.map((/** @type {any} */ s) => `  ${s.id}  ${s.path}  (${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
+  }
+  if (target === "revoke") {
+    const id = typeof args.id === "string" ? args.id.trim() : ""
+    if (!id) throw new Error("`revoke` takes the shr_ id, from `frizzctl share list`")
+    await callShares("POST", { revoke: id })
+    return `Revoked ${id}: its link now opens nothing.`
+  }
+  const raw = typeof args.for === "string" ? args.for : undefined
+  const seconds = raw === undefined ? 24 * 3600 : durationSeconds(raw)
+  if (seconds === null) throw new Error(`\`--for\` takes a duration like \`30m\`, \`24h\` or \`7d\`, not \`${raw}\``)
+  const minted = await callShares("POST", { path: resolvePath(target), ttlMs: seconds * 1000 })
+  return `Shared ${minted.path} as ${minted.id}, for ${shareLeft(minted.expiresAt - minted.createdAt)}:\n${minted.url}\n\n` +
+    "Anyone holding this link can open the file, with no sign-in, until it expires. It is printed only now, so " +
+    `put it in your message. End it early with \`frizzctl share revoke ${minted.id}\`.`
+}
+
 /** The registered checkouts, one per line, as `worktree list` and every other action answer.
  * @param {any} result @returns {string} */
 function worktreeList(result) {
@@ -2594,7 +2682,7 @@ function liveLock(path) {
     const parsed = JSON.parse(readFileSync(path, "utf8"))
     if (!Number.isInteger(parsed?.port)) return undefined
     if (!pidAlive(parsed?.pid)) return undefined
-    return { port: parsed.port, path }
+    return { port: parsed.port, path, pid: parsed.pid, projectId: parsed.projectId }
   } catch {
     return undefined
   }
@@ -2640,6 +2728,35 @@ function projectStateDir() {
  * the real root is platform-dependent (XDG, `~/Library/Application Support`, a legacy `~/.frizz`).
  */
 function serverLockPort() {
+  return serverLock().port
+}
+
+/**
+ * The LAUNCHER's port: the process in front of the server, which answers the board's public address and
+ * keeps the share links (restart-supervisor.ts). It is not the server `server.lock` names. It writes
+ * `dev-supervisor.lock` beside the launching project's `server.lock`, naming the server it forked as
+ * `childPid`, and only a launcher lock naming the live server is trusted, as the server itself trusts it
+ * (session-epoch-child.ts).
+ */
+async function launcherPortWaiting() {
+  await serverLockPortWaiting()
+  const server = serverLock()
+  const root = projectStateDir() ? dirname(dirname(/** @type {string} */ (projectStateDir()))) : undefined
+  const dirs = [dirname(server.path), ...(root && server.projectId ? [join(root, "projects", server.projectId)] : [])]
+  for (const dir of dirs) {
+    try {
+      const launcher = JSON.parse(readFileSync(join(dir, "dev-supervisor.lock"), "utf8"))
+      if (launcher?.childPid === server.pid && Number.isInteger(launcher?.port) && pidAlive(launcher?.pid)) return launcher.port
+    } catch {}
+  }
+  throw new Error(
+    "Frizz's launcher did not say where it listens: no `dev-supervisor.lock` names the running server. " +
+    "A server started without its launcher has no public address, so there is nothing to share on.",
+  )
+}
+
+/** The live `server.lock` serverLockPort reads, with its path and the server process it names. */
+function serverLock() {
   const stateDir = projectStateDir()
   const root = stateDir ? dirname(dirname(stateDir)) : undefined
   const candidates = [
@@ -2649,7 +2766,7 @@ function serverLockPort() {
   ].filter(Boolean)
   for (const path of candidates) {
     const live = liveLock(path)
-    if (live) return live.port
+    if (live) return live
   }
   // Nothing we were told about is alive. One machine runs one frizz, so any project's live lock names
   // it — and addressing by project id (rpcPath) means a server that does not serve us answers 404
@@ -2659,7 +2776,7 @@ function serverLockPort() {
     try { entries = readdirSync(join(root, "projects")) } catch {}
     for (const entry of entries) {
       const live = liveLock(join(root, "projects", entry, "server.lock"))
-      if (live) return live.port
+      if (live) return live
     }
   }
   if (candidates.length === 0) {
@@ -4644,6 +4761,12 @@ const CLI = {
     summary: "Remove a saved link or file",
     positional: ["id"],
     examples: ["frizzctl unlink lnk_ab12cd34"],
+  },
+  share: {
+    group: "This thread",
+    summary: "Publish one local file as a link anyone can open until it expires",
+    positional: ["target", "id"],
+    examples: ["frizzctl share /abs/path/prototype.html --for 24h", "frizzctl share list", "frizzctl share revoke shr_ab12cd34ef56"],
   },
   worktree: {
     group: "This thread",

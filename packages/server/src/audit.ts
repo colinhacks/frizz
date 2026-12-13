@@ -202,6 +202,10 @@ export type AuditAction =
   | "supervisorUpdate"
   | "attach"
   | "localImage"
+  /** A share link was minted, opened or revoked (share-links.ts). `detail` names its id, never its token. */
+  | "shareMint"
+  | "shareOpen"
+  | "shareRevoke"
 
 export interface AuditRecord {
   /** UTC, ISO 8601. */

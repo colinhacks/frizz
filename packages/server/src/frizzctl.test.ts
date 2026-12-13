@@ -116,6 +116,8 @@ async function fakeFrizz(answer: (procedure: string, body: any) => { status?: nu
   const stateDir = join(mkdtempSync(join(tmpdir(), "frizzctl-root-")), "projects", "proj-1")
   mkdirSync(stateDir, { recursive: true })
   writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port }))
+  // The launcher in front of it, which `share` talks to: the same fake, so every call is counted in one place.
+  writeFileSync(join(stateDir, "dev-supervisor.lock"), JSON.stringify({ port, pid: process.pid }))
   return { port, seen, stateDir, close: () => { http.close(); http.closeAllConnections() } }
 }
 
@@ -1459,5 +1461,29 @@ test("orchestrator commands (`projects`, `archive`, `pin`, `rename`, `snooze`, `
     })
   } finally {
     fake.close()
+  }
+})
+
+test("`share` talks to the launcher that forked the running server, never to the server itself", async () => {
+  const server = await fakeFrizz()
+  const launcher = await fakeFrizz()
+  try {
+    writeFileSync(join(server.stateDir, "server.lock"), JSON.stringify({ port: server.port, pid: process.pid, projectId: "proj-1" }))
+    const launcherLock = join(server.stateDir, "dev-supervisor.lock")
+    writeFileSync(launcherLock, JSON.stringify({ port: launcher.port, pid: process.pid, childPid: process.pid }))
+    const listed = await run(["share", "list"], { env: worker(server) })
+    assert.equal(listed.code, 0, listed.stderr)
+    assert.deepEqual(launcher.seen.map((s) => s.url), ["/_frizz/control/shares"])
+    assert.deepEqual(server.seen, [])
+
+    // A launcher lock naming some other server is not this server's launcher.
+    writeFileSync(launcherLock, JSON.stringify({ port: launcher.port, pid: process.pid, childPid: process.pid + 1 }))
+    const stale = await run(["share", "list"], { env: worker(server) })
+    assert.equal(stale.code, 1)
+    assert.match(stale.stderr, /dev-supervisor\.lock/)
+    assert.equal(launcher.seen.length, 1)
+  } finally {
+    server.close()
+    launcher.close()
   }
 })
