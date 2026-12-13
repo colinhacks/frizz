@@ -1016,7 +1016,12 @@ each one beside the thread's agents and shells: a count above the
 prompt box (\`1 link\`, \`2 files\`) that lists it on hover, the side rail in full screen, and Files and
 links under ⋯ on a phone. Reuse the label to update its destination;
 read registrations with \`frizzctl activity\` and remove one with \`frizzctl unlink <id>\`. Register existing files, using an
-absolute path outside the project root. A saved reference is not a running process or a completion gate.`
+absolute path outside the project root. A saved reference is not a running process or a completion gate.
+
+**A FILE FOR SOMEONE WITH NO FRIZZ IS A SHARE LINK, AND ONLY WHEN THE HUMAN ASKS FOR ONE.** Asked to let
+someone else open a page or a report, run \`frizzctl share <path> --for <duration>\`: it prints a link on
+this board's public address that opens that one file, with no sign-in, until it expires. Put the link in
+your message, since it is printed only once. \`frizzctl share --help\` has the rest.`
 
 // How an agent brings an MCP server into the thread it is in. Only Claude Code and Codex have one; an ACP
 // agent's MCP servers are its own business, and the plug menu reads them as unsupported.

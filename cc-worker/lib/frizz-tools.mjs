@@ -963,6 +963,40 @@ const UNLINK = {
   },
 }
 
+// A PUBLIC LINK TO ONE LOCAL FILE, FOR SOMEONE WITH NO FRIZZ (2026-12-14). The server keeps the links and
+// answers `/s/<token>`, which the launcher lets past its sign-in gate: packages/server/src/share-links.ts.
+const SHARE = {
+  name: "share",
+  description:
+    "PUBLISH ONE LOCAL FILE AS A LINK ANYONE CAN OPEN, until it expires — a prototype for someone who has no " +
+    "Frizz. `frizzctl share /abs/path/page.html --for 24h` prints `https://<board>/s/<token>` on this board's " +
+    "public address (the Frizz relay or a tunnel; with none, it is refused). Whoever holds the link gets that " +
+    "one file and nothing else, with no sign-in: an HTML page opens sandboxed, scripts running but with no " +
+    "network and nothing loaded from anywhere (not even a CDN), a PDF inline, anything else as a download. A link or popup in the page still goes where it points. It shows the file as it is when opened, so a page " +
+    "you rewrite updates for them, and a file you delete or move stops the link.\n\n" +
+    "ONLY WHEN THE HUMAN ASKED for the file to be shared: the link publishes it to anyone it reaches. Only " +
+    "a file in one of this board's projects or a thread's scratch folder (copy anything else into your own " +
+    "scratch folder first), never one in a hidden folder but a project's `.frizz/threads/` and " +
+    "`.frizz/worktrees/`, and never a key or credential file. A page must carry everything it shows: " +
+    "nothing beside the file is served.\n\n" +
+    "The link is printed ONCE and only its hash is kept, so put it in your message. `--for` is how long it " +
+    "lasts (`30m`, `24h`, `7d`; default `24h`, at most `30d`). `frizzctl share list` shows live links by id, " +
+    "and `frizzctl share revoke <id>` ends one now.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      target: {
+        type: "string",
+        description: "The file to share (a relative path resolves from your working directory), or `list`, or `revoke`.",
+      },
+      id: { type: "string", description: "For `revoke`: the shr_ id `share` printed or `share list` shows." },
+      for: { type: "string", description: "How long the link lasts, as a DURATION: `30m`, `24h`, `7d`. Default `24h`, at most `30d`." },
+    },
+    required: ["target"],
+    additionalProperties: false,
+  },
+}
+
 // A CHECKOUT THIS THREAD WORKS IN, REGISTERED AS ITS OWN (2026-11-14). The rail then shows what git says
 // changed in it, rooted at the checkout — see packages/server/src/worktree-changes.ts. It names one that
 // exists: Frizz makes no checkout, because how a user isolates work is theirs to choose.
@@ -1799,7 +1833,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1821,6 +1855,7 @@ const HANDLERS = {
   [ACTIVITY.name]: activity,
   [LINK.name]: link,
   [UNLINK.name]: unlink,
+  [SHARE.name]: share,
   [WORKTREE.name]: worktree,
   [MCP.name]: mcp,
   [STEER.name]: steer,
@@ -2377,6 +2412,61 @@ async function unlink(args) {
   if (!id) throw new Error("`id` is required — take it from `frizzctl link` or `frizzctl activity`")
   const result = (await callRpc("dropOwnLink", { slug: threadSlug(), id }))?.result
   return result?.dropped ? `Removed registration ${id}. No file was deleted and no server was stopped.` : `No registration ${id} on this thread.`
+}
+
+/** About how long a link has left, in the house duration grammar, two units at most: `1h 30m`. It is a
+ *  glance, so every line that states it also states the exact instant (shareExpiry), which is the truth.
+ * @param {number} ms */
+function shareLeft(ms) {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const mins = minutes % 60
+  if (days) return hours ? `${days}d ${hours}h` : `${days}d`
+  if (hours) return mins ? `${hours}h ${mins}m` : `${hours}h`
+  return `${mins}m`
+}
+
+/** The instant a link stops working, in this machine's local time, to the minute: `2026-12-15 14:30`.
+ * @param {number} at */
+function shareExpiry(at) {
+  const d = new Date(at)
+  const two = (/** @type {number} */ n) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+/** The `share` handler: `frizzctl share <path> [--for 24h]`, `share list`, `share revoke <id>`.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function share(args) {
+  // Only for the audit record, so `share` works outside a thread too.
+  const slug = process.env.FRIZZ_THREAD_SLUG || process.env.FRIZZ_THREAD
+  const asker = slug ? { slug } : {}
+  const raw = typeof args.target === "string" ? args.target : ""
+  const target = raw.trim()
+  if (!target) throw new Error("name the file to share, or `list`, or `revoke <id>`")
+  if (target === "list") {
+    const shares = (await callRpc("listShares", {}))?.result?.shares ?? []
+    if (!shares.length) return "No live share links."
+    return "Live share links (the links themselves are not kept, only their ids):\n" +
+      shares.map((/** @type {any} */ s) => `  ${s.id}  ${s.path}  (until ${shareExpiry(s.expiresAt)}, about ${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
+  }
+  if (target === "revoke") {
+    const id = typeof args.id === "string" ? args.id.trim() : ""
+    if (!id) throw new Error("`revoke` takes the shr_ id, from `frizzctl share list`")
+    const revoked = (await callRpc("revokeShare", { id, ...asker }))?.result?.revoked
+    return revoked ? `Revoked ${id}: its link now opens nothing.` : `No live share link has the id ${id}.`
+  }
+  const lasts = typeof args.for === "string" ? args.for : undefined
+  const seconds = lasts === undefined ? 24 * 3600 : durationSeconds(lasts)
+  if (seconds === null) throw new Error(`\`--for\` takes a duration like \`30m\`, \`24h\` or \`7d\`, not \`${lasts}\``)
+  // The path exactly as given, never trimmed: `report` and `report ` are two files.
+  const minted = (await callRpc("shareFile", { path: resolvePath(raw), ttlMs: seconds * 1000, ...asker }))?.result
+  if (!minted?.url) throw new Error("Frizz did not return a share link")
+  // The duration exactly as asked for, never re-spelled: a label that rounds would advertise a shorter
+  // exposure than the link really has.
+  return `Shared ${minted.path} as ${minted.id}, for ${lasts ?? "24h"} (until ${shareExpiry(minted.expiresAt)}):\n${minted.url}\n\n` +
+    "Anyone holding this link can open the file, with no sign-in, until it expires. It is printed only now, so " +
+    `put it in your message. End it early with \`frizzctl share revoke ${minted.id}\`.`
 }
 
 /** The registered checkouts, one per line, as `worktree list` and every other action answer.
@@ -4644,6 +4734,13 @@ const CLI = {
     summary: "Remove a saved link or file",
     positional: ["id"],
     examples: ["frizzctl unlink lnk_ab12cd34"],
+  },
+  share: {
+    group: "This thread",
+    summary: "Publish one local file as a link anyone can open until it expires",
+    positional: ["target"],
+    then: { revoke: ["id"] },
+    examples: ["frizzctl share /abs/path/prototype.html --for 24h", "frizzctl share list", "frizzctl share revoke shr_ab12cd34ef56"],
   },
   worktree: {
     group: "This thread",

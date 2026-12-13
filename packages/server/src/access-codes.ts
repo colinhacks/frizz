@@ -519,7 +519,7 @@ const SESSION_KEY_FILE = "session-key"
 const SESSION_EPOCH_FILE = "session-epoch"
 const SESSION_DIRECTORY_FILE = "sessions.json"
 
-function writePrivateAtomic(path: string, data: string | Buffer): void {
+export function writePrivateAtomic(path: string, data: string | Buffer): void {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`
   writeFileSync(tmp, data, { mode: 0o600 })

@@ -19,6 +19,12 @@ import type {
   UpsertOwnLinkResult,
   DropOwnLinkInput,
   DropOwnLinkResult,
+  ShareFileInput,
+  ShareFileResult,
+  ListSharesInput,
+  ListSharesResult,
+  RevokeShareInput,
+  RevokeShareResult,
   AddOwnWorktreeInput,
   AddOwnWorktreeResult,
   DropOwnWorktreeInput,
@@ -402,6 +408,9 @@ export interface Api {
   addOwnWatch(input: AddOwnWatchInput): Promise<AddOwnWatchResult>
   upsertOwnLink(input: UpsertOwnLinkInput): Promise<UpsertOwnLinkResult>
   dropOwnLink(input: DropOwnLinkInput): Promise<DropOwnLinkResult>
+  shareFile(input: ShareFileInput): Promise<ShareFileResult>
+  listShares(input: ListSharesInput): Promise<ListSharesResult>
+  revokeShare(input: RevokeShareInput): Promise<RevokeShareResult>
   addOwnWorktree(input: AddOwnWorktreeInput): Promise<AddOwnWorktreeResult>
   dropOwnWorktree(input: DropOwnWorktreeInput): Promise<DropOwnWorktreeResult>
   listOwnWorktrees(input: ListOwnWorktreesInput): Promise<OwnWorktreesResult>
@@ -680,6 +689,9 @@ export const PROCEDURES = {
   addOwnWatch: "mutation",
   upsertOwnLink: "mutation",
   dropOwnLink: "mutation",
+  shareFile: "mutation",
+  listShares: "mutation",
+  revokeShare: "mutation",
   addOwnWorktree: "mutation",
   dropOwnWorktree: "mutation",
   listOwnWorktrees: "mutation",

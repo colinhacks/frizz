@@ -231,6 +231,10 @@ export const REMOTE_ACCESS = {
   listOwnThreadActivity: "deny",
   upsertOwnLink: "deny",
   dropOwnLink: "deny",
+  // Publishing a file from this disk to people with no session at all (share-links.ts).
+  shareFile: "deny",
+  listShares: "deny",
+  revokeShare: "deny",
   addOwnWorktree: "deny",
   dropOwnWorktree: "deny",
   listOwnWorktrees: "deny",

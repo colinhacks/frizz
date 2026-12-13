@@ -2286,3 +2286,61 @@ test("every answer either listener gives says no-transform, so no CDN in front o
     await current.close().catch(() => undefined)
   }
 })
+
+test("a share link reaches a server that answers it with no session, and nothing else gets past the gate", async () => {
+  const seen: Array<{ url: string; headers: IncomingHttpHeaders }> = []
+  const current = await listen((req, res) => {
+    seen.push({ url: req.url ?? "", headers: req.headers })
+    res.writeHead(200, { "content-type": "text/plain" })
+    res.end(`child:${req.url}`)
+  })
+  let serves: boolean | undefined = true
+  const port = await freePort()
+  const proxy = new RestartSupervisorProxy({
+    port,
+    publicOrigin: "https://colin.frizz.sh",
+    childPort: () => current.port,
+    childServesShares: () => serves,
+    restart: async () => ({ state: "ready" }),
+  })
+  const link = `/s/${"a".repeat(43)}`
+  const visitor = { host: "colin.frizz.sh" }
+  try {
+    await proxy.listen()
+    const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, { ...visitor, origin: "https://colin.frizz.sh" })
+    const session = String(exchange.headers?.["set-cookie"]).split(";")[0]!
+
+    // The server judges the token, so the request reaches it, carrying no credential of the visitor's.
+    const opened = await proxied(port, `${link}?v=2`, { ...visitor, cookie: session, authorization: "Bearer x" })
+    assert.equal(opened.status, 200)
+    assert.equal(opened.body, `child:${link}?v=2`)
+    const forwarded = seen.at(-1)!.headers
+    assert.equal(forwarded.cookie, undefined)
+    assert.equal(forwarded.authorization, undefined)
+    assert.equal(decodeCallerStamp(String(forwarded[CALLER_HEADER]))?.via, "public")
+    assert.equal((await proxied(port, link, visitor)).status, 200, "no session at all")
+    assert.equal((await proxied(port, link, visitor, "HEAD")).status, 200)
+
+    // Nothing else is let through: the board, another method on the same path, a near miss.
+    const reached = seen.length
+    assert.equal((await proxied(port, "/", visitor)).status, 401)
+    assert.equal((await proxied(port, link, visitor, "POST")).status, 401)
+    for (const near of [`/s/${"a".repeat(42)}`, `/s/${"a".repeat(44)}`, `${link}/`, `/x${link}`, `/s/${"a".repeat(40)}%2F.`]) {
+      assert.equal((await proxied(port, near, visitor)).status, 401, near)
+    }
+    // And only on an address this board serves.
+    assert.equal((await proxied(port, link, { host: "elsewhere.example" })).status, 403)
+    assert.equal(seen.length, reached)
+
+    // A server from before share links is never asked, since it would answer with its app; one that has
+    // not said yet (starting) is a moment's wait.
+    serves = false
+    assert.equal((await proxied(port, link, visitor)).status, 404)
+    serves = undefined
+    assert.equal((await proxied(port, link, visitor)).status, 503)
+    assert.equal(seen.length, reached)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
