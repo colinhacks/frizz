@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AccountLoginStatus } from "@frizz/shared"
@@ -12,7 +12,9 @@ import { createAccountLogin, lastMeaningfulLine, loginEnvironment, signInUrlFrom
 const CLAUDE_URL = "https://claude.example/oauth/authorize?z-challenge"
 
 // `claude auth login`, as 2.1.346 behaves over pipes: the address in an OSC 8 hyperlink, then the prompt.
-// A pasted "good-code" signs in; anything else is refused and asked again, and "give-up" ends it.
+// A pasted "good-code" signs in. A code without its "#" is refused on stderr and another is read, with
+// no prompt printed again; one with a "#" that is not good ends the CLI with its reason (both measured
+// against the real 2.1.346, 2026-12-13). "ask-again" is refused WITH the prompt, as a later CLI may do.
 const FAKE_CLAUDE = `#!/usr/bin/env node
 const { writeFileSync } = require("node:fs")
 if (process.env.FAKE_LOG) writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), browser: process.env.BROWSER ?? null, pid: process.pid }))
@@ -26,8 +28,10 @@ process.stdin.on("data", (chunk) => {
   while ((index = buffer.indexOf("\\n")) >= 0) {
     const line = buffer.slice(0, index); buffer = buffer.slice(index + 1)
     if (line === "good-code") { process.stdout.write("\\nLogin successful.\\n"); process.exit(0) }
-    if (line === "give-up") { process.stderr.write("\\nOAuth error: invalid_grant\\n"); process.exit(1) }
-    process.stdout.write("\\nInvalid code. Check it and try again.\\nPaste code here if prompted > ")
+    if (line === "ask-again") { process.stdout.write("\\nInvalid code. Check it and try again.\\nPaste code here if prompted > "); continue }
+    if (!line.includes("#")) { process.stderr.write("That doesn't look like the full code. Copy all of it, including the # in the middle.\\n\\n"); continue }
+    process.stderr.write("Couldn't log in: That code wasn't accepted. Sign in again to get a new code.\\n\\n")
+    setTimeout(() => process.exit(1), 120)
   }
 })
 `
@@ -133,7 +137,7 @@ test("the login's environment points $BROWSER at a no-op off Windows", () => {
   assert.equal(loginEnvironment({}, "win32").BROWSER, undefined)
 })
 
-test("Claude: the address arrives, a refused code asks again, a good one signs in", async (t) => {
+test("Claude: the address arrives, a refused code goes back to the box, a good one signs in", async (t) => {
   const f = fixture(t)
   const started = f.login.start("claude", { claudeBin: f.claudeBin })
   assert.equal(started.phase, "starting")
@@ -145,9 +149,16 @@ test("Claude: the address arrives, a refused code asks again, a good one signs i
 
   assert.equal(f.login.start("claude", { claudeBin: f.claudeBin }).attemptId, started.attemptId, "a second start joins the running attempt")
 
-  const refused = await f.login.submit(started.attemptId, "bad-code")
+  // Refused on stderr, with no prompt after it: the CLI is reading another code, so the card is too.
+  const refused = await f.login.submit(started.attemptId, "half-a-code")
   assert.equal(refused.error, undefined)
   assert.equal(refused.status?.phase, "verifying")
+  const back = await until(() => f.login.status(started.attemptId), (s) => s?.phase !== "verifying", "the refusal")
+  assert.equal(back?.phase, "waiting")
+  assert.equal(back?.detail, "That doesn't look like the full code. Copy all of it, including the # in the middle.")
+
+  // Refused with the prompt printed again: back to the box at once.
+  await f.login.submit(started.attemptId, "ask-again")
   const again = await until(() => f.login.status(started.attemptId), (s) => s?.phase === "waiting", "the prompt again")
   assert.equal(again?.detail, "Invalid code. Check it and try again.")
 
@@ -165,9 +176,10 @@ test("Claude: an exit reports the CLI's last line", async (t) => {
   const f = fixture(t)
   const { attemptId } = f.login.start("claude", { claudeBin: f.claudeBin })
   await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  await f.login.submit(attemptId, "give-up")
-  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
-  assert.equal(done?.detail, "OAuth error: invalid_grant")
+  await f.login.submit(attemptId, "wrong#code")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase !== "verifying", "the failure")
+  assert.equal(done?.phase, "failed", "a line the CLI dies right after is its verdict, not a refusal to retry")
+  assert.equal(done?.detail, "Couldn't log in: That code wasn't accepted. Sign in again to get a new code.")
 })
 
 test("cancel ends the CLI and forgets the attempt; stop ends every attempt", async (t) => {
@@ -388,4 +400,59 @@ test("a sign-in cancelled or timed out while its runtime downloads never starts 
   releaseAgain()
   await new Promise((resolve) => setTimeout(resolve, 300))
   assert.equal(existsSync(f.log), false, "the timed-out attempt spawned nothing either")
+})
+
+test("Codex: a stale credential already on disk is not taken for the new sign-in", async (t) => {
+  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
+  // The card usually opens because this credential was rejected, and it still reads as signed in.
+  mkdirSync(f.codexHome, { recursive: true })
+  writeFileSync(join(f.codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "stale" } }))
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(f.login.status(attemptId)?.phase, "verifying", "the stale file does not count")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+  assert.match(readFileSync(join(f.codexHome, "auth.json"), "utf8"), /"fake"/)
+})
+
+test("Codex: a second paste while the first is being delivered is refused, not replayed", async (t) => {
+  const f = fixture(t)
+  let deliveries = 0
+  const held: Array<() => void> = []
+  const release = () => { for (const resolve of held.splice(0)) resolve() }
+  const login = createAccountLogin({
+    env: { ...process.env, CODEX_HOME: f.codexHome },
+    fetch: async () => { deliveries++; await new Promise<void>((resolve) => { held.push(resolve) }); return new Response("", { status: 302 }) },
+  })
+  t.after(() => login.stop())
+  const { attemptId } = login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const pasted = `http://localhost:${new URL(authUrl.searchParams.get("redirect_uri")!).port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`
+  const first = login.submit(attemptId, pasted)
+  const secondPending = login.submit(attemptId, pasted)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  release()
+  const second = await secondPending
+  assert.ok(second.error, "the second paste is refused while the first is in flight")
+  assert.equal((await first).error, undefined)
+  assert.equal(deliveries, 1)
+})
+
+test("an attempt two cards joined ends only when both let go", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("claude", { claudeBin: f.claudeBin })
+  await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  assert.equal(f.login.start("claude", { claudeBin: f.claudeBin }).attemptId, attemptId, "a second card joins")
+  const { pid } = f.readLog()
+  f.login.cancel(attemptId)
+  assert.equal(f.login.status(attemptId)?.phase, "waiting", "the other card still holds it")
+  assert.ok(alive(pid))
+  f.login.cancel(attemptId)
+  assert.equal(f.login.status(attemptId), null)
+  await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the CLI to exit")
 })

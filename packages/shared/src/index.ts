@@ -6149,7 +6149,7 @@ export type AccountLogoutResult = z.infer<typeof AccountLogoutResult>
 // and drawn as a link and a text box. `phase`: "starting" until the provider hands out its sign-in
 // address, "waiting" while it waits on the person (the page, then what they paste), "verifying" once a
 // paste was taken, then "succeeded" or "failed". What the box takes follows from the provider: the code
-// Claude's sign-in page shows, or the address Codex's localhost callback left in the browser. `detail` is the
+// Claude's sign-in page shows, or the address Codex's 127.0.0.1 callback left in the browser. `detail` is the
 // provider's own last line when it failed or refused what was pasted. The attempt id is server-issued
 // and opaque, so a stale tab cannot write into a newer attempt.
 export const AccountLoginAttemptId = z.string().regex(/^login-[0-9a-f]{16}$/)

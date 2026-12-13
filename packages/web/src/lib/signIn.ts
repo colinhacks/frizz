@@ -9,7 +9,7 @@ export const SIGN_IN_COMMAND: Record<AccountBackend, string> = {
 }
 
 // What the sign-in card's box takes, which follows from how each provider ends its sign-in: Claude's page
-// shows a code for its CLI, and Codex's redirects to a `localhost` listener, which a phone cannot reach,
+// shows a code for its CLI, and Codex's redirects to a listener on 127.0.0.1, which a phone cannot reach,
 // so the address that page fails to load is what Frizz replays on the machine (loopback-callback.ts).
 export const SIGN_IN_PASTE: Record<AccountBackend, { label: string; placeholder: string; hint: string; inputMode: "text" | "url" }> = {
   claude: {

@@ -4,10 +4,11 @@ import { deliverLoopbackCallback, loopbackRedirect, loopbackTargets } from "./lo
 
 const AUTH = `https://auth.example/authorize?redirect_uri=${encodeURIComponent("http://127.0.0.1:1455/auth/callback")}&state=abc`
 
-test("loopbackRedirect reads the port, path and state of a loopback redirect, and nothing else", () => {
-  assert.deepEqual(loopbackRedirect(AUTH), { port: 1455, path: "/auth/callback", state: "abc" })
+test("loopbackRedirect reads the port, path, origin and state of a loopback redirect, and nothing else", () => {
+  assert.deepEqual(loopbackRedirect(AUTH), { port: 1455, path: "/auth/callback", origin: "http://127.0.0.1:1455", state: "abc" })
   assert.equal(loopbackRedirect("https://auth.example/authorize?redirect_uri=https%3A%2F%2Fapp.example%2Fcb"), undefined)
   assert.equal(loopbackRedirect("https://auth.example/authorize?redirect_uri=http%3A%2F%2F10.0.0.2%3A1455%2Fcb"), undefined)
+  assert.equal(loopbackRedirect(`${AUTH}&redirect_uri=${encodeURIComponent("http://127.0.0.1:9393/")}`), undefined, "two redirects: neither is trusted")
   assert.equal(loopbackRedirect(undefined), undefined)
 })
 

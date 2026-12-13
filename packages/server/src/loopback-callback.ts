@@ -1,6 +1,6 @@
-// The paste box behind every OAuth sign-in that ends on a `localhost` redirect: an MCP server's sign-in
+// The paste box behind every OAuth sign-in that ends on a loopback redirect: an MCP server's sign-in
 // (mcp-status.ts) and Codex's own login (backend/account-login.ts). On the machine itself the browser's
-// redirect reaches the CLI's listener. From a phone it lands on a dead `http://localhost:<port>/…?code=…`
+// redirect reaches the CLI's listener. From a phone it lands on a dead `http://127.0.0.1:<port>/…?code=…`
 // page, the person pastes that address, and this server delivers it to the listener locally.
 //
 // This is the boundary that keeps a paste box from being a way to make the server fetch an arbitrary
@@ -18,26 +18,33 @@ export interface LoopbackRedirect {
   path?: string
   /** The attempt's OAuth `state`, when the paste must carry it. */
   state?: string
+  /** The redirect's scheme, host and port, for the copy that says what the paste starts with. */
+  origin?: string
 }
 
 /** The loopback redirect an authorization URL names, with its `state`, or undefined when it names none. */
-export function loopbackRedirect(authUrl: string | undefined): Required<Pick<LoopbackRedirect, "port" | "path">> & Pick<LoopbackRedirect, "state"> | undefined {
+export function loopbackRedirect(authUrl: string | undefined): Required<Pick<LoopbackRedirect, "port" | "path" | "origin">> & Pick<LoopbackRedirect, "state"> | undefined {
   if (!authUrl) return undefined
   try {
     const url = new URL(authUrl)
+    // Exactly one: with two, which one the provider honors is its business, and the paste could be
+    // checked against the other.
+    if (url.searchParams.getAll("redirect_uri").length !== 1) return undefined
     const redirect = new URL(url.searchParams.get("redirect_uri") ?? "")
     if (redirect.protocol !== "http:" || !isLoopbackHost(redirect.hostname)) return undefined
     const port = Number(redirect.port)
     if (!Number.isInteger(port) || port <= 0 || port >= 65536) return undefined
     const state = url.searchParams.get("state")
-    return { port, path: redirect.pathname, ...(state ? { state } : {}) }
+    return { port, path: redirect.pathname, origin: redirect.origin, ...(state ? { state } : {}) }
   } catch {
     return undefined
   }
 }
 
 const NOT_AN_ADDRESS = "That isn't an address. Paste the whole address from the browser's address bar."
-const NOT_THE_RETURN = "That isn't the sign-in's return address. It starts with http://localhost."
+// Codex 0.177.4 redirects to http://127.0.0.1:1455, an MCP server's CLI to http://localhost:<port>.
+const notTheReturn = (expected: LoopbackRedirect | undefined) =>
+  `That isn't the sign-in's return address. It starts with ${expected?.origin ?? "http://localhost"}.`
 const ANOTHER_SIGN_IN = "That address is from a different sign-in. Start this one again and paste the address it lands on."
 
 /** Where a pasted address may be delivered, in order, or why it is refused (thrown, with copy to show). */
@@ -50,11 +57,11 @@ export function loopbackTargets(pasted: string, expected: LoopbackRedirect | und
   } catch {
     throw new Error(NOT_AN_ADDRESS)
   }
-  if (url.protocol !== "http:" || !isLoopbackHost(url.hostname) || url.username || url.password) throw new Error(NOT_THE_RETURN)
+  if (url.protocol !== "http:" || !isLoopbackHost(url.hostname) || url.username || url.password) throw new Error(notTheReturn(expected))
   if (expected === undefined || Number(url.port) !== expected.port) throw new Error(ANOTHER_SIGN_IN)
-  if (expected.path !== undefined && url.pathname !== expected.path) throw new Error(NOT_THE_RETURN)
+  if (expected.path !== undefined && url.pathname !== expected.path) throw new Error(notTheReturn(expected))
   if (expected.state !== undefined) {
-    if (!url.searchParams.get("code") && !url.searchParams.get("error")) throw new Error(NOT_THE_RETURN)
+    if (!url.searchParams.get("code") && !url.searchParams.get("error")) throw new Error(notTheReturn(expected))
     if (url.searchParams.get("state") !== expected.state) throw new Error(ANOTHER_SIGN_IN)
   }
   // 127.0.0.1 first: a CLI listening on IPv4 alone refuses `localhost` when it resolves to ::1.

@@ -10,6 +10,8 @@ import { readCodexAuthState } from "./auth-status.ts"
 import { ensureRuntime } from "../runtime-deferral.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { readFileSync } from "node:fs"
+import { inheritWorkerEnvironment } from "./worker-env.ts"
 import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from "../loopback-callback.ts"
 
 // The sign-in card's own login: Frizz runs the provider's sign-in over PIPES and the card draws it as
@@ -31,9 +33,9 @@ import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from
 //     the login runs through `codex app-server` instead, the same binary's JSON-RPC mode:
 //     `account/login/start` returns the address without opening anything, and `account/login/completed`
 //     says how it ended, so nothing is scraped from prose. A "completed" is confirmed against the
-//     credential Frizz itself reads before the card says signed in (`confirmCredential`). The flow is still Codex's localhost callback.
+//     credential Frizz itself reads before the card says signed in (`confirmCredential`). The flow is still Codex's loopback callback.
 //     On the machine itself the browser's redirect reaches it; from a phone the browser lands on a dead
-//     `http://localhost:1455/auth/callback?code=…` page, and the card takes that address and this server
+//     `http://127.0.0.1:1455/auth/callback?code=…` page (codex 0.177.4), and the card takes that address and this server
 //     replays it to the callback locally (loopback-callback.ts, a security boundary shared with MCP
 //     sign-ins; here the paste must also match the redirect's path and this attempt's `state`). `codex login
 //     --device-auth` would avoid the replay, but a ChatGPT account must first allow device codes in its
@@ -51,6 +53,11 @@ const DETAIL_MAX = 240
 // until Frizz's own reader sees the credential, so ending it can never cut a write short.
 const CREDENTIAL_WAIT_MS = 10_000
 const CREDENTIAL_POLL_MS = 200
+// How long Claude's CLI must outlive a line it wrote after a pasted code for that line to be a refusal it
+// will take another code after, rather than the last words of a failed exchange (see startClaude).
+const REFUSAL_SETTLE_MS = 1_000
+// A CLI that ignores SIGTERM this long gets SIGKILL, so a stuck one never keeps port 1455 or a pipe.
+const KILL_GRACE_MS = 3_000
 
 // CSI, OSC (an OSC 8 hyperlink wraps Claude's address) and any other two-byte escape.
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[\s\S]/g
@@ -83,6 +90,8 @@ interface Attempt {
   child?: ChildProcess
   output: string
   timer?: NodeJS.Timeout
+  /** Cards holding the attempt open: each start that joins it adds one, each cancel takes one away. */
+  holders: number
   /** Claude: write the pasted code. Codex: replay the pasted address. */
   submit(value: string): Promise<string | undefined>
   /** Codex: ask the app-server to stop its login server before the process goes. */
@@ -109,18 +118,24 @@ export interface AccountLogin {
   status(attemptId: string): AccountLoginStatus | null
   /** Hand the attempt what the person pasted. `error` is set when it was refused without being used. */
   submit(attemptId: string, value: string): Promise<{ status: AccountLoginStatus | null; error?: string }>
+  /** Let go of the attempt. It ends once no card that started or joined it still holds it. */
   cancel(attemptId: string): void
   /** End every attempt: the server is going away. */
   stop(): void
 }
 
-/** The environment the login runs in: this process's, with the browser hand-off made a no-op. */
+/** The environment the login runs in: a worker's (worker-env.ts), with the browser hand-off made a no-op. */
 export function loginEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
   // Claude runs $BROWSER with the address. `true` exists on every POSIX system and ignores it. Windows
   // has no such program, and a $BROWSER that fails to spawn could send the CLI to its own fallback, so
   // there the browser may still open on the machine itself, which is harmless.
-  return platform === "win32" ? { ...env } : { ...env, BROWSER: "true" }
+  const inherited = inheritWorkerEnvironment(env)
+  return platform === "win32" ? inherited : { ...inherited, BROWSER: "true" }
 }
+
+// The login runs in the home folder, not the folder Frizz was launched from: the credential is the
+// machine's, so no project's own CLI settings should shape the sign-in.
+const LOGIN_CWD = homedir()
 
 export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   const spawn = deps.spawn ?? ((file, args, options) => spawnChild(file, args, options))
@@ -138,7 +153,11 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   function kill(attempt: Attempt): void {
     const child = attempt.child
     if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
-    endDaemonTree(child.pid, "SIGTERM")
+    const pid = child.pid
+    endDaemonTree(pid, "SIGTERM")
+    const force = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) endDaemonTree(pid, "SIGKILL") }, KILL_GRACE_MS)
+    force.unref?.()
+    child.once("exit", () => clearTimeout(force))
   }
 
   function drop(attempt: Attempt): void {
@@ -170,31 +189,46 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
 
   function startClaude(attempt: Attempt, claudeBin: string | undefined, env: NodeJS.ProcessEnv): void {
     const child = spawn(resolveClaudeExecutableAbsolute(claudeBin, env), ["auth", "login"], {
-      env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+      env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
     let submitted = false
-    const onOutput = (chunk: string) => {
+    let refusal: NodeJS.Timeout | undefined
+    const backToTheBox = () => {
+      clearTimeout(refusal)
+      if (attempt.status.phase !== "verifying" || !live(attempt)) return
+      const before = stripTerminalEscapes(attempt.output).replace(/paste code here[^>]*>\s*$/i, "")
+      attempt.status = { ...attempt.status, phase: "waiting", detail: lastMeaningfulLine(before) ?? "That code didn't work. Try again." }
+      attempt.output = ""
+    }
+    const onOutput = (fromStderr: boolean) => (chunk: string) => {
       if (!live(attempt)) return
       remember(attempt, chunk)
-      const prompted = /paste code here[^>]*>\s*$/i.test(stripTerminalEscapes(attempt.output))
       if (attempt.status.phase === "starting") {
         const url = signInUrlFrom(attempt.output)
         if (url) attempt.status = { ...attempt.status, phase: "waiting", url }
-      } else if (attempt.status.phase === "verifying" && submitted && prompted) {
-        // The CLI refused the code and asked again: back to the box, with what it said.
-        const before = attempt.output.replace(/paste code here[^>]*>\s*$/i, "")
-        attempt.status = { ...attempt.status, phase: "waiting", detail: lastMeaningfulLine(before) ?? "That code didn't work. Try again." }
-        attempt.output = ""
+      } else if (attempt.status.phase === "verifying" && submitted) {
+        // The CLI refused the code and is reading another: back to the box, with what it said. Claude
+        // 2.1.346 does that on stderr WITHOUT printing its prompt again ("That doesn't look like the full
+        // code. Copy all of it, including the # in the middle."), and ends the process instead for a code
+        // it tried and could not use (exit 1, ~120ms after its line). So a prompt is a refusal at once,
+        // and a stderr line the process outlives by a beat is one too; the exit settles everything else.
+        if (/paste code here[^>]*>\s*$/i.test(stripTerminalEscapes(attempt.output))) backToTheBox()
+        else if (fromStderr) {
+          clearTimeout(refusal)
+          refusal = setTimeout(backToTheBox, REFUSAL_SETTLE_MS)
+          refusal.unref?.()
+        }
       }
     }
-    for (const stream of [child.stdout, child.stderr]) {
-      stream?.setEncoding("utf8")
-      stream?.on("data", onOutput)
-    }
+    child.stdout?.setEncoding("utf8")
+    child.stdout?.on("data", onOutput(false))
+    child.stderr?.setEncoding("utf8")
+    child.stderr?.on("data", onOutput(true))
     child.stdin?.on("error", () => { /* the CLI exited with a line in flight */ })
     child.once("error", (cause) => settle(attempt, "failed", startError("claude", cause)))
     child.once("close", (code) => {
+      clearTimeout(refusal)
       if (code === 0) settle(attempt, "succeeded")
       else settle(attempt, "failed", lastMeaningfulLine(attempt.output) ?? `The Claude sign-in ended (exit ${code ?? "signal"}).`)
     })
@@ -213,16 +247,22 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv): void {
     const codex = resolveCodexExecutable(codexBin, { env })
     const child = spawn(codex.file, [...codex.args, "app-server"], {
-      env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+      env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
     let loginId: string | undefined
     let expected: LoopbackRedirect | undefined
     let confirming = false
+    let delivering = false
     // Codex says it finished. Success is the credential the dispatch gate reads, not the message: the
     // app-server stays up (it may still be writing) until Frizz's own reader sees Codex signed in, and a
     // credential that never appears fails the card rather than reporting a sign-in that did not land.
-    const readAuth = deps.readCodexAuth ?? (() => readCodexAuthState(env.CODEX_HOME?.trim() || join(homedir(), ".codex")))
+    // The credential must also be a NEW one: the card usually opens because the one on disk was
+    // rejected, and that stale file already reads as signed in.
+    const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex")
+    const readAuth = deps.readCodexAuth ?? (() => readCodexAuthState(codexHome))
+    const credentialFile = () => { try { return readFileSync(join(codexHome, "auth.json"), "utf8") } catch { return null } }
+    const credentialBefore = credentialFile()
     const confirmCredential = async () => {
       if (confirming || !live(attempt)) return
       confirming = true
@@ -230,7 +270,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       const deadline = Date.now() + credentialWaitMs
       for (;;) {
         if (!live(attempt)) return
-        if (readAuth() === "authed") return settle(attempt, "succeeded")
+        if (readAuth() === "authed" && credentialFile() !== credentialBefore) return settle(attempt, "succeeded")
         if (Date.now() >= deadline) {
           return settle(attempt, "failed", "Codex said the sign-in finished, but no Codex credential appeared on this machine. Start again, or run the command below.")
         }
@@ -277,13 +317,18 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     send({ id: 1, method: "initialize", params: { clientInfo: { name: FRIZZ_CODEX_CLIENT_NAME, title: "Frizz", version: "0.0.1" }, capabilities: { experimentalApi: true } } })
     attempt.cancel = () => { if (loginId) send({ id: 3, method: "account/login/cancel", params: { loginId } }) }
     attempt.submit = async (value) => {
-      if (attempt.status.phase !== "waiting" || !expected) return "This sign-in isn't waiting for an address."
+      if (attempt.status.phase !== "waiting" || !expected || delivering) return "This sign-in isn't waiting for an address."
+      // One delivery at a time: a second tap (or a second tab) while the first is in flight would replay
+      // the callback twice, and the listener's answer to the spent one would read as a refusal.
+      delivering = true
       try {
         // Codex keeps listening after its 302 until its own /success page is asked for, and reports
         // the sign-in only then; a browser on the machine follows that hop, so a replay must too.
         await deliverLoopbackCallback(value, expected, fetchLocal, { followTo: "/success" })
       } catch (error) {
         return error instanceof Error ? error.message : String(error)
+      } finally {
+        delivering = false
       }
       // The callback was taken; Codex is trading the code for a token. account/login/completed settles it.
       if (live(attempt)) attempt.status = { ...attempt.status, phase: "verifying" }
@@ -294,12 +339,16 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   return {
     start(backend, bins) {
       const running = byBackend.get(backend)
-      if (running && live(running)) return running.status
+      if (running && live(running)) {
+        running.holders++
+        return running.status
+      }
       if (running) drop(running)
       const attemptId = `login-${randomBytes(8).toString("hex")}`
       const attempt: Attempt = {
         status: { attemptId, backend, phase: "starting" },
         output: "",
+        holders: 1,
         submit: async () => "This sign-in isn't ready yet.",
       }
       byBackend.set(backend, attempt)
@@ -342,6 +391,8 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     cancel(attemptId) {
       const attempt = byId.get(attemptId)
       if (!attempt) return
+      // Closing the card on one device must not end the sign-in someone is finishing on another.
+      if (live(attempt) && --attempt.holders > 0) return
       if (live(attempt)) attempt.cancel?.()
       kill(attempt)
       drop(attempt)
