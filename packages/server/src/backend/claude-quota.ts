@@ -138,8 +138,8 @@ async function readKeychainToken(): Promise<string | undefined> {
 // The OAuth access token, tried in the order Claude Code itself resolves it. Its store on macOS is the
 // login Keychain with .credentials.json as a fallback it reads only when the Keychain yields nothing
 // (`keychain-with-plaintext-fallback`, read in the 2.1.328 binary). A file can outlive the Keychain's
-// copy: Claude Code does not delete it once the Keychain holds a token, and a credential rotator such
-// as ccbroker writes both. Reading the file first would show the quota of an account no worker is
+// copy: Claude Code does not delete it once the Keychain holds a token, and a credential rotator can
+// write both. Reading the file first would show the quota of an account no worker is
 // using whenever the two disagree. Off macOS the Keychain reader returns undefined, leaving the file.
 //
 // With CLAUDE_CONFIG_DIR set, Claude Code names its Keychain item with a hash of that directory, which

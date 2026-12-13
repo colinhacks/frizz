@@ -225,10 +225,10 @@ test("a folder of ordinary images does not spend the scan's budget (Pullfrog, on
   assert.equal(picked(root), join("apps", "site", "public", "favicon.svg"))
 })
 
-test("a favicon under public/assets/icons is found (Hey API)", (t) => {
-  // Measured wrong: Hey API's site declares `web/public/assets/icons/favicon.svg` as its icon, and the
+test("a favicon under public/assets/icons is found (a Starlight docs site)", (t) => {
+  // Measured wrong: a docs site declares `web/public/assets/icons/favicon.svg` as its icon, and the
   // scan never entered `public/assets/icons`, so the picker offered the 48px `favicon.ico` alone.
-  const root = project(t, "hey-api", {
+  const root = project(t, "docs-site", {
     "web/public/favicon.ico": png(48, 48),
     "web/public/assets/icons/favicon.svg": svg(1024),
   })
@@ -281,7 +281,7 @@ test("the icon a site's page declares is the pick, under a name no rule reads as
 
 test("each docs framework's favicon setting is read from where that framework serves it", (t) => {
   // Every file is named `k`, which vouches for nothing, and most sit in folders the table never lists:
-  // only the declaration can find them. Hey API's Starlight config is the case that started this.
+  // only the declaration can find them. A Starlight docs site's config is the case that started this.
   const cases: [string, Record<string, string | Buffer>, string][] = [
     ["starlight", { "web/astro.config.mjs": `starlight({ favicon: '/brand-assets/k.svg' })`, "web/public/brand-assets/k.svg": svg(64) }, "web/public/brand-assets/k.svg"],
     ["docusaurus", { "website/docusaurus.config.ts": `export default { favicon: "img/brand/k.svg" }`, "website/static/img/brand/k.svg": svg(64) }, "website/static/img/brand/k.svg"],
@@ -466,12 +466,12 @@ function appIconContents(images: Record<string, unknown>[]): string {
   return JSON.stringify({ images, info: { author: "xcode", version: 1 } })
 }
 
-test("an iOS app's icon is found in its asset catalog, named by Contents.json (rateful)", (t) => {
-  // Measured wrong on 2026-12-03: rateful keeps a 1024px icon here and scanned clean, because nothing
+test("an iOS app's icon is found in its asset catalog, named by Contents.json", (t) => {
+  // Measured wrong on 2026-12-03: an iOS app keeps a 1024px icon here and scanned clean, because nothing
   // entered `ios/`. The dark and tinted entries are the real file's, and carry no filename.
-  const root = project(t, "rateful", {
-    "ios/project.yml": "name: Rateful",
-    "ios/App/ConverterApp.swift": "",
+  const root = project(t, "ios-app", {
+    "ios/project.yml": "name: Example",
+    "ios/App/ExampleApp.swift": "",
     "ios/App/Assets.xcassets/Contents.json": "{}",
     "ios/App/Assets.xcassets/AppIcon.appiconset/Contents.json": appIconContents([
       { filename: "AppIcon.png", idiom: "universal", platform: "ios", size: "1024x1024" },

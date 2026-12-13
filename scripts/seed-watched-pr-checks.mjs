@@ -20,7 +20,7 @@ import { resolveSandboxDb, sessionProjectColumns } from "./lib/sandbox-db.mjs"
 const flags = Object.fromEntries(
   process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => a.replace(/^--/, "").split("=")),
 )
-const { home, cwd = "/Users/colinmcd94/Documents/projects/frizz" } = flags
+const { home, cwd = `${process.env.HOME}/Documents/projects/frizz` } = flags
 if (!home) {
   console.error("usage: node seed-watched-pr-checks.mjs --home=/abs/temp-home")
   process.exit(1)

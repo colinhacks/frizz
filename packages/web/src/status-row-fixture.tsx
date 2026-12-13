@@ -110,10 +110,10 @@ const quota =
 // dash), and ?state=longemail pins the truncation at the popover's 15rem cap.
 const emails =
   state === "signedout"
-    ? { claude: "colin@pullfrog.com" }
+    ? { claude: "you@example.com" }
     : state === "longemail"
-      ? { claude: "colin.mcdonnell.with.a.long.name@some-long-company-domain.example.com", codex: "colinmcd94@gmail.com" }
-      : { claude: "colin@pullfrog.com", codex: "colinmcd94@gmail.com" }
+      ? { claude: "a.very.long.account.name@some-long-company-domain.example.com", codex: "you@example.org" }
+      : { claude: "you@example.com", codex: "you@example.org" }
 
 const auth =
   state === "signedout"

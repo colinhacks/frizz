@@ -78,7 +78,7 @@ export function mayHoldQuestionFence(text: string): boolean {
 // text itself tells them apart. If reading that line as the closer would leave the bare fence lines after
 // it pairing up into an EMPTY code block (two such lines with only blank lines between), the worker wrote a
 // plain ``` example block and closed the question right after it: nobody writes an empty code block on
-// purpose. A real rateful thread did exactly that on 2026-12-03 ("Reply in any shape, for example:" over a
+// purpose. A real thread did exactly that on 2026-12-03 ("Reply in any shape, for example:" over a
 // bare block): read to the letter, the card lost its example, the example leaked into the thread as prose,
 // and the question's own closer drew an empty code block with a copy button. So those lines nest, and the
 // question closes on the line that would have closed the empty block (`bareBlockCloser`). A line indented four or more

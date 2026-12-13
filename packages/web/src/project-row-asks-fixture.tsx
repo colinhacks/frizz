@@ -23,14 +23,14 @@ const projects = [
   project("frizz", "frizz"),
   project("zod", "zod"),
   project("nub", "nub"),
-  project("hey-api", "openapi-ts"),
+  project("acme", "widgets"),
   project("pullfrog", "pullfrog"),
 ]
 const counts: Record<string, ProjectRailCounts> = {
   frizz: { queued: 2, running: 1, asks: 2 },
   zod: { queued: 1, running: 0, asks: 1 },
   nub: { queued: 0, running: 3, asks: 0 },
-  "hey-api": { queued: 12, running: 0, asks: 12 },
+  acme: { queued: 12, running: 0, asks: 12 },
   pullfrog: { queued: 104, running: 0, asks: 104 },
 } as Record<string, ProjectRailCounts>
 

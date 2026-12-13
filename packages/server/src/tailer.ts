@@ -63,7 +63,7 @@ import { detached } from "./detached-string.ts"
 // on any schema surprise rather than crashing.
 //
 // ---- TURN-STATE HEURISTIC (chosen empirically) ----
-// Investigated the 15 real transcripts in ~/.claude/projects/-Users-colinmcd94-Documents-projects-frizz/.
+// Investigated the 15 real transcripts in ~/.claude/projects/ for this checkout.
 // Record `type`s observed: assistant, user, attachment, queue-operation, last-prompt, ai-title,
 // permission-mode, mode, bridge-session, file-history-snapshot, system. Only `assistant`, `user`,
 // and `system` carry a `timestamp`; the rest are sidecar metadata (no timestamp).
@@ -4260,7 +4260,7 @@ function defaultReadPermMarker(project: Project): (slug: string) => PermMarker |
 // the row reading alive forever. Measured over this machine's whole broker corpus 2026-08-02: 276 daemon
 // starts against 223 recorded exits, so ~19% of daemons vanish leaving no breadcrumb at all. That is the
 // transcript-side half of a background shell that renders as "running" for seven hours after the process
-// owning it is gone (thread invoices-just-went-out-for-august: daemon 71731 killed outright, its bg shell
+// owning it is gone (a long-running thread: its daemon killed outright, its bg shell
 // still shimmering on the board until the operator's next prompt spawned a successor).
 //
 // Two rules make this safe to consult from the 1s tick:

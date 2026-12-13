@@ -18,7 +18,7 @@ import { resolveSandboxDb, sessionProjectColumns } from "./lib/sandbox-db.mjs"
 const flags = Object.fromEntries(
   process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => a.replace(/^--/, "").split("=")),
 )
-const { home, port, cwd = "/Users/colinmcd94/Documents/projects/frizz" } = flags
+const { home, port, cwd = `${process.env.HOME}/Documents/projects/frizz` } = flags
 if (!home || !port) {
   console.error("usage: nub scripts/seed-recurring-prompt-glyphs.mjs --home=/abs/temp-home --port=NNNN")
   process.exit(1)

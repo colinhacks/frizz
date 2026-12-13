@@ -2363,13 +2363,13 @@ test("projectAdd: a folder inside an adopted plain directory is added as itself"
 
 // ── The interrupt's collateral: background sub-agents ─────────────────────────────────────────────
 // The SDK's interrupt aborts every background task the turn owned, and the runtime tells the worker
-// nothing — so the worker goes on believing the child is live and parks on its id (nub thread
-// `looks-like-my-github-account-was`, 2026-09-24, twice). The router snapshots the running children
+// nothing — so the worker goes on believing the child is live and parks on its id (a nub thread,
+// 2026-09-24, twice). The router snapshots the running children
 // before the frame goes out and, once the tailer stops listing them, queues ONE note naming them.
 test("interrupt and send queues a note naming the sub-agents the tailer then sees killed", async () => {
   let interrupted = false
-  const running = { subAgents: [{ id: "toolu_child", taskId: "abc9b9b5f0da4c677", label: "Implementing four Keyward daemon changes", state: "running", startedAt: "2026-09-24T03:00:00.000Z" }] }
-  const killed = { subAgents: [], retiredSubAgents: [{ id: "toolu_child", taskId: "abc9b9b5f0da4c677", label: "Implementing four Keyward daemon changes", status: "killed" }] }
+  const running = { subAgents: [{ id: "toolu_child", taskId: "a0123456789abcdef", label: "Implementing the cache changes", state: "running", startedAt: "2026-09-24T03:00:00.000Z" }] }
+  const killed = { subAgents: [], retiredSubAgents: [{ id: "toolu_child", taskId: "a0123456789abcdef", label: "Implementing the cache changes", status: "killed" }] }
   const tailer = { ...noopTailer, get: () => ({ turn: "in-flight", ...(interrupted ? killed : running) }) as never }
   const h = harness(tailer)
   const slug = "interrupt-kills"
@@ -2386,7 +2386,7 @@ test("interrupt and send queues a note naming the sub-agents the tailer then see
   const rows = createWakeDeliveryStore(h.storage.scope).list()
   assert.equal(rows.length, 1, "one note for one interrupt")
   assert.equal(rows[0].fenceId.startsWith("interrupt-ended:"), true)
-  assert.match(rows[0].message, /`abc9b9b5f0da4c677` — Implementing four Keyward daemon changes/)
+  assert.match(rows[0].message, /`a0123456789abcdef` — Implementing the cache changes/)
   // And it is claimable NOW, not after the quiet window: the worker is mid-turn on the very send that
   // killed the child, and that turn is where it decides what to wait on.
   assert.ok(rows[0].nextAttemptAt <= Date.now())
@@ -2394,7 +2394,7 @@ test("interrupt and send queues a note naming the sub-agents the tailer then see
 })
 
 test("an ordinary follow-up beside running sub-agents queues no such note", async () => {
-  const running = { subAgents: [{ id: "toolu_child", taskId: "abc9b9b5f0da4c677", label: "child", state: "running", startedAt: "2026-09-24T03:00:00.000Z" }] }
+  const running = { subAgents: [{ id: "toolu_child", taskId: "a0123456789abcdef", label: "child", state: "running", startedAt: "2026-09-24T03:00:00.000Z" }] }
   const tailer = { ...noopTailer, get: () => ({ turn: "in-flight", ...running }) as never }
   const h = harness(tailer)
   const slug = "no-interrupt"

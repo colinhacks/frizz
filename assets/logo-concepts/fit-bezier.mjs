@@ -27,7 +27,7 @@ const fitDir = join(here, "fit")
 mkdirSync(fitDir, { recursive: true })
 
 const N = 256
-const REF_SRC = "/Users/colinmcd94/.frizz/projects/029a30af-f126-40e3-b04c-d80e74e3e090/attachments/1786229519809-a8ae5c59-ef1bad9f-c28b-4a7a-9ede-0bf540f997b2.png"
+const REF_SRC = `${process.env.HOME}/.frizz/projects/029a30af-f126-40e3-b04c-d80e74e3e090/attachments/1786229519809-a8ae5c59-ef1bad9f-c28b-4a7a-9ede-0bf540f997b2.png`
 
 function referenceMask() {
   const raw = execFileSync("magick", [REF_SRC, "-colorspace", "gray", "-resize", `${N}x${N}!`, "-depth", "8", "gray:-"], {
