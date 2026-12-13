@@ -707,10 +707,10 @@ const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
   /Error locating origin cert/i,
   /error parsing YAML in config file/i,
   /Invalid tunnel secret/i,
-  // A `--config` file that is gone: cloudflared 2026.11 prints Go's bare error, in the OS's words (Windows
-  // names a missing file and a missing folder apart). Its log lines carry a timestamp and a level, so the
-  // anchor keeps a runtime error from matching.
-  /^open .+: (?:no such file or directory|The system cannot find the (?:file|path) specified\.)$/,
+  // A `--config` file that is gone or unreadable: cloudflared 2026.11 prints Go's bare error, in the OS's
+  // words (Windows names a missing file and a missing folder apart). Its log lines carry a timestamp and a
+  // level, so the anchor keeps a runtime error from matching.
+  /^open .+: (?:no such file or directory|permission denied|The system cannot find the (?:file|path) specified\.|Access is denied\.)$/,
 ];
 
 /**

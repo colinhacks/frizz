@@ -309,6 +309,8 @@ test("cloudflared's own words decide which exits are worth another run", () => {
     "open /home/me/.cloudflared/gone.yml: no such file or directory",
     "open C:\\Users\\me\\.cloudflared\\gone.yml: The system cannot find the file specified.",
     "open C:\\Users\\me\\gone\\frizz.yml: The system cannot find the path specified.",
+    "open /home/me/.cloudflared/locked.yml: permission denied",
+    "open C:\\Users\\me\\.cloudflared\\locked.yml: Access is denied.",
   ]) {
     assert.equal(tunnelExitIsFinal(`INF Starting tunnel\n${line}\n`), line);
   }
