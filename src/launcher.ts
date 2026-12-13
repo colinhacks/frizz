@@ -89,6 +89,8 @@ export interface CliOptions {
   signOut?: string;
   /** `--install-service` / `--uninstall-service`: register Frizz with the OS service manager, or remove it (service.ts). */
   service?: "install" | "uninstall";
+  /** `--away-check`: read whether this machine stays reachable after sleep, a crash or a restart, then exit (away-probes.ts). */
+  awayCheck?: { json: boolean };
 }
 
 export interface Workspace {
@@ -258,6 +260,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     "--debug",
     "--install-service",
     "--uninstall-service",
+    "--away-check",
+    "--json",
   ]);
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
@@ -296,6 +300,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
     const dropped = argv.find((arg) => arg.startsWith("-") && !SERVICE_FLAGS.has(arg) && !arg.startsWith("--port="));
     if (dropped) throw new Error(`${dropped} cannot be combined with --${service}-service (only --port is accepted)`);
   }
+  // A read of the machine that changes nothing and starts nothing, so a flag that would start, join or
+  // stop a board beside it would be silently dropped; refused instead, as the service flags are.
+  if (args.has("--json") && !args.has("--away-check")) throw new Error("--json goes with --away-check");
+  if (args.has("--away-check")) {
+    const dropped = argv.find((arg) => arg.startsWith("-") && arg !== "--away-check" && arg !== "--json");
+    if (dropped) throw new Error(`${dropped} cannot be combined with --away-check (only --json is accepted)`);
+  }
   return {
     noApp: args.has("--no-app"),
     appMode: args.has("--app"),
@@ -307,6 +318,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     sessions: args.has("--sessions"),
     ...(rawSignOut !== undefined ? { signOut: rawSignOut } : {}),
     ...(service ? { service } : {}),
+    ...(args.has("--away-check") ? { awayCheck: { json: args.has("--json") } } : {}),
     status: args.has("--status"),
     help: args.has("--help") || args.has("-h"),
     dev: args.has("--dev"),
@@ -516,6 +528,8 @@ Options:
   --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
                          restarts on crash on macOS and Linux
   --uninstall-service    remove the login service
+  --away-check [--json]  check this machine stays reachable when you leave it: the login
+                         service, remote access, sleep, restarts, agent sign-ins; changes nothing
   --status               report this workspace's stable server and artifact
   --stop                 stop this workspace's UI supervisor (agents keep running)
   -h, --help             show this help

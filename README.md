@@ -194,6 +194,8 @@ Options:
   --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
                          restarts on crash on macOS and Linux
   --uninstall-service    remove the login service
+  --away-check [--json]  check this machine stays reachable when you leave it: the login
+                         service, remote access, sleep, restarts, agent sign-ins; changes nothing
   --status               report the board running for this project: address, pid, version
   --stop                 stop the board running for this project (running agents keep going)
   --debug                stream the full event feed to the terminal instead of the compact readout
@@ -271,6 +273,8 @@ as a QR, or run --link from another shell.
 <summary><b>Can I reach it from anywhere, not just my LAN?</b></summary>
 
 > Same answer: press **R** and pick a frizz.sh subdomain (a random address with no account, or your GitHub username through Frizz's GitHub sign-in), a Cloudflare Tunnel, or Tailscale. Each is reachable from anywhere the transport is — a frizz.sh subdomain and a Cloudflare Tunnel from the open internet, Tailscale from your own devices.
+>
+> Before you leave the machine, `npx frizz --away-check` reads whether it will still be reachable after an idle sleep, a crash or a restart, and whether the agents' sign-ins will last. It changes nothing, and names the fix for each problem it finds ([before you leave the machine](docs/remote-access.md#before-you-leave-the-machine)).
 >
 > Frizz has no accounts, so the single-use sign-in link **is** the door: a phone that scans it gets a session; nobody else gets in. A session has full control of the board, apart from minting sign-in links and signing other devices out. On a frizz.sh subdomain you can limit it to reading the board and picking listed options on question cards ([what a remote session can do](docs/remote-access.md#what-a-remote-session-can-do)). Sessions are per device and can be listed and revoked with `npx frizz --sessions` and `npx frizz --sign-out`. Every project added or removed, thread started, message sent and question answered is recorded in `logs/audit.jsonl` under Frizz's data folder, with the session id of the device that did it and whether it came through that public address.
 

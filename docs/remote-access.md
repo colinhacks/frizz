@@ -165,6 +165,29 @@ ssh you@box npx frizz --link
 
 The link prints as a QR and a URL, is single-use, and expires in five minutes. The setup itself is made once from an interactive terminal; the saved choice (`cloud.json`, next to Frizz's registry — `~/Library/Application Support/Frizz` on macOS, `~/.frizz` on an install that already has one) is what a headless launch serves.
 
+## Before you leave the machine
+
+Reaching the board from a phone only works while the machine is awake, Frizz is running, and the agents are still signed in. Before you walk away from it for a while, ask:
+
+```sh
+npx frizz --away-check
+```
+
+It changes nothing and needs no `sudo`. It prints one line per check, `pass`, `warn` or `fail`, and under each one that is not a pass, the command or setting that fixes it. It exits non-zero when a check fails, and `--json` prints the same as JSON for an agent to read. It works whether or not the board is running.
+
+| Check | What it reads |
+| --- | --- |
+| `service` | Whether `--install-service` is in place and loaded, so Frizz comes back after a crash or a restart. On Linux, whether lingering is on, so the unit starts at boot without a login. |
+| `board` | Whether Frizz is running now. |
+| `remote` | The saved remote setup, and whether its address reaches the board from this machine right now. |
+| `sleep`, `lid`, `power-loss` | Whether the machine sleeps when idle on the power adapter, whether closing a laptop's lid sleeps it, and whether a desktop starts again after a power failure. |
+| `restart` | On macOS, whether a restart stops at the FileVault unlock screen or the login window. FileVault passes on Apple silicon with macOS 26 or later and Remote Login on, which lets you unlock it over SSH from a device on the same network. |
+| `updates` | Whether macOS installs updates by itself, or unattended-upgrades reboots a Linux machine. |
+| `claude`, `codex` | How each agent signs in, and when Claude's sign-in expires. A long-lived token from `claude setup-token` lasts a year. Put it under `env` as `CLAUDE_CODE_OAUTH_TOKEN` in `~/.claude/settings.json` so the login service sees it. |
+| `vpn` | Whether Tailscale is connected. For information only. |
+
+On Windows it checks the sign-in task, remote access and the agents' sign-ins, and says "not checked" for the rest.
+
 ## SSH port forwarding
 
 Needs no setup at all. The forwarded port is localhost on both ends, so Frizz treats it as local:

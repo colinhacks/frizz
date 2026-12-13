@@ -15,6 +15,7 @@ import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
 import { registryServiceProgram, runServiceCommand } from "./service.ts";
+import { runAwayCheck } from "./away-probes.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { remoteReachedLine } from "./remote-pane.ts";
 import { createRemoteMenu } from "./remote-menu.ts";
@@ -146,6 +147,8 @@ Options:
   --install-service      start Frizz at login (launchd, systemd, Task Scheduler);
                          restarts on crash on macOS and Linux
   --uninstall-service    remove the login service
+  --away-check [--json]  check this machine stays reachable when you leave it: the login
+                         service, remote access, sleep, restarts, agent sign-ins; changes nothing
   --status               report the board running for this project: address, pid, version
   --stop                 stop the board running for this project (running agents keep going)
   --debug                stream the full event feed to the terminal instead of the compact readout
@@ -161,6 +164,8 @@ as a QR, or run --link from another shell.`,
   process.exit(0);
 }
 if (options.dev || rawArgs.includes("--prod")) fail("--dev and --prod are not available from the registry launcher");
+// Before the sandbox, the service and every launch path: it reads this machine as it is and exits.
+if (options.awayCheck) await runAwayCheck({ command: `npx ${PACKAGE_NAME}`, json: options.awayCheck.json });
 if (options.service) {
   await runServiceCommand(options.service, () => registryServiceProgram({
     packageName: PACKAGE_NAME,
