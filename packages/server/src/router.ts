@@ -7269,7 +7269,7 @@ export function createRouter(ctx: AppContext) {
     accountLoginStart: mutation({
       input: AccountLoginStartInput,
       output: AccountLoginStatus,
-      handler: async ({ input }) => accountLogins.start(input.backend, { claudeBin: ctx.claudeBin, codexBin: ctx.codexBin }),
+      handler: async ({ input }) => accountLogins.start(input.backend, { claudeBin: ctx.claudeBin, codexBin: ctx.codexBin }, { deviceCode: input.deviceCode === true }),
     }),
 
     accountLoginStatus: query({
@@ -7278,7 +7278,7 @@ export function createRouter(ctx: AppContext) {
       handler: async ({ input }) => accountLogins.status(input.attemptId),
     }),
 
-    // What the person pasted: Claude's code, or the address Codex's callback left in the browser.
+    // What the person pasted: the code Claude's sign-in page shows.
     accountLoginSubmit: mutation({
       input: AccountLoginSubmitInput,
       output: AccountLoginSubmitResult,

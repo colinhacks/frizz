@@ -7,7 +7,7 @@ import type { AccountLoginStatus } from "@frizz/shared"
 import { createAccountLogin, lastMeaningfulLine, loginEnvironment, signInUrlFrom } from "./account-login.ts"
 
 // Real children over real pipes: each provider CLI is a small node script standing in for it, so the
-// whole path (spawn, output parsing, stdin, the JSON-RPC exchange, the loopback replay, the exit) runs.
+// whole path (spawn, output parsing, stdin, the JSON-RPC exchange, the listener, the exit) runs.
 
 const CLAUDE_URL = "https://claude.example/oauth/authorize?z-challenge"
 
@@ -36,7 +36,12 @@ process.stdin.on("data", (chunk) => {
 })
 `
 
-// `codex app-server`'s login: a real localhost listener at /auth/callback, a real JSON-RPC exchange.
+// `codex app-server`'s login, both flows over a real JSON-RPC exchange. The browser flow ("chatgpt") is a
+// real listener on 127.0.0.1 at /auth/callback, as codex-rs login/src/server.rs (0.177.4) behaves with the
+// local success page: a good callback answers 302 to its own /success, and the flow ends, and the
+// app-server reports it, when /success is asked for. The device flow ("chatgptDeviceCode") hands out a
+// verification address and a code, then reports how it ended once the test writes "approve" or "deny"
+// to $FAKE_DEVICE_GATE, standing in for the person on OpenAI's page.
 const FAKE_CODEX = `#!/usr/bin/env node
 const http = require("node:http")
 const { createInterface } = require("node:readline")
@@ -45,27 +50,35 @@ const path = require("node:path")
 if (process.env.FAKE_LOG) fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), browser: process.env.BROWSER ?? null, pid: process.pid }))
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n")
 const state = "state-" + process.pid
+// Real Codex may report completion a beat before its credential is on disk: write it late, or never.
+const saveCredential = () => {
+  const delay = process.env.FAKE_AUTH_DELAY_MS ?? "300"
+  if (delay !== "never") setTimeout(() => {
+    fs.mkdirSync(process.env.CODEX_HOME, { recursive: true })
+    fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify({ tokens: { access_token: "fake" } }))
+  }, Number(delay))
+}
 let server
+let gate
 createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line)
   if (m.method === "initialize") send({ id: m.id, result: { userAgent: "frizz/0.0.1", codexHome: "/nowhere" } })
-  if (m.method === "account/login/start") {
-    // As codex-rs login/src/server.rs (0.177.4) behaves with the local success page: a good callback
-    // answers 302 to its own /success and keeps listening; the flow ends, and the app-server reports
-    // it, only when /success is asked for. FAKE_SUCCESS_LOCATION swaps that Location for another one.
+  if (m.method === "account/login/start" && m.params.type === "chatgptDeviceCode") {
+    send({ id: m.id, result: { type: "chatgptDeviceCode", loginId: "login-1", verificationUrl: "https://auth.example/codex/device", userCode: "ABCD-12345" } })
+    gate = setInterval(() => {
+      let verdict
+      try { verdict = fs.readFileSync(process.env.FAKE_DEVICE_GATE, "utf8").trim() } catch { return }
+      clearInterval(gate)
+      if (verdict === "approve") { send({ method: "account/login/completed", params: { loginId: "login-1", success: true, error: null } }); saveCredential() }
+      else send({ method: "account/login/completed", params: { loginId: "login-1", success: false, error: "Device code expired" } })
+    }, 25)
+  } else if (m.method === "account/login/start") {
     server = http.createServer((req, res) => {
       const url = new URL(req.url, "http://127.0.0.1")
-      if (process.env.FAKE_REQUESTS) fs.appendFileSync(process.env.FAKE_REQUESTS, url.pathname + "\\n")
       if (url.pathname === "/success") {
         res.writeHead(200, { "content-type": "text/html" }); res.end("Signed in")
-        // FAKE_NO_COMPLETION: a Codex that saves its credential and never says so.
-        if (!process.env.FAKE_NO_COMPLETION) send({ method: "account/login/completed", params: { loginId: "login-1", success: true, error: null } })
-        // Real Codex may report completion a beat before its credential is on disk: write it late, or never.
-        const delay = process.env.FAKE_AUTH_DELAY_MS ?? "300"
-        if (delay !== "never") setTimeout(() => {
-          fs.mkdirSync(process.env.CODEX_HOME, { recursive: true })
-          fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify({ tokens: { access_token: "fake" } }))
-        }, Number(delay))
+        send({ method: "account/login/completed", params: { loginId: "login-1", success: true, error: null } })
+        saveCredential()
         return
       }
       if (url.pathname !== "/auth/callback" || url.searchParams.get("state") !== state) { res.writeHead(400); res.end("State mismatch"); return }
@@ -74,17 +87,23 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         send({ method: "account/login/completed", params: { loginId: "login-1", success: false, error: "Token exchange failed" } })
         return
       }
-      const port = server.address().port
-      const location = (process.env.FAKE_SUCCESS_LOCATION ?? "http://127.0.0.1:{port}/success?id_token=x&needs_setup=false").replace("{port}", String(port))
-      res.writeHead(302, { location }); res.end()
+      res.writeHead(302, { location: "http://127.0.0.1:" + server.address().port + "/success?id_token=x&needs_setup=false" }); res.end()
     }).listen(0, "127.0.0.1", () => {
       const redirect = encodeURIComponent("http://localhost:" + server.address().port + "/auth/callback")
       send({ id: m.id, result: { type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example/oauth/authorize?redirect_uri=" + redirect + "&state=" + state } })
     })
   }
-  if (m.method === "account/login/cancel") { server?.close(); send({ id: m.id, result: {} }) }
+  if (m.method === "account/login/cancel") { server?.close(); clearInterval(gate); send({ id: m.id, result: {} }) }
 })
 `
+
+/** What the machine's own browser does at the end of Codex's browser flow: it follows the provider's
+ *  redirect to the listener, with the code the provider issued ("good" signs in, anything else is refused). */
+async function finishInBrowser(status: AccountLoginStatus | null, code = "good"): Promise<void> {
+  const authUrl = new URL(status!.url!)
+  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+  await fetch(`http://127.0.0.1:${port}/auth/callback?code=${code}&state=${authUrl.searchParams.get("state")}`)
+}
 
 // The credential reader also counts an API key in this process's environment as signed in, which would
 // let a Codex test pass without the file it is about. Hide those while these tests run.
@@ -104,9 +123,15 @@ function fixture(t: { after(fn: () => void): void }, extraEnv: NodeJS.ProcessEnv
   }
   const log = join(dir, "log.json")
   const codexHome = join(dir, "codex-home")
-  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: log, CODEX_HOME: codexHome, ...extraEnv }, retentionMs: 60_000, ...options })
+  const gate = join(dir, "device-gate")
+  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: log, CODEX_HOME: codexHome, FAKE_DEVICE_GATE: gate, ...extraEnv }, retentionMs: 60_000, ...options })
   t.after(() => login.stop())
-  return { claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, codexHome, readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number } }
+  return {
+    claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, codexHome,
+    readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number },
+    /** The person on OpenAI's device page: approve the code, or let it expire. */
+    device: (verdict: "approve" | "deny") => writeFileSync(gate, verdict),
+  }
 }
 
 async function until(read: () => AccountLoginStatus | null, done: (status: AccountLoginStatus | null) => boolean, what: string): Promise<AccountLoginStatus | null> {
@@ -198,6 +223,13 @@ test("cancel ends the CLI and forgets the attempt; stop ends every attempt", asy
   assert.ok(late.error, "a paste into a cancelled sign-in is refused")
   assert.equal(late.status, null)
 
+  const device = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+  await until(() => f.login.status(device.attemptId), (s) => s?.phase === "waiting", "the device code")
+  const devicePid = f.readLog().pid
+  f.login.cancel(device.attemptId)
+  assert.equal(f.login.status(device.attemptId), null)
+  await until(() => (alive(devicePid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the device app-server to exit")
+
   const codex = f.login.start("codex", { codexBin: f.codexBin })
   await until(() => f.login.status(codex.attemptId), (s) => s?.phase === "waiting", "the Codex address")
   const codexPid = f.readLog().pid
@@ -225,44 +257,106 @@ test("an attempt that outlives its lifetime fails and its CLI is ended", async (
   await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the CLI to exit")
 })
 
-test("Codex: the app-server's address, then a pasted callback replayed to its listener signs in", async (t) => {
+test("Codex on the machine: the browser flow's address, finished by the machine's browser, signs in", async (t) => {
   const f = fixture(t)
   const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
   const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
   assert.deepEqual(f.readLog().argv, ["app-server"])
-  const authUrl = new URL(waiting!.url!)
-  const redirect = new URL(authUrl.searchParams.get("redirect_uri")!)
-  const state = authUrl.searchParams.get("state")!
-
-  // Refused before anything is sent: another host, another port, another path, another attempt's state.
-  for (const pasted of [
-    `http://evil.example:${redirect.port}/auth/callback?code=good&state=${state}`,
-    `http://localhost:${Number(redirect.port) + 1}/auth/callback?code=good&state=${state}`,
-    `http://localhost:${redirect.port}/other?code=good&state=${state}`,
-    `http://localhost:${redirect.port}/auth/callback?code=good&state=forged`,
-    `http://user:pw@localhost:${redirect.port}/auth/callback?code=good&state=${state}`,
-    `http://localhost:${redirect.port}/auth/callback?state=${state}`,
-  ]) {
-    const refused = await f.login.submit(attemptId, pasted)
-    assert.ok(refused.error, `refused: ${pasted}`)
-    assert.equal(refused.status?.phase, "waiting", `still waiting after: ${pasted}`)
-  }
-
-  const taken = await f.login.submit(attemptId, `http://localhost:${redirect.port}/auth/callback?code=good&scope=openid&state=${state}`)
-  assert.equal(taken.error, undefined)
+  assert.equal(new URL(waiting!.url!).host, "auth.example")
+  assert.equal(waiting?.userCode, undefined)
+  const pasted = await f.login.submit(attemptId, "anything")
+  assert.ok(pasted.error, "Codex takes nothing pasted")
+  assert.equal(pasted.status?.phase, "waiting")
+  await finishInBrowser(waiting)
   const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
   assert.equal(done?.phase, "succeeded")
 })
 
-test("Codex: a credential saved with no completion message still signs the card in", async (t) => {
-  const f = fixture(t, { FAKE_NO_COMPLETION: "1" })
-  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
-  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+test("Codex elsewhere: a device code and its page, then the approval signs in", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the code")
+  assert.equal(waiting?.url, "https://auth.example/codex/device")
+  assert.equal(waiting?.userCode, "ABCD-12345")
+  f.device("approve")
   const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
   assert.equal(done?.phase, "succeeded")
+  assert.ok(existsSync(join(f.codexHome, "auth.json")))
+})
+
+test("Codex elsewhere: a device code that is never approved fails with Codex's reason", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+  await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the code")
+  const { pid } = f.readLog()
+  f.device("deny")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
+  assert.equal(done?.detail, "Device code expired")
+  await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the app-server to exit")
+})
+
+test("Codex's browser flow and device flow are separate attempts, each joined by its own kind", async (t) => {
+  const f = fixture(t)
+  const browser = f.login.start("codex", { codexBin: f.codexBin })
+  const device = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+  assert.notEqual(browser.attemptId, device.attemptId, "a phone never joins a flow that ends on the machine's 127.0.0.1")
+  assert.equal(f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true }).attemptId, device.attemptId)
+  assert.equal(f.login.start("codex", { codexBin: f.codexBin }).attemptId, browser.attemptId)
+  // The flag means nothing to Claude, whose one flow works from anywhere.
+  const claude = f.login.start("claude", { claudeBin: f.claudeBin })
+  assert.equal(f.login.start("claude", { claudeBin: f.claudeBin }, { deviceCode: true }).attemptId, claude.attemptId)
+  const waiting = await until(() => f.login.status(device.attemptId), (s) => s?.phase === "waiting", "the code")
+  assert.equal(waiting?.userCode, "ABCD-12345")
+  assert.equal((await until(() => f.login.status(browser.attemptId), (s) => s?.phase === "waiting", "the address"))?.userCode, undefined)
+})
+
+test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {
+  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const { pid } = f.readLog()
+  await finishInBrowser(waiting)
+  // Codex has said "completed"; its credential lands 1.5s later.
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(f.login.status(attemptId)?.phase, "verifying", "not reported signed in before the credential exists")
+  assert.ok(alive(pid), "the app-server is not ended while it may still be writing")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+  assert.ok(existsSync(join(f.codexHome, "auth.json")))
+})
+
+test("Codex: a completion whose credential never appears fails the card", async (t) => {
+  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "never" }, { credentialWaitMs: 600 })
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+  await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the code")
+  f.device("approve")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "failed")
+  assert.ok(done?.detail, "the card says why it failed")
+})
+
+test("Codex: a code the provider refuses fails with its reason", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  await finishInBrowser(waiting, "bad")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
+  assert.equal(done?.detail, "Token exchange failed")
+})
+
+test("Codex: a stale credential already on disk is not taken for the new sign-in", async (t) => {
+  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
+  // The card usually opens because this credential was rejected, and it still reads as signed in.
+  mkdirSync(f.codexHome, { recursive: true })
+  writeFileSync(join(f.codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "stale" } }))
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+  await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the code")
+  f.device("approve")
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(f.login.status(attemptId)?.phase, "verifying", "the stale file does not count")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+  assert.match(readFileSync(join(f.codexHome, "auth.json"), "utf8"), /"fake"/)
 })
 
 test("an explicit relative path to either CLI is relative to where Frizz runs", async (t) => {
@@ -300,92 +394,6 @@ test("a CLI found under a relative PATH folder is relative to where Frizz runs",
     login.stop()
     for (const s of settled) assert.equal(s?.phase, "waiting", `PATH ${entry}, ${s?.backend}: ${s?.detail}`)
   }
-})
-
-test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {
-  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
-  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
-  const { pid } = f.readLog()
-  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
-  // Codex has said "completed"; its credential lands 1.5s later.
-  await new Promise((resolve) => setTimeout(resolve, 700))
-  assert.equal(f.login.status(attemptId)?.phase, "verifying", "not reported signed in before the credential exists")
-  assert.ok(alive(pid), "the app-server is not ended while it may still be writing")
-  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
-  assert.equal(done?.phase, "succeeded")
-  assert.ok(existsSync(join(f.codexHome, "auth.json")))
-})
-
-test("Codex: a completion whose credential never appears fails the card", async (t) => {
-  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "never" }, { credentialWaitMs: 600 })
-  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
-  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
-  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
-  assert.equal(done?.phase, "failed")
-  assert.ok(done?.detail, "the card says why it failed")
-})
-
-test("Codex: a code the provider refuses fails with its reason", async (t) => {
-  const f = fixture(t)
-  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const redirect = new URL(authUrl.searchParams.get("redirect_uri")!)
-  const refused = await f.login.submit(attemptId, `http://127.0.0.1:${redirect.port}/auth/callback?code=bad&state=${authUrl.searchParams.get("state")}`)
-  assert.match(refused.error ?? "", /400: Token exchange failed/)
-  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
-  assert.equal(done?.detail, "Token exchange failed")
-})
-
-test("Codex: a phone's replayed callback follows the listener's own /success hop, and completes", async (t) => {
-  const f = fixture(t, { FAKE_REQUESTS: join(tmpdir(), `frizz-login-requests-${process.pid}-a`) })
-  t.after(() => rmSync(join(tmpdir(), `frizz-login-requests-${process.pid}-a`), { force: true }))
-  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
-  const taken = await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
-  assert.equal(taken.error, undefined)
-  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
-  assert.equal(done?.phase, "succeeded")
-  assert.deepEqual(readFileSync(join(tmpdir(), `frizz-login-requests-${process.pid}-a`), "utf8").trim().split("\n"), ["/auth/callback", "/success"])
-})
-
-test("Codex: a redirect anywhere but the listener's own /success is never followed", async (t) => {
-  // A sentinel on another loopback port: following a Location there would show up as a request.
-  const http = await import("node:http")
-  const hits: string[] = []
-  const sentinel = http.createServer((req, res) => { hits.push(req.url ?? ""); res.end() })
-  await new Promise<void>((resolve) => sentinel.listen(0, "127.0.0.1", resolve))
-  t.after(() => sentinel.close())
-  const other = (sentinel.address() as { port: number }).port
-  for (const [index, location] of [
-    `http://127.0.0.1:${other}/success`,
-    `http://localhost:${other}/success?x=1`,
-    "http://127.0.0.1:{port}/elsewhere",
-    "https://127.0.0.1:{port}/success",
-    "http://evil.example:{port}/success",
-  ].entries()) {
-    const requests = join(tmpdir(), `frizz-login-requests-${process.pid}-b${index}`)
-    t.after(() => rmSync(requests, { force: true }))
-    const f = fixture(t, { FAKE_SUCCESS_LOCATION: location, FAKE_REQUESTS: requests })
-    const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-    const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-    const authUrl = new URL(waiting!.url!)
-    const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
-    await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    assert.deepEqual(readFileSync(requests, "utf8").trim().split("\n"), ["/auth/callback"], `only the callback reached the listener for ${location}`)
-    assert.equal(f.login.status(attemptId)?.phase, "verifying", `not signed in by ${location}`)
-    f.login.stop()
-  }
-  assert.deepEqual(hits, [], "nothing was sent to another listener")
 })
 
 test("a deferred runtime is downloaded before its sign-in starts, and a failed download says so", async (t) => {
@@ -455,47 +463,6 @@ test("a sign-in cancelled or timed out while its runtime downloads never starts 
   releaseAgain()
   await new Promise((resolve) => setTimeout(resolve, 300))
   assert.equal(existsSync(f.log), false, "the timed-out attempt spawned nothing either")
-})
-
-test("Codex: a stale credential already on disk is not taken for the new sign-in", async (t) => {
-  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
-  // The card usually opens because this credential was rejected, and it still reads as signed in.
-  mkdirSync(f.codexHome, { recursive: true })
-  writeFileSync(join(f.codexHome, "auth.json"), JSON.stringify({ tokens: { access_token: "stale" } }))
-  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
-  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
-  await new Promise((resolve) => setTimeout(resolve, 700))
-  assert.equal(f.login.status(attemptId)?.phase, "verifying", "the stale file does not count")
-  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
-  assert.equal(done?.phase, "succeeded")
-  assert.match(readFileSync(join(f.codexHome, "auth.json"), "utf8"), /"fake"/)
-})
-
-test("Codex: a second paste while the first is being delivered is refused, not replayed", async (t) => {
-  const f = fixture(t)
-  let deliveries = 0
-  const held: Array<() => void> = []
-  const release = () => { for (const resolve of held.splice(0)) resolve() }
-  const login = createAccountLogin({
-    env: { ...process.env, CODEX_HOME: f.codexHome },
-    fetch: async () => { deliveries++; await new Promise<void>((resolve) => { held.push(resolve) }); return new Response("", { status: 302 }) },
-  })
-  t.after(() => login.stop())
-  const { attemptId } = login.start("codex", { codexBin: f.codexBin })
-  const waiting = await until(() => login.status(attemptId), (s) => s?.phase === "waiting", "the address")
-  const authUrl = new URL(waiting!.url!)
-  const pasted = `http://localhost:${new URL(authUrl.searchParams.get("redirect_uri")!).port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`
-  const first = login.submit(attemptId, pasted)
-  const secondPending = login.submit(attemptId, pasted)
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  release()
-  const second = await secondPending
-  assert.ok(second.error, "the second paste is refused while the first is in flight")
-  assert.equal((await first).error, undefined)
-  assert.equal(deliveries, 1)
 })
 
 test("an attempt two cards joined ends only when both let go", async (t) => {

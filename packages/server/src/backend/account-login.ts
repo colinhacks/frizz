@@ -12,7 +12,6 @@ import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { readFileSync } from "node:fs"
 import { inheritWorkerEnvironment } from "./worker-env.ts"
-import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from "../loopback-callback.ts"
 
 // The sign-in card's own login: Frizz runs the provider's sign-in over PIPES and the card draws it as
 // a link and a text box. It exists for the one case "tell an agent to run it" cannot cover, a signed-out
@@ -33,17 +32,17 @@ import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from
 //     the login runs through `codex app-server` instead, the same binary's JSON-RPC mode:
 //     `account/login/start` returns the address without opening anything, and `account/login/completed`
 //     says how it ended, so nothing is scraped from prose. A "completed" is confirmed against the
-//     credential Frizz itself reads before the card says signed in (`confirmCredential`). The flow is still Codex's loopback callback.
-//     On the machine itself the browser's redirect reaches it; from a phone the browser lands on a dead
-//     `http://127.0.0.1:1455/auth/callback?code=…` page (codex 0.177.4), and the card takes that address and this server
-//     replays it to the callback locally (loopback-callback.ts, a security boundary shared with MCP
-//     sign-ins; here the paste must also match the redirect's path and this attempt's `state`). `codex login
-//     --device-auth` would avoid the replay, but a ChatGPT account must first allow device codes in its
-//     security settings, so it cannot be the default path.
+//     credential Frizz itself reads before the card says signed in (`confirmCredential`). Which flow
+//     depends on where the card is. On the machine itself it is Codex's browser flow, whose redirect to
+//     its listener on 127.0.0.1:1455 reaches it and finishes by itself. Anywhere else that redirect
+//     lands on the phone's own 127.0.0.1, so the card asks for a device code (`chatgptDeviceCode`): OpenAI's
+//     page takes the code, and the app-server polls for the credential itself. A ChatGPT account must
+//     turn device codes on in its security settings first, which is why the machine keeps the browser.
+//     Nothing pasted is ever replayed to a local listener (colinhacks/frizz#286 did that, and dropped it).
 //
-// One login per provider for the whole server, not per project: the credential is the machine's, and
-// two attempts would race one credential store. Two tabs on the card share the attempt. What the CLI
-// prints lives only in memory, is never logged, and is dropped when the attempt ends.
+// One login per provider and flow for the whole server, not per project: the credential is the
+// machine's, and two attempts would race one credential store. Two tabs on the card share the attempt.
+// What the CLI prints lives only in memory, is never logged, and is dropped when the attempt ends.
 
 const ATTEMPT_LIFETIME_MS = 10 * 60 * 1000 // a browser OAuth round trip, generously bounded
 const FINISHED_RETENTION_MS = 2 * 60 * 1000 // long enough for every open tab's poll to read the verdict
@@ -87,12 +86,14 @@ export function lastMeaningfulLine(output: string): string | undefined {
 
 interface Attempt {
   status: AccountLoginStatus
+  /** The provider and flow it runs: one attempt per key (see the header). */
+  key: string
   child?: ChildProcess
   output: string
   timer?: NodeJS.Timeout
   /** Cards holding the attempt open: each start that joins it adds one, each cancel takes one away. */
   holders: number
-  /** Claude: write the pasted code. Codex: replay the pasted address. */
+  /** Claude: write the pasted code. Codex takes nothing pasted. */
   submit(value: string): Promise<string | undefined>
   /** Codex: ask the app-server to stop its login server before the process goes. */
   cancel?(): void
@@ -104,7 +105,6 @@ export interface AccountLoginDeps {
   platform?: NodeJS.Platform
   lifetimeMs?: number
   retentionMs?: number
-  fetch?: typeof fetch
   /** Frizz's own read of the Codex credential, the one the gate trusts. Defaults to auth.json in $CODEX_HOME. */
   readCodexAuth?: () => ProviderAuth
   credentialWaitMs?: number
@@ -113,8 +113,9 @@ export interface AccountLoginDeps {
 }
 
 export interface AccountLogin {
-  /** Start a sign-in, or return the one already running for this provider. */
-  start(backend: AccountBackend, bins: { claudeBin?: string; codexBin?: string }): AccountLoginStatus
+  /** Start a sign-in, or return the one already running for this provider and flow. `deviceCode`: the
+   *  card is not on this machine, so Codex signs in with a device code rather than its browser flow. */
+  start(backend: AccountBackend, bins: { claudeBin?: string; codexBin?: string }, options?: { deviceCode?: boolean }): AccountLoginStatus
   status(attemptId: string): AccountLoginStatus | null
   /** Hand the attempt what the person pasted. `error` is set when it was refused without being used. */
   submit(attemptId: string, value: string): Promise<{ status: AccountLoginStatus | null; error?: string }>
@@ -149,10 +150,9 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   const platform = deps.platform ?? process.platform
   const lifetimeMs = deps.lifetimeMs ?? ATTEMPT_LIFETIME_MS
   const retentionMs = deps.retentionMs ?? FINISHED_RETENTION_MS
-  const fetchLocal = deps.fetch ?? fetch
   const credentialWaitMs = deps.credentialWaitMs ?? CREDENTIAL_WAIT_MS
   const ensureProvider = deps.ensureRuntime ?? ensureRuntime
-  const byBackend = new Map<AccountBackend, Attempt>()
+  const byKey = new Map<string, Attempt>()
   const byId = new Map<string, Attempt>()
 
   const live = (attempt: Attempt) => attempt.status.phase !== "succeeded" && attempt.status.phase !== "failed"
@@ -170,7 +170,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   function drop(attempt: Attempt): void {
     clearTimeout(attempt.timer)
     byId.delete(attempt.status.attemptId)
-    if (byBackend.get(attempt.status.backend) === attempt) byBackend.delete(attempt.status.backend)
+    if (byKey.get(attempt.key) === attempt) byKey.delete(attempt.key)
     attempt.output = ""
   }
 
@@ -251,16 +251,14 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     }
   }
 
-  function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv): void {
+  function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv, deviceCode: boolean): void {
     const codex = resolveCodexExecutable(codexBin, { env })
     const child = spawn(codex.file, [...codex.args, "app-server"], {
       env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
     let loginId: string | undefined
-    let expected: LoopbackRedirect | undefined
     let confirming = false
-    let delivering = false
     // Codex says it finished. Success is the credential the dispatch gate reads, not the message: the
     // app-server stays up (it may still be writing) until Frizz's own reader sees Codex signed in, and a
     // credential that never appears fails the card rather than reporting a sign-in that did not land.
@@ -301,15 +299,18 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       if (message.id === 1) {
         if (message.error) return settle(attempt, "failed", startError("codex", String(message.error.message ?? "the app-server refused to start")))
         send({ method: "initialized" })
-        send({ id: 2, method: "account/login/start", params: { type: "chatgpt" } })
+        send({ id: 2, method: "account/login/start", params: { type: deviceCode ? "chatgptDeviceCode" : "chatgpt" } })
       } else if (message.id === 2) {
-        const authUrl = typeof message.result?.authUrl === "string" && message.result.authUrl.startsWith("https://") ? message.result.authUrl : undefined
-        expected = loopbackRedirect(authUrl)
-        if (message.error || !authUrl || !expected?.state) {
+        const result = message.result ?? {}
+        const address = deviceCode ? result.verificationUrl : result.authUrl
+        const url = typeof address === "string" && address.startsWith("https://") ? address : undefined
+        // OpenAI's codes read like `ABCD-12345`; anything else is not drawn on the card.
+        const userCode = typeof result.userCode === "string" && /^[A-Z0-9-]{4,32}$/i.test(result.userCode) ? result.userCode : undefined
+        if (message.error || !url || (deviceCode && !userCode)) {
           return settle(attempt, "failed", String(message.error?.message ?? "Codex didn't return a sign-in address.").slice(0, DETAIL_MAX))
         }
-        loginId = typeof message.result?.loginId === "string" ? message.result.loginId : undefined
-        attempt.status = { ...attempt.status, phase: "waiting", url: authUrl }
+        loginId = typeof result.loginId === "string" ? result.loginId : undefined
+        attempt.status = { ...attempt.status, phase: "waiting", url, ...(userCode ? { userCode } : {}) }
       } else if (message.method === "account/login/completed") {
         const params = message.params ?? {}
         if (loginId && params.loginId && params.loginId !== loginId) return
@@ -323,32 +324,16 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     child.once("close", (code) => { if (!confirming) settle(attempt, "failed", lastMeaningfulLine(attempt.output) ?? `The Codex sign-in ended (exit ${code ?? "signal"}).`) })
     send({ id: 1, method: "initialize", params: { clientInfo: { name: FRIZZ_CODEX_CLIENT_NAME, title: "Frizz", version: "0.0.1" }, capabilities: { experimentalApi: true } } })
     attempt.cancel = () => { if (loginId) send({ id: 3, method: "account/login/cancel", params: { loginId } }) }
-    attempt.submit = async (value) => {
-      if (attempt.status.phase !== "waiting" || !expected || delivering) return "This sign-in isn't waiting for an address."
-      // One delivery at a time: a second tap (or a second tab) while the first is in flight would replay
-      // the callback twice, and the listener's answer to the spent one would read as a refusal.
-      delivering = true
-      try {
-        // Codex keeps listening after its 302 until its own /success page is asked for, and reports
-        // the sign-in only then; a browser on the machine follows that hop, so a replay must too.
-        await deliverLoopbackCallback(value, expected, fetchLocal, { followTo: "/success" })
-      } catch (error) {
-        return error instanceof Error ? error.message : String(error)
-      } finally {
-        delivering = false
-      }
-      // The listener took the callback. Codex 0.177.4 saves the credential BEFORE its 302 to /success, so
-      // the credential decides from here rather than the completion the hop above brings: a Codex that
-      // ends its flow some other way still signs the card in, and a failed trade still arrives as
-      // account/login/completed with its reason, well inside the wait.
-      if (live(attempt)) void confirmCredential()
-      return undefined
-    }
+    attempt.submit = async () => "This sign-in finishes on its own page, with nothing to paste."
   }
 
   return {
-    start(backend, bins) {
-      const running = byBackend.get(backend)
+    start(backend, bins, options = {}) {
+      // Codex's two flows are separate attempts: a card on a phone joining the machine's browser flow
+      // would get a link that ends on the phone's own 127.0.0.1.
+      const deviceCode = backend === "codex" && options.deviceCode === true
+      const key = deviceCode ? "codex:device" : backend
+      const running = byKey.get(key)
       if (running && live(running)) {
         running.holders++
         return running.status
@@ -357,11 +342,12 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       const attemptId = `login-${randomBytes(8).toString("hex")}`
       const attempt: Attempt = {
         status: { attemptId, backend, phase: "starting" },
+        key,
         output: "",
         holders: 1,
         submit: async () => "This sign-in isn't ready yet.",
       }
-      byBackend.set(backend, attempt)
+      byKey.set(key, attempt)
       byId.set(attemptId, attempt)
       attempt.timer = setTimeout(() => settle(attempt, "failed", "The sign-in timed out. Start again."), lifetimeMs)
       attempt.timer.unref?.()
@@ -380,7 +366,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
           if (byId.get(attemptId) !== attempt || !live(attempt)) return
           attempt.status = { attemptId, backend, phase: "starting" }
           try {
-            if (backend === "codex") startCodex(attempt, codexBin, env)
+            if (backend === "codex") startCodex(attempt, codexBin, env, deviceCode)
             else startClaude(attempt, claudeBin, env)
           } catch (cause) {
             // Nothing resolved to an executable: the attempt still answers, with why.

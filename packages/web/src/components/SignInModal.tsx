@@ -7,7 +7,8 @@ import { rpc } from "../api/rpc.ts"
 import { PendingLabel } from "./ui/PendingLabel.tsx"
 import { showToast } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
-import { SIGN_IN_COMMAND, SIGN_IN_PASTE, PROVIDER_LABEL } from "../lib/signIn.ts"
+import { SIGN_IN_COMMAND, CLAUDE_CODE_FIELD, CODEX_SIGN_IN_HINT, PROVIDER_LABEL } from "../lib/signIn.ts"
+import { isLoopbackUrl } from "../lib/mobileThread.ts"
 import { Z_DIALOG_OVER_DIALOG } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../lib/sheetMotion.tsx"
@@ -61,8 +62,10 @@ function GateDialog({ onOpenChange, className, focusPanel, children }: {
 
 // The sign-in gate modal. Shown when a dispatch targets a signed-out provider or the runtime 401
 // classifier flags a rejected credential (and on `/login`). It runs the provider's own sign-in on the
-// machine, over pipes (server backend/account-login.ts), and draws it as a link and a box: open the page,
-// paste what it ends on. That is the path that works from a phone, where "run this in a terminal on the
+// machine, over pipes (server backend/account-login.ts), and draws it as a link to the provider's page and
+// what that page needs: a box for the code Claude's page shows, the device code Codex hands out when the
+// card is open anywhere but the machine, or nothing for Codex on the machine, whose page finishes by
+// itself (lib/signIn.ts). That is the path that works from a phone, where "run this in a terminal on the
 // machine" is a dead end and an agent cannot help because the signed-out agent is what is broken. The
 // command stays beneath it, copyable, for anyone who would rather use their own terminal, with Retry to
 // re-read the credential.
@@ -86,22 +89,26 @@ export function SignInModal({
   onUseOpenCode?: () => void
 }) {
   const queryClient = useQueryClient()
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<"command" | "code" | null>(null)
   const [pasted, setPasted] = useState("")
   const [refusal, setRefusal] = useState<string | null>(null)
   const [attemptId, setAttemptId] = useState<string | null>(null)
   const command = SIGN_IN_COMMAND[backend]
   const label = PROVIDER_LABEL[backend]
-  const paste = SIGN_IN_PASTE[backend]
   const field = useRef<HTMLInputElement>(null)
+  // Codex's page ends on its listener on 127.0.0.1, so it finishes by itself only in a browser on the
+  // machine; anywhere else the card asks for a device code. A page on a loopback address is taken as on the
+  // machine (lib/mobileThread.ts isLoopbackUrl). A tunnel that brings another machine's Frizz to this one's
+  // loopback reads as on the machine too, and the command beneath the card is the way in there.
+  const flow: "code" | "browser" | "device" = backend === "claude" ? "code" : isLoopbackUrl(window.location.href) ? "browser" : "device"
 
-  async function copyCommand() {
+  async function copy(which: "command" | "code", text: string, quiet = false) {
     try {
-      await copyTextToClipboard(command)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
+      await copyTextToClipboard(text)
+      setCopied(which)
+      window.setTimeout(() => setCopied((current) => (current === which ? null : current)), 1500)
     } catch {
-      showToast("Couldn't copy — select the command and copy it manually", { duration: 6000 })
+      if (!quiet) showToast(`Couldn't copy — select the ${which} and copy it manually`, { duration: 6000 })
     }
   }
 
@@ -124,7 +131,7 @@ export function SignInModal({
   })
 
   const start = useMutation({
-    mutationFn: () => rpc.accountLoginStart({ backend }),
+    mutationFn: () => rpc.accountLoginStart(flow === "device" ? { backend, deviceCode: true } : { backend }),
     onMutate: () => { setRefusal(null); setPasted("") },
     onSuccess: (status) => {
       queryClient.setQueryData(["accountLogin", status.attemptId], status)
@@ -193,10 +200,11 @@ export function SignInModal({
   })
 
   const url = login?.url && /^https:\/\//.test(login.url) ? login.url : undefined
+  const userCode = flow === "device" ? login?.userCode : undefined
   const busy = phase === "verifying" || submit.isPending || (phase === "succeeded" && recheck.isPending)
   const ended = phase === "failed"
-  // One line under the box, in one place whatever it says: the provider's refusal, why the sign-in
-  // ended, or the hint for what to paste.
+  // One line under the box or code, in one place whatever it says: the provider's refusal, why the
+  // sign-in ended, or the hint for what the page needs.
   const problem = start.isError
     ? `Couldn't start the sign-in: ${(start.error as Error).message.slice(0, 160)}`
     : ended
@@ -224,8 +232,13 @@ export function SignInModal({
         target="_blank"
         rel="noopener noreferrer"
         aria-disabled={url ? undefined : true}
-        onClick={(event) => { if (!url) event.preventDefault(); else field.current?.focus() }}
-        className={`button-outline mb-3 flex items-center justify-center rounded-md px-3 py-1.5 text-[12.5px] font-medium text-fg no-underline outline-none transition-colors phone:min-h-[44px] phone:text-[14px] ${url ? "hover:bg-panel-2" : "pointer-events-none opacity-50"}`}
+        onClick={(event) => {
+          if (!url) event.preventDefault()
+          else if (flow === "code") field.current?.focus()
+          // The page asks for the code next, so it is on the clipboard by the time it does.
+          else if (userCode) void copy("code", userCode, true)
+        }}
+        className={`button-outline ${flow === "browser" ? "mb-1.5" : "mb-3"} flex items-center justify-center rounded-md px-3 py-1.5 text-[12.5px] font-medium text-fg no-underline outline-none transition-colors phone:min-h-[44px] phone:text-[14px] ${url ? "hover:bg-panel-2" : "pointer-events-none opacity-50"}`}
       >
         {/* The arrow's ink is centered in its viewBox, so a 1em box set on the baseline and moved down by
             half an em less half a cap lands its ink on the cap band at any size, with nothing measured to
@@ -238,36 +251,54 @@ export function SignInModal({
         </span>
       </a>
 
-      <form onSubmit={onSubmit} className="mb-1.5 flex items-stretch gap-2">
-        <input
-          ref={field}
-          value={pasted}
-          onChange={(event) => { setPasted(event.target.value); setRefusal(null) }}
-          placeholder={paste.placeholder}
-          aria-label={paste.label}
-          aria-invalid={problem ? true : undefined}
-          // Read-only, not disabled, while a paste is checked: disabling it would drop the focus to the page.
-          disabled={ended}
-          readOnly={busy}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          autoComplete="off"
-          inputMode={paste.inputMode}
-          enterKeyHint="go"
-          className={`min-w-0 flex-1 rounded-md border bg-bg px-2.5 py-1.5 font-mono-keep text-[12.5px] text-fg outline-none placeholder:font-sans placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-60 phone:min-h-[44px] phone:text-[16px] ${problem && !ended ? "border-danger-fill/60" : "border-border-strong"}`}
+      {flow === "device" && (
+        // Drawn from the first frame like the link, grayed until Codex hands out the code.
+        <CopyRow
+          value={userCode}
+          placeholder="····-·····"
+          label="Copy code"
+          copied={copied === "code"}
+          onCopy={() => userCode && void copy("code", userCode)}
+          className="mb-1.5"
+          codeClassName="text-[15px] tracking-[0.08em]"
+          // The 15px code's capitals center 0.44px above the 14px icon's ink (sans page, mono code; desktop
+          // and phone alike, 2026-12-13), and an icon moves by fractions where text snaps to whole pixels.
+          iconClassName="-translate-y-[0.5px]"
         />
-        <button
-          type="submit"
-          disabled={phase !== "waiting" || busy || !pasted.trim()}
-          className="button-outline flex shrink-0 items-center gap-1.5 rounded-md bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-accent-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-60 phone:min-h-[44px] phone:text-[14px]"
-        >
-          <PendingLabel pending={busy}>Sign in</PendingLabel>
-        </button>
-      </form>
+      )}
+
+      {flow === "code" && (
+        <form onSubmit={onSubmit} className="mb-1.5 flex items-stretch gap-2">
+          <input
+            ref={field}
+            value={pasted}
+            onChange={(event) => { setPasted(event.target.value); setRefusal(null) }}
+            placeholder={CLAUDE_CODE_FIELD.placeholder}
+            aria-label={CLAUDE_CODE_FIELD.label}
+            aria-invalid={problem ? true : undefined}
+            // Read-only, not disabled, while a paste is checked: disabling it would drop the focus to the page.
+            disabled={ended}
+            readOnly={busy}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            autoComplete="off"
+            inputMode="text"
+            enterKeyHint="go"
+            className={`min-w-0 flex-1 rounded-md border bg-bg px-2.5 py-1.5 font-mono-keep text-[12.5px] text-fg outline-none placeholder:font-sans placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-60 phone:min-h-[44px] phone:text-[16px] ${problem && !ended ? "border-danger-fill/60" : "border-border-strong"}`}
+          />
+          <button
+            type="submit"
+            disabled={phase !== "waiting" || busy || !pasted.trim()}
+            className="button-outline flex shrink-0 items-center gap-1.5 rounded-md bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-accent-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-60 phone:min-h-[44px] phone:text-[14px]"
+          >
+            <PendingLabel pending={busy}>Sign in</PendingLabel>
+          </button>
+        </form>
+      )}
       <p aria-live="polite" className={`mb-4 text-[11.5px] leading-[1.45] [overflow-wrap:anywhere] phone:text-[12.5px] ${problem ? "text-danger" : "text-muted"}`}>
         {/* While a provider's CLI is still downloading, the line says so in place of the hint. */}
-        {problem ?? (phase === "starting" ? login?.detail : undefined) ?? paste.hint}
+        {problem ?? (phase === "starting" ? login?.detail : undefined) ?? (flow === "code" ? CLAUDE_CODE_FIELD.hint : CODEX_SIGN_IN_HINT[flow])}
         {(ended || start.isError) && (
           <>
             {" "}
@@ -281,17 +312,7 @@ export function SignInModal({
       <p className="mb-2 text-[12.5px] leading-relaxed text-muted">
         Or run this in a terminal on the machine running Frizz, then retry:
       </p>
-      <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-panel-2 px-3 py-2">
-        <code className="flex-1 select-all font-mono-keep text-[12.5px] text-fg">{command}</code>
-        <button
-          type="button"
-          aria-label="Copy command"
-          onClick={copyCommand}
-          className="icon-focus-outline flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg"
-        >
-          {copied ? <Check size={14} strokeWidth={2} className="text-success" /> : <Copy size={14} strokeWidth={1.8} />}
-        </button>
-      </div>
+      <CopyRow value={command} label="Copy command" copied={copied === "command"} onCopy={() => void copy("command", command)} className="mb-4" codeClassName="text-[12.5px]" />
 
       {onUseOpenCode && (
         <p className="mb-4 text-[12.5px] leading-relaxed text-muted">
@@ -326,6 +347,34 @@ export function SignInModal({
         </button>
       </div>
     </GateDialog>
+  )
+}
+
+// A line of text to copy, with its copy button: the terminal command, and Codex's device code. Grayed,
+// with `placeholder` in its place, until there is a value.
+function CopyRow({ value, placeholder, label, copied, onCopy, className, codeClassName, iconClassName = "" }: {
+  value: string | undefined
+  placeholder?: string
+  label: string
+  copied: boolean
+  onCopy: () => void
+  className: string
+  codeClassName: string
+  iconClassName?: string
+}) {
+  return (
+    <div className={`flex items-center gap-2 rounded-lg border border-border bg-panel-2 px-3 py-2 ${className}`}>
+      <code aria-hidden={value ? undefined : true} className={`flex-1 select-all font-mono-keep ${value ? "text-fg" : "text-muted-50"} ${codeClassName}`}>{value ?? placeholder}</code>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={!value}
+        onClick={onCopy}
+        className="icon-focus-outline flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted outline-none transition-colors hover:bg-hover-strong hover:text-fg disabled:pointer-events-none disabled:opacity-50"
+      >
+        {copied ? <Check size={14} strokeWidth={2} className={`text-success ${iconClassName}`} /> : <Copy size={14} strokeWidth={1.8} className={iconClassName} />}
+      </button>
+    </div>
   )
 }
 
