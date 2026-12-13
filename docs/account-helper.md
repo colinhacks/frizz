@@ -70,6 +70,8 @@ Return the active account id, status, and usage windows:
 
 Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. Labels render as written, and `detail` appears on hover. Window keys match the gauge (`5h`, `weekly`, and so on); an account missing the gauge's window shows no percentage.
 
+An account whose plan has no cap on a window can say so with the optional `unlimited` field, a list of window spans (`5h`, `weekly`), and leave that window out of `windows`: `"unlimited": ["5h"]` for a Claude plan with no five-hour limit. Without it, a missing window reads as one the helper could not read.
+
 ### `handover`
 
 When a thread hits a usage limit, Frizz asks the helper to switch accounts:
@@ -111,7 +113,7 @@ When no account can take over, return `none` with refusal reasons:
 
 Frizz uses the helper in the quota gauge and on usage limits:
 
-- **Quota gauge.** The gauge's hover panel and the phone's Settings › Usage list every account with its `5h` and `weekly` windows side by side, mark the active one, and cache the list for one minute. A dash means that account's answer has no reading for that window, and a column no account reports is left out. A per-model cap such as `weekly-opus` counts as weekly only while that model is selected.
+- **Quota gauge.** The gauge's hover panel and the phone's Settings › Usage list every account with its `5h` and `weekly` windows side by side, mark the active one, and cache the list for one minute. A dash means that account's answer has no reading for that window, and `No limit` means the account lists that window's span in `unlimited` and carries no window for it (a window it does carry wins). A column no account reports, with a reading or as unlimited, is left out. A per-model cap such as `weekly-opus` counts as weekly only while that model is selected.
 - **Usage limits.** Frizz requests a handover in the background. On `switched`, it restarts the thread in a fresh process under the new account, the thread picks up where it left off, and the transcript shows a "Weekly usage limit — switched account" line.
 - **Model caps and resets.** A capped model requests a handover before Frizz steps the thread down to the next model. A limit whose window has already reset skips handover.
 

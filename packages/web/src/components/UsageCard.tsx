@@ -332,8 +332,9 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
 function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
   const read = list.accounts.map((account) => accountCells(account.windows, family))
   // A column no account reports is left out (a provider with no weekly cap); with none reported yet, both stay,
-  // each row a dash, so the list keeps its shape until the first reading lands.
-  const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]))
+  // each row a dash, so the list keeps its shape until the first reading lands. An account the helper says has
+  // no cap on a span reports that column too: "no limit" is a reading.
+  const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]) || list.accounts.some((a) => a.unlimited?.includes(c.span)))
   const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
   const span = columns.length + 2
   // The address, one column per window, the tick: shared by the heading and every row through subgrid, so each
@@ -369,7 +370,11 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
                 ? columns.map((c) => {
                   const w = cells[c.span]
                   const pct = left(c.span)
-                  if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="justify-self-end pl-1.5 text-muted" title={`No ${c.label} reading for this account`}>—</span>
+                  // A plan with no cap on this span (some Claude plans have no 5h limit) says so in place of the
+                  // dash, which means only that no reading came. A window of that span, if one came, wins.
+                  // Capitalized like the state words that share these columns ("Spent", "Needs sign-in").
+                  if (!w && account.unlimited?.includes(c.span)) return <span key={c.span} data-helper-cell={c.span} data-unlimited className="justify-self-end whitespace-nowrap pl-1.5 text-muted" title={`No ${c.label.toLowerCase()} limit on this account`}>No limit</span>
+                  if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="justify-self-end pl-1.5 text-muted" title={`No ${c.label.toLowerCase()} reading for this account`}>—</span>
                   // The binding window in FULL foreground: at fg/80 it sat 12 levels from the muted one in light
                   // (rgb 84 against 96, 2026-12-07), so the emphasis that carries the gauge's rule did not read.
                   const tone = pct <= 8 ? "text-danger" : pct <= HEALTHY_MIN ? "text-accent" : w === binding ? "text-fg" : "text-muted"
