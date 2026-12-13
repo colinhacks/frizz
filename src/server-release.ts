@@ -658,14 +658,18 @@ export class ServerReleaseStore {
     atomicJson(this.rejection, { version });
   }
 
-  /** The release a probation last went back from, or undefined (none, or an unreadable file). */
-  rejectedVersion(): string | undefined {
-    try {
-      const version = record(readJson(this.rejection)).version;
-      return typeof version === "string" && VERSION.test(version) ? version : undefined;
-    } catch {
-      return undefined;
-    }
+  /**
+   * The release a probation last went back from, while it is still newer than `active`, the version
+   * serving now; otherwise undefined (none, an unreadable file). Once `active` has reached or passed it
+   * (a newer update committed, a launcher that started on a newer release) the rejection is over and
+   * its file goes: kept, it would tell the board an update was undone for every launch after.
+   */
+  rejectedVersion(active: string): string | undefined {
+    let version: unknown;
+    try { version = record(readJson(this.rejection)).version; } catch { return undefined; }
+    if (typeof version === "string" && VERSION.test(version) && (compareReleaseVersions(version, active) ?? 0) > 0) return version;
+    try { rmSync(this.rejection, { force: true }); } catch { /* read again, and dropped again, next launch */ }
+    return undefined;
   }
 
   private sweeping: Promise<GenerationSweep> | undefined;

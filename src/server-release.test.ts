@@ -717,14 +717,19 @@ test("a launcher resumes what is left of a probation, and nothing of one that ha
   assert.deepEqual(resumeProbation(saved, 500_000, minutes), { until: 500_000 + minutes });
 });
 
-test("a release a probation went back from stays rejected for every later launch", async (t) => {
+test("a release a probation went back from stays rejected until a release at or past it serves", async (t) => {
   const { store, installer, roots } = setup(t);
-  assert.equal(store.rejectedVersion(), undefined);
+  assert.equal(store.rejectedVersion("1.0.0"), undefined);
   store.reject("1.1.0");
-  assert.equal(new ServerReleaseStore(baseline, installer, roots).rejectedVersion(), "1.1.0");
+  assert.equal(new ServerReleaseStore(baseline, installer, roots).rejectedVersion("1.0.0"), "1.1.0");
   store.reject("1.2.0");
-  assert.equal(store.rejectedVersion(), "1.2.0", "the release gone back from last");
+  assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "the release gone back from last");
   assert.throws(() => store.reject("latest"));
+  assert.equal(store.rejectedVersion("1.3.0"), undefined, "a newer release serving ends the rejection");
+  assert.equal(existsSync(store.rejection), false);
+  assert.equal(store.rejectedVersion("1.0.0"), undefined, "and it stays ended");
+  store.reject("1.2.0");
+  assert.equal(store.rejectedVersion("1.2.0"), undefined, "the rejected release itself serving ends it too");
   writeFileSync(store.rejection, "{");
-  assert.equal(store.rejectedVersion(), undefined);
+  assert.equal(store.rejectedVersion("1.0.0"), undefined);
 });

@@ -574,13 +574,16 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   let probationEnd: ReturnType<typeof setTimeout> | undefined;
   const endProbationAt = (until: number, id: string): void => {
     clearTimeout(probationEnd);
-    probationEnd = setTimeout(() => store.endProbation(id), Math.max(0, until - Date.now()));
+    probationEnd = setTimeout(() => {
+      try { store.endProbation(id); } catch { /* read as run out by the next launch (resumeProbation) */ }
+    }, Math.max(0, until - Date.now()));
     probationEnd.unref();
   };
   if (resumed) endProbationAt(resumed.until, active.id);
   // A release this launcher's probation went back from. It is not offered or installed again: it would
-  // only stop the same way. Saved, so starting Frizz again does not offer it once more.
-  let rejected: string | undefined = store.rejectedVersion();
+  // only stop the same way. Saved, so starting Frizz again does not offer it once more, until a
+  // release at or past it serves (ServerReleaseStore.rejectedVersion).
+  let rejected: string | undefined = store.rejectedVersion(active.version);
   // What an update is downloading while the release before it still serves, for the board's update
   // button (dev-supervisor.ts updateProgress). Undefined outside that download.
   let preparing: UpdatePrepareProgress | undefined;
@@ -817,6 +820,8 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
         logger.warn("launcher", `the probation of Frizz server ${active.version} was not saved: ${error instanceof Error ? error.message : String(error)}`);
       }
       endProbationAt(startedAt + UPDATE_PROBATION_MS, active.id);
+      // A newer release than the one gone back from now serves, so the board stops saying an update was undone.
+      rejected = store.rejectedVersion(active.version);
       updateAvailable = false;
       updateVersion = undefined;
       sweepOldReleases();
