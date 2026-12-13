@@ -6029,6 +6029,9 @@ export const HelperAccount = z.object({
   // The account's sign-in email, so Frizz can file its own reading of the provider under this account
   // (server/quota.ts). Without it, a `label` that is an email address stands in.
   email: z.string().optional(),
+  // The window spans ("5h", "weekly") the account has no cap on at all: some Claude plans have no 5h limit.
+  // The list draws "no limit" there instead of the dash it draws for a window that simply was not read.
+  unlimited: z.array(z.string()).optional(),
   windows: z.array(QuotaWindow),
 })
 export type HelperAccount = z.infer<typeof HelperAccount>

@@ -236,3 +236,38 @@ test("each account's Resets cell counts down the window that stops it first, and
   assert.equal(reset("c"), "", "nothing read, nothing to count down")
   assert.equal(reset("d"), "45m")
 })
+
+test("an account the helper says has no cap on a window says so in place of the dash, and a reading of it wins", () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(["dispatchPreferencesGet"], { backend: "claude", claude: { model: "opus" }, codex: {} })
+  client.setQueryData(["authStatus"], { claude: "authed", codex: "signed-out", emails: { claude: "a@example.com" } })
+  client.setQueryData(["quota"], {
+    claude: {
+      status: "unavailable",
+      windows: [],
+      helperAccounts: {
+        helper: "accounts-helper",
+        active: "a",
+        accounts: [
+          // No account reads a 5h window, so only a's marker keeps that column standing.
+          { id: "a", label: "a@example.com", state: "ok", unlimited: ["5h"], windows: [{ key: "weekly", label: "Weekly", usedPercent: 30 }] },
+          { id: "b", label: "b@example.com", state: "ok", windows: [{ key: "weekly", label: "Weekly", usedPercent: 50 }] },
+          { id: "c", label: "c@example.com", state: "ok", unlimited: ["weekly"], windows: [{ key: "weekly", label: "Weekly", usedPercent: 25 }] },
+        ],
+      },
+    },
+    codex: { status: "unavailable", windows: [] },
+  })
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  const cell = (id: string, span: string) => {
+    const r = html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
+    const at = r.indexOf(`data-helper-cell="${span}"`)
+    return at < 0 ? "" : r.slice(at, r.indexOf("</span>", at))
+  }
+  assert.match(html, /data-helper-column="5h"/, "an unlimited marker keeps its column")
+  assert.match(cell("a", "5h"), /data-unlimited/, "no cap, no window: marked unlimited")
+  assert.doesNotMatch(cell("a", "5h"), /%|—/)
+  assert.match(cell("b", "5h"), />—$/, "no marker, no window: still the dash")
+  assert.doesNotMatch(cell("c", "weekly"), /data-unlimited/, "a window of that span wins over the marker")
+  assert.match(cell("c", "weekly"), />75%$/)
+})
