@@ -210,7 +210,7 @@ export function SignInModal({
         target="_blank"
         rel="noopener noreferrer"
         aria-disabled={url ? undefined : true}
-        onClick={(event) => { if (!url) event.preventDefault(); else window.setTimeout(() => field.current?.focus(), 0) }}
+        onClick={(event) => { if (!url) event.preventDefault(); else field.current?.focus() }}
         className={`button-outline mb-3 flex items-center justify-center rounded-md px-3 py-1.5 text-[12.5px] font-medium text-fg no-underline outline-none transition-colors phone:min-h-[44px] phone:text-[14px] ${url ? "hover:bg-panel-2" : "pointer-events-none opacity-50"}`}
       >
         {/* The arrow's ink is centered in its viewBox, so a 1em box set on the baseline and moved down by
