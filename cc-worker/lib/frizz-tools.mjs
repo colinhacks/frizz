@@ -963,8 +963,8 @@ const UNLINK = {
   },
 }
 
-// A PUBLIC LINK TO ONE LOCAL FILE, FOR SOMEONE WITH NO FRIZZ (2026-12-14). The launcher keeps the links
-// and answers `/s/<token>` before its sign-in gate: packages/server/src/share-links.ts.
+// A PUBLIC LINK TO ONE LOCAL FILE, FOR SOMEONE WITH NO FRIZZ (2026-12-14). The server keeps the links and
+// answers `/s/<token>`, which the launcher lets past its sign-in gate: packages/server/src/share-links.ts.
 const SHARE = {
   name: "share",
   description:
@@ -2414,34 +2414,6 @@ async function unlink(args) {
   return result?.dropped ? `Removed registration ${id}. No file was deleted and no server was stopped.` : `No registration ${id} on this thread.`
 }
 
-/** One call to the launcher's share links (restart-supervisor.ts SUPERVISOR_SHARES_PATH), on loopback,
- *  which is what lets it answer: the path refuses every caller that is not on this machine.
- * @param {"GET" | "POST"} method @param {Record<string, unknown>} [body] @returns {Promise<any>} */
-async function callShares(method, body) {
-  const port = await launcherPortWaiting()
-  let res
-  try {
-    res = await fetch(`http://127.0.0.1:${port}/_frizz/control/shares`, {
-      method,
-      headers: { origin: `http://127.0.0.1:${port}`, ...(body ? { "content-type": "application/json" } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    })
-  } catch (err) {
-    throw unreachable("share", err)
-  }
-  const answer = await res.json().catch(() => null)
-  // The routes live in the launcher, which is the `frizz` shell, while this tool ships with the server. A
-  // shell older than share links forwards the path to the server, whose bare 404 carries no `error`.
-  if (res.status === 404 && !answer?.error) {
-    throw new Error(
-      "this Frizz's launcher predates share links: it cannot make, list or revoke one, and NOTHING WAS SHARED. They come with a newer `frizz`: " +
-      "the human stops Frizz and runs `npx frizz` again (or `npm i -g frizz@latest` for a global install).",
-    )
-  }
-  if (!res.ok) throw new Error(answer?.error ?? `the board answered ${res.status}`)
-  return answer
-}
-
 /** About how long a link has left, in the house duration grammar, two units at most: `1h 30m`. It is a
  *  glance, so every line that states it also states the exact instant (shareExpiry), which is the truth.
  * @param {number} ms */
@@ -2466,11 +2438,14 @@ function shareExpiry(at) {
 /** The `share` handler: `frizzctl share <path> [--for 24h]`, `share list`, `share revoke <id>`.
  * @param {Record<string, unknown>} args @returns {Promise<string>} */
 async function share(args) {
+  // Only for the audit record, so `share` works outside a thread too.
+  const slug = process.env.FRIZZ_THREAD_SLUG || process.env.FRIZZ_THREAD
+  const asker = slug ? { slug } : {}
   const raw = typeof args.target === "string" ? args.target : ""
   const target = raw.trim()
   if (!target) throw new Error("name the file to share, or `list`, or `revoke <id>`")
   if (target === "list") {
-    const { shares = [] } = await callShares("GET")
+    const shares = (await callRpc("listShares", {}))?.result?.shares ?? []
     if (!shares.length) return "No live share links."
     return "Live share links (the links themselves are not kept, only their ids):\n" +
       shares.map((/** @type {any} */ s) => `  ${s.id}  ${s.path}  (until ${shareExpiry(s.expiresAt)}, about ${shareLeft(s.expiresAt - Date.now())} left)`).join("\n")
@@ -2478,14 +2453,15 @@ async function share(args) {
   if (target === "revoke") {
     const id = typeof args.id === "string" ? args.id.trim() : ""
     if (!id) throw new Error("`revoke` takes the shr_ id, from `frizzctl share list`")
-    await callShares("POST", { revoke: id })
-    return `Revoked ${id}: its link now opens nothing.`
+    const revoked = (await callRpc("revokeShare", { id, ...asker }))?.result?.revoked
+    return revoked ? `Revoked ${id}: its link now opens nothing.` : `No live share link has the id ${id}.`
   }
   const lasts = typeof args.for === "string" ? args.for : undefined
   const seconds = lasts === undefined ? 24 * 3600 : durationSeconds(lasts)
   if (seconds === null) throw new Error(`\`--for\` takes a duration like \`30m\`, \`24h\` or \`7d\`, not \`${lasts}\``)
   // The path exactly as given, never trimmed: `report` and `report ` are two files.
-  const minted = await callShares("POST", { path: resolvePath(raw), ttlMs: seconds * 1000 })
+  const minted = (await callRpc("shareFile", { path: resolvePath(raw), ttlMs: seconds * 1000, ...asker }))?.result
+  if (!minted?.url) throw new Error("Frizz did not return a share link")
   // The duration exactly as asked for, never re-spelled: a label that rounds would advertise a shorter
   // exposure than the link really has.
   return `Shared ${minted.path} as ${minted.id}, for ${lasts ?? "24h"} (until ${shareExpiry(minted.expiresAt)}):\n${minted.url}\n\n` +
@@ -2708,7 +2684,7 @@ function liveLock(path) {
     const parsed = JSON.parse(readFileSync(path, "utf8"))
     if (!Number.isInteger(parsed?.port)) return undefined
     if (!pidAlive(parsed?.pid)) return undefined
-    return { port: parsed.port, path, pid: parsed.pid, projectId: parsed.projectId }
+    return { port: parsed.port, path }
   } catch {
     return undefined
   }
@@ -2754,38 +2730,6 @@ function projectStateDir() {
  * the real root is platform-dependent (XDG, `~/Library/Application Support`, a legacy `~/.frizz`).
  */
 function serverLockPort() {
-  return serverLock().port
-}
-
-/**
- * The LAUNCHER's port: the process in front of the server, which answers the board's public address and
- * keeps the share links (restart-supervisor.ts). It is not the server `server.lock` names. It writes
- * `dev-supervisor.lock` beside the launching project's `server.lock`, naming the server it forked as
- * `childPid`, and only a launcher lock naming the live server is trusted, as the server itself trusts it
- * (session-epoch-child.ts).
- */
-async function launcherPortWaiting() {
-  await serverLockPortWaiting()
-  const server = serverLock()
-  const root = projectStateDir() ? dirname(dirname(/** @type {string} */ (projectStateDir()))) : undefined
-  const dirs = [dirname(server.path), ...(root && server.projectId ? [join(root, "projects", server.projectId)] : [])]
-  for (const dir of dirs) {
-    try {
-      const launcher = JSON.parse(readFileSync(join(dir, "dev-supervisor.lock"), "utf8"))
-      // Real process ids on both sides: two locks that name no process would otherwise "match", and this
-      // is where a file path is about to be sent.
-      const named = Number.isInteger(server.pid) && server.pid > 0 && Number.isInteger(launcher?.pid) && launcher.pid > 0
-      if (named && launcher.childPid === server.pid && Number.isInteger(launcher.port) && pidAlive(launcher.pid)) return launcher.port
-    } catch {}
-  }
-  throw new Error(
-    "Frizz's launcher did not say where it listens: no `dev-supervisor.lock` names the running server. " +
-    "A server started without its launcher has no public address, so there is nothing to share on.",
-  )
-}
-
-/** The live `server.lock` serverLockPort reads, with its path and the server process it names. */
-function serverLock() {
   const stateDir = projectStateDir()
   const root = stateDir ? dirname(dirname(stateDir)) : undefined
   const candidates = [
@@ -2795,7 +2739,7 @@ function serverLock() {
   ].filter(Boolean)
   for (const path of candidates) {
     const live = liveLock(path)
-    if (live) return live
+    if (live) return live.port
   }
   // Nothing we were told about is alive. One machine runs one frizz, so any project's live lock names
   // it — and addressing by project id (rpcPath) means a server that does not serve us answers 404
@@ -2805,7 +2749,7 @@ function serverLock() {
     try { entries = readdirSync(join(root, "projects")) } catch {}
     for (const entry of entries) {
       const live = liveLock(join(root, "projects", entry, "server.lock"))
-      if (live) return live
+      if (live) return live.port
     }
   }
   if (candidates.length === 0) {

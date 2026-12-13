@@ -1,18 +1,29 @@
 import { createHash, randomBytes } from "node:crypto"
-import { closeSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { basename, isAbsolute, join } from "node:path"
-import { HTML_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared/local-file-kind"
+import { closeSync, createReadStream, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
+import type { IncomingMessage, ServerResponse } from "node:http"
+import { basename, dirname, isAbsolute, join } from "node:path"
+import { pipeline } from "node:stream"
+import { HTML_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared"
 import { writePrivateAtomic } from "./access-codes.ts"
+import { CALLER_HEADER, recordAudit, requestOriginFrom, withRequestOrigin, type AuditLog } from "./audit.ts"
+import { etagMatches } from "./compression.ts"
 import { HTML_PAGE_CSP, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
+import { DOCUMENT_ISOLATION_HEADERS } from "./local-origin.ts"
 import { normalizeLocalPath } from "./local-path.ts"
 import { remoteReadablePath } from "./remote-reads.ts"
+import { LAUNCHER_SHARES_ENV, SHARE_ROUTE } from "./share-route.ts"
+import { shareGonePage } from "./supervisor-pages.ts"
 
 // ── SHARE LINKS: ONE LOCAL FILE, FOR ANYONE HOLDING THE LINK, UNTIL IT EXPIRES ───────────────────────
-// `frizzctl share <path> --for 24h` asks the launcher on loopback for a link like
+// `frizzctl share <path> --for 24h` asks the server (router.ts shareFile) for a link like
 // `https://<name>.frizz.sh/s/<token>`, and anyone who opens it gets that one file with no sign-in: a
-// worker's HTML prototype for someone who has no Frizz. The launcher answers `/s/<token>` before its
-// session gate (restart-supervisor.ts), so this is the one route a visitor with no cookie can reach.
+// worker's HTML prototype for someone who has no Frizz. The launcher lets `/s/<token>` past its session
+// gate to this server (share-route.ts), so it is the one route a visitor with no cookie can reach.
 //
+//   · THE SERVER KEEPS ALL OF IT. The links, the rule for what may be shared, and the serving live here, so
+//     they ship with `frizz-server` and change with an ordinary update. The launcher, which ships with the
+//     `frizz` shell, knows only which path is a share link. A launcher older than share links sets no
+//     LAUNCHER_SHARES_ENV, and this server then mints nothing, since a visitor could never reach it.
 //   · THE TOKEN IS THE WHOLE CREDENTIAL. 32 random bytes; the file on disk keeps only its SHA-256, so a
 //     copy of `shares.json` opens nothing. A link is never printed twice: lose it and mint another.
 //   · ONE FILE, BY ITS REAL PATH. The record names the file as it really was when minted. A link to a file
@@ -26,8 +37,9 @@ import { remoteReadablePath } from "./remote-reads.ts"
 //     (browser cookie stores, saved logins, app databases). Checked when the link is minted and on every open.
 //   · ALWAYS EXPIRES. At most 30 days, the same bound as a signed-in device (access-codes.ts). Revoking
 //     deletes the record; an expired one is dropped at the next write.
-//   · MINTED ONLY ON THE MACHINE. The control path is machine-only, like minting a sign-in link: a session
-//     through the relay must not be able to publish files from this disk.
+//   · MINTED ONLY ON THE MACHINE. Minting, listing and revoking are RPCs no remote session may call
+//     (remote-gate.ts), like minting a sign-in link: a session through the relay must not be able to
+//     publish files from this disk.
 //
 // What a link shows is the file as it is NOW, so a worker that rewrites the page updates it for everyone
 // holding the link. The HTML is served under the board's own `/local-file` sandbox, made stricter: see
@@ -46,11 +58,9 @@ export const SHARE_PAGE_CSP = HTML_PAGE_CSP.split("; ")
   .map((directive) => directive.startsWith("default-src ") ? directive.split(" ").filter((source) => source !== "https:").join(" ") : directive)
   .join("; ")
 
-export const SHARE_ROUTE = /^\/s\/([A-Za-z0-9_-]{43})$/
 export const MAX_SHARE_TTL_MS = 30 * 24 * 60 * 60_000
 export const DEFAULT_SHARE_TTL_MS = 24 * 60 * 60_000
 const TOKEN_BYTES = 32
-const SHARE_DIRECTORY_FILE = "shares.json"
 
 export interface ShareRecord {
   id: string
@@ -62,7 +72,7 @@ export interface ShareRecord {
   expiresAt: number
 }
 
-/** What `frizzctl shares` lists: everything but the hash. */
+/** What `frizzctl share list` lists: everything but the hash. */
 export type ShareView = Omit<ShareRecord, "tokenHash">
 
 export interface MintedShare extends ShareView {
@@ -85,14 +95,12 @@ function hashToken(token: string): string {
 
 const view = ({ tokenHash: _hash, ...rest }: ShareRecord): ShareView => rest
 
-/** `save` is handed the whole next list and throws if it could not keep it; the change is applied only after. */
-export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: () => number = Date.now, save?: (records: readonly ShareRecord[]) => void): ShareDirectory {
-  let records = [...initial]
-  const live = () => records.filter((r) => r.expiresAt > now())
-  const commit = (next: ShareRecord[]) => {
-    save?.(next)
-    records = next
-  }
+/**
+ * The links `load` reads, changed through `save`, which is handed the whole next list and throws if it
+ * could not keep it. Every call loads afresh, so two readers of one file never disagree.
+ */
+function shareDirectory(load: () => ShareRecord[], save: (records: readonly ShareRecord[]) => void, now: () => number): ShareDirectory {
+  const live = () => load().filter((r) => r.expiresAt > now())
   return {
     mint(path, ttlMs) {
       if (!Number.isFinite(ttlMs) || ttlMs <= 0) throw new RangeError("a share link needs a duration")
@@ -106,7 +114,7 @@ export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: 
         createdAt,
         expiresAt: createdAt + ttlMs,
       }
-      commit([...live(), record])
+      save([...live(), record])
       return { ...view(record), token }
     },
     resolve(token) {
@@ -116,31 +124,84 @@ export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: 
     },
     list: () => live().map(view),
     revoke(id) {
+      const records = live()
       if (!records.some((r) => r.id === id)) return false
-      commit(live().filter((r) => r.id !== id))
+      save(records.filter((r) => r.id !== id))
       return true
     },
   }
 }
 
-/** `shares.json` at 0600 beside the launcher's `sessions.json`, so links survive a restart. */
-export function fileShareDirectory(stateDir: string, now: () => number = Date.now): ShareDirectory {
-  const path = join(stateDir, SHARE_DIRECTORY_FILE)
-  let records: ShareRecord[] = []
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown
-    // A hand-edited or truncated file means no links, which fails closed: every link 404s.
-    if (Array.isArray(parsed)) {
-      records = parsed.filter((r): r is ShareRecord =>
+/** Links held in memory, for tests. `save` runs before a change is applied, and may throw to refuse it. */
+export function memoryShareDirectory(initial: readonly ShareRecord[] = [], now: () => number = Date.now, save?: (records: readonly ShareRecord[]) => void): ShareDirectory {
+  let records = [...initial]
+  return shareDirectory(() => records, (next) => {
+    save?.(next)
+    records = [...next]
+  }, now)
+}
+
+/**
+ * `<data>/shares.json`, beside `server.lock`: one list for the whole machine, whichever project a request
+ * was routed to, derived from a state dir the way serverAddressPathForStateDir is.
+ */
+export function sharesPathForStateDir(stateDir: string): string {
+  return join(dirname(dirname(stateDir)), "shares.json")
+}
+
+/**
+ * The links kept in `path` at 0600, read afresh on every call, so every project's router, and the server an
+ * update starts beside this one, see one list.
+ */
+export function fileShareDirectory(path: string, now: () => number = Date.now): ShareDirectory {
+  const load = (): ShareRecord[] => {
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown
+      // A hand-edited or truncated file means no links, which fails closed: every link 404s.
+      if (!Array.isArray(parsed)) return []
+      return parsed.filter((r): r is ShareRecord =>
         !!r && typeof r.id === "string" && typeof r.tokenHash === "string" && typeof r.path === "string"
         && typeof r.createdAt === "number" && typeof r.expiresAt === "number")
+    } catch {
+      // Missing until the first link.
+      return []
     }
-  } catch {
-    // Missing on first run.
   }
   // Unlike sessions.json, a failed write is an error the caller sees: a revocation that never reached the
   // disk would bring the link back at the next start, while the person who revoked it was told it was gone.
-  return memoryShareDirectory(records, now, (next) => writePrivateAtomic(path, JSON.stringify(next)))
+  return shareDirectory(load, (next) => writePrivateAtomic(path, JSON.stringify(next)), now)
+}
+
+/** RFC 1123, at least two labels: the shell's own test of a `cloud.json` hostname (src/cloud.ts isValidHostname). */
+function validHostname(host: string): boolean {
+  if (!host || host.length > 253 || !host.includes(".")) return false
+  return host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+}
+
+/**
+ * The board's public address, `https://<hostname>`, from the `cloud.json` beside `server.lock`, or
+ * undefined when it has none. The launcher writes that file before it serves the name and deletes it when
+ * remote access is turned off (src/remote-controller.ts), and the address it serves is always
+ * `https://<hostname>`. Read here rather than asked of the launcher, so a server needs nothing new from a
+ * shell to know it.
+ */
+export function boardPublicOrigin(stateDir: string): string | undefined {
+  try {
+    const config = JSON.parse(readFileSync(join(dirname(dirname(stateDir)), "cloud.json"), "utf8")) as Record<string, unknown> | null
+    if (!config || typeof config.hostname !== "string" || !validHostname(config.hostname)) return undefined
+    // The shell's reading (src/cloud.ts parseCloudConfig): a name with nothing serving it is no setup.
+    const served = (typeof config.claim === "string" && config.claim !== "")
+      || (typeof config.tunnel === "string" && config.tunnel !== "")
+      || config.serve === "external"
+    return served ? `https://${config.hostname.toLowerCase()}` : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether the launcher in front of this server passes `/s/<token>` through to it (share-route.ts). */
+export function launcherForwardsShares(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[LAUNCHER_SHARES_ENV] === "1"
 }
 
 function realOrNull(path: string): string | null {
@@ -212,4 +273,63 @@ export function shareHeaders(file: ServedLocalFile): Record<string, string> {
     "referrer-policy": "no-referrer",
     "x-robots-tag": "noindex",
   }
+}
+
+/**
+ * `GET`/`HEAD /s/<token>`: the shared file as it is now, or one 404 for every way a link can open nothing.
+ * No session is asked for; the token is the credential. Only a `GET` that sends the file is audited.
+ */
+export function serveShare(
+  req: IncomingMessage,
+  res: ServerResponse,
+  token: string,
+  options: { shares: ShareDirectory; projectDirs: () => readonly string[]; audit: AuditLog | undefined },
+): void {
+  const record = options.shares.resolve(token)
+  let opened
+  try {
+    opened = record && openShare(record, options.projectDirs())
+  } catch {
+    opened = undefined
+  }
+  if (!record || !opened) {
+    res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex", ...DOCUMENT_ISOLATION_HEADERS })
+    res.end(req.method === "HEAD" ? undefined : shareGonePage())
+    return
+  }
+  const { file, fd } = opened
+  const headers = shareHeaders(file)
+  if (etagMatches(firstHeader(req.headers["if-none-match"]), file.etag)) {
+    closeSync(fd)
+    const { "content-length": _length, ...unchanged } = headers
+    res.writeHead(304, unchanged)
+    res.end()
+    return
+  }
+  if (req.method === "GET") {
+    const origin = requestOriginFrom({
+      caller: firstHeader(req.headers[CALLER_HEADER]),
+      userAgent: firstHeader(req.headers["user-agent"]),
+      socketRemote: req.socket.remoteAddress,
+    })
+    withRequestOrigin(origin, () => recordAudit(options.audit, () => ({
+      action: "shareOpen",
+      outcome: "ok",
+      project: { id: null, dir: null },
+      detail: { share: record.id },
+    })))
+  }
+  res.writeHead(200, headers)
+  if (req.method === "HEAD" || file.size === 0) {
+    closeSync(fd)
+    res.end()
+    return
+  }
+  // From the descriptor openShare checked, never the path again, and bounded at the size the headers
+  // promised, so a file still being written cannot overrun its length. The stream closes the descriptor.
+  pipeline(createReadStream("", { fd, start: 0, end: file.size - 1 }), res, () => undefined)
+}
+
+function firstHeader(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value
 }

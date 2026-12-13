@@ -26,11 +26,10 @@ import {
   type ProjectLaunchTarget,
 } from "./project-launch.ts"
 import type { SessionDirectory, SessionRecord } from "./access-codes.ts"
-import { fileShareDirectory } from "./share-links.ts"
-import { remoteProjectDirs } from "./remote-reads.ts"
 import type { RelayAccess } from "@frizz/shared/relay-protocol"
 import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
 import { RestartSupervisorProxy, type RestartResult } from "./restart-supervisor.ts"
+import { LAUNCHER_SHARES_ENV } from "./share-route.ts"
 import { log as frizzLog } from "./logging.ts"
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress, requestBootOpenNow, type BootRuntime } from "./boot-progress.ts"
 import { bootView, type BootBuildStep, type BootView, type BootViewKind } from "./boot-view.ts"
@@ -530,9 +529,12 @@ export function devConfigSyntaxError(path: string): string | null {
   return null
 }
 
-/** A child gets a copy of the caller's complete environment; only the private dev port marker is added. */
+/**
+ * A child gets a copy of the caller's complete environment, with the private dev port marker added and
+ * word that this launcher lets share links through to it (share-route.ts).
+ */
 export function devChildEnv(env: NodeJS.ProcessEnv, port: number): NodeJS.ProcessEnv {
-  return { ...env, FRIZZ_DEV_PORT: String(port), FRIZZ_DEV_CHILD: "1" }
+  return { ...env, FRIZZ_DEV_PORT: String(port), FRIZZ_DEV_CHILD: "1", [LAUNCHER_SHARES_ENV]: "1" }
 }
 
 /** Allocate a disposable control-plane port. The durable proxy keeps the public port throughout. */
@@ -566,11 +568,13 @@ export function devReexecEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const next = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
   delete next.FRIZZ_DEV_CHILD
   delete next.FRIZZ_DEV_PORT
+  delete next[LAUNCHER_SHARES_ENV]
   next.FRIZZ_DEV_REEXEC = "1"
   return next
 }
 
-type ReadyMessage = { type: "frizz-ready"; pid: number; processStart: string; port: number; bootId: string }
+/** `shares`: the server answers `/s/<token>` (share-links.ts). A server from before share links sends none. */
+type ReadyMessage = { type: "frizz-ready"; pid: number; processStart: string; port: number; bootId: string; shares?: boolean }
 function readyMessage(value: unknown): value is ReadyMessage {
   if (!value || typeof value !== "object") return false
   const msg = value as Partial<ReadyMessage>
@@ -618,6 +622,11 @@ class Supervisor implements DevSupervisor {
   private closed = false
   private stopping: ChildProcess | null = null
   private childPort: number | undefined
+  /**
+   * What the last ready child said about share links: undefined until one has. Kept through a restart,
+   * whose next server is the same one, so a visitor meanwhile hears "try again" rather than "no such link".
+   */
+  private childShares: boolean | undefined
   private browserRestart: Promise<RestartResult> | null = null
   private readonly cwd: string
   private readonly parentEnv: NodeJS.ProcessEnv
@@ -777,11 +786,9 @@ class Supervisor implements DevSupervisor {
       sessionKey: opts.sessionKey,
       rotateSessionKey: opts.rotateSessionKey,
       sessionDirectory: opts.sessionDirectory,
-      // Beside sessions.json, so a link survives the restart every update and ctrl-C is.
-      shareDirectory: opts.stateDir ? fileShareDirectory(opts.stateDir) : undefined,
-      shareProjectDirs: () => remoteProjectDirs(opts.launchTarget.projectDir),
       audit: fileAuditLog(auditLogPathForStateDir(opts.launchTarget.stateDir)),
       childPort: () => this.childPort,
+      childServesShares: () => this.childShares,
       restart: () => this.restartFromBrowser(),
       updateRestart: this.updateRestart ? () => this.updateFromBrowser() : undefined,
       updateAvailable: opts.updateAvailable,
@@ -1574,6 +1581,7 @@ class Supervisor implements DevSupervisor {
         started = true
         const boot = { pid: message.pid, port: this.port, bootId: message.bootId }
         this.boot = boot
+        this.childShares = message.shares === true
         this.restartView = null
         this.activeChildEnvironment = launch?.environment ?? this.childEnvironment()
         this.lastRestartFailure = undefined

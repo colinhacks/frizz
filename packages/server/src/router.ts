@@ -113,6 +113,12 @@ import {
   UpsertOwnLinkResult,
   DropOwnLinkInput,
   DropOwnLinkResult,
+  ShareFileInput,
+  ShareFileResult,
+  ListSharesInput,
+  ListSharesResult,
+  RevokeShareInput,
+  RevokeShareResult,
   AddOwnWorktreeInput,
   AddOwnWorktreeResult,
   DropOwnWorktreeInput,
@@ -341,6 +347,7 @@ import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, cl
 import { log as frizzLog } from "./logging.ts"
 import { accessOf, audited, currentRequestOrigin, recordAudit, settingsChange, textDigest, type AuditAction, type AuditFields } from "./audit.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
+import { boardPublicOrigin, fileShareDirectory, launcherForwardsShares, shareablePath, sharesPathForStateDir } from "./share-links.ts"
 import { codexSandbox } from "./backend/codex.ts"
 import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
 import { hibernationVerdict } from "./thread-hibernation.ts"
@@ -5838,6 +5845,64 @@ export function createRouter(ctx: AppContext) {
         if (dropped) ctx.board.refresh()
         return { dropped }
       },
+    }),
+
+    // `frizzctl share`: one local file as a public link until it expires (share-links.ts). One list for the
+    // whole machine, whichever project the call was routed to. Machine only (remote-gate.ts): a session
+    // through the relay must not be able to publish files from this disk to people with no session at all.
+    shareFile: mutation({
+      input: ShareFileInput,
+      output: ShareFileResult,
+      handler: ({ input }) => audit(
+        "shareMint",
+        { project: thisProject, thread: input.slug, detail: { path: input.path, ttlMs: input.ttlMs } },
+        () => {
+          // The launcher is the `frizz` shell and updates apart from this server: one from before share
+          // links holds `/s/` behind its sign-in, so a link minted here would open nothing for anyone.
+          if (!launcherForwardsShares()) {
+            throw new RpcRefusal(
+              "this Frizz's launcher predates share links, so a link would open nothing: NOTHING WAS SHARED. They come with a newer `frizz`: " +
+              "the human stops Frizz and runs `npx frizz` again (or `npm i -g frizz@latest` for a global install).",
+            )
+          }
+          const origin = boardPublicOrigin(ctx.project.stateDir)
+          if (!origin) throw new RpcRefusal("this board has no public address (turn on the Frizz relay or a tunnel), so a link would open nothing")
+          const shareable = shareablePath(input.path, remoteProjectDirs(ctx.project.dir))
+          if ("error" in shareable) throw new RpcRefusal(shareable.error)
+          let minted
+          try {
+            minted = fileShareDirectory(sharesPathForStateDir(ctx.project.stateDir)).mint(shareable.path, input.ttlMs)
+          } catch (error) {
+            // A bad duration is the caller's; a link that could not be saved is this machine's.
+            if (error instanceof RangeError) throw new RpcRefusal(error.message)
+            throw new Error(`the link could not be saved, so nothing was shared: ${error instanceof Error ? error.message : String(error)}`)
+          }
+          const { token, ...share } = minted
+          return { ...share, url: `${origin}/s/${token}` }
+        },
+        // The id and the file, never the url: it carries the token.
+        (result) => ({ detail: { share: result.id, path: result.path, expiresAt: result.expiresAt } }),
+      ),
+    }),
+    listShares: mutation({
+      input: ListSharesInput,
+      output: ListSharesResult,
+      handler: async () => ({ shares: fileShareDirectory(sharesPathForStateDir(ctx.project.stateDir)).list() }),
+    }),
+    revokeShare: mutation({
+      input: RevokeShareInput,
+      output: RevokeShareResult,
+      handler: ({ input }) => audit(
+        "shareRevoke",
+        { project: thisProject, thread: input.slug, detail: { share: input.id } },
+        () => {
+          try {
+            return { revoked: fileShareDirectory(sharesPathForStateDir(ctx.project.stateDir)).revoke(input.id) }
+          } catch (error) {
+            throw new Error(`the revocation could not be saved, so the link still works: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        },
+      ),
     }),
 
     // `frizzctl worktree`: a checkout the worker names as its own, whose changes the rail reads off git

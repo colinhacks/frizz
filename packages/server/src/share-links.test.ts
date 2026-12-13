@@ -1,10 +1,18 @@
 import assert from "node:assert/strict"
 import { chmodSync, closeSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
+import { createServer, request, type IncomingHttpHeaders } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { RpcRefusal } from "@frizz/rpc/server"
+import type { AuditRecord } from "./audit.ts"
+import type { AppContext } from "./context.ts"
 import { HTML_PAGE_CSP } from "./local-file.ts"
-import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, SHARE_PAGE_CSP, shareablePath, type ShareRecord } from "./share-links.ts"
+import { createRouter } from "./router.ts"
+import { boardPublicOrigin, fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, serveShare, SHARE_PAGE_CSP, shareablePath, sharesPathForStateDir, type ShareRecord } from "./share-links.ts"
+import { LAUNCHER_SHARES_ENV, shareTokenOf } from "./share-route.ts"
+import { createStorage } from "./storage.ts"
 
 const HOUR = 60 * 60_000
 
@@ -51,17 +59,23 @@ test("a link always ends: no duration, a negative one or one past 30 days is ref
 test("the saved list survives a restart, keeps no usable token, and is private to the user", () => {
   const { dir, done } = home()
   try {
-    const minted = fileShareDirectory(dir).mint("/a.html", HOUR)
-    const onDisk = readFileSync(join(dir, "shares.json"), "utf8")
+    const path = join(dir, "shares.json")
+    const minted = fileShareDirectory(path).mint("/a.html", HOUR)
+    const onDisk = readFileSync(path, "utf8")
     assert.ok(!onDisk.includes(minted.token), "the token itself must never be written down")
-    assert.equal(statSync(join(dir, "shares.json")).mode & 0o777, 0o600)
-    assert.equal(fileShareDirectory(dir).resolve(minted.token)?.id, minted.id)
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    assert.equal(fileShareDirectory(path).resolve(minted.token)?.id, minted.id)
+    // Two readers of one file see one list: every project's router, and the server an update starts.
+    const other = fileShareDirectory(path)
+    const second = other.mint("/b.html", HOUR)
+    assert.equal(fileShareDirectory(path).resolve(second.token)?.id, second.id)
+    assert.equal(other.revoke(second.id), true)
 
     // A revocation the disk refused is reported, and the link keeps working rather than coming back later.
     if (process.getuid?.() !== 0) {
       chmodSync(dir, 0o500)
       try {
-        const shares = fileShareDirectory(dir)
+        const shares = fileShareDirectory(path)
         assert.throws(() => shares.revoke(minted.id))
         assert.equal(shares.resolve(minted.token)?.id, minted.id, "a revocation that was not saved is not applied")
         assert.throws(() => shares.mint("/b.html", HOUR), "a link that could not be saved is not handed out")
@@ -69,11 +83,11 @@ test("the saved list survives a restart, keeps no usable token, and is private t
       } finally {
         chmodSync(dir, 0o700)
       }
-      assert.equal(fileShareDirectory(dir).resolve(minted.token)?.id, minted.id)
+      assert.equal(fileShareDirectory(path).resolve(minted.token)?.id, minted.id)
     }
 
-    writeFileSync(join(dir, "shares.json"), "{not json")
-    assert.equal(fileShareDirectory(dir).resolve(minted.token), undefined, "an unreadable file opens nothing")
+    writeFileSync(path, "{not json")
+    assert.equal(fileShareDirectory(path).resolve(minted.token), undefined, "an unreadable file opens nothing")
   } finally {
     done()
   }
@@ -159,4 +173,145 @@ test("a shared page loads nothing from the network, unlike the board's own previ
   assert.doesNotMatch(SHARE_PAGE_CSP, /allow-same-origin/)
   assert.match(SHARE_PAGE_CSP, /connect-src 'none'/)
   assert.match(SHARE_PAGE_CSP, /default-src data: blob: 'unsafe-inline' 'unsafe-eval'/)
+})
+
+test("the public address is the one cloud.json beside server.lock names, and only while something serves it", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "share-cloud-")))
+  try {
+    const stateDir = join(root, "projects", "p1")
+    assert.equal(sharesPathForStateDir(stateDir), join(root, "shares.json"))
+    const write = (value: unknown) => writeFileSync(join(root, "cloud.json"), JSON.stringify(value))
+    assert.equal(boardPublicOrigin(stateDir), undefined, "no file")
+    write({ hostname: "Colin.frizz.sh", claim: "colin", serve: "relay" })
+    assert.equal(boardPublicOrigin(stateDir), "https://colin.frizz.sh")
+    write({ hostname: "board.example.com", tunnel: "board" })
+    assert.equal(boardPublicOrigin(stateDir), "https://board.example.com")
+    write({ hostname: "mac.tail1234.ts.net", serve: "external", provider: "tailscale" })
+    assert.equal(boardPublicOrigin(stateDir), "https://mac.tail1234.ts.net")
+    for (const unusable of [
+      { hostname: "colin.frizz.sh" },
+      { hostname: "localhost", serve: "external" },
+      { hostname: "evil.example/path", serve: "external" },
+      { hostname: "user@evil.example", serve: "external" },
+      { hostname: 42, serve: "external" },
+      null,
+    ]) {
+      write(unusable)
+      assert.equal(boardPublicOrigin(stateDir), undefined, JSON.stringify(unusable))
+    }
+    writeFileSync(join(root, "cloud.json"), "{not json")
+    assert.equal(boardPublicOrigin(stateDir), undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+async function fetchShare(port: number, path: string, method = "GET", headers: Record<string, string> = {}) {
+  return new Promise<{ status: number; body: string; headers: IncomingHttpHeaders }>((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers }, (res) => {
+      let body = ""
+      res.setEncoding("utf8")
+      res.on("data", (chunk) => { body += chunk })
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }))
+    })
+    req.once("error", reject)
+    req.end()
+  })
+}
+
+test("the server answers a link with the file under the share sandbox, one 404 for every miss, and an audit line without the token", async () => {
+  const h = home()
+  const audited: AuditRecord[] = []
+  const shares = memoryShareDirectory()
+  const page = h.file("app/proto.html", "<h1>v1</h1>")
+  const minted = shares.mint(page, HOUR)
+  const server = createServer((req, res) => serveShare(req, res, shareTokenOf(req.url)!, {
+    shares,
+    projectDirs: () => [join(h.dir, "app")],
+    audit: { append: (record) => { audited.push(record) } },
+  }))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = (server.address() as AddressInfo).port
+  try {
+    const opened = await fetchShare(port, `/s/${minted.token}`)
+    assert.equal(opened.status, 200)
+    assert.equal(opened.body, "<h1>v1</h1>")
+    assert.equal(opened.headers["content-security-policy"], SHARE_PAGE_CSP)
+    assert.equal(opened.headers["referrer-policy"], "no-referrer")
+    assert.equal(opened.headers["x-robots-tag"], "noindex")
+
+    const etag = String(opened.headers.etag)
+    assert.equal((await fetchShare(port, `/s/${minted.token}`, "GET", { "if-none-match": etag })).status, 304)
+    const head = await fetchShare(port, `/s/${minted.token}`, "HEAD")
+    assert.equal(head.status, 200)
+    assert.equal(head.body, "")
+    assert.equal(audited.length, 1, "only a GET that sends the file is recorded")
+    assert.equal(audited[0]!.action, "shareOpen")
+    assert.ok(!JSON.stringify(audited).includes(minted.token), "the token is never written to the audit trail")
+
+    // Unknown, revoked and deleted all answer the same page.
+    const unknown = await fetchShare(port, `/s/${"A".repeat(43)}`)
+    assert.equal(unknown.status, 404)
+    assert.ok(!/frizz|board|agent/i.test(unknown.body))
+    const gone = shares.mint(h.file("app/gone.html"), HOUR)
+    unlinkSync(join(h.dir, "app/gone.html"))
+    const revoked = shares.mint(page, HOUR)
+    shares.revoke(revoked.id)
+    for (const token of [gone.token, revoked.token]) {
+      const miss = await fetchShare(port, `/s/${token}`)
+      assert.equal(miss.status, 404)
+      assert.equal(miss.body, unknown.body)
+    }
+    assert.equal(audited.length, 1)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    h.done()
+  }
+})
+
+test("only this machine's server mints a link, on the board's public address, behind a launcher that lets it through", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "share-rpc-")))
+  const dir = join(root, "app")
+  const stateDir = join(root, "data", "projects", "p1")
+  mkdirSync(stateDir, { recursive: true })
+  mkdirSync(join(dir, "plans"), { recursive: true })
+  const page = join(dir, "plans", "proto.html")
+  writeFileSync(page, "<h1>proto</h1>")
+  writeFileSync(join(dir, ".env"), "SECRET=1")
+  const storage = createStorage(join(root, "ui.db"), "p1")
+  const router = createRouter({
+    project: { id: "p1", dir, stateDir }, storage,
+    board: { refresh: () => undefined }, tailer: { get: () => undefined },
+  } as unknown as AppContext)
+  const mint = (path: string, ttlMs = HOUR) => router.shareFile.handler({ input: { path, ttlMs } })
+  const before = process.env[LAUNCHER_SHARES_ENV]
+  try {
+    delete process.env[LAUNCHER_SHARES_ENV]
+    writeFileSync(join(root, "data", "cloud.json"), JSON.stringify({ hostname: "colin.frizz.sh", claim: "colin", serve: "relay" }))
+    await assert.rejects(mint(page), RpcRefusal, "a launcher from before share links would never let a visitor through")
+
+    process.env[LAUNCHER_SHARES_ENV] = "1"
+    rmSync(join(root, "data", "cloud.json"))
+    await assert.rejects(mint(page), RpcRefusal, "no public address, so a link would open nothing")
+
+    writeFileSync(join(root, "data", "cloud.json"), JSON.stringify({ hostname: "colin.frizz.sh", claim: "colin", serve: "relay" }))
+    const minted = await mint(page)
+    assert.match(minted.url, /^https:\/\/colin\.frizz\.sh\/s\/[A-Za-z0-9_-]{43}$/)
+    assert.equal(minted.path, page)
+    const token = shareTokenOf(new URL(minted.url).pathname)!
+    assert.equal(fileShareDirectory(join(root, "data", "shares.json")).resolve(token)?.id, minted.id, "kept in the machine's one list")
+
+    await assert.rejects(mint(join(dir, ".env")), RpcRefusal)
+    await assert.rejects(mint(page, MAX_SHARE_TTL_MS + 1), RpcRefusal)
+
+    assert.deepEqual((await router.listShares.handler({ input: {} })).shares.map((s) => s.id), [minted.id])
+    assert.deepEqual(await router.revokeShare.handler({ input: { id: minted.id } }), { revoked: true })
+    assert.deepEqual(await router.revokeShare.handler({ input: { id: minted.id } }), { revoked: false })
+    assert.deepEqual((await router.listShares.handler({ input: {} })).shares, [])
+  } finally {
+    if (before === undefined) delete process.env[LAUNCHER_SHARES_ENV]
+    else process.env[LAUNCHER_SHARES_ENV] = before
+    storage.close()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

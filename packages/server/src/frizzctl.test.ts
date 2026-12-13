@@ -33,6 +33,9 @@ function plausible(procedure: string, body: any): unknown {
     case "spawnChild": return { slug: "spawned-child", sessionId: "sid-spawned-child" }
     case "upsertOwnLink": return { link: { id: "lnk_1", kind: "url", label: body.label, target: body.target } }
     case "dropOwnLink": return { dropped: true }
+    case "shareFile": return { id: "shr_000000000001", path: body.path, createdAt: Date.now(), expiresAt: Date.now() + body.ttlMs, url: `https://board.example/s/${"x".repeat(43)}` }
+    case "listShares": return { shares: [] }
+    case "revokeShare": return { revoked: true }
     case "addOwnWorktree": return { worktree: { id: "wtr_1", path: body.path, ...(body.base ? { base: body.base } : {}) }, alreadyRegistered: false, worktrees: [{ id: "wtr_1", path: body.path }] }
     case "dropOwnWorktree": return { dropped: true, worktrees: [] }
     case "listOwnWorktrees": return { worktrees: [] }
@@ -115,9 +118,7 @@ async function fakeFrizz(answer: (procedure: string, body: any) => { status?: nu
   // reads its project id off that path.
   const stateDir = join(mkdtempSync(join(tmpdir(), "frizzctl-root-")), "projects", "proj-1")
   mkdirSync(stateDir, { recursive: true })
-  writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port, pid: process.pid }))
-  // The launcher in front of it, which `share` talks to: the same fake, so every call is counted in one place.
-  writeFileSync(join(stateDir, "dev-supervisor.lock"), JSON.stringify({ port, pid: process.pid, childPid: process.pid }))
+  writeFileSync(join(stateDir, "server.lock"), JSON.stringify({ port }))
   return { port, seen, stateDir, close: () => { http.close(); http.closeAllConnections() } }
 }
 
@@ -1464,64 +1465,32 @@ test("orchestrator commands (`projects`, `archive`, `pin`, `rename`, `snooze`, `
   }
 })
 
-/** A stand-in for the launcher's share links, which answer bare JSON rather than an RPC envelope. */
-async function fakeLauncher(): Promise<{ port: number; seen: Seen[]; close(): void }> {
-  const seen: Seen[] = []
-  const http: Server = createServer((req, res) => {
-    let raw = ""
-    req.on("data", (c) => (raw += c))
-    req.on("end", () => {
-      const body = raw ? JSON.parse(raw) : undefined
-      seen.push({ url: req.url ?? "", body })
-      const now = Date.now()
-      const answer = req.method === "GET"
-        ? { shares: [] }
-        : body?.revoke ? { revoked: body.revoke } : { id: "shr_000000000001", path: body?.path, createdAt: now, expiresAt: now + (body?.ttlMs ?? 0), url: "https://board.example/s/x" }
-      res.writeHead(200, { "content-type": "application/json" })
-      res.end(JSON.stringify(answer))
-    })
-  })
-  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))
-  return { port: (http.address() as { port: number }).port, seen, close: () => { http.close(); http.closeAllConnections() } }
-}
-
-test("`share` talks to the launcher that forked the running server, never to the server itself", async () => {
-  const server = await fakeFrizz()
-  const launcher = await fakeLauncher()
+test("`share` asks the server: the path as given, the lifetime as granted, and a second word only for `revoke`", async () => {
+  const fake = await fakeFrizz()
+  const procedures = () => fake.seen.map((s) => (s.url.split("/rpc/")[1] ?? "").split("?")[0])
   try {
-    writeFileSync(join(server.stateDir, "server.lock"), JSON.stringify({ port: server.port, pid: process.pid, projectId: "proj-1" }))
-    const launcherLock = join(server.stateDir, "dev-supervisor.lock")
-    writeFileSync(launcherLock, JSON.stringify({ port: launcher.port, pid: process.pid, childPid: process.pid }))
-    const listed = await run(["share", "list"], { env: worker(server) })
+    const listed = await run(["share", "list"], { env: worker(fake) })
     assert.equal(listed.code, 0, listed.stderr)
-    assert.deepEqual(launcher.seen.map((s) => s.url), ["/_frizz/control/shares"])
-    assert.deepEqual(server.seen, [])
 
     // The path goes as given, a trailing space included, and the lifetime reads back without rounding.
-    const minted = await run(["share", "report ", "--for", "90m"], { env: worker(server) })
+    const minted = await run(["share", "report ", "--for", "90m"], { env: worker(fake) })
     assert.equal(minted.code, 0, minted.stderr)
-    assert.match(launcher.seen[1]!.body.path, /report $/)
-    assert.equal(launcher.seen[1]!.body.ttlMs, 90 * 60_000)
-    // The lifetime it reports is the one granted, as asked, never a rounded label of it.
+    const mint = fake.seen.at(-1)!
+    assert.match(mint.body.path, /report $/)
+    assert.equal(mint.body.ttlMs, 90 * 60_000)
+    assert.equal(mint.body.slug, "the-caller")
     assert.match(minted.stdout, / for 90m \(until \d{4}-\d\d-\d\d \d\d:\d\d\)/)
-    // A second word is `revoke`'s alone: `share report draft` must not quietly share `report`.
-    const extra = await run(["share", "report", "draft"], { env: worker(server) })
-    assert.notEqual(extra.code, 0)
-    assert.equal(launcher.seen.length, 2)
+    assert.ok(minted.stdout.includes(`https://board.example/s/${"x".repeat(43)}`))
 
-    // A launcher lock naming some other server is not this server's launcher, and neither is one where
-    // no process is named on either side.
-    writeFileSync(launcherLock, JSON.stringify({ port: launcher.port, pid: process.pid, childPid: process.pid + 1 }))
-    const stale = await run(["share", "list"], { env: worker(server) })
-    assert.equal(stale.code, 1)
-    assert.match(stale.stderr, /dev-supervisor\.lock/)
-    writeFileSync(join(server.stateDir, "server.lock"), JSON.stringify({ port: server.port }))
-    writeFileSync(launcherLock, JSON.stringify({ port: launcher.port }))
-    const unnamed = await run(["share", "list"], { env: worker(server) })
-    assert.equal(unnamed.code, 1)
-    assert.equal(launcher.seen.length, 2)
+    const revoked = await run(["share", "revoke", "shr_000000000001"], { env: worker(fake) })
+    assert.equal(revoked.code, 0, revoked.stderr)
+    assert.equal(fake.seen.at(-1)!.body.id, "shr_000000000001")
+
+    // A second word is `revoke`'s alone: `share report draft` must not quietly share `report`.
+    const extra = await run(["share", "report", "draft"], { env: worker(fake) })
+    assert.notEqual(extra.code, 0)
+    assert.deepEqual(procedures(), ["listShares", "shareFile", "revokeShare"])
   } finally {
-    server.close()
-    launcher.close()
+    fake.close()
   }
 })

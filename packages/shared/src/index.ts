@@ -4741,6 +4741,29 @@ export type DropOwnLinkInput = z.infer<typeof DropOwnLinkInput>
 export const DropOwnLinkResult = z.object({ dropped: z.boolean() }).strict()
 export type DropOwnLinkResult = z.infer<typeof DropOwnLinkResult>
 
+// A PUBLIC LINK TO ONE LOCAL FILE, FOR SOMEONE WITH NO FRIZZ (`frizzctl share`, server share-links.ts). One
+// list for the whole machine, and only this machine may mint, list or revoke (remote-gate.ts). `slug` is
+// the thread asking, for the audit record. The path is not trimmed: `report` and `report ` are two files.
+export const ShareFileInput = z.object({
+  path: z.string().min(1).max(8192).regex(/^[^\x00-\x1f\x7f]+$/),
+  ttlMs: z.number().int().positive(),
+  slug: ThreadSlug.optional(),
+}).strict()
+export type ShareFileInput = z.infer<typeof ShareFileInput>
+export const ShareLinkView = z.object({ id: z.string(), path: z.string(), createdAt: z.number(), expiresAt: z.number() }).strict()
+export type ShareLinkView = z.infer<typeof ShareLinkView>
+/** `url` carries the token, so this answer is the only place the link is ever written. */
+export const ShareFileResult = ShareLinkView.extend({ url: z.string() }).strict()
+export type ShareFileResult = z.infer<typeof ShareFileResult>
+export const ListSharesInput = z.object({}).strict()
+export type ListSharesInput = z.infer<typeof ListSharesInput>
+export const ListSharesResult = z.object({ shares: z.array(ShareLinkView) }).strict()
+export type ListSharesResult = z.infer<typeof ListSharesResult>
+export const RevokeShareInput = z.object({ id: z.string().min(1).max(64), slug: ThreadSlug.optional() }).strict()
+export type RevokeShareInput = z.infer<typeof RevokeShareInput>
+export const RevokeShareResult = z.object({ revoked: z.boolean() }).strict()
+export type RevokeShareResult = z.infer<typeof RevokeShareResult>
+
 // A CHECKOUT A WORKER REGISTERED AS ITS OWN (`frizzctl worktree register`, maintainer 2026-11-14: "a tool
 // for registering a worktree root so the sidebar can show changes scoped to the current worktree"). Any git
 // checkout's top folder — a linked worktree, a separate clone, wherever the user's own habits put it; Frizz

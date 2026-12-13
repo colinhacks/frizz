@@ -44,10 +44,8 @@ import { localImageEtag, localImageHeaders, localImageNotModified, localImageStr
 import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
-import { recoveryPage, refuseOrigin, shareGonePage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
-import { DEFAULT_SHARE_TTL_MS, memoryShareDirectory, openShare, SHARE_ROUTE, shareablePath, shareHeaders, type ShareDirectory } from "./share-links.ts"
-import { remoteProjectDirs } from "./remote-reads.ts"
-import { closeSync, createReadStream } from "node:fs"
+import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { shareTokenOf } from "./share-route.ts"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
@@ -72,8 +70,6 @@ export const SUPERVISOR_SESSIONS_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sessions`
  * SUPERVISOR_SESSIONS_PATH: see handleControl for why this one is safe to expose.
  */
 export const SUPERVISOR_SIGN_OUT_PATH = `${SUPERVISOR_CONTROL_PREFIX}/sign-out`
-/** Mint, list and revoke share links (share-links.ts): `frizzctl share`, `shares`, `unshare`. Machine only. */
-export const SUPERVISOR_SHARES_PATH = `${SUPERVISOR_CONTROL_PREFIX}/shares`
 export const SUPERVISOR_CONTROL_PROTOCOL = 1
 /**
  * How long an update click waits on `alreadyCurrent` before it is accepted anyway. The registry
@@ -139,21 +135,19 @@ export interface RestartSupervisorProxyOptions {
    * next restart — and a board restarts on every artifact update and every ordinary ctrl-C.
    */
   sessionDirectory?: SessionDirectory
-  /** Where share links are kept (share-links.ts). Supply a persisted one, or every link dies on restart. */
-  shareDirectory?: ShareDirectory
   /** Where a remote caller's refusals here are written, beside the application server's own. */
   audit?: AuditLog
   /** Test seam for the attachment intake: the home whose registry names the projects. */
   registryHome?: string
-  /**
-   * The projects a share link may publish from (remote-reads.ts remoteProjectDirs, the same set a
-   * read-and-answer session reads): the launcher passes the board's own. Absent, the registry's.
-   */
-  shareProjectDirs?: () => readonly string[]
   /** Test seam: where `/local-image`'s shrunken copies are kept (local-image-renditions.ts), instead of the cache root. */
   pictureRenditionDir?: string
   /** The current disposable child. Undefined means it is starting, stopped, or failed. */
   childPort: () => number | undefined
+  /**
+   * Whether the child answers share links (`/s/<token>`, share-links.ts), as its ready message said:
+   * undefined until a child has said anything, false for a server from before them. Absent, never.
+   */
+  childServesShares?: () => boolean | undefined
   /** Must coalesce work itself or return the same in-flight promise for repeat requests. */
   restart: () => Promise<RestartResult>
   /** Build/validate/promote a new immutable artifact, then restart the child. Omitted for legacy mode. */
@@ -336,17 +330,12 @@ function isControlRequest(req: IncomingMessage): boolean {
     || url.pathname === SUPERVISOR_SESSIONS_PATH
     || url.pathname === SUPERVISOR_SIGN_OUT_PATH
     || url.pathname === SUPERVISOR_OPEN_NOW_PATH
-    || url.pathname === SUPERVISOR_SHARES_PATH
 }
 
-/**
- * Who may sign in, and who stays signed in, is the machine's to say: a session is not presence on it.
- * So is what this disk publishes to people with no session at all.
- */
+/** Who may sign in, and who stays signed in, is the machine's to say: a session is not presence on it. */
 const MACHINE_ONLY_CONTROL_PATHS: ReadonlySet<string> = new Set([
   SUPERVISOR_ACCESS_CODE_PATH,
   SUPERVISOR_SESSIONS_PATH,
-  SUPERVISOR_SHARES_PATH,
 ])
 
 /** Running the launcher's own work on a remote say-so, which full control can do by other means anyway. */
@@ -446,8 +435,6 @@ export class RestartSupervisorProxy {
    * boards are never gated, so there is nothing to store).
    */
   private readonly access: AccessStore
-  /** Share links: one local file each, for anyone holding the link until it expires (share-links.ts). */
-  private readonly shares: ShareDirectory
   /** Both halves of every live upgraded pair, so close() can actually finish. See close(). */
   private readonly upgradedSockets = new Set<import("node:stream").Duplex>()
   /** The relay's own listener, once asked for: see relayListener. */
@@ -483,7 +470,6 @@ export class RestartSupervisorProxy {
       },
     })
     this.access.setHost(hostOf(this.publicOrigin))
-    this.shares = options.shareDirectory ?? memoryShareDirectory()
     this.policy = this.buildPolicy()
     // Periodically close long-lived WS/SSE streams whose 30-day session has naturally expired.
     this.sessionSweepTimer = setInterval(() => this.sweepExpiredSessionHolds(), 60_000)
@@ -893,60 +879,6 @@ export class RestartSupervisorProxy {
       }
       this.auditSupervisorEvent(req, "sessionRevoke", "ok", { targetSession: id })
       responseJson(res, 200, { signedOut: 1 })
-      return
-    }
-    if (pathname === SUPERVISOR_SHARES_PATH) {
-      // Machine only, as minting a sign-in link is: a session through the relay must not be able to
-      // publish files from this disk to people who have no session at all.
-      if (req.method === "GET") {
-        responseJson(res, 200, { shares: this.shares.list() })
-        return
-      }
-      if (req.method !== "POST") {
-        res.writeHead(405, { allow: "GET, POST" })
-        res.end()
-        return
-      }
-      const body = await readJsonBody(req)
-      if (typeof body?.revoke === "string") {
-        let revoked
-        try {
-          revoked = this.shares.revoke(body.revoke)
-        } catch (error) {
-          responseJson(res, 500, { error: `the revocation could not be saved, so the link still works: ${(error as Error).message}` })
-          return
-        }
-        if (revoked) this.auditSupervisorEvent(req, "shareRevoke", "ok", { share: body.revoke })
-        responseJson(res, revoked ? 200 : 404, revoked ? { revoked: body.revoke } : { error: `no live share link has the id ${body.revoke}` })
-        return
-      }
-      if (typeof body?.path !== "string") {
-        responseJson(res, 400, { error: "name a file to share, or a share id to revoke" })
-        return
-      }
-      const origin = this.publicOrigin
-      if (!origin) {
-        responseJson(res, 409, { error: "this board has no public address (turn on the Frizz relay or a tunnel), so a link would open nothing" })
-        return
-      }
-      const shareable = shareablePath(body.path, this.shareProjectDirs())
-      if ("error" in shareable) {
-        responseJson(res, 400, { error: shareable.error })
-        return
-      }
-      const ttlMs = typeof body.ttlMs === "number" ? body.ttlMs : DEFAULT_SHARE_TTL_MS
-      let minted
-      try {
-        minted = this.shares.mint(shareable.path, ttlMs)
-      } catch (error) {
-        // A bad duration is the caller's; a link that could not be saved is this machine's.
-        const status = error instanceof RangeError ? 400 : 500
-        responseJson(res, status, { error: status === 400 ? (error as Error).message : `the link could not be saved: ${(error as Error).message}` })
-        return
-      }
-      const { token, ...share } = minted
-      this.auditSupervisorEvent(req, "shareMint", "ok", { share: share.id, path: share.path, expiresAt: share.expiresAt })
-      responseJson(res, 200, { ...share, url: `${origin}/s/${token}` })
       return
     }
     if (pathname === SUPERVISOR_SIGN_OUT_PATH) {
@@ -1364,45 +1296,6 @@ export class RestartSupervisorProxy {
     return true
   }
 
-  private shareProjectDirs(): readonly string[] {
-    return this.options.shareProjectDirs?.() ?? remoteProjectDirs(process.cwd())
-  }
-
-  /** `/s/<token>`: the shared file as it is now, or one 404 for every way a link can open nothing. */
-  private serveShare(req: IncomingMessage, res: ServerResponse, token: string): void {
-    const record = this.shares.resolve(token)
-    let opened
-    try {
-      opened = record && openShare(record, this.shareProjectDirs())
-    } catch {
-      opened = undefined
-    }
-    if (!record || !opened) {
-      res.writeHead(404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex", ...DOCUMENT_ISOLATION_HEADERS })
-      res.end(req.method === "HEAD" ? undefined : shareGonePage())
-      return
-    }
-    const { file, fd } = opened
-    const headers = shareHeaders(file)
-    if (etagMatches(req.headers["if-none-match"], file.etag)) {
-      closeSync(fd)
-      const { "content-length": _length, ...unchanged } = headers
-      res.writeHead(304, unchanged)
-      res.end()
-      return
-    }
-    if (req.method === "GET") this.auditSupervisorEvent(req, "shareOpen", "ok", { share: record.id })
-    res.writeHead(200, headers)
-    if (req.method === "HEAD" || file.size === 0) {
-      closeSync(fd)
-      res.end()
-      return
-    }
-    // From the descriptor openShare checked, never the path again, and bounded at the size the headers
-    // promised, so a file still being written cannot overrun its length. The stream closes the descriptor.
-    pipeline(createReadStream("", { fd, start: 0, end: file.size - 1 }), res, () => undefined)
-  }
-
   private handle(req: IncomingMessage, res: ServerResponse): void {
     // First, and before any session is asked for, because everything below parses this target. `GET //` is one
     // the URL parser refuses, the throw leaves the request listener, and this process has no handler for that:
@@ -1423,17 +1316,16 @@ export class RestartSupervisorProxy {
       })
       return
     }
-    // A share link, before the session gate: the token in the path is the whole credential, and it opens
-    // one file and nothing else (share-links.ts). The authority check still holds, so it answers only
-    // on an address this board serves.
-    const shareToken = SHARE_ROUTE.exec(new URL(req.url ?? "/", "http://frizz.invalid").pathname)?.[1]
-    if (shareToken !== undefined && (req.method === "GET" || req.method === "HEAD")) {
+    // A share link, before the session gate: the token in the path is the whole credential, and the server
+    // checks it and serves its one file (share-links.ts). The authority check still holds, so it answers
+    // only on an address this board serves.
+    if (shareTokenOf(req.url) !== undefined && (req.method === "GET" || req.method === "HEAD")) {
       if (!this.authorityAccepted(req)) {
         res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
         res.end("Forbidden")
         return
       }
-      this.serveShare(req, res, shareToken)
+      this.forwardShare(req, res)
       return
     }
     // Exchange FIRST: the arriving link carries the credential, so judging before redeeming would
@@ -1499,6 +1391,41 @@ export class RestartSupervisorProxy {
       res.end(recoveryPage(req.url ?? "/", "unreachable"))
     })
     req.pipe(upstream)
+  }
+
+  /**
+   * `GET`/`HEAD /s/<token>` to the server, which keeps the links and judges the token. Never to a server
+   * that did not say it answers there: one from before share links would answer with its app. The
+   * visitor's cookie and credentials stay here, so a signed-in visitor's session never rides along to a
+   * route no session gates.
+   */
+  private forwardShare(req: IncomingMessage, res: ServerResponse): void {
+    const childPort = this.options.childPort()
+    const serves = this.options.childServesShares?.()
+    if (serves === false || !this.options.childServesShares) {
+      res.writeHead(404, { "content-type": "text/plain; charset=UTF-8", "cache-control": "no-store" })
+      res.end(req.method === "HEAD" ? undefined : "Not Found")
+      return
+    }
+    const unavailable = () => {
+      res.writeHead(503, { "content-type": "text/plain; charset=UTF-8", "cache-control": "no-store", "retry-after": "2" })
+      res.end(req.method === "HEAD" ? undefined : "Service Unavailable")
+    }
+    // Starting, or restarting before its server has said whether it answers: a visitor tries again shortly.
+    if (!childPort || serves === undefined) return unavailable()
+    const headers = proxyHeaders(req, childPort, this.callerStamp(req))
+    delete headers.cookie
+    delete headers.authorization
+    const upstream = requestHttp({ host: "127.0.0.1", port: childPort, method: req.method, path: req.url, headers }, (upstreamResponse) => {
+      res.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers)
+      upstreamResponse.pipe(res)
+    })
+    res.once("close", () => upstream.destroy())
+    upstream.once("error", () => {
+      if (res.headersSent) return res.destroy()
+      unavailable()
+    })
+    upstream.end()
   }
 
   /**

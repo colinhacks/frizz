@@ -131,6 +131,8 @@ try {
     ...currentProcessGeneration(),
     port: server.port,
     bootId: server.ctx.bootId,
+    // It answers `/s/<token>` (share-links.ts), so the launcher may let a visitor's request through.
+    shares: true,
   })
   // After ready, never before: the launcher has to be answering for the sign-out request to land, and
   // a slow or failed request must not hold up the board. A launcher that applied SESSION_EPOCH at its
