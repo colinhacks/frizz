@@ -71,7 +71,7 @@ test("visibleWindows scopes Antigravity to one pool on desktop and keeps all poo
 test("desktop UsageCard puts the harness name before its mark, shows compact plan pills, and dims non-active providers", () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(["dispatchPreferencesGet"], { backend: "antigravity", antigravity: { model: "antigravity:gemini-4-neon" }, claude: {}, codex: {} })
-  client.setQueryData(["authStatus"], { claude: "authed", codex: "authed", emails: { claude: "colin@pullfrog.com" } })
+  client.setQueryData(["authStatus"], { claude: "authed", codex: "authed", emails: { claude: "you@example.com" } })
   client.setQueryData(["antigravityQuota"], { status: "ok", planType: "Google AI Ultra", windows: PAID_AGY })
   client.setQueryData(["quota"], {
     claude: { status: "ok", planType: "max", windows: [{ key: "5h", label: "5h", usedPercent: 34 }, { key: "weekly", label: "Weekly", usedPercent: 61 }] },

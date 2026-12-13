@@ -141,7 +141,7 @@ The client also sets the loopback `Origin` header, without which any write 403s.
 on the maintainer's screen). `--creds` used to symlink the real `~/.claude*` in, so a sandboxed worker
 signed in from `~/.claude/.credentials.json`. But whenever its OAuth token is due, Claude Code saves the new
 one to the keychain first (`security add-generic-password`), macOS finds no keychain under the sandbox HOME,
-and the maintainer gets a modal *"Keychain Not Found — A keychain cannot be found to store "colin.""*.
+and the maintainer gets a modal *"Keychain Not Found — A keychain cannot be found to store "<user>.""*.
 Whether a given run hits a refresh is luck (2026-10-13: two Haiku dispatches from a scratch `rd.mjs`, eight
 failed `security` saves, two dialogs). The maintainer kept sandboxes keychain-less, so on macOS `--creds`
 now leaves Claude's login out (`"claudeLogin": false` in the json line) and a Claude dispatch fails
