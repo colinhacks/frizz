@@ -289,6 +289,7 @@ test("a CLI found under a relative PATH folder is relative to where Frizz runs",
   // The fakes' folder on the PATH by its name alone, from the folder above it, and as `.` from itself.
   for (const [entry, runFrom] of [[basename(folder), dirname(folder)], [".", folder]]) {
     const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log, CODEX_HOME: f.codexHome, PATH: `${entry}${delimiter}${process.env.PATH}` } })
+    t.after(() => login.stop())
     process.chdir(runFrom)
     const codex = login.start("codex", {})
     const claude = login.start("claude", {})
