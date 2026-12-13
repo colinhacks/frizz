@@ -167,24 +167,24 @@ test("a rest on the fence alone leaves the sign-off before it standing", () => {
 })
 
 test("a rest on the sign-off's own fence again, word for word, leaves that sign-off standing", () => {
-  const steps = fence("awaiting", "title: Add Lubos's company in Justworks\nsteps:\n  - In Justworks, add Lubos Venntures Limited as an international contractor.\n\n    The values it asks for are in the offer letter.\n---\nJustworks emails Lubos for his payment details.")
-  const writeUp = "Justworks stays. The one thing left is getting the two contractors set up."
+  const steps = fence("awaiting", "title: Add the staging DNS record\nsteps:\n  - In the DNS provider, add a CNAME record for staging.\n\n    The values it asks for are in the deploy notes.\n---\nThe provider emails a confirmation once the record resolves.")
+  const writeUp = "The DNS provider stays. The one thing left is getting the two staging records added."
   // pullfrog-app 2026-11-12: a message from another thread woke it, it looked, and it pasted the fence back.
-  const pasted = project(human("Stay on Justworks?"), narrate("Reading the offer letter."), rest(`${writeUp}\n\n${steps}`), wake("Done, from the Tommy contract thread."), narrate("Checking the notes."), rest(steps))
+  const pasted = project(human("Stay on the current DNS provider?"), narrate("Reading the deploy notes."), rest(`${writeUp}\n\n${steps}`), wake("Done, from the docs thread."), narrate("Checking the notes."), rest(steps))
   assert.deepEqual(marked(pasted), [writeUp])
   // Pasted twice, still the same: each copy holds against the sign-off it repeats.
-  assert.deepEqual(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(steps), wake("✅"), rest(`\n${steps}\n`))), [writeUp])
+  assert.deepEqual(marked(project(human("Stay on the current DNS provider?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(steps), wake("✅"), rest(`\n${steps}\n`))), [writeUp])
   // A reworded fence is something new, though its steps are the same.
-  const reworded = steps.replace("Add Lubos's company in Justworks", "Lubos is next")
-  assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(reworded))).length, 2)
+  const reworded = steps.replace("Add the staging DNS record", "Staging is next")
+  assert.equal(marked(project(human("Stay on the current DNS provider?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(reworded))).length, 2)
   // And so is the same fence with words around it.
-  assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(`Still waiting on this.\n\n${steps}`))).length, 2)
+  assert.equal(marked(project(human("Stay on the current DNS provider?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(`Still waiting on this.\n\n${steps}`))).length, 2)
   // Once the human comes in — typing, or answering a question — the fence again is a reply to them.
-  assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), human("Which screen is it on?"), rest(steps))).length, 2)
-  assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake(`${BURIED_ANSWERS_HEADER}\n1. \`keep-justworks\` → Stay on Justworks`), rest(steps))).length, 2)
+  assert.equal(marked(project(human("Stay on the current DNS provider?"), rest(`${writeUp}\n\n${steps}`), human("Which screen is it on?"), rest(steps))).length, 2)
+  assert.equal(marked(project(human("Stay on the current DNS provider?"), rest(`${writeUp}\n\n${steps}`), wake(`${BURIED_ANSWERS_HEADER}\n1. \`keep-dns-provider\` → Stay on the current DNS provider`), rest(steps))).length, 2)
   // Snooze or Mark as done divides stretches too: a repeated fence after it is not suppressed as restating
   // pre-action history, while a short quiet-park one-liner after it still folds (the human did not speak).
-  const before = project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`))
+  const before = project(human("Stay on the current DNS provider?"), rest(`${writeUp}\n\n${steps}`))
   const after = project(wake("Reminder"), rest(steps))
   const snoozed: TranscriptMessage = {
     sourceId: "human-interaction:hi_1",

@@ -12,15 +12,15 @@ const installed: GithubAppInstallation[] = [
 ]
 
 test("a repo GitHub could not find counts as hidden; a missing issue or PR number in a found repo does not", () => {
-  assert.equal(readsAsRepoNotFound("GraphQL: Could not resolve to a Repository with the name 'mrlubos/rateful'. (repository)"), true)
+  assert.equal(readsAsRepoNotFound("GraphQL: Could not resolve to a Repository with the name 'octocat/private-app'. (repository)"), true)
   assert.equal(readsAsRepoNotFound("gh: Not Found (HTTP 404)"), true)
   assert.equal(readsAsRepoNotFound("GraphQL: Could not resolve to an Issue with the number of 7. (repository.issue)"), false)
   assert.equal(readsAsRepoNotFound("`gh` did not answer within 15s"), false)
 })
 
 test("an owner the App is not installed on is a gap whose fix is the install page", () => {
-  assert.deepEqual(githubAppInstallGap("mrlubos", installed), { owner: "mrlubos", selection: "none", url: FRIZZ_GITHUB_APP_INSTALL_URL })
-  assert.ok(githubAppInstallHint("rateful", { owner: "mrlubos", selection: "none", url: FRIZZ_GITHUB_APP_INSTALL_URL }).includes(FRIZZ_GITHUB_APP_INSTALL_URL))
+  assert.deepEqual(githubAppInstallGap("octocat", installed), { owner: "octocat", selection: "none", url: FRIZZ_GITHUB_APP_INSTALL_URL })
+  assert.ok(githubAppInstallHint("private-app", { owner: "octocat", selection: "none", url: FRIZZ_GITHUB_APP_INSTALL_URL }).includes(FRIZZ_GITHUB_APP_INSTALL_URL))
 })
 
 test("the owner matches case-insensitively, and an install on all repositories is no gap", () => {
@@ -28,8 +28,8 @@ test("the owner matches case-insensitively, and an install on all repositories i
 })
 
 test("an install on selected repositories is a gap whose fix is that installation's settings, by account type", () => {
-  assert.deepEqual(githubAppInstallGap("mrlubos", [{ account: "mrlubos", accountType: "User", selection: "selected", id: 42 }]),
-    { owner: "mrlubos", selection: "selected", url: "https://github.com/settings/installations/42" })
+  assert.deepEqual(githubAppInstallGap("octocat", [{ account: "octocat", accountType: "User", selection: "selected", id: 42 }]),
+    { owner: "octocat", selection: "selected", url: "https://github.com/settings/installations/42" })
   assert.equal(githubAppInstallGap("reylosql", [{ account: "reylosql", accountType: "Organization", selection: "selected", id: 7 }])?.url,
     "https://github.com/organizations/reylosql/settings/installations/7")
 })

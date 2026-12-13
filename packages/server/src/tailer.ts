@@ -63,7 +63,7 @@ import { detached } from "./detached-string.ts"
 // on any schema surprise rather than crashing.
 //
 // ---- TURN-STATE HEURISTIC (chosen empirically) ----
-// Investigated the 15 real transcripts in ~/.claude/projects/-Users-colinmcd94-Documents-projects-frizz/.
+// Investigated the 15 real transcripts in ~/.claude/projects/ for this checkout.
 // Record `type`s observed: assistant, user, attachment, queue-operation, last-prompt, ai-title,
 // permission-mode, mode, bridge-session, file-history-snapshot, system. Only `assistant`, `user`,
 // and `system` carry a `timestamp`; the rest are sidecar metadata (no timestamp).
@@ -1434,6 +1434,20 @@ interface Record {
 export function isClaudeAuthErrorText(text: string): boolean {
   if (/Please run \/login/i.test(text)) return true
   return /\b401\b/.test(text) && /authenticat|credential|OAuth/i.test(text)
+}
+
+// IS THIS RECORD CLAUDE REFUSING THE SIGN-IN? What raises authFault, and so the sign-in card. Only a
+// synthetic API-error record qualifies, so quoted or user-written text never does.
+// Claude stamps the category on the record itself, `error: "authentication_failed"`, and that is read
+// first: an expired login that cannot be renewed reads "Failed to authenticate: this login reached its
+// time limit…", with no 401 and no "/login" in it, and drew as plain text with no way to continue
+// until the category was read (Claude Code 2.1.346). The text match stays for builds that wrote the
+// 401 line without a category.
+export function isClaudeAuthErrorRecord(rec: { isApiErrorMessage?: boolean; error?: unknown; message?: { content?: unknown } }): boolean {
+  if (rec.isApiErrorMessage !== true) return false
+  if (rec.error === "authentication_failed") return true
+  const text = allTextBlocks(rec.message?.content)
+  return text !== undefined && isClaudeAuthErrorText(text)
 }
 
 // A PLACEHOLDER NOBODY WROTE: Claude Code's `model: "<synthetic>"` assistant record that is NOT an API
@@ -3237,13 +3251,13 @@ export function applyRecord(state: TailState, rec: Record): void {
       noteQuestionFences(state, typeof rec.timestamp === "string" ? rec.timestamp : undefined, allTextBlocks(rec.message?.content))
     }
     // Runtime auth classifier (claude-auth plan): claude records a rejected credential as a SYNTHETIC
-    // assistant record (isApiErrorMessage:true, model "<synthetic>") whose text is the 401/login
-    // recovery line. Keying on the synthetic flag makes user-authored or quoted "401" text
-    // structurally unable to trigger the fault; the text conjunction keeps other API errors
-    // (overloaded, rate-limit) from reading as auth. A later REAL assistant text clears it —
-    // a genuine response is proof the credential works again.
+    // assistant record (isApiErrorMessage:true, model "<synthetic>") categorized
+    // `authentication_failed` or carrying the 401/login recovery line (isClaudeAuthErrorRecord).
+    // Keying on the synthetic flag makes user-authored or quoted "401" text structurally unable to
+    // trigger the fault, and other API errors (overloaded, rate-limit) never read as auth. A later
+    // REAL assistant text clears it — a genuine response is proof the credential works again.
     if (rec.isApiErrorMessage === true) {
-      if (raw !== undefined && isClaudeAuthErrorText(raw)) state.authFault = "authentication_rejected"
+      if (isClaudeAuthErrorRecord(rec)) state.authFault = "authentication_rejected"
     } else if (raw !== undefined) {
       state.authFault = undefined
     }
@@ -4246,7 +4260,7 @@ function defaultReadPermMarker(project: Project): (slug: string) => PermMarker |
 // the row reading alive forever. Measured over this machine's whole broker corpus 2026-08-02: 276 daemon
 // starts against 223 recorded exits, so ~19% of daemons vanish leaving no breadcrumb at all. That is the
 // transcript-side half of a background shell that renders as "running" for seven hours after the process
-// owning it is gone (thread invoices-just-went-out-for-august: daemon 71731 killed outright, its bg shell
+// owning it is gone (a long-running thread: its daemon killed outright, its bg shell
 // still shimmering on the board until the operator's next prompt spawned a successor).
 //
 // Two rules make this safe to consult from the 1s tick:

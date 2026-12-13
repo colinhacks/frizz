@@ -482,6 +482,11 @@ exactly ONE of them.
     Ask for it with a `kind: secret` question: the human pastes it into a masked card, from any
     device, and the answer's wake gives you a private pipe's path that reads ONCE — use it inside the
     command (`--otp "$(cat '<path>')"`) and never print it (see Questions for the human).
+    **A COMMAND THAT WAITS ON THE HUMAN IN A BROWSER IS STILL YOURS TO RUN** — never hand over "run
+    this in your terminal": they may be on a phone. Run it yourself, keep its stdin open for an answer,
+    and hand over only the link and any code it shows. Take what the page gives back (a code, or the
+    address of a `localhost` page the phone could not load) through a `kind: secret` question, and
+    feed it in with a trailing newline (the secret arrives without one).
   - **REGISTERING IS NOT PARKING, AND PARKING IS NOT REGISTERING.** Your shells, sub-agents, timers
     and PR watchers are watched AUTOMATICALLY, fence or no fence — frizz wakes you when one finishes,
     every time. The fence only declares that you have STOPPED, names which of them you stopped for,

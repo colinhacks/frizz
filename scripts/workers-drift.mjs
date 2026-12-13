@@ -102,7 +102,7 @@ const maskEmail = (email) => (email ? String(email).replace(/^(.).*@/, "$1***@")
 export const BASELINE = {
   zone: "frizz.sh",
   plan: "Free Website",
-  members: [hashEmail("colin@pullfrog.com")],
+  members: ["d8b8e018bc1fb0b561413824dc5ae6d162f394207e20a3263a0b18a368689127"],
   routes: { "*.frizz.sh/*": "frizz-relay", "registrar.frizz.sh/*": "frizz-registrar" },
   domains: { "registrar.frizz.sh": "frizz-registrar" },
   dns: [

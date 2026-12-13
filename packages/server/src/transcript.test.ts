@@ -2767,19 +2767,17 @@ test("claude compaction without metadata still renders the divider", () => {
   assert.equal(msgs[0].boundary, "compaction")
 })
 
-test("a synthetic provider AUTH-error record renders NO assistant bubble (the recovery card is its only surface)", () => {
+// Every view of a session reads this fold, and a session Frizz did not start never draws the sign-in
+// card, so the auth line has to stay: hidden, that thread stopped with nothing to say why.
+test("a synthetic provider AUTH-error record keeps its bubble, as every API error does", () => {
   const raw = [
     JSON.stringify({ type: "user", timestamp: "2026-07-21T00:00:00.000Z", message: { content: [{ type: "text", text: "Say hello." }] } }),
     JSON.stringify({ type: "assistant", isApiErrorMessage: true, timestamp: "2026-07-21T00:00:01.000Z", message: { model: "<synthetic>", content: [{ type: "text", text: "Please run /login · API Error: 401 Invalid authentication credentials" }] } }),
+    JSON.stringify({ type: "assistant", isApiErrorMessage: true, error: "authentication_failed", timestamp: "2026-07-21T00:00:03.000Z", message: { model: "<synthetic>", content: [{ type: "text", text: "Failed to authenticate: this login reached its time limit and cannot be renewed." }] } }),
   ].join("\n")
   const messages = projectClaudeTranscript(raw)
-  assert.equal(messages.some((m) => /Please run \/login/.test(m.text)), false, "the 401 line must not masquerade as a chat message")
-  assert.equal(messages.filter((m) => m.role === "user").length, 1, "the user's message still renders")
-  // A NON-auth API error keeps its bubble — no recovery card replaces it.
-  const overloaded = [
-    JSON.stringify({ type: "assistant", isApiErrorMessage: true, timestamp: "2026-07-21T00:00:02.000Z", message: { model: "<synthetic>", content: [{ type: "text", text: "API Error: 529 Overloaded" }] } }),
-  ].join("\n")
-  assert.equal(projectClaudeTranscript(overloaded).some((m) => /529 Overloaded/.test(m.text)), true)
+  assert.equal(messages.some((m) => m.role === "assistant" && /Please run \/login/.test(m.text)), true)
+  assert.equal(messages.some((m) => m.role === "assistant" && /Failed to authenticate/.test(m.text)), true)
 })
 
 // Claude Code writes "No response requested." as a `<synthetic>` assistant record on a cold resume, just
@@ -3454,7 +3452,7 @@ test("a retired op's pinned projection leaves the transcript instead of being re
 // running. Retiring the board's row alone was not enough: the ops strip is a UNION of the board's shells
 // and the transcript's (mergeBackgroundShells), and the transcript side reads liveness as nothing more
 // than `status === "pending"`. So emptying the board list MOVED the phantom rather than removing it.
-// Measured on the real JSONL of thread invoices-just-went-out-for-august: projected at the last record
+// Measured on the real JSONL of a long-running thread: projected at the last record
 // written before its successor daemon resumed it, the backfill shell's card was still `pending` seven
 // hours after the process owning it had died.
 test("a dead OWNER retires every pending background card, with no id to key on", () => {

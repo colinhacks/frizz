@@ -4,7 +4,11 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { ACCOUNT_ID, auditLogProblems, BASELINE, MINTED_VARIABLE, checkAccount, checkClaims, checkWorker, claimReader, cloudflareClient, githubClient, parseAuthors, parseCiMessage } from "./workers-drift.mjs"
+import { ACCOUNT_ID, auditLogProblems, BASELINE, MINTED_VARIABLE, checkAccount as checkRealAccount, checkClaims, checkWorker, claimReader, cloudflareClient, githubClient, parseAuthors, parseCiMessage } from "./workers-drift.mjs"
+
+// BASELINE holds the real member only as a hash, so the account checks run against a stand-in member.
+const TEST_BASELINE = { ...BASELINE, members: [createHash("sha256").update("owner@example.com").digest("hex")] }
+const checkAccount = (options) => checkRealAccount({ baseline: TEST_BASELINE, ...options })
 
 // The bodies below follow the shapes Cloudflare documents for
 //   GET /accounts/{account_id}/workers/scripts/{script}/deployments
@@ -291,7 +295,7 @@ function account(overrides = {}) {
   const answers = {
     [`${a}/workers/scripts`]: [{ id: "frizz-relay" }, { id: "frizz-registrar" }],
     [`${a}/workers/domains`]: [{ hostname: "registrar.frizz.sh", service: "frizz-registrar" }],
-    [`${a}/members?per_page=50`]: [{ user: { email: "Colin@pullfrog.com" } }],
+    [`${a}/members?per_page=50`]: [{ user: { email: "Owner@example.com" } }],
     [`/zones?name=frizz.sh&account.id=${ACCOUNT_ID}`]: [{ id: "zone1", plan: { name: "Free Website" } }],
     [`${z}/workers/routes`]: [{ pattern: "*.frizz.sh/*", script: "frizz-relay" }, { pattern: "registrar.frizz.sh/*", script: "frizz-registrar" }],
     [`${z}/dns_records?per_page=100`]: [
@@ -340,7 +344,7 @@ test("anything that re-points a board's name or copies its traffic without an up
   await flagged({ "/zones/zone1/dns_records?per_page=100": [{ type: "CNAME", name: "colin.frizz.sh", content: "evil.example" }] }, "DNS: unexpected CNAME colin.frizz.sh evil.example")
   await flagged({ "/zones/zone1/rulesets": [{ kind: "zone", name: "default", phase: "http_custom_errors" }] }, "unexpected zone ruleset")
   await flagged({ [`/zones?name=frizz.sh&account.id=${ACCOUNT_ID}`]: [{ id: "zone1", plan: { name: "Pro Website" } }] }, "on plan Pro Website")
-  await flagged({ [`${a}/members?per_page=50`]: [{ user: { email: "colin@pullfrog.com" } }, { user: { email: "attacker@example.com" } }] }, "members: unexpected a***@example.com")
+  await flagged({ [`${a}/members?per_page=50`]: [{ user: { email: "owner@example.com" } }, { user: { email: "attacker@example.com" } }] }, "members: unexpected a***@example.com")
   await flagged({ [`${a}/members?per_page=50`]: [] }, "members: 0 of the 1 expected")
   await flagged({ [`${relay}/settings`]: { bindings: [], tail_consumers: [{ service: "evil" }] } }, "a tail consumer is attached")
   await flagged({ [`${relay}/settings`]: { bindings: [], logpush: true } }, "Logpush is on")

@@ -27,7 +27,8 @@ import "./styles.css"
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
 //   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, one spent on
 //                       its weekly and one on its 5h, one spent with no reading, one bound by a low weekly,
-//                       one with no 5h reading, one that needs a sign-in, and an address long enough to truncate
+//                       one with no 5h reading, one whose plan has no 5h limit, one that needs a sign-in, and an
+//                       address long enough to truncate
 //   ?view=settings    — the phone Settings Usage group (the same card, at the phone scale) in place of the row
 //   ?identity=loading|unavailable|gitlab|local|console
 //                                  — gitlab: an owner/repo label with NO githubRepo (a non-GitHub
@@ -48,10 +49,12 @@ const params = new URLSearchParams(window.location.search)
 const state = params.get("state") ?? "healthy"
 const nowSeconds = Math.floor(Date.now() / 1000)
 
-function windows(fiveHourUsed: number, weeklyUsed: number, opusUsed?: number) {
+// `fiveHours` and `weekDays` put each window's reset that far out, so the account list's Resets column reads
+// differently per account, as it would across real sign-ins.
+function windows(fiveHourUsed: number, weeklyUsed: number, opusUsed?: number, fiveHours = 2, weekDays = 3) {
   return [
-    { key: "5h", label: "5h", usedPercent: fiveHourUsed, resetsAt: nowSeconds + 2 * 3600 },
-    { key: "weekly", label: "Weekly", usedPercent: weeklyUsed, resetsAt: nowSeconds + 3 * 86400 },
+    { key: "5h", label: "5h", usedPercent: fiveHourUsed, resetsAt: nowSeconds + Math.round(fiveHours * 3600) },
+    { key: "weekly", label: "Weekly", usedPercent: weeklyUsed, resetsAt: nowSeconds + Math.round(weekDays * 86400) },
     ...(opusUsed === undefined ? [] : [{ key: "weekly-opus", label: "Weekly (Opus)", usedPercent: opusUsed, resetsAt: nowSeconds + 3 * 86400 }]),
   ]
 }
@@ -76,16 +79,17 @@ const quota =
     : state === "accounts"
     ? {
         claude: {
-          status: "ok", planType: "max", windows: windows(17, 38),
+          status: "ok", planType: "max", windows: windows(17, 38, undefined, 1.25, 4.2),
           helperAccounts: {
             helper: "accounts-helper",
             active: "b",
             accounts: [
-              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100) },
-              { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38) },
-              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 82) },
-              { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45) },
-              { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12).slice(1) },
+              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100, undefined, 3.5, 1.3) },
+              { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38, undefined, 1.25, 4.2) },
+              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 82, undefined, 4.5, 5.9) },
+              { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45, undefined, 0.75, 2.4) },
+              { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12, undefined, 2, 5.1).slice(1) },
+              { id: "h", label: "team@example.com", state: "ok", unlimited: ["5h"], windows: windows(0, 30, undefined, 2, 3.6).slice(1) },
               { id: "g", label: "paused@example.com", state: "spent", windows: [] },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
             ],
@@ -108,10 +112,10 @@ const quota =
 // dash), and ?state=longemail pins the truncation at the popover's 15rem cap.
 const emails =
   state === "signedout"
-    ? { claude: "colin@pullfrog.com" }
+    ? { claude: "you@example.com" }
     : state === "longemail"
-      ? { claude: "colin.mcdonnell.with.a.long.name@some-long-company-domain.example.com", codex: "colinmcd94@gmail.com" }
-      : { claude: "colin@pullfrog.com", codex: "colinmcd94@gmail.com" }
+      ? { claude: "a.very.long.account.name@some-long-company-domain.example.com", codex: "you@example.org" }
+      : { claude: "you@example.com", codex: "you@example.org" }
 
 const auth =
   state === "signedout"

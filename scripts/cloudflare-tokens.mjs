@@ -7,7 +7,7 @@
 //                                   -> the repository secret CLOUDFLARE_READ_TOKEN
 //
 // WHY. From 2026-09-21 to 2026-10-08 an attacker deployed backdoored builds of both frizz.sh Workers
-// with a Cloudflare token copied off the maintainer's disk (`~/.frizz-cf-token`, a plain file).
+// with a Cloudflare token copied off the maintainer's disk, where it sat in a plain file.
 //
 // NO STANDING DEPLOY TOKEN. A token parked in the `workers-deploy` environment is not safe either: the
 // repository owner's GitHub token, in one `keyward -- gh` window, can loosen the environment's main-only

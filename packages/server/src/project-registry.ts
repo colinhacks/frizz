@@ -645,7 +645,7 @@ export function findProjectBySegment(segment: string, home = homedir()): Registr
  *     `-square` cut counts as an app icon. Pullfrog had stored a 180px disc from `app/` while a 600px
  *     square sat unread in `public/logos/`.
  * 5 — native app icons: an Xcode asset catalog's `.appiconset` and Android's launcher mipmaps. An iOS
- *     app (rateful) had cached a miss while a 1024px icon sat in `ios/App/Assets.xcassets/`.
+ *     app had cached a miss while a 1024px icon sat in `ios/App/Assets.xcassets/`.
  * 6 — a file whose link leads out of the project is no candidate. It was picked, then refused by the
  *     icon route, so the square drew its monogram while a file inside the project went unused.
  * 7 — `public/assets/icons` and its siblings are searched, and an SVG favicon scores as the logo. Hey
@@ -665,7 +665,7 @@ export const ICON_SCAN_VERSION = 9
  * Minutes, not hours, because a project's icon is a file somebody adds WHILE Frizz is running, and a
  * scan is cheap: ~2ms warm per project, 23ms for a whole 12-project registry and 10ms for the largest
  * repo in it (measured 2026-10-11). It was 12 hours for a miss and forever for a pick until then, and
- * keyward, ccbroker and macwatch each committed a `logo.svg` hours after a scan had found nothing there;
+ * three projects each committed a `logo.svg` hours after a scan had found nothing there;
  * none of the three ever showed it.
  */
 export const ICON_RESCAN_AFTER_MS = 10 * 60 * 1000

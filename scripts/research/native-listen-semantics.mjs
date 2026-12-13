@@ -9,7 +9,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { createRequire } from "node:module"
-const require = createRequire("/Users/colinmcd94/Documents/projects/frizz/packages/server/index.js")
+const require = createRequire(`${process.env.HOME}/Documents/projects/frizz/packages/server/index.js`)
 const WebSocket = require("ws")
 
 const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "frizz-nl2-"))

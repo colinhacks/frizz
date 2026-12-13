@@ -25,6 +25,7 @@ const NOT_IN_THE_TREE = new Map([
   ["core/src/permission.ts", "a file in OpenCode's repository"],
   ["core/src/session/environment.ts", "a file in OpenCode's repository"],
   ["session/execution/restart.ts", "a file in OpenCode's repository"],
+  ["AGENTS.private.md", "gitignored: the maintainer's machine-only agent notes"],
 ])
 
 const FILE = /^[\w@.\-/]+\.(?:ts|tsx|mts|mjs|cjs|js|json|md|yml|yaml|sh|css|html|toml)$/u

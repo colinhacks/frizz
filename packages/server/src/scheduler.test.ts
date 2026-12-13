@@ -3716,13 +3716,13 @@ test("interrupt note: delivered into the busy turn on the next tick, never held"
   h.tele.set("i", tele(undefined, "in-flight"))
   enqueueInterruptEndedWake(h.storage, {
     slug: "i", sessionId: "sid-i", interruptedAtMs: h.clock.ms,
-    agents: [{ taskId: "abc9b9b5f0da4c677", label: "Implementing four Keyward daemon changes" }], nowMs: h.clock.ms,
+    agents: [{ taskId: "a0123456789abcdef", label: "Implementing the cache changes" }], nowMs: h.clock.ms,
   })
   const s = h.make()
   await s.tick()
   assert.equal(h.resumes.length, 1, "handed over while the thread is mid-turn")
   assert.match(h.resumes[0].message, /sent with INTERRUPT/)
-  assert.match(h.resumes[0].message, /`abc9b9b5f0da4c677` — Implementing four Keyward daemon changes/)
+  assert.match(h.resumes[0].message, /`a0123456789abcdef` — Implementing the cache changes/)
   // Bound to a fact: a later fence, rest or edit cannot supersede it.
   h.tele.set("i", { ...tele(awaiting([{ kind: "pr", value: "acme/app#1" }])), lastUserText: h.resumes[0].message })
   await s.tick()

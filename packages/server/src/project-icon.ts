@@ -85,7 +85,7 @@ const ASSET_DIRECTORIES = [
   "public/images", "public/img", "public/icons", "public/assets", "public/static",
   "static/img", "static/images", "static/icons",
   "assets/images", "assets/img", "assets/icons",
-  // `public/assets/` is what Astro and Vite sites put their assets under, and Hey API's favicon is
+  // `public/assets/` is what Astro and Vite sites put their assets under, and one docs site's favicon is
   // `web/public/assets/icons/favicon.svg`: the site's `<link rel="icon">` and its build both point there,
   // and the scan offered only the 48px `favicon.ico` until 2026-12-04.
   "public/assets/images", "public/assets/img", "public/assets/icons",
@@ -102,7 +102,7 @@ const WORKSPACE_CONTAINERS = ["apps", "packages", "sites", "services", "libs", "
 /**
  * Where a NATIVE app keeps its Xcode project, inside a project, a host or a monorepo member.
  *
- * A native app's icon is not in any web directory. rateful, an iOS app, keeps a 1024px icon at
+ * A native app's icon is not in any web directory. One iOS app keeps a 1024px icon at
  * `ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png` and scanned clean until 2026-12-03, because
  * nothing here ever entered `ios/`. Flutter and Capacitor put a second app directory under these
  * (`ios/Runner/`, `ios/App/App/`), which `appleIconSets` reaches through the project file beside it.
@@ -488,7 +488,7 @@ function listEntries(directory: string): { directories: string[]; files: string[
  * `Production.icon` beside `AppIcon.icon` is the app's icon when the target says `Production`.
  *
  * An asset catalog sits in the app's own source directory, whose name is the app's: `ios/App/`
- * (rateful), `ios/Runner/` (Flutter), `ios/<Name>/` (React Native), `ios/App/App/` (Capacitor),
+ * (XcodeGen), `ios/Runner/` (Flutter), `ios/<Name>/` (React Native), `ios/App/App/` (Capacitor),
  * `<Name>/` at the top of a plain Xcode repo. None of those can be named in advance, so the search
  * reads a directory and descends into its children only where it is an Apple root (`ios/` and its
  * family) or an Xcode PROJECT directory: one holding a `.xcodeproj`, a `.xcworkspace`, or an XcodeGen
@@ -895,7 +895,7 @@ function resolveDeclared(href: string, declaredIn: string, bases: string[]): str
  * Starlight, Docusaurus and VitePress.
  *
  * The folder table finds an icon by where projects USUALLY keep one, and every miss it has had was a
- * site that keeps it somewhere else: Hey API's under `web/public/assets/icons/`, until a seventh scan
+ * site that keeps it somewhere else: one docs site's under `web/public/assets/icons/`, until a seventh scan
  * version added the folder. The site already says where its icon is, so reading that ends the misses
  * the table cannot see coming, and names the table cannot read (opencode's `favicon-v3.svg`).
  *

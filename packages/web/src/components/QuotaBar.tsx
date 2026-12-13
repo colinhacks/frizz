@@ -280,8 +280,10 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
         // Hover opened it, so focus stays where the operator left it: pulling focus into the panel would steal
         // the caret from the prompt box the pointer merely passed over.
         onOpenAutoFocus={(event) => event.preventDefault()}
-        // The account helper's list puts addresses beside a reading, which needs the wider panel (#156).
-        className={`${reading?.helperAccounts?.accounts.length ? "w-[min(18rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
+        // The account helper's list puts addresses beside a reading, which needs the wider panel (#156), and since
+        // 2026-12-13 a Resets column too: 24rem keeps an ordinary address whole beside three readings (maintainer:
+        // "don't be afraid about letting this go wider, especially on bigger screens").
+        className={`${reading?.helperAccounts?.accounts.length ? "w-[min(24rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
       >
         <UsageCard phone={false} lead={backend} activeModel={model} reading={window?.key} rechecking={rechecking && backend ? backend : undefined} />
       </PopoverContent>

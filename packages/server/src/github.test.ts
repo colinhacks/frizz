@@ -533,7 +533,7 @@ test("githubRemoteNameWithOwner: anything that is not exactly owner/repo → nul
   assert.equal(githubRemoteNameWithOwner("https://github.com/colinhacks"), null) // owner only
   assert.equal(githubRemoteNameWithOwner("https://github.com/a/b/c"), null) // too deep
   assert.equal(githubRemoteNameWithOwner("https://github.com/"), null)
-  assert.equal(githubRemoteNameWithOwner("/Users/colinmcd94/some/local/path"), null)
+  assert.equal(githubRemoteNameWithOwner("/Users/me/some/local/path"), null)
 })
 
 // The regression this whole fallback exists for: gh cannot reach the network, so `gh repo view` fails

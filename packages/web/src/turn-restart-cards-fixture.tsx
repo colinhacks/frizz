@@ -37,7 +37,7 @@ createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <TooltipProvider>
       <main className="min-h-screen bg-bg px-10 py-10 text-fg flex flex-col gap-4 w-[640px]">
-        <ProviderFaultCard slug="auth-faulted" sessionId="sid-auth" fault={fault} retryText="fix the flaky test" />
+        <ProviderFaultCard slug="auth-faulted" sessionId="sid-auth" fault={fault} />
         <LimitPauseCard slug="limit-paused" sessionId="sid-limit" pause={pause} />
         <Toaster />
       </main>

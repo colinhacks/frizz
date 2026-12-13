@@ -2147,9 +2147,9 @@ export function parseShellDoneWake(text: string): ShellDoneWake | null {
 // "Interrupt and send" preempts the worker's turn through the SDK's `query.interrupt()`, and that
 // abort takes every BACKGROUND sub-agent with it: each child's sidecar flips to `stoppedByUser` at the
 // interrupt instant and its transcript ends on `[Request interrupted by user]`. The worker is told
-// nothing by the runtime. Observed on the nub thread `looks-like-my-github-account-was` (2026-09-24):
-// the same daemon sub-agent was killed by two successive interrupts (01:06:21Z, 03:11:32Z), and the
-// worker — still believing it live — parked on `agents: [abc9b9b5f0da4c677]` and was bumped NOT RUNNING
+// nothing by the runtime. Observed on a nub thread (2026-09-24):
+// the same daemon sub-agent was killed by two successive interrupts, and the
+// worker — still believing it live — parked on `agents: [a0123456789abcdef]` and was bumped NOT RUNNING
 // twice; the bump itself never reached it, because each next follow-up superseded the pending bump.
 // The maintainer chose this over a confirm in the composer: the worker is told what died, so it
 // re-dispatches or takes the work over instead of waiting on a child that will never return.
@@ -6029,6 +6029,9 @@ export const HelperAccount = z.object({
   // The account's sign-in email, so Frizz can file its own reading of the provider under this account
   // (server/quota.ts). Without it, a `label` that is an email address stands in.
   email: z.string().optional(),
+  // The window spans ("5h", "weekly") the account has no cap on at all: some Claude plans have no 5h limit.
+  // The list draws "no limit" there instead of the dash it draws for a window that simply was not read.
+  unlimited: z.array(z.string()).optional(),
   windows: z.array(QuotaWindow),
 })
 export type HelperAccount = z.infer<typeof HelperAccount>

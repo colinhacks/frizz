@@ -1982,7 +1982,7 @@ test("tailer: stopping a BROKER thread clears its live background shells (the he
   assert.ok(h.changes.n > before, "the shell vanishing marks the board dirty")
 })
 
-// The seven-hour phantom (thread invoices-just-went-out-for-august, 2026-08-02). A broker daemon that
+// The seven-hour phantom (a long-running thread, 2026-08-02). A broker daemon that
 // dies WITHOUT frizz stopping it — SIGKILL, OOM, its own 6h idle-timeout — never gets `exited` stamped,
 // because that column records only a deliberate stop. paneDeadForRow read `exited` alone, so the row
 // stayed "alive" and every background shell the dead process owned kept shimmering on the board. The
@@ -4523,6 +4523,30 @@ test("authFault: a synthetic isApiErrorMessage 401 record sets authentication_re
     message: { model: "<synthetic>", content: [{ type: "text", text: AUTH_401_TEXT }] },
   })
   assert.equal(s.authFault, "authentication_rejected")
+})
+
+// Claude's own category, with text that names neither a 401 nor /login: an OAuth login past its
+// renewal limit (Claude Code 2.1.346). The category alone has to raise the fault.
+const AUTH_EXPIRED_TEXT = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again."
+
+test("authFault: an `authentication_failed` record sets the fault whatever its text says", () => {
+  assert.equal(isClaudeAuthErrorText(AUTH_EXPIRED_TEXT), false, "the text alone would miss it")
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, {
+    type: "assistant",
+    isApiErrorMessage: true,
+    error: "authentication_failed",
+    timestamp: "2026-07-01T00:00:01.000Z",
+    message: { model: "<synthetic>", content: [{ type: "text", text: AUTH_EXPIRED_TEXT }] },
+  })
+  assert.equal(s.authFault, "authentication_rejected")
+  const quoted = newTailState("t2", "sid2", "/y")
+  applyRecord(quoted, {
+    type: "assistant",
+    error: "authentication_failed",
+    message: { model: "claude-opus-4-8", content: [{ type: "text", text: AUTH_EXPIRED_TEXT }] },
+  })
+  assert.equal(quoted.authFault, undefined, "only a synthetic error record carries the category")
 })
 
 test("authFault: a NON-auth API error (overloaded) neither sets nor clears the fault", () => {

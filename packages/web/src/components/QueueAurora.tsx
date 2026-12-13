@@ -12,7 +12,7 @@ const DRIFT_FRAME_MS = 1000 / 30
 
 // THE ENTRANCE PLAYS ONCE PER PAGE, AND ONLY FOR A REASON (2026-12-01). It played on every mount, so
 // going back to an empty Queue from another tab drew the whole slow rise again, building up to a change
-// that had not happened (Lubos: "too slow and builds anticipation even when the state hasn't changed"). It
+// that had not happened (a report: "too slow and builds anticipation even when the state hasn't changed"). It
 // now plays when the page loads onto the Queue tab, and when the queue empties while the tab is open;
 // any other mount draws the aurora already settled. A page that loads onto another tab, or a later board
 // (Back from a thread's own page mounts a new one), has no entrance left to play.
