@@ -115,6 +115,26 @@ test("the Windows launcher runs hidden and hands the exit code back to the task"
   assert.match(task, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/u);
 });
 
+test("the service starts its launcher where install was given, and in home otherwise", async () => {
+  const project = "/Users/a/git/my 100% app";
+  assert.match(launchAgentPlist(spec), /<key>WorkingDirectory<\/key>\s*<string>\/Users\/a<\/string>/u);
+  assert.match(launchAgentPlist({ ...spec, workingDirectory: project }), /<key>WorkingDirectory<\/key>\s*<string>\/Users\/a\/git\/my 100% app<\/string>/u);
+  assert.match(systemdUnit({ ...spec, workingDirectory: project }), /^WorkingDirectory=\/Users\/a\/git\/my 100%% app$/mu);
+  assert.match(systemdUnit({ ...spec, workingDirectory: spec.home }), /^WorkingDirectory=%h$/mu);
+  // systemd would trim the space or read the backslash as a continuation, so these are refused.
+  for (const dir of ["/Users/a/app ", "/Users/a/app\\", "/Users/a/a\npp"]) assert.throws(() => systemdUnit({ ...spec, workingDirectory: dir }));
+  assert.match(systemdUnit({ ...spec, workingDirectory: "/Users/a/app\u00a0" }), /^WorkingDirectory=\/Users\/a\/app\u00a0$/mu);
+  assert.doesNotMatch(windowsLauncherScript(spec), /CurrentDirectory/u);
+  const script = windowsLauncherScript({ ...spec, workingDirectory: "C:\\Users\\a\\my \"app\"" });
+  // Set before the launcher runs, which inherits it.
+  const cd = script.indexOf('shell.CurrentDirectory = "C:\\Users\\a\\my ""app"""');
+  assert.ok(cd >= 0 && cd < script.indexOf("shell.Run("));
+  // Through install, from what the source launcher passes.
+  const { deps, written } = fake("darwin");
+  await installService(spec.program, { ...deps, workingDirectory: project });
+  assert.match([...written.values()][0]!, /<string>\/Users\/a\/git\/my 100% app<\/string>/u);
+});
+
 test("installing on macOS replaces a loaded agent rather than failing on it", async () => {
   const first = fake("darwin");
   await installService(spec.program, first.deps);
