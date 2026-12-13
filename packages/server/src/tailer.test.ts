@@ -4525,6 +4525,30 @@ test("authFault: a synthetic isApiErrorMessage 401 record sets authentication_re
   assert.equal(s.authFault, "authentication_rejected")
 })
 
+// Claude's own category, with text that names neither a 401 nor /login: an OAuth login past its
+// renewal limit (Claude Code 2.1.346). The category alone has to raise the fault.
+const AUTH_EXPIRED_TEXT = "Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again."
+
+test("authFault: an `authentication_failed` record sets the fault whatever its text says", () => {
+  assert.equal(isClaudeAuthErrorText(AUTH_EXPIRED_TEXT), false, "the text alone would miss it")
+  const s = newTailState("t", "sid", "/x")
+  applyRecord(s, {
+    type: "assistant",
+    isApiErrorMessage: true,
+    error: "authentication_failed",
+    timestamp: "2026-07-01T00:00:01.000Z",
+    message: { model: "<synthetic>", content: [{ type: "text", text: AUTH_EXPIRED_TEXT }] },
+  })
+  assert.equal(s.authFault, "authentication_rejected")
+  const quoted = newTailState("t2", "sid2", "/y")
+  applyRecord(quoted, {
+    type: "assistant",
+    error: "authentication_failed",
+    message: { model: "claude-opus-4-8", content: [{ type: "text", text: AUTH_EXPIRED_TEXT }] },
+  })
+  assert.equal(quoted.authFault, undefined, "only a synthetic error record carries the category")
+})
+
 test("authFault: a NON-auth API error (overloaded) neither sets nor clears the fault", () => {
   const s = newTailState("t", "sid", "/x")
   applyRecord(s, {

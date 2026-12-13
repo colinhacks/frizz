@@ -69,7 +69,7 @@ import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { usePresence } from "../lib/presence.ts"
 import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
-import { lastAskIndex, lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
+import { lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
 import { leadOffset, turnChanges, turnFileCards, type TurnChanges } from "../lib/turnChanges.ts"
 import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
@@ -884,7 +884,6 @@ export function runtimeStatusGapFor(state: RuntimeStatusState, messages: readonl
 export function RuntimeStatusLadder({
   state,
   slug,
-  retryText,
   liveRuntimeStart,
   liveActivityLabel,
   liveToolRun,
@@ -894,8 +893,6 @@ export function RuntimeStatusLadder({
 }: {
   state: RuntimeStatusState
   slug: string
-  /** The human's last ask, for the fault card's retry. */
-  retryText: string | undefined
   liveRuntimeStart: string | undefined
   liveActivityLabel: string | undefined
   liveToolRun: { tools: readonly TranscriptToolCall[]; at?: string } | undefined
@@ -910,7 +907,7 @@ export function RuntimeStatusLadder({
   const thread = state.thread
   switch (runtimeStatusRung(state)) {
     case "provider-fault":
-      return <ProviderFaultCard slug={slug} sessionId={thread!.sessionId} fault={thread!.providerFault!} retryText={retryText} />
+      return <ProviderFaultCard slug={slug} sessionId={thread!.sessionId} fault={thread!.providerFault!} />
     case "provider-error":
       return <ThreadProviderErrorCard error={thread!.providerError!} />
     case "limit-pause":
@@ -959,8 +956,6 @@ export interface RuntimeTail {
   shown: boolean
   /** The space above the slot (runtimeStatusGapFor). */
   gap: number
-  /** The human's last ask, which the provider-fault card's Retry resends. */
-  retryText: string | undefined
   liveRuntimeStart: string | undefined
   liveActivityLabel: string | undefined
   liveToolRun: { tools: readonly TranscriptToolCall[]; at?: string } | undefined
@@ -978,7 +973,6 @@ export function useRuntimeTail(
 ): RuntimeTail {
   const { thread, messages, running, lastAgentIdx, restingHandoff } = transcript
   const projectDir = useProjectDir()
-  const lastAskIdx = useMemo(() => lastAskIndex(messages), [messages])
   return useMemo(() => {
     // A completion the worker REGISTERED rather than fenced, and the residual rested card, are both keyed
     // on the final assistant message (lib/registeredDone, RestedCard): a worker that also wrote the fence
@@ -1005,12 +999,11 @@ export function useRuntimeTail(
       rung,
       shown: rung !== null || Boolean(thread?.permPolicy),
       gap: runtimeStatusGapFor(state, drawn.map((entry) => entry.message)),
-      retryText: lastAskIdx >= 0 ? messages[lastAskIdx]?.text : undefined,
       liveRuntimeStart: running ? laterInstant(liveRuntimeStartedAt(coalesced), steerSince) : undefined,
       liveActivityLabel: liveToolActivity ? toolActivityLabel(liveToolActivity, projectDir) : undefined,
       liveToolRun: running ? liveToolActivityRun(coalesced) : undefined,
     }
-  }, [thread, messages, running, lastAgentIdx, restingHandoff, lastAskIdx, coalesced, drawn, steerSince, projectDir])
+  }, [thread, messages, running, lastAgentIdx, restingHandoff, coalesced, drawn, steerSince, projectDir])
 }
 
 /** THE SLOT, as every surface draws it: the space above it, the one rung that won, and the policy-denial
@@ -1030,7 +1023,6 @@ export function RuntimeStatusSlot({ tail }: { tail: RuntimeTail }) {
       <RuntimeStatusLadder
         state={tail.state}
         slug={slug}
-        retryText={tail.retryText}
         liveRuntimeStart={tail.liveRuntimeStart}
         liveActivityLabel={tail.liveActivityLabel}
         liveToolRun={tail.liveToolRun}
@@ -6031,61 +6023,43 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
 
 // Trusted provider-auth recovery card (claude-auth plan). Rendered ONLY from the server's TYPED
 // providerFault field — never parsed from assistant-authored content — so a model cannot manufacture
-// a sign-in affordance in Chat. "Sign in" opens the same modal as the dispatch gate (copyable
-// `claude auth login` + re-check). "Retry" re-sends the thread's LAST user message through the
-// ordinary follow-up path (resume already handles a dead worker); it exists only as an explicit user
-// action — a prompt is never replayed automatically after login.
+// a sign-in affordance in Chat. The provider's own line sits directly above it and says why the
+// credential failed (transcript.ts keeps it, since a session Frizz did not start gets no card).
+// "Sign in" opens the same modal as the dispatch gate (copyable
+// `claude auth login` + re-check). "Continue" sends the same follow-up as the limit and network cards
+// (useContinue) once the credential works again, whether the human signed in here or something else
+// renewed it. It used to re-send the human's last message, which on a thread that failed mid-work is an
+// instruction from hours earlier, sent again. It is only ever the human's click: nothing is sent
+// automatically after a sign-in.
 export function ProviderFaultCard({
   slug,
   sessionId,
   fault,
-  retryText,
 }: {
   slug: string
   sessionId: string | undefined
   fault: NonNullable<ThreadViewData["providerFault"]>
-  retryText?: string
 }) {
   const [signIn, setSignIn] = useState(false)
-  const [retrying, setRetrying] = useState(false)
-  const queryClient = useQueryClient()
+  const { continuing, continueNow } = useContinue(slug)
   const label = PROVIDER_LABEL[fault.backend]
-  // Retry-after-sign-in is an ordinary follow-up like every other turn-starting action: eager so the
-  // thread paints as working and its message appears as a queued bubble the instant it's clicked, on
-  // the FIFO chain, and tracked by the delivery ledger. A retry sent while still signed out fails the
-  // send, whose rollback clears the optimistic state at once — no false lingering spinner. The local
-  // `retrying` flag only disables THIS button; the thread's feedback no longer waits on the round-trip.
-  const retry = (message: string) => {
-    setRetrying(true)
-    // sendEagerFollowUp does nothing (fires no callback) for an empty message. retryText is guarded
-    // truthy at the button, so today `started` is always true — but resetting on false keeps this card
-    // self-contained instead of trusting that external invariant to hold through a later refactor.
-    const started = sendEagerFollowUp(queryClient, slug, message, {
-      onSuccess: () => { setRetrying(false); showToast("Retrying with the previous message…") },
-      onRollback: () => setRetrying(false),
-      failureToast: (m) => `Retry failed: ${m.slice(0, 80)}`,
-    })
-    if (!started) setRetrying(false)
-  }
   return (
     <TranscriptCard data-provider-fault tone="danger" icon={KeyRound} label={`${label} sign-in required`}>
       <span className={CARD_BODY}>
-        The provider rejected this session's credential. Sign in, then retry.
+        The provider rejected this session's credential. Sign in, then continue.
       </span>
       <CardActions>
-        {retryText?.trim() && (
-          <button
-            onClick={() => retry(retryText)}
-            disabled={retrying}
-            onMouseDown={(e) => e.preventDefault()}
-            // The secondary sibling departs from the primary on FILL only — it stays outlined so the
-            // pair keeps a hierarchy — never on the corner, which is a property of sitting in a card's
-            // action row rather than of being the card's verb.
-            className={`shrink-0 ${CARD_ACTION_RADIUS} border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel disabled:opacity-60`}
-          >
-            Retry
-          </button>
-        )}
+        <button
+          onClick={continueNow}
+          disabled={continuing}
+          onMouseDown={(e) => e.preventDefault()}
+          // The secondary sibling departs from the primary on FILL only — it stays outlined so the
+          // pair keeps a hierarchy — never on the corner, which is a property of sitting in a card's
+          // action row rather than of being the card's verb.
+          className={`shrink-0 ${CARD_ACTION_RADIUS} border border-border px-2 py-1 text-[11px] text-fg/90 transition-colors hover:bg-panel disabled:opacity-60`}
+        >
+          Continue
+        </button>
         {/* The card's verb, so it wears the same white fill as every other card action. The accent
             fill it used to have made it the one saturated button in the transcript — and the red kind
             header + red border already carry the alarm, so the button did not need to repeat it. */}
@@ -6142,7 +6116,7 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   return (
     <TranscriptCard data-limit-pause tone="caution" icon={Hourglass} label={limitPauseLabel(pause)}>
       {/* The provider's own "You've hit your 5-hour limit · resets …" line sits directly above this
-          card (unlike an auth error, it is informative, so transcript.ts keeps its bubble). So this
+          card (transcript.ts keeps every API error's bubble). So this
           card says only what THAT line cannot: what frizz is going to do about it. */}
       <span className={CARD_BODY}>
         {when ? `Continuing automatically ${when}.` : "Continue it whenever you have capacity again."}
@@ -6152,12 +6126,13 @@ export function LimitPauseCard({ slug, sessionId, pause }: { slug: string; sessi
   )
 }
 
-// "Continue now" on a fault Frizz would otherwise resume by itself (LimitPauseCard, NetworkBlockCard): a
-// manual override of the auto-resume — a turn-starting action exactly like a steer, so it takes the same
-// eager path: the row leaves the queue for the Active band and its bubble appears the instant it's
-// clicked, rather than after the injection round-trip. `continuing` disables only this button. One
-// component, so the cards cannot drift in what the button sends.
-function ContinueNowButton({ slug }: { slug: string }) {
+// CONTINUE A THREAD A PROVIDER FAULT STOPPED: the one follow-up every fault card sends (LimitPauseCard,
+// NetworkBlockCard, ProviderFaultCard), so the cards cannot drift in what it says. A turn-starting action
+// exactly like a steer, so it takes the same eager path: the row leaves the queue for the Active band and
+// its bubble appears the instant it's clicked, rather than after the injection round-trip. A continue sent
+// while the fault still stands fails the send, whose rollback clears the optimistic state at once.
+// `continuing` disables only the button that sent it.
+function useContinue(slug: string): { continuing: boolean; continueNow: () => void } {
   const [continuing, setContinuing] = useState(false)
   const queryClient = useQueryClient()
   const continueNow = () => {
@@ -6171,6 +6146,13 @@ function ContinueNowButton({ slug }: { slug: string }) {
     })
     if (!started) setContinuing(false)
   }
+  return { continuing, continueNow }
+}
+
+// "Continue now" on a fault Frizz would otherwise resume by itself (LimitPauseCard, NetworkBlockCard): a
+// manual override of the auto-resume, and the card's only verb.
+function ContinueNowButton({ slug }: { slug: string }) {
+  const { continuing, continueNow } = useContinue(slug)
   return (
     <CardActions>
       <button

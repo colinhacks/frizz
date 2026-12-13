@@ -340,7 +340,7 @@ export interface FoldState {
    *  signalFenceText): what a later rest repeats to say nothing new. Absent before 2026-11-12. */
   signOffFence?: string
   // Runtime provider-auth rejection (claude-auth plan, Slice A). Set when the backend records a
-  // SYNTHETIC auth-error response (Claude: isApiErrorMessage + 401/login text) — never from user or
+  // SYNTHETIC auth-error response (Claude: tailer isClaudeAuthErrorRecord) — never from user or
   // ordinary assistant content — and cleared by the next real assistant text (a genuine response
   // proves the credential works). Only this typed category ever leaves the fold; raw error/terminal
   // text stays out of persisted state.
