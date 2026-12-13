@@ -150,6 +150,8 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // GPT-5.5 alone while the browser's fallback included the current generation, so an older Codex app
 // rewriting the machine-wide cache made a model visible in one tab and unavailable in another.
 // Keep the order/defaults in step with the pinned runtime's catalogue when that runtime moves.
+// Re-read from codex-cli 0.177.4 on 2026-12-13: identical in every field to 0.177.3's (9 visible,
+// 13 raw), and 0.177.4 compiles in the same bundled list as 0.177.3 (15 models, byte-identical).
 // Re-read from codex-cli 0.177.3 on 2026-12-12 (codex PR #67276): gpt-6.3-astra is now at priority 1,
 // default medium (bundled default low), with seven efforts (low..ultra plus persistent). The live
 // catalogue serves it to 0.177.1 too, and 0.177.3 compiles it into the bundled list (15 vs 14 models).
@@ -180,7 +182,7 @@ export type ClaudeModel = z.infer<typeof ClaudeModel>
 // cache's display names are hyphenated except Terra's; the mirror keeps them all spaced); defaults vary
 // by model generation. gpt-5.5, hidden since 0.161.0 (visibility "hide", so the live picker dropped it
 // too), has been gone from the catalogue since 0.163.0, which is why the mirror does not list it.
-export const CODEX_MODELS_FALLBACK_VERSION = "0.177.3"
+export const CODEX_MODELS_FALLBACK_VERSION = "0.177.4"
 export const CODEX_MODELS_FALLBACK: CodexModel[] = [
   { slug: "gpt-6.3-astra", displayName: "GPT-6.3 Astra", defaultEffort: "medium", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
   { slug: "gpt-6.2-sol", displayName: "GPT-6.2 Sol", defaultEffort: "low", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
