@@ -184,7 +184,12 @@ test("a file swapped for a symlink between the check and the open is never serve
     const page = h.file("plans/proto.html", "<h1>v1</h1>")
     const key = h.file(".ssh/id_ed25519", "SECRET")
     const record: ShareRecord = { ...memoryShareDirectory().mint(page, HOUR), tokenHash: "" }
-    assert.equal(openShare(record, [h.dir], () => { unlinkSync(page); symlinkSync(key, page) }), undefined)
+    // Put in at the open, and swapped back for a regular file before the path is checked again.
+    const opened = openShare(record, [h.dir], {
+      beforeOpen: () => { unlinkSync(page); symlinkSync(key, page) },
+      beforeRecheck: () => { unlinkSync(page); writeFileSync(page, "<h1>v1</h1>") },
+    })
+    assert.equal(opened, undefined)
   } finally {
     h.done()
   }
@@ -198,11 +203,13 @@ test("a FIFO swapped in at the open does not hold the server", { skip: process.p
     const page = h.file("plans/proto.html", "<h1>v1</h1>")
     const record: ShareRecord = { ...memoryShareDirectory().mint(page, HOUR), tokenHash: "" }
     let swapped = 0
-    const opened = openShare(record, [h.dir], () => {
-      unlinkSync(page)
-      spawnSync("mkfifo", [page])
-      writer = spawn("sh", ["-c", `sleep 2; exec 3>"$0"`, page], { stdio: "ignore" })
-      swapped = Date.now()
+    const opened = openShare(record, [h.dir], {
+      beforeOpen: () => {
+        unlinkSync(page)
+        spawnSync("mkfifo", [page])
+        writer = spawn("sh", ["-c", `sleep 2; exec 3>"$0"`, page], { stdio: "ignore" })
+        swapped = Date.now()
+      },
     })
     const waited = Date.now() - swapped
     assert.equal(opened, undefined)

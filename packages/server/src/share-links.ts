@@ -229,12 +229,12 @@ export function shareablePath(rawPath: string, projectDirs: readonly string[]): 
 export function openShare(
   record: ShareRecord,
   projectDirs: readonly string[],
-  /** Test seam: runs between the path check and the open, where a swapped file would slip in. */
-  beforeOpen?: () => void,
+  /** Test seams, at the two moments a swapped file would slip in: before the open, and before the re-check. */
+  seams: { beforeOpen?: () => void; beforeRecheck?: () => void } = {},
 ): { file: ServedLocalFile; fd: number } | undefined {
   const checked = shareablePath(record.path, projectDirs)
   if (!("path" in checked) || checked.path !== record.path) return undefined
-  beforeOpen?.()
+  seams.beforeOpen?.()
   let fd: number
   try {
     fd = openSync(checked.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
@@ -244,6 +244,7 @@ export function openShare(
   try {
     const opened = fstatSync(fd, { bigint: true })
     const now = lstatSync(checked.path, { bigint: true })
+    seams.beforeRecheck?.()
     const again = shareablePath(record.path, projectDirs)
     if (!opened.isFile() || opened.dev !== now.dev || opened.ino !== now.ino || !("path" in again) || again.path !== record.path) {
       closeSync(fd)
