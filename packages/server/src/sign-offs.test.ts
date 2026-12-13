@@ -167,7 +167,7 @@ test("a rest on the fence alone leaves the sign-off before it standing", () => {
 })
 
 test("a rest on the sign-off's own fence again, word for word, leaves that sign-off standing", () => {
-  const steps = fence("awaiting", "title: Add Lubos's company in Justworks\nsteps:\n  - In Justworks, add Lubos Venntures Limited as an international contractor.\n\n    The values it asks for are in the offer letter.\n---\nJustworks emails Lubos for his payment details.")
+  const steps = fence("awaiting", "title: Add Avery's company in Justworks\nsteps:\n  - In Justworks, add Avery Studio Limited as an international contractor.\n\n    The values it asks for are in the offer letter.\n---\nJustworks emails Avery for his payment details.")
   const writeUp = "Justworks stays. The one thing left is getting the two contractors set up."
   // pullfrog-app 2026-11-12: a message from another thread woke it, it looked, and it pasted the fence back.
   const pasted = project(human("Stay on Justworks?"), narrate("Reading the offer letter."), rest(`${writeUp}\n\n${steps}`), wake("Done, from the Tommy contract thread."), narrate("Checking the notes."), rest(steps))
@@ -175,7 +175,7 @@ test("a rest on the sign-off's own fence again, word for word, leaves that sign-
   // Pasted twice, still the same: each copy holds against the sign-off it repeats.
   assert.deepEqual(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(steps), wake("✅"), rest(`\n${steps}\n`))), [writeUp])
   // A reworded fence is something new, though its steps are the same.
-  const reworded = steps.replace("Add Lubos's company in Justworks", "Lubos is next")
+  const reworded = steps.replace("Add Avery's company in Justworks", "Avery is next")
   assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(reworded))).length, 2)
   // And so is the same fence with words around it.
   assert.equal(marked(project(human("Stay on Justworks?"), rest(`${writeUp}\n\n${steps}`), wake("✅"), rest(`Still waiting on this.\n\n${steps}`))).length, 2)

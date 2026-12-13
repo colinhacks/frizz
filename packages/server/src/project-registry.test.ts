@@ -647,7 +647,7 @@ test("a miss from an OLDER scanner reads as unknown, so the client asks again", 
 })
 
 test("an OLD miss reads as unknown and is re-scanned, so an icon added since the scan is found", () => {
-  // keyward, ccbroker and macwatch on the real machine (2026-10-11): each was scanned in the morning,
+  // Three projects on the real machine (2026-10-11): each was scanned in the morning,
   // found nothing, and committed a `logo.svg` hours later. The card said `none`, so the client never
   // asked, so the server's own retry never ran, and none of the three ever showed its new icon.
   const home = sandbox()

@@ -47,13 +47,13 @@ test("demoteHeadings moves every heading one level down, outside code fences onl
 })
 
 test("linkMentions links handles in prose and leaves code, emails, scopes and links alone", () => {
-  assert.equal(linkMentions("(#140 by @mrlubos, x)"), "(#140 by [@mrlubos](https://github.com/mrlubos), x)")
+  assert.equal(linkMentions("(#140 by @octocat, x)"), "(#140 by [@octocat](https://github.com/octocat), x)")
   assert.equal(linkMentions("- @colinhacks ([#1](u))"), "- [@colinhacks](https://github.com/colinhacks) ([#1](u))")
   assert.equal(linkMentions("mail me@example.com"), "mail me@example.com")
   assert.equal(linkMentions("install @types/node"), "install @types/node")
-  assert.equal(linkMentions("`@mrlubos` stays"), "`@mrlubos` stays")
-  assert.equal(linkMentions("```\n@mrlubos\n```"), "```\n@mrlubos\n```")
-  assert.equal(linkMentions("[@mrlubos](https://github.com/mrlubos)"), "[@mrlubos](https://github.com/mrlubos)")
+  assert.equal(linkMentions("`@octocat` stays"), "`@octocat` stays")
+  assert.equal(linkMentions("```\n@octocat\n```"), "```\n@octocat\n```")
+  assert.equal(linkMentions("[@octocat](https://github.com/octocat)"), "[@octocat](https://github.com/octocat)")
   assert.equal(linkMentions("a @trailing-"), "a @trailing-")
 })
 

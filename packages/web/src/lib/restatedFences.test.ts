@@ -11,7 +11,7 @@ const parsed = (body: string): FenceLike => {
   if (!seg || seg.kind !== "fence") throw new Error("no fence")
   return { body: seg.body, hints: seg.hints }
 }
-const STEPS = "title: Add Lubos's company in Justworks\nsteps:\n  - In Justworks, add Lubos Venntures Limited as an international contractor.\n\n    The values are in the offer letter.\n---\nJustworks emails Lubos for his payment details."
+const STEPS = "title: Add Avery's company in Justworks\nsteps:\n  - In Justworks, add Avery Studio Limited as an international contractor.\n\n    The values are in the offer letter.\n---\nJustworks emails Avery for his payment details."
 const human = (text: string) => ({ role: "user", text })
 const wake = (text: string) => ({ role: "user", text, wake: true })
 const say = (text: string) => ({ role: "assistant", text })
@@ -19,7 +19,7 @@ const say = (text: string) => ({ role: "assistant", text })
 test("the resting card restates an earlier fence when it lists every one of that fence's steps", () => {
   assert.equal(restatesFence(parsed(STEPS), parsed(STEPS)), true)
   // The same steps under a new title and prose: the to-do list the earlier card showed is the same list.
-  assert.equal(restatesFence(parsed(STEPS.replace("Add Lubos's company in Justworks", "Lubos is next")), parsed(STEPS)), true)
+  assert.equal(restatesFence(parsed(STEPS.replace("Add Avery's company in Justworks", "Avery is next")), parsed(STEPS)), true)
   // A step the resting card no longer lists keeps the earlier card: it is the only place that step is shown.
   assert.equal(restatesFence(parsed("steps:\n  - Something else entirely."), parsed(STEPS)), false)
   // A fence with no steps is restated only by the same title and prose.
@@ -44,7 +44,7 @@ test("the pullfrog-app shape: the write-up's card goes, since the resting card r
 })
 
 test("only since the human last came in", () => {
-  const messages = [human("Set Lubos up."), say(`First try.\n\n${fence(STEPS)}`), human("That failed, try again."), say(`Second try.\n\n${fence(STEPS)}`), wake("✅"), say(fence(STEPS))]
+  const messages = [human("Set Avery up."), say(`First try.\n\n${fence(STEPS)}`), human("That failed, try again."), say(`Second try.\n\n${fence(STEPS)}`), wake("✅"), say(fence(STEPS))]
   assert.deepEqual([...restatedByRestingCard(messages, 5, parsed(STEPS))], [3])
 })
 
@@ -151,7 +151,7 @@ test("a snoozed thread draws a pasted-back fence once, in place of the resting c
 })
 
 test("historical stretches deduplicate repeated same-stretch steps cards too, while preserving copies across human turns", () => {
-  const MORE_STEPS = "title: Add Lubos\nsteps:\n  - In Justworks, add Lubos Venntures Limited as an international contractor.\n  - Send the welcome email."
+  const MORE_STEPS = "title: Add Avery\nsteps:\n  - In Justworks, add Avery Studio Limited as an international contractor.\n  - Send the welcome email."
   // Two identical steps fences in an older stretch (only a wake between them), then the human replied:
   // the first sign-off keeps the card and the post-wake repeat is hidden.
   const sameStretch = [
@@ -159,7 +159,7 @@ test("historical stretches deduplicate repeated same-stretch steps cards too, wh
     { ...say(`Landed.\n\n${fence(STEPS)}`), signOff: true },
     wake("CI passed"),
     { ...say(fence(STEPS)), signOff: true },
-    { role: "user", text: "Done 1 of 1:\n- [x] Add Lubos in Justworks." },
+    { role: "user", text: "Done 1 of 1:\n- [x] Add Avery in Justworks." },
     { ...say("Got it."), signOff: true },
   ]
   assert.deepEqual([...restingStatement(sameStretch, 5, undefined, false).restated], [3])

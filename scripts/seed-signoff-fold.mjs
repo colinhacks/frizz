@@ -183,16 +183,16 @@ const stretch = (s, ask) => [
   const s = "f01dc0de-0000-4000-8000-000000000004"
   clock = 0
   const steps = fence("awaiting", [
-    "title: Add Lubos's company as a Justworks international contractor",
+    "title: Add Avery's company as a Justworks international contractor",
     "steps:",
-    "  - In [Justworks](https://secure.justworks.com/), add Lubos Venntures Limited as an international contractor.",
+    "  - In [Justworks](https://secure.justworks.com/), add Avery Studio Limited as an international contractor.",
     "",
     "    | Field | Value |",
     "    |---|---|",
-    "    | Contractor | Lubos Venntures Limited |",
-    "    | Pay | $7,083.33 a month |",
+    "    | Contractor | Avery Studio Limited |",
+    "    | Pay | $4,000.00 a month |",
     "---",
-    "Justworks emails Lubos to enter his own payment details.",
+    "Justworks emails Avery to enter his own payment details.",
   ].join("\n"))
   const quiet = (sid, calls, step) => {
     const id = `m${ids++}`
@@ -201,7 +201,7 @@ const stretch = (s, ask) => [
       ...calls.map((_, i) => ({ type: "user", timestamp: at(0.1), sessionId: sid, message: { role: "user", content: [{ type: "tool_result", tool_use_id: `${id}-t${i}`, content: "ok" }] } })),
     ]
   }
-  const writeUp = (sid) => restOn(sid, `Justworks stays. The one thing left is getting the two contractors set up in Justworks.\n\n- **Lubos** is next: add his company as an international contractor (step below).\n- **Notes:** \`payroll/notes.md\` records the decision.\n\n${steps}`, 2)
+  const writeUp = (sid) => restOn(sid, `Justworks stays. The one thing left is getting the two contractors set up in Justworks.\n\n- **Avery** is next: add his company as an international contractor (step below).\n- **Notes:** \`payroll/notes.md\` records the decision.\n\n${steps}`, 2)
   const pasteBack = (sid) => [
     ...wake(sid, shellDoneMessage({ taskId: "b2c4e6g8i", label: "Re-checking the contractor notes", status: "completed" }), 1),
     ...narrate(sid, "Checking the notes once more.", [bash("rg -n Mercury people", "Checking the notes for Mercury")], 1),
@@ -211,16 +211,16 @@ const stretch = (s, ask) => [
     const q = "f01dc0de-0000-4000-8000-000000000005"
     write("fold-restated-quiet", q, "Stay on Justworks, tool calls only before the write-up", [
       ...human(q, "Stay on Justworks, and pay the two contractors through it.", 1),
-      ...quiet(q, [read("people/lubos/offer.md"), edit("payroll/notes.md")], 2),
+      ...quiet(q, [read("people/avery/offer.md"), edit("payroll/notes.md")], 2),
       ...writeUp(q),
       ...pasteBack(q),
     ])
   }
   write("fold-restated", s, "Stay on Justworks; pay the contractors through it", [
     ...human(s, "Stay on Justworks, and pay the two contractors through it.", 1),
-    ...narrate(s, "Reading the offer letter for the contractor details.", [read("people/lubos/offer.md")], 2),
+    ...narrate(s, "Reading the offer letter for the contractor details.", [read("people/avery/offer.md")], 2),
     ...narrate(s, "Updating the payroll notes.", [edit("payroll/notes.md")], 2),
-    ...restOn(s, `Justworks stays. The one thing left is getting the two contractors set up in Justworks.\n\n- **Lubos** is next: add his company as an international contractor (step below).\n- **Notes:** \`payroll/notes.md\` records the decision.\n\n${steps}`, 2),
+    ...restOn(s, `Justworks stays. The one thing left is getting the two contractors set up in Justworks.\n\n- **Avery** is next: add his company as an international contractor (step below).\n- **Notes:** \`payroll/notes.md\` records the decision.\n\n${steps}`, 2),
     ...wake(s, shellDoneMessage({ taskId: "b2c4e6g8i", label: "Re-checking the contractor notes", status: "completed" }), 1),
     ...narrate(s, "Checking the notes once more.", [bash("rg -n Mercury people", "Checking the notes for Mercury")], 1),
     ...restOn(s, steps, 1),
