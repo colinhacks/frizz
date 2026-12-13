@@ -33,7 +33,7 @@ import {
   normalizePublicOrigin,
 } from "@frizz/server/local-origin";
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress } from "@frizz/server/boot-progress";
-import { frizzPaths, launchHostDir, projectStateDir } from "@frizz/server/frizz-paths";
+import { frizzPaths, launchHostDir, projectStateDir, serverAddressPathForStateDir } from "@frizz/server/frizz-paths";
 import { claimIdentityPath, postQuantumSeedPath } from "./identity.ts";
 import {
   discoverProjectRoot,
@@ -111,6 +111,8 @@ export interface LauncherStatus {
   projectId?: string;
   projectDir?: string;
   artifactDigest?: string;
+  /** The server's boot, which its unscoped `/health` reports as `bootId`. Only the machine address record carries it. */
+  bootId?: string;
 }
 
 export interface FrizzHealth {
@@ -817,6 +819,25 @@ export function liveWorkspaceOwner(
       adapter
     )
   );
+}
+
+/**
+ * The live server this frizz root's machine address record (`<data>/server.lock`) names: the one server
+ * on the machine, whichever project it was launched from.
+ *
+ * A launch hosted on Frizz's own stand-in folder (hostWorkspace) is about no project, so it has no
+ * project to ask a port about, and it joined nothing: `frizz-dev` typed in $HOME, and every login
+ * service (which starts in $HOME), started a SECOND Frizz beside a board launched from a repository.
+ * The record is read from the state dir's own root, never homedir(), so a sandbox only ever finds its
+ * own server; a caller still checks that a port's `/health` reports this record's `bootId` before
+ * joining it.
+ */
+export function liveMachineServer(
+  stateDir: string,
+  adapter: ProcessPlatformAdapter = defaultProcessPlatformAdapter
+): LauncherStatus | null {
+  const status = parseStatusFile(serverAddressPathForStateDir(stateDir), null, undefined, adapter);
+  return status && typeof status.bootId === "string" && status.bootId ? status : null;
 }
 
 // A config validation failure deliberately leaves the prior healthy child serving while the durable

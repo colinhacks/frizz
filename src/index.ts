@@ -49,7 +49,10 @@ import {
   expectedOwnerHealth,
   FIRST_ARTIFACT_LAUNCH_LOCK_TIMEOUT_MS,
   helpText,
+  isHostWorkspace,
+  liveMachineServer,
   liveWorkspaceOwner,
+  readFrizzHealth,
   durableReexecArgs,
   adoptSandbox,
   cleanupSandbox,
@@ -819,8 +822,19 @@ function joinCandidatePorts(): number[] {
  * from ITS directory, which is exactly what the id and dir answer.
  */
 async function joinRunningFrizz(): Promise<
-  { port: number; slug: string } | undefined
+  { port: number; slug?: string } | undefined
 > {
+  // A launch about no project (hosted on Frizz's own folder) joins THE server, whichever project it
+  // was launched from: the one this frizz root's machine record names, proved by its boot id.
+  if (isHostWorkspace(workspace)) {
+    const machine = liveMachineServer(workspace.stateDir);
+    if (!machine) return undefined;
+    for (const port of joinCandidatePorts()) {
+      const health = await readFrizzHealth(port, fetch, JOIN_PROBE_TIMEOUT_MS);
+      if (health?.bootId === machine.bootId) return { port };
+    }
+    return undefined;
+  }
   const slug = ownSlug();
   if (!slug) return undefined;
   const target = workspaceLaunchTarget(workspace);
@@ -1155,7 +1169,7 @@ if (options.link) {
       // is the one the join path already knows how to get.
       const joined = await joinRunningFrizz();
       if (joined) {
-        console.log(`running: http://127.0.0.1:${joined.port}/project/${joined.slug}`);
+        console.log(`running: http://127.0.0.1:${joined.port}${joined.slug ? `/project/${joined.slug}` : "/"}`);
         console.log(`workspace: ${workspace.root}`);
         console.log(`served by the frizz running on this machine, which this project did not start`);
       } else console.log(`stopped: ${workspace.root}`);

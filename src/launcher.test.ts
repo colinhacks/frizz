@@ -37,6 +37,7 @@ import {
   probeBindPort,
   helpText,
   expectedOwnerHealth,
+  liveMachineServer,
   liveWorkspaceOwner,
   parseCliArgs,
   askLaunchRoute,
@@ -3056,5 +3057,27 @@ test("--stop and --status from a project served by a board launched elsewhere re
   } finally {
     host.dispose();
     rmSync(otherDir, { recursive: true, force: true });
+  }
+});
+
+test("liveMachineServer reads the frizz root's machine address record, live servers only", () => {
+  const data = mkdtempSync(join(tmpdir(), "frizz-machine-server-"));
+  try {
+    const stateDir = join(data, "projects", "host-id");
+    mkdirSync(stateDir, { recursive: true });
+    const record = join(data, "server.lock");
+    assert.equal(liveMachineServer(stateDir), null, "no record, no server");
+    writeFileSync(record, JSON.stringify({ pid: process.pid, port: 50123, bootId: "boot-a" }));
+    assert.equal(liveMachineServer(stateDir)?.bootId, "boot-a");
+    writeFileSync(record, JSON.stringify({ pid: process.pid, port: 50123 }));
+    assert.equal(liveMachineServer(stateDir), null, "a record with no boot id cannot prove a port is this server");
+    const dead = spawnChild(process.execPath, ["-e", ""]);
+    return once(dead, "exit").then(() => {
+      writeFileSync(record, JSON.stringify({ pid: dead.pid, port: 50123, bootId: "boot-b" }));
+      assert.equal(liveMachineServer(stateDir), null, "a dead publisher is no server");
+    }).finally(() => rmSync(data, { recursive: true, force: true }));
+  } catch (error) {
+    rmSync(data, { recursive: true, force: true });
+    throw error;
   }
 });
