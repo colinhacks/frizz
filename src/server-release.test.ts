@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
-  describeGenerationSweep, GENERATION_MIN_AGE_MS, npmServerPackageInstaller, prepareGenerationRuntimes, resolveNpmCli, runningCommands, serverGenerationLaunch,
+  describeGenerationSweep, GENERATION_MIN_AGE_MS, npmServerPackageInstaller, prepareGenerationRuntimes, resolveNpmCli, resumeProbation, runningCommands, serverGenerationLaunch,
   serverReleaseMinimum, serverReleaseSpec, ServerReleaseStore,
   validateServerGeneration, type ServerCompatibility, type ServerGeneration, type ServerPackageInstaller, type ServerReleaseSpec,
 } from "./server-release.ts";
@@ -660,4 +660,83 @@ test("a release that declares it downloads its runtimes ahead, reporting each st
   // Exiting cleanly without saying it finished is not success either.
   script(`emit({ type: "plan", runtimes: {} })`);
   await assert.rejects(prepareGenerationRuntimes(generation), /could not download its runtimes: exited with code 0/u);
+});
+
+test("a committed update's probation is saved beside the selection and read back only for that release", async (t) => {
+  const { store, installer, roots } = setup(t);
+  const old = await store.load();
+  store.commit(old);
+  const update = await store.prepare("1.1.0");
+  store.commit(update);
+  store.beginProbation(update, old, 1_000);
+  assert.equal(dirname(store.probation), dirname(store.selection));
+
+  // A launcher that starts again reads it from disk: a new store, as a new process has.
+  const again = new ServerReleaseStore(baseline, installer, roots);
+  const active = await again.load();
+  assert.equal(active.id, update.id);
+  const saved = again.savedProbation(active);
+  assert.deepEqual(saved && { id: saved.id, version: saved.version, startedAt: saved.startedAt, before: saved.before.id }, { id: update.id, version: "1.1.0", startedAt: 1_000, before: old.id });
+  assert.equal(saved!.before.entry, old.entry, "the release before is validated, ready to select again");
+
+  assert.equal(saved!.exits, 0);
+  again.saveProbationStops(update.id, 2);
+  again.saveProbationStops(old.id, 1);
+  assert.equal(again.savedProbation(active)?.exits, 2, "the stops counted so far, and only for this release");
+
+  assert.equal(again.savedProbation(old), undefined, "a probation for another release than the selected one is none");
+  again.endProbation(old.id);
+  assert.ok(again.savedProbation(active), "ending another release's probation leaves this one");
+  again.endProbation(update.id);
+  assert.equal(again.savedProbation(active), undefined);
+  assert.equal(existsSync(again.probation), false);
+});
+
+test("a probation whose release before it is gone, or whose file is unreadable, is no probation", async (t) => {
+  const { store } = setup(t);
+  const old = await store.load();
+  store.commit(old);
+  const update = await store.prepare("1.1.0");
+  store.commit(update);
+  store.beginProbation(update, old, 1_000);
+  rmSync(dirname(dirname(old.root)), { recursive: true, force: true });
+  assert.equal(store.savedProbation(update), undefined);
+
+  for (const text of ["{", "[]", JSON.stringify({ id: update.id, version: "1.1.0", startedAt: "soon", before: {} })]) {
+    writeFileSync(store.probation, text);
+    assert.equal(store.savedProbation(update), undefined, text);
+  }
+  const fresh = setup(t);
+  assert.equal(new ServerReleaseStore(baseline, fresh.installer, fresh.roots).savedProbation(update), undefined, "none saved at all");
+});
+
+test("a launcher resumes what is left of a probation, and nothing of one that has run out", () => {
+  const saved = { id: randomUUID(), version: "1.1.0", startedAt: 1_000_000, exits: 0, before: {} as ServerGeneration };
+  const minutes = 10 * 60_000;
+  assert.deepEqual(resumeProbation(saved, 1_000_000 + 4 * 60_000, minutes), { until: 1_000_000 + minutes });
+  assert.equal(resumeProbation(saved, 1_000_000 + minutes, minutes), undefined);
+  assert.equal(resumeProbation(saved, 1_000_000 + 2 * minutes, minutes), undefined);
+  assert.equal(resumeProbation(undefined, 1_000_000, minutes), undefined);
+  assert.equal(resumeProbation(saved, 1_000_000, 0), undefined, "a launcher with no probation resumes none");
+  // A clock set back since the update: the probation still lasts no longer than it would have from now.
+  assert.deepEqual(resumeProbation(saved, 500_000, minutes), { until: 500_000 + minutes });
+});
+
+test("a release a probation went back from stays rejected until a release at or past it is committed", async (t) => {
+  const { store, installer, roots } = setup(t);
+  assert.equal(store.rejectedVersion("1.0.0"), undefined);
+  store.reject("1.1.0");
+  assert.equal(new ServerReleaseStore(baseline, installer, roots).rejectedVersion("1.0.0"), "1.1.0");
+  store.reject("1.2.0");
+  assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "the release gone back from last");
+  assert.throws(() => store.reject("latest"));
+  assert.equal(store.rejectedVersion("1.3.0"), undefined, "a newer release serving is past it");
+  assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "but only committing it ends the rejection: that start may still fail");
+  store.endRejectionAt("1.1.0");
+  assert.equal(store.rejectedVersion("1.0.0"), "1.2.0", "an older commit leaves it");
+  store.endRejectionAt("1.2.0");
+  assert.equal(existsSync(store.rejection), false, "the rejected release itself committed ends it");
+  assert.equal(store.rejectedVersion("1.0.0"), undefined);
+  writeFileSync(store.rejection, "{");
+  assert.equal(store.rejectedVersion("1.0.0"), undefined);
 });
