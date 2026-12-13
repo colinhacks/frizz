@@ -133,14 +133,13 @@ export function loginEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platfo
   return platform === "win32" ? inherited : { ...inherited, BROWSER: "true" }
 }
 
-// The login runs in the home folder, not the folder Frizz was launched from: the credential is the
-// machine's, so no project's own CLI settings should shape the sign-in.
-const LOGIN_CWD = homedir()
+// The login runs where Frizz runs, as every CLI Frizz starts does, so the PATH and a relative path find
+// the same program they would for a thread. A home-folder working directory was tried and dropped
+// (colinhacks/frizz#286): it bought nothing, since the folder Frizz runs in is a project whose threads
+// already run these CLIs with this credential, and every relative path to the CLI then broke.
 
-/** A relative path to a CLI is relative to where Frizz runs, so it is anchored there before the child
- *  moves to the home folder: an explicit one before either provider's resolver reads it (Claude's would
- *  look for it under each PATH folder), and what a resolver found under a relative PATH folder after.
- *  A bare name is left for the PATH. */
+/** An explicit relative path to a CLI, made absolute before a resolver reads it: Claude's would look for
+ *  it under each PATH folder. A bare name is left for the PATH. */
 function anchorPath(path: string): string {
   return /[\\/]/u.test(path) && !isAbsolute(path) ? resolve(path) : path
 }
@@ -196,8 +195,8 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   }
 
   function startClaude(attempt: Attempt, claudeBin: string | undefined, env: NodeJS.ProcessEnv): void {
-    const child = spawn(anchorPath(resolveClaudeExecutableAbsolute(claudeBin, env)), ["auth", "login"], {
-      env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+    const child = spawn(resolveClaudeExecutableAbsolute(claudeBin, env), ["auth", "login"], {
+      env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
     let submitted = false
@@ -254,8 +253,8 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
 
   function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv): void {
     const codex = resolveCodexExecutable(codexBin, { env })
-    const child = spawn(anchorPath(codex.file), [...codex.args, "app-server"], {
-      env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+    const child = spawn(codex.file, [...codex.args, "app-server"], {
+      env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
     let loginId: string | undefined

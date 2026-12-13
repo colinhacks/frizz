@@ -283,20 +283,22 @@ test("an explicit relative path to either CLI is relative to where Frizz runs", 
 
 test("a CLI found under a relative PATH folder is relative to where Frizz runs", async (t) => {
   const f = fixture(t)
-  // The fakes' folder is on the PATH by its name alone, which only means it from the folder above it.
   const folder = dirname(f.codexBin)
-  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log, CODEX_HOME: f.codexHome, PATH: `${basename(folder)}${delimiter}${process.env.PATH}` } })
-  t.after(() => login.stop())
   const launchedFrom = process.cwd()
   t.after(() => process.chdir(launchedFrom))
-  process.chdir(dirname(folder))
-  const codex = login.start("codex", {})
-  const claude = login.start("claude", {})
-  // Each provider resolves its CLI once its runtime is ready, a tick later: stay put until both have.
-  const settled = await Promise.all([codex, claude].map(({ attemptId, backend }) =>
-    until(() => login.status(attemptId), (s) => s?.phase !== "starting", `the ${backend} address`)))
-  process.chdir(launchedFrom)
-  for (const s of settled) assert.equal(s?.phase, "waiting", `${s?.backend}: ${s?.detail}`)
+  // The fakes' folder on the PATH by its name alone, from the folder above it, and as `.` from itself.
+  for (const [entry, runFrom] of [[basename(folder), dirname(folder)], [".", folder]]) {
+    const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log, CODEX_HOME: f.codexHome, PATH: `${entry}${delimiter}${process.env.PATH}` } })
+    process.chdir(runFrom)
+    const codex = login.start("codex", {})
+    const claude = login.start("claude", {})
+    // Each provider resolves its CLI once its runtime is ready, a tick later: stay put until both have.
+    const settled = await Promise.all([codex, claude].map(({ attemptId, backend }) =>
+      until(() => login.status(attemptId), (s) => s?.phase !== "starting", `the ${backend} address`)))
+    process.chdir(launchedFrom)
+    login.stop()
+    for (const s of settled) assert.equal(s?.phase, "waiting", `PATH ${entry}, ${s?.backend}: ${s?.detail}`)
+  }
 })
 
 test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {
