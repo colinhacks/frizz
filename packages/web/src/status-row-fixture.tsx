@@ -27,7 +27,8 @@ import "./styles.css"
 //   ?state=longemail  — an account address past the popover's width, to check the truncation
 //   ?state=accounts       — an account helper's accounts under Claude's windows: the one in use, one spent on
 //                       its weekly and one on its 5h, one spent with no reading, one bound by a low weekly,
-//                       one with no 5h reading, one that needs a sign-in, and an address long enough to truncate
+//                       one with no 5h reading, one whose plan has no 5h limit, one that needs a sign-in, and an
+//                       address long enough to truncate
 //   ?view=settings    — the phone Settings Usage group (the same card, at the phone scale) in place of the row
 //   ?identity=loading|unavailable|gitlab|local|console
 //                                  — gitlab: an owner/repo label with NO githubRepo (a non-GitHub
@@ -86,6 +87,7 @@ const quota =
               { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 82) },
               { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45) },
               { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12).slice(1) },
+              { id: "h", label: "team@example.com", state: "ok", unlimited: ["5h"], windows: windows(0, 30).slice(1) },
               { id: "g", label: "paused@example.com", state: "spent", windows: [] },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
             ],
