@@ -16,6 +16,12 @@ export const SHARE_ROUTE = /^\/s\/([A-Za-z0-9_-]{43})$/
  */
 export const LAUNCHER_SHARES_ENV = "FRIZZ_LAUNCHER_SHARES"
 
+/**
+ * The launcher's word to its server, over the child's IPC channel, of the public address it serves:
+ * `{ type, origin: string | null }`, at the server's ready and at every change (share-origin.ts).
+ */
+export const PUBLIC_ORIGIN_MESSAGE = "frizz-public-origin"
+
 /** The token a request's path carries, or undefined when the path is not a share link. */
 export function shareTokenOf(url: string | undefined): string | undefined {
   const path = (url ?? "/").split("?", 1)[0] ?? ""

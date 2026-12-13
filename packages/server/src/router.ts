@@ -347,7 +347,8 @@ import { claudeModelStanding, claudeModelUpgradeBlock, claudeModelUpgradeDue, cl
 import { log as frizzLog } from "./logging.ts"
 import { accessOf, audited, currentRequestOrigin, recordAudit, settingsChange, textDigest, type AuditAction, type AuditFields } from "./audit.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
-import { boardPublicOrigin, fileShareDirectory, launcherForwardsShares, shareablePath, sharesPathForStateDir } from "./share-links.ts"
+import { fileShareDirectory, launcherForwardsShares, shareablePath, sharesPathForStateDir } from "./share-links.ts"
+import { launcherPublicOrigin } from "./share-origin.ts"
 import { codexSandbox } from "./backend/codex.ts"
 import { liveBrokerRecords } from "./backend/claude-broker-host.ts"
 import { hibernationVerdict } from "./thread-hibernation.ts"
@@ -5865,8 +5866,11 @@ export function createRouter(ctx: AppContext) {
               "the human stops Frizz and runs `npx frizz` again (or `npm i -g frizz@latest` for a global install).",
             )
           }
-          const origin = boardPublicOrigin(ctx.project.stateDir)
-          if (!origin) throw new RpcRefusal("this board has no public address (turn on the Frizz relay or a tunnel), so a link would open nothing")
+          // The address the launcher is serving right now, never only the saved one: a name it could not
+          // bring up is still in `cloud.json`.
+          const origin = launcherPublicOrigin()
+          if (origin === undefined) throw new RpcRefusal("Frizz's launcher has not said yet which public address it serves: try again in a moment")
+          if (origin === null) throw new RpcRefusal("this board has no public address (turn on the Frizz relay or a tunnel), so a link would open nothing")
           const shareable = shareablePath(input.path, remoteProjectDirs(ctx.project.dir))
           if ("error" in shareable) throw new RpcRefusal(shareable.error)
           let minted

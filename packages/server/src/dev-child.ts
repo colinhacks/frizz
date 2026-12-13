@@ -16,6 +16,7 @@ import { ShutdownTimeoutError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { sessionEpochLogLine } from "./access-codes.ts"
 import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
+import { receiveLauncherMessage } from "./share-origin.ts"
 
 // A control-plane child that dies must leave its reason in the run log, not only on a terminal the
 // launcher may have already repainted past. Its stdio is still inherited, so an uncaught stack would
@@ -80,6 +81,8 @@ process.once("disconnect", () => {
   process.exit(0)
 })
 if (typeof process.send === "function" && !process.connected) process.exit(1)
+// What the launcher says of itself: the public address a share link is minted on (share-origin.ts).
+process.on("message", receiveLauncherMessage)
 
 try {
   const target = projectLaunchTargetFromEnvironment(process.env)

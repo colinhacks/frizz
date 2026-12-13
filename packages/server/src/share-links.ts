@@ -21,8 +21,9 @@ import { shareGonePage } from "./supervisor-pages.ts"
 //
 //   · THE SERVER KEEPS ALL OF IT. The links, the rule for what may be shared, and the serving live here, so
 //     they ship with `frizz-server` and change with an ordinary update. The launcher, which ships with the
-//     `frizz` shell, knows only which path is a share link. A launcher older than share links sets no
-//     LAUNCHER_SHARES_ENV, and this server then mints nothing, since a visitor could never reach it.
+//     `frizz` shell, knows only which path is a share link, and tells this server the public address it
+//     serves (share-origin.ts). A launcher older than share links sets no LAUNCHER_SHARES_ENV, and this
+//     server then mints nothing, since a visitor could never reach it.
 //   · THE TOKEN IS THE WHOLE CREDENTIAL. 32 random bytes; the file on disk keeps only its SHA-256, so a
 //     copy of `shares.json` opens nothing. A link is never printed twice: lose it and mint another.
 //   · ONE FILE, BY ITS REAL PATH. The record names the file as it really was when minted. A link to a file
@@ -180,33 +181,6 @@ export function fileShareDirectory(path: string, now: () => number = Date.now): 
   return shareDirectory(load, (next) => writePrivateAtomic(path, JSON.stringify(next)), now)
 }
 
-/** RFC 1123, at least two labels: the shell's own test of a `cloud.json` hostname (src/cloud.ts isValidHostname). */
-function validHostname(host: string): boolean {
-  if (!host || host.length > 253 || !host.includes(".")) return false
-  return host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
-}
-
-/**
- * The board's public address, `https://<hostname>`, from the `cloud.json` beside `server.lock`, or
- * undefined when it has none. The launcher writes that file before it serves the name and deletes it when
- * remote access is turned off (src/remote-controller.ts), and the address it serves is always
- * `https://<hostname>`. Read here rather than asked of the launcher, so a server needs nothing new from a
- * shell to know it.
- */
-export function boardPublicOrigin(stateDir: string): string | undefined {
-  try {
-    const config = JSON.parse(readFileSync(join(dirname(dirname(stateDir)), "cloud.json"), "utf8")) as Record<string, unknown> | null
-    if (!config || typeof config.hostname !== "string" || !validHostname(config.hostname)) return undefined
-    // The shell's reading (src/cloud.ts parseCloudConfig): a name with nothing serving it is no setup.
-    const served = (typeof config.claim === "string" && config.claim !== "")
-      || (typeof config.tunnel === "string" && config.tunnel !== "")
-      || config.serve === "external"
-    return served ? `https://${config.hostname.toLowerCase()}` : undefined
-  } catch {
-    return undefined
-  }
-}
-
 /** Whether the launcher in front of this server passes `/s/<token>` through to it (share-route.ts). */
 export function launcherForwardsShares(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[LAUNCHER_SHARES_ENV] === "1"
@@ -252,9 +226,15 @@ export function shareablePath(rawPath: string, projectDirs: readonly string[]): 
  * still slip past, about once in 20,000 opens, and only for a process that can write in the project, which
  * could as well copy any file it reads there and share the copy.
  */
-export function openShare(record: ShareRecord, projectDirs: readonly string[]): { file: ServedLocalFile; fd: number } | undefined {
+export function openShare(
+  record: ShareRecord,
+  projectDirs: readonly string[],
+  /** Test seam: runs between the path check and the open, where a swapped file would slip in. */
+  beforeOpen?: () => void,
+): { file: ServedLocalFile; fd: number } | undefined {
   const checked = shareablePath(record.path, projectDirs)
   if (!("path" in checked) || checked.path !== record.path) return undefined
+  beforeOpen?.()
   let fd: number
   try {
     fd = openSync(checked.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))

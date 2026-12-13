@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { chmodSync, closeSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs"
 import { createServer, request, type IncomingHttpHeaders } from "node:http"
 import type { AddressInfo } from "node:net"
@@ -10,8 +11,9 @@ import type { AuditRecord } from "./audit.ts"
 import type { AppContext } from "./context.ts"
 import { HTML_PAGE_CSP } from "./local-file.ts"
 import { createRouter } from "./router.ts"
-import { boardPublicOrigin, fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, serveShare, SHARE_PAGE_CSP, shareablePath, sharesPathForStateDir, type ShareRecord } from "./share-links.ts"
-import { LAUNCHER_SHARES_ENV, shareTokenOf } from "./share-route.ts"
+import { fileShareDirectory, MAX_SHARE_TTL_MS, memoryShareDirectory, openShare, serveShare, SHARE_PAGE_CSP, shareablePath, sharesPathForStateDir, type ShareRecord } from "./share-links.ts"
+import { launcherPublicOrigin, receiveLauncherMessage, setLauncherPublicOrigin } from "./share-origin.ts"
+import { LAUNCHER_SHARES_ENV, PUBLIC_ORIGIN_MESSAGE, shareTokenOf } from "./share-route.ts"
 import { createStorage } from "./storage.ts"
 
 const HOUR = 60 * 60_000
@@ -176,6 +178,41 @@ test("a link stops opening its file once the file is gone or its path leads some
   }
 })
 
+test("a file swapped for a symlink between the check and the open is never served", () => {
+  const h = home()
+  try {
+    const page = h.file("plans/proto.html", "<h1>v1</h1>")
+    const key = h.file(".ssh/id_ed25519", "SECRET")
+    const record: ShareRecord = { ...memoryShareDirectory().mint(page, HOUR), tokenHash: "" }
+    assert.equal(openShare(record, [h.dir], () => { unlinkSync(page); symlinkSync(key, page) }), undefined)
+  } finally {
+    h.done()
+  }
+})
+
+test("a FIFO swapped in at the open does not hold the server", { skip: process.platform === "win32" }, async () => {
+  const h = home()
+  // A writer arrives after two seconds, so an open that waits for one fails this test rather than hanging it.
+  let writer: ChildProcess | undefined
+  try {
+    const page = h.file("plans/proto.html", "<h1>v1</h1>")
+    const record: ShareRecord = { ...memoryShareDirectory().mint(page, HOUR), tokenHash: "" }
+    let swapped = 0
+    const opened = openShare(record, [h.dir], () => {
+      unlinkSync(page)
+      spawnSync("mkfifo", [page])
+      writer = spawn("sh", ["-c", `sleep 2; exec 3>"$0"`, page], { stdio: "ignore" })
+      swapped = Date.now()
+    })
+    const waited = Date.now() - swapped
+    assert.equal(opened, undefined)
+    assert.ok(waited < 1_000, `the open waited ${waited}ms on the FIFO`)
+  } finally {
+    writer?.kill()
+    h.done()
+  }
+})
+
 test("a shared page loads nothing from the network, unlike the board's own preview of it", () => {
   assert.match(HTML_PAGE_CSP, /default-src https:/, "the board's preview allows a CDN; if that changed, this test is out of date")
   assert.doesNotMatch(SHARE_PAGE_CSP, /https:|http:|\*/)
@@ -185,34 +222,19 @@ test("a shared page loads nothing from the network, unlike the board's own previ
   assert.match(SHARE_PAGE_CSP, /default-src data: blob: 'unsafe-inline' 'unsafe-eval'/)
 })
 
-test("the public address is the one cloud.json beside server.lock names, and only while something serves it", () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "share-cloud-")))
+test("the list is one file for the machine, and a new link points where the launcher last said it serves", () => {
+  assert.equal(sharesPathForStateDir(join("/data", "projects", "p1")), join("/data", "shares.json"))
   try {
-    const stateDir = join(root, "projects", "p1")
-    assert.equal(sharesPathForStateDir(stateDir), join(root, "shares.json"))
-    const write = (value: unknown) => writeFileSync(join(root, "cloud.json"), JSON.stringify(value))
-    assert.equal(boardPublicOrigin(stateDir), undefined, "no file")
-    write({ hostname: "Colin.frizz.sh", claim: "colin", serve: "relay" })
-    assert.equal(boardPublicOrigin(stateDir), "https://colin.frizz.sh")
-    write({ hostname: "board.example.com", tunnel: "board" })
-    assert.equal(boardPublicOrigin(stateDir), "https://board.example.com")
-    write({ hostname: "mac.tail1234.ts.net", serve: "external", provider: "tailscale" })
-    assert.equal(boardPublicOrigin(stateDir), "https://mac.tail1234.ts.net")
-    for (const unusable of [
-      { hostname: "colin.frizz.sh" },
-      { hostname: "localhost", serve: "external" },
-      { hostname: "evil.example/path", serve: "external" },
-      { hostname: "user@evil.example", serve: "external" },
-      { hostname: 42, serve: "external" },
-      null,
-    ]) {
-      write(unusable)
-      assert.equal(boardPublicOrigin(stateDir), undefined, JSON.stringify(unusable))
-    }
-    writeFileSync(join(root, "cloud.json"), "{not json")
-    assert.equal(boardPublicOrigin(stateDir), undefined)
+    assert.equal(launcherPublicOrigin(), undefined, "nothing said yet")
+    receiveLauncherMessage({ type: PUBLIC_ORIGIN_MESSAGE, origin: "https://colin.frizz.sh" })
+    assert.equal(launcherPublicOrigin(), "https://colin.frizz.sh")
+    receiveLauncherMessage({ type: "something-else", origin: "https://elsewhere.example" })
+    receiveLauncherMessage(null)
+    assert.equal(launcherPublicOrigin(), "https://colin.frizz.sh", "only its own message")
+    receiveLauncherMessage({ type: PUBLIC_ORIGIN_MESSAGE, origin: null })
+    assert.equal(launcherPublicOrigin(), null, "remote access turned off, or a name that never came up")
   } finally {
-    rmSync(root, { recursive: true, force: true })
+    setLauncherPublicOrigin(undefined)
   }
 })
 
@@ -297,14 +319,19 @@ test("only this machine's server mints a link, on the board's public address, be
   const before = process.env[LAUNCHER_SHARES_ENV]
   try {
     delete process.env[LAUNCHER_SHARES_ENV]
-    writeFileSync(join(root, "data", "cloud.json"), JSON.stringify({ hostname: "colin.frizz.sh", claim: "colin", serve: "relay" }))
+    setLauncherPublicOrigin("https://colin.frizz.sh")
     await assert.rejects(mint(page), RpcRefusal, "a launcher from before share links would never let a visitor through")
 
     process.env[LAUNCHER_SHARES_ENV] = "1"
-    rmSync(join(root, "data", "cloud.json"))
+    setLauncherPublicOrigin(undefined)
+    await assert.rejects(mint(page), RpcRefusal, "the launcher has not said yet which address it serves")
+    // A saved name the launcher could not bring up is not an address: only what it says it serves counts.
+    writeFileSync(join(root, "data", "cloud.json"), JSON.stringify({ hostname: "taken.frizz.sh", claim: "taken", serve: "relay" }))
+    setLauncherPublicOrigin(null)
     await assert.rejects(mint(page), RpcRefusal, "no public address, so a link would open nothing")
+    assert.deepEqual((await router.listShares.handler({ input: {} })).shares, [], "a refused mint saves nothing")
 
-    writeFileSync(join(root, "data", "cloud.json"), JSON.stringify({ hostname: "colin.frizz.sh", claim: "colin", serve: "relay" }))
+    setLauncherPublicOrigin("https://colin.frizz.sh")
     const minted = await mint(page)
     assert.match(minted.url, /^https:\/\/colin\.frizz\.sh\/s\/[A-Za-z0-9_-]{43}$/)
     assert.equal(minted.path, page)
@@ -321,6 +348,7 @@ test("only this machine's server mints a link, on the board's public address, be
   } finally {
     if (before === undefined) delete process.env[LAUNCHER_SHARES_ENV]
     else process.env[LAUNCHER_SHARES_ENV] = before
+    setLauncherPublicOrigin(undefined)
     storage.close()
     rmSync(root, { recursive: true, force: true })
   }
