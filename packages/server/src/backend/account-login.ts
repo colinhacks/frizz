@@ -137,11 +137,12 @@ export function loginEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platfo
 // machine's, so no project's own CLI settings should shape the sign-in.
 const LOGIN_CWD = homedir()
 
-/** An explicit relative path to a CLI is relative to where Frizz runs: anchored here, before either
- *  provider's resolver reads it (Claude's would look for it under each PATH folder) or the child moves
- *  to the home folder. A bare name is left for the PATH. */
-function anchorExplicitPath(bin: string | undefined): string | undefined {
-  return bin && /[\\/]/u.test(bin) && !isAbsolute(bin) ? resolve(bin) : bin
+/** A relative path to a CLI is relative to where Frizz runs, so it is anchored there before the child
+ *  moves to the home folder: an explicit one before either provider's resolver reads it (Claude's would
+ *  look for it under each PATH folder), and what a resolver found under a relative PATH folder after.
+ *  A bare name is left for the PATH. */
+function anchorPath(path: string): string {
+  return /[\\/]/u.test(path) && !isAbsolute(path) ? resolve(path) : path
 }
 
 export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
@@ -195,7 +196,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   }
 
   function startClaude(attempt: Attempt, claudeBin: string | undefined, env: NodeJS.ProcessEnv): void {
-    const child = spawn(resolveClaudeExecutableAbsolute(claudeBin, env), ["auth", "login"], {
+    const child = spawn(anchorPath(resolveClaudeExecutableAbsolute(claudeBin, env)), ["auth", "login"], {
       env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
@@ -253,7 +254,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
 
   function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv): void {
     const codex = resolveCodexExecutable(codexBin, { env })
-    const child = spawn(codex.file, [...codex.args, "app-server"], {
+    const child = spawn(anchorPath(codex.file), [...codex.args, "app-server"], {
       env: loginEnvironment(env, platform), cwd: LOGIN_CWD, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
     })
     attempt.child = child
@@ -366,8 +367,8 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       attempt.timer = setTimeout(() => settle(attempt, "failed", "The sign-in timed out. Start again."), lifetimeMs)
       attempt.timer.unref?.()
       const env = deps.env ?? process.env
-      const claudeBin = anchorExplicitPath(bins.claudeBin)
-      const codexBin = anchorExplicitPath(bins.codexBin)
+      const claudeBin = bins.claudeBin && anchorPath(bins.claudeBin)
+      const codexBin = bins.codexBin && anchorPath(bins.codexBin)
       // A machine signed out of a provider usually has not downloaded its runtime yet: boot defers the
       // pin until the first thread needs it (runtime-deferral.ts), and the bin it hands out is where the
       // pin WILL land. The card opens before any dispatch, so it brings the runtime down itself, sharing
