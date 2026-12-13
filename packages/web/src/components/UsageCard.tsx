@@ -7,6 +7,7 @@ import { useBoardThreads } from "../hooks.ts"
 import { HEALTHY_MIN, gaugeWindow, modelFamily, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { useGlide } from "../lib/glide.ts"
+import { formatFixedDuration } from "../lib/durationLabels.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import {
   antigravityQuery, authQuery, lastUsedIn, mergeUse, opencodeQuery, quotaQuery, rememberUse, usageProviderOf, usageProviders,
@@ -21,7 +22,7 @@ import { ProviderMark } from "./ProviderMark.tsx"
 //
 // Each block leads with the harness name and its mark right after it, with the short plan name ("Ultra",
 // "Max", "Pro") tucked into a subtle pill in the upper right. Each window is one aligned tabular row —
-// label, inline micro-bar, remaining percent, reset time — so every column lines up vertically and the
+// label, inline micro-bar, remaining percent, time until reset — so every column lines up vertically and the
 // active chat's provider carries clear visual priority over inactive providers below it. The bar and the
 // number turn amber when a window runs low and red when it is nearly empty (lib/quotaGauge.ts HEALTHY_MIN).
 // OpenCode reports no limits, so its block is a bill: today's cost and tokens (backend/opencode-usage.ts).
@@ -328,19 +329,27 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  * when a weekly cap fell to 25%, with nothing on screen saying why, and the other window could not be read.
  * The one in use is in full foreground with a tick in the last column, and the helper's reason for an account
  * it cannot use rides the address's title.
+ *
+ * RESETS (2026-12-13): a column after the windows says how long until each account's bright window, the one
+ * that stops it first, resets: `45m`, `2d 5h`. Until then a reset was only in a cell's tooltip, which a phone
+ * never shows, so "when is this spent account back?" had no answer there. It is a countdown in the house
+ * grammar, not a clock time or a weekday (maintainer: "Don't say resets weekly Friday. Just say resets in
+ * 2d 5h"); the clock time rides the cell's title. One column, not a reset under every number: those drafts
+ * read as too busy, and the popover widens to make room instead.
  */
 function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
+  const now = useNowMs()
   const read = list.accounts.map((account) => accountCells(account.windows, family))
   // A column no account reports is left out (a provider with no weekly cap); with none reported yet, both stay,
   // each row a dash, so the list keeps its shape until the first reading lands.
   const reported = ACCOUNT_COLUMNS.filter((c) => read.some((cells) => cells[c.span]))
   const columns = reported.length > 0 ? reported : ACCOUNT_COLUMNS
-  const span = columns.length + 2
-  // The address, one column per window, the tick: shared by the heading and every row through subgrid, so each
+  const span = columns.length + 3
+  // The address, one column per window, the resets, the tick: shared by the heading and every row through subgrid, so each
   // reading lines up under its label and a long address truncates at the first reading's column.
   // Each reading column is as wide as its widest entry, no wider: a fixed minimum took the width from the address
   // column, and at 320px a phone truncated addresses that fit beside one reading.
-  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length}, max-content) 0.75em` }
+  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length + 1}, max-content) 0.75em` }
   const all = { gridColumn: `span ${span}` }
   return (
     <div data-helper-accounts={list.helper} className={`mt-2.5 grid gap-x-1.5 border-t border-border pt-2 ${scale.row}`} style={grid}>
@@ -352,6 +361,7 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
       <div className="mb-1 grid grid-cols-subgrid items-baseline font-medium text-muted" style={all}>
         <span>Accounts</span>
         {columns.map((c) => <span key={c.span} data-helper-column={c.span} className="justify-self-end whitespace-nowrap pl-1.5">{c.label}</span>)}
+        <span data-helper-column="resets" className="justify-self-end whitespace-nowrap pl-3">Resets</span>
       </div>
       <ul className={`m-0 grid list-none grid-cols-subgrid p-0 ${scale.gap === "gap-1.5" ? "gap-y-1" : "gap-y-1.5"}`} style={all}>
         {list.accounts.map((account, i) => {
@@ -385,6 +395,16 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
                     <span className={account.state === "needs-login" || account.state === "error" ? "text-danger" : "text-muted"}>{ACCOUNT_STATE_WORDS[account.state as Exclude<HelperAccount["state"], "ok">]}</span>
                   </span>
                 )}
+              {(() => {
+                // Only beside numbers: an account with nothing read has no window to count down.
+                const until = numbers && binding ? resetIn(binding, now) : ""
+                const at = until && binding ? resetText(binding) : null
+                return (
+                  <span data-helper-reset="" className="justify-self-end whitespace-nowrap pl-3 tabular-nums text-muted" title={at ? `${binding!.label} resets ${at}` : undefined}>
+                    {until}
+                  </span>
+                )
+              })()}
               {/* lucide's check paints x 3–21 and y 5–18 of its 24: the -0.125em and the 0.75em column put its
                   ink's right edge on the block's and leave the gap to the reading at the column gap, and the
                   cap-band offset gains 0.02em because the ink sits that far above the box's center. Measured in sans,
@@ -420,7 +440,8 @@ function WindowRow({ window: w, account, current, emphasized, inactive, scale }:
   const identity = `${account}:${w.key}`
   const shown = useGlide(left, identity)
   const shownPct = Math.round(shown)
-  const reset = resetText(w)
+  const until = resetIn(w, useNowMs())
+  const reset = until ? resetText(w) : null
   const tone = shownPct <= 8 ? "danger" : shownPct <= HEALTHY_MIN ? "accent" : undefined
   return (
     <li data-quota-window-row={w.key} className={`col-span-4 grid grid-cols-subgrid items-center ${scale.row}`}>
@@ -457,7 +478,7 @@ function WindowRow({ window: w, account, current, emphasized, inactive, scale }:
         {shownPct}%
       </span>
       <span className={`truncate text-right tabular-nums text-muted ${scale.reset}`} title={reset ? `Resets ${reset}` : undefined}>
-        {reset ?? <span className="opacity-45" aria-hidden>—</span>}
+        {until || <span className="opacity-45" aria-hidden>—</span>}
       </span>
     </li>
   )
@@ -521,7 +542,7 @@ function Placeholder({ rows, bar = true, note = false, scale }: { rows: number; 
           <span className="rounded bg-border text-transparent">Weekly</span>
           <span className="block h-1 rounded-full bg-border" />
           <span className="rounded bg-border text-right text-transparent">00%</span>
-          <span className={`rounded bg-border text-right text-transparent ${scale.reset}`}>0:00pm</span>
+          <span className={`rounded bg-border text-right text-transparent ${scale.reset}`}>0d 00h</span>
         </div>
       ))}
       {note && <div aria-hidden className={`col-span-4 ${scale.note}`}>{"\u00a0"}</div>}
@@ -612,6 +633,14 @@ export function tokens(n: number): string {
 
 function trim(n: number): string {
   return n >= 100 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, "")
+}
+
+/** How long until `w` resets, in the house grammar (`45m`, `2d 5h`), or "" with no reset ahead of `nowMs`. This
+ *  is what the card SHOWS (2026-12-13); the clock time below rides the reading's title. */
+export function resetIn(w: QuotaWindow, nowMs: number): string {
+  if (!w.resetsAt) return ""
+  const ms = w.resetsAt * 1000 - nowMs
+  return ms > 0 ? formatFixedDuration(ms) : ""
 }
 
 // A short reset label from a unix-seconds instant: "3:40pm" if within a day, else a weekday ("Thu"). A reset

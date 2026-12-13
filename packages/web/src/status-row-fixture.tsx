@@ -48,10 +48,12 @@ const params = new URLSearchParams(window.location.search)
 const state = params.get("state") ?? "healthy"
 const nowSeconds = Math.floor(Date.now() / 1000)
 
-function windows(fiveHourUsed: number, weeklyUsed: number, opusUsed?: number) {
+// `fiveHours` and `weekDays` put each window's reset that far out, so the account list's Resets column reads
+// differently per account, as it would across real sign-ins.
+function windows(fiveHourUsed: number, weeklyUsed: number, opusUsed?: number, fiveHours = 2, weekDays = 3) {
   return [
-    { key: "5h", label: "5h", usedPercent: fiveHourUsed, resetsAt: nowSeconds + 2 * 3600 },
-    { key: "weekly", label: "Weekly", usedPercent: weeklyUsed, resetsAt: nowSeconds + 3 * 86400 },
+    { key: "5h", label: "5h", usedPercent: fiveHourUsed, resetsAt: nowSeconds + Math.round(fiveHours * 3600) },
+    { key: "weekly", label: "Weekly", usedPercent: weeklyUsed, resetsAt: nowSeconds + Math.round(weekDays * 86400) },
     ...(opusUsed === undefined ? [] : [{ key: "weekly-opus", label: "Weekly (Opus)", usedPercent: opusUsed, resetsAt: nowSeconds + 3 * 86400 }]),
   ]
 }
@@ -76,16 +78,16 @@ const quota =
     : state === "accounts"
     ? {
         claude: {
-          status: "ok", planType: "max", windows: windows(17, 38),
+          status: "ok", planType: "max", windows: windows(17, 38, undefined, 1.25, 4.2),
           helperAccounts: {
             helper: "accounts-helper",
             active: "b",
             accounts: [
-              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100) },
-              { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38) },
-              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 82) },
-              { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45) },
-              { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12).slice(1) },
+              { id: "a", label: "personal@example.com", state: "spent", detail: "weekly 100%", windows: windows(60, 100, undefined, 3.5, 1.3) },
+              { id: "b", label: "work@example.com", state: "ok", windows: windows(17, 38, undefined, 1.25, 4.2) },
+              { id: "c", label: "a-long-address-to-show-truncation@example.com", state: "ok", windows: windows(4, 82, undefined, 4.5, 5.9) },
+              { id: "f", label: "burst@example.com", state: "spent", detail: "5h 100%", windows: windows(100, 45, undefined, 0.75, 2.4) },
+              { id: "e", label: "new@example.com", state: "ok", windows: windows(0, 12, undefined, 2, 5.1).slice(1) },
               { id: "g", label: "paused@example.com", state: "spent", windows: [] },
               { id: "d", label: "old@example.com", state: "needs-login", detail: "refresh token rejected", windows: [] },
             ],
