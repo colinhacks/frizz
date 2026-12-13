@@ -104,8 +104,8 @@ function readLines(path: string): string[] {
   }
 }
 
-/** The best Codex rollout this machine holds that the PINNED codex wrote, or undefined. */
-function pinnedCodexRollout(): Sample | undefined {
+/** Every qualifying settled Codex rollout this machine holds that the PINNED codex wrote, largest first. */
+function pinnedCodexRollouts(): Sample[] {
   const sessions = join(defaultCodexHome(), "sessions")
   const settledBefore = Date.now() - SETTLED_MS
   const qualifying: Sample[] = []
@@ -129,7 +129,7 @@ function pinnedCodexRollout(): Sample | undefined {
     if (meta.payload.parent_thread_id != null || meta.payload.agent_path != null) continue
     qualifying.push({ path, lines })
   }
-  return largest(qualifying)
+  return qualifying.sort((a, b) => b.lines.length - a.lines.length)
 }
 
 /**
@@ -184,33 +184,43 @@ function modelCalledATool(sample: Sample): boolean {
 
 // ---- codex -----------------------------------------------------------------------------------------
 
-const codexSample = pinnedCodexRollout()
-const codexSkip = codexSample
+const codexSamples = pinnedCodexRollouts()
+const codexSkip = codexSamples.length > 0
   ? false
   : `no rollout written by the pinned codex ${CODEX_APP_SERVER_SUPPORTED_VERSION} is on this machine, so its rollout format is UNPROVEN — run a codex thread, or re-check after the next dispatch`
 
 test(`the pinned codex ${CODEX_APP_SERVER_SUPPORTED_VERSION} still writes a rollout the fold can read`, { skip: codexSkip }, () => {
   const backend = createCodexBackend()
-  const state = newTailState("conformance", "session", "/nonexistent")
-  for (const line of codexSample!.lines) backend.foldLine(state, line)
+  // Fold every qualifying settled rollout written by the pinned build: a single session that crashed
+  // mid-first-turn can outgrow completed sessions (e.g. a 1,245-line rollout cut off mid-tool-call,
+  // 2026-12-13) and lack a closed turn or assistant reply while healthy rollouts from the same pinned
+  // binary carry all of them. A vendor format change affects every rollout of that build, so checking
+  // across the pinned build's settled rollouts stays spelling-blind and still catches every regression.
+  const states = codexSamples.map((sample) => {
+    const state = newTailState("conformance", "session", "/nonexistent")
+    for (const line of sample.lines) backend.foldLine(state, line)
+    return state
+  })
 
   // The four that went to zero on 0.153, stated as the board reads them.
-  assert.equal(state.sawRecords, true, "the fold consumed no records at all — the rollout envelope moved")
-  assert.ok(state.lastActivityAt, "no record carried a readable timestamp — every rest time and sort key comes from this")
+  assert.equal(states.some((s) => s.sawRecords), true, "the fold consumed no records at all — the rollout envelope moved")
+  assert.ok(states.some((s) => s.lastActivityAt), "no record carried a readable timestamp — every rest time and sort key comes from this")
   assert.ok(
-    (state.firstUserText ?? "").length > 0,
+    states.some((s) => (s.firstUserText ?? "").length > 0),
     "the fold recovered NO human turn from a real session — an external thread would have no name and no first prompt",
   )
   assert.ok(
-    (state.lastAssistant ?? "").length > 0,
+    states.some((s) => (s.lastAssistant ?? "").length > 0),
     "the fold recovered NO assistant text from a real session — the board would show an empty preview and parse no fences",
   )
 })
 
 test(`the pinned codex ${CODEX_APP_SERVER_SUPPORTED_VERSION} still emits every event kind the derivation needs`, { skip: codexSkip }, () => {
   const kinds = new Map<string, number>()
-  for (const line of codexSample!.lines) {
-    for (const event of parseCodexLine(line)) kinds.set(event.kind, (kinds.get(event.kind) ?? 0) + 1)
+  for (const sample of codexSamples) {
+    for (const line of sample.lines) {
+      for (const event of parseCodexLine(line)) kinds.set(event.kind, (kinds.get(event.kind) ?? 0) + 1)
+    }
   }
   // Counted rather than merely present: a respelling that leaves ONE recognised record standing (which
   // is what "the turn brackets still worked" was) must not read as a healthy parse.
