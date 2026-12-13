@@ -311,11 +311,14 @@ test("cloudflared's own words decide which exits are worth another run", () => {
   }
   // Their real shapes, the error then cloudflared's closing line (cloudflared 2026.11).
   assert.equal(tunnelExitIsFinal("Provided Tunnel token is not valid.\nSee 'cloudflared tunnel run --help'.\n"), "Provided Tunnel token is not valid.");
-  assert.match(
-    tunnelExitIsFinal("ERR Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]\nerror parsing tunnel ID: Error locating origin cert: client didn't specify origincert path\n") ?? "",
-    /Cannot determine default origin certificate path/,
+  assert.equal(
+    tunnelExitIsFinal("ERR Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]\nerror parsing tunnel ID: Error locating origin cert: client didn't specify origincert path\n"),
+    "error parsing tunnel ID: Error locating origin cert: client didn't specify origincert path",
   );
   // A setup-sounding diagnostic cloudflared went on past is not why it exited: the failure after it is.
   const discovery = Array.from({ length: 8 }, () => "ERR edge discovery: error looking up Cloudflare edge IPs: the DNS query failed").join("\n");
-  assert.equal(tunnelExitIsFinal(`ERR Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]\n${discovery}\nCould not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: no such host\n`), null);
+  const cert = "ERR Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]";
+  const lookup = "Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: no such host";
+  assert.equal(tunnelExitIsFinal(`${cert}\n${discovery}\n${lookup}\n`), null);
+  assert.equal(tunnelExitIsFinal(`${cert}\n${lookup}\n`), null);
 });

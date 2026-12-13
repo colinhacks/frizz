@@ -703,6 +703,8 @@ const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
   /credentials file .*doesn't exist or is not a file/i,
   /tunnel credentials file not found/i,
   /Cannot determine default (?:origin certificate|configuration) path/i,
+  // A named tunnel with no `cert.pem` to look its id up with.
+  /Error locating origin cert/i,
   /error parsing YAML in config file/i,
   /Invalid tunnel secret/i,
   // A `--config` file that is gone: cloudflared 2026.11 prints Go's bare error and nothing else. Its log
@@ -711,20 +713,19 @@ const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
 ];
 
 /**
- * How many of cloudflared's last lines can say why it exited. Every setup error cloudflared 2026.11 was
- * seen to exit on is its last line, or the one before a `See 'cloudflared tunnel run --help'.` or an
- * `error parsing tunnel ID`. An earlier line is a diagnostic it went on past, and a later failure (an edge
- * it could not find) is the reason it stopped.
+ * The line cloudflared exited on: its last, past any `See 'cloudflared tunnel run --help'.` hint. A command
+ * that fails prints the error it returned last (cloudflared 2026.11, every setup error above and an edge it
+ * could not find). Any earlier line is a diagnostic it went on past, so it says nothing about the exit.
  */
-const TUNNEL_EXIT_LINES = 3;
+function tunnelExitLine(output: string): string | null {
+  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !/^See 'cloudflared\b/.test(line));
+  return lines.at(-1) ?? null;
+}
 
 /** The line in cloudflared's output that says no restart will help, or null when one might. */
 export function tunnelExitIsFinal(output: string): string | null {
-  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-TUNNEL_EXIT_LINES);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (TUNNEL_FINAL_OUTPUT.some((pattern) => pattern.test(lines[i]!))) return lines[i]!;
-  }
-  return null;
+  const line = tunnelExitLine(output);
+  return line !== null && TUNNEL_FINAL_OUTPUT.some((pattern) => pattern.test(line)) ? line : null;
 }
 
 export interface TunnelEvents {
