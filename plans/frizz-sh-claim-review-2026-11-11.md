@@ -1,7 +1,7 @@
 # Security review 2: frizz.sh claims, relay and sessions
 
 > [!NOTE] What landed after this review (2026-11-12)
-> The registrar, the relay and the launcher were hardened before custom names were offered. The table says what happened to each finding; the review follows unchanged.
+> The registrar, the relay and the launcher were hardened before custom names were offered. The table says what happened to each finding; the review follows unchanged. [`frizz-sh-incident-todo.md`](frizz-sh-incident-todo.md) § 2 has the deploy.
 
 | # | Outcome |
 |---|---|
