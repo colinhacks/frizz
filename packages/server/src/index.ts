@@ -16,6 +16,7 @@ ContextStartupError,
 } from "./context.ts"
 import { createApp, type AppOptions } from "./app.ts"
 import { compress, negotiateEncoding, shouldCompress, type ContentEncoding } from "./compression.ts"
+import { accountLogins } from "./backend/account-login.ts"
 import { createAppSocketServer, makeTranscriptReader } from "./app-socket.ts"
 import { catchUpTranscriptFold } from "./transcript.ts"
 import {
@@ -950,6 +951,9 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     await Promise.all([closingHttp, Promise.allSettled([...requestTasks]).then(() => undefined)])
   })
   const cleanupAppSocket = createRetryableCleanup(async () => { await appSocket?.close() })
+  // The sign-in card's login (backend/account-login.ts) is the server's, not a project's: end it, and
+  // drop what it printed, before anything else goes.
+  const cleanupAccountLogins = createRetryableCleanup(async () => { accountLogins.stop() })
   // The per-project half, from context.ts, so one project can be torn down without the server —
   // `() => ctx` rather than `ctx` because these are built before the context exists.
   const tenant = projectContextCleanups(() => ctx)
@@ -997,6 +1001,7 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         name: "application socket",
         run: cleanupAppSocket,
       },
+      { name: "account sign-in", run: cleanupAccountLogins },
       { name: "other projects", run: cleanupExtraTenants },
       { name: "tailer producer", run: cleanupTailer },
       { name: "context subscriptions", run: cleanupSubscriptions },

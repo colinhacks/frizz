@@ -36,6 +36,7 @@ window.fetch = async (input, init) => {
   if (method === "backgroundShellOutput") return json({ state: "running", command: "nub run test", output: "✔ Theme preferences\n✔ Settings migration\n✔ Question selection\n\nChecking browser rendering…\n", stoppable: true, stopNote: null })
   if (method === "threadTimer") return json({ id: "timer", state: "armed", description: "Re-check the release run", fireAt: new Date(Date.now() + 25 * 60_000).toISOString(), createdAt: new Date(Date.now() - 5 * 60_000).toISOString(), settledAt: null, prompt: "Check the **release** run and report whether both packages staged." })
   if (method === "authStatus") return json({ claude: "signed-out", codex: "signed-out", emails: {} })
+  if (method === "accountLoginStart" || method === "accountLoginStatus") return json({ attemptId: "login-0000000000000000", backend: "claude", phase: "waiting", url: "https://claude.example/oauth/authorize" })
   return json({})
 }
 const record: InteractionRecord = {

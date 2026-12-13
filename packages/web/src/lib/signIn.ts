@@ -1,12 +1,29 @@
 import type { AccountBackend } from "@frizz/shared"
 
-// The exact CLI command that (re-)authenticates each provider, surfaced in the sign-in modal for the
-// user to run in their own terminal. frizz is browser-attached and can't host the interactive
-// browser-OAuth flow itself, so the honest affordance is the copyable command plus a re-check — not a
-// button that pretends to log in. Verified against `claude auth --help` / `codex login --help`.
+// The exact CLI command that (re-)authenticates each provider. The sign-in card runs the sign-in itself
+// (server backend/account-login.ts) and keeps this beneath it, copyable, for anyone who would rather use
+// their own terminal. Verified against `claude auth --help` / `codex login --help`.
 export const SIGN_IN_COMMAND: Record<AccountBackend, string> = {
   claude: "claude auth login",
   codex: "codex login",
+}
+
+// What the sign-in card's box takes, which follows from how each provider ends its sign-in: Claude's page
+// shows a code for its CLI, and Codex's redirects to a `localhost` listener, which a phone cannot reach,
+// so the address that page fails to load is what Frizz replays on the machine (loopback-callback.ts).
+export const SIGN_IN_PASTE: Record<AccountBackend, { label: string; placeholder: string; hint: string; inputMode: "text" | "url" }> = {
+  claude: {
+    label: "Sign-in code",
+    placeholder: "Paste the code",
+    hint: "Paste the code the page shows once you approve.",
+    inputMode: "text",
+  },
+  codex: {
+    label: "Address the sign-in page ended on",
+    placeholder: "Paste the address",
+    hint: "On this computer the page finishes by itself. On another device it ends on a page that won't load: paste that page's address here.",
+    inputMode: "url",
+  },
 }
 
 // Human label for each backend, for sign-in copy ("You're signed out of Claude").

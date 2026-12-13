@@ -6145,6 +6145,34 @@ export const AccountLogoutResult = z.object({
   detail: z.string().max(200).optional(),
 })
 export type AccountLogoutResult = z.infer<typeof AccountLogoutResult>
+// The sign-in card's own login (server backend/account-login.ts): the provider's sign-in, run over pipes
+// and drawn as a link and a text box. `phase`: "starting" until the provider hands out its sign-in
+// address, "waiting" while it waits on the person (the page, then what they paste), "verifying" once a
+// paste was taken, then "succeeded" or "failed". What the box takes follows from the provider: the code
+// Claude's sign-in page shows, or the address Codex's localhost callback left in the browser. `detail` is the
+// provider's own last line when it failed or refused what was pasted. The attempt id is server-issued
+// and opaque, so a stale tab cannot write into a newer attempt.
+export const AccountLoginAttemptId = z.string().regex(/^login-[0-9a-f]{16}$/)
+export const AccountLoginStatus = z.object({
+  attemptId: AccountLoginAttemptId,
+  backend: AccountBackend,
+  phase: z.enum(["starting", "waiting", "verifying", "succeeded", "failed"]),
+  url: z.string().max(8192).optional(),
+  detail: z.string().max(300).optional(),
+})
+export type AccountLoginStatus = z.infer<typeof AccountLoginStatus>
+export const AccountLoginStartInput = z.object({ backend: AccountBackend }).strict()
+export type AccountLoginStartInput = z.infer<typeof AccountLoginStartInput>
+export const AccountLoginAttemptInput = z.object({ attemptId: AccountLoginAttemptId }).strict()
+export type AccountLoginAttemptInput = z.infer<typeof AccountLoginAttemptInput>
+export const AccountLoginSubmitInput = z.object({ attemptId: AccountLoginAttemptId, value: z.string().max(8192) }).strict()
+export type AccountLoginSubmitInput = z.infer<typeof AccountLoginSubmitInput>
+// `status` is null once the attempt is gone; `error` says why a paste was refused without being used.
+export const AccountLoginSubmitResult = z.object({
+  status: AccountLoginStatus.nullable(),
+  error: z.string().max(300).optional(),
+})
+export type AccountLoginSubmitResult = z.infer<typeof AccountLoginSubmitResult>
 export type AuthSnapshot = z.infer<typeof AuthSnapshot>
 
 // ---- Settings ----

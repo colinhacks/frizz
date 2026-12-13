@@ -1,0 +1,221 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AccountLoginStatus } from "@frizz/shared"
+import { createAccountLogin, lastMeaningfulLine, loginEnvironment, signInUrlFrom } from "./account-login.ts"
+
+// Real children over real pipes: each provider CLI is a small node script standing in for it, so the
+// whole path (spawn, output parsing, stdin, the JSON-RPC exchange, the loopback replay, the exit) runs.
+
+const CLAUDE_URL = "https://claude.example/oauth/authorize?z-challenge"
+
+// `claude auth login`, as 2.1.346 behaves over pipes: the address in an OSC 8 hyperlink, then the prompt.
+// A pasted "good-code" signs in; anything else is refused and asked again, and "give-up" ends it.
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const { writeFileSync } = require("node:fs")
+if (process.env.FAKE_LOG) writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), browser: process.env.BROWSER ?? null, pid: process.pid }))
+process.stdout.write("Opening browser to sign in…\\n")
+process.stdout.write("If the browser didn't open, visit:\\n\\x1b]8;;${CLAUDE_URL}\\x07${CLAUDE_URL}\\x1b]8;;\\x07\\nPaste code here if prompted > ")
+let buffer = ""
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", (chunk) => {
+  buffer += chunk
+  let index
+  while ((index = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, index); buffer = buffer.slice(index + 1)
+    if (line === "good-code") { process.stdout.write("\\nLogin successful.\\n"); process.exit(0) }
+    if (line === "give-up") { process.stderr.write("\\nOAuth error: invalid_grant\\n"); process.exit(1) }
+    process.stdout.write("\\nInvalid code. Check it and try again.\\nPaste code here if prompted > ")
+  }
+})
+`
+
+// `codex app-server`'s login: a real localhost listener at /auth/callback, a real JSON-RPC exchange.
+const FAKE_CODEX = `#!/usr/bin/env node
+const http = require("node:http")
+const { createInterface } = require("node:readline")
+const { writeFileSync } = require("node:fs")
+if (process.env.FAKE_LOG) writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), browser: process.env.BROWSER ?? null, pid: process.pid }))
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n")
+const state = "state-" + process.pid
+let server
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line)
+  if (m.method === "initialize") send({ id: m.id, result: { userAgent: "frizz/0.0.1", codexHome: "/nowhere" } })
+  if (m.method === "account/login/start") {
+    server = http.createServer((req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1")
+      if (url.pathname !== "/auth/callback" || url.searchParams.get("state") !== state) { res.writeHead(400); res.end("State mismatch"); return }
+      const ok = url.searchParams.get("code") === "good"
+      res.writeHead(ok ? 302 : 400, ok ? { location: "/success" } : {}); res.end(ok ? "" : "Token exchange failed")
+      send({ method: "account/login/completed", params: { loginId: "login-1", success: ok, error: ok ? null : "Token exchange failed" } })
+    }).listen(0, "127.0.0.1", () => {
+      const redirect = encodeURIComponent("http://localhost:" + server.address().port + "/auth/callback")
+      send({ id: m.id, result: { type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example/oauth/authorize?redirect_uri=" + redirect + "&state=" + state } })
+    })
+  }
+  if (m.method === "account/login/cancel") { server?.close(); send({ id: m.id, result: {} }) }
+})
+`
+
+function fixture(t: { after(fn: () => void): void }) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-account-login-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const write = (name: string, body: string) => {
+    const file = join(dir, name)
+    writeFileSync(file, body)
+    chmodSync(file, 0o755)
+    return file
+  }
+  const log = join(dir, "log.json")
+  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: log }, retentionMs: 60_000 })
+  t.after(() => login.stop())
+  return { claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number } }
+}
+
+async function until(read: () => AccountLoginStatus | null, done: (status: AccountLoginStatus | null) => boolean, what: string): Promise<AccountLoginStatus | null> {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const status = read()
+    if (done(status)) return status
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}; last status ${JSON.stringify(status)}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+
+test("signInUrlFrom reads the OSC 8 target, and plain text when there is no hyperlink", () => {
+  assert.equal(signInUrlFrom(`visit:\n\x1b]8;;${CLAUDE_URL}\x07shown text\x1b]8;;\x07\n`), CLAUDE_URL)
+  assert.equal(signInUrlFrom("navigate to this URL:\n\nhttps://auth.example/authorize?a=1&b=2\n\nOn a remote"), "https://auth.example/authorize?a=1&b=2")
+  assert.equal(signInUrlFrom("Opening browser to sign in…\n"), undefined)
+})
+
+test("lastMeaningfulLine skips the prompt, the address and blank lines", () => {
+  assert.equal(lastMeaningfulLine(`Invalid code\n${CLAUDE_URL}\n\x1b[2mPaste code here if prompted > \x1b[0m\n\n`), "Invalid code")
+  assert.equal(lastMeaningfulLine("\n\n"), undefined)
+})
+
+test("the login's environment points $BROWSER at a no-op off Windows", () => {
+  assert.equal(loginEnvironment({ BROWSER: "firefox" }, "darwin").BROWSER, "true")
+  assert.equal(loginEnvironment({}, "linux").BROWSER, "true")
+  assert.equal(loginEnvironment({}, "win32").BROWSER, undefined)
+})
+
+test("Claude: the address arrives, a refused code asks again, a good one signs in", async (t) => {
+  const f = fixture(t)
+  const started = f.login.start("claude", { claudeBin: f.claudeBin })
+  assert.equal(started.phase, "starting")
+  const waiting = await until(() => f.login.status(started.attemptId), (s) => s?.phase === "waiting", "the address")
+  assert.equal(waiting?.url, CLAUDE_URL)
+  const spawned = f.readLog()
+  assert.deepEqual(spawned.argv, ["auth", "login"])
+  assert.equal(spawned.browser, "true", "the CLI cannot open a browser on the machine")
+
+  assert.equal(f.login.start("claude", { claudeBin: f.claudeBin }).attemptId, started.attemptId, "a second start joins the running attempt")
+
+  const refused = await f.login.submit(started.attemptId, "bad-code")
+  assert.equal(refused.error, undefined)
+  assert.equal(refused.status?.phase, "verifying")
+  const again = await until(() => f.login.status(started.attemptId), (s) => s?.phase === "waiting", "the prompt again")
+  assert.equal(again?.detail, "Invalid code. Check it and try again.")
+
+  assert.match((await f.login.submit(started.attemptId, "two\nlines")).error ?? "", /code/, "a paste with a newline is refused, never written")
+  await f.login.submit(started.attemptId, "  good-code  ")
+  const done = await until(() => f.login.status(started.attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+  assert.equal(done?.url, undefined, "the address is dropped with the attempt's output")
+
+  const next = f.login.start("claude", { claudeBin: f.claudeBin })
+  assert.notEqual(next.attemptId, started.attemptId, "a finished attempt is replaced, not rejoined")
+})
+
+test("Claude: an exit reports the CLI's last line", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("claude", { claudeBin: f.claudeBin })
+  await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  await f.login.submit(attemptId, "give-up")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
+  assert.equal(done?.detail, "OAuth error: invalid_grant")
+})
+
+test("cancel ends the CLI and forgets the attempt; stop ends every attempt", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("claude", { claudeBin: f.claudeBin })
+  await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const { pid } = f.readLog()
+  assert.ok(alive(pid))
+  f.login.cancel(attemptId)
+  assert.equal(f.login.status(attemptId), null)
+  await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the CLI to exit")
+  assert.match((await f.login.submit(attemptId, "good-code")).error ?? "", /ended/)
+
+  const codex = f.login.start("codex", { codexBin: f.codexBin })
+  await until(() => f.login.status(codex.attemptId), (s) => s?.phase === "waiting", "the Codex address")
+  const codexPid = f.readLog().pid
+  f.login.stop()
+  assert.equal(f.login.status(codex.attemptId), null)
+  await until(() => (alive(codexPid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the app-server to exit")
+})
+
+test("a CLI that does not resolve fails the attempt with why, rather than throwing", async (t) => {
+  const f = fixture(t)
+  const status = f.login.start("claude", { claudeBin: join(tmpdir(), "no-such-claude-binary") })
+  const done = await until(() => f.login.status(status.attemptId), (s) => s?.phase === "failed", "the failure")
+  assert.match(done?.detail ?? "", /Couldn't start the Claude sign-in/)
+})
+
+test("an attempt that outlives its lifetime fails and its CLI is ended", async (t) => {
+  const f = fixture(t)
+  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log }, lifetimeMs: 300 })
+  t.after(() => login.stop())
+  const { attemptId } = login.start("claude", { claudeBin: f.claudeBin })
+  await until(() => login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const { pid } = f.readLog()
+  const done = await until(() => login.status(attemptId), (s) => s?.phase === "failed", "the timeout")
+  assert.match(done?.detail ?? "", /timed out/)
+  await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the CLI to exit")
+})
+
+test("Codex: the app-server's address, then a pasted callback replayed to its listener signs in", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  assert.deepEqual(f.readLog().argv, ["app-server"])
+  const authUrl = new URL(waiting!.url!)
+  const redirect = new URL(authUrl.searchParams.get("redirect_uri")!)
+  const state = authUrl.searchParams.get("state")!
+
+  // Refused before anything is sent: another host, another port, another path, another attempt's state.
+  for (const pasted of [
+    `http://evil.example:${redirect.port}/auth/callback?code=good&state=${state}`,
+    `http://localhost:${Number(redirect.port) + 1}/auth/callback?code=good&state=${state}`,
+    `http://localhost:${redirect.port}/other?code=good&state=${state}`,
+    `http://localhost:${redirect.port}/auth/callback?code=good&state=forged`,
+    `http://user:pw@localhost:${redirect.port}/auth/callback?code=good&state=${state}`,
+    `http://localhost:${redirect.port}/auth/callback?state=${state}`,
+  ]) {
+    const refused = await f.login.submit(attemptId, pasted)
+    assert.ok(refused.error, `refused: ${pasted}`)
+    assert.equal(refused.status?.phase, "waiting", `still waiting after: ${pasted}`)
+  }
+
+  const taken = await f.login.submit(attemptId, `http://localhost:${redirect.port}/auth/callback?code=good&scope=openid&state=${state}`)
+  assert.equal(taken.error, undefined)
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+})
+
+test("Codex: a code the provider refuses fails with its reason", async (t) => {
+  const f = fixture(t)
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const redirect = new URL(authUrl.searchParams.get("redirect_uri")!)
+  const refused = await f.login.submit(attemptId, `http://127.0.0.1:${redirect.port}/auth/callback?code=bad&state=${authUrl.searchParams.get("state")}`)
+  assert.match(refused.error ?? "", /400: Token exchange failed/)
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
+  assert.equal(done?.detail, "Token exchange failed")
+})

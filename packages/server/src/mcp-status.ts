@@ -17,7 +17,8 @@
 // running threads pick the token up (Claude: reconnect fan-out through the bridge; Codex: a config
 // reload). From another device the return trip cannot reach this machine, so the human pastes the address
 // the browser landed on and `finish` delivers it to the listener — but ONLY to the loopback port this
-// attempt's own redirect named, so the paste box can never be pointed at anything else.
+// attempt's own redirect named, so the paste box can never be pointed at anything else (loopback-callback.ts,
+// shared with the sign-in card's Codex login).
 import { isRuntimeDeferred } from "./runtime-deferral.ts"
 import { randomUUID } from "node:crypto"
 import type { Backend, McpReloadChange, McpReloadResult, McpServerReading, McpSignInPollResult, McpSignInResult, McpSignInState, McpStatusResult, McpTarget } from "@frizz/shared"
@@ -27,6 +28,7 @@ import type { ClaudeMcpServerReading } from "./backend/claude-agent-sdk-protocol
 import type { ClaudeMcpProbe } from "./backend/claude-mcp-probe.ts"
 import type { CodexAppServerBridge } from "./backend/codex-app-server.ts"
 import { FRIZZ_MCP } from "./backend/types.ts"
+import { deliverLoopbackCallback, loopbackRedirect } from "./loopback-callback.ts"
 
 // How long a sign-in may wait on the human before the menu calls it expired. Generous: it spans finding
 // the tab, a password manager, a 2FA prompt.
@@ -112,18 +114,9 @@ const withoutFrizz = <T extends { name: string }>(rows: T[]): T[] => rows.filter
 
 /** The port of an authorization URL's `redirect_uri`, when that redirect is a loopback address. */
 export function loopbackRedirectPort(authUrl: string | undefined): number | undefined {
-  if (!authUrl) return undefined
-  try {
-    const redirect = new URL(new URL(authUrl).searchParams.get("redirect_uri") ?? "")
-    if (redirect.protocol !== "http:" || !isLoopbackHost(redirect.hostname)) return undefined
-    const port = Number(redirect.port)
-    return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined
-  } catch {
-    return undefined
-  }
+  return loopbackRedirect(authUrl)?.port
 }
 
-const isLoopbackHost = (host: string): boolean => host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1"
 
 export function createMcpService(deps: McpServiceDeps): McpService {
   const now = deps.now ?? Date.now
@@ -352,31 +345,8 @@ export function createMcpService(deps: McpServiceDeps): McpService {
     async finish(attemptId, callbackUrl) {
       const attempt = attemptOf(attemptId)
       if (attempt.state !== "waiting") return view(attempt)
-      let url: URL
-      try { url = new URL(callbackUrl) } catch { throw new Error("That isn't an address. Paste the whole address from the browser's address bar.") }
-      if (url.protocol !== "http:" || !isLoopbackHost(url.hostname)) {
-        throw new Error("That isn't the sign-in's return address. It starts with http://localhost.")
-      }
-      if (attempt.redirectPort === undefined || Number(url.port) !== attempt.redirectPort) {
-        throw new Error("That address is from a different sign-in. Start this one again and paste the address it lands on.")
-      }
-      // Delivered on 127.0.0.1 first: a CLI listening on IPv4 alone refuses `localhost` when it resolves to ::1.
-      const candidates = [new URL(url), new URL(url)]
-      candidates[0].hostname = "127.0.0.1"
-      candidates[1].hostname = "[::1]"
-      let lastError: unknown
-      for (const candidate of candidates) {
-        try {
-          const response = await fetchImpl(candidate, { redirect: "manual", signal: AbortSignal.timeout(15_000) })
-          await response.body?.cancel().catch(() => {})
-          if (response.status >= 400) throw new Error(`the sign-in listener answered ${response.status}`)
-          lastError = undefined
-          break
-        } catch (error) {
-          lastError = error
-        }
-      }
-      if (lastError) throw new Error(`Couldn't deliver it: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+      // Port only: the Claude CLI's listener may name a path of its own, so this attempt holds no more.
+      await deliverLoopbackCallback(callbackUrl, attempt.redirectPort === undefined ? undefined : { port: attempt.redirectPort }, fetchImpl)
       // The listener has the code; the watcher (Claude) or the notification (Codex) settles the attempt.
       return view(attempt)
     },

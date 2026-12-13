@@ -155,6 +155,11 @@ import {
   AuthSnapshot,
   AccountLogoutInput,
   AccountLogoutResult,
+  AccountLoginStatus,
+  AccountLoginStartInput,
+  AccountLoginAttemptInput,
+  AccountLoginSubmitInput,
+  AccountLoginSubmitResult,
   RenameThreadInput,
   AiRenameThreadInput,
   AiRenameThreadResult,
@@ -348,6 +353,7 @@ import type { CodexSandboxMode } from "./backend/codex-app-server.ts"
 import { readQuota, withHelperAccounts } from "./quota.ts"
 import { readAuthSnapshot } from "./backend/auth-status.ts"
 import { liveThreadsForBackend, runProviderLogout } from "./backend/account-actions.ts"
+import { accountLogins } from "./backend/account-login.ts"
 import { threadProfileOptions, validateThreadProfile } from "./backend/thread-profiles.ts"
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
@@ -7254,6 +7260,37 @@ export function createRouter(ctx: AppContext) {
           codexBin: ctx.codexBin,
           liveThreads: liveThreadsForBackend(snapshot.threads, input.backend),
         })
+      },
+    }),
+
+    // The sign-in card's own login (backend/account-login.ts): the provider's sign-in over pipes, one
+    // per provider for the whole server, so every project's route reaches the same attempt. Start
+    // returns the running attempt when there is one, so a second tab joins it.
+    accountLoginStart: mutation({
+      input: AccountLoginStartInput,
+      output: AccountLoginStatus,
+      handler: async ({ input }) => accountLogins.start(input.backend, { claudeBin: ctx.claudeBin, codexBin: ctx.codexBin }),
+    }),
+
+    accountLoginStatus: query({
+      input: AccountLoginAttemptInput,
+      output: AccountLoginStatus.nullable(),
+      handler: async ({ input }) => accountLogins.status(input.attemptId),
+    }),
+
+    // What the person pasted: Claude's code, or the address Codex's callback left in the browser.
+    accountLoginSubmit: mutation({
+      input: AccountLoginSubmitInput,
+      output: AccountLoginSubmitResult,
+      handler: async ({ input }) => accountLogins.submit(input.attemptId, input.value),
+    }),
+
+    accountLoginCancel: mutation({
+      input: AccountLoginAttemptInput,
+      output: z.object({}),
+      handler: async ({ input }) => {
+        accountLogins.cancel(input.attemptId)
+        return {}
       },
     }),
 

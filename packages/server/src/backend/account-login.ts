@@ -1,0 +1,307 @@
+import { spawn as spawnChild, type ChildProcess, type SpawnOptions } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { createInterface } from "node:readline"
+import type { AccountBackend, AccountLoginStatus } from "@frizz/shared"
+import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
+import { resolveCodexExecutable } from "./codex-executable.ts"
+import { endDaemonTree } from "./daemon-tree.ts"
+import { FRIZZ_CODEX_CLIENT_NAME } from "./types.ts"
+import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from "../loopback-callback.ts"
+
+// The sign-in card's own login: Frizz runs the provider's sign-in over PIPES and the card draws it as
+// a link and a text box. It exists for the one case "tell an agent to run it" cannot cover, a signed-out
+// provider, and above all for a phone, where "run this in a terminal on the machine" is a dead end.
+//
+// No terminal, no pty and no /term socket. Frizz embedded the login CLI in an xterm.js pane over /term
+// until 2026-09-24 (login-utility.ts, removed in e57258b88), and the card showed only the command after
+// that. Here nothing renders a terminal: the server reads the two facts the card needs out of the CLI
+// (the sign-in address, and whether it finished) and writes the one thing a person types into it.
+//
+//   - Claude: `claude auth login` prints the sign-in address and then "Paste code here if prompted > ",
+//     and reads that code from stdin. The address it PRINTS is the manual flow, whose page shows a code to
+//     paste, so it works from any device. It opens the browser through $BROWSER, which is pointed at a
+//     no-op here: the card shows the link, and a browser tab opening on a computer across town helps
+//     nobody (verified against claude 2.1.346 over pipes, 2026-12-13).
+//   - Codex: `codex login` opens the browser through macOS Launch Services, which no environment
+//     variable reaches (no $BROWSER, no `open` on PATH; observed 2026-12-13 against codex 0.177.4). So
+//     the login runs through `codex app-server` instead, the same binary's JSON-RPC mode:
+//     `account/login/start` returns the address without opening anything, and `account/login/completed`
+//     says how it ended, so nothing is scraped from prose. The flow is still Codex's localhost callback.
+//     On the machine itself the browser's redirect reaches it; from a phone the browser lands on a dead
+//     `http://localhost:1455/auth/callback?code=…` page, and the card takes that address and this server
+//     replays it to the callback locally (loopback-callback.ts, a security boundary shared with MCP
+//     sign-ins; here the paste must also match the redirect's path and this attempt's `state`). `codex login
+//     --device-auth` would avoid the replay, but a ChatGPT account must first allow device codes in its
+//     security settings, so it cannot be the default path.
+//
+// One login per provider for the whole server, not per project: the credential is the machine's, and
+// two attempts would race one credential store. Two tabs on the card share the attempt. What the CLI
+// prints lives only in memory, is never logged, and is dropped when the attempt ends.
+
+const ATTEMPT_LIFETIME_MS = 10 * 60 * 1000 // a browser OAuth round trip, generously bounded
+const FINISHED_RETENTION_MS = 2 * 60 * 1000 // long enough for every open tab's poll to read the verdict
+const OUTPUT_CAP = 64 * 1024 // the tail of the CLI's output we keep for its last line
+const DETAIL_MAX = 240
+
+// CSI, OSC (an OSC 8 hyperlink wraps Claude's address) and any other two-byte escape.
+const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[\s\S]/g
+const URL_PATTERN = /https:\/\/[^\s\x07\x1b"'<>]+/
+
+export function stripTerminalEscapes(text: string): string {
+  return text.replace(ESCAPES, "").replace(/\r/g, "")
+}
+
+/** The first https address in the CLI's output: an OSC 8 hyperlink's target, else plain text. */
+export function signInUrlFrom(output: string): string | undefined {
+  const linked = /\x1b\]8;[^;\x07\x1b]*;(https:\/\/[^\x07\x1b]+)(?:\x07|\x1b\\)/.exec(output)?.[1]
+  if (linked) return linked
+  return URL_PATTERN.exec(stripTerminalEscapes(output))?.[0]
+}
+
+/** The CLI's last line worth showing: not blank, not its prompt, not the address. */
+export function lastMeaningfulLine(output: string): string | undefined {
+  const lines = stripTerminalEscapes(output).split("\n").map((line) => line.trim())
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index]!
+    if (!line || /^paste code here/i.test(line) || URL_PATTERN.test(line)) continue
+    return line.length > DETAIL_MAX ? `${line.slice(0, DETAIL_MAX - 1)}…` : line
+  }
+  return undefined
+}
+
+interface Attempt {
+  status: AccountLoginStatus
+  child?: ChildProcess
+  output: string
+  timer?: NodeJS.Timeout
+  /** Claude: write the pasted code. Codex: replay the pasted address. */
+  submit(value: string): Promise<string | undefined>
+  /** Codex: ask the app-server to stop its login server before the process goes. */
+  cancel?(): void
+}
+
+export interface AccountLoginDeps {
+  spawn?: (file: string, args: string[], options: SpawnOptions) => ChildProcess
+  env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+  lifetimeMs?: number
+  retentionMs?: number
+  fetch?: typeof fetch
+}
+
+export interface AccountLogin {
+  /** Start a sign-in, or return the one already running for this provider. */
+  start(backend: AccountBackend, bins: { claudeBin?: string; codexBin?: string }): AccountLoginStatus
+  status(attemptId: string): AccountLoginStatus | null
+  /** Hand the attempt what the person pasted. `error` is set when it was refused without being used. */
+  submit(attemptId: string, value: string): Promise<{ status: AccountLoginStatus | null; error?: string }>
+  cancel(attemptId: string): void
+  /** End every attempt: the server is going away. */
+  stop(): void
+}
+
+/** The environment the login runs in: this process's, with the browser hand-off made a no-op. */
+export function loginEnvironment(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): NodeJS.ProcessEnv {
+  // Claude runs $BROWSER with the address. `true` exists on every POSIX system and ignores it. Windows
+  // has no such program, and a $BROWSER that fails to spawn could send the CLI to its own fallback, so
+  // there the browser may still open on the machine itself, which is harmless.
+  return platform === "win32" ? { ...env } : { ...env, BROWSER: "true" }
+}
+
+export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
+  const spawn = deps.spawn ?? ((file, args, options) => spawnChild(file, args, options))
+  const platform = deps.platform ?? process.platform
+  const lifetimeMs = deps.lifetimeMs ?? ATTEMPT_LIFETIME_MS
+  const retentionMs = deps.retentionMs ?? FINISHED_RETENTION_MS
+  const fetchLocal = deps.fetch ?? fetch
+  const byBackend = new Map<AccountBackend, Attempt>()
+  const byId = new Map<string, Attempt>()
+
+  const live = (attempt: Attempt) => attempt.status.phase !== "succeeded" && attempt.status.phase !== "failed"
+
+  function kill(attempt: Attempt): void {
+    const child = attempt.child
+    if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
+    endDaemonTree(child.pid, "SIGTERM")
+  }
+
+  function drop(attempt: Attempt): void {
+    clearTimeout(attempt.timer)
+    byId.delete(attempt.status.attemptId)
+    if (byBackend.get(attempt.status.backend) === attempt) byBackend.delete(attempt.status.backend)
+    attempt.output = ""
+  }
+
+  /** The attempt has its verdict: end the process, forget the output, keep the status a little while. */
+  function settle(attempt: Attempt, phase: "succeeded" | "failed", detail?: string): void {
+    if (!live(attempt)) return
+    attempt.status = { attemptId: attempt.status.attemptId, backend: attempt.status.backend, phase, ...(phase === "failed" && detail ? { detail } : {}) }
+    attempt.output = ""
+    kill(attempt)
+    clearTimeout(attempt.timer)
+    attempt.timer = setTimeout(() => drop(attempt), retentionMs)
+    attempt.timer.unref?.()
+  }
+
+  function startError(backend: AccountBackend, cause: unknown): string {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    return `Couldn't start the ${backend === "codex" ? "Codex" : "Claude"} sign-in: ${reason}`.slice(0, DETAIL_MAX)
+  }
+
+  function remember(attempt: Attempt, chunk: string): void {
+    attempt.output = (attempt.output + chunk).slice(-OUTPUT_CAP)
+  }
+
+  function startClaude(attempt: Attempt, claudeBin: string | undefined, env: NodeJS.ProcessEnv): void {
+    const child = spawn(resolveClaudeExecutableAbsolute(claudeBin, env), ["auth", "login"], {
+      env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+    })
+    attempt.child = child
+    let submitted = false
+    const onOutput = (chunk: string) => {
+      if (!live(attempt)) return
+      remember(attempt, chunk)
+      const prompted = /paste code here[^>]*>\s*$/i.test(stripTerminalEscapes(attempt.output))
+      if (attempt.status.phase === "starting") {
+        const url = signInUrlFrom(attempt.output)
+        if (url) attempt.status = { ...attempt.status, phase: "waiting", url }
+      } else if (attempt.status.phase === "verifying" && submitted && prompted) {
+        // The CLI refused the code and asked again: back to the box, with what it said.
+        const before = attempt.output.replace(/paste code here[^>]*>\s*$/i, "")
+        attempt.status = { ...attempt.status, phase: "waiting", detail: lastMeaningfulLine(before) ?? "That code didn't work. Try again." }
+        attempt.output = ""
+      }
+    }
+    for (const stream of [child.stdout, child.stderr]) {
+      stream?.setEncoding("utf8")
+      stream?.on("data", onOutput)
+    }
+    child.stdin?.on("error", () => { /* the CLI exited with a line in flight */ })
+    child.once("error", (cause) => settle(attempt, "failed", startError("claude", cause)))
+    child.once("close", (code) => {
+      if (code === 0) settle(attempt, "succeeded")
+      else settle(attempt, "failed", lastMeaningfulLine(attempt.output) ?? `The Claude sign-in ended (exit ${code ?? "signal"}).`)
+    })
+    attempt.submit = async (value) => {
+      const code = value.trim()
+      if (!code || code.length > 4096 || /[\x00-\x1f\x7f]/.test(code)) return "Paste the code the sign-in page shows."
+      if (attempt.status.phase !== "waiting") return "This sign-in isn't waiting for a code."
+      submitted = true
+      attempt.output = ""
+      attempt.status = { attemptId: attempt.status.attemptId, backend: "claude", phase: "verifying", ...(attempt.status.url ? { url: attempt.status.url } : {}) }
+      child.stdin?.write(`${code}\n`)
+      return undefined
+    }
+  }
+
+  function startCodex(attempt: Attempt, codexBin: string | undefined, env: NodeJS.ProcessEnv): void {
+    const codex = resolveCodexExecutable(codexBin, { env })
+    const child = spawn(codex.file, [...codex.args, "app-server"], {
+      env: loginEnvironment(env, platform), stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+    })
+    attempt.child = child
+    let loginId: string | undefined
+    let expected: LoopbackRedirect | undefined
+    const send = (message: Record<string, unknown>) => {
+      if (child.stdin?.writable) child.stdin.write(`${JSON.stringify(message)}\n`)
+    }
+    child.stdin?.on("error", () => { /* the app-server exited with a line in flight */ })
+    child.stderr?.setEncoding("utf8")
+    child.stderr?.on("data", (chunk: string) => remember(attempt, chunk))
+    createInterface({ input: child.stdout! }).on("line", (line) => {
+      if (!live(attempt)) return
+      let message: { id?: unknown; method?: unknown; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message?: unknown } }
+      try {
+        message = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (message.id === 1) {
+        if (message.error) return settle(attempt, "failed", startError("codex", String(message.error.message ?? "the app-server refused to start")))
+        send({ method: "initialized" })
+        send({ id: 2, method: "account/login/start", params: { type: "chatgpt" } })
+      } else if (message.id === 2) {
+        const authUrl = typeof message.result?.authUrl === "string" && message.result.authUrl.startsWith("https://") ? message.result.authUrl : undefined
+        expected = loopbackRedirect(authUrl)
+        if (message.error || !authUrl || !expected?.state) {
+          return settle(attempt, "failed", String(message.error?.message ?? "Codex didn't return a sign-in address.").slice(0, DETAIL_MAX))
+        }
+        loginId = typeof message.result?.loginId === "string" ? message.result.loginId : undefined
+        attempt.status = { ...attempt.status, phase: "waiting", url: authUrl }
+      } else if (message.method === "account/login/completed") {
+        const params = message.params ?? {}
+        if (loginId && params.loginId && params.loginId !== loginId) return
+        if (params.success === true) settle(attempt, "succeeded")
+        else settle(attempt, "failed", typeof params.error === "string" && params.error ? params.error.slice(0, DETAIL_MAX) : "The Codex sign-in didn't complete.")
+      }
+    })
+    child.once("error", (cause) => settle(attempt, "failed", startError("codex", cause)))
+    child.once("close", (code) => settle(attempt, "failed", lastMeaningfulLine(attempt.output) ?? `The Codex sign-in ended (exit ${code ?? "signal"}).`))
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: FRIZZ_CODEX_CLIENT_NAME, title: "Frizz", version: "0.0.1" }, capabilities: { experimentalApi: true } } })
+    attempt.cancel = () => { if (loginId) send({ id: 3, method: "account/login/cancel", params: { loginId } }) }
+    attempt.submit = async (value) => {
+      if (attempt.status.phase !== "waiting" || !expected) return "This sign-in isn't waiting for an address."
+      try {
+        await deliverLoopbackCallback(value, expected, fetchLocal)
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+      // The callback was taken; Codex is trading the code for a token. account/login/completed settles it.
+      if (live(attempt)) attempt.status = { ...attempt.status, phase: "verifying" }
+      return undefined
+    }
+  }
+
+  return {
+    start(backend, bins) {
+      const running = byBackend.get(backend)
+      if (running && live(running)) return running.status
+      if (running) drop(running)
+      const attemptId = `login-${randomBytes(8).toString("hex")}`
+      const attempt: Attempt = {
+        status: { attemptId, backend, phase: "starting" },
+        output: "",
+        submit: async () => "This sign-in isn't ready yet.",
+      }
+      byBackend.set(backend, attempt)
+      byId.set(attemptId, attempt)
+      attempt.timer = setTimeout(() => settle(attempt, "failed", "The sign-in timed out. Start again."), lifetimeMs)
+      attempt.timer.unref?.()
+      const env = deps.env ?? process.env
+      try {
+        if (backend === "codex") startCodex(attempt, bins.codexBin, env)
+        else startClaude(attempt, bins.claudeBin, env)
+      } catch (cause) {
+        // Nothing resolved to an executable: the attempt still answers, with why.
+        settle(attempt, "failed", startError(backend, cause))
+      }
+      return attempt.status
+    },
+    status(attemptId) {
+      return byId.get(attemptId)?.status ?? null
+    },
+    async submit(attemptId, value) {
+      const attempt = byId.get(attemptId)
+      if (!attempt) return { status: null, error: "This sign-in has ended. Start again." }
+      const error = await attempt.submit(value)
+      return { status: attempt.status, ...(error ? { error } : {}) }
+    },
+    cancel(attemptId) {
+      const attempt = byId.get(attemptId)
+      if (!attempt) return
+      if (live(attempt)) attempt.cancel?.()
+      kill(attempt)
+      drop(attempt)
+    },
+    stop() {
+      for (const attempt of [...byId.values()]) {
+        if (live(attempt)) attempt.cancel?.()
+        kill(attempt)
+        drop(attempt)
+      }
+    },
+  }
+}
+
+/** The server's one set of sign-ins (see the header: the credential is the machine's). */
+export const accountLogins = createAccountLogin()

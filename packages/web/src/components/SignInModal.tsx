@@ -1,12 +1,12 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Copy, Check, Loader2 } from "lucide-react"
-import type { AccountBackend, AccountLogoutResult, AuthSnapshot } from "@frizz/shared"
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { ArrowUpRight, Copy, Check, Loader2 } from "lucide-react"
+import type { AccountBackend, AccountLoginStatus, AccountLogoutResult, AuthSnapshot } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { showToast } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
-import { SIGN_IN_COMMAND, PROVIDER_LABEL } from "../lib/signIn.ts"
+import { SIGN_IN_COMMAND, SIGN_IN_PASTE, PROVIDER_LABEL } from "../lib/signIn.ts"
 import { Z_DIALOG_OVER_DIALOG } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../lib/sheetMotion.tsx"
@@ -14,9 +14,11 @@ import { keepMovedFocus, releaseFocusFrom, useDialogPhase } from "../lib/sheetMo
 // The two gates' shell: a frosted scrim over whatever they opened from (New thread, a drawer), and a panel
 // that comes and goes as every dialog does (lib/sheetMotion useDialogPhase). Each owner draws its gate by
 // a flag inside a <SheetPresence>.
-function GateDialog({ onOpenChange, className, children }: {
+function GateDialog({ onOpenChange, className, focusPanel, children }: {
   onOpenChange: (open: boolean) => void
   className: string
+  /** Open with the panel focused rather than its first control: a field there would pop a phone's keyboard over the card. */
+  focusPanel?: boolean
   children: ReactNode
 }) {
   const { phase, drawn, onTransitionEnd } = useDialogPhase()
@@ -36,8 +38,12 @@ function GateDialog({ onOpenChange, className, children }: {
           onTransitionEnd={onTransitionEnd}
           aria-modal="true"
           aria-describedby={undefined}
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={(event) => {
             openerRef.current = document.activeElement
+            if (focusPanel) {
+              event.preventDefault()
+              contentRef.current?.focus()
+            }
           }}
           onCloseAutoFocus={keepMovedFocus}
           // Escape closes this modal and not the new-thread page or drawer it opened over. Leaving, it is
@@ -53,11 +59,19 @@ function GateDialog({ onOpenChange, className, children }: {
 }
 
 // The sign-in gate modal. Shown when a dispatch targets a signed-out provider or the runtime 401
-// classifier flags a rejected credential. It hands the human the provider's own login command to run
-// in a terminal on the machine Frizz runs on, then re-reads the credential on Retry. Frizz does not run
-// the login itself: it embedded `claude auth login` in a terminal pane here until 2026-09-24, and the
-// maintainer chose the command alone over keeping that pane and its /term transport alive (#42).
-// Fails open — the gate only ever reaches here on a positive "signed-out".
+// classifier flags a rejected credential (and on `/login`). It runs the provider's own sign-in on the
+// machine, over pipes (server backend/account-login.ts), and draws it as a link and a box: open the page,
+// paste what it ends on. That is the path that works from a phone, where "run this in a terminal on the
+// machine" is a dead end and an agent cannot help because the signed-out agent is what is broken. The
+// command stays beneath it, copyable, for anyone who would rather use their own terminal, with Retry to
+// re-read the credential.
+//
+// No terminal is drawn. This card embedded `claude auth login` in an xterm.js pane over /term until
+// 2026-09-24, and then showed only the command (#42); the server now reads the two facts the card needs
+// out of the CLI and writes the one thing a person types into it.
+//
+// The sign-in starts when the card opens, so the link is ready by the time anyone reaches for it; closing
+// the card ends it. Fails open: the gate only ever reaches here on a positive "signed-out".
 export function SignInModal({
   backend,
   onClose,
@@ -72,8 +86,13 @@ export function SignInModal({
 }) {
   const queryClient = useQueryClient()
   const [copied, setCopied] = useState(false)
+  const [pasted, setPasted] = useState("")
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [attemptId, setAttemptId] = useState<string | null>(null)
   const command = SIGN_IN_COMMAND[backend]
   const label = PROVIDER_LABEL[backend]
+  const paste = SIGN_IN_PASTE[backend]
+  const field = useRef<HTMLInputElement>(null)
 
   async function copyCommand() {
     try {
@@ -88,29 +107,166 @@ export function SignInModal({
   // Re-read the live credential state. On success we prime the cached authStatus so the composer's own
   // gate sees the fresh value too, then either proceed (authed / unknown → fail open) or nudge again.
   // `fresh`: the server remembers the Claude CLI's verdict between polls, and this is the one caller
-  // who knows it may have just changed.
+  // who knows it may have just changed. The card's own sign-in ends here too, once it succeeds.
   const recheck = useMutation({
-    mutationFn: () => rpc.authStatus({ fresh: true }),
-    onSuccess: (snap: AuthSnapshot) => {
+    mutationFn: (_trigger: "retry" | "signed-in") => rpc.authStatus({ fresh: true }),
+    onSuccess: (snap: AuthSnapshot, trigger) => {
       queryClient.setQueryData(["authStatus"], snap)
       if (snap[backend] === "signed-out") {
-        showToast(`Still signed out of ${label} — run the command, then retry`, { duration: 6000 })
+        showToast(trigger === "retry" ? `Still signed out of ${label} — sign in, then retry` : `${label} said the sign-in finished, but no sign-in was found`, { duration: 6000 })
         return
       }
+      if (trigger === "signed-in") showToast(`Signed in to ${label}`)
       onAuthed()
     },
     onError: () => onAuthed(), // read failed → fail open rather than trap the user
   })
 
+  const start = useMutation({
+    mutationFn: () => rpc.accountLoginStart({ backend }),
+    onMutate: () => { setRefusal(null); setPasted("") },
+    onSuccess: (status) => {
+      queryClient.setQueryData(["accountLogin", status.attemptId], status)
+      setAttemptId(status.attemptId)
+    },
+  })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { start.mutate() }, [backend])
+
+  // The attempt's state, read while it is live. Every tab on the card reads the same attempt, so a
+  // sign-in finished in one closes the card in all of them.
+  const status = useQuery({
+    queryKey: ["accountLogin", attemptId],
+    queryFn: () => rpc.accountLoginStatus({ attemptId: attemptId! }),
+    enabled: attemptId !== null,
+    refetchInterval: (query) => {
+      const phase = query.state.data?.phase
+      return phase === "succeeded" || phase === "failed" || query.state.data === null ? false : 1000
+    },
+  })
+  const login: AccountLoginStatus | null | undefined = attemptId === null ? undefined : status.data
+  const phase = login === null ? "failed" : login?.phase ?? "starting"
+
+  const settledRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (phase !== "succeeded" || !attemptId || settledRef.current === attemptId) return
+    settledRef.current = attemptId
+    recheck.mutate("signed-in")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, attemptId])
+
+  // Leaving the card (Cancel, Escape, the thread or page going away) ends a sign-in still in flight, so
+  // no CLI outlives the card waiting on a code nobody will paste. Refs, so the cleanup sees the last values.
+  const live = useRef<{ attemptId: string | null; phase: string }>({ attemptId: null, phase })
+  live.current = { attemptId, phase }
+  useEffect(() => () => {
+    const { attemptId: id, phase: last } = live.current
+    if (id && last !== "succeeded" && last !== "failed") void rpc.accountLoginCancel({ attemptId: id }).catch(() => {})
+  }, [])
+
+  const submit = useMutation({
+    mutationFn: (value: string) => rpc.accountLoginSubmit({ attemptId: attemptId!, value }),
+    onMutate: () => setRefusal(null),
+    onSuccess: (result) => {
+      if (result.status) queryClient.setQueryData(["accountLogin", result.status.attemptId], result.status)
+      else queryClient.setQueryData(["accountLogin", attemptId], null)
+      if (result.error) {
+        setRefusal(result.error)
+        field.current?.focus()
+      }
+    },
+    onError: (error) => setRefusal((error as Error).message),
+  })
+
+  const url = login?.url && /^https:\/\//.test(login.url) ? login.url : undefined
+  const busy = phase === "verifying" || submit.isPending || (phase === "succeeded" && recheck.isPending)
+  const ended = phase === "failed"
+  // One line under the box, in one place whatever it says: the provider's refusal, why the sign-in
+  // ended, or the hint for what to paste.
+  const problem = start.isError
+    ? `Couldn't start the sign-in: ${(start.error as Error).message.slice(0, 160)}`
+    : ended
+      ? login?.detail ?? "This sign-in ended."
+      : refusal ?? (phase === "waiting" ? login?.detail : undefined)
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    if (!pasted.trim()) { field.current?.focus(); return }
+    if (phase === "waiting" && !busy) submit.mutate(pasted)
+  }
+
   return (
-    <GateDialog onOpenChange={(open) => { if (!open) onClose() }} className="w-[440px] max-w-[92vw]">
+    <GateDialog onOpenChange={(open) => { if (!open) onClose() }} className="w-[440px] max-w-[92vw]" focusPanel>
       <RadixDialog.Title className="mb-1 text-[14px] font-medium">Signed out of {label}</RadixDialog.Title>
 
       <p className="mb-4 text-[12.5px] leading-relaxed text-muted">
-        Frizz can't start a {label} thread until you're signed in. Run this command in a terminal on
-        the machine running Frizz, then retry:
+        Frizz can't start a {label} thread until you're signed in.
       </p>
 
+      {/* The link is drawn from the first frame and grayed until the provider hands out its address, so
+          nothing moves when it arrives (AGENTS.md § Controls stay put). */}
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-disabled={url ? undefined : true}
+        onClick={(event) => { if (!url) event.preventDefault(); else window.setTimeout(() => field.current?.focus(), 0) }}
+        className={`button-outline mb-3 flex items-center justify-center rounded-md px-3 py-1.5 text-[12.5px] font-medium text-fg no-underline outline-none transition-colors phone:min-h-[44px] phone:text-[14px] ${url ? "hover:bg-panel-2" : "pointer-events-none opacity-50"}`}
+      >
+        {/* The arrow's ink is centered in its viewBox, so a 1em box set on the baseline and moved down by
+            half an em less half a cap lands its ink on the cap band at any size, with nothing measured to
+            keep (AGENTS.md § optical spacing): residual 0.00px at 12.5px and 14px. The box paints 5.2 of its
+            12.5px, so the right margin takes back most of the empty side and the word-and-arrow pair is
+            centered by its ink; the gap to the word reads as the word spaces beside it (5.8px of geometry at 12.5px). Measured in sans, 2026-12-13. */}
+        <span className="inline-flex items-baseline">
+          Open the {label} sign-in page
+          <ArrowUpRight aria-hidden strokeWidth={2.2} className="ml-[0.12em] -mr-[0.23em] size-[1em] shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]" />
+        </span>
+      </a>
+
+      <form onSubmit={onSubmit} className="mb-1.5 flex items-stretch gap-2">
+        <input
+          ref={field}
+          value={pasted}
+          onChange={(event) => { setPasted(event.target.value); setRefusal(null) }}
+          placeholder={paste.placeholder}
+          aria-label={paste.label}
+          aria-invalid={problem ? true : undefined}
+          // Read-only, not disabled, while a paste is checked: disabling it would drop the focus to the page.
+          disabled={ended}
+          readOnly={busy}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          inputMode={paste.inputMode}
+          enterKeyHint="go"
+          className={`min-w-0 flex-1 rounded-md border bg-bg px-2.5 py-1.5 font-mono-keep text-[12.5px] text-fg outline-none placeholder:font-sans placeholder:text-muted-50 focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-60 phone:min-h-[44px] phone:text-[16px] ${problem && !ended ? "border-danger-fill/60" : "border-border-strong"}`}
+        />
+        <button
+          type="submit"
+          disabled={phase !== "waiting" || busy || !pasted.trim()}
+          className="button-outline flex shrink-0 items-center gap-1.5 rounded-md bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-accent-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-60 phone:min-h-[44px] phone:text-[14px]"
+        >
+          {busy && <Loader2 aria-hidden size={13} className="animate-spin" />}
+          Sign in
+        </button>
+      </form>
+      <p aria-live="polite" className={`mb-4 text-[11.5px] leading-[1.45] [overflow-wrap:anywhere] phone:text-[12.5px] ${problem ? "text-danger" : "text-muted"}`}>
+        {problem ?? paste.hint}
+        {(ended || start.isError) && (
+          <>
+            {" "}
+            <button type="button" onClick={() => start.mutate()} className="text-fg underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60">
+              Start again
+            </button>
+          </>
+        )}
+      </p>
+
+      <p className="mb-2 text-[12.5px] leading-relaxed text-muted">
+        Or run this in a terminal on the machine running Frizz, then retry:
+      </p>
       <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-panel-2 px-3 py-2">
         <code className="flex-1 select-all font-mono-keep text-[12.5px] text-fg">{command}</code>
         <button
@@ -148,11 +304,11 @@ export function SignInModal({
         </button>
         <button
           type="button"
-          onClick={() => recheck.mutate()}
+          onClick={() => recheck.mutate("retry")}
           disabled={recheck.isPending}
-          className="button-outline flex items-center gap-1.5 rounded-md bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-accent-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
+          className="button-outline flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] text-fg outline-none transition-colors hover:bg-panel-2 disabled:opacity-60"
         >
-          {recheck.isPending && <Loader2 size={13} className="animate-spin" />}
+          {recheck.isPending && recheck.variables === "retry" && <Loader2 size={13} className="animate-spin" />}
           Retry
         </button>
       </div>

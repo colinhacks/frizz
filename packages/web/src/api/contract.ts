@@ -157,6 +157,11 @@ import type {
   AuthSnapshot,
   AccountLogoutInput,
   AccountLogoutResult,
+  AccountLoginStatus,
+  AccountLoginStartInput,
+  AccountLoginAttemptInput,
+  AccountLoginSubmitInput,
+  AccountLoginSubmitResult,
   DispatchPreferences,
   SetDispatchPreferenceInput,
   ListInteractionsInput,
@@ -516,6 +521,11 @@ export interface Api {
   // overloaded "unavailable" — reports only whether a credential exists. Never rejects.
   authStatus(input?: { fresh?: boolean }, opts?: RpcCallOpts): Promise<AuthSnapshot>
   accountLogout(input: AccountLogoutInput): Promise<AccountLogoutResult>
+  // The sign-in card's own login: start (or join) one, read it, hand it what was pasted, end it.
+  accountLoginStart(input: AccountLoginStartInput): Promise<AccountLoginStatus>
+  accountLoginStatus(input: AccountLoginAttemptInput, opts?: RpcCallOpts): Promise<AccountLoginStatus | null>
+  accountLoginSubmit(input: AccountLoginSubmitInput): Promise<AccountLoginSubmitResult>
+  accountLoginCancel(input: AccountLoginAttemptInput): Promise<Record<never, never>>
   // Machine-scoped: the registry is one file, so the grid reads the same from every project.
   // Which project owns a thread slug. Every URL from the per-project era is unprefixed, so a
   // bookmark that named its project by PORT now resolves against whichever project launched the
@@ -737,6 +747,10 @@ export const PROCEDURES = {
   machineStatus: "query",
   authStatus: "query",
   accountLogout: "mutation",
+  accountLoginStart: "mutation",
+  accountLoginStatus: "query",
+  accountLoginSubmit: "mutation",
+  accountLoginCancel: "mutation",
   threadLocate: "query",
   projectsList: "query",
   sharedDrafts: "query",
