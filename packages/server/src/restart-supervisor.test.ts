@@ -2313,7 +2313,7 @@ test("a share link opens one file for a visitor with no session, and only this m
     port,
     publicOrigin: "https://colin.frizz.sh",
     shareDirectory: memoryShareDirectory(),
-    shareHome: home,
+    shareProjectDirs: () => [home],
     childPort: () => current.port,
     restart: async () => ({ state: "ready" }),
   })
@@ -2361,7 +2361,7 @@ test("a share link opens one file for a visitor with no session, and only this m
     writeFileSync(key, "secret")
     const refused = await sendJson(port, SUPERVISOR_SHARES_PATH, loopback, { path: key })
     assert.equal(refused.status, 400)
-    assert.match(JSON.parse(refused.body).error, /cannot be shared/)
+    assert.ok(JSON.parse(refused.body).error)
 
     const listed = JSON.parse((await proxied(port, SUPERVISOR_SHARES_PATH, loopback)).body) as { shares: { id: string }[] }
     assert.deepEqual(listed.shares.map((s) => s.id), [share.id])
@@ -2379,7 +2379,7 @@ test("a board with no public address mints no share link", async () => {
   const port = await freePort()
   const home = realpathSync(mkdtempSync(join(tmpdir(), "share-home-")))
   writeFileSync(join(home, "proto.html"), "<p>x</p>")
-  const proxy = new RestartSupervisorProxy({ port, shareHome: home, childPort: () => current.port, restart: async () => ({ state: "ready" }) })
+  const proxy = new RestartSupervisorProxy({ port, shareProjectDirs: () => [home], childPort: () => current.port, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
     const loopback = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }

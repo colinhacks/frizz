@@ -46,6 +46,7 @@ import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, refuseOrigin, shareGonePage, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
 import { DEFAULT_SHARE_TTL_MS, memoryShareDirectory, openShare, SHARE_ROUTE, shareablePath, shareHeaders, type ShareDirectory } from "./share-links.ts"
+import { remoteProjectDirs } from "./remote-reads.ts"
 import { closeSync, createReadStream } from "node:fs"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
@@ -144,8 +145,11 @@ export interface RestartSupervisorProxyOptions {
   audit?: AuditLog
   /** Test seam for the attachment intake: the home whose registry names the projects. */
   registryHome?: string
-  /** Test seam: the home folder share links are confined to (share-links.ts shareablePath), instead of the real one. */
-  shareHome?: string
+  /**
+   * The projects a share link may publish from (remote-reads.ts remoteProjectDirs, the same set a
+   * read-and-answer session reads): the launcher passes the board's own. Absent, the registry's.
+   */
+  shareProjectDirs?: () => readonly string[]
   /** Test seam: where `/local-image`'s shrunken copies are kept (local-image-renditions.ts), instead of the cache root. */
   pictureRenditionDir?: string
   /** The current disposable child. Undefined means it is starting, stopped, or failed. */
@@ -925,7 +929,7 @@ export class RestartSupervisorProxy {
         responseJson(res, 409, { error: "this board has no public address (turn on the Frizz relay or a tunnel), so a link would open nothing" })
         return
       }
-      const shareable = shareablePath(body.path, this.options.shareHome)
+      const shareable = shareablePath(body.path, this.shareProjectDirs())
       if ("error" in shareable) {
         responseJson(res, 400, { error: shareable.error })
         return
@@ -1360,12 +1364,16 @@ export class RestartSupervisorProxy {
     return true
   }
 
+  private shareProjectDirs(): readonly string[] {
+    return this.options.shareProjectDirs?.() ?? remoteProjectDirs(process.cwd())
+  }
+
   /** `/s/<token>`: the shared file as it is now, or one 404 for every way a link can open nothing. */
   private serveShare(req: IncomingMessage, res: ServerResponse, token: string): void {
     const record = this.shares.resolve(token)
     let opened
     try {
-      opened = record && openShare(record, this.options.shareHome)
+      opened = record && openShare(record, this.shareProjectDirs())
     } catch {
       opened = undefined
     }

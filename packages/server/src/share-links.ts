@@ -1,13 +1,11 @@
 import { createHash, randomBytes } from "node:crypto"
 import { closeSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
-import { homedir } from "node:os"
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { basename, isAbsolute, join } from "node:path"
 import { HTML_FILE_EXT, PDF_FILE_EXT } from "@frizz/shared/local-file-kind"
 import { writePrivateAtomic } from "./access-codes.ts"
-import { frizzRoots } from "./frizz-paths.ts"
-import { HTML_PAGE_CSP, isUnderRoot, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
+import { HTML_PAGE_CSP, localFileEtag, localFileHeaders, type ServedLocalFile } from "./local-file.ts"
 import { normalizeLocalPath } from "./local-path.ts"
-import { refusedSegment } from "./remote-reads.ts"
+import { remoteReadablePath } from "./remote-reads.ts"
 
 // ── SHARE LINKS: ONE LOCAL FILE, FOR ANYONE HOLDING THE LINK, UNTIL IT EXPIRES ───────────────────────
 // `frizzctl share <path> --for 24h` asks the launcher on loopback for a link like
@@ -20,10 +18,12 @@ import { refusedSegment } from "./remote-reads.ts"
 //   · ONE FILE, BY ITS REAL PATH. The record names the file as it really was when minted. A link to a file
 //     that is gone, or whose path now leads somewhere else (a symlink swapped in), answers the same 404 as a
 //     token nobody minted, so the route says nothing about what exists.
-//   · NEVER A SECRET-LOOKING FILE. Only files under the home folder, never under Frizz's own state, and
-//     never below a dot-folder or with a key-like name (remote-reads.ts), with one carve-out: a project's
-//     `.frizz/threads/` and `.frizz/worktrees/`, where workers write their prototypes. Checked when the link
-//     is minted and again on every open.
+//   · NOTHING A REMOTE READER COULD NOT READ. What a link may publish is exactly what a read-and-answer
+//     session may read (remote-reads.ts remoteReadablePath): a file in a registered project or a thread's
+//     scratch, never below a dot-folder but a project's `.frizz/threads/` and `.frizz/worktrees/`, never
+//     with a key-like name. One rule for what leaves this machine, so the public one can never be the wider
+//     of the two: a first draft allowed anything under the home folder, which let `~/Library` through
+//     (browser cookie stores, saved logins, app databases). Checked when the link is minted and on every open.
 //   · ALWAYS EXPIRES. At most 30 days, the same bound as a signed-in device (access-codes.ts). Revoking
 //     deletes the record; an expired one is dropped at the next write.
 //   · MINTED ONLY ON THE MACHINE. The control path is machine-only, like minting a sign-in link: a session
@@ -151,18 +151,14 @@ function realOrNull(path: string): string | null {
   }
 }
 
-/** Is any segment of `path` below `root` a dot-folder or key-like name, but for `.frizz/threads|worktrees`? */
-function refusedUnder(root: string, path: string): boolean {
-  const segments = relative(root, path).split(sep)
-  return segments.some((segment, i) =>
-    segment === ".frizz" && (segments[i + 1] === "threads" || segments[i + 1] === "worktrees") ? false : refusedSegment(segment))
-}
+const REFUSED = "only a file in a project or a thread's scratch folder can be shared, never one in a hidden folder or with a key or credential name"
 
 /**
- * The real path of a file that may be shared, or why not. The reason is for the person at the machine
- * minting the link; a visitor only ever sees the 404.
+ * The real path of a file that may be shared, or why not. `projectDirs` are the board's registered
+ * projects (remote-reads.ts remoteProjectDirs). The reason is for the person at the machine minting the
+ * link; a visitor only ever sees the 404.
  */
-export function shareablePath(rawPath: string, home = homedir()): { path: string } | { error: string } {
+export function shareablePath(rawPath: string, projectDirs: readonly string[]): { path: string } | { error: string } {
   // Not trimmed: `report` and `report ` are two files, and the one asked for is the one shared.
   const asked = normalizeLocalPath(rawPath)
   if (!isAbsolute(asked)) return { error: "give the file's absolute path" }
@@ -171,20 +167,7 @@ export function shareablePath(rawPath: string, home = homedir()): { path: string
   let isFile = false
   try { isFile = statSync(real).isFile() } catch {}
   if (!isFile) return { error: `${asked} is not a file` }
-  const realHome = realOrNull(home) ?? resolve(home)
-  if (!isUnderRoot(real, realHome)) return { error: "only files under the home folder can be shared" }
-  const roots = frizzRoots()
-  if ([roots.data, roots.state, roots.cache].some((root) => isUnderRoot(real, root))) {
-    return { error: "Frizz's own state cannot be shared" }
-  }
-  // Judged on the path as asked AND where it leads, so a symlink named `.env` is refused as well as one
-  // that points into `~/.ssh`.
-  for (const [base, path] of [[realHome, real], [resolve(home), resolve(asked)]] as const) {
-    if (isUnderRoot(path, base, false) && refusedUnder(base, path)) {
-      return { error: "files in hidden folders, and key or credential files, cannot be shared" }
-    }
-  }
-  return { path: real }
+  return remoteReadablePath(asked, projectDirs) === real ? { path: real } : { error: REFUSED }
 }
 
 /**
@@ -192,14 +175,14 @@ export function shareablePath(rawPath: string, home = homedir()): { path: string
  * The descriptor is what gets served, and it is checked to be the very file the path check passed, so a
  * file swapped in between the check and the open is never sent. The caller owns `fd` and must close it.
  */
-export function openShare(record: ShareRecord, home = homedir()): { file: ServedLocalFile; fd: number } | undefined {
-  const checked = shareablePath(record.path, home)
+export function openShare(record: ShareRecord, projectDirs: readonly string[]): { file: ServedLocalFile; fd: number } | undefined {
+  const checked = shareablePath(record.path, projectDirs)
   if (!("path" in checked) || checked.path !== record.path) return undefined
   const fd = openSync(checked.path, "r")
   try {
     const opened = fstatSync(fd, { bigint: true })
     const now = statSync(checked.path, { bigint: true })
-    const again = shareablePath(record.path, home)
+    const again = shareablePath(record.path, projectDirs)
     if (!opened.isFile() || opened.dev !== now.dev || opened.ino !== now.ino || !("path" in again) || again.path !== record.path) {
       closeSync(fd)
       return undefined

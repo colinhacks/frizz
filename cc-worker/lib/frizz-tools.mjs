@@ -975,8 +975,9 @@ const SHARE = {
     "network and nothing loaded from anywhere (not even a CDN), a PDF inline, anything else as a download. A link or popup in the page still goes where it points. It shows the file as it is when opened, so a page " +
     "you rewrite updates for them, and a file you delete or move stops the link.\n\n" +
     "ONLY WHEN THE HUMAN ASKED for the file to be shared: the link publishes it to anyone it reaches. Only " +
-    "files under the home folder, never in a hidden folder (a project's `.frizz/threads/` and " +
-    "`.frizz/worktrees/` are fine) and never a key or credential file. A page must carry everything it shows: " +
+    "a file in one of this board's projects or a thread's scratch folder (copy anything else into your own " +
+    "scratch folder first), never one in a hidden folder but a project's `.frizz/threads/` and " +
+    "`.frizz/worktrees/`, and never a key or credential file. A page must carry everything it shows: " +
     "nothing beside the file is served.\n\n" +
     "The link is printed ONCE and only its hash is kept, so put it in your message. `--for` is how long it " +
     "lasts (`30m`, `24h`, `7d`; default `24h`, at most `30d`). `frizzctl share list` shows live links by id, " +
@@ -2429,6 +2430,14 @@ async function callShares(method, body) {
     throw unreachable("share", err)
   }
   const answer = await res.json().catch(() => null)
+  // The routes live in the launcher, which is the `frizz` shell, while this tool ships with the server. A
+  // shell older than share links forwards the path to the server, whose bare 404 carries no `error`.
+  if (res.status === 404 && !answer?.error) {
+    throw new Error(
+      "this Frizz's launcher predates share links: it cannot make, list or revoke one, and NOTHING WAS SHARED. They come with a newer `frizz`: " +
+      "the human stops Frizz and runs `npx frizz` again (or `npm i -g frizz@latest` for a global install).",
+    )
+  }
   if (!res.ok) throw new Error(answer?.error ?? `the board answered ${res.status}`)
   return answer
 }

@@ -79,20 +79,21 @@ test("the saved list survives a restart, keeps no usable token, and is private t
   }
 })
 
-test("only an ordinary file under the home folder can be shared, never one that looks secret", () => {
+test("only a file a remote reader could read can be shared: in a project or its scratch, never hidden or secret", () => {
   const h = home()
   const outside = home()
   try {
+    const projects = [join(h.dir, "git/app")]
     const page = h.file("git/app/plans/proto.html")
-    assert.deepEqual(shareablePath(page, h.dir), { path: page })
+    assert.deepEqual(shareablePath(page, projects), { path: page })
     // The path as given, never trimmed: these are two files.
     const report = h.file("git/app/report")
     const spaced = h.file("git/app/report ")
-    assert.deepEqual(shareablePath(spaced, h.dir), { path: spaced })
-    assert.deepEqual(shareablePath(report, h.dir), { path: report })
+    assert.deepEqual(shareablePath(spaced, projects), { path: spaced })
+    assert.deepEqual(shareablePath(report, projects), { path: report })
     // Where workers write their prototypes, under a project's own dot-folder.
     const scratch = h.file("git/app/.frizz/threads/abc/proto.html")
-    assert.deepEqual(shareablePath(scratch, h.dir), { path: scratch })
+    assert.deepEqual(shareablePath(scratch, projects), { path: scratch })
 
     for (const refused of [
       h.file(".ssh/id_ed25519"),
@@ -100,20 +101,23 @@ test("only an ordinary file under the home folder can be shared, never one that 
       h.file("git/app/.frizz/state.json"),
       h.file("git/app/credentials.json"),
       h.file("git/app/server.pem"),
+      // Under home but in no project: an app's private database, and a document.
+      h.file("Library/Messages/chat.db"),
+      h.file("Documents/taxes.pdf"),
       outside.file("proto.html"),
       join(h.dir, "git/app/plans"),
       join(h.dir, "missing.html"),
       "git/app/plans/proto.html",
     ]) {
-      assert.ok("error" in shareablePath(refused, h.dir), `${refused} must not be shareable`)
+      assert.ok("error" in shareablePath(refused, projects), `${refused} must not be shareable`)
     }
 
     // Judged on where a symlink leads AND on its own name.
     const key = h.file(".ssh/id_rsa")
     symlinkSync(key, join(h.dir, "git/app/plans/innocent.html"))
-    assert.ok("error" in shareablePath(join(h.dir, "git/app/plans/innocent.html"), h.dir))
+    assert.ok("error" in shareablePath(join(h.dir, "git/app/plans/innocent.html"), projects))
     symlinkSync(page, join(h.dir, "git/app/.env.local"))
-    assert.ok("error" in shareablePath(join(h.dir, "git/app/.env.local"), h.dir))
+    assert.ok("error" in shareablePath(join(h.dir, "git/app/.env.local"), projects))
   } finally {
     h.done()
     outside.done()
@@ -126,7 +130,7 @@ test("a link stops opening its file once the file is gone or its path leads some
     const page = h.file("plans/proto.html", "<h1>v1</h1>")
     const minted = memoryShareDirectory().mint(page, HOUR)
     const record: ShareRecord = { ...minted, tokenHash: "" }
-    const opened = openShare(record, h.dir)
+    const opened = openShare(record, [h.dir])
     assert.equal(opened?.file.html, true)
     assert.equal(opened?.file.size, "<h1>v1</h1>".length)
     // What gets served is the descriptor that was checked: a later swap of the path cannot change it.
@@ -139,10 +143,10 @@ test("a link stops opening its file once the file is gone or its path leads some
     const other = h.file("plans/other.html")
     unlinkSync(page)
     symlinkSync(other, page)
-    assert.equal(openShare(record, h.dir), undefined)
+    assert.equal(openShare(record, [h.dir]), undefined)
 
     unlinkSync(page)
-    assert.equal(openShare(record, h.dir), undefined)
+    assert.equal(openShare(record, [h.dir]), undefined)
   } finally {
     h.done()
   }
