@@ -46,18 +46,32 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line)
   if (m.method === "initialize") send({ id: m.id, result: { userAgent: "frizz/0.0.1", codexHome: "/nowhere" } })
   if (m.method === "account/login/start") {
+    // As codex-rs login/src/server.rs (0.177.4) behaves with the local success page: a good callback
+    // answers 302 to its own /success and keeps listening; the flow ends, and the app-server reports
+    // it, only when /success is asked for. FAKE_SUCCESS_LOCATION swaps that Location for another one.
     server = http.createServer((req, res) => {
       const url = new URL(req.url, "http://127.0.0.1")
+      if (process.env.FAKE_REQUESTS) fs.appendFileSync(process.env.FAKE_REQUESTS, url.pathname + "\\n")
+      if (url.pathname === "/success") {
+        res.writeHead(200, { "content-type": "text/html" }); res.end("Signed in")
+        send({ method: "account/login/completed", params: { loginId: "login-1", success: true, error: null } })
+        // Real Codex may report completion a beat before its credential is on disk: write it late, or never.
+        const delay = process.env.FAKE_AUTH_DELAY_MS ?? "300"
+        if (delay !== "never") setTimeout(() => {
+          fs.mkdirSync(process.env.CODEX_HOME, { recursive: true })
+          fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify({ tokens: { access_token: "fake" } }))
+        }, Number(delay))
+        return
+      }
       if (url.pathname !== "/auth/callback" || url.searchParams.get("state") !== state) { res.writeHead(400); res.end("State mismatch"); return }
-      const ok = url.searchParams.get("code") === "good"
-      res.writeHead(ok ? 302 : 400, ok ? { location: "/success" } : {}); res.end(ok ? "" : "Token exchange failed")
-      send({ method: "account/login/completed", params: { loginId: "login-1", success: ok, error: ok ? null : "Token exchange failed" } })
-      // Real Codex may report completion a beat before its credential is on disk: write it late, or never.
-      const delay = process.env.FAKE_AUTH_DELAY_MS ?? "300"
-      if (ok && delay !== "never") setTimeout(() => {
-        fs.mkdirSync(process.env.CODEX_HOME, { recursive: true })
-        fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify({ tokens: { access_token: "fake" } }))
-      }, Number(delay))
+      if (url.searchParams.get("code") !== "good") {
+        res.writeHead(400); res.end("Token exchange failed")
+        send({ method: "account/login/completed", params: { loginId: "login-1", success: false, error: "Token exchange failed" } })
+        return
+      }
+      const port = server.address().port
+      const location = (process.env.FAKE_SUCCESS_LOCATION ?? "http://127.0.0.1:{port}/success?id_token=x&needs_setup=false").replace("{port}", String(port))
+      res.writeHead(302, { location }); res.end()
     }).listen(0, "127.0.0.1", () => {
       const redirect = encodeURIComponent("http://localhost:" + server.address().port + "/auth/callback")
       send({ id: m.id, result: { type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example/oauth/authorize?redirect_uri=" + redirect + "&state=" + state } })
@@ -184,7 +198,7 @@ test("a CLI that does not resolve fails the attempt with why, rather than throwi
 
 test("an attempt that outlives its lifetime fails and its CLI is ended", async (t) => {
   const f = fixture(t)
-  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log }, lifetimeMs: 300 })
+  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log }, lifetimeMs: 2000 })
   t.after(() => login.stop())
   const { attemptId } = login.start("claude", { claudeBin: f.claudeBin })
   await until(() => login.status(attemptId), (s) => s?.phase === "waiting", "the address")
@@ -262,4 +276,116 @@ test("Codex: a code the provider refuses fails with its reason", async (t) => {
   assert.match(refused.error ?? "", /400: Token exchange failed/)
   const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "failed", "the failure")
   assert.equal(done?.detail, "Token exchange failed")
+})
+
+test("Codex: a phone's replayed callback follows the listener's own /success hop, and completes", async (t) => {
+  const f = fixture(t, { FAKE_REQUESTS: join(tmpdir(), `frizz-login-requests-${process.pid}-a`) })
+  t.after(() => rmSync(join(tmpdir(), `frizz-login-requests-${process.pid}-a`), { force: true }))
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+  const taken = await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+  assert.equal(taken.error, undefined)
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+  assert.deepEqual(readFileSync(join(tmpdir(), `frizz-login-requests-${process.pid}-a`), "utf8").trim().split("\n"), ["/auth/callback", "/success"])
+})
+
+test("Codex: a redirect anywhere but the listener's own /success is never followed", async (t) => {
+  // A sentinel on another loopback port: following a Location there would show up as a request.
+  const http = await import("node:http")
+  const hits: string[] = []
+  const sentinel = http.createServer((req, res) => { hits.push(req.url ?? ""); res.end() })
+  await new Promise<void>((resolve) => sentinel.listen(0, "127.0.0.1", resolve))
+  t.after(() => sentinel.close())
+  const other = (sentinel.address() as { port: number }).port
+  for (const [index, location] of [
+    `http://127.0.0.1:${other}/success`,
+    `http://localhost:${other}/success?x=1`,
+    "http://127.0.0.1:{port}/elsewhere",
+    "https://127.0.0.1:{port}/success",
+    "http://evil.example:{port}/success",
+  ].entries()) {
+    const requests = join(tmpdir(), `frizz-login-requests-${process.pid}-b${index}`)
+    t.after(() => rmSync(requests, { force: true }))
+    const f = fixture(t, { FAKE_SUCCESS_LOCATION: location, FAKE_REQUESTS: requests })
+    const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+    const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+    const authUrl = new URL(waiting!.url!)
+    const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+    await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.deepEqual(readFileSync(requests, "utf8").trim().split("\n"), ["/auth/callback"], `only the callback reached the listener for ${location}`)
+    assert.equal(f.login.status(attemptId)?.phase, "verifying", `not signed in by ${location}`)
+    f.login.stop()
+  }
+  assert.deepEqual(hits, [], "nothing was sent to another listener")
+})
+
+test("a deferred runtime is downloaded before its sign-in starts, and a failed download says so", async (t) => {
+  const { deferRuntime, resetDeferredRuntimes } = await import("../runtime-deferral.ts")
+  t.after(() => resetDeferredRuntimes())
+  const f = fixture(t)
+  const dir = mkdtempSync(join(tmpdir(), "frizz-deferred-claude-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pinned = join(dir, "claude") // where the pin WILL land: absent until the download runs
+  let release!: () => void
+  deferRuntime("claude", async () => {
+    await new Promise<void>((resolve) => { release = resolve })
+    writeFileSync(pinned, readFileSync(f.claudeBin))
+    chmodSync(pinned, 0o755)
+  })
+  const { attemptId } = f.login.start("claude", { claudeBin: pinned })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(f.login.status(attemptId)?.phase, "starting", "no spawn of an absent binary while it downloads")
+  assert.equal(existsSync(f.log), false)
+  release()
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase !== "starting", "the address")
+  assert.equal(waiting?.phase, "waiting")
+  assert.equal(waiting?.url, CLAUDE_URL)
+  f.login.stop()
+
+  deferRuntime("codex", async () => { throw new Error("registry unreachable") })
+  const codex = f.login.start("codex", { codexBin: join(dir, "codex") })
+  const failed = await until(() => f.login.status(codex.attemptId), (s) => s?.phase === "failed", "the failure")
+  assert.match(failed?.detail ?? "", /Couldn't download Codex to sign in: registry unreachable/)
+})
+
+test("a sign-in cancelled or timed out while its runtime downloads never starts the CLI", async (t) => {
+  const { deferRuntime, resetDeferredRuntimes } = await import("../runtime-deferral.ts")
+  t.after(() => resetDeferredRuntimes())
+  const f = fixture(t)
+  const dir = mkdtempSync(join(tmpdir(), "frizz-deferred-claude-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pinned = join(dir, "claude")
+  let release!: () => void
+  const landed = new Promise<void>((resolve) => {
+    deferRuntime("claude", async () => {
+      await new Promise<void>((go) => { release = go })
+      writeFileSync(pinned, readFileSync(f.claudeBin))
+      chmodSync(pinned, 0o755)
+      resolve()
+    })
+  })
+  const { attemptId } = f.login.start("claude", { claudeBin: pinned })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  f.login.cancel(attemptId)
+  release()
+  await landed
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(f.login.status(attemptId), null)
+  assert.equal(existsSync(f.log), false, "the cancelled attempt spawned nothing once the download landed")
+
+  // The same for one that times out while downloading (the pin is on disk now, so defer it afresh).
+  const short = createAccountLogin({ env: { ...process.env, FAKE_LOG: f.log }, lifetimeMs: 100 })
+  t.after(() => short.stop())
+  let releaseAgain!: () => void
+  deferRuntime("claude", async () => { await new Promise<void>((go) => { releaseAgain = go }) })
+  const timed = short.start("claude", { claudeBin: pinned })
+  const failed = await until(() => short.status(timed.attemptId), (s) => s?.phase === "failed", "the timeout")
+  assert.match(failed?.detail ?? "", /timed out/)
+  releaseAgain()
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert.equal(existsSync(f.log), false, "the timed-out attempt spawned nothing either")
 })

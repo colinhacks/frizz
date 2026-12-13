@@ -53,3 +53,39 @@ test("delivery stops at the first listener that answers, and reports its refusal
   const nobody = (async () => { throw new Error("ECONNREFUSED") }) as unknown as typeof fetch
   await assert.rejects(deliverLoopbackCallback("http://localhost:9/cb?code=c", { port: 9 }, nobody), /Couldn't deliver it: ECONNREFUSED/)
 })
+
+test("followTo takes one hop back to the same listener on that path, and no other redirect", async () => {
+  const redirecting = (location: string) => {
+    const asked: string[] = []
+    const fetchImpl = (async (url: URL, init?: RequestInit) => {
+      asked.push(String(url))
+      assert.equal(init?.redirect, "manual", "automatic redirects stay off")
+      return asked.length === 1 ? new Response(null, { status: 302, headers: { location } }) : new Response("ok")
+    }) as unknown as typeof fetch
+    return { asked, fetchImpl }
+  }
+  const pasted = "http://localhost:1455/auth/callback?code=c&state=abc"
+  const expected = loopbackRedirect(AUTH)
+
+  const same = redirecting("http://localhost:1455/success?id_token=x")
+  await deliverLoopbackCallback(pasted, expected, same.fetchImpl, { followTo: "/success" })
+  assert.deepEqual(same.asked, ["http://127.0.0.1:1455/auth/callback?code=c&state=abc", "http://127.0.0.1:1455/success?id_token=x"], "sent to the listener that answered")
+
+  for (const location of [
+    "http://127.0.0.1:1456/success",
+    "https://127.0.0.1:1455/success",
+    "http://evil.example:1455/success",
+    "http://127.0.0.1:1455/elsewhere",
+    "http://a:b@127.0.0.1:1455/success",
+    "https://chatgpt.com/codex/success",
+  ]) {
+    const other = redirecting(location)
+    await deliverLoopbackCallback(pasted, expected, other.fetchImpl, { followTo: "/success" })
+    assert.equal(other.asked.length, 1, `not followed: ${location}`)
+  }
+
+  // Without followTo, which is how the MCP sign-in calls it, nothing is followed.
+  const mcp = redirecting("http://localhost:1455/success")
+  await deliverLoopbackCallback("http://localhost:1455/callback?code=c", { port: 1455 }, mcp.fetchImpl)
+  assert.equal(mcp.asked.length, 1)
+})

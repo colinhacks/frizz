@@ -66,8 +66,23 @@ export function loopbackTargets(pasted: string, expected: LoopbackRedirect | und
   })
 }
 
-/** Deliver a pasted return address to the listener. Throws, with copy to show, when it is refused or fails. */
-export async function deliverLoopbackCallback(pasted: string, expected: LoopbackRedirect | undefined, fetchImpl: typeof fetch = fetch): Promise<void> {
+/**
+ * Deliver a pasted return address to the listener. Throws, with copy to show, when it is refused or fails.
+ *
+ * `followTo` names the one redirect a caller expects the listener to send back to itself: Codex answers
+ * its callback with a 302 to `http://127.0.0.1:<port>/success?…` and keeps listening until that page is
+ * requested, and only then does its app-server report the sign-in (codex-rs login/src/server.rs, 0.177.4:
+ * `RedirectWithHeader`, then `/success` → `ResponseAndExit`). A browser on the machine follows it; a paste
+ * replayed from a phone has to. That one hop is followed by hand, with automatic redirects still off, and
+ * only to the SAME listener the callback was delivered to (scheme, host and port) on exactly that path.
+ * Any other Location is left alone. Without `followTo` (the MCP sign-in) no redirect is followed.
+ */
+export async function deliverLoopbackCallback(
+  pasted: string,
+  expected: LoopbackRedirect | undefined,
+  fetchImpl: typeof fetch = fetch,
+  options: { followTo?: string } = {},
+): Promise<void> {
   let lastError: unknown
   for (const target of loopbackTargets(pasted, expected)) {
     let response: Response
@@ -78,12 +93,41 @@ export async function deliverLoopbackCallback(pasted: string, expected: Loopback
       continue
     }
     // A listener answered, so its answer is the verdict; the other address family would only hide it.
-    if (response.status < 400) {
-      await response.body?.cancel().catch(() => {})
-      return
-    }
-    const body = (await response.text().catch(() => "")).trim().split("\n")[0]?.slice(0, 160)
-    throw new Error(`Couldn't deliver it: the sign-in listener answered ${response.status}${body ? `: ${body}` : ""}`)
+    await settleAnswer(response)
+    const next = options.followTo ? sameListenerHop(target, response, options.followTo) : undefined
+    if (next) await settleAnswer(await fetchImpl(next, { redirect: "manual", signal: AbortSignal.timeout(15_000) }))
+    return
   }
   throw new Error(`Couldn't deliver it: ${lastError instanceof Error ? lastError.message : String(lastError)}`)
+}
+
+async function settleAnswer(response: Response): Promise<void> {
+  if (response.status < 400) {
+    await response.body?.cancel().catch(() => {})
+    return
+  }
+  const body = (await response.text().catch(() => "")).trim().split("\n")[0]?.slice(0, 160)
+  throw new Error(`Couldn't deliver it: the sign-in listener answered ${response.status}${body ? `: ${body}` : ""}`)
+}
+
+/** The redirect's target when it points back at the listener just answered, on `path`; otherwise nothing. */
+function sameListenerHop(listener: URL, response: Response, path: string): URL | undefined {
+  if (response.status < 300 || response.status >= 400) return undefined
+  const location = response.headers.get("location")
+  if (!location) return undefined
+  let next: URL
+  try {
+    next = new URL(location, listener)
+  } catch {
+    return undefined
+  }
+  if (next.protocol !== "http:" || next.username || next.password || next.pathname !== path) return undefined
+  if (next.port !== listener.port) return undefined
+  // The same listener: its own host, or the other spelling of loopback it may name itself by.
+  if (next.hostname !== listener.hostname && !(isLoopbackHost(next.hostname) && isLoopbackHost(listener.hostname))) return undefined
+  // Deliver it to the address that answered, never to the host as the Location spelled it.
+  const hop = new URL(listener.origin)
+  hop.pathname = next.pathname
+  hop.search = next.search
+  return hop
 }

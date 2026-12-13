@@ -7,6 +7,7 @@ import { resolveCodexExecutable } from "./codex-executable.ts"
 import { endDaemonTree } from "./daemon-tree.ts"
 import { FRIZZ_CODEX_CLIENT_NAME } from "./types.ts"
 import { readCodexAuthState } from "./auth-status.ts"
+import { ensureRuntime } from "../runtime-deferral.ts"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from "../loopback-callback.ts"
@@ -98,6 +99,8 @@ export interface AccountLoginDeps {
   /** Frizz's own read of the Codex credential, the one the gate trusts. Defaults to auth.json in $CODEX_HOME. */
   readCodexAuth?: () => ProviderAuth
   credentialWaitMs?: number
+  /** Bring a deferred runtime down before its CLI is run (runtime-deferral.ts). */
+  ensureRuntime?: (backend: AccountBackend) => Promise<void>
 }
 
 export interface AccountLogin {
@@ -126,6 +129,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   const retentionMs = deps.retentionMs ?? FINISHED_RETENTION_MS
   const fetchLocal = deps.fetch ?? fetch
   const credentialWaitMs = deps.credentialWaitMs ?? CREDENTIAL_WAIT_MS
+  const ensureProvider = deps.ensureRuntime ?? ensureRuntime
   const byBackend = new Map<AccountBackend, Attempt>()
   const byId = new Map<string, Attempt>()
 
@@ -275,7 +279,9 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     attempt.submit = async (value) => {
       if (attempt.status.phase !== "waiting" || !expected) return "This sign-in isn't waiting for an address."
       try {
-        await deliverLoopbackCallback(value, expected, fetchLocal)
+        // Codex keeps listening after its 302 until its own /success page is asked for, and reports
+        // the sign-in only then; a browser on the machine follows that hop, so a replay must too.
+        await deliverLoopbackCallback(value, expected, fetchLocal, { followTo: "/success" })
       } catch (error) {
         return error instanceof Error ? error.message : String(error)
       }
@@ -301,13 +307,27 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       attempt.timer = setTimeout(() => settle(attempt, "failed", "The sign-in timed out. Start again."), lifetimeMs)
       attempt.timer.unref?.()
       const env = deps.env ?? process.env
-      try {
-        if (backend === "codex") startCodex(attempt, bins.codexBin, env)
-        else startClaude(attempt, bins.claudeBin, env)
-      } catch (cause) {
-        // Nothing resolved to an executable: the attempt still answers, with why.
-        settle(attempt, "failed", startError(backend, cause))
-      }
+      // A machine signed out of a provider usually has not downloaded its runtime yet: boot defers the
+      // pin until the first thread needs it (runtime-deferral.ts), and the bin it hands out is where the
+      // pin WILL land. The card opens before any dispatch, so it brings the runtime down itself, sharing
+      // a download already running, and stays "starting" meanwhile. A cancel, a timeout or a newer
+      // attempt that lands while it downloads wins: nothing is spawned for an attempt that is gone.
+      void ensureProvider(backend).then(
+        () => {
+          if (byId.get(attemptId) !== attempt || !live(attempt)) return
+          try {
+            if (backend === "codex") startCodex(attempt, bins.codexBin, env)
+            else startClaude(attempt, bins.claudeBin, env)
+          } catch (cause) {
+            // Nothing resolved to an executable: the attempt still answers, with why.
+            settle(attempt, "failed", startError(backend, cause))
+          }
+        },
+        (cause) => {
+          const reason = cause instanceof Error ? cause.message : String(cause)
+          settle(attempt, "failed", `Couldn't download ${backend === "codex" ? "Codex" : "Claude Code"} to sign in: ${reason}`.slice(0, DETAIL_MAX))
+        },
+      )
       return attempt.status
     },
     status(attemptId) {
