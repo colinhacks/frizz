@@ -6,7 +6,7 @@
 // instant and its transcript ends on `[Request interrupted by user]`. The runtime tells the worker
 // nothing, so it goes on believing the child is live. On a nub thread
 // (2026-09-24) two successive interrupts killed the same daemon
-// sub-agent twice (01:06:21Z, 03:11:32Z); the worker parked on `agents: [abc9b9b5f0da4c677]` and was
+// sub-agent twice; the worker parked on `agents: [a0123456789abcdef]` and was
 // bumped NOT RUNNING, and the bump never reached it because each next follow-up superseded it.
 //
 // The fix the maintainer chose: tell the worker WHAT DIED. The router snapshots the running children

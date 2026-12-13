@@ -4246,7 +4246,7 @@ function defaultReadPermMarker(project: Project): (slug: string) => PermMarker |
 // the row reading alive forever. Measured over this machine's whole broker corpus 2026-08-02: 276 daemon
 // starts against 223 recorded exits, so ~19% of daemons vanish leaving no breadcrumb at all. That is the
 // transcript-side half of a background shell that renders as "running" for seven hours after the process
-// owning it is gone (a long-running thread: daemon 71731 killed outright, its bg shell
+// owning it is gone (a long-running thread: its daemon killed outright, its bg shell
 // still shimmering on the board until the operator's next prompt spawned a successor).
 //
 // Two rules make this safe to consult from the 1s tick:

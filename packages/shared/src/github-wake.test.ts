@@ -443,7 +443,7 @@ test("a command watch's three wakes round-trip, keeping the command and the news
 })
 
 test("the interrupt note round-trips to the sub-agents it names, without the instructions around them", () => {
-  const agents = [{ taskId: "abc9b9b5f0da4c677", label: "Audit the auth flow — both halves" }, { label: "Survey the readouts" }]
+  const agents = [{ taskId: "a0123456789abcdef", label: "Audit the auth flow — both halves" }, { label: "Survey the readouts" }]
   assert.deepEqual(parseInterruptEndedWake(interruptEndedSubAgentsMessage(agents)), { agents })
   assert.equal(parseInterruptEndedWake("- `a1` — not a note"), null)
 })

@@ -179,7 +179,7 @@ const messages: ChatMessage[] = [
   // SUB-AGENTS AN INTERRUPT TOOK WITH IT — "Interrupt and send" ends every background child with the
   // turn. The same fallback card until 2026-10-14, telling the operator to re-dispatch them. One
   // hairline per child, the way each child's own completion is drawn.
-  wake("w25", interruptEndedSubAgentsMessage([{ taskId: "abc9b9b5f0da4c677", label: "Audit the auth flow" }])),
+  wake("w25", interruptEndedSubAgentsMessage([{ taskId: "a0123456789abcdef", label: "Audit the auth flow" }])),
   wake("w26", interruptEndedSubAgentsMessage([{ taskId: "a1", label: "Survey the dev server readouts" }, { taskId: "a2", label: "Fix the cache collision" }, { label: "Review the diff" }])),
   // A BOARD WATCH (`frizzctl watch-board`, 2026-12-07): an orchestrator watching a board for threads
   // that changed for the human, and expiry when its `for` runs out. Fell through to the raw-prose card
