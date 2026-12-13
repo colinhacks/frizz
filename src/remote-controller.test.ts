@@ -324,4 +324,9 @@ test("cloudflared's own words decide which exits are worth another run", () => {
   const lookup = "Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: no such host";
   assert.equal(tunnelExitIsFinal(`${cert}\n${discovery}\n${lookup}\n`), null);
   assert.equal(tunnelExitIsFinal(`${cert}\n${lookup}\n`), null);
+  // A YAML error that runs over lines: the file, then each field cloudflared could not read.
+  assert.match(
+    tunnelExitIsFinal("error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `example` into []config.UnvalidatedIngressRule\n") ?? "",
+    /^error parsing YAML in config file .* line 2: cannot unmarshal/,
+  );
 });

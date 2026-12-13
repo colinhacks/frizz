@@ -714,13 +714,16 @@ const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
 ];
 
 /**
- * The line cloudflared exited on: its last, past any `See 'cloudflared tunnel run --help'.` hint. A command
- * that fails prints the error it returned last (cloudflared 2026.11, every setup error above and an edge it
- * could not find). Any earlier line is a diagnostic it went on past, so it says nothing about the exit.
+ * The error cloudflared exited on: its last line, past any `See 'cloudflared tunnel run --help'.` hint, with
+ * the line it starts on when it runs over several (a YAML error names the file, then indents each field it
+ * could not read). A command that fails prints the error it returned last (cloudflared 2026.11, every setup
+ * error above and an edge it could not find). Any earlier line is a diagnostic it went on past.
  */
 function tunnelExitLine(output: string): string | null {
-  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !/^See 'cloudflared\b/.test(line));
-  return lines.at(-1) ?? null;
+  const lines = output.split(/\r?\n/).filter((line) => line.trim() && !/^See 'cloudflared\b/.test(line));
+  let start = lines.length - 1;
+  while (start > 0 && /^\s/.test(lines[start]!)) start--;
+  return start < 0 ? null : lines.slice(start).map((line) => line.trim()).join(" ");
 }
 
 /** The line in cloudflared's output that says no restart will help, or null when one might. */
