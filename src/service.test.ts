@@ -115,6 +115,22 @@ test("the Windows launcher runs hidden and hands the exit code back to the task"
   assert.match(task, /<DisallowStartIfOnBatteries>false<\/DisallowStartIfOnBatteries>/u);
 });
 
+test("the service starts its launcher where install was given, and in home otherwise", async () => {
+  const project = "/Users/a/git/my 100% app";
+  assert.match(launchAgentPlist(spec), /<key>WorkingDirectory<\/key>\s*<string>\/Users\/a<\/string>/u);
+  assert.match(launchAgentPlist({ ...spec, workingDirectory: project }), /<key>WorkingDirectory<\/key>\s*<string>\/Users\/a\/git\/my 100% app<\/string>/u);
+  assert.match(systemdUnit({ ...spec, workingDirectory: project }), /^WorkingDirectory=\/Users\/a\/git\/my 100%% app$/mu);
+  assert.match(systemdUnit({ ...spec, workingDirectory: spec.home }), /^WorkingDirectory=%h$/mu);
+  assert.doesNotMatch(windowsLauncherScript(spec), /CurrentDirectory/u);
+  const script = windowsLauncherScript({ ...spec, workingDirectory: "C:\\Users\\a\\my \"app\"" });
+  // Set before the launcher runs, which inherits it.
+  assert.ok(script.indexOf('shell.CurrentDirectory = "C:\\Users\\a\\my ""app"""') < script.indexOf("shell.Run("));
+  // Through install, from what the source launcher passes.
+  const { deps, written } = fake("darwin");
+  await installService(spec.program, { ...deps, workingDirectory: project });
+  assert.match([...written.values()][0]!, /<string>\/Users\/a\/git\/my 100% app<\/string>/u);
+});
+
 test("installing on macOS replaces a loaded agent rather than failing on it", async () => {
   const first = fake("darwin");
   await installService(spec.program, first.deps);

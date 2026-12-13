@@ -80,6 +80,12 @@ export interface ServiceSpec {
   /** Where launchd writes the launcher's own stdout and stderr (systemd keeps them in the journal). */
   logFile: string;
   home: string;
+  /**
+   * Where the launcher starts; `home` when unset. The published launcher hosts its board on Frizz's own
+   * folder wherever it starts, but a source launcher hosts it on the folder it runs in, and remote
+   * sign-ins are kept per hosted project: a service started anywhere else signs every phone out.
+   */
+  workingDirectory?: string;
 }
 
 /**
@@ -156,10 +162,11 @@ export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env): stri
 }
 
 /** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. A `--port`
- *  given with it goes into the service, which starts its board on that port at every login. */
-export async function runServiceCommand(action: "install" | "uninstall", program: () => string[], port?: number): Promise<never> {
+ *  given with it goes into the service, which starts its board on that port at every login. A
+ *  `workingDirectory` is where the service starts it (ServiceSpec.workingDirectory). */
+export async function runServiceCommand(action: "install" | "uninstall", program: () => string[], port?: number, workingDirectory?: string): Promise<never> {
   try {
-    const deps = { stateDir: frizzPaths().state };
+    const deps = { stateDir: frizzPaths().state, workingDirectory };
     const report = action === "install"
       ? await installService([...program(), ...(port ? ["--port", String(port)] : [])], deps)
       : await uninstallService(deps);
@@ -223,7 +230,7 @@ ${args}
 ${env}
   </dict>
   <key>WorkingDirectory</key>
-  <string>${xml(spec.home)}</string>
+  <string>${xml(spec.workingDirectory ?? spec.home)}</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
@@ -263,7 +270,7 @@ Description=Frizz, the local console for coding agents
 [Service]
 Type=simple
 ExecStart=${serviceArgv(spec).map(systemdQuote).join(" ")}
-WorkingDirectory=%h
+WorkingDirectory=${spec.workingDirectory && spec.workingDirectory !== spec.home ? spec.workingDirectory.replace(/%/gu, "%%") : "%h"}
 ${env}
 Restart=on-failure
 RestartSec=10
@@ -303,6 +310,7 @@ export function windowsLauncherScript(spec: ServiceSpec): string {
     'Set shell = CreateObject("WScript.Shell")',
     'Set env = shell.Environment("Process")',
     ...env,
+    ...(spec.workingDirectory ? [`shell.CurrentDirectory = ${vbs(spec.workingDirectory)}`] : []),
     `WScript.Quit shell.Run(${vbs(line)}, 0, True)`,
     "",
   ].join("\r\n");
@@ -383,6 +391,8 @@ export interface ServiceDeps {
   uid?: number;
   /** Where Frizz keeps state; the Windows launcher script and the launchd log live here. */
   stateDir: string;
+  /** Where the service starts its launcher (ServiceSpec.workingDirectory). */
+  workingDirectory?: string;
   run?: Run;
   launch?: Launch;
   write?: (path: string, content: string) => void;
@@ -421,7 +431,7 @@ export async function installService(
   const exec = deps.run ?? run;
   const write = deps.write ?? writeFile;
   const exists = deps.exists ?? existsSync;
-  const spec: ServiceSpec = { program, env: carriedEnvironment(env), logFile: join(deps.stateDir, "logs", "service.log"), home };
+  const spec: ServiceSpec = { program, env: carriedEnvironment(env), logFile: join(deps.stateDir, "logs", "service.log"), home, workingDirectory: deps.workingDirectory };
 
   if (platform === "darwin") {
     const uid = deps.uid ?? userInfo().uid;
