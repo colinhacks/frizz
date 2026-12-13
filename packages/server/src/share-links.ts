@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
-import { closeSync, createReadStream, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { closeSync, constants, createReadStream, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { pipeline } from "node:stream"
@@ -235,14 +235,23 @@ export function shareablePath(rawPath: string, projectDirs: readonly string[]): 
  * The file a live record still opens, OPENED, or undefined when it is gone or now leads somewhere else.
  * The descriptor is what gets served, and it is checked to be the very file the path check passed, so a
  * file swapped in between the check and the open is never sent. The caller owns `fd` and must close it.
+ *
+ * The open refuses a symlink where the file was (O_NOFOLLOW), and the descriptor is compared with the
+ * path's own entry (lstat), never with where a symlink leads: compared with `stat`, a path swapped to a
+ * symlink at the open and back before the re-check served the key it pointed at, 3 times in 400 tries.
  */
 export function openShare(record: ShareRecord, projectDirs: readonly string[]): { file: ServedLocalFile; fd: number } | undefined {
   const checked = shareablePath(record.path, projectDirs)
   if (!("path" in checked) || checked.path !== record.path) return undefined
-  const fd = openSync(checked.path, "r")
+  let fd: number
+  try {
+    fd = openSync(checked.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+  } catch {
+    return undefined
+  }
   try {
     const opened = fstatSync(fd, { bigint: true })
-    const now = statSync(checked.path, { bigint: true })
+    const now = lstatSync(checked.path, { bigint: true })
     const again = shareablePath(record.path, projectDirs)
     if (!opened.isFile() || opened.dev !== now.dev || opened.ino !== now.ino || !("path" in again) || again.path !== record.path) {
       closeSync(fd)
