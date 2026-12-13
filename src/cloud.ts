@@ -710,12 +710,19 @@ const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
   /^open .+: no such file or directory$/,
 ];
 
+/**
+ * How many of cloudflared's last lines can say why it exited. Every setup error cloudflared 2026.11 was
+ * seen to exit on is its last line, or the one before a `See 'cloudflared tunnel run --help'.` or an
+ * `error parsing tunnel ID`. An earlier line is a diagnostic it went on past, and a later failure (an edge
+ * it could not find) is the reason it stopped.
+ */
+const TUNNEL_EXIT_LINES = 3;
+
 /** The line in cloudflared's output that says no restart will help, or null when one might. */
 export function tunnelExitIsFinal(output: string): string | null {
-  const lines = output.split(/\r?\n/);
+  const lines = output.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-TUNNEL_EXIT_LINES);
   for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!.trim();
-    if (TUNNEL_FINAL_OUTPUT.some((pattern) => pattern.test(line))) return line;
+    if (TUNNEL_FINAL_OUTPUT.some((pattern) => pattern.test(lines[i]!))) return lines[i]!;
   }
   return null;
 }
