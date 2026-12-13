@@ -49,7 +49,11 @@ import {
   expectedOwnerHealth,
   FIRST_ARTIFACT_LAUNCH_LOCK_TIMEOUT_MS,
   helpText,
+  isHostWorkspace,
+  liveMachineServer,
+  liveMachineServerPort,
   liveWorkspaceOwner,
+  readFrizzHealth,
   durableReexecArgs,
   adoptSandbox,
   cleanupSandbox,
@@ -152,7 +156,9 @@ if (options.help) {
 if (argv.includes("--prod"))
   fail("--prod is not available from the source-backed development launcher");
 if (options.awayCheck) await runAwayCheck({ command: sourceCommand, json: options.awayCheck.json });
-if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram(), options.port);
+// The service starts where install ran: this launcher hosts its board on that folder, and the remote
+// sign-ins belong to it (ServiceSpec.workingDirectory).
+if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram(), options.port, process.cwd());
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.
@@ -797,12 +803,19 @@ function ownSlug(): string | undefined {
  * An explicit `--port` is asked FIRST, for the same reason the well-known ones are asked at all: if a
  * Frizz is already serving this project there, joining it is the answer and starting a rival is not.
  * Without it `--port N` skipped the join outright and then died at allocation, because the port it was
- * told to use was held by the very server it should have been using.
+ * told to use was held by the very server it should have been using. Next is the port the machine's
+ * running server published (liveMachineServerPort), so a board started with `--port` elsewhere is found
+ * by a launch that was not given it.
  */
 function joinCandidatePorts(): number[] {
   return [
     ...new Set(
-      [options.port, DEFAULT_DEV_PORT, fallbackPort(DEFAULT_DEV_PORT)].filter(
+      [
+        options.port,
+        liveMachineServerPort(workspace.stateDir),
+        DEFAULT_DEV_PORT,
+        fallbackPort(DEFAULT_DEV_PORT),
+      ].filter(
         (candidate): candidate is number => candidate !== undefined
       )
     ),
@@ -821,8 +834,19 @@ function joinCandidatePorts(): number[] {
  * from ITS directory, which is exactly what the id and dir answer.
  */
 async function joinRunningFrizz(): Promise<
-  { port: number; slug: string } | undefined
+  { port: number; slug?: string } | undefined
 > {
+  // A launch about no project (hosted on Frizz's own folder) joins THE server, whichever project it
+  // was launched from: the one this frizz root's machine record names, proved by its boot id.
+  if (isHostWorkspace(workspace)) {
+    const machine = liveMachineServer(workspace.stateDir);
+    if (!machine) return undefined;
+    for (const port of joinCandidatePorts()) {
+      const health = await readFrizzHealth(port, fetch, JOIN_PROBE_TIMEOUT_MS);
+      if (health?.bootId === machine.bootId) return { port };
+    }
+    return undefined;
+  }
   const slug = ownSlug();
   if (!slug) return undefined;
   const target = workspaceLaunchTarget(workspace);
@@ -1157,7 +1181,7 @@ if (options.link) {
       // is the one the join path already knows how to get.
       const joined = await joinRunningFrizz();
       if (joined) {
-        console.log(`running: http://127.0.0.1:${joined.port}/project/${joined.slug}`);
+        console.log(`running: http://127.0.0.1:${joined.port}${joined.slug ? `/project/${joined.slug}` : "/"}`);
         console.log(`workspace: ${workspace.root}`);
         console.log(`served by the frizz running on this machine, which this project did not start`);
       } else console.log(`stopped: ${workspace.root}`);
