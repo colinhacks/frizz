@@ -181,7 +181,7 @@ It changes nothing and needs no `sudo`. It prints one line per check, `pass`, `w
 | `board` | Whether Frizz is running now. |
 | `remote` | The saved remote setup, and whether its address reaches the board from this machine right now. |
 | `sleep`, `lid`, `power-loss` | Whether the machine sleeps when idle on the power adapter, whether closing a laptop's lid sleeps it, and whether a desktop starts again after a power failure. |
-| `restart` | On macOS, whether a restart stops at the FileVault unlock screen or the login window. FileVault passes on Apple silicon with macOS 26 or later and Remote Login on, which lets you unlock it over SSH from a device on the same network. |
+| `restart` | On macOS, whether a restart stops at the FileVault unlock screen or the login window. On Apple silicon with macOS 26 or later, Remote Login lets you unlock FileVault over SSH from a device on the same network, but Frizz starts only once someone logs in, with Screen Sharing for example. |
 | `updates` | Whether macOS installs updates by itself, or unattended-upgrades reboots a Linux machine. |
 | `claude`, `codex` | How each agent signs in, and when Claude's sign-in expires. A long-lived token from `claude setup-token` lasts a year. Put it under `env` as `CLAUDE_CODE_OAUTH_TOKEN` in `~/.claude/settings.json` so the login service sees it. |
 | `vpn` | Whether Tailscale is connected. For information only. |

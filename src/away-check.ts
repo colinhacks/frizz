@@ -78,8 +78,9 @@ export type BoardProbe = { running: false } | { running: true; port: number; ver
 export interface RemoteProbe {
   /** The saved setup (`cloud.json`), or null when there is none. */
   config: { hostname: string; via: string; serve: "relay" | "tunnel" | "external"; provider?: string } | null;
-  /** What `https://<hostname>` answered from this machine, asked only while a board runs. */
-  reach?: { status?: number; error?: string };
+  /** What `https://<hostname>` answered from this machine, asked only while a board runs. `challenge`: it
+   * came with a `WWW-Authenticate` header, a proxy asking for its own password rather than the board. */
+  reach?: { status?: number; error?: string; challenge?: boolean };
 }
 
 export interface MacPowerProbe {
@@ -105,6 +106,8 @@ export interface LinuxPowerProbe {
   hasBattery?: boolean;
   /** GNOME's own idle suspend on the power adapter, when gsettings answered ("suspend", "nothing", …). */
   gnomeAcSleep?: string;
+  /** Its idle timeout in seconds; 0 is never. */
+  gnomeAcTimeout?: number;
 }
 
 export interface MacRestartProbe {
@@ -206,6 +209,15 @@ export function checkService(probes: AwayProbes): AwayCheck {
         summary: `${service.label} is installed but not loaded, so it will not start Frizz`,
         fix: [`launchctl bootstrap ${service.domain} ${quotePath(service.path)}`, `or reinstall it: ${install}`],
       };
+    // The service's launcher joins a board that is already running and exits 0, which launchd does not
+    // restart, so a board started by hand before it keeps running with nothing to restart it on a crash.
+    if (!service.running && probes.board.running)
+      return {
+        id: "service",
+        status: "warn",
+        summary: `${service.label} is loaded, but the running board was not started by it, so a crash is not restarted until your next login`,
+        fix: [`${probes.command} --stop`, `then: launchctl kickstart ${service.domain}/${service.label}`],
+      };
     const state = service.running
       ? `running${service.pid ? `, pid ${service.pid}` : ""}`
       : `not running${service.lastExitCode !== undefined ? `, last exit code ${service.lastExitCode}` : ""}`;
@@ -230,6 +242,15 @@ export function checkService(probes: AwayProbes): AwayCheck {
       };
     if (service.enabled === undefined)
       return { id: "service", status: "skip", summary: `${service.path} exists, but systemctl could not be asked whether it is enabled` };
+    // As on launchd: a board started by hand before the unit is not the unit's, and Restart=on-failure
+    // does not cover it.
+    if (service.active !== undefined && service.active !== "active" && probes.board.running)
+      return {
+        id: "service",
+        status: "warn",
+        summary: `${service.unit} is enabled, but the running board was not started by it, so a crash is not restarted`,
+        fix: [`${probes.command} --stop`, `then: systemctl --user start ${service.unit}`],
+      };
     return {
       id: "service",
       status: "pass",
@@ -255,20 +276,28 @@ export function checkBoard(probes: AwayProbes): AwayCheck {
   if (!board.running)
     return { id: "board", status: "fail", summary: "Frizz is not running on this machine", fix: [startBoard(probes)] };
   const version = board.version ? `, version ${board.version}` : "";
+  if (board.state === "failed")
+    return {
+      id: "board",
+      status: "fail",
+      summary: `running on 127.0.0.1:${board.port}${version}, but its last start failed`,
+      fix: [`${probes.command} --stop`, `then: ${startBoard(probes)}`],
+    };
   if (board.state && board.state !== "ready")
     return { id: "board", status: "warn", summary: `running on 127.0.0.1:${board.port}${version}, but ${board.state}` };
   return { id: "board", status: "pass", summary: `running on 127.0.0.1:${board.port}${version}` };
 }
 
 /**
- * Did the BOARD answer the probe of its control route, rather than whatever stands in front of it? A board
- * refuses a request with no session that arrived publicly with 401, and one it takes for local with no
- * Origin with 403; with a session it answers 200 or 304. Anything else is the carrier: the relay's 404 for
- * a name it does not serve and 502 for a board that is not connected, Cloudflare's 530, a proxy's 5xx.
+ * Did the BOARD answer the probe of its control route, and serve that name, rather than whatever stands in
+ * front of it? The probe carries no session, and a board that serves the name refuses it with a bare 401
+ * (restart-supervisor.ts handleControl). Anything else is not that: a 403 is the board refusing a Host it
+ * does not serve, so a phone would get a forbidden page; a 200 with no session is some other page; a 401
+ * with `WWW-Authenticate` is a proxy's own password; and the relay's 404 for a name it does not serve, its
+ * 502 for a board that is not connected, Cloudflare's 530 and a proxy's 5xx are the carrier.
  */
-const BOARD_STATUSES = new Set([200, 304, 401, 403]);
-export function boardAnswered(status: number | undefined): boolean {
-  return status !== undefined && BOARD_STATUSES.has(status);
+export function boardAnswered(reach: RemoteProbe["reach"]): boolean {
+  return reach?.status === 401 && !reach.challenge;
 }
 
 export function checkRemote(probes: AwayProbes): AwayCheck {
@@ -284,9 +313,9 @@ export function checkRemote(probes: AwayProbes): AwayCheck {
   if (!probes.board.running)
     return { id: "remote", status: "warn", summary: `${named} is saved, but the board is not running, so it was not tried` };
   const reach = probes.remote.reach;
-  if (reach && boardAnswered(reach.status))
-    return { id: "remote", status: "pass", summary: `${named} reaches the board right now (HTTP ${reach.status})` };
-  const why = reach?.status !== undefined ? `HTTP ${reach.status}` : reach?.error ?? "no answer";
+  if (boardAnswered(reach))
+    return { id: "remote", status: "pass", summary: `${named} reaches the board right now (HTTP 401)` };
+  const why = reach?.status !== undefined ? `HTTP ${reach.status}${reach.challenge ? " asking for a password" : ""}` : reach?.error ?? "no answer";
   const fix =
     config.serve === "relay"
       ? ["the board reconnects to the relay on its own; if it stays down, restart Frizz", `check the relay from here: curl -sI https://${config.hostname}`]
@@ -309,14 +338,19 @@ export function checkSleep(probes: AwayProbes): AwayCheck {
       id: "sleep",
       status: "fail",
       summary: `sleeps after ${power.acSleep}m idle on the power adapter; Frizz keeps it awake only while an agent is working`,
-      fix: ["sudo pmset -c sleep 0", "or System Settings › Energy › Prevent automatic sleeping when the display is off"],
+      fix: [
+        "sudo pmset -c sleep 0",
+        power.hasBattery
+          ? "or System Settings › Battery › Options › Prevent automatic sleeping on power adapter when the display is off"
+          : "or System Settings › Energy › Prevent automatic sleeping when the display is off",
+      ],
     };
   }
   const targets = Object.entries(power.targets);
   if (targets.length > 0 && targets.every(([, state]) => state === "masked"))
     return { id: "sleep", status: "pass", summary: "every sleep target is masked, so nothing can suspend it" };
   const mask = "sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target";
-  if (power.gnomeAcSleep && power.gnomeAcSleep !== "nothing" && power.gnomeAcSleep !== "blank")
+  if (power.gnomeAcSleep && power.gnomeAcSleep !== "nothing" && power.gnomeAcSleep !== "blank" && power.gnomeAcTimeout !== 0)
     return {
       id: "sleep",
       status: "fail",
@@ -392,21 +426,22 @@ export function checkRestart(probes: AwayProbes): AwayCheck {
     return { id: "restart", status: "skip", summary: `not checked on ${probes.platform}` };
   }
   if (restart.fileVault === undefined) return { id: "restart", status: "skip", summary: "fdesetup did not say whether FileVault is on" };
+  // An unlock over SSH gets past FileVault but logs nobody in: the Mac goes on to the login window, and the
+  // login service is a LaunchAgent, which starts only with a login (apple_ssh_and_filevault(7)). So FileVault
+  // always waits for someone; the SSH unlock is only how they can do it from the same network.
   if (restart.fileVault) {
     const sshUnlock = restart.appleSilicon === true && (restart.macosMajor ?? 0) >= FILEVAULT_SSH_UNLOCK_MACOS;
-    if (sshUnlock && restart.remoteLogin)
-      return {
-        id: "restart",
-        status: "pass",
-        summary: "FileVault is on, and a restart can be unlocked over SSH (Remote Login is on); the SSH has to come from a device on the same network as this Mac",
-      };
-    const fix = ["for a planned restart, unlock it in advance: sudo fdesetup authrestart"];
+    const ssh =
+      !sshUnlock ? "" :
+      restart.remoteLogin ? "; from the same network, Remote Login can unlock it over SSH, then Screen Sharing can log in" :
+      restart.remoteLogin === undefined ? " (Remote Login could not be read)" : "";
+    const fix = ["when you restart it yourself, use sudo fdesetup authrestart: it restarts at once and comes back past the unlock screen"];
     if (sshUnlock && restart.remoteLogin === false)
-      fix.push("to unlock over SSH from the same network: System Settings › General › Sharing › Remote Login");
+      fix.push("to unlock it over SSH from the same network: System Settings › General › Sharing › Remote Login, then log in with Screen Sharing");
     return {
       id: "restart",
       status: "warn",
-      summary: `FileVault is on: after a restart this Mac waits at the unlock screen${sshUnlock && restart.remoteLogin === undefined ? " (Remote Login could not be read)" : ""}, and Frizz starts only once someone unlocks it`,
+      summary: `FileVault is on: after a restart this Mac waits at the unlock screen, and Frizz starts only once someone unlocks it and logs in${ssh}`,
       fix,
     };
   }

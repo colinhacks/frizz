@@ -4,6 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
+import { CLAUDE_CREDENTIAL_ENV, CODEX_CREDENTIAL_ENV } from "@frizz/server/provider-credential-env";
 import { SUPERVISOR_STATUS_PATH } from "@frizz/server/restart-supervisor";
 import { DEFAULT_DEV_PORT, DEFAULT_PORT, fallbackPort } from "@frizz/shared/routes";
 import {
@@ -157,9 +158,15 @@ async function boardStatus(port: number): Promise<{ version?: string; state?: st
   }
 }
 
-/** The board the machine-wide record names, else one answering on a port Frizz picks by default. */
+/**
+ * The board the machine-wide record names, else one answering on a port Frizz picks by default. The record
+ * is read only where Frizz's data folder already exists: finding the record creates that folder, and this
+ * command changes nothing.
+ */
 async function probeBoard(): Promise<BoardProbe> {
-  const owner = (() => { try { return readStableServerOwner(); } catch { return undefined; } })();
+  const owner = (() => {
+    try { return existsSync(frizzPaths().data) ? readStableServerOwner() : undefined; } catch { return undefined; }
+  })();
   const ports = [...new Set([
     ...(owner?.kind === "running" ? [owner.port] : []),
     DEFAULT_PORT, fallbackPort(DEFAULT_PORT), DEFAULT_DEV_PORT, fallbackPort(DEFAULT_DEV_PORT),
@@ -173,14 +180,15 @@ async function probeBoard(): Promise<BoardProbe> {
 
 /**
  * Ask the public address from here, the way a phone would. A request with no session is refused by the
- * BOARD (401), which is the proof it was reached: the relay, a tunnel or a proxy that cannot reach it
- * answers 5xx (Cloudflare's own 530 included) or nothing at all. Nothing is changed by asking.
+ * BOARD (401, with no `WWW-Authenticate`), which is the proof it was reached and serves that name: the
+ * relay, a tunnel or a proxy that cannot reach it answers 5xx (Cloudflare's own 530 included) or nothing
+ * at all, and a proxy asking for its own password sends a challenge. Nothing is changed by asking.
  */
 async function probeReach(hostname: string): Promise<RemoteProbe["reach"]> {
   try {
     const response = await fetch(`https://${hostname}${SUPERVISOR_STATUS_PATH}`, { redirect: "manual", signal: AbortSignal.timeout(8_000) });
     await response.body?.cancel().catch(() => undefined);
-    return { status: response.status };
+    return { status: response.status, ...(response.headers.has("www-authenticate") ? { challenge: true } : {}) };
   } catch (error) {
     const cause = (error as { cause?: { code?: string } }).cause?.code;
     return { error: cause ?? (error instanceof Error && error.name === "TimeoutError" ? "timed out" : "no answer") };
@@ -300,9 +308,12 @@ async function probeLinuxPower(): Promise<LinuxPowerProbe> {
       return readdirSync("/sys/class/power_supply").some((name) => readText(join("/sys/class/power_supply", name, "type"))?.trim() === "Battery");
     } catch { return undefined; }
   })();
-  const gsettings = findOnPath("gsettings")
-    ? await run("gsettings", ["get", "org.gnome.settings-daemon.plugins.power", "sleep-inactive-ac-type"])
-    : undefined;
+  const gnome = (key: string) => run("gsettings", ["get", "org.gnome.settings-daemon.plugins.power", key]);
+  const [gsettings, gnomeTimeout] = findOnPath("gsettings")
+    ? await Promise.all([gnome("sleep-inactive-ac-type"), gnome("sleep-inactive-ac-timeout")])
+    : [undefined, undefined];
+  // `uint32 0` or `0`: GNOME reads a timeout of 0 as never.
+  const timeout = gnomeTimeout?.ok ? Number(/(\d+)\s*$/u.exec(gnomeTimeout.stdout.trim())?.[1]) : Number.NaN;
   return {
     kind: "linux",
     targets,
@@ -311,6 +322,7 @@ async function probeLinuxPower(): Promise<LinuxPowerProbe> {
     lidSwitchExternalPower: logind.HandleLidSwitchExternalPower ?? lidSwitch,
     ...(hasBattery !== undefined ? { hasBattery } : {}),
     ...(gsettings?.ok ? { gnomeAcSleep: gsettings.stdout.trim().replace(/^'|'$/gu, "") } : {}),
+    ...(Number.isInteger(timeout) ? { gnomeAcTimeout: timeout } : {}),
   };
 }
 
@@ -333,8 +345,8 @@ function readdirSafe(dir: string): string[] {
 
 // ---- Agent sign-ins ---------------------------------------------------------------------------------------
 
-/** What Claude Code signs in with besides its own OAuth login, in the order it looks. */
-const CLAUDE_OTHER = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+/** What Claude Code signs in with besides its own OAuth login and a `claude setup-token` token. */
+const CLAUDE_OTHER = CLAUDE_CREDENTIAL_ENV.filter((name) => name !== "CLAUDE_CODE_OAUTH_TOKEN");
 
 /** An OAuth blob's dates and plan, and nothing else: the tokens stay in this function. */
 export function oauthDates(raw: string): { refreshExpiresAt?: number; subscription?: string } | undefined {
@@ -387,11 +399,9 @@ async function probeClaude(platform: NodeJS.Platform, serviceNames: string[]): P
   return { tokenIn, ...(other ? { otherCredential: other } : {}), oauth, ...(unreadable ? { unreadable } : {}) };
 }
 
-const CODEX_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"];
-
 function probeCodex(serviceNames: string[]): CodexProbe {
-  const inService = CODEX_ENV.find((name) => serviceNames.includes(name));
-  const inShell = CODEX_ENV.find((name) => process.env[name]);
+  const inService = CODEX_CREDENTIAL_ENV.find((name) => serviceNames.includes(name));
+  const inShell = CODEX_CREDENTIAL_ENV.find((name) => process.env[name]);
   const env = inService ? { name: inService, in: "service" as const } : inShell ? { name: inShell, in: "shell" as const } : undefined;
   const path = join(process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), "auth.json");
   const raw = readText(path);

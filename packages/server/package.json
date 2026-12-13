@@ -28,6 +28,7 @@
     "./frizz-paths": "./src/frizz-paths.ts",
     "./claim-identity": "./src/claim-identity.ts",
     "./find-on-path": "./src/find-on-path.ts",
+    "./provider-credential-env": "./src/provider-credential-env.ts",
     "./logging": "./src/logging.ts",
     "./claude-retention": "./src/claude-retention.ts"
   },

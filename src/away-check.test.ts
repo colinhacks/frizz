@@ -83,7 +83,19 @@ test("service: missing and unloaded fail, an unreadable launchctl is not a guess
   assert.equal(checkService(mac({ service: { kind: "launchd", path: "/p", domain: "gui/1", label: "l", installed: false } })).status, "fail");
   assert.equal(checkService(mac({ service: { kind: "launchd", path: "/p", domain: "gui/1", label: "l", installed: true, loaded: false } })).status, "fail");
   assert.equal(checkService(mac({ service: { kind: "launchd", path: "/p", domain: "gui/1", label: "l", installed: true } })).status, "skip");
-  assert.equal(checkService(mac({ service: { kind: "launchd", path: "/p", domain: "gui/1", label: "l", installed: true, loaded: true, running: false, lastExitCode: 0 } })).status, "pass");
+  const idle = { kind: "launchd" as const, path: "/p", domain: "gui/1", label: "l", installed: true, loaded: true, running: false, lastExitCode: 0 };
+  assert.equal(checkService(mac({ service: idle, board: { running: false } })).status, "pass");
+});
+
+test("service: a board started by hand beside an idle service has nothing to restart it on a crash", () => {
+  // The service's launcher joined that board and exited 0, which neither launchd nor systemd restarts.
+  const idle = { kind: "launchd" as const, path: "/p", domain: "gui/1", label: "l", installed: true, loaded: true, running: false, lastExitCode: 0 };
+  assert.equal(checkService(mac({ service: idle })).status, "warn");
+  assert.equal(checkService(mac({ service: { ...idle, running: true, pid: 4 } })).status, "pass");
+  const unit = { kind: "systemd" as const, path: "/u", unit: "frizz.service", user: "a", installed: true, enabled: "enabled", linger: "yes" };
+  assert.equal(checkService(mac({ platform: "linux", service: { ...unit, active: "inactive" } })).status, "warn");
+  assert.equal(checkService(mac({ platform: "linux", service: { ...unit, active: "inactive" }, board: { running: false } })).status, "pass");
+  assert.equal(checkService(mac({ platform: "linux", service: { ...unit, active: "active" } })).status, "pass");
 });
 
 test("service on Linux: a unit without lingering fails, because a restart starts nothing until someone logs in", () => {
@@ -104,14 +116,19 @@ test("board and remote: a board that is down fails once, and the saved setup is 
   assert.equal(checkBoard(down).status, "fail");
   assert.equal(checkRemote(down).status, "warn");
   assert.equal(checkRemote(mac({ remote: { config: null } })).status, "fail");
+  assert.equal(checkBoard(mac({ board: { running: true, port: 9393, state: "failed" } })).status, "fail");
+  assert.equal(checkBoard(mac({ board: { running: true, port: 9393, state: "restarting" } })).status, "warn");
 });
 
-test("remote: the board's own refusal proves it was reached; the carrier's 5xx or no answer does not", () => {
-  assert.equal(boardAnswered(401), true);
-  assert.equal(boardAnswered(200), true);
-  assert.equal(boardAnswered(502), false);
-  assert.equal(boardAnswered(404), false, "the relay's answer for a name it does not serve");
-  assert.equal(boardAnswered(530), false);
+test("remote: only the board's own refusal of a sessionless request proves it serves the name", () => {
+  assert.equal(boardAnswered({ status: 401 }), true);
+  assert.equal(boardAnswered({ status: 401, challenge: true }), false, "a proxy asking for its own password");
+  assert.equal(boardAnswered({ status: 403 }), false, "the board refusing a Host it does not serve");
+  assert.equal(boardAnswered({ status: 200 }), false, "no session, so not the board's control route");
+  assert.equal(boardAnswered({ status: 502 }), false);
+  assert.equal(boardAnswered({ status: 404 }), false, "the relay's answer for a name it does not serve");
+  assert.equal(boardAnswered({ status: 530 }), false);
+  assert.equal(boardAnswered({ error: "ENOTFOUND" }), false);
   assert.equal(boardAnswered(undefined), false);
   const config = { hostname: "abc.frizz.sh", via: "frizz.sh", serve: "relay" as const };
   assert.equal(checkRemote(mac({ remote: { config, reach: { status: 401 } } })).status, "pass");
@@ -146,16 +163,18 @@ test("sleep and lid on Linux: masked targets pass; GNOME's idle suspend fails; a
   assert.equal(checkSleep(linux({ gnomeAcSleep: "suspend" })).status, "fail");
   assert.equal(checkSleep(linux({ idleAction: "suspend" })).status, "fail");
   assert.equal(checkSleep(linux({ gnomeAcSleep: "nothing" })).status, "warn");
+  assert.equal(checkSleep(linux({ gnomeAcSleep: "suspend", gnomeAcTimeout: 0 })).status, "warn", "GNOME reads a timeout of 0 as never");
   assert.equal(checkLid(linux({}))?.status, "warn");
   assert.equal(checkLid(linux({ lidSwitch: "ignore", lidSwitchExternalPower: "ignore" }))?.status, "pass");
   assert.equal(checkLid(linux({ targets: masked }))?.status, "pass");
   assert.equal(checkLid(linux({ hasBattery: false })), undefined);
 });
 
-test("restart: FileVault passes only where SSH can unlock it (Apple silicon, macOS 26+, Remote Login on)", () => {
+test("restart: FileVault always waits for someone, since an SSH unlock still stops at the login window", () => {
   const vault = (restart: Partial<import("./away-check.ts").MacRestartProbe>) =>
     checkRestart(mac({ restart: { kind: "mac", user: "a", fileVault: true, appleSilicon: true, macosMajor: 26, remoteLogin: true, ...restart } }));
-  assert.equal(vault({}).status, "pass");
+  assert.equal(vault({}).status, "warn");
+  assert.equal(vault({}).fix?.length, 1);
   assert.equal(vault({ remoteLogin: false }).status, "warn");
   assert.equal(vault({ remoteLogin: false }).fix?.length, 2, "offers turning Remote Login on as a second fix");
   assert.equal(vault({ macosMajor: 15 }).status, "warn");

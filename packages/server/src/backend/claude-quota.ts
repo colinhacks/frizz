@@ -10,6 +10,7 @@ import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { currentQuotaLabel, readObservedClaudeQuota, type ObservedClaudeQuota, type ObservedWindow } from "./claude-quota-observed.ts"
 import { log as frizzLog } from "../logging.ts"
 import { readClaudeAccountEmail } from "./claude-account.ts"
+import { CLAUDE_CLOUD_PROVIDER_ENV } from "../provider-credential-env.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -316,7 +317,6 @@ export interface ConfiguredRoute {
 }
 
 const ROUTE_VARS = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] as const
-const CLOUD_PROVIDER_VARS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"] as const
 
 async function readSettingsEnv(configDir: string): Promise<Record<string, string>> {
   try {
@@ -331,7 +331,7 @@ async function readSettingsEnv(configDir: string): Promise<Record<string, string
 export async function resolveConfiguredRoute(configDir: string, env: NodeJS.ProcessEnv = process.env): Promise<ConfiguredRoute | undefined> {
   const settings = await readSettingsEnv(configDir)
   const pick = (name: string): string | undefined => (settings[name] ?? env[name])?.trim() || undefined
-  if (CLOUD_PROVIDER_VARS.some((name) => { const v = pick(name); return v !== undefined && v !== "0" && v.toLowerCase() !== "false" })) return undefined
+  if (CLAUDE_CLOUD_PROVIDER_ENV.some((name) => { const v = pick(name); return v !== undefined && v !== "0" && v.toLowerCase() !== "false" })) return undefined
   let base = new URL(USAGE_URL).origin
   const configuredBase = pick("ANTHROPIC_BASE_URL")
   if (configuredBase) {
