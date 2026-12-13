@@ -121,10 +121,13 @@ test("the service starts its launcher where install was given, and in home other
   assert.match(launchAgentPlist({ ...spec, workingDirectory: project }), /<key>WorkingDirectory<\/key>\s*<string>\/Users\/a\/git\/my 100% app<\/string>/u);
   assert.match(systemdUnit({ ...spec, workingDirectory: project }), /^WorkingDirectory=\/Users\/a\/git\/my 100%% app$/mu);
   assert.match(systemdUnit({ ...spec, workingDirectory: spec.home }), /^WorkingDirectory=%h$/mu);
+  // systemd would trim the space or read the backslash as a continuation, so these are refused.
+  for (const dir of ["/Users/a/app ", "/Users/a/app\\", "/Users/a/a\npp"]) assert.throws(() => systemdUnit({ ...spec, workingDirectory: dir }));
   assert.doesNotMatch(windowsLauncherScript(spec), /CurrentDirectory/u);
   const script = windowsLauncherScript({ ...spec, workingDirectory: "C:\\Users\\a\\my \"app\"" });
   // Set before the launcher runs, which inherits it.
-  assert.ok(script.indexOf('shell.CurrentDirectory = "C:\\Users\\a\\my ""app"""') < script.indexOf("shell.Run("));
+  const cd = script.indexOf('shell.CurrentDirectory = "C:\\Users\\a\\my ""app"""');
+  assert.ok(cd >= 0 && cd < script.indexOf("shell.Run("));
   // Through install, from what the source launcher passes.
   const { deps, written } = fake("darwin");
   await installService(spec.program, { ...deps, workingDirectory: project });

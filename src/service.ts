@@ -262,6 +262,18 @@ function systemdQuote(value: string): string {
   return `"${value.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"').replace(/%/gu, "%%")}"`;
 }
 
+/**
+ * systemd reads `WorkingDirectory=` verbatim, with no quoting: it trims trailing whitespace and takes a
+ * trailing backslash as a line continuation. A folder it cannot hold exactly is refused rather than
+ * written, since a unit that starts somewhere else hosts a different project.
+ */
+function systemdWorkingDirectory(spec: ServiceSpec): string {
+  const dir = spec.workingDirectory;
+  if (!dir || dir === spec.home) return "%h";
+  if (/[\s\\]$|[\r\n]/u.test(dir)) throw new Error(`systemd cannot start a service in ${JSON.stringify(dir)}; install it from another folder`);
+  return dir.replace(/%/gu, "%%");
+}
+
 export function systemdUnit(spec: ServiceSpec): string {
   const env = Object.entries(spec.env).map(([key, value]) => `Environment=${systemdQuote(`${key}=${value}`)}`).join("\n");
   return `[Unit]
@@ -270,7 +282,7 @@ Description=Frizz, the local console for coding agents
 [Service]
 Type=simple
 ExecStart=${serviceArgv(spec).map(systemdQuote).join(" ")}
-WorkingDirectory=${spec.workingDirectory && spec.workingDirectory !== spec.home ? spec.workingDirectory.replace(/%/gu, "%%") : "%h"}
+WorkingDirectory=${systemdWorkingDirectory(spec)}
 ${env}
 Restart=on-failure
 RestartSec=10
