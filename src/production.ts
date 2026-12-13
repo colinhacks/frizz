@@ -62,9 +62,9 @@ import {
   readProjectLaunchOwner,
   tryAcquireProjectLaunchOwner,
 } from "@frizz/server/project-launch";
-import { createSupervisorShutdownHandler, startDevSupervisor, type UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
+import { createSupervisorShutdownHandler, startDevSupervisor, UPDATE_PROBATION_MS, type UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
 import { planRegistryUpdate, PRODUCTION_PRINT_LAUNCHER_FLAG, PRODUCTION_REEXEC_FLAG, reexecArgv } from "./production-update.ts";
-import { describeGenerationSweep, npmServerPackageInstaller, prepareGenerationRuntimes, serverGenerationLaunch, serverReleaseMinimum, serverReleaseSpec, ServerReleaseStore, type ServerGeneration } from "./server-release.ts";
+import { describeGenerationSweep, npmServerPackageInstaller, prepareGenerationRuntimes, resumeProbation, serverGenerationLaunch, serverReleaseMinimum, serverReleaseSpec, ServerReleaseStore, type ServerGeneration } from "./server-release.ts";
 import { acquireStableServerOwner, publishStableServerAddress, readStableServerOwner, releaseStableServerOwner, type ServerOwnerLease } from "./server-owner.ts";
 import { offerPath, type LaunchRoute } from "@frizz/server/launch-routing";
 import { GLOBAL_INSTALL_ENV, isGlobalInstall, keepUpdateHint } from "./production-update.ts";
@@ -73,6 +73,7 @@ import {
   assertRequiredExecutables,
 } from "./preflight.ts";
 import { DEFAULT_PORT, fallbackPort } from "@frizz/shared/routes";
+import { runAt } from "@frizz/shared/run-at";
 import { registerProject } from "@frizz/server/project-registry";
 import { resolveProjectLabel } from "@frizz/server/project-identity";
 
@@ -560,9 +561,29 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   // the new one keeps stopping (`revertUpdate`). `previous` cannot say, because every later click on
   // Update moves it to whatever is serving then.
   let before: ServerGeneration | undefined;
-  // A release this launcher went back from. It is not offered or installed again while this launcher
-  // runs: it would only stop the same way. In memory only, so starting Frizz again offers it once more.
-  let rejected: string | undefined;
+  // Both are saved beside the selection (ServerReleaseStore.beginProbation), because a launcher that
+  // starts again inside the probation (a reboot, a service manager, a crash-looping server taking the
+  // machine with it) is the one that most needs the way back. A probation saved for the release this
+  // launch selected, with its release before it still installed, carries on for what is left of it.
+  const saved = store.savedProbation(active);
+  const resumed = resumeProbation(saved, Date.now(), UPDATE_PROBATION_MS);
+  if (saved && resumed) {
+    before = saved.before;
+    logger.info("launcher", `Frizz server ${active.version} is still on probation after its update from ${before.version}, for ${Math.ceil((resumed.until - Date.now()) / 60_000)}m more`);
+  } else store.endProbation();
+  // The saved copy goes when the probation of the update committed last is over, as the supervisor's does.
+  let cancelProbationEnd: (() => void) | undefined;
+  const endProbationAt = (until: number, id: string): void => {
+    cancelProbationEnd?.();
+    cancelProbationEnd = runAt(until, () => {
+      try { store.endProbation(id); } catch { /* read as run out by the next launch (resumeProbation) */ }
+    });
+  };
+  if (resumed) endProbationAt(resumed.until, active.id);
+  // A release this launcher's probation went back from. It is not offered or installed again: it would
+  // only stop the same way. Saved, so starting Frizz again does not offer it once more, until a
+  // release at or past it is committed (ServerReleaseStore.endRejectionAt).
+  let rejected: string | undefined = store.rejectedVersion(active.version);
   // What an update is downloading while the release before it still serves, for the board's update
   // button (dev-supervisor.ts updateProgress). Undefined outside that download.
   let preparing: UpdatePrepareProgress | undefined;
@@ -703,6 +724,9 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     watch: false,
     childLaunchProvider: () => serverGenerationLaunch(pending ?? active),
     updateMode: "child",
+    ...(resumed && saved ? { resumedProbation: { until: resumed.until, version: active.version, exits: saved.exits } } : {}),
+    // A committed update is always the active release, so its count is saved under that generation.
+    probationStopped: (exits) => store.saveProbationStops(active.id, exits),
     updateAvailable: () => updateAvailable,
     // Asked as an Update click arrives. The half-hourly probe can be stale, and a click on an update npm
     // no longer has should read as "up to date" on the page, not as a failed update. A registry that
@@ -742,7 +766,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
         if (plan.latestVersion === rejected) {
           updateAvailable = false;
           updateVersion = undefined;
-          return { state: "failed" as const, message: `Frizz ${rejected} kept stopping after it was installed, so it is not installed again. Stop Frizz and start it again to try it once more` };
+          return { state: "failed" as const, message: `Frizz ${rejected} kept stopping after it was installed, so it is not installed again. A newer release is offered once npm has one` };
         }
         updateAvailable = true;
         updateVersion = plan.latestVersion;
@@ -790,6 +814,17 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       before = active;
       active = pending;
       pending = undefined;
+      const startedAt = Date.now();
+      try {
+        store.beginProbation(active, before, startedAt);
+      } catch (error) {
+        // The update stands, and this launcher can still go back from it; only a restart could not.
+        logger.warn("launcher", `the probation of Frizz server ${active.version} was not saved: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      endProbationAt(startedAt + UPDATE_PROBATION_MS, active.id);
+      // A newer release than the one gone back from now serves, so the board stops saying an update was undone.
+      rejected = store.rejectedVersion(active.version);
+      try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }
       updateAvailable = false;
       updateVersion = undefined;
       sweepOldReleases();
@@ -806,6 +841,13 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       if (!before || before.id === active.id) throw new Error("no earlier Frizz server release is held to go back to");
       store.commit(before);
       rejected = active.version;
+      cancelProbationEnd?.();
+      try {
+        store.reject(rejected);
+        store.endProbation();
+      } catch (error) {
+        logger.warn("launcher", `going back from Frizz server ${rejected} was not saved: ${error instanceof Error ? error.message : String(error)}`);
+      }
       active = before;
       previous = before;
       before = undefined;
@@ -890,6 +932,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
   store.commit(active);
+  try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }
   sweepOldReleases();
   // In the log as well as on the terminal: a run log opens with the launcher's version and went on to
   // serve whatever the store selected without ever naming it.
