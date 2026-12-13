@@ -116,7 +116,9 @@ test("board and remote: a board that is down fails once, and the saved setup is 
   assert.equal(checkBoard(down).status, "fail");
   assert.equal(checkRemote(down).status, "warn");
   assert.equal(checkRemote(mac({ remote: { config: null } })).status, "fail");
-  assert.equal(checkBoard(mac({ board: { running: true, port: 9393, state: "failed" } })).status, "fail");
+  // A failed update leaves the release before it serving; only a board whose app is gone is down.
+  assert.equal(checkBoard(mac({ board: { running: true, port: 9393, state: "failed", serving: true } })).status, "warn");
+  assert.equal(checkBoard(mac({ board: { running: true, port: 9393, state: "failed", serving: false } })).status, "fail");
   assert.equal(checkBoard(mac({ board: { running: true, port: 9393, state: "restarting" } })).status, "warn");
 });
 

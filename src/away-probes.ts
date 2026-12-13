@@ -25,6 +25,7 @@ import {
   type VpnProbe,
 } from "./away-check.ts";
 import { describeCloudConfig, readCloudConfig } from "./cloud.ts";
+import { readFrizzHealth } from "./launcher.ts";
 import { readStableServerOwner } from "./server-owner.ts";
 import {
   launchAgentPath,
@@ -173,6 +174,7 @@ async function probeBoard(): Promise<BoardProbe> {
   ])];
   for (const port of ports) {
     const status = await boardStatus(port);
+    if (status?.state === "failed") return { running: true, port, ...status, serving: (await readFrizzHealth(port)) !== null };
     if (status) return { running: true, port, ...status };
   }
   return { running: false };

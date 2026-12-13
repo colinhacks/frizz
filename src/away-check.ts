@@ -73,7 +73,8 @@ export type ServiceProbe =
     }
   | { kind: "unsupported"; platform: string };
 
-export type BoardProbe = { running: false } | { running: true; port: number; version?: string; state?: string };
+/** `serving`: read only when the supervisor reports `failed`, whether the board's app still answers its health route. */
+export type BoardProbe = { running: false } | { running: true; port: number; version?: string; state?: string; serving?: boolean };
 
 export interface RemoteProbe {
   /** The saved setup (`cloud.json`), or null when there is none. */
@@ -276,12 +277,22 @@ export function checkBoard(probes: AwayProbes): AwayCheck {
   if (!board.running)
     return { id: "board", status: "fail", summary: "Frizz is not running on this machine", fix: [startBoard(probes)] };
   const version = board.version ? `, version ${board.version}` : "";
-  if (board.state === "failed")
+  // `failed` is the supervisor's last action, which can be an update that failed while the release before it
+  // keeps serving. Only a board whose app no longer answers is down, and then the supervisor's own page is
+  // the way back: `--stop` asks the app, which is gone.
+  if (board.state === "failed" && board.serving === false)
     return {
       id: "board",
       status: "fail",
-      summary: `running on 127.0.0.1:${board.port}${version}, but its last start failed`,
-      fix: [`${probes.command} --stop`, `then: ${startBoard(probes)}`],
+      summary: `Frizz's supervisor runs on 127.0.0.1:${board.port}${version}, but the board itself is down after a failed start`,
+      fix: [`open http://127.0.0.1:${board.port} and choose Restart Frizz`],
+    };
+  if (board.state === "failed")
+    return {
+      id: "board",
+      status: "warn",
+      summary: `running on 127.0.0.1:${board.port}${version}, but its last update or restart failed`,
+      fix: [`open http://127.0.0.1:${board.port} to read what failed`],
     };
   if (board.state && board.state !== "ready")
     return { id: "board", status: "warn", summary: `running on 127.0.0.1:${board.port}${version}, but ${board.state}` };
