@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AccountLoginStatus } from "@frizz/shared"
@@ -36,8 +36,9 @@ process.stdin.on("data", (chunk) => {
 const FAKE_CODEX = `#!/usr/bin/env node
 const http = require("node:http")
 const { createInterface } = require("node:readline")
-const { writeFileSync } = require("node:fs")
-if (process.env.FAKE_LOG) writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), browser: process.env.BROWSER ?? null, pid: process.pid }))
+const fs = require("node:fs")
+const path = require("node:path")
+if (process.env.FAKE_LOG) fs.writeFileSync(process.env.FAKE_LOG, JSON.stringify({ argv: process.argv.slice(2), browser: process.env.BROWSER ?? null, pid: process.pid }))
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n")
 const state = "state-" + process.pid
 let server
@@ -51,6 +52,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const ok = url.searchParams.get("code") === "good"
       res.writeHead(ok ? 302 : 400, ok ? { location: "/success" } : {}); res.end(ok ? "" : "Token exchange failed")
       send({ method: "account/login/completed", params: { loginId: "login-1", success: ok, error: ok ? null : "Token exchange failed" } })
+      // Real Codex may report completion a beat before its credential is on disk: write it late, or never.
+      const delay = process.env.FAKE_AUTH_DELAY_MS ?? "300"
+      if (ok && delay !== "never") setTimeout(() => {
+        fs.mkdirSync(process.env.CODEX_HOME, { recursive: true })
+        fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify({ tokens: { access_token: "fake" } }))
+      }, Number(delay))
     }).listen(0, "127.0.0.1", () => {
       const redirect = encodeURIComponent("http://localhost:" + server.address().port + "/auth/callback")
       send({ id: m.id, result: { type: "chatgpt", loginId: "login-1", authUrl: "https://auth.example/oauth/authorize?redirect_uri=" + redirect + "&state=" + state } })
@@ -60,8 +67,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 })
 `
 
-function fixture(t: { after(fn: () => void): void }) {
+// The credential reader also counts an API key in this process's environment as signed in, which would
+// let a Codex test pass without the file it is about. Hide those while these tests run.
+const CODEX_KEY_ENV = ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"] as const
+
+function fixture(t: { after(fn: () => void): void }, extraEnv: NodeJS.ProcessEnv = {}, options: { credentialWaitMs?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-account-login-"))
+  const saved = CODEX_KEY_ENV.map((name) => [name, process.env[name]] as const)
+  for (const name of CODEX_KEY_ENV) delete process.env[name]
+  t.after(() => { for (const [name, value] of saved) if (value !== undefined) process.env[name] = value })
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const write = (name: string, body: string) => {
     const file = join(dir, name)
@@ -70,9 +84,10 @@ function fixture(t: { after(fn: () => void): void }) {
     return file
   }
   const log = join(dir, "log.json")
-  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: log }, retentionMs: 60_000 })
+  const codexHome = join(dir, "codex-home")
+  const login = createAccountLogin({ env: { ...process.env, FAKE_LOG: log, CODEX_HOME: codexHome, ...extraEnv }, retentionMs: 60_000, ...options })
   t.after(() => login.stop())
-  return { claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number } }
+  return { claudeBin: write("claude", FAKE_CLAUDE), codexBin: write("codex", FAKE_CODEX), log, login, codexHome, readLog: () => JSON.parse(readFileSync(log, "utf8")) as { argv: string[]; browser: string | null; pid: number } }
 }
 
 async function until(read: () => AccountLoginStatus | null, done: (status: AccountLoginStatus | null) => boolean, what: string): Promise<AccountLoginStatus | null> {
@@ -206,6 +221,35 @@ test("Codex: the app-server's address, then a pasted callback replayed to its li
   assert.equal(taken.error, undefined)
   const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
   assert.equal(done?.phase, "succeeded")
+})
+
+test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {
+  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+  const { pid } = f.readLog()
+  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+  // Codex has said "completed"; its credential lands 1.5s later.
+  await new Promise((resolve) => setTimeout(resolve, 700))
+  assert.equal(f.login.status(attemptId)?.phase, "verifying", "not reported signed in before the credential exists")
+  assert.ok(alive(pid), "the app-server is not ended while it may still be writing")
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "succeeded")
+  assert.ok(existsSync(join(f.codexHome, "auth.json")))
+})
+
+test("Codex: a completion whose credential never appears fails the card", async (t) => {
+  const f = fixture(t, { FAKE_AUTH_DELAY_MS: "never" }, { credentialWaitMs: 600 })
+  const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })
+  const waiting = await until(() => f.login.status(attemptId), (s) => s?.phase === "waiting", "the address")
+  const authUrl = new URL(waiting!.url!)
+  const port = new URL(authUrl.searchParams.get("redirect_uri")!).port
+  await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
+  const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
+  assert.equal(done?.phase, "failed")
+  assert.match(done?.detail ?? "", /no Codex credential appeared/)
 })
 
 test("Codex: a code the provider refuses fails with its reason", async (t) => {

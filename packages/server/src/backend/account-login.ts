@@ -1,11 +1,14 @@
 import { spawn as spawnChild, type ChildProcess, type SpawnOptions } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { createInterface } from "node:readline"
-import type { AccountBackend, AccountLoginStatus } from "@frizz/shared"
+import type { AccountBackend, AccountLoginStatus, ProviderAuth } from "@frizz/shared"
 import { resolveClaudeExecutableAbsolute } from "./claude-broker-host.ts"
 import { resolveCodexExecutable } from "./codex-executable.ts"
 import { endDaemonTree } from "./daemon-tree.ts"
 import { FRIZZ_CODEX_CLIENT_NAME } from "./types.ts"
+import { readCodexAuthState } from "./auth-status.ts"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from "../loopback-callback.ts"
 
 // The sign-in card's own login: Frizz runs the provider's sign-in over PIPES and the card draws it as
@@ -26,7 +29,8 @@ import { deliverLoopbackCallback, loopbackRedirect, type LoopbackRedirect } from
 //     variable reaches (no $BROWSER, no `open` on PATH; observed 2026-12-13 against codex 0.177.4). So
 //     the login runs through `codex app-server` instead, the same binary's JSON-RPC mode:
 //     `account/login/start` returns the address without opening anything, and `account/login/completed`
-//     says how it ended, so nothing is scraped from prose. The flow is still Codex's localhost callback.
+//     says how it ended, so nothing is scraped from prose. A "completed" is confirmed against the
+//     credential Frizz itself reads before the card says signed in (`confirmCredential`). The flow is still Codex's localhost callback.
 //     On the machine itself the browser's redirect reaches it; from a phone the browser lands on a dead
 //     `http://localhost:1455/auth/callback?code=…` page, and the card takes that address and this server
 //     replays it to the callback locally (loopback-callback.ts, a security boundary shared with MCP
@@ -42,6 +46,10 @@ const ATTEMPT_LIFETIME_MS = 10 * 60 * 1000 // a browser OAuth round trip, genero
 const FINISHED_RETENTION_MS = 2 * 60 * 1000 // long enough for every open tab's poll to read the verdict
 const OUTPUT_CAP = 64 * 1024 // the tail of the CLI's output we keep for its last line
 const DETAIL_MAX = 240
+// How long Codex's "completed" may run ahead of the credential it saved. The app-server is kept alive
+// until Frizz's own reader sees the credential, so ending it can never cut a write short.
+const CREDENTIAL_WAIT_MS = 10_000
+const CREDENTIAL_POLL_MS = 200
 
 // CSI, OSC (an OSC 8 hyperlink wraps Claude's address) and any other two-byte escape.
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[\s\S]/g
@@ -87,6 +95,9 @@ export interface AccountLoginDeps {
   lifetimeMs?: number
   retentionMs?: number
   fetch?: typeof fetch
+  /** Frizz's own read of the Codex credential, the one the gate trusts. Defaults to auth.json in $CODEX_HOME. */
+  readCodexAuth?: () => ProviderAuth
+  credentialWaitMs?: number
 }
 
 export interface AccountLogin {
@@ -114,6 +125,7 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
   const lifetimeMs = deps.lifetimeMs ?? ATTEMPT_LIFETIME_MS
   const retentionMs = deps.retentionMs ?? FINISHED_RETENTION_MS
   const fetchLocal = deps.fetch ?? fetch
+  const credentialWaitMs = deps.credentialWaitMs ?? CREDENTIAL_WAIT_MS
   const byBackend = new Map<AccountBackend, Attempt>()
   const byId = new Map<string, Attempt>()
 
@@ -202,6 +214,25 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     attempt.child = child
     let loginId: string | undefined
     let expected: LoopbackRedirect | undefined
+    let confirming = false
+    // Codex says it finished. Success is the credential the dispatch gate reads, not the message: the
+    // app-server stays up (it may still be writing) until Frizz's own reader sees Codex signed in, and a
+    // credential that never appears fails the card rather than reporting a sign-in that did not land.
+    const readAuth = deps.readCodexAuth ?? (() => readCodexAuthState(env.CODEX_HOME?.trim() || join(homedir(), ".codex")))
+    const confirmCredential = async () => {
+      if (confirming || !live(attempt)) return
+      confirming = true
+      attempt.status = { ...attempt.status, phase: "verifying" }
+      const deadline = Date.now() + credentialWaitMs
+      for (;;) {
+        if (!live(attempt)) return
+        if (readAuth() === "authed") return settle(attempt, "succeeded")
+        if (Date.now() >= deadline) {
+          return settle(attempt, "failed", "Codex said the sign-in finished, but no Codex credential appeared on this machine. Start again, or run the command below.")
+        }
+        await new Promise((resolve) => setTimeout(resolve, CREDENTIAL_POLL_MS))
+      }
+    }
     const send = (message: Record<string, unknown>) => {
       if (child.stdin?.writable) child.stdin.write(`${JSON.stringify(message)}\n`)
     }
@@ -231,12 +262,14 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
       } else if (message.method === "account/login/completed") {
         const params = message.params ?? {}
         if (loginId && params.loginId && params.loginId !== loginId) return
-        if (params.success === true) settle(attempt, "succeeded")
+        if (params.success === true) void confirmCredential()
         else settle(attempt, "failed", typeof params.error === "string" && params.error ? params.error.slice(0, DETAIL_MAX) : "The Codex sign-in didn't complete.")
       }
     })
     child.once("error", (cause) => settle(attempt, "failed", startError("codex", cause)))
-    child.once("close", (code) => settle(attempt, "failed", lastMeaningfulLine(attempt.output) ?? `The Codex sign-in ended (exit ${code ?? "signal"}).`))
+    // While the credential is being confirmed, the poll decides: an app-server that exits on its own
+    // after saving it has still signed the person in.
+    child.once("close", (code) => { if (!confirming) settle(attempt, "failed", lastMeaningfulLine(attempt.output) ?? `The Codex sign-in ended (exit ${code ?? "signal"}).`) })
     send({ id: 1, method: "initialize", params: { clientInfo: { name: FRIZZ_CODEX_CLIENT_NAME, title: "Frizz", version: "0.0.1" }, capabilities: { experimentalApi: true } } })
     attempt.cancel = () => { if (loginId) send({ id: 3, method: "account/login/cancel", params: { loginId } }) }
     attempt.submit = async (value) => {
