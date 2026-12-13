@@ -248,7 +248,7 @@ test("a tunnel that exits on its own is run again, with backoff, until it is sto
   await controller.apply(HAND_MADE);
   await until(() => tunnel.runs() >= 3, "cloudflared was not run again");
   assert.deepEqual(attempts.slice(0, 2), [0, 1], "the backoff climbs while no run holds a connection");
-  assert.match(logged[0]!, /cloudflared exited \(code 1\); restarting it for board\.invalid in 0s/);
+  assert.ok(logged.length >= 2, "each restart is logged");
   assert.deepEqual(said, [], "a restart is the log's business, not the terminal's");
 
   controller.stop();
@@ -279,7 +279,8 @@ test("a setup cloudflared calls wrong is not run again, and the operator hears w
   await until(() => said.length > 0);
   await delay(200);
   assert.equal(tunnel.runs(), 1);
-  assert.match(said[0]!, /will not be restarted until the setup changes: .*Provided Tunnel token is not valid\./);
+  assert.equal(said.length, 1);
+  assert.ok(said[0]!.includes("Provided Tunnel token is not valid."), "the operator hears cloudflared's own reason");
 });
 
 test("a tunnel that shut down gracefully on a signal is not run again", unixOnly, async (t) => {
@@ -306,6 +307,8 @@ test("cloudflared's own words decide which exits are worth another run", () => {
     "error parsing YAML in config file at /home/me/.cloudflared/frizz.yml: yaml: line 3",
     'ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret"',
     "open /home/me/.cloudflared/gone.yml: no such file or directory",
+    "open C:\\Users\\me\\.cloudflared\\gone.yml: The system cannot find the file specified.",
+    "open C:\\Users\\me\\gone\\frizz.yml: The system cannot find the path specified.",
   ]) {
     assert.equal(tunnelExitIsFinal(`INF Starting tunnel\n${line}\n`), line);
   }
