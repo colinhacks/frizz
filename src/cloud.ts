@@ -705,6 +705,9 @@ const TUNNEL_FINAL_OUTPUT: readonly RegExp[] = [
   /Cannot determine default (?:origin certificate|configuration) path/i,
   /error parsing YAML in config file/i,
   /Invalid tunnel secret/i,
+  // A `--config` file that is gone: cloudflared 2026.11 prints Go's bare error and nothing else. Its log
+  // lines carry a timestamp and a level, so the anchor keeps a runtime error from matching.
+  /^open .+: no such file or directory$/,
 ];
 
 /** The line in cloudflared's output that says no restart will help, or null when one might. */
@@ -739,7 +742,8 @@ export interface TunnelRestartOptions {
  * computer to notice. The relay has always reconnected with backoff (relay-connection.ts); this does the
  * same for the tunnel, on the same curve.
  *
- * It stops trying on a stop (a switch of setup, Off, or shutdown), and when cloudflared says the setup
+ * It stops trying on a stop (a switch of setup, Off, or shutdown), on cloudflared's own graceful exit after a
+ * signal (code 0), and when cloudflared says the setup
  * itself is wrong (tunnelExitIsFinal) or cannot be started at all: running it again would fail the same
  * way every time. The backoff starts over once a run has held a connection to the edge for as long as
  * the relay requires of its socket.
@@ -770,6 +774,10 @@ export function runTunnel(
         clearTimeout(settled);
         if (stopped || current !== handle) return;
         current = null;
+        // cloudflared exits 0 only after a graceful shutdown on a signal. The usual sender is ctrl-c in the
+        // launcher's terminal, which reaches cloudflared too and lands before the launcher's own drain stops
+        // the tunnel: a restart then would bring the hostname back up while the board goes down.
+        if (code === 0) return;
         const final = tunnelExitIsFinal(output);
         if (final) {
           stopped = true;
@@ -778,7 +786,13 @@ export function runTunnel(
         }
         const delay = backoff(attempt++);
         events.onRestart(`cloudflared exited (${code === null ? signal ?? "no code" : `code ${code}`}); restarting it for ${config.hostname} in ${Math.round(delay / 1000)}s`);
-        retry = setTimeout(run, delay);
+        retry = setTimeout(() => {
+          // The first run's throw reaches the caller; a later one would be uncaught in this timer.
+          try { run(); } catch (error) {
+            stopped = true;
+            events.onFinal(`could not run cloudflared again for ${config.hostname}: ${error instanceof Error ? error.message : error}`);
+          }
+        }, delay);
         retry.unref();
       },
       (message) => {

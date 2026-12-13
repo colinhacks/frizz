@@ -202,12 +202,12 @@ test("a saved name the registrar had to create again signs out what was signed i
 
 /**
  * A real program on PATH named `cloudflared`, standing in for it: each run notes itself, writes `say` to
- * stderr, waits `hold` seconds and exits 1. Nothing about spawning is faked.
+ * stderr, waits `hold` seconds and exits with `code`. Nothing about spawning is faked.
  */
-function fakeCloudflared(t: TestContext, { say = "", hold = "0" } = {}) {
+function fakeCloudflared(t: TestContext, { say = "", hold = "0", code = 1 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "frizz-fake-cloudflared-"));
   const script = join(dir, "cloudflared");
-  writeFileSync(script, `#!/bin/sh\necho run >> "${join(dir, "runs")}"\nprintf '%s\\n' "$(cat "${join(dir, "say")}")" >&2\nsleep ${hold}\nexit 1\n`);
+  writeFileSync(script, `#!/bin/sh\necho run >> "${join(dir, "runs")}"\nprintf '%s\\n' "$(cat "${join(dir, "say")}")" >&2\nsleep ${hold}\nexit ${code}\n`);
   chmodSync(script, 0o755);
   writeFileSync(join(dir, "say"), say);
   const path = process.env.PATH;
@@ -282,15 +282,30 @@ test("a setup cloudflared calls wrong is not run again, and the operator hears w
   assert.match(said[0]!, /will not be restarted until the setup changes: .*Provided Tunnel token is not valid\./);
 });
 
+test("a tunnel that shut down gracefully on a signal is not run again", unixOnly, async (t) => {
+  // cloudflared exits 0 only after a signal, and ctrl-c in the launcher's terminal reaches it first.
+  const tunnel = fakeCloudflared(t, { say: "INF Initiating graceful shutdown due to signal interrupt ...", code: 0 });
+  const { controller, said, logged } = tunnelController(t, { backoff: () => 20 });
+  await controller.apply(HAND_MADE);
+  await until(() => tunnel.runs() >= 1);
+  await delay(300);
+  assert.equal(tunnel.runs(), 1);
+  assert.deepEqual(said, []);
+  assert.deepEqual(logged, []);
+});
+
 test("cloudflared's own words decide which exits are worth another run", () => {
   assert.equal(tunnelExitIsFinal("INF Starting tunnel\nERR failed to dial to edge with quic: timeout\n"), null);
   assert.equal(tunnelExitIsFinal(""), null);
+  // Edge discovery with no network or DNS: cloudflared 2026.11 exits 1 with this, and a restart is what helps.
+  assert.equal(tunnelExitIsFinal("ERR Initiating shutdown error=\"Could not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: no such host\"\nCould not lookup srv records on _v2-origintunneld._tcp.argotunnel.com: lookup _v2-origintunneld._tcp.argotunnel.com: no such host\n"), null);
   for (const line of [
     "Provided Tunnel token is not valid.",
     "Tunnel credentials file '/home/me/.cloudflared/x.json' doesn't exist or is not a file",
     "Cannot determine default origin certificate path. No file cert.pem in [~/.cloudflared]",
     "error parsing YAML in config file at /home/me/.cloudflared/frizz.yml: yaml: line 3",
     'ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret"',
+    "open /home/me/.cloudflared/gone.yml: no such file or directory",
   ]) {
     assert.equal(tunnelExitIsFinal(`INF Starting tunnel\n${line}\n`), line);
   }
