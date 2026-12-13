@@ -1365,9 +1365,11 @@ test("child-only update rejects a candidate that exits during an async commit", 
 // with that launcher's probation (resumedProbation) running out `inMs` from now, and the new release
 // has its orders before it first starts.
 async function withCommittedUpdate(
-  options: { probationMs?: number; revert?: "throws" | "none"; resumed?: { orders: string; inMs: number } },
+  options: { probationMs?: number; revert?: "throws" | "none"; resumed?: { orders: string; inMs: number; exits?: number } },
   body: (run: {
     counts: { commits: number; rollbacks: number; reverts: number }
+    /** Each count the supervisor handed the launcher to save (probationStopped). */
+    saved: number[]
     logged: string[]
     errors: string[]
     order: (orders: string) => void
@@ -1405,6 +1407,7 @@ async function withCommittedUpdate(
   const owner = acquireProjectLaunchOwner(target, "supervisor")
   const port = await freeSupervisorPort()
   const counts = { commits: 0, rollbacks: 0, reverts: 0 }
+  const saved: number[] = []
   const logged: string[] = []
   const errors: string[] = []
   let selected = options.resumed ? "new" : "old"
@@ -1427,7 +1430,8 @@ async function withCommittedUpdate(
       updateReadyTimeoutMs: MEETS_DEADLINE_MS,
       updateStabilizeMs: 20,
       ...(options.probationMs === undefined ? {} : { updateProbationMs: options.probationMs }),
-      ...(options.resumed ? { resumedProbation: { until: Date.now() + options.resumed.inMs, version: "new" } } : {}),
+      ...(options.resumed ? { resumedProbation: { until: Date.now() + options.resumed.inMs, version: "new", exits: options.resumed.exits } } : {}),
+      probationStopped: (exits) => saved.push(exits),
       updateRestart: async () => { selected = "new"; return { state: "ready" } },
       commitUpdate: () => { counts.commits++; active = selected },
       rollbackUpdate: () => { counts.rollbacks++; selected = active },
@@ -1451,7 +1455,7 @@ async function withCommittedUpdate(
       await serving("new", "the committed update")
     }
     await body({
-      counts, logged, errors, control, status, serving,
+      counts, saved, logged, errors, control, status, serving,
       order: (text) => writeFileSync(orders, text),
       starts: () => readFileSync(events, "utf8").trim().split("\n").map((line) => line.slice("start:".length)),
     })
@@ -1520,11 +1524,19 @@ test("a probation resumed by a launcher that started again undoes an update that
   })
 })
 
-test("a resumed probation counts three stops, and one that has run out undoes nothing", { timeout: 180_000 }, async () => {
+test("a resumed probation carries on the stops counted before it, and one that has run out undoes nothing", { timeout: 180_000 }, async () => {
   await withCommittedUpdate({ resumed: { orders: "stop 3", inMs: 60_000 } }, async (run) => {
     await run.serving("old", "the release before the update")
     assert.deepEqual(run.starts(), ["new", "new", "new", "old"])
     assert.equal(run.counts.reverts, 1)
+    assert.deepEqual(run.saved, [1, 2], "each stop that leaves the probation running is handed over to save")
+  })
+  // Two stops under the launcher before, so the first one here is the third.
+  await withCommittedUpdate({ resumed: { orders: "stop 1", inMs: 60_000, exits: 2 } }, async (run) => {
+    await run.serving("old", "the release before the update")
+    assert.deepEqual(run.starts(), ["new", "old"])
+    assert.equal(run.counts.reverts, 1)
+    assert.deepEqual(run.saved, [])
   })
   await withCommittedUpdate({ resumed: { orders: "stop 3", inMs: -1 } }, async (run) => {
     await eventually(() => run.starts().length === 4 || undefined, "the fourth start of the new release", 60_000)

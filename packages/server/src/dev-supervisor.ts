@@ -218,9 +218,16 @@ export interface DevSupervisorOptions {
   /**
    * A probation that began before this supervisor did: an update committed under an earlier launcher
    * that started again inside it (a reboot, a service manager). Undoable until `until`, exactly as if
-   * it had been committed here; the launcher saves and reads it (ServerReleaseStore.savedProbation).
+   * it had been committed here, with the `exits` that launcher already counted; the launcher saves and
+   * reads it (ServerReleaseStore.savedProbation).
    */
-  resumedProbation?: { until: number; version?: string }
+  resumedProbation?: { until: number; version?: string; exits?: number }
+  /**
+   * Told each stop counted against a probation that leaves it running, with the count so far, so the
+   * launcher can save it: a launcher that starts again inside the probation carries the count on
+   * rather than giving the release a fresh allowance of stops.
+   */
+  probationStopped?: (exits: number) => void
   /** The version `revertUpdate` last went back from, if any; see RestartSupervisorProxy. */
   rejectedUpdate?: () => string | undefined
   /** A newer launcher version the registry has, if the launcher saw one; see RestartSupervisorProxy. */
@@ -673,6 +680,7 @@ class Supervisor implements DevSupervisor {
   private readonly updateProbationMs: number
   /** The committed update that can still be undone: until when, how often it has stopped, and its version. */
   private probation: { until: number; exits: number; version: string | undefined } | null = null
+  private readonly probationStopped: ((exits: number) => void) | undefined
   /** An undo of a committed update in flight (undoUpdate). An update asked for meanwhile waits for it. */
   private undoing: Promise<void> | null = null
   private readonly durableReexec?: () => Promise<void> | void
@@ -745,10 +753,16 @@ class Supervisor implements DevSupervisor {
     this.rollbackUpdate = opts.rollbackUpdate
     this.revertUpdate = opts.revertUpdate
     this.updateProbationMs = Math.max(0, opts.updateProbationMs ?? UPDATE_PROBATION_MS)
-    // Its stops are counted afresh: the ones before the launcher started again were not this one's to see.
+    // Its stops carry on from the ones the launcher before counted, short of the last one, which only
+    // a stop this supervisor sees can spend.
     this.probation = this.revertUpdate && opts.resumedProbation && opts.resumedProbation.until > Date.now()
-      ? { until: opts.resumedProbation.until, exits: 0, version: opts.resumedProbation.version }
+      ? {
+        until: opts.resumedProbation.until,
+        exits: Math.min(UPDATE_PROBATION_EXITS - 1, Math.max(0, Math.floor(opts.resumedProbation.exits ?? 0))),
+        version: opts.resumedProbation.version,
+      }
       : null
+    this.probationStopped = opts.probationStopped
     this.durableReexec = opts.durableReexec
     this.publicProxy = new RestartSupervisorProxy({
       port: opts.port,
@@ -1299,7 +1313,12 @@ class Supervisor implements DevSupervisor {
       return null
     }
     probation.exits += 1
-    if (started && probation.exits < UPDATE_PROBATION_EXITS) return null
+    if (started && probation.exits < UPDATE_PROBATION_EXITS) {
+      try { this.probationStopped?.(probation.exits) } catch (error) {
+        this.errorLine(`[frizz] the probation's stop count was not saved: ${error instanceof Error ? error.message : error}`)
+      }
+      return null
+    }
     this.probation = null
     return probation
   }

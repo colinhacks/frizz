@@ -558,13 +558,14 @@ try {
   await action()
   await until("the release that stops late is committed", () => selected().version === "0.13.13", 60_000)
   record("late-crash-committed")
-  // The launcher stops inside that probation (a reboot, a service manager, a crash taking it along).
-  // Until 2026-12 the way back lived in its memory alone, and the next launcher retried 0.13.13 for as
-  // long as it ran. The probation is saved beside the selection, and the next launch carries it on.
+  // The launcher stops inside that probation, two stops in (a reboot, a service manager, a crash
+  // taking it along). Until 2026-12 the way back lived in its memory alone, and the next launcher
+  // retried 0.13.13 for as long as it ran. The probation and its count are saved beside the
+  // selection now, so the next launch carries both on and goes back at the stop after.
   const lateStarts = () => children().filter((event) => event.event === "start" && event.version === "0.13.13")
-  const committed = lateStarts().at(-1)
+  const third = await until("the release's third start, after two stops", () => lateStarts()[2], 60_000)
   await stopShell("SIGKILL")
-  await until("the committed release's server exited", () => !alive(committed.pid), 20_000)
+  await until("the committed release's server exited", () => !alive(third.pid), 20_000)
   const startsBeforeRelaunch = lateStarts().length
   await launch()
   const undone = await until("the relaunched launcher goes back by itself", async () => {
@@ -573,7 +574,7 @@ try {
   }, 120_000)
   assert.equal(selected().version, "0.13.7")
   assert.equal(undone.updateAvailable, false, "the release it went back from is not offered again")
-  assert.equal(lateStarts().length - startsBeforeRelaunch, 3, "three starts under the launcher that resumed the probation")
+  assert.equal(lateStarts().length - startsBeforeRelaunch, 1, "one start, whose stop is the probation's third")
   assert.match(launcherLogs(), /Frizz server 0\.13\.13 is still on probation after its update from 0\.13\.7/u)
   await until("the undo is in the launcher's log", () => /update undone: Frizz 0\.13\.13 stopped 3 times after it was installed; serving Frizz 0\.13\.7 again/u.test(launcherLogs()))
   await api.query("board")

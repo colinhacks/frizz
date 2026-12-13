@@ -724,7 +724,9 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     watch: false,
     childLaunchProvider: () => serverGenerationLaunch(pending ?? active),
     updateMode: "child",
-    ...(resumed ? { resumedProbation: { until: resumed.until, version: active.version } } : {}),
+    ...(resumed && saved ? { resumedProbation: { until: resumed.until, version: active.version, exits: saved.exits } } : {}),
+    // A committed update is always the active release, so its count is saved under that generation.
+    probationStopped: (exits) => store.saveProbationStops(active.id, exits),
     updateAvailable: () => updateAvailable,
     // Asked as an Update click arrives. The half-hourly probe can be stale, and a click on an update npm
     // no longer has should read as "up to date" on the page, not as a failed update. A registry that

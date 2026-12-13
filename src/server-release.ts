@@ -405,6 +405,8 @@ export interface SavedProbation {
   version: string;
   /** When it was committed, in ms since the epoch. */
   startedAt: number;
+  /** Stops counted against it so far (saveProbationStops), which a resumed probation carries on from. */
+  exits: number;
   /** The release that served before it: what a probation that fails goes back to. */
   before: ServerGeneration;
 }
@@ -614,7 +616,15 @@ export class ServerReleaseStore {
   beginProbation(update: ServerGeneration, before: ServerGeneration, startedAt = Date.now()): void {
     if (update.package !== this.spec.package || before.package !== this.spec.package)
       throw new Error("cannot hold a Frizz server outside this release store on probation");
-    atomicJson(this.probation, { id: update.id, version: update.version, startedAt, before: selectionRecord(before) });
+    atomicJson(this.probation, { id: update.id, version: update.version, startedAt, exits: 0, before: selectionRecord(before) });
+  }
+
+  /** Save the stops counted so far against the probation of generation `id`; another's is left alone. */
+  saveProbationStops(id: string, exits: number): void {
+    let saved: Record<string, unknown>;
+    try { saved = record(readJson(this.probation)); } catch { return; }
+    if (saved.id !== id) return;
+    atomicJson(this.probation, { ...saved, exits });
   }
 
   /**
@@ -628,12 +638,13 @@ export class ServerReleaseStore {
     let saved: Record<string, unknown>;
     try { saved = record(readJson(this.probation)); } catch { return undefined; }
     const { id, version, startedAt } = saved;
+    const exits = typeof saved.exits === "number" && Number.isInteger(saved.exits) && saved.exits > 0 ? saved.exits : 0;
     if (id !== active.id || version !== active.version || typeof startedAt !== "number" || !Number.isFinite(startedAt)) return undefined;
     try {
       const before = record(saved.before);
       const spec = before as unknown as ServerReleaseSpec;
       if (spec.package !== this.spec.package || typeof before.id !== "string" || !GENERATION.test(before.id) || before.id === active.id) return undefined;
-      return { id, version, startedAt, before: validateServerGeneration(this.packageRoot(before.id), spec, before.id, this.compatibility) };
+      return { id, version, startedAt, exits, before: validateServerGeneration(this.packageRoot(before.id), spec, before.id, this.compatibility) };
     } catch {
       return undefined;
     }

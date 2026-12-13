@@ -679,6 +679,11 @@ test("a committed update's probation is saved beside the selection and read back
   assert.deepEqual(saved && { id: saved.id, version: saved.version, startedAt: saved.startedAt, before: saved.before.id }, { id: update.id, version: "1.1.0", startedAt: 1_000, before: old.id });
   assert.equal(saved!.before.entry, old.entry, "the release before is validated, ready to select again");
 
+  assert.equal(saved!.exits, 0);
+  again.saveProbationStops(update.id, 2);
+  again.saveProbationStops(old.id, 1);
+  assert.equal(again.savedProbation(active)?.exits, 2, "the stops counted so far, and only for this release");
+
   assert.equal(again.savedProbation(old), undefined, "a probation for another release than the selected one is none");
   again.endProbation(old.id);
   assert.ok(again.savedProbation(active), "ending another release's probation leaves this one");
@@ -706,7 +711,7 @@ test("a probation whose release before it is gone, or whose file is unreadable, 
 });
 
 test("a launcher resumes what is left of a probation, and nothing of one that has run out", () => {
-  const saved = { id: randomUUID(), version: "1.1.0", startedAt: 1_000_000, before: {} as ServerGeneration };
+  const saved = { id: randomUUID(), version: "1.1.0", startedAt: 1_000_000, exits: 0, before: {} as ServerGeneration };
   const minutes = 10 * 60_000;
   assert.deepEqual(resumeProbation(saved, 1_000_000 + 4 * 60_000, minutes), { until: 1_000_000 + minutes });
   assert.equal(resumeProbation(saved, 1_000_000 + minutes, minutes), undefined);
