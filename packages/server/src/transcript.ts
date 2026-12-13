@@ -5874,7 +5874,7 @@ export function projectRetiredBackgroundOps(
   // `mergeBackgroundShells(board.bgShells, transcriptBackgroundShells(messages))`, a UNION whose
   // transcript side reads liveness as nothing more than `status === "pending"`. So emptying the board's
   // list (what a dead owner does) did not remove the row — it moved it to the transcript side, where it
-  // kept rendering "running". Measured on the real JSONL of thread invoices-just-went-out-for-august:
+  // kept rendering "running". Measured on the real JSONL of a long-running thread:
   // projected at the last record written before the successor daemon resumed it, the backfill shell's
   // card was STILL `pending` seven hours after the process owning it had died.
   ownerGone = false,

@@ -2363,8 +2363,8 @@ test("projectAdd: a folder inside an adopted plain directory is added as itself"
 
 // ── The interrupt's collateral: background sub-agents ─────────────────────────────────────────────
 // The SDK's interrupt aborts every background task the turn owned, and the runtime tells the worker
-// nothing — so the worker goes on believing the child is live and parks on its id (nub thread
-// `looks-like-my-github-account-was`, 2026-09-24, twice). The router snapshots the running children
+// nothing — so the worker goes on believing the child is live and parks on its id (a nub thread,
+// 2026-09-24, twice). The router snapshots the running children
 // before the frame goes out and, once the tailer stops listing them, queues ONE note naming them.
 test("interrupt and send queues a note naming the sub-agents the tailer then sees killed", async () => {
   let interrupted = false

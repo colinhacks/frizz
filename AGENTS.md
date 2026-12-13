@@ -307,6 +307,10 @@ For every bug fix or pull request, ask what structural change ends the bug's who
 
 Before judging how cleanly a change is built, judge whether the idea makes Frizz better (maintainer 2026-11-30). Check what it costs the product — consistency between phone and desktop and across a thread's surfaces, information lost, or a reversal of a documented decision (the code's dated comments record most of them) — and whether the stated reason holds up. Clean code and green tests do not make a wrong product call right. For a visual or UX change, judge whether it looks and works better than what is there now from real screenshots or recordings, not whether it adds something new.
 
+# Fixtures and comments use placeholders, never real details
+
+Test data, fixtures, seed scripts and comments never copy a real thread's people, companies, amounts, account details, private repository names, home paths or thread titles, even when they reproduce a bug seen there. Use placeholders: `example.com` addresses, `acme` or `octocat` for owners and repositories, `/Users/me/…` for paths, made-up names for people and companies. A case needs the shape of what happened, not its particulars, and real particulars go stale besides: the people, employers and accounts they name change, and nobody updates a fixture when they do. This repository is public, so whatever lands in it is published.
+
 # No tests that pin UI copy
 
 Do not add regression or guard tests whose subject is a label, title, tooltip, or other UI copy (maintainer 2026-11-30: *"I just don't want the entire UI to be like constrained by these tests that are just going to break if we ever change like a label"*). When two surfaces must show the same wording, the structural fix is a shared constant, not a test asserting the string. Keep tests for logic that can silently regress: state, ordering, parsing, timing, and invariants.

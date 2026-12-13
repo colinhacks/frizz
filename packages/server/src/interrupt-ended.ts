@@ -4,8 +4,8 @@
 // interrupt-and-send work at all — see the bridge's `interruptTurn` contract), but it also aborts every
 // BACKGROUND task the turn owned: each child's sidecar flips to `stoppedByUser` at the interrupt
 // instant and its transcript ends on `[Request interrupted by user]`. The runtime tells the worker
-// nothing, so it goes on believing the child is live. On the nub thread
-// `looks-like-my-github-account-was` (2026-09-24) two successive interrupts killed the same daemon
+// nothing, so it goes on believing the child is live. On a nub thread
+// (2026-09-24) two successive interrupts killed the same daemon
 // sub-agent twice (01:06:21Z, 03:11:32Z); the worker parked on `agents: [abc9b9b5f0da4c677]` and was
 // bumped NOT RUNNING, and the bump never reached it because each next follow-up superseded it.
 //

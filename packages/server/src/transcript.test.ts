@@ -3454,7 +3454,7 @@ test("a retired op's pinned projection leaves the transcript instead of being re
 // running. Retiring the board's row alone was not enough: the ops strip is a UNION of the board's shells
 // and the transcript's (mergeBackgroundShells), and the transcript side reads liveness as nothing more
 // than `status === "pending"`. So emptying the board list MOVED the phantom rather than removing it.
-// Measured on the real JSONL of thread invoices-just-went-out-for-august: projected at the last record
+// Measured on the real JSONL of a long-running thread: projected at the last record
 // written before its successor daemon resumed it, the backfill shell's card was still `pending` seven
 // hours after the process owning it had died.
 test("a dead OWNER retires every pending background card, with no id to key on", () => {
