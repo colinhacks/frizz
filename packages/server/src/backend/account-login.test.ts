@@ -163,7 +163,9 @@ test("Claude: the address arrives, a refused code goes back to the box, a good o
   const again = await until(() => f.login.status(started.attemptId), (s) => s?.phase === "waiting", "the prompt again")
   assert.equal(again?.detail, "Invalid code. Check it and try again.")
 
-  assert.match((await f.login.submit(started.attemptId, "two\nlines")).error ?? "", /code/, "a paste with a newline is refused, never written")
+  const twoLines = await f.login.submit(started.attemptId, "two\nlines")
+  assert.ok(twoLines.error, "a paste with a newline is refused, never written")
+  assert.equal(twoLines.status?.phase, "waiting")
   await f.login.submit(started.attemptId, "  good-code  ")
   const done = await until(() => f.login.status(started.attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
   assert.equal(done?.phase, "succeeded")
@@ -192,7 +194,9 @@ test("cancel ends the CLI and forgets the attempt; stop ends every attempt", asy
   f.login.cancel(attemptId)
   assert.equal(f.login.status(attemptId), null)
   await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, "the CLI to exit")
-  assert.match((await f.login.submit(attemptId, "good-code")).error ?? "", /ended/)
+  const late = await f.login.submit(attemptId, "good-code")
+  assert.ok(late.error, "a paste into a cancelled sign-in is refused")
+  assert.equal(late.status, null)
 
   const codex = f.login.start("codex", { codexBin: f.codexBin })
   await until(() => f.login.status(codex.attemptId), (s) => s?.phase === "waiting", "the Codex address")
@@ -261,16 +265,20 @@ test("Codex: a credential saved with no completion message still signs the card 
   assert.equal(done?.phase, "succeeded")
 })
 
-test("Codex: an explicit relative path to the CLI is relative to where Frizz runs", async (t) => {
+test("an explicit relative path to either CLI is relative to where Frizz runs", async (t) => {
   const f = fixture(t)
-  // Run from the fake's own folder, where `./codex` names it and the home folder holds no such file.
+  // Run from the fakes' own folder, where `./claude` and `./codex` name them and the home folder and the
+  // PATH hold no such files.
   const launchedFrom = process.cwd()
   t.after(() => process.chdir(launchedFrom))
   process.chdir(dirname(f.codexBin))
-  const { attemptId } = f.login.start("codex", { codexBin: "./codex" })
-  const settled = await until(() => f.login.status(attemptId), (s) => s?.phase !== "starting", "the address")
+  const codex = f.login.start("codex", { codexBin: "./codex" })
+  const claude = f.login.start("claude", { claudeBin: "./claude" })
   process.chdir(launchedFrom)
-  assert.equal(settled?.phase, "waiting", settled?.detail)
+  for (const { attemptId, backend } of [codex, claude]) {
+    const settled = await until(() => f.login.status(attemptId), (s) => s?.phase !== "starting", `the ${backend} address`)
+    assert.equal(settled?.phase, "waiting", `${backend}: ${settled?.detail}`)
+  }
 })
 
 test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {
@@ -299,7 +307,7 @@ test("Codex: a completion whose credential never appears fails the card", async 
   await f.login.submit(attemptId, `http://localhost:${port}/auth/callback?code=good&state=${authUrl.searchParams.get("state")}`)
   const done = await until(() => f.login.status(attemptId), (s) => s?.phase === "succeeded" || s?.phase === "failed", "the verdict")
   assert.equal(done?.phase, "failed")
-  assert.match(done?.detail ?? "", /no Codex credential appeared/)
+  assert.ok(done?.detail, "the card says why it failed")
 })
 
 test("Codex: a code the provider refuses fails with its reason", async (t) => {

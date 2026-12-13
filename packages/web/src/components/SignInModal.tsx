@@ -1,9 +1,10 @@
 import * as RadixDialog from "@radix-ui/react-dialog"
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowUpRight, Copy, Check, Loader2 } from "lucide-react"
+import { ArrowUpRight, Copy, Check } from "lucide-react"
 import type { AccountBackend, AccountLoginStatus, AccountLogoutResult, AuthSnapshot } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
+import { PendingLabel } from "./ui/PendingLabel.tsx"
 import { showToast } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
 import { SIGN_IN_COMMAND, SIGN_IN_PASTE, PROVIDER_LABEL } from "../lib/signIn.ts"
@@ -261,8 +262,7 @@ export function SignInModal({
           disabled={phase !== "waiting" || busy || !pasted.trim()}
           className="button-outline flex shrink-0 items-center gap-1.5 rounded-md bg-accent-fill px-3 py-1.5 text-[12.5px] font-medium text-accent-fg outline-none transition-opacity hover:opacity-90 disabled:opacity-60 phone:min-h-[44px] phone:text-[14px]"
         >
-          {busy && <Loader2 aria-hidden size={13} className="animate-spin" />}
-          Sign in
+          <PendingLabel pending={busy}>Sign in</PendingLabel>
         </button>
       </form>
       <p aria-live="polite" className={`mb-4 text-[11.5px] leading-[1.45] [overflow-wrap:anywhere] phone:text-[12.5px] ${problem ? "text-danger" : "text-muted"}`}>
@@ -322,8 +322,7 @@ export function SignInModal({
           disabled={recheck.isPending}
           className="button-outline flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] text-fg outline-none transition-colors hover:bg-panel-2 disabled:opacity-60"
         >
-          {recheck.isPending && recheck.variables === "retry" && <Loader2 size={13} className="animate-spin" />}
-          Retry
+          <PendingLabel pending={recheck.isPending && recheck.variables === "retry"}>Retry</PendingLabel>
         </button>
       </div>
     </GateDialog>
@@ -379,8 +378,7 @@ export function LogoutConfirmModal({ backend, onClose }: { backend: AccountBacke
           disabled={logout.isPending}
           className="button-outline flex items-center gap-1.5 rounded-md bg-danger-button/90 px-3 py-1.5 text-[12.5px] font-medium text-white outline-none transition-opacity hover:opacity-90 disabled:opacity-60"
         >
-          {logout.isPending && <Loader2 size={13} className="animate-spin" />}
-          Sign out
+          <PendingLabel pending={logout.isPending}>Sign out</PendingLabel>
         </button>
       </div>
     </GateDialog>
