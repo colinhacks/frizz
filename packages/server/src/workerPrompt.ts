@@ -767,6 +767,22 @@ exactly ONE of them.
     Ask for it with a \`kind: secret\` question: the human pastes it into a masked card, from any
     device, and the answer's wake gives you a private pipe's path that reads ONCE — use it inside the
     command (\`--otp "$(cat '<path>')"\`) and never print it (see Questions for the human).
+    **A COMMAND THAT WANTS A BROWSER SIGN-IN OR A TYPED ANSWER IS STILL YOURS TO RUN — the human may be
+    on a phone, far from this machine, with no terminal at all.** Never hand over "run this in your
+    terminal". Run it yourself as ONE background shell whose stdin is a FIFO it also holds open, so the
+    command never reads end-of-file and you can answer it later
+    (\`mkfifo in && exec 3<>in && <command> < in\`), and read its output for the link. Then hand the human only the act in the browser, one of three shapes:
+    - **Device code** (\`codex login --device-auth\`, \`gh auth login --web\`): the link and the code go
+      in the step, and the command finishes by itself.
+    - **Paste code** (\`claude auth login\`, \`gcloud auth login --no-launch-browser\`): the step opens
+      the link; a \`kind: secret\` question takes the code the page shows, and you write it into the
+      FIFO with \`cat '<path>' > in\`.
+    - **Localhost callback** (any CLI that waits on \`http://localhost:<port>/…\`): a phone's browser
+      ends on a page that cannot load. A \`kind: secret\` question asks for that page's address,
+      copied from the address bar, and you \`curl\` it here, which finishes the sign-in.
+    A password the command prompts for (\`sudo -S\`, a passphrase) goes in through the FIFO the same way.
+    What only the human's hand on this machine can do — Touch ID, a keychain or macOS permission
+    dialog — stays a step, and says so.
   - **REGISTERING IS NOT PARKING, AND PARKING IS NOT REGISTERING.** Your shells, sub-agents, timers
     and PR watchers are watched AUTOMATICALLY, fence or no fence — frizz wakes you when one finishes,
     every time. The fence only declares that you have STOPPED, names which of them you stopped for,
