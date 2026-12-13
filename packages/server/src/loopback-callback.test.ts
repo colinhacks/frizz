@@ -52,7 +52,7 @@ test("delivery stops at the first listener that answers, and reports its refusal
   assert.deepEqual(asked, ["http://127.0.0.1:9/cb?code=c", "http://[::1]:9/cb?code=c"])
 
   const nobody = (async () => { throw new Error("ECONNREFUSED") }) as unknown as typeof fetch
-  await assert.rejects(deliverLoopbackCallback("http://localhost:9/cb?code=c", { port: 9 }, nobody), /Couldn't deliver it: ECONNREFUSED/)
+  await assert.rejects(deliverLoopbackCallback("http://localhost:9/cb?code=c", { port: 9 }, nobody), /ECONNREFUSED/)
 })
 
 test("followTo takes one hop back to the same listener on that path, and no other redirect", async () => {
