@@ -33,6 +33,9 @@ function plausible(procedure: string, body: any): unknown {
     case "spawnChild": return { slug: "spawned-child", sessionId: "sid-spawned-child" }
     case "upsertOwnLink": return { link: { id: "lnk_1", kind: "url", label: body.label, target: body.target } }
     case "dropOwnLink": return { dropped: true }
+    case "shareFile": return { id: "shr_000000000001", path: body.path, createdAt: Date.now(), expiresAt: Date.now() + body.ttlMs, url: `https://board.example/s/${"x".repeat(43)}` }
+    case "listShares": return { shares: [] }
+    case "revokeShare": return { revoked: true }
     case "addOwnWorktree": return { worktree: { id: "wtr_1", path: body.path, ...(body.base ? { base: body.base } : {}) }, alreadyRegistered: false, worktrees: [{ id: "wtr_1", path: body.path }] }
     case "dropOwnWorktree": return { dropped: true, worktrees: [] }
     case "listOwnWorktrees": return { worktrees: [] }
@@ -1457,6 +1460,36 @@ test("orchestrator commands (`projects`, `archive`, `pin`, `rename`, `snooze`, `
       from: "the-caller", target: "other",
       command: { action: "approve", interactionId: "int_1", decisionId: "allow" },
     })
+  } finally {
+    fake.close()
+  }
+})
+
+test("`share` asks the server: the path as given, the lifetime as granted, and a second word only for `revoke`", async () => {
+  const fake = await fakeFrizz()
+  const procedures = () => fake.seen.map((s) => (s.url.split("/rpc/")[1] ?? "").split("?")[0])
+  try {
+    const listed = await run(["share", "list"], { env: worker(fake) })
+    assert.equal(listed.code, 0, listed.stderr)
+
+    // The path goes as given, a trailing space included, and the lifetime reads back without rounding.
+    const minted = await run(["share", "report ", "--for", "90m"], { env: worker(fake) })
+    assert.equal(minted.code, 0, minted.stderr)
+    const mint = fake.seen.at(-1)!
+    assert.match(mint.body.path, /report $/)
+    assert.equal(mint.body.ttlMs, 90 * 60_000)
+    assert.equal(mint.body.slug, "the-caller")
+    assert.match(minted.stdout, / for 90m \(until \d{4}-\d\d-\d\d \d\d:\d\d\)/)
+    assert.ok(minted.stdout.includes(`https://board.example/s/${"x".repeat(43)}`))
+
+    const revoked = await run(["share", "revoke", "shr_000000000001"], { env: worker(fake) })
+    assert.equal(revoked.code, 0, revoked.stderr)
+    assert.equal(fake.seen.at(-1)!.body.id, "shr_000000000001")
+
+    // A second word is `revoke`'s alone: `share report draft` must not quietly share `report`.
+    const extra = await run(["share", "report", "draft"], { env: worker(fake) })
+    assert.notEqual(extra.code, 0)
+    assert.deepEqual(procedures(), ["listShares", "shareFile", "revokeShare"])
   } finally {
     fake.close()
   }

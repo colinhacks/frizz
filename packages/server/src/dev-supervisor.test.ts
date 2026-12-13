@@ -28,6 +28,7 @@ import {
   type SupervisorActivity,
   type UpdatePrepareProgress,
 } from "./dev-supervisor.ts"
+import { LAUNCHER_SHARES_ENV } from "./share-route.ts"
 import { acquireProjectLaunchOwner, type ProjectLaunchLease } from "./project-launch.ts"
 import { createStorage } from "./storage.ts"
 
@@ -106,6 +107,8 @@ test("dev child inherits the complete environment and adds only the child marker
     ...input,
     FRIZZ_DEV_PORT: "51234",
     FRIZZ_DEV_CHILD: "1",
+    // This launcher lets share links through, so the server may mint them (share-route.ts).
+    [LAUNCHER_SHARES_ENV]: "1",
   })
   assert.notEqual(output, input)
   assert.equal(input.FRIZZ_DEV_PORT, undefined, "the caller's env object is not mutated")
@@ -118,6 +121,7 @@ test("dev launcher re-exec preserves user environment and drops only child-priva
     CUSTOM_VALUE: "kept",
     FRIZZ_DEV_CHILD: "1",
     FRIZZ_DEV_PORT: "4917",
+    [LAUNCHER_SHARES_ENV]: "1",
   })
   assert.deepEqual(output, {
     HOME: "/tmp/frizz-home",

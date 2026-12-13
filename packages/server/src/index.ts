@@ -56,6 +56,8 @@ import { refuseOrigin } from "./supervisor-pages.ts"
 import { auditRemoteRefusal, callerAccess, isRemoteCaller } from "./remote-gate.ts"
 import { remoteRefusedMessage } from "./remote-refusal.ts"
 import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
+import { fileShareDirectory, serveShare, sharesPathForStateDir } from "./share-links.ts"
+import { shareTokenOf } from "./share-route.ts"
 import { pidIsAlive } from "./project-identity.ts"
 import { createBootProgressPublisher, watchBootOpenNow, type BootRuntime } from "./boot-progress.ts"
 import { log as frizzLog } from "./logging.ts"
@@ -1329,6 +1331,22 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
         return
       }
       const url = req.url ?? "/"
+      // A share link (share-links.ts): one file for whoever holds the token, with no session. Answered
+      // before the `/_frizz` gate and every project's app, from the one list the whole machine keeps.
+      const shareToken = shareTokenOf(url)
+      if (shareToken !== undefined) {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.writeHead(405, { allow: "GET, HEAD" })
+          res.end()
+          return
+        }
+        serveShare(req, res, shareToken, {
+          shares: fileShareDirectory(sharesPathForStateDir(project.stateDir)),
+          projectDirs: () => remoteProjectDirs(project.dir),
+          audit: ctx!.audit,
+        })
+        return
+      }
       if (isApiUrl(url)) {
         // Validate local Host/Origin/Sec-Fetch BEFORE registeredTenantHealth or routeToTenant so cross-site
         // requests cannot bypass app.ts's origin check on `/_frizz/<slug>/health` or force lazy tenant activation.

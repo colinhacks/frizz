@@ -16,6 +16,7 @@ import { ShutdownTimeoutError } from "./shutdown.ts"
 import { log as frizzLog } from "./logging.ts"
 import { sessionEpochLogLine } from "./access-codes.ts"
 import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
+import { receiveLauncherMessage } from "./share-origin.ts"
 
 // A control-plane child that dies must leave its reason in the run log, not only on a terminal the
 // launcher may have already repainted past. Its stdio is still inherited, so an uncaught stack would
@@ -80,6 +81,8 @@ process.once("disconnect", () => {
   process.exit(0)
 })
 if (typeof process.send === "function" && !process.connected) process.exit(1)
+// What the launcher says of itself: the public address a share link is minted on (share-origin.ts).
+process.on("message", receiveLauncherMessage)
 
 try {
   const target = projectLaunchTargetFromEnvironment(process.env)
@@ -131,6 +134,8 @@ try {
     ...currentProcessGeneration(),
     port: server.port,
     bootId: server.ctx.bootId,
+    // It answers `/s/<token>` (share-links.ts), so the launcher may let a visitor's request through.
+    shares: true,
   })
   // After ready, never before: the launcher has to be answering for the sign-out request to land, and
   // a slow or failed request must not hold up the board. A launcher that applied SESSION_EPOCH at its

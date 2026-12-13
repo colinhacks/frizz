@@ -29,6 +29,7 @@ import type { SessionDirectory, SessionRecord } from "./access-codes.ts"
 import type { RelayAccess } from "@frizz/shared/relay-protocol"
 import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
 import { RestartSupervisorProxy, type RestartResult } from "./restart-supervisor.ts"
+import { LAUNCHER_SHARES_ENV, PUBLIC_ORIGIN_MESSAGE } from "./share-route.ts"
 import { log as frizzLog } from "./logging.ts"
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress, requestBootOpenNow, type BootRuntime } from "./boot-progress.ts"
 import { bootView, type BootBuildStep, type BootView, type BootViewKind } from "./boot-view.ts"
@@ -528,9 +529,12 @@ export function devConfigSyntaxError(path: string): string | null {
   return null
 }
 
-/** A child gets a copy of the caller's complete environment; only the private dev port marker is added. */
+/**
+ * A child gets a copy of the caller's complete environment, with the private dev port marker added and
+ * word that this launcher lets share links through to it (share-route.ts).
+ */
 export function devChildEnv(env: NodeJS.ProcessEnv, port: number): NodeJS.ProcessEnv {
-  return { ...env, FRIZZ_DEV_PORT: String(port), FRIZZ_DEV_CHILD: "1" }
+  return { ...env, FRIZZ_DEV_PORT: String(port), FRIZZ_DEV_CHILD: "1", [LAUNCHER_SHARES_ENV]: "1" }
 }
 
 /** Allocate a disposable control-plane port. The durable proxy keeps the public port throughout. */
@@ -564,11 +568,13 @@ export function devReexecEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const next = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
   delete next.FRIZZ_DEV_CHILD
   delete next.FRIZZ_DEV_PORT
+  delete next[LAUNCHER_SHARES_ENV]
   next.FRIZZ_DEV_REEXEC = "1"
   return next
 }
 
-type ReadyMessage = { type: "frizz-ready"; pid: number; processStart: string; port: number; bootId: string }
+/** `shares`: the server answers `/s/<token>` (share-links.ts). A server from before share links sends none. */
+type ReadyMessage = { type: "frizz-ready"; pid: number; processStart: string; port: number; bootId: string; shares?: boolean }
 function readyMessage(value: unknown): value is ReadyMessage {
   if (!value || typeof value !== "object") return false
   const msg = value as Partial<ReadyMessage>
@@ -616,6 +622,13 @@ class Supervisor implements DevSupervisor {
   private closed = false
   private stopping: ChildProcess | null = null
   private childPort: number | undefined
+  /**
+   * What the current child said about share links in its ready message: undefined from its spawn until
+   * then, so a visitor hears "try again" while it starts and is never handed to a server from before them.
+   */
+  private childShares: boolean | undefined
+  /** The address the proxy serves the board at, which the child is told (tellPublicOrigin). */
+  private publicOrigin: string | undefined
   private browserRestart: Promise<RestartResult> | null = null
   private readonly cwd: string
   private readonly parentEnv: NodeJS.ProcessEnv
@@ -764,6 +777,7 @@ class Supervisor implements DevSupervisor {
       : null
     this.probationStopped = opts.probationStopped
     this.durableReexec = opts.durableReexec
+    this.publicOrigin = opts.publicOrigin
     this.publicProxy = new RestartSupervisorProxy({
       port: opts.port,
       host: opts.host,
@@ -777,6 +791,7 @@ class Supervisor implements DevSupervisor {
       sessionDirectory: opts.sessionDirectory,
       audit: fileAuditLog(auditLogPathForStateDir(opts.launchTarget.stateDir)),
       childPort: () => this.childPort,
+      childServesShares: () => this.childShares,
       restart: () => this.restartFromBrowser(),
       updateRestart: this.updateRestart ? () => this.updateFromBrowser() : undefined,
       updateAvailable: opts.updateAvailable,
@@ -883,11 +898,28 @@ class Supervisor implements DevSupervisor {
 
   /** Mint a single-use access link for the public origin, or null when none is declared. */
   setPublicOrigin(origin: string | undefined): void {
+    this.publicOrigin = origin
     this.publicProxy.setPublicOrigin(origin)
+    this.tellPublicOrigin(this.child)
   }
 
   setRelayAccess(access: RelayAccess | undefined): void {
     this.publicProxy.setRelayAccess(access)
+  }
+
+  /**
+   * Tell a server the public address it is served at, which a share link is minted on (share-origin.ts).
+   * At its ready and at every change, so a name this launcher could not bring up is never offered: the
+   * server would otherwise only have the saved one to go on.
+   */
+  private tellPublicOrigin(child: ChildProcess | null): void {
+    if (!child?.connected) return
+    try {
+      // With a callback, a write to a channel that closed meanwhile fails there rather than as an 'error'.
+      child.send({ type: PUBLIC_ORIGIN_MESSAGE, origin: this.publicOrigin ?? null }, undefined, undefined, () => {})
+    } catch {
+      // Closed between the check and the write: the next child is told at its own ready.
+    }
   }
 
   signedInDevices(): number {
@@ -1486,6 +1518,8 @@ class Supervisor implements DevSupervisor {
       if (options.updateCandidate) this.updateCandidate = child
       this.childPort = privatePort
       this.boot = null
+      // Whatever the last server said, this one has not spoken yet, and it may be older (a rollback).
+      this.childShares = undefined
       let started = false
       let ownershipRejected = false
       let spawnSettled = false
@@ -1569,6 +1603,8 @@ class Supervisor implements DevSupervisor {
         started = true
         const boot = { pid: message.pid, port: this.port, bootId: message.bootId }
         this.boot = boot
+        this.childShares = message.shares === true
+        this.tellPublicOrigin(child)
         this.restartView = null
         this.activeChildEnvironment = launch?.environment ?? this.childEnvironment()
         this.lastRestartFailure = undefined

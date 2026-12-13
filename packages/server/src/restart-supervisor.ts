@@ -45,6 +45,7 @@ import { resolveLocalImageRequest } from "./local-image-renditions.ts"
 import { etagMatches, RPC_CACHE_CONTROL, rpcEtag } from "./compression.ts"
 import { findProjectBySegment } from "./project-registry.ts"
 import { recoveryPage, refuseOrigin, unauthorizedPage, unlistedHostPage } from "./supervisor-pages.ts"
+import { shareTokenOf } from "./share-route.ts"
 import type { BootView } from "./boot-view.ts"
 import { CALLER_HEADER, encodeCallerStamp, recordAudit, requestOriginFrom, withRequestOrigin, type AuditAction, type AuditLog, type CallerVia } from "./audit.ts"
 import { REMOTE_REFUSED_CODE, remoteHostLabel, remoteRefusedMessage } from "./remote-refusal.ts"
@@ -142,6 +143,11 @@ export interface RestartSupervisorProxyOptions {
   pictureRenditionDir?: string
   /** The current disposable child. Undefined means it is starting, stopped, or failed. */
   childPort: () => number | undefined
+  /**
+   * Whether the child answers share links (`/s/<token>`, share-links.ts), as its ready message said:
+   * undefined until a child has said anything, false for a server from before them. Absent, never.
+   */
+  childServesShares?: () => boolean | undefined
   /** Must coalesce work itself or return the same in-flight promise for repeat requests. */
   restart: () => Promise<RestartResult>
   /** Build/validate/promote a new immutable artifact, then restart the child. Omitted for legacy mode. */
@@ -1310,6 +1316,18 @@ export class RestartSupervisorProxy {
       })
       return
     }
+    // A share link, before the session gate: the token in the path is the whole credential, and the server
+    // checks it and serves its one file (share-links.ts). The authority check still holds, so it answers
+    // only on an address this board serves.
+    if (shareTokenOf(req.url) !== undefined && (req.method === "GET" || req.method === "HEAD")) {
+      if (!this.authorityAccepted(req)) {
+        res.writeHead(403, { "content-type": "text/plain; charset=UTF-8" })
+        res.end("Forbidden")
+        return
+      }
+      this.forwardShare(req, res)
+      return
+    }
     // Exchange FIRST: the arriving link carries the credential, so judging before redeeming would
     // reject the very request that is meant to establish the session.
     if (this.arrivedPublicly(req) && this.exchangeCode(req, res)) return
@@ -1373,6 +1391,43 @@ export class RestartSupervisorProxy {
       res.end(recoveryPage(req.url ?? "/", "unreachable"))
     })
     req.pipe(upstream)
+  }
+
+  /**
+   * `GET`/`HEAD /s/<token>` to the server, which keeps the links and judges the token. Never to a server
+   * that did not say it answers there: one from before share links would answer with its app. The
+   * visitor's cookie and credentials stay here, so nothing the server could act on rides along to a route
+   * no session gates; the caller stamp still names a signed-in visitor's session, for the audit record.
+   */
+  private forwardShare(req: IncomingMessage, res: ServerResponse): void {
+    const childPort = this.options.childPort()
+    const serves = this.options.childServesShares?.()
+    if (serves === false || !this.options.childServesShares) {
+      res.writeHead(404, { "content-type": "text/plain; charset=UTF-8", "cache-control": "no-store" })
+      res.end(req.method === "HEAD" ? undefined : "Not Found")
+      return
+    }
+    const unavailable = () => {
+      res.writeHead(503, { "content-type": "text/plain; charset=UTF-8", "cache-control": "no-store", "retry-after": "2" })
+      res.end(req.method === "HEAD" ? undefined : "Service Unavailable")
+    }
+    // Starting, or restarting before its server has said whether it answers: a visitor tries again shortly.
+    if (!childPort || serves === undefined) return unavailable()
+    const headers = proxyHeaders(req, childPort, this.callerStamp(req))
+    delete headers.cookie
+    delete headers.authorization
+    const upstream = requestHttp({ host: "127.0.0.1", port: childPort, method: req.method, path: req.url, headers }, (upstreamResponse) => {
+      res.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers)
+      // An answer the server cut short drops the visitor's connection too, rather than leaving it open on
+      // the length it promised.
+      pipeline(upstreamResponse, res, () => undefined)
+    })
+    res.once("close", () => upstream.destroy())
+    upstream.once("error", () => {
+      if (res.headersSent) return res.destroy()
+      unavailable()
+    })
+    upstream.end()
   }
 
   /**
