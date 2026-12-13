@@ -392,9 +392,41 @@ function atomicJson(path: string, value: unknown): void {
   } finally { rmSync(temp, { force: true }); }
 }
 
+/** What a selection saves of a generation, and what a probation saves of the release before it. */
+function selectionRecord(generation: ServerGeneration): ServerReleaseSpec & { id: string } {
+  const { package: packageName, version, protocol, dataEpoch, id } = generation;
+  return { package: packageName, version, protocol, dataEpoch, id };
+}
+
+/** A committed update still on probation, as `beginProbation` saved it. */
+export interface SavedProbation {
+  /** The generation on probation, and its version. */
+  id: string;
+  version: string;
+  /** When it was committed, in ms since the epoch. */
+  startedAt: number;
+  /** The release that served before it: what a probation that fails goes back to. */
+  before: ServerGeneration;
+}
+
+/**
+ * Whether a launcher starting now resumes a saved probation, and until when: the rest of the
+ * `probationMs` that began at `startedAt`. A start time in the future (a clock set back since) counts
+ * from now, so a probation never runs longer than `probationMs` from here.
+ */
+export function resumeProbation(saved: SavedProbation | undefined, now: number, probationMs: number): { until: number } | undefined {
+  if (!saved || probationMs <= 0) return undefined;
+  const until = Math.min(saved.startedAt, now) + probationMs;
+  return until > now ? { until } : undefined;
+}
+
 export class ServerReleaseStore {
   readonly generations: string;
   readonly selection: string;
+  /** A committed update still on probation, beside the selection it moved (beginProbation). */
+  readonly probation: string;
+  /** The release a probation went back from, which is not installed again (reject). */
+  readonly rejection: string;
   /** One global data marker: every package override opens the same Frizz databases. */
   readonly compatibilityMarker: string;
   constructor(
@@ -415,6 +447,8 @@ export class ServerReleaseStore {
     const key = createHash("sha256").update(spec.package).digest("hex").slice(0, 16);
     this.generations = join(roots.cache, "server-releases", key);
     this.selection = join(roots.state, "server-releases", key, "active.json");
+    this.probation = join(roots.state, "server-releases", key, "probation.json");
+    this.rejection = join(roots.state, "server-releases", key, "rejected.json");
     this.compatibilityMarker = join(roots.state, "server-releases", "data-compatibility.json");
   }
 
@@ -564,10 +598,74 @@ export class ServerReleaseStore {
     if (generation.package !== this.spec.package || generation.root !== realpathSync(this.packageRoot(generation.id)))
       throw new Error("cannot select a Frizz server outside this release store");
     validateServerGeneration(generation.root, generation, generation.id, this.compatibility);
-    const { package: packageName, version, protocol, dataEpoch, id } = generation;
-    atomicJson(this.selection, { package: packageName, version, protocol, dataEpoch, id });
+    atomicJson(this.selection, selectionRecord(generation));
     // Nothing is removed here: a detached daemon started from an older generation still executes
     // its files. `sweep` removes the ones nothing runs from.
+  }
+
+  /**
+   * Save a committed update's probation: the release it replaced, and when it began. Called once the
+   * selection has moved to `update`, so a launcher that starts again inside the probation (a reboot, a
+   * service manager restarting it, the operator) can still go back (savedProbation).
+   *
+   * Until 2026-12 the probation lived only in the launcher's memory, and a restart during it lost the
+   * way back: the release that had just been installed and kept stopping became the only one known.
+   */
+  beginProbation(update: ServerGeneration, before: ServerGeneration, startedAt = Date.now()): void {
+    if (update.package !== this.spec.package || before.package !== this.spec.package)
+      throw new Error("cannot hold a Frizz server outside this release store on probation");
+    atomicJson(this.probation, { id: update.id, version: update.version, startedAt, before: selectionRecord(before) });
+  }
+
+  /**
+   * The probation saved for `active`, if there is one it can still act on: it is for this very
+   * generation, and the release before it is still installed and valid. Anything else (none saved, one
+   * for a release that is no longer selected, an unreadable file, a release before it that is gone)
+   * is no probation, and never an error: the worst that leaves is the behavior from before there was
+   * one to save. Whether it has run out is `resumeProbation`'s question.
+   */
+  savedProbation(active: ServerGeneration): SavedProbation | undefined {
+    let saved: Record<string, unknown>;
+    try { saved = record(readJson(this.probation)); } catch { return undefined; }
+    const { id, version, startedAt } = saved;
+    if (id !== active.id || version !== active.version || typeof startedAt !== "number" || !Number.isFinite(startedAt)) return undefined;
+    try {
+      const before = record(saved.before);
+      const spec = before as unknown as ServerReleaseSpec;
+      if (spec.package !== this.spec.package || typeof before.id !== "string" || !GENERATION.test(before.id) || before.id === active.id) return undefined;
+      return { id, version, startedAt, before: validateServerGeneration(this.packageRoot(before.id), spec, before.id, this.compatibility) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** End the saved probation: it passed, or went back. With `id`, only a probation for that generation. */
+  endProbation(id?: string): void {
+    if (id !== undefined) {
+      let saved: unknown;
+      try { saved = record(readJson(this.probation)).id; } catch { saved = undefined; }
+      if (saved !== id && existsSync(this.probation)) return;
+    }
+    rmSync(this.probation, { force: true });
+  }
+
+  /**
+   * Remember a release a probation went back from, across restarts: it would only stop the same way,
+   * so it is not offered or installed again. A newer release replaces it as what is offered.
+   */
+  reject(version: string): void {
+    if (!VERSION.test(version)) throw new Error("invalid Frizz server version");
+    atomicJson(this.rejection, { version });
+  }
+
+  /** The release a probation last went back from, or undefined (none, or an unreadable file). */
+  rejectedVersion(): string | undefined {
+    try {
+      const version = record(readJson(this.rejection)).version;
+      return typeof version === "string" && VERSION.test(version) ? version : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   private sweeping: Promise<GenerationSweep> | undefined;

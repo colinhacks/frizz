@@ -215,6 +215,12 @@ export interface DevSupervisorOptions {
   revertUpdate?: () => Promise<void> | void
   /** How long a committed child update can still be undone; injectable for real-child fixtures. */
   updateProbationMs?: number
+  /**
+   * A probation that began before this supervisor did: an update committed under an earlier launcher
+   * that started again inside it (a reboot, a service manager). Undoable until `until`, exactly as if
+   * it had been committed here; the launcher saves and reads it (ServerReleaseStore.savedProbation).
+   */
+  resumedProbation?: { until: number; version?: string }
   /** The version `revertUpdate` last went back from, if any; see RestartSupervisorProxy. */
   rejectedUpdate?: () => string | undefined
   /** A newer launcher version the registry has, if the launcher saw one; see RestartSupervisorProxy. */
@@ -739,6 +745,10 @@ class Supervisor implements DevSupervisor {
     this.rollbackUpdate = opts.rollbackUpdate
     this.revertUpdate = opts.revertUpdate
     this.updateProbationMs = Math.max(0, opts.updateProbationMs ?? UPDATE_PROBATION_MS)
+    // Its stops are counted afresh: the ones before the launcher started again were not this one's to see.
+    this.probation = this.revertUpdate && opts.resumedProbation && opts.resumedProbation.until > Date.now()
+      ? { until: opts.resumedProbation.until, exits: 0, version: opts.resumedProbation.version }
+      : null
     this.durableReexec = opts.durableReexec
     this.publicProxy = new RestartSupervisorProxy({
       port: opts.port,

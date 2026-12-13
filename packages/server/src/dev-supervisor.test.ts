@@ -1360,8 +1360,12 @@ test("child-only update rejects a candidate that exits during an async commit", 
 // A registry launcher's update, committed: `new` serves, and `old` is what going back selects. The
 // body then tells the new release how to misbehave by writing its orders: `stop N` stops it N more
 // times, each a moment after it reported ready, and `boot` makes it unable to start at all.
+//
+// With `resumed`, the update was committed under an earlier launcher: this supervisor starts on `new`
+// with that launcher's probation (resumedProbation) running out `inMs` from now, and the new release
+// has its orders before it first starts.
 async function withCommittedUpdate(
-  options: { probationMs?: number; revert?: "throws" | "none" },
+  options: { probationMs?: number; revert?: "throws" | "none"; resumed?: { orders: string; inMs: number } },
   body: (run: {
     counts: { commits: number; rollbacks: number; reverts: number }
     logged: string[]
@@ -1403,9 +1407,10 @@ async function withCommittedUpdate(
   const counts = { commits: 0, rollbacks: 0, reverts: 0 }
   const logged: string[] = []
   const errors: string[] = []
-  let selected = "old"
-  let active = "old"
+  let selected = options.resumed ? "new" : "old"
+  let active = selected
   let rejected: string | undefined
+  if (options.resumed) writeFileSync(orders, options.resumed.orders)
   const control = (path: string, method = "GET") =>
     fetch(`http://127.0.0.1:${port}/_frizz/control/${path}`, { method, headers: { origin: `http://127.0.0.1:${port}` } })
   const status = async () => await (await control("status")).json() as { state: string; artifactDigest?: string; version?: string; rejectedUpdate?: string }
@@ -1422,6 +1427,7 @@ async function withCommittedUpdate(
       updateReadyTimeoutMs: MEETS_DEADLINE_MS,
       updateStabilizeMs: 20,
       ...(options.probationMs === undefined ? {} : { updateProbationMs: options.probationMs }),
+      ...(options.resumed ? { resumedProbation: { until: Date.now() + options.resumed.inMs, version: "new" } } : {}),
       updateRestart: async () => { selected = "new"; return { state: "ready" } },
       commitUpdate: () => { counts.commits++; active = selected },
       rollbackUpdate: () => { counts.rollbacks++; selected = active },
@@ -1439,9 +1445,11 @@ async function withCommittedUpdate(
       log: (line) => logged.push(line), error: (line) => errors.push(line),
     })
     await supervisor.firstBoot
-    assert.equal((await control("update-restart", "POST")).status, 202)
-    await eventually(() => logged.some((line) => line.startsWith("[frizz] update committed")) || undefined, "the update to commit")
-    await serving("new", "the committed update")
+    if (!options.resumed) {
+      assert.equal((await control("update-restart", "POST")).status, 202)
+      await eventually(() => logged.some((line) => line.startsWith("[frizz] update committed")) || undefined, "the update to commit")
+      await serving("new", "the committed update")
+    }
     await body({
       counts, logged, errors, control, status, serving,
       order: (text) => writeFileSync(orders, text),
@@ -1498,6 +1506,30 @@ test("a committed child update keeps its release through two stops, and through 
     await run.serving("new", "the new release, retried as any crash is")
     assert.deepEqual(run.counts, { commits: 1, rollbacks: 0, reverts: 0 })
     assert.deepEqual(run.starts(), ["old", "new", "new", "new", "new"])
+  })
+})
+
+// The probation lived in the launcher's memory alone until 2026-12, so a launcher that started again
+// inside it (a reboot, a service manager) started the new release with no way back.
+test("a probation resumed by a launcher that started again undoes an update that cannot start", { timeout: 120_000 }, async () => {
+  await withCommittedUpdate({ resumed: { orders: "boot", inMs: 60_000 } }, async (run) => {
+    const back = await run.serving("old", "the release before the update")
+    assert.equal(back.rejectedUpdate, "new")
+    assert.deepEqual(run.counts, { commits: 0, rollbacks: 0, reverts: 1 })
+    assert.deepEqual(run.starts(), ["new", "old"])
+  })
+})
+
+test("a resumed probation counts three stops, and one that has run out undoes nothing", { timeout: 180_000 }, async () => {
+  await withCommittedUpdate({ resumed: { orders: "stop 3", inMs: 60_000 } }, async (run) => {
+    await run.serving("old", "the release before the update")
+    assert.deepEqual(run.starts(), ["new", "new", "new", "old"])
+    assert.equal(run.counts.reverts, 1)
+  })
+  await withCommittedUpdate({ resumed: { orders: "stop 3", inMs: -1 } }, async (run) => {
+    await eventually(() => run.starts().length === 4 || undefined, "the fourth start of the new release", 60_000)
+    await run.serving("new", "the new release, retried as any crash is")
+    assert.deepEqual(run.counts, { commits: 0, rollbacks: 0, reverts: 0 })
   })
 })
 
