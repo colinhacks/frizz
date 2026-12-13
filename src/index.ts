@@ -154,7 +154,9 @@ if (options.help) {
 }
 if (argv.includes("--prod"))
   fail("--prod is not available from the source-backed development launcher");
-if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram(), options.port);
+// The service starts where install ran: this launcher hosts its board on that folder, and the remote
+// sign-ins belong to it (ServiceSpec.workingDirectory).
+if (options.service) await runServiceCommand(options.service, () => sourceServiceProgram(), options.port, process.cwd());
 
 // Before ANYTHING reads the home directory: the sandbox swaps $HOME for a throwaway, so every piece
 // of state after this line — registry, lock, logs, session key, cloud.json — is a disposable copy.
