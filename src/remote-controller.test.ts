@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { cloudConfigPath, type CloudConfig, readCloudConfig, writeCloudConfig } from "./cloud.ts";
+import { cloudConfigPath, type CloudConfig, readCloudConfig, tunnelExitReason, type TunnelRestartOptions, writeCloudConfig } from "./cloud.ts";
 import { createRemoteController } from "./remote-controller.ts";
 
 for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[name];
@@ -198,4 +198,99 @@ test("a saved name the registrar had to create again signs out what was signed i
   } finally {
     answerRenewed = true;
   }
+});
+
+/**
+ * A real program on PATH named `cloudflared`, standing in for it: each run notes itself, writes `say` to
+ * stderr, waits `hold` seconds and exits with `code`. Nothing about spawning is faked.
+ */
+function fakeCloudflared(t: TestContext, { say = "", hold = "0", code = 1 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-fake-cloudflared-"));
+  const script = join(dir, "cloudflared");
+  writeFileSync(script, `#!/bin/sh\necho run >> "${join(dir, "runs")}"\nprintf '%s\\n' "$(cat "${join(dir, "say")}")" >&2\nsleep ${hold}\nexit ${code}\n`);
+  chmodSync(script, 0o755);
+  writeFileSync(join(dir, "say"), say);
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}${delimiter}${path}`;
+  t.after(() => {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { runs: () => (existsSync(join(dir, "runs")) ? readFileSync(join(dir, "runs"), "utf8").split("\n").filter(Boolean).length : 0) };
+}
+
+function tunnelController(t: TestContext, restart: TunnelRestartOptions) {
+  const home = mkdtempSync(join(tmpdir(), "frizz-tunnel-"));
+  const said: string[] = [];
+  const logged: string[] = [];
+  const controller = createRemoteController({
+    host: { setPublicOrigin() {}, setRelayAccess() {}, relayListener: async () => 1 },
+    port: 1,
+    log: { info() {}, warn: (_scope, message) => logged.push(message), error: (_scope, message) => logged.push(message) },
+    say: (message) => said.push(message),
+    home,
+    tunnelRestart: restart,
+  });
+  t.after(() => {
+    controller.stop();
+    rmSync(home, { recursive: true, force: true });
+  });
+  return { controller, said, logged };
+}
+
+const HAND_MADE: CloudConfig = { hostname: "board.invalid", tunnel: "board" };
+const unixOnly = { skip: process.platform === "win32" ? "the stand-in cloudflared is a shell script" : false };
+
+test("a tunnel that exits on its own is run again, with backoff, until it is stopped", unixOnly, async (t) => {
+  const tunnel = fakeCloudflared(t, { say: "ERR failed to dial to edge with quic: timeout" });
+  const attempts: number[] = [];
+  const { controller, said, logged } = tunnelController(t, { backoff: (attempt) => { attempts.push(attempt); return 20; } });
+  await controller.apply(HAND_MADE);
+  await until(() => tunnel.runs() >= 3, "cloudflared was not run again");
+  assert.deepEqual(attempts.slice(0, 2), [0, 1], "the backoff climbs while no run holds a connection");
+  assert.ok(logged.length >= 2, "each restart is logged");
+  assert.equal(said.length, 1, "the operator hears the first failure, and the log gets the rest");
+  assert.ok(said[0]!.includes("ERR failed to dial to edge with quic: timeout"), "in cloudflared's own words");
+
+  controller.stop();
+  // A restart already waiting, or a run already starting, would land within a few backoff periods.
+  const stoppedAt = tunnel.runs();
+  await delay(300);
+  assert.ok(tunnel.runs() <= stoppedAt + 1, "cloudflared kept being run after the stop");
+  const settledAt = tunnel.runs();
+  await delay(300);
+  assert.equal(tunnel.runs(), settledAt, "cloudflared kept being run after the stop");
+});
+
+test("a run that held a connection to the edge starts the backoff over", unixOnly, async (t) => {
+  const tunnel = fakeCloudflared(t, { say: "INF Registered tunnel connection connIndex=0", hold: "0.3" });
+  const attempts: number[] = [];
+  const { controller } = tunnelController(t, { backoff: (attempt) => { attempts.push(attempt); return 20; }, settledMs: 50 });
+  await controller.apply(HAND_MADE);
+  await until(() => tunnel.runs() >= 3);
+  controller.stop();
+  assert.ok(attempts.length >= 2);
+  assert.ok(attempts.every((attempt) => attempt === 0), `every exit followed a settled run, so none should back off further: ${attempts}`);
+});
+
+test("a tunnel that shut down gracefully on a signal is not run again", unixOnly, async (t) => {
+  // cloudflared exits 0 only after a signal, and ctrl-c in the launcher's terminal reaches it first.
+  const tunnel = fakeCloudflared(t, { say: "INF Initiating graceful shutdown due to signal interrupt ...", code: 0 });
+  const { controller, said, logged } = tunnelController(t, { backoff: () => 20 });
+  await controller.apply(HAND_MADE);
+  await until(() => tunnel.runs() >= 1);
+  await delay(300);
+  assert.equal(tunnel.runs(), 1);
+  assert.deepEqual(said, []);
+  assert.deepEqual(logged, []);
+});
+
+test("the reason an exit is reported with is the error cloudflared exited on", () => {
+  assert.equal(tunnelExitReason(""), null);
+  assert.equal(tunnelExitReason("INF Starting tunnel\nProvided Tunnel token is not valid.\nSee 'cloudflared tunnel run --help'.\n"), "Provided Tunnel token is not valid.");
+  // A YAML error that runs over lines: the file, then each field cloudflared could not read.
+  assert.equal(
+    tunnelExitReason("error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `example`\n"),
+    "error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors: line 2: cannot unmarshal !!str `example`",
+  );
 });

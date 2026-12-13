@@ -77,7 +77,7 @@ const b64url = (bytes: ArrayBuffer): string => {
  * Shorter than the shortest useful session and far longer than an immediate rejection, so a relay that
  * accepts and hangs up is treated as the failure it is.
  */
-const SETTLED_MS = 10_000
+export const SETTLED_MS = 10_000
 
 export function defaultBackoff(attempt: number, random: () => number = Math.random): number {
   const base = Math.min(30_000, 500 * 2 ** Math.min(attempt, 6));
