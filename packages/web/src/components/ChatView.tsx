@@ -134,7 +134,7 @@ import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { settledAskView } from "../lib/interactionQuestion.ts"
 // ONE frame for every image the chat renders — border, inset mat, centered picture. See its module
 // header for why it spans the message width rather than shrink-wrapping each picture.
-import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
+import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame, PICTURE_PENDING } from "./ImageFrame.tsx"
 import { framedImageProps, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
@@ -4138,6 +4138,7 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 function ToolImageCard({ name, detail, outputImage, output, status, durationMs }: { name: string; detail?: string; outputImage: string; output?: string; status?: ToolStatus; durationMs?: number }) {
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const project = useProjectScope()
   const [frameRef, width] = useFramedPictureWidth()
   const onLoad = useLoadedImageSize(outputImage)
@@ -4176,9 +4177,12 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                   data-local-project={project}
                   data-local-image="true"
                   {...framedImageProps(outputImage)}
-                  onLoad={onLoad}
+                  onLoad={(e) => {
+                    setLoaded(true)
+                    onLoad(e)
+                  }}
                   onError={() => setBroken(true)}
-                  className={`cursor-zoom-in ${FRAMED_IMAGE}`}
+                  className={`cursor-zoom-in ${FRAMED_IMAGE} ${loaded ? "" : PICTURE_PENDING}`}
                 />
               </div>
             )}
@@ -5012,6 +5016,8 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
   // splitProseAttachments, the agent-prose splitter) it never swallows a ::directive or mermaid line.
   // `text` itself stays whole for the unqueue payload below — restoreDraft must hand the paths back.
   const { prose, attachments } = useMemo(() => splitComposerValue(text), [text])
+  const pictures = useMemo(() => attachments.filter((a) => a.kind === "image"), [attachments])
+  const pictureEntries = useMemo(() => pictures.map((a) => ({ target: a.path })), [pictures])
   // ⌘I selected context, recovered from the serialization the composer sent. Null for everything
   // else — including pre-footnote-era sends, which keep their plain-text rendering.
   const sentContext = useMemo(() => parseSentContext(prose), [prose])
@@ -5023,7 +5029,9 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
     // `self-end` must stay on THIS node: the parent scroll container is a flex column and the bubble's
     // right-justification depends on being its direct child (see the group-container note above the
     // queued-message stack).
-    <div data-frizz-msg={sourceId} className="self-end flex flex-col items-end gap-0.5 max-w-[85%]">
+    // A gallery sizes itself from the room it is given, and a column that shrinks to fit its contents
+    // gives it none, so a message with one takes the whole 85% (its words still hug the right edge).
+    <div data-frizz-msg={sourceId} className={`self-end flex flex-col items-end gap-0.5 max-w-[85%] ${pictures.length > 1 ? "w-[85%]" : ""}`}>
       {/* OFF-WHITE bubble, BLACK text — the human's words POP against the dark page + agent prose. bg-user-bubble
           is a tick less white than bg-fg so it reads as a card. whitespace-pre-wrap is load-bearing: user text
           is verbatim, so its line breaks must survive. Skipped entirely for an attachment-only send, so the
@@ -5074,8 +5082,16 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
           file the human just dropped, which they already know, and a failed load falls back to the path
           text anyway. */}
       {attachments.length > 0 && (
-        <div className="mt-1 flex flex-col items-end gap-1.5">
-          {attachments.filter((a) => a.kind === "image").map((a, i) => <BlockImage key={`i${i}-${a.path}`} path={a.path} hideCaption />)}
+        <div className="mt-1 flex w-full flex-col items-end gap-1.5">
+          {/* Two pictures or more are ONE gallery, as a ```lightbox fence draws an agent's: justified
+              rows side by side, or a sideways strip on a phone, and a viewer that pages through all of
+              them. A column of whole screenshots ran eight phone captures 3,600px down the thread
+              (2026-12-14). One picture alone stays a BlockImage. */}
+          {pictures.length > 1 ? (
+            <LightboxGallery entries={pictureEntries} fit />
+          ) : (
+            pictures.map((a, i) => <BlockImage key={`i${i}-${a.path}`} path={a.path} hideCaption />)
+          )}
           {/* Docs share one WRAPPING row (mirroring SentFilesCard) — a column would spend a whole line
               on each pill. `justify-end` keeps the run flush with the bubble's right edge. */}
           {attachments.some((a) => a.kind === "file") && (
@@ -5692,6 +5708,7 @@ function ProseHtml({ md, wrap }: { md: string; wrap?: boolean }) {
 // the file already); `altText` overrides the a11y alt (else the basename).
 export function BlockImage({ path, hideCaption, altText }: { path: string; hideCaption?: boolean; altText?: string }) {
   const [broken, setBroken] = useState(false)
+  const [loaded, setLoaded] = useState(false)
   const project = useProjectScope()
   const [frameRef, width] = useFramedPictureWidth()
   const onLoad = useLoadedImageSize(path)
@@ -5712,9 +5729,12 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
         data-local-project={project}
         data-local-image="true"
         {...framedImageProps(path)}
-        onLoad={onLoad}
+        onLoad={(e) => {
+          setLoaded(true)
+          onLoad(e)
+        }}
         onError={() => setBroken(true)}
-        className={`cursor-zoom-in ${FRAMED_IMAGE}`}
+        className={`cursor-zoom-in ${FRAMED_IMAGE} ${loaded ? "" : PICTURE_PENDING}`}
       />
     </ImageFrame>
   )

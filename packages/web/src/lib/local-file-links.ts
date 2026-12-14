@@ -7,6 +7,7 @@ import { installLocalFileDragOut } from "./localFileDrag.ts"
 import { localFileQuery } from "./localFileQuery.ts"
 import { browserShowsPdf, isLightboxPath, isLocalHtmlFile, isLocalMarkdownFile, isLocalPdfFile, localImageUrl } from "./markdownTargets.ts"
 import { basename } from "./paths.ts"
+import { PICTURE_PENDING } from "../components/ImageFrame.tsx"
 import { isMobileViewport } from "./mobile.ts"
 
 // One delegated listener covers every sanitized markdown surface (chat, the doc drawer, and
@@ -42,12 +43,15 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
   const failed = imageFailureHandler()
   // `error` does NOT bubble, so the delegated listener has to run in the CAPTURE phase.
   document.addEventListener("error", failed, true)
+  // Nor does `load`: a Markdown picture that has arrived stops drawing its placeholder.
+  document.addEventListener("load", pictureLoaded, true)
   // The same elements drag out as their files, into Finder, Mail, Notes (lib/localFileDrag.ts).
   const removeDragOut = installLocalFileDragOut()
   return () => {
     document.removeEventListener("click", handler)
     document.removeEventListener("keydown", keys)
     document.removeEventListener("error", failed, true)
+    document.removeEventListener("load", pictureLoaded, true)
     removeDragOut()
   }
 }
@@ -83,6 +87,16 @@ function imageFailureHandler(): (event: Event) => void {
     // advertising a picture that isn't there. BlockImage drops its frame on the same failure.
     ;(img.closest(".md-image-frame") ?? img).replaceWith(missing)
   }
+}
+
+// A Markdown picture is an HTML string (lib/markdown.ts frameImage), with no React element to hold whether
+// it has loaded, so it carries its placeholder class until this takes it off (ImageFrame PICTURE_PENDING).
+// Not scoped to the Markdown surfaces, unlike the failure handler: a picture React draws drops the class
+// from its own state in the same event, so taking it off here first changes nothing React then writes,
+// and a Markdown picture on a surface nobody listed never breathes on after it has landed.
+function pictureLoaded(event: Event): void {
+  const img = event.target
+  if (img instanceof HTMLImageElement) img.classList.remove(PICTURE_PENDING)
 }
 
 // A picture opens in Frizz's own viewer (components/Lightbox.tsx) — a screenshot a worker drew as a

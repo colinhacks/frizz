@@ -887,9 +887,22 @@ a[href] {
   animation: skeleton-breathe 1.6s ease-in-out infinite;
 }
 @keyframes skeleton-breathe { 50% { opacity: 0.5; } }
+/* A picture still loading (ImageFrame PICTURE_PENDING): its reserved box is a bone, in the bone's ink, that
+   stays clear for the placeholders' 250ms and fades in over their 400ms, then breathes until the picture
+   lands and the class comes off. One element and no wrapper, because the Markdown pictures are HTML
+   strings, so both fades are opacity on the `<img>` itself, which paints nothing else until it has
+   loaded. Of two animations on one property the later one in the list wins while it runs, so the fade-in
+   holds the opacity from the start (its `backwards` fill is its first frame, 0) and hands over to the
+   breath, which starts as it ends. */
+.picture-pending {
+  background: color-mix(in oklab, var(--color-muted) 18%, transparent);
+  animation: skeleton-breathe 1.6s ease-in-out 0.65s infinite, picture-pending-in 0.4s ease-out 0.25s backwards;
+}
+@keyframes picture-pending-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-reveal { animation-duration: 0.01s; }
   .skeleton-bone { animation: none; }
+  .picture-pending { animation: picture-pending-in 0.01s linear 0.25s backwards; }
 }
 /* SkeletonExit: a placeholder fades out over 160ms once what it waited for lands, rather than vanishing under
    the content arriving in its place. Kept in step with SKELETON_EXIT_MS. Its own fade-in stops where it got
