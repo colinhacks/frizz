@@ -237,7 +237,7 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
   const binds = sameEd25519 && pq !== undefined && existing!.pq === undefined && now < ED25519_ONLY_CUTOFF_MS
   const otherPostQuantumKey = sameEd25519 && pq !== undefined && existing!.pq !== pq && !binds
 
-  // A RANDOM NAME IS NEVER REUSED (maintainer, 2026-11-07: "there's plenty to go around"). Phones and
+  // A RANDOM NAME IS NEVER REUSED (maintainer, 2026-11-07). Phones and
   // bookmarks keep pointing at a name after its board leaves it, and they send it their session cookies;
   // whoever held it next would collect them. So once released, a random name belongs to the key that
   // held it, for good: that key may have it back, and every other key is told it is taken. 100 bits of

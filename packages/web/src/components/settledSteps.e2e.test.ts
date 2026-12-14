@@ -167,7 +167,7 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
 
     // ANSWERED IN WORDS instead: the steps stay, no box claims they were done — and both are still owed
     // on the list, so the boxes still tick it, though the thread rests on them no longer (2026-11-11,
-    // maintainer: "this 'Awaiting Human to Do' list is showing up but isn't clickable").
+    // maintainer).
     const asked = await read("asked")
     assert.deepEqual(asked.cards, [{ ...stepsCard, ticks: [false, false], controls: 2, send: false }], "a reply in words ticks nothing, and leaves the steps to tick")
     // The fixture answers RPCs in the page, so the save is read off its fetch rather than the network.
@@ -234,8 +234,7 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     assert.equal(moved.stepsProse, 1)
 
     // NOBODY REPLIED, AND THE WORKER PARKED AGAIN on its PR, naming no steps (2026-12-02, of a queued phone
-    // thread whose newest card named only its PR: "How come this thread is in Queue yet I have no action to
-    // do anything about it?"). The resting card carries the owed list as live boxes, under the human's
+    // thread whose newest card named only its PR). The resting card carries the owed list as live boxes, under the human's
     // kind and over the PR it names, and the prompt box does not count the list a second time. The steps
     // card that asked becomes the record, so the list is live once and a phone has one Send (pullfrog on
     // colinhacks/frizz#163). `moved` above is the control: a list all reported done carries nothing.

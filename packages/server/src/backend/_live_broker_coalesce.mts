@@ -3,7 +3,7 @@
 // TURN END into ONE user record joining them with "\n" (N content-less `dequeue`s first).
 //   nub packages/server/src/backend/_live_broker_coalesce.mts [same]
 //
-// This is the shape the maintainer described ("two messages queued at once … dequeued simultaneously")
+// This reproduces the reported queue pattern
 // and the one the corpus proves frizz mis-renders. Pass `same` to queue two IDENTICAL texts.
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"

@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, type RefObject } from "react"
 // textarea that holds no selection of its own puts the caret at 0. WebKit says so in as many words
 // (HTMLTextAreaElement::updateFocusAppearance: "If this is the first focus, set a caret at the beginning
 // of the text"), Chromium does the same, and every reopen mounts a new textarea. Reported on an iPhone,
-// 2026-12-01: "This is strictly worse than keeping it at the end or preserving the position."
+// 2026-12-01
 //
 // So a box that names its draft's key here leaves its selection behind as it moves, and a new box on the
 // same key, mounting over a kept draft, takes it back: the selection the human left, or the END of the

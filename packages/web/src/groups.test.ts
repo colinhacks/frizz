@@ -230,7 +230,7 @@ test("workingWithOpenQuestion: a running thread with an open registered question
 // (deriveNeedsYou checks futureSnooze before every ask gate). Until 2026-08-31 the mark did not: a
 // snoozed thread with an unanswered ask sat in the dimmed Snoozed band wearing the [?] of a queue
 // member, and since it had no card on any surface, nothing rendered the question the mark advertised
-// (maintainer: "marked as a question status, but there is no question rendering"). Measured that day on
+// (maintainer). Measured that day on
 // the maintainer's own machine: 3 of the 37 rows marked [?] were in exactly this state, across three
 // projects.
 test("sessionIndicatorKind: a user snooze outranks an ask the server has already dequeued", () => {
@@ -298,9 +298,7 @@ test("needsAction: a user-snoozed ask is not an attention row — the server deq
   assert.equal(needsAction(thread({ runtime: "turn-idle", snoozedUntil: "2020-01-01T00:00:00.000Z", pendingQuestion: true })), true)
 })
 
-// THE SHELL-ONLY REST — maintainer 2026-08-01: "if a thread has rested but it still has background work
-// going, like background shells, we should … stop the spinner and put a pulsing blue dot in the middle
-// of the rounded circle shape" — and, decisively, "this should not show up if there are sub-agents". So
+// THE SHELL-ONLY REST (2026-08-01). So
 // the two live-work states are told apart rather than merged: a dispatched CHILD will come back and
 // re-invoke the parent (real motion → spinner), a detached SHELL will not (alive but still → dot).
 //
@@ -337,8 +335,7 @@ test("sessionIndicatorKind: a queued shell-only rest sits in the rested band and
 })
 
 // A RECURRING PROMPT IS NOT A RAIL FACT — maintainer 2026-08-02, killing a mark that had shipped hours
-// earlier: "the whole point of a stop hook is that it means the agent never stops, so it should always
-// just be loading." (Said of the rest trigger, back when it was its own feature; it binds the merged
+// earlier. (Said of the rest trigger, back when it was its own feature; it binds the merged
 // control the same way, and the schedule trigger only makes it truer.)
 //
 // Exactly right, and the mark could only ever have contradicted it. `working` outranks everything below
@@ -364,8 +361,7 @@ test("sessionIndicatorKind: an armed recurring prompt changes NO rail mark", () 
   assert.equal(sessionIndicatorKind(thread({ ...base, recurringPrompt: hook, needsYou: true, pendingQuestion: true })), "needs-input")
 })
 
-// THE INVARIANT, stated once and checked over every shape the rail can produce (maintainer 2026-08-01:
-// "if something is listed as currently running, then it should never show up in the queue"). It holds by
+// THE INVARIANT, stated once and checked over every shape the rail can produce (maintainer 2026-08-01). It holds by
 // CONSTRUCTION — inActiveBand is `isActivelyRunning && !needsYou`, and `queued` is `needsYou` —
 // so this test is really guarding the construction: any future clause that bands a row on something
 // OTHER than the absence of a queue card breaks it here.
@@ -412,9 +408,7 @@ test("partitionActive: NOTHING in the running band has a queue card, and every c
 // The queue card's Retry button and the sidebar row's yellow [!] must be ONE decision. They were not:
 // the card gated on "the process exited" while the row gated on the server's `crashed` bit (exited AND
 // turn-in-flight/live-background-work), so a worker that exited at BARE REST carried a Retry button on
-// its card while its rail row read a calm "At rest" […] (maintainer 2026-07-23: "the card in the queue
-// has a retry button, but it's not marked as stalled in the sidebar with the yellow and the exclamation
-// point"). This table is the enumeration that found it; the invariant below is what keeps it fixed.
+// its card while its rail row read a calm "At rest" […] (maintainer 2026-07-23). This table is the enumeration that found it; the invariant below is what keeps it fixed.
 const RETRY_CONTRACT: { name: string; over: Partial<ThreadView>; kind: string; retry: boolean }[] = [
   // ── the states that must show BOTH the [!] and the Retry ──
   { name: "exited mid-turn (crashed) — the classic stall", over: { needsYou: true, crashed: true, runtime: "exited" }, kind: "stalled", retry: true },
@@ -495,7 +489,7 @@ test("queued: pre-restart snapshot (no kind/needsYou) degrades to an empty queue
 })
 
 test("orderQueue: NO priority band — one strict time order across attention + passive alike", () => {
-  // The hidden hard-attention band is gone (maintainer 2026-07-21: "too confusing"). Order is
+  // The hidden hard-attention band is gone (maintainer 2026-07-21). Order is
   // last-active alone; kind (crash/question vs done/rest) never lifts a card into a separate tier.
   // The timestamps deliberately INTERLEAVE attention and passive rows so BOTH directions differ from
   // the old banded order — proving band removal, not just re-proving FIFO:
@@ -731,10 +725,7 @@ test("partitionActive: a thread cooking on its own background work, with no card
   assert.equal(sessionIndicatorKind(withChild), "working")
 })
 
-// THE LAYOUT-SHIFT FIX (maintainer 2026-07-30): "if an agent has children that are still running child
-// subprocesses or subagents, but it itself has rested, it should still stay in the active agent's rail
-// instead of shifting down to the queue … it should only show up in the queue when it's fully rested and
-// it has no running sub-agents". The server stops setting needsYou for that thread
+// THE LAYOUT-SHIFT FIX (maintainer 2026-07-30). The server stops setting needsYou for that thread
 // (board.deriveNeedsYou), and these are the two consequences on the rail that the human actually sees.
 test("partitionActive: a parent resting on a live sub-agent holds its place in the running band", () => {
   const at = "2026-07-09T00:00:00.000Z"
@@ -754,7 +745,7 @@ test("sessionIndicatorKind: a parent resting on a live sub-agent keeps its spinn
   const child = [{ id: "a1", label: "c", startedAt: at, state: "running" as const }]
   // Same glyph mid-turn and at rest-with-a-child — the point is that NOTHING about the row changes when
   // the parent's own turn ends, which is what removes the churn the maintainer reported. The 2026-08-01
-  // dot deliberately does NOT reach here ("this should not show up if there are sub-agents").
+  // dot deliberately does NOT reach here.
   assert.equal(sessionIndicatorKind(thread({ kind: "session", state: "open", runtime: "running", needsYou: false, subAgents: child })), "working")
   assert.equal(sessionIndicatorKind(thread({ kind: "session", state: "open", runtime: "turn-idle", needsYou: false, awaitingBackground: true, subAgents: child })), "working")
   // The EXITED parent is the case restedQueueHandoff still protects: its children keep reading "running"
@@ -805,7 +796,7 @@ test("isSnoozed: an awaiting fence the server honoured is Snoozed; anything it d
 // and for an ARMED TIMER (2026-08-24, f50f9e60). hasLiveOps read that widened flag through its old
 // meaning — "its own dispatched work is still live" — so isSnoozed's FIRST gate threw the one park
 // ARCHITECTURE.md names as Snoozed, "a valid future `timer:`", straight into the Active band (maintainer
-// 2026-08-26, on a thread parked on a Sept-2 timer: "showing up in a separate rail that isn't held").
+// 2026-08-26, on a thread parked on a Sept-2 timer).
 // Every case here carries the flag exactly as board.ts sets it, so a future widening cannot re-break it.
 const armedTimerRow = {
   id: "timer:t:tmr_a1b2c3", kind: "timer" as const, target: "tmr_a1b2c3", state: "armed" as const,
@@ -1047,9 +1038,7 @@ test("Codex automatic titles follow runtime and never expose the raw initial-pro
 })
 
 // A THREAD THAT IS TRULY AWAITING SOMETHING SITS IN THE ACTIVE RAIL WITH ITS OWN DOT, and never in the
-// queue (maintainer 2026-08-14: "If the subagent is truly awaiting something, it should remain in the
-// active rail with a distinct dot… if there is a GitHub watcher registered and the GitHub actions are
-// still running, then that should remain in the running active rail").
+// queue (maintainer 2026-08-14).
 //
 // Every part of that is decided SERVER-side and lands here as two flags — `needsYou: false` (excused
 // from the queue) and `awaitingBackground: true` (it is waiting on something named). This pins the
@@ -1084,15 +1073,13 @@ test("sessionIndicatorKind: a declared wait draws the quiet dot in the ACTIVE ba
 // `awaitingBackground` too (it carries the resting card and that card's snooze), but unlike a shell its
 // subject can be ALREADY DONE:
 // a green PR is a handoff sitting on the human's merge, not work in flight, and it wore the same live
-// blue dot as a running dev server (maintainer 2026-08-19: "this task should not be listed as in the
-// actively running rail if it's only awaiting a PR with green CI"). The frontmatter key is `prs:` since
+// blue dot as a running dev server (maintainer 2026-08-19). The frontmatter key is `prs:` since
 // the 2026-08-24 YAML cutover; the singular `pr:` it replaced and the older `pr-watch:` are both retired
 // (RETIRED_AWAITING_KINDS). The WIRE kind stays singular, which is why the fixtures build `kind: "pr"`.
 // REWRITTEN 2026-09-04. This pinned the rule that a watched PR wore whatever mark its CHECKS implied —
 // the blue dot while CI ran, the bare-rest ellipsis once it settled — so the rail drew two different
 // marks for one state and neither of them said "GitHub". The BAND logic it also pinned is unchanged and
-// still asserted below; only the MARK moved (maintainer: "the GitHub icon should show up anytime that
-// an agent is awaiting a PR").
+// still asserted below; only the MARK moved (maintainer).
 test("sessionIndicatorKind: a watched PR wears GitHub's mark whether its checks are running or settled", () => {
   const watching = (checks: "running" | "passing" | "failing" | "none", over: Partial<ThreadView> = {}) => thread({
     kind: "session", runtime: "turn-idle", awaitingBackground: true,
@@ -1161,9 +1148,7 @@ test("sessionIndicatorKind: a PR wait is marked from the REGISTERED watch, and y
 // (2026-09-07). A timer park QUEUES (board.deriveNeedsYou keeps it a visible handoff), and from
 // 2026-08-24 the queued row wore the shell's blue dot: restingOnLiveBackgroundWork counted an armed
 // timer as motion "the same way running CI is". The dot is the rail's word for "a process it launched is
-// still running", and nothing runs behind a timer (maintainer 2026-09-07: "an item in the queue that's
-// awaiting a timer should show up with the hourglass icon in the sidebar, not with the flashing blue
-// dot"). The kind is read off the REGISTERED row — the board only synthesizes rows for ARMED timers — so
+// still running", and nothing runs behind a timer (maintainer 2026-09-07). The kind is read off the REGISTERED row — the board only synthesizes rows for ARMED timers — so
 // a fence naming a fired timer, which has no row, can never advertise a wake that will not come.
 test("sessionIndicatorKind: a wait on an armed timer wears the hourglass, in the queue and out of it", () => {
   const timerRow = {
@@ -1234,7 +1219,7 @@ test("sessionIndicatorKind: a rest on an armed monitor wears the monitor's mark,
 // THE BAND IS THE WORKER'S ANSWER (2026-10-05) — ThreadView.waitStatus, which the server derives from the
 // fence's `status:` line and what it can see moving. "Not in the queue" used to mean the Running band, so a
 // thread parked for a day on a watcher spun among the running rows and counted as running work (maintainer
-// 2026-10-03: "it looks like it's actively working on stuff, but it's obviously not"). `working` is the
+// 2026-10-03). `working` is the
 // Running band, `watching` is Snoozed — beside a live sub-agent too — and a queued rest carries neither.
 test("waitStatus bands a rest out of the queue: working is Running, watching is Snoozed", () => {
   const watcher = thread({ kind: "session", runtime: "turn-idle", awaitingBackground: true, needsYou: false, bgShells: liveShell, waitStatus: "watching" })
@@ -1313,7 +1298,7 @@ test("sessionIndicatorKind: an event-snoozed thread with an open question wears 
 test("isSnoozed: the event-snooze yields to a live sub-agent, a queue reason, and a running turn", () => {
   const base = { kind: "session" as const, state: "open" as const, runtime: "turn-idle" as const, needsYou: false, awaitingBackground: true, bgSnoozed: true, bgShells: [shell()] }
   // A child's return re-invokes the parent within seconds: that row spins in Active, snooze or not
-  // (maintainer 2026-07-10: "when an agent is merely awaiting its own sub-agents, we should NOT dim it").
+  // (maintainer 2026-07-10).
   const withChild = thread({ ...base, subAgents: liveSub })
   assert.equal(isSnoozed(withChild), false)
   assert.equal(sessionIndicatorKind(withChild), "working")
@@ -1342,9 +1327,7 @@ test("sectionThreads: the Done band's order is reused while its members are the 
   assert.deepEqual(sectionThreads([a, running, b, c, d]).inactive.map((t) => t.id), ["d", "b", "c", "a"])
 })
 
-// THE RUNNING AND DONE BANDS ORDER BY WHEN A THREAD ENTERED THEM (maintainer 2026-10-23): "The most recent
-// agent to switch back into the running status should be at the top of running, and the agent session
-// most recently marked as done should be at the top of done."
+// THE RUNNING AND DONE BANDS ORDER BY WHEN A THREAD ENTERED THEM (maintainer 2026-10-23)
 test("the Running band: the thread that most recently switched to running is on top, whatever its user turns say", () => {
   const running = (id: string, runningSince: string | undefined, lastUserAt: string) =>
     thread({ id, kind: "session", state: "open", runtime: "running", needsYou: false, runningSince, lastUserAt })

@@ -225,7 +225,7 @@ test("warmUp leaves the interactions of a session whose daemon is still alive al
 // THE THIRD SWEEP, and the one a native AskUserQuestion depends on to be shippable at all.
 //
 // An ask PARKS the turn inside canUseTool. So an operator who reads the card and then types a follow-up
-// instead of clicking an option — "actually forget that, do X" — used to get nothing at all: `sendInput`
+// instead of clicking an option — used to get nothing at all: `sendInput`
 // wrote the frame, the parked turn never reached the point of consuming it, and the message sat queued
 // and unread. That is precisely how `https-varlock-dev-integrations-overview-can` stranded two operator
 // messages for 90 minutes, and it is the ONE property a ```question fence has for free that a native ask

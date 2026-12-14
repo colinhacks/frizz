@@ -16,8 +16,7 @@ import { CheckRow } from "./ui/CheckRow.tsx"
 // an attachment's upload all go to that project.
 //
 // IN A PROMPT BOX THE CHIP IS INLINE, the first thing on the text's first line, and the placeholder and the
-// prompt follow it on that line (maintainer 2026-11-15: "I kind of was imagining a chip in the upper left, but
-// it wouldn't bump [Describe the task] down to a new line. It would kind of be an inline chip"). The composer
+// prompt follow it on that line (maintainer 2026-11-15). The composer
 // places it and indents the first line by its width (Composer's `lead`). The same day it had stood first in the
 // box's bottom row, then on a row of its own above the text in either top corner ("These are all pretty bad");
 // from 2026-11-06 it stood just outside the box, in the status row's crumb. Its menu is the breadcrumb's

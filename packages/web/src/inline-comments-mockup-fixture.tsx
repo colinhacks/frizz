@@ -22,9 +22,7 @@ import "./styles.css"
 // waits as PENDING; every pending comment goes out with the next send, as ONE steer.
 //
 // Not shipped UI and not a test: a design surface in the pin/pause mockup shape. The ask (maintainer
-// 2026-10-01): "highlight any part of the chat transcript and leave a sort of inline comment that gets
-// kind of staged … send everything at once as a unified steer … we also need a way for it to be clear
-// to the user how many pending comments there are."
+// 2026-10-01)
 //
 // The transcript is the REAL `Message` renderer (md-body prose, the user bubble, the tool digest) fed
 // fixture messages. The header, prompt box and lifecycle footer are copies of ThreadHeader / Composer /

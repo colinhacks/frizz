@@ -57,9 +57,7 @@ import { learnImageSizes } from "../lib/imageSizes.ts"
 // It exists because those were wired by hand in each shell, so a feature built in one was simply absent
 // from the other and nothing said so: a file dropped anywhere on a queue card went into its prompt box
 // from 2026-10-12, and the same drop on the drawer or the full-screen page opened the file in place of
-// the app (maintainer 2026-10-13: "Why is there so much … stuff we accidentally implemented just for
-// the cue card, or just for the sidebar drawer, or just for the full screen view? This shouldn't even be
-// structurally possible"). The `/login` alias, the status ladder, the gap rule and the box's placeholder
+// the app (maintainer 2026-10-13). The `/login` alias, the status ladder, the gap rule and the box's placeholder
 // had each drifted the same way before it and each been pulled into a shared piece; this is the shell
 // those pieces are assembled in.
 //
@@ -159,7 +157,7 @@ function useCardListedDispatches(thread: ThreadView | undefined, messages: reado
  *  on. An earlier one's wait is over, so its fence draws its words and no card (`"earlier"`), and the queue
  *  never shows two awaiting cards for one rest (signOffCard.e2e.test.ts).
  *  Not while the thread runs: a spinning thread is resting on nothing, and no awaiting card is drawn then
- *  (maintainer 2026-09-24: "When the agent is running, an awaiting card should never be shown at all"). */
+ *  (maintainer 2026-09-24). */
 function useKeptSignOffs(messages: ChatMessage[], thread: ThreadView | undefined): ChatMessage[] {
   const running = thread?.runtime === "running" || thread?.runtime === "spawning"
   return useMemo(() => {
@@ -195,7 +193,7 @@ export interface ThreadTranscript {
   /** NO AWAITING CARD WHILE THE THREAD RUNS. An awaiting card states a REST, and a spinning thread is not
    *  at rest on anything, so the cut sits past the last message and every fence in the window is stale.
    *  At rest it is the last thing the agent said, which the resting card at the tail keys on too
-   *  (maintainer 2026-09-24: "When the agent is running, an awaiting card should never be shown at all").
+   *  (maintainer 2026-09-24).
    *  One exception since 2026-12-07: the last rest's card, in place, while the work it named still runs
    *  (`liveRestIdx`), because on a phone that card is the only place the work is shown. */
   awaitingCut: number

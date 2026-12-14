@@ -106,7 +106,7 @@ test("tag-release.mjs never creates a release without notes, and tags the server
   assert.match(readFileSync(join(server.dir, "body.md"), "utf8"), /Published to npm: https:\/\/www\.npmjs\.com\/package\/frizz-server\/v\/1\.2\.3\n$/);
 
   // Notes that are still a draft, or that link nothing, are refused before anything is written
-  // (maintainer 2026-10-16: "They don't link to the relevant commits or PRs, do they?").
+  // (maintainer 2026-10-16).
   for (const [body, fault] of [
     [`<!-- DRAFT: rewrite -->\n${NOTES}`, /DRAFT line/],
     ["- Question options are lettered again.\n\n**Full changelog**: https://github.com/acme/frizz/compare/aaa...bbb", /links no commit or pull request/],

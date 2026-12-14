@@ -14,8 +14,7 @@ const baseUrl = process.env.FRIZZ_FIRST_PAINT_E2E_URL
 // rail in `settingsGet`, and whether this project has a sidebar at all in the first board push — and
 // each used to be guessed at first and corrected a round trip later, moving everything on screen:
 // the type family flipped mono → sans (a document-wide reflow), the rail appeared and pushed the page
-// 57px right, and the sidebar mounted and pushed the workpane 269px right (maintainer 2026-08-25:
-// "This is layout shift"). The rail and the sidebar keep their last answer in localStorage and use it
+// 57px right, and the sidebar mounted and pushed the workpane 269px right (maintainer 2026-08-25). The rail and the sidebar keep their last answer in localStorage and use it
 // for the first frame; the font stopped being a setting on 2026-09-19 and is pinned sans on <html>. A requestAnimationFrame sampler installed before any script runs records every change to
 // the three, so the assertion is over the whole load rather than a screenshot of one moment.
 //

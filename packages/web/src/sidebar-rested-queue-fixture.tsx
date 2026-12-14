@@ -7,10 +7,7 @@ import { TooltipProvider } from "./components/Tooltip.tsx"
 import { store } from "./store.ts"
 import "./styles.css"
 
-// Browser QA for the RESTED-WITH-A-BACKGROUND-SHELL indicator (maintainer 2026-08-01: "if a thread has
-// rested but it still has background work going, like background shells, we should keep it in the
-// actively running rail, but we should stop the spinner and put a pulsing blue dot in the middle of the
-// rounded circle shape" — and, scoping it, "this should not show up if there are sub-agents"). Renders
+// Browser QA for the RESTED-WITH-A-BACKGROUND-SHELL indicator (maintainer 2026-08-01). Renders
 // the REAL <Sidebar/> — the same ThreadRow + indented SubAgentRows the app draws — over a fixed
 // five-thread board that pins the one changed case against the four that must NOT change:
 //
@@ -27,8 +24,7 @@ import "./styles.css"
 // not, so its row is alive but still, and pulses instead.
 //
 // E's `needsYou: false` is SERVER TRUTH, not fixture convenience: board.deriveNeedsYou excuses a rest on
-// live own work from the queue entirely (maintainer 2026-08-01: "if something is listed as currently
-// running, then it should never show up in the queue"). The band split IS the queue split — a row above
+// live own work from the queue entirely (maintainer 2026-08-01). The band split IS the queue split — a row above
 // the rule never has a card, a row below it always does. The CHILD rows keep their own spinners
 // throughout: they really are still going.
 

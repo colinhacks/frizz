@@ -27,8 +27,7 @@ export function threadLifecycleAvailability(
   // the thread another message), and Snooze rejects an archived thread server-side. It keeps the
   // CLUSTER regardless, reading "Done" where the buttons were, because dropping it left the completed
   // state with nowhere to appear: a thread's full view showed a title, an activity stamp and a composer,
-  // and nothing anywhere said the thread was finished (maintainer 2026-07-29, on a /full page: "why does
-  // this not have a footer with the mark as done button?" — the honest answer is a readout, not an
+  // and nothing anywhere said the thread was finished (maintainer 2026-07-29, on a /full page. — the honest answer is a readout, not an
   // absence). The cluster was a footer under the prompt box until 2026-10-05; it closes the header's
   // action strip now.
   const lifecycle = owned

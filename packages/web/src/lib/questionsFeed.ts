@@ -1,8 +1,7 @@
 import { doneBandThread, type ThreadView } from "@frizz/shared"
 import type { QueueDirection } from "../groups.ts"
 
-// THE QUESTIONS VIEW (maintainer 2026-12-08: "show all of the open questions in cards … a scrollable infinite
-// scroll thing"): every open question on the board, one card each, in one feed in the pane. The feed itself
+// THE QUESTIONS VIEW (maintainer 2026-12-08): every open question on the board, one card each, in one feed in the pane. The feed itself
 // draws the cards and lives in the thread surfaces' lazy chunk (components/QuestionsFeed.tsx); what is here is
 // what the pane's header and its keys need before that chunk is in, and so stays in the entry.
 

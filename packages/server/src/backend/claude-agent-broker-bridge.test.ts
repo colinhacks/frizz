@@ -753,8 +753,7 @@ test("a bridge whose claude is nowhere on PATH is built, and says so only when a
 
 // A character the wire cannot carry used to cost the operator the whole send: the bridge refused it
 // with "This message holds a control or incomplete character frizz can't send. Edit and resend.", and
-// the human was left hunting an invisible character through their own paste (maintainer 2026-10-13:
-// "wtf why not strip this?"). The daemon on the other end of this socket still runs the refusing
+// the human was left hunting an invisible character through their own paste (maintainer 2026-10-13). The daemon on the other end of this socket still runs the refusing
 // validator, so the message arriving at all is the proof the bridge cleaned it before the frame.
 // Negative control: against the refusing bridge, the first `followUp` below rejects.
 test("a follow-up and a dispatch carrying undeliverable characters arrive without them", { timeout: 25_000 }, async () => {

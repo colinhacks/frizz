@@ -5,8 +5,7 @@ const baseUrl = process.env.FRIZZ_TOOLTIP_SWITCH_E2E_URL
 
 // Icon verbs sit shoulder to shoulder, and the tooltip has to name the one you are actually pointing
 // at. It did not: hovering Restart worker and then sliding onto the icon beside it left the RESTART
-// label up while the pointer sat squarely on the neighbour (maintainer 2026-08-06: "the popover
-// associated with the restart button continued to show up. It didn't switch over"). The neighbour was
+// label up while the pointer sat squarely on the neighbour (maintainer 2026-08-06). The neighbour was
 // a Reload plugins button then, in the lifecycle footer; Restart worker has been in the thread
 // header's action strip since 2026-08-26, and that button is gone. The gesture and the bug are
 // properties of two adjacent triggers, not of the surface or of which two, so this drives Restart

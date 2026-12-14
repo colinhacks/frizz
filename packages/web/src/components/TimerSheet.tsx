@@ -13,14 +13,14 @@ import { Bone, useSkeletonReveal } from "./Skeleton.tsx"
 
 /**
  * A TIMER'S DRAWER (2026-11-12). Its row opened nothing until then, while a shell's and a monitor's each
- * opened theirs (maintainer: "Seems weird that you can open up a shell but not a monitor"), so the one
+ * opened theirs (maintainer), so the one
  * place to read a timer was a tooltip holding its whole prompt.
  *
  * One field after another, each under the same label (ui/DrawerField): the worker's Description first —
  * the few words `frizzctl timer set --description` asks for, written for the human — then when it Fires
  * and was Set, then the Prompt, rendered, which is written to the worker's future self and sent to it
  * word for word. The header names the kind and reads the countdown, so the description is not drawn
- * twice (maintainer 2026-11-13, of a header-titled first version: "Description should probably be first").
+ * twice (maintainer 2026-11-13, of a header-titled first version).
  *
  * Read from the timer's own row (router `threadTimer`), not the board, so the drawer still reads once the
  * timer has fired or been cancelled: the board lists only armed timers. Read-only, unlike a monitor's

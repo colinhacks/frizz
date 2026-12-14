@@ -9,8 +9,7 @@ import { TooltipProvider } from "./components/Tooltip.tsx"
 import { pushSubAgentDrawer, store } from "./store.ts"
 import "./styles.css"
 
-// Browser QA for the TOOL-ROW RHYTHM (maintainer 2026-07-27: "there's a bigger gap between independent
-// batches as opposed to within a batch"). The invariant: two adjacent tool cards sit at the SAME pitch
+// Browser QA for the TOOL-ROW RHYTHM (maintainer 2026-07-27). The invariant: two adjacent tool cards sit at the SAME pitch
 // whether they were batched inside one assistant message or split across successive ones — the tailer
 // chunks a burst of calls arbitrarily, so the chunking must be invisible.
 //
@@ -32,8 +31,7 @@ const SETTLED = PARAMS.get("state") === "settled"
 // while history still shows no digest for the run (lib/toolActivity.liveToolActivityTail).
 const GAP = PARAMS.get("state") === "gap"
 // `?bg=finished` — the background shell's completion has landed. Its card was the reader's handle on a
-// process still running; finished, it is history and folds into the run around it (2026-09-13: "Fold it
-// once finished"), so the digest/card/digest arrangement the default pins becomes ONE digest.
+// process still running; finished, it is history and folds into the run around it (2026-09-13), so the digest/card/digest arrangement the default pins becomes ONE digest.
 const BG_FINISHED = PARAMS.get("bg") === "finished"
 
 const thread = {

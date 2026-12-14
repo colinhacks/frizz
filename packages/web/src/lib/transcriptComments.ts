@@ -4,9 +4,7 @@ import { joinComposerValue, splitComposerValue } from "./imagePaths.ts"
 // INLINE COMMENTS ON THE TRANSCRIPT. Select a passage of something the agent said, leave a comment on
 // it, and the comment waits as PENDING, drawn as a highlight over its passage. The next send carries
 // every pending comment in the one message: the prompt box's words as a note on top, then each comment
-// under a blockquote of the passage it is about, in transcript order (maintainer 2026-10-01: "highlight
-// any part of the chat transcript and leave a sort of inline comment that gets kind of staged … send
-// everything at once as a unified steer"). The design was settled on two mockup sheets that day
+// under a blockquote of the passage it is about, in transcript order (maintainer 2026-10-01). The design was settled on two mockup sheets that day
 // (ae33ed51b and 72f2176c3, deleted with the other mockups in c4c5eb816): a soft yellow highlight, the
 // words in a popover on hover, and the count on the line above the prompt box.
 //

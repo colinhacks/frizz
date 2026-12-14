@@ -2,8 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE WAY BETWEEN THE TWO HOMES, the grid at `/` and the Console at `/console` (lib/homeView.ts), now that no
-// switcher stands between them. A Projects | Console pill headed both pages until 2026-11-10 (maintainer: "we
-// just drop the entire tab switcher between console and the projects page").
+// switcher stands between them. A Projects | Console pill headed both pages until 2026-11-10 (maintainer).
 //
 //   · Neither page draws a pill.
 //   · The grid's way to the Console is the All projects tile, second after "Add a project" (ProjectGrid.tsx

@@ -6,8 +6,7 @@ import "./styles.css"
 // Browser QA for the transcript's snooze COUNTDOWN card (SnoozeCard): a wall-clock-snoozed thread
 // states its park at the bottom of the transcript — remaining time as a live-ticking headline, the
 // wake sentence under it, and Wake now as the one verb. Until this card the snooze was legible only on
-// hover (maintainer 2026-08-24: "it doesn't say that it's been snoozed. It doesn't say when the snooze
-// expires").
+// hover (maintainer 2026-08-24).
 //
 // Query params, composable:
 //   ?in=<seconds>   — remaining time (default 2d 3h 30m, which renders the ladder's "2d 3h" shape and

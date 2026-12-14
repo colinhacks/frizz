@@ -12,8 +12,7 @@ export const STATUS_BOX = 15
 // indented sub-agent rows use a smaller one so the two spinners stay the same SHAPE at different scales.
 //
 // SINCE 2026-09-20 THE SPINNER IS THE FRAME FOR EVERY "SOMETHING WILL WAKE THIS" ROW, and `children` is
-// the mark inside it that says WHAT (maintainer 2026-09-19: "everything in the running rail should
-// always have this spinner animation going"). Empty = this thread's own turn is running. The rail puts
+// the mark inside it that says WHAT (maintainer 2026-09-19). Empty = this thread's own turn is running. The rail puts
 // a solid blue dot inside for a rest on a live background shell, the ellipsis for a parent that has
 // rested while its sub-agents are still out, and GitHub's octocat for a PR whose checks are running —
 // the same glyphs the static StatusBox draws for the settled version of each state, so a row keeps its

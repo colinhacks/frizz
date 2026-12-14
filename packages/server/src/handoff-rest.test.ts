@@ -1,5 +1,5 @@
 // A HANDOFF STAYS IN THE QUEUE UNTIL THE HUMAN REACHES IT (reported 2026-10-27, of a Snoozed thread whose
-// PR was green and waiting on their merge: "it looks green to me"). The worker rested `status: needs_input`
+// PR was green and waiting on their merge). The worker rested `status: needs_input`
 // on its registered PR; the watcher then woke it for CI and an approval it had already read, and it re-parked
 // `status: watching` with nothing to add. That quiet park took the thread out of the queue, so the handoff it
 // replaced was never seen. The rule (board needsInputQueues): a quiet park cannot spend `steps:` or a question
@@ -222,7 +222,7 @@ for (const backend of ["claude", "codex"] as const) {
   })
 
   // ANSWERING A QUESTION REACHES THE HANDOFF (reported 2026-11-06, of a thread back in the queue on a card
-  // with nothing to do: "there's nothing actionable for me"). The human typed, the worker handed off
+  // with nothing to do). The human typed, the worker handed off
   // `status: needs_input` with a question, the human answered it, and the worker set off on the answer. An
   // answer is not typing (shared isHumanTypedMessage), so every quiet park of that new work queued again.
   test(`${backend}: answering a question reaches the handoff that asked it, so the next quiet park snoozes as before`, () => {

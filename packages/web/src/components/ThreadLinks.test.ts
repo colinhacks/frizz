@@ -25,7 +25,7 @@ test("registered destinations keep the selected row grammar without advertising 
 // The row's BOX is the child-op row's: its height is the label's inherited line box and nothing else,
 // so a File/Link row sits on the same pitch as the ⤷ AGENT / ⤷ SHELL rows it continues. Pinned as a
 // SHAPE — `py-0.5 leading-5` shipped once and made each of these rows 25px against 17.25px
-// (maintainer 2026-09-11: "It should be the exact same spacing and padding").
+// (maintainer 2026-09-11).
 test("a saved-reference row carries no vertical padding or line-height of its own", () => {
   const html = renderToStaticMarkup(createElement(ThreadLinks, { links: [
     { id: "lnk_url", kind: "link", label: "Open dev server", target: "http://localhost:5173/" },
@@ -42,7 +42,7 @@ test("a saved-reference row carries no vertical padding or line-height of its ow
 
 // The label starts where every other label on the strip starts: the mark slot and the kind tag are the
 // child-op row's own (lib/childOps.ts), not a wider slot and a 33px column of this row's making
-// (maintainer 2026-09-11: "The label is further to the right. Why? There's no reason for that at all").
+// (maintainer 2026-09-11).
 test("a saved-reference row shares the child-op row's mark slot and tag column", () => {
   const html = renderToStaticMarkup(createElement(ThreadLinks, { links: [
     { id: "lnk_url", kind: "link", label: "Open dev server", target: "http://localhost:5173/" },

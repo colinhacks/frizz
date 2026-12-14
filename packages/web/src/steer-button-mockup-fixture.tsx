@@ -21,16 +21,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — ONE SEND FOR ANSWERS AND A STEER.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-10: "We need to drop the send answers button
-// and instead have it such that you send in your answers using the up arrow button in the bottom right
-// of the prompt box. It's very annoying to me that I can't send my answers and submit an additional
-// steer at the same time, so we need to unify them. […] just have it be a big white button […] say
-// 'Steer' on it. There should be a dropdown on the right that lets you change it to [Queue]. [Queue]
-// just means that Frizz maintains that in memory until the agent comes to rest, and then it pushes it.
-// There's force steer, I guess, so there are three options there. Maybe it's just actually queue and
-// steer initially. We should also have the placeholder text change if there are already some answers
-// that have been filled out." Then: "The button should turn white as soon as any answers are filled
-// out. Basically, mock this all up."
+// Not shipped UI and not a test. The maintainer, 2026-10-10
 //
 // ROUND TWO, the same day, on the first sheet (a button that read Steer or Queue): "I kind of think the
 // button should always say 'Send', no matter what, and the user can hit the dropdown to change it
@@ -288,8 +279,7 @@ const ROW_NAME = Object.fromEntries(ROWS.map((r) => [r.mode, r.name])) as Record
  *  So each candidate is stated as box values and CAPTIONED with what it paints (`ink`: read from
  *  pixels with the button right-anchored and drawn as a 2x screen draws it — CSS zoom 2, then 6
  *  device px per zoomed px — in sans; re-measure if the font, the size or the glyph changes).
- *  The maintainer on the first two passes: "it looks like there's more space to the left of 'send'
- *  than to the right of it", then, of the correction, "overcompensated. GIVE ME OPTIONS". */
+ *  The second pass went too far in the opposite direction.. */
 interface Spacing {
   id: string
   name: string

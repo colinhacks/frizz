@@ -26,7 +26,7 @@ export const RESTART_WORKER_MESSAGE =
 // while that reasoning disabled the button whenever any of them was running — but the operator reaching
 // for this verb is the one person who already knows, and the children they were being protected from
 // losing are routinely the reason the worker needs replacing in the first place. Making them wait it out
-// (maintainer 2026-08-01: "do not disable the button when there are sub-agents running") turned the one
+// (maintainer 2026-08-01) turned the one
 // recovery affordance into a control that is unavailable exactly when it is wanted. The completion
 // invariant binds frizz's OWN automatic restarts — needsFreshProcessForLimit still refuses to kill a live
 // child on its own initiative — not an explicit human instruction.

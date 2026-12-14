@@ -3,9 +3,7 @@ import test from "node:test"
 
 const baseUrl = process.env.FRIZZ_RAIL_HOVER_NO_SHIFT_E2E_URL
 
-// NOTHING IN A RAIL ROW MOVES WHEN THE POINTER ARRIVES (maintainer 2026-09-03: "there should be no
-// layout shift here between these two versions on hover … it should be in the exact same place when
-// you hover versus not hover. This should be true for all icons that show up in the sidebar rows").
+// NOTHING IN A RAIL ROW MOVES WHEN THE POINTER ARRIVES (maintainer 2026-09-03).
 //
 // It was written for a pinned row's resting pin mark, which the unpin replaced on hover from a different
 // layout mechanism, 4.00px away. That mark is gone (2026-10-24: a pinned row carries its rest time and

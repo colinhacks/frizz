@@ -2,8 +2,7 @@ import { useEffect, useState, type DragEvent } from "react"
 
 // FILE DROP ZONES. A prompt box takes a file dragged in from the desktop (Composer's attachment intake),
 // and a thread's surface takes one ANYWHERE on it, handing it to its own prompt box (maintainer
-// 2026-10-12: "You should be able to drag a file anywhere onto a card in the queue in order to drop it
-// into the chat"). That was wired on the queue card alone at first; the zone is the thread surface's now
+// 2026-10-12). That was wired on the queue card alone at first; the zone is the thread surface's now
 // (components/ThreadSurface.tsx), so the drawer and the full-screen page take a file the same way. Both
 // are `useFileDropZone` on a different element; `FileIntakeHandle` is how a zone that is not the box
 // itself reaches the box's intake.

@@ -5,8 +5,7 @@ import { STATUS_ROW_CRUMB, STATUS_ROW_CRUMB_CHEVRON } from "../lib/statusRow.ts"
 import { ProjectMenu } from "./ProjectMenu.tsx"
 
 // THE BREADCRUMB'S LAST CRUMB — `<home> / <this>` at the head of the status row above the prompt box: the
-// page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26: "instead make
-// it <homeicon> / <breadcrumb dropdown>"). It replaced the owner/repo link that stood at the row's right
+// page you are on, as a dropdown that switches to any other project (maintainer 2026-10-26). It replaced the owner/repo link that stood at the row's right
 // end, so the way to the repo moved INTO this menu, as its last item.
 //
 // The project is named as the grid and the rail name it — the registry's name, which the operator can
@@ -17,8 +16,7 @@ import { ProjectMenu } from "./ProjectMenu.tsx"
 // THE MENU SWITCHES (2026-12-07). The menu's last group acted on the project from 2026-11-30
 // (ProjectActions.tsx), as a workspace's name does in Slack and Linear, and from 2026-12-05 it ended on one
 // "Project settings…". A switcher is the wrong place to look for the settings of the project you are in
-// (maintainer 2026-12-07: "It doesn't make any sense to me that the project settings would show up in that
-// drop-down"), so the menu keeps one row past the projects, the way out to the repo. The project's settings
+// (maintainer 2026-12-07), so the menu keeps one row past the projects, the way out to the repo. The project's settings
 // open from the rail's right-click, the Projects page's tile and a phone's title. A gear of the project's own
 // after its name was tried the same day and dropped: with the rail off it stood beside Frizz's own gear at
 // the row's other end, and one gear above the prompt box is the one Frizz already had.

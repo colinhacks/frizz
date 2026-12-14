@@ -3,8 +3,7 @@
 // native ask, a permission prompt, a limit pause, a provider fault, a human snooze — and a rest that is
 // none of those drew nothing: the transcript simply stopped, on the thread page, on /full and on the
 // queue card alike, and nothing on the page said whether the worker was finished, waiting or dead
-// (maintainer 2026-08-27: "A thread should never come to rest like this without some indication of its
-// handoff"; then "always some kind of handoff card that will show up no matter what").
+// (maintainer 2026-08-27).
 //
 // Two shapes reach it. A BARE REST — the worker spoke last, signed nothing off, registered nothing — is
 // the one the sign-off nudge exists for (scheduler.evalSignoffNudges), and the card says so in the

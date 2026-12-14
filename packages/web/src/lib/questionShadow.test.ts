@@ -343,12 +343,9 @@ test("a row known only by its handle — a question that closed without an answe
 // rested on, and the worker rested again on a short note listing every open question as an `id:` reference
 // — the maintainer's own instructions tell it to re-place every open question at every rest. The card went
 // to the NEWEST message naming it, so all six left the write-up for the note, stacked at its foot with no
-// lead-in, and the write-up drew read-only copies where they had been (maintainer 2026-11-09: "I had a
-// perfect write-up with a bunch of nicely interleaved questions … then it just kind of tacked all those
-// same questions on at the end"). The first fix kept the card in the write-up and greyed every later naming,
+// lead-in, and the write-up drew read-only copies where they had been (maintainer 2026-11-09). The first fix kept the card in the write-up and greyed every later naming,
 // and the next day a triage thread re-listing one open question in each of a dozen reports showed it greyed
-// in the report the maintainer was reading, twelve hours below its card (2026-11-10: "That question is
-// grayed out. But I haven't sent any messages in the meantime"). So every message naming an open question
+// in the report the maintainer was reading, twelve hours below its card (2026-11-10). So every message naming an open question
 // since the human's last turn drew it live, sharing one answer, and only a naming from before that turn drew
 // the read-only copy (until 2026-11-14, when that copy went too).
 

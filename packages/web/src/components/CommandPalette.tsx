@@ -229,8 +229,7 @@ function PaletteDialog() {
           {phone && (
             // THE PHONE'S WAY OUT. Back closes the palette too (PaletteBackEntry), but an iPhone's home-screen
             // app has no Back, and the open list leaves no scrim to tap. The × the phone's New thread sheet
-            // closes by: the palette is a layer dismissed, not a page stepped back from (maintainer 2026-12-08:
-            // "arrow is a weird icon for a close operation"). Measured at 375 and 390px with ink-align.mjs,
+            // closes by: the palette is a layer dismissed, not a page stepped back from (maintainer 2026-12-08). Measured at 375 and 390px with ink-align.mjs,
             // 2026-12-08: `-mr-[15px]` stands its ink 18.75px in from the right edge, as the glass's is from the
             // left; `-ml-[22px]` reaches its 44px target 12px back over the field, which still ends 4.75px of
             // ink short of the ×, so the 16px placeholder fits whole on a 375px phone; half a pixel down puts

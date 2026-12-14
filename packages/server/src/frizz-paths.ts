@@ -234,8 +234,7 @@ export function launchHostDir(home?: string): string {
  * True for a file under `<data>/projects/<id>/attachments/` — something the human dropped onto a
  * prompt. The composer already shows those inline in the human's own bubble, so a worker's `Read` (or
  * Codex `view_image`) of one is the one image read whose picture the transcript should NOT repeat
- * (maintainer 2026-08-27: "If this is something the user just attached, then we obviously don't need
- * to re-render it redundantly"). Any other image the worker reads — a screenshot it took, a file it
+ * (maintainer 2026-08-27). Any other image the worker reads — a screenshot it took, a file it
  * found on disk — still renders as its card. `home` is for tests; production resolves the memoized
  * roots.
  */

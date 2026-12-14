@@ -18,9 +18,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — WHERE AN OPEN QUESTION GOES WHEN THE THREAD RESUMES AND RESTS AGAIN.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-01: "The thing that we're doing now where if a
-// session resumes, then the questions are taken out of the place where they were sort of embedded in the
-// transcript and all just show up in a bunch at the bottom of the chat is not working very well."
+// Not shipped UI and not a test. The maintainer, 2026-10-01
 //
 // "Today" in the sheet is the behaviour until 2026-10-05 (lib/questionAnchor + lib/questionShadow
 // placeQuestions, `atRest`): once the thread rested again with the worker last to speak, EVERY open

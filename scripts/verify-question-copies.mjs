@@ -6,8 +6,7 @@
 // Before 2026-11-06 a question drew ONE card, in the newest message naming it, and every older fence naming
 // it drew nothing: a worker that re-listed its open questions at each rest left the previous rest's lead-ins
 // ("When the gateway gains HTTP:") over empty space. The maintainer chose a full read-only copy, and on
-// 2026-11-14 took the grey off an open one: "There's no reason to automatically gray out a question just
-// because it's been reiterated by a later sign-off message."
+// 2026-11-14 took the grey off an open one
 //
 // The worker is scripts/scripted-claude.mjs behind the REAL broker, so the questions are registered by the
 // server from the worker's own fences, withdrawn by its own `frizzctl unask`, and answered through the real

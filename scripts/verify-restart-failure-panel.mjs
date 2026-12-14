@@ -2,7 +2,7 @@
 //
 // The defect this pins: the panel used to be `bg-red-500/10` — a 10%-opaque tint hanging off the
 // top-left status bar — so the sidebar thread list and the dispatch composer read straight through the
-// failure text (maintainer, 2026-08-01: "these translucent error messages look insane"). A computed
+// failure text (maintainer, 2026-08-01). A computed
 // `backgroundColor` alone would not catch a regression that reintroduced translucency further up the
 // tree, so the decisive check is a PIXEL test: a saturated magenta sheet is painted behind the panel
 // and the panel's own pixels must contain none of it.

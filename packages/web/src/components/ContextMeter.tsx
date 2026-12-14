@@ -8,8 +8,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 // HOW FULL THE SESSION'S CONTEXT IS — "◔ 74% context", in a thread header's second line after "Last
 // active" (queue card, drawer, full-screen), rendered once here so the three cannot drift. It sat as a
 // bare donut in the lifecycle footer until 2026-10-05, when the footer went and the context reading
-// moved to the header with the other whole-thread facts (maintainer: "we say last active two minutes
-// ago, context at 74% or something" — see ThreadLifecycle.tsx for the top/bottom split).
+// moved to the header with the other whole-thread facts (maintainer — see ThreadLifecycle.tsx for the top/bottom split).
 //
 // It is a READING, never an estimate. Both halves of the fraction are measured by the provider and
 // travel together on ThreadView.context; the server omits the field entirely unless it has both, so
@@ -24,8 +23,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 // routinely different numbers. Frizz dispatches at the 1M window and then caps the worker at Settings'
 // compaction window (500K by default), and Claude Code's effective window is the `min` of the two — so
 // this dial read "253,862 of 1,000,000 tokens · 25% full" for a session that had used half its room and
-// was heading for a summary (maintainer 2026-09-01: "it's showing this even though the auto-compaction
-// threshold is currently set to 500k"). The lowering happens once, server-side, in
+// was heading for a summary (maintainer 2026-09-01). The lowering happens once, server-side, in
 // ClaudeRuntimeIngest.contextWindow. Do not add a second number here to explain the first: the
 // Settings drawer's "Compaction window" field is where that ceiling is named and changed.
 //
@@ -44,8 +42,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 // cannot show a reading the queue card would have shown. A Claude row is blank when frizz has no
 // denominator for it at all: nothing in this process has yet measured a window for that model alias,
 // and the thread has not finished a turn of its own. That was every freshly dispatched thread until
-// 2026-08-26 (maintainer: "the context breakdown is often not visible in the drawer view, which I find
-// quite odd") — see ClaudeRuntimeIngest.contextWindow for what closed it and why the borrow is a
+// 2026-08-26 (maintainer) — see ClaudeRuntimeIngest.contextWindow for what closed it and why the borrow is a
 // measurement rather than a guess.
 
 // Geometry for a 16-unit viewBox donut. r + half the stroke is the OUTER edge, held at 7.5 so the ring
@@ -54,7 +51,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "./ui/Popover.tsx"
 // STROKE IS MATCHED TO ITS NEIGHBOURS, not chosen. In the footer this dial sat between two lucide
 // glyphs drawn with a 1.0px line, and the old strokeWidth 2 painted 1.575px at that 12.6px size — half
 // again as heavy, which made a three-glyph status cluster read as three different families (maintainer
-// 2026-08-04: "the icon brightnesses and spacing look absolutely terrible"). 1.25 painted 0.98px there.
+// 2026-08-04). 1.25 painted 0.98px there.
 // In the header it renders at 1.05em of 11px (11.55px), where the same 1.25 paints 0.9px — a pen the
 // weight of the regular-weight words beside it rather than a bolder mark. Colour was never the whole
 // story: two marks in one tone still read as mismatched when one is drawn with a fatter pen.
@@ -97,8 +94,7 @@ export function ContextMeter({ thread }: { thread: ThreadView }) {
 export function ContextReading({ context, action }: { context: { tokens: number; window: number }; action?: (close: () => void) => ReactNode }) {
   // A HOVER PANEL, not a tooltip: the reading used to sit in a Radix tooltip, which cannot hold a
   // control (the app's provider sets `disableHoverableContent`). "Compact now" needed one (maintainer
-  // 2026-09-26: "when you hover over the context pie chart … you should also see a button there that
-  // requests compaction"), so the dial anchors a popover that opens on hover and focus, stays open
+  // 2026-09-26), so the dial anchors a popover that opens on hover and focus, stays open
   // while the pointer is over either half, and opens on a tap for a touch screen with no hover.
   const [open, setOpen] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)

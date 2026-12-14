@@ -17,8 +17,7 @@ export type ComposerKeyboardEvent = {
   keyCode?: number
 }
 
-// THREE ENTER KEYS, the same in every box (maintainer 2026-08-26: "an option for a new line, an
-// option for a regular enqueued message, an option for a forced sent message"):
+// THREE ENTER KEYS, the same in every box (maintainer 2026-08-26):
 //
 //   Enter               → the ordinary send (queued behind the worker's current turn if it has one)
 //   Shift-Enter         → a newline (Option-Enter too — the browser default, repaired on macOS Chrome)

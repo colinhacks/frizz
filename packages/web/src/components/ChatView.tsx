@@ -181,7 +181,7 @@ export { ThreadSlugContext, QueueDismissContext }
 // The slug a rendered SUB-AGENT REFERENCE resolves its drill-in against, for message trees that are
 // NOT the thread's own transcript. Only the sub-agent drawer sets it (with the PARENT thread's slug),
 // so an Agent card or completion divider nested inside a child's transcript is still a live link
-// instead of dead text — the maintainer's "some scenarios where that's not the case".
+// instead of dead text.
 //
 // Deliberately SEPARATE from ThreadSlugContext rather than reusing it: that context also authorizes
 // whole-thread lifecycle actions (FenceCard's Mark-as-done / park buttons resolve their thread from
@@ -605,13 +605,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
           // (maintainer 2026-10-09). The rows hung under the prompt box until then (2026-07-09).
           // The phone draws no ops at all (mockup v2 §2): a sub-agent is already a row in the transcript
           // and on the board, and the registered files and links are the ⋯ sheet's. Nor does /full while
-          // its rail stands beside the column (maintainer 2026-10-02: "in the full screen view we don't
-          // need to show … the active shells and subagents and all of that beneath the prompt box anymore
-          // 'cause it's already showing up in the sidebar to the right"). The rail (FocusRail) lists every
+          // its rail stands beside the column (maintainer 2026-10-02). The rail (FocusRail) lists every
           // row the line counts, its saved links and Codex shells included, except the human's to-dos: those
           // are the reader's own work, not the agent's, so beside the rail the line keeps their count alone
-          // (maintainer 2026-11-11: "I don't think it makes sense to put the human facing todos in the
-          // artifact sidebar at all").
+          // (maintainer 2026-11-11).
           above={phone || !thread ? undefined : <QueueOpsSummary thread={thread} transcriptShells={transcriptShells} only={railBeside ? TODO_ONLY : undefined} />}
           // An approval comes before the questions: the turn is blocked on it, and a question waits for a rest.
           phoneBarOverride={phone && barApproval
@@ -710,8 +707,7 @@ type TranscriptTransportFallback = ReturnType<typeof useTranscript>["transportFa
 
 // LIVE UPDATES PAUSED — the transcript fell back from push to HTTP, so what is on screen may lag. ONE
 // banner for every surface that draws a transcript. The queue card drew none until 2026-10-09 and so went
-// quietly stale with no way to refresh (maintainer: "Queue card gets
-// the 'Live transcript updates paused' banner"). `className` is the caller's placement.
+// quietly stale with no way to refresh (maintainer). `className` is the caller's placement.
 export function TranscriptSyncFallbackBanner({ fallback, isFetching, onRefresh, onRetryLive, className = "" }: {
   fallback: NonNullable<TranscriptTransportFallback>
   isFetching: boolean
@@ -844,7 +840,7 @@ type VirtualThreadRow =
 // sync banner. Under one of those the message seam is the wrong measure, and at the head of a window it was
 // none at all. The board's one-thread pane opens a queued thread at the human's last message, so a question
 // asked above that cut is drawn at the head, over the human's Answers card, and the two cards sat flush
-// against each other (maintainer 2026-11-29: "overlapping card error"). So every row kind says whether it
+// against each other (maintainer 2026-11-29). So every row kind says whether it
 // ends in a block of its own, and a row under one opens at least STEP below it. A Record over the kinds,
 // so a new kind of row has to answer before it compiles.
 const ENDS_IN_BLOCK: { [K in VirtualThreadRow["kind"]]: (row: Extract<VirtualThreadRow, { kind: K }>) => boolean } = {
@@ -1243,8 +1239,7 @@ function VirtualizedThreadTranscript({
   // NOTHING FOLDS UNDER THE READER'S EYE (2026-12-09). A stretch folds when the human types past it, a
   // sign-off lands in it or the thread rests, and each of those can come while its rows are on screen: a
   // steer sent from the tail of a live thread folded the work the human had just been reading into a
-  // hairline above their own message (maintainer: "it collapses a bunch of messages that I was just looking
-  // at"). So a row that was drawn in the pane's view when a change would have hidden it stays drawn for as
+  // hairline above their own message (maintainer). So a row that was drawn in the pane's view when a change would have hidden it stays drawn for as
   // long as this transcript is mounted, and the fold closes over the rest of its run. Rows drawn off screen
   // still fold, as does everything on the next visit, which is the cold read the fold is for. `drawnRowsRef`:
   // the message rows the last list drew in full, so only a row going from drawn to hidden costs a look at
@@ -3099,7 +3094,7 @@ export function ThreadHeader({ slug, onStatusApplied, onClose, showReturnToQueue
             // The /full page is the one surface with a fullscreen to LEAVE, and it leaves through the
             // same slot it was entered by.
             //
-            // NOT IN THE PANE, either way (maintainer 2026-12-04: "the full screen icon's a little useless").
+            // NOT IN THE PANE, either way (maintainer 2026-12-04).
             // There full screen is the sidebar hidden, which the line beside the thread (ThreadPane.tsx
             // PaneEdgeToggle) and ⌘\ already do, and a door here swapped ⤢ for ⤡ as the layout changed.
             collapse={showReturnToQueue && !pane}
@@ -3357,8 +3352,7 @@ function quietPark(hints: readonly AwaitingHint[]): boolean {
 // The leading gap for the shimmer that tails a live transcript. The shimmer is a quiet single-line row
 // — the LIVE continuation of the very meta column that the reasoning rows and tool bands form above
 // it — so it joins their tight run rather than breaking to STEP whenever the last rendered message ends
-// in a CARD. (Maintainer 2026-07-31: "there's more space above the working shimmer than there is below
-// the 'Thought for 37 seconds'" — the shimmer sat at STEP under a pair of agent cards that were
+// in a CARD. (Maintainer 2026-07-31 — the shimmer sat at STEP under a pair of agent cards that were
 // themselves at the run pitch under the thought label.) It is itself a bare LABEL, so under ANOTHER
 // label it takes the ordinary step instead, exactly as messageGap charges that pair. Prose above it
 // still gets the full break, and every other occupant of the runtime-status slot is a card, which
@@ -3387,8 +3381,7 @@ export function workingIndicatorGap(messages: readonly ChatMessage[]): number {
 // charges its gaps through messageGap, so no surface can invent its own rhythm. That is the whole
 // point: the sub-agent drawer used to lay its messages out with a flat `gap-3.5`, which gave a child's
 // transcript 14px between successive tool-only turns and 6px inside a batch, i.e. exactly the batch
-// seam the tight run exists to erase (maintainer 2026-07-27: "there's a bigger gap between independent
-// batches as opposed to within a batch"). A container `gap` CANNOT express this rule — the gap depends
+// seam the tight run exists to erase (maintainer 2026-07-27). A container `gap` CANNOT express this rule — the gap depends
 // on the two rows it sits between — so the spacing is explicit VSpace elements and the container must
 // stay gap-less.
 //
@@ -3610,7 +3603,7 @@ function prettyToolName(name: string): string {
 // server projects messages without it, and a card with no clock marks itself immediately.
 // The fold (lib/stretchFolds): the work between the worker's first words and its sign-off, as ONE elision
 // hairline, which is what the queue card drew there until the one-thread pane replaced it (maintainer
-// 2026-11-12, choosing it back over a meta-label row: "I kind of like the old hairline approach"). Its
+// 2026-11-12, choosing it back over a meta-label row). Its
 // words are the card's: the rounds the worker went round (each begun by a wake), the messages other threads
 // sent in, and the tool calls folded, then the hint. It expands ONE WAY and unmounts, as the card's did, so
 // it carries no disclosure state.
@@ -3894,8 +3887,7 @@ export function ToolCardRouter({ t, startedAt }: { t: CollapsedTool; startedAt?:
 // interaction stack drew while the ask was answerable, now read-only at the place the call happened.
 // This is what keeps a question the human saw from vanishing — a follow-up sent instead of an answer
 // retires the pending card, and until 2026-08-30 the transcript then held only a generic tool line
-// inside a "Ran N tool calls" disclosure (maintainer: "the questions should continue to render as they
-// were from earlier in the transcript, even if they weren't answered"). An answered ask is headed
+// inside a "Ran N tool calls" disclosure (maintainer). An answered ask is headed
 // "Answered" and shows the recorded choice, the rest behind "other options"; an unanswered one says "Not
 // answered".
 function SettledAskBlock({ ask, askAnswers }: { ask: AskQuestion[]; askAnswers?: (string | null)[] }) {
@@ -3923,7 +3915,7 @@ type ToolStatus = NonNullable<TranscriptToolCall["status"]>
 // dispatch cards read "3m", "stopped 41m", "failed 12m" in lowercase sans at three alphas, directly
 // above "CANCELLED" in amber petite-caps and "FAILED · 12 SEC" in red petite-caps — two typographic
 // systems, four saturations, two duration formatters and two separators, for eight readings of the same
-// kind (maintainer 2026-07-29: "a bizarre mix of font sizes, color saturations, and capitalization").
+// kind (maintainer 2026-07-29).
 //
 // So the typography and the `·` separator now live HERE, once, and a caller may only choose its WORDS and
 // its TONE. Consistency by construction: a new reading cannot invent a second treatment without editing
@@ -3970,8 +3962,7 @@ function useForegroundRunning(status: ToolStatus | undefined, backgroundState: T
 // is the same statement: something is alive behind this row. It sat in the RIGHT-hand reading instead,
 // which put a shell card's blue dot at the
 // opposite edge from a sub-agent card's accent one for no reason a reader could name (maintainer
-// 2026-07-30: "the blue indicator for a background bash tool is still on the right instead of on the
-// left … its rendering should align with the agent tool call component").
+// 2026-07-30).
 //
 // The glyphs are the shared child-op vocabulary (lib/childOps.ts + BackgroundOpsStrip), so a detached
 // shell is marked the SAME way on its transcript card and in the ops panels over the prompt box:
@@ -3983,9 +3974,8 @@ function useForegroundRunning(status: ToolStatus | undefined, backgroundState: T
 // now is the same fact to a reader, and splitting it across two glyphs at two edges meant the LONGEST
 // commands — the ones you actually wait on — were the least visible thing on screen.
 //
-// A FINISHED op — detached or not — draws no mark (maintainer 2026-08-01: "remove the status indicator
-// entirely for a sub-agent or background shell that has completed"). The mark states ONE fact, "something
-// is alive behind this row", so a finished op has nothing to say with it; the node and the right-hand
+// A finished operation never needs a mark. The mark means the thread still has live work;
+// the node and the right-hand
 // reading already carry the outcome and the runtime. A briefly
 // shipped static "done" dot is what that ruling overturned: marking every settled card meant the column
 // was occupied on nearly every row in a scrolled transcript, which is noise wearing the costume of
@@ -4015,8 +4005,7 @@ export function ToolStatusMeta({ status, backgroundState, liveBackgroundState, e
   if (!status && durationMs === undefined) return null
   // The GLYPH carries "background", so the words no longer have to. "BACKGROUND RUNNING" in petite-caps
   // beside a dot that already says background was the longest string in the header and pushed the command
-  // it annotates into truncation for a fact it was stating twice (maintainer 2026-07-29: "it is way too
-  // long of a label to put into that card"). The drawn label is the short form; `longLabel` keeps the
+  // it annotates into truncation for a fact it was stating twice (maintainer 2026-07-29). The drawn label is the short form; `longLabel` keeps the
   // explicit phrasing for the tooltip and the accessible name, where length costs nothing.
   //
   // A call that finished normally draws no word at all, only its time: a column of "done" said what every
@@ -4142,9 +4131,7 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 // A tool whose result carried an image (chrome-devtools `take_screenshot`, a Read of a `.png`, codex's
 // `view_image`): a row like ReadBlock, COLLAPSED by default, whose body is the picture. A worker takes
 // these to check its own work, and the human sees a picture only where the worker chose to SHOW one, in
-// a ```lightbox fence (maintainer 2026-10-03: "we should stop having special rendering where we display
-// screenshots in the read tool … No images or screenshots are visible unless you make them visible to
-// the user with the light box"). So the call folds into the `Ran N tool calls` digest like any other
+// a ```lightbox fence (maintainer 2026-10-03). So the call folds into the `Ran N tool calls` digest like any other
 // (lib/toolActivity.isToolActivityException), and the picture is one click further in. It reverses
 // 2026-08-02 ("those should just be rendered … automatically"), which drew every one of them open.
 //
@@ -4459,7 +4446,7 @@ function ReadBlock({ detail, read, status, durationMs }: { detail?: string; read
 // right-justified at the far edge. What that cost, deliberately:
 //   • the "[subagent_type]" tag went, on the same ruling as the child lines two days earlier — but it
 //     came BACK on 2026-08-27, as a resolved model+effort CELL rather than a raw profile name
-//     (maintainer: "subagent dispatch cards should always show effort & model visible"). The ruling it
+//     (maintainer). The ruling it
 //     overturns was about repeating the PARENT's profile: a dispatch card names a different runtime
 //     from the one the prompt box is set to, and after the effort-only split (frizz:high, the model on
 //     the Agent tool's own parameter) the model was on no surface at all. The cell is resolved server
@@ -4552,8 +4539,7 @@ export function AgentBlock({
   // same way in the same place (ToolLiveMark), in shell blue — one liveness column for the whole
   // transcript, whichever kind of thing is alive behind the row.
   //
-  // A RESOLVED child gets no mark (maintainer 2026-08-01: "remove the status indicator entirely for a
-  // sub-agent or background shell that has completed"). It keeps the ordinary node like every other tool
+  // A RESOLVED child gets no mark (maintainer 2026-08-01). It keeps the ordinary node like every other tool
   // row in the transcript, and the runtime in the right-hand column is what says it ran and stopped.
   const mark =
     running ? (
@@ -4680,9 +4666,7 @@ function sendMessageVerb(to: string | undefined, type: string | undefined): stri
 
 // WHICH OF THE TWO PEER-MESSAGE RENDERINGS THIS SURFACE GETS.
 //
-// In a THREAD's chat the maintainer's ruling (2026-07-31) applies: "render 'Steered' or SendMessage
-// using the same full width notifications, the horizontal rule style component that we render when an
-// agent completes." A steer is the same class of event as a completion or an upward report — a child
+// In a THREAD's chat the maintainer's ruling (2026-07-31) applies. A steer is the same class of event as a completion or an upward report — a child
 // this turn touched reaching a notable state — so it draws the same divider and carries no body.
 //
 // In the SUB-AGENT DRAWER it must stay the CARD, and that is not an inconsistency — it is the other
@@ -4774,8 +4758,7 @@ function SendMessageCard({ to, summary, body, type, status, durationMs }: { to?:
 // A sent message that carries ⌘I selected context (lib/composerContext.ts — inline `@file:line`
 // references over definitions) renders as the HUMAN COMPOSED IT: the prose with a chip at each
 // reference, and the definitions dump hidden behind them. The serialized text underneath is untouched
-// — this is presentation over the same bytes the worker read (maintainer 2026-09-02: "The chip should
-// also render as a chip once I hit Enter"). Clicking a chip unfolds that item's quote (and comment)
+// — this is presentation over the same bytes the worker read (maintainer 2026-09-02). Clicking a chip unfolds that item's quote (and comment)
 // under the prose; clicking again, or another chip, folds it. Everything stops propagation because
 // the QUEUED bubble is itself a click target (click-to-unqueue).
 function SentContextBody({ body, items }: { body: string; items: SentContextItem[] }) {
@@ -4881,8 +4864,7 @@ function FailedSendRow({ deliveryId, text, rawText, error }: { deliveryId: strin
 }
 
 // SEND THE QUEUE NOW — one control under the queued messages, always visible, for all of them at once
-// (maintainer 2026-10-15: "we definitely don't need the Send Now button under every one of the messages
-// . it applies to all three"). It replaced two things: a ↑ that grew beside whichever queued bubble was
+// (maintainer 2026-10-15). It replaced two things: a ↑ that grew beside whichever queued bubble was
 // under the pointer, though it always sent the whole queue, and the "Queued until the agent rests ·
 // Send now · Take back" line under a message sent to the queue. The maintainer picked it from six drawn
 // candidates (queued-send-now-mockup-fixture, B) and dropped the line's status words with it. A message
@@ -4946,7 +4928,7 @@ export function QueuedSendNow() {
             : "Send now — the worker reads the queue immediately, and a command it is running carries on in the background"}${touch ? "" : " (⌘⏎)"}`}
           // THE HAND REACHES PAST THE INK. The button's box is its ink edge to edge — the keycap's left
           // border to the end of "now", on a 16px line of 11.5px words — so a pointer a hair off either
-          // end read as the plain arrow (maintainer 2026-10-20: "Send now isn't cursor-pointer"). The
+          // end read as the plain arrow (maintainer 2026-10-20). The
           // `before:` box is an invisible hit halo, 8px either side and 4px above and below (the run's
           // 6px pitch still separates it from the last bubble), and as a positioned pseudo-element it
           // moves nothing. The pointer is declared here as well as by the global button rule.
@@ -5383,8 +5365,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // in its re-fence.
         //
         // SETTLED — the worker has spoken since, so whatever the fence named came back or was given up on
-        // (maintainer 2026-08-17: "we should only render an awaiting card that is still being waited on at
-        // the bottom of a chat"; a thread that rested thirty times had painted thirty live-looking waits).
+        // (maintainer 2026-08-17; a thread that rested thirty times had painted thirty live-looking waits).
         // The chrome came off then and the PROSE stayed, on the reasoning that it was the worker's handoff
         // rather than chrome. Free-standing it reads as an orphan — a paragraph mid-transcript with nothing
         // left to say what it was — and two passes at styling it only moved the complaint from "why is it
@@ -5399,8 +5380,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
         // goes too, for the spacer reason above: FenceCard returning null would still leave its slot's
         // spacer standing between the prose and that card.
         //
-        // EXCEPT A SETTLED FENCE THAT HANDED THE HUMAN STEPS (2026-10-08, maintainer: "We need to continue
-        // showing the to do instructions even after they are complete & the thread has moved on"). Its
+        // EXCEPT A SETTLED FENCE THAT HANDED THE HUMAN STEPS (2026-10-08, maintainer). Its
         // steps are a record of what the human DID — the sign-in, the approval — not a wait, and its card
         // is the only place they were ever written down. So it keeps the card, stated with no thread: no
         // live rows, and no Done (nobody is waiting on these steps any more, and a later fence restating
@@ -5411,8 +5391,7 @@ function MessageBody({ m, answering, paired, showSendButton, staleAwaiting, done
           push(<AwaitingBackgroundCard key={`${keyBase}-f${fi}`} fence={{ body: fseg.body, hints: fseg.hints }} stepsDone={stepsDone} />)
           continue
         }
-        // …AND THE NEWEST SIGN-OFF (2026-11-06, maintainer: "make sure that at least the most recent sign-off
-        // block is made visible"). A worker that hands off `status: needs_input` and is then woken by a PR
+        // …AND THE NEWEST SIGN-OFF (2026-11-06, maintainer). A worker that hands off `status: needs_input` and is then woken by a PR
         // review parks quietly on the next rest, and the hand-off it is still standing on went with the
         // settled fences. The newest one since the human last spoke keeps its card, stated with no thread
         // as the steps card above is — no live rows, no verb — while the thread is at rest
@@ -5951,7 +5930,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // AND THE CLASS HAS TO FOLLOW THE RENDERER. That change swapped the markdown call and left these
   // bodies on `md-inline`, which styles only code/strong/em/links — so a `<ul>` arrived with
   // Tailwind's preflight reset still on it and a handoff's bullet list came out as flat unmarked lines
-  // that read as a run of labels (maintainer 2026-08-19: "renders as light gray labels?"). `md-body` is
+  // that read as a run of labels (maintainer 2026-08-19). `md-body` is
   // the block sheet; inside a card `.card-md` pulls it to the card's own 13px and lets the colour inherit,
   // which is why no CARD_BODY rides alongside it.
   const html = useMarkdownHtml(body)
@@ -6019,8 +5998,7 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
       // 2026-07-10). The Check + "Done" carries the meaning; no color needed.
       //
       // HEADED BY ITS KIND OVER ITS TITLE, then a rule, as every block type is (2026-10-13, TranscriptCard's
-      // KindLabel: "it's weird that the done blocks still don't have a visually separate header, the way
-      // that the awaiting blocks do"). The title is the worker's own `title:` — on the fence, or on
+      // KindLabel). The title is the worker's own `title:` — on the fence, or on
       // `frizzctl done --title` — and with none the "Done" line alone heads the card: never the body's
       // first sentence (maintainer, same day). An empty body draws no rule — the band's own border is the
       // only seam left to draw — and nothing at all draws no body.
@@ -6304,8 +6282,7 @@ export function BackgroundOpsStrip({
   const total = agents.length + shells.length + watchers.length + runs.length
   // IS A WATCHER ARMED ON THIS SHELL? A `shell` watch gets NO row of its own — it is not a second thing
   // running, it is a property of the row already here, and drawing both listed one object twice
-  // (maintainer 2026-08-14: "we do not need to redundantly list out background shells inside of the
-  // watcher icon menu"). So the fact rides the shell's own row, in its tooltip.
+  // (maintainer 2026-08-14). So the fact rides the shell's own row, in its tooltip.
   //
   // It is worth saying at all because the runtime's own completion notification does NOT survive the
   // worker coming to rest: measured over ~/.claude/projects, 1601 background shells whose worker rested
@@ -6530,10 +6507,7 @@ function AgentCompletionLine({ call, sourceId, at }: { call: TranscriptToolCall;
 // TranscriptCard version rendered the child's whole markdown body inline, which read as a full peer turn
 // and competed with the parent's own prose for the eye.
 //
-// It carries NO EXCERPT of the message either (maintainer, same day: "Do not include any piece of the
-// message in that component. It is not useful to have 30 [...] characters of that message get rendered. I
-// should just have to click on the title, then I can see the whole message if I want to. It should open up
-// in a drawer."). A 30-character window onto a report is too little to act on and too much to ignore, so
+// It carries NO EXCERPT of the message either (maintainer, same day). A 30-character window onto a report is too little to act on and too much to ignore, so
 // the line states only THAT a child reported, and the TITLE is the affordance: it opens the child's own
 // drawer, where the message is rendered in full alongside the work it came out of.
 function SubAgentReportLine({ from, unnamed, dispatchId, sourceId, at }: { from: string; unnamed?: boolean; dispatchId?: string; sourceId?: string; at?: string }) {
@@ -6546,9 +6520,7 @@ function SubAgentReportLine({ from, unnamed, dispatchId, sourceId, at }: { from:
   // A PROFILE IS NOT A NAME. When the parser could not resolve the sender's dispatch description, `from`
   // is only the subagent_type — identical across every child dispatched at that model+effort cell — and
   // the divider used to promote it to a title, so two siblings reporting read as the same agent and the
-  // line named the MODEL where the reader expected the work (maintainer 2026-08-06: "I'm also still
-  // occasionally seeing things like 'Agent <OPUS:HIGH> rested'. Sometimes these later resolve into the
-  // actual title"). It resolves later because the description lives on the DISPATCH record, which the
+  // line named the MODEL where the reader expected the work (maintainer 2026-08-06). It resolves later because the description lives on the DISPATCH record, which the
   // window may not have reached yet — so the honest reading in the meantime is no name at all, not a
   // borrowed one. The cell stays in the tooltip, where it is a fact about the child rather than its
   // identity, and the drill-in survives: the word "Sub-agent" carries the link.
@@ -6616,9 +6588,7 @@ function SubAgentReportLine({ from, unnamed, dispatchId, sourceId, at }: { from:
 
 // THE OUTGOING HALF of the pair above — this turn calling `SendMessage` to steer a child it dispatched
 // (or `shutdown_request`/codex `followup_task`, which address the same class of recipient). Maintainer
-// 2026-07-31: "render 'Steered' or SendMessage using the same full width notifications, the horizontal
-// rule style component that we render when an agent completes. In the case of Claude Code, clicking on
-// the title should open up the sub-agent in the drawer."
+// 2026-07-31
 //
 // So it drops the bordered SendMessageCard for the SAME divider the completion and report lines draw.
 // The three now read as one family, which is the point: they are the three things that happen between a
@@ -6743,7 +6713,7 @@ function EventLine({ text, boundary, humanInteraction, sourceId, at }: { text: s
 // The label names the CONTENT, not a duration. It used to read "Thought for N seconds", which made every
 // codex turn leave behind a permanent row whose only payload was how long the model paused — the live
 // shimmer already says `Thinking…` while that is happening, and afterwards it is not a fact worth a row
-// (maintainer 2026-08-01: "it should never show up persistently like that"). The server still measures
+// (maintainer 2026-08-01). The server still measures
 // `durationMs`; nothing renders it.
 function ReasoningBlock({ text, sourceId }: { text: string; sourceId?: string }) {
   const [open, setOpen] = useState(false)
@@ -6791,12 +6761,10 @@ function Dots() {
 // own card and are excluded from the run — see isToolActivityException), and the INTER-CALL GAP, where
 // the last result has landed and the model is reasoning over it. That last one is the long one, and it
 // used to keep showing the finished call's gerund, so a 20-second think read as a 20-second tool call
-// (maintainer 2026-08-04: "it seems like a tool call is hanging for a long time, but it's only because
-// the tool call has already completed and the agent is thinking about the results"). "Working" described
+// (maintainer 2026-08-04). "Working" described
 // the SESSION, which is the one thing the reader can already see from the thread being active; the
 // model composing its next move is what the slot is actually reporting, and it is what every gerund
-// beside it reports too (maintainer 2026-08-01: "Do you think it makes more sense to change it to
-// 'thinking'?").
+// beside it reports too (maintainer 2026-08-01).
 //
 // In that gap the generic reading also STATES THE RUN — `Ran 23 tool calls. Thinking…` — because a bare
 // `Thinking…` under a clock counting the whole turn reads as a thread that has been thinking for ten
@@ -6855,9 +6823,7 @@ export function WorkingIndicator({ since, startedAt, activityLabel, run }: { sin
   // Under a finger the row answers from 32px, in the same place: the margin gives back what the padding takes.
   const rowClass = `group flex min-w-0 items-baseline justify-between gap-3 rounded text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 pointer-coarse:-my-1.5 pointer-coarse:py-1.5 ${TRANSCRIPT_META_LABEL_CLASS}`
   // ONE LINE, always — the row is a live status reading, and a status reading that changes height
-  // as a path gets longer makes the whole tail jump. The label TRUNCATES (maintainer 2026-07-31:
-  // "prevent the actual gerund from ever breaking onto two lines. It should get truncated
-  // instead"); it used to wrap instead, on the argument that breaking a path mid-segment beat
+  // as a path gets longer makes the whole tail jump. The label TRUNCATES (maintainer 2026-07-31); it used to wrap instead, on the argument that breaking a path mid-segment beat
   // clipping it. That trade no longer has to be made: the label is a project-relative path
   // now (see relativeToolPaths), so at any realistic width there is nothing left to clip.
   // The duration keeps `shrink-0 whitespace-nowrap` — it is one value and must never break at its

@@ -30,8 +30,7 @@ import { readObservedChildModel } from "./subagent-model.ts"
 //
 // THE EDITION RIDES ALONG WHEREVER THE RECORD STATES IT ("opus 5.5", not "opus"). The thread's own
 // composer names the edition its worker runs, so a child's readout that said only the family read as a
-// different, vaguer kind of fact (maintainer 2026-11-09: "In some places, we include a version number,
-// and in others, we don't. This needs to be consistent"). The model half is then the canonical wire id
+// different, vaguer kind of fact (maintainer 2026-11-09). The model half is then the canonical wire id
 // (`claude-opus-5-5`), which @frizz/shared's parseClaudeWireId reads on both sides of the wire. The
 // record states it in three cases, which together were 684 of the 727 Claude dispatches on this machine
 // over a fortnight:

@@ -132,9 +132,6 @@ test("a new commit CI has not reported on reads as waiting for CI, never as no c
 })
 
 // ---- WHERE THE CHAT SHOWS THIS CARD AT ALL ----------------------------------------------------------
-// Maintainer 2026-08-14: "this snooze card only shows up at the bottom of a rendered chat thread inside
-// of an agent that has actually come to rest. Doesn't make sense for it to be showing up in a currently
-// running thread. Or a thread that is currently snoozed."
 const chat = (over: Record<string, unknown> = {}) =>
   ({ awaitingBackground: true, runtime: "turn-idle", ...over }) as Parameters<typeof showsRestingCard>[0]
 

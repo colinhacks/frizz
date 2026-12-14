@@ -2,8 +2,7 @@ import { fileRpc } from "./consoleProjects.ts"
 import { isLocalMarkdownFile } from "./markdownTargets.ts"
 
 // The ONE read of a local file the /full split viewer renders, shared by the panel that shows it and
-// by the rail row that PREWARMS it on hover (maintainer 2026-09-01: "consider rendering optimizations
-// like eager rendering when the user hovers over a given changed file"). Both must use the identical
+// by the rail row that PREWARMS it on hover (maintainer 2026-09-01). Both must use the identical
 // key and fetcher or the prefetch warms a cache entry the panel never looks in.
 //
 // Markdown reads through the reader gate (`.md` only, canonical path included); anything else reads

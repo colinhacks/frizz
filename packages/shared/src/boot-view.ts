@@ -63,7 +63,7 @@ export const BOOT_STEP_LABELS = {
   start: { todo: "Start the server", live: "Starting the server", done: "Started the server" },
   // Everything from the runtimes to the board answering: the database, reading every thread, the
   // listener. It was "Loading threads", which named one part of it and not one a reader knows of
-  // (maintainer 2026-12-04: "loading threads is a weird thing to say. What's getting loaded?").
+  // (maintainer 2026-12-04).
   threads: { todo: "Open Frizz", live: "Opening Frizz", done: "Opened Frizz" },
 } as const
 
@@ -72,8 +72,7 @@ export const BOOT_RUNTIME_DEFERRED_NOTE = "on first use"
 
 // EVERY STEP FROM THE FIRST FRAME (2026-12-04). The checklist listed a step once the launcher reported
 // it: the runtimes arrived as rows partway through, "Starting the server" left once they did, and the
-// card grew and shrank under the reader. The maintainer: "it should show all of the to-do items up
-// front". A restart's steps are known before it begins (the boot checks both runtimes every time), so
+// card grew and shrank under the reader. A restart's steps are known before it begins (the boot checks both runtimes every time), so
 // every view lists all of them, in order, and only their states and readings change. The launcher
 // builds its views through this (server/src/boot-view.ts), and the board passes every view through it
 // too (web/src/lib/restartCardView.ts), which also gives a launcher from before this the same rows.

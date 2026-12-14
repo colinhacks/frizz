@@ -2,7 +2,7 @@
 
 **Status:** design, 2026-09-15, written before the first line of code. Owner effort: the frizz thread "Assess a refactor onto Herdr" (scratch `.frizz/threads/85dcf153-9443-45be-9c43-759d9ac819d6/`). Branch `acp-backend`, lands on local `main`.
 
-**Maintainer's brief (2026-09-15):** "having a fallback to anything that supports ACP is pretty clean. We should still maintain the richer integrations with Claude and Codex, though." So: a THIRD `BackendKind`, deliberately shallower than the two first-class ones, that runs whatever the operator has installed — OpenCode, Gemini CLI, Copilot CLI, Cursor, Kilo, Qwen, goose, Kimi — through one protocol client. No quota reader, no sub-agent tree, no provisioning, no daemon. Claude and Codex are untouched.
+**Scope (2026-09-15):** A third `BackendKind`, deliberately shallower than the two first-class ones, that runs whatever the operator has installed — OpenCode, Gemini CLI, Copilot CLI, Cursor, Kilo, Qwen, goose, Kimi — through one protocol client. No quota reader, no sub-agent tree, no provisioning, no daemon. Claude and Codex are untouched.
 
 ## What was measured before designing (2026-09-15, real wire, `/tmp/acp-probe.mjs`)
 

@@ -3,8 +3,7 @@ import type { ThreadSkill } from "@frizz/shared"
 // FRIZZ'S OWN SLASH COMMANDS in a Claude thread's prompt box (2026-12-04, colinhacks/frizz#216). Each sends
 // what follows it once, somewhere other than this thread's turn: `/fork` to a new thread that starts as a copy
 // of this conversation (server router.ts forkThread), `/btw` as a side question about it that the thread never
-// sees (server aside.ts). The maintainer asked for exactly these two after a menu row for each: "I almost just
-// want it to be a slash command", and "a side can be its own btw slash command". The thread's header Fork button
+// sees (server aside.ts). The maintainer asked for exactly these two after a menu row for each. The thread's header Fork button
 // starts `/fork ` in an empty box (ThreadComposerBox).
 
 export type ThreadCommandName = "fork" | "btw"

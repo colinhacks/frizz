@@ -3,15 +3,11 @@ import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
-// CLICK A THREAD, PRESS ENTER (maintainer 2026-12-04: "when you click on a thread the prompt box should
-// automatically focus and if you hit enter in the prompt box when there is a recommendation like a mark as
-// done or a snooze button then pressing enter even with an empty prompt box … should accept that
-// recommendation"). A sidebar click puts the caret in the pane's prompt box (lib/threadPane
+// CLICK A THREAD, PRESS ENTER (maintainer 2026-12-04). A sidebar click puts the caret in the pane's prompt box (lib/threadPane
 // openThreadFocused), and Enter in that empty box presses the button the rest draws (lib/sendScope
 // RecommendedActionHandle): the done card's Mark as done files the thread, the awaiting card's Snooze parks
 // it until activity. Shift+Enter stays a newline. A dismissal that brings up the next thread puts the caret
-// in its prompt box too (lib/threadPane advanceFrom; maintainer 2026-12-09: "I'm not just able to hit enter
-// repeatedly"), so a queue of finished threads empties one Enter at a time.
+// in its prompt box too (lib/threadPane advanceFrom; maintainer 2026-12-09), so a queue of finished threads empties one Enter at a time.
 //
 // Real server, real tailer, real board; the workers are simulated by the transcripts the seeds write:
 //   nub scripts/adhoc-stack.mjs --port=<port> > /tmp/stack.log 2>&1 &      # its json line names `home`
@@ -109,8 +105,7 @@ test("a clicked thread focuses its prompt box, and Enter there presses Mark as d
     // The awaiting card's Snooze.
     await open("timer-park", "[data-awaiting-snooze] button")
     assert.equal(find(await board(), "timer-park")?.bgSnoozed === true, false, "not snoozed before Enter")
-    // …BUT NOT WHILE A QUESTION IS OPEN (maintainer 2026-12-07: "Frizz shouldn't snooze if there's open
-    // questions and I press enter in the prompt box"). The worker asks with its timers still armed, so the
+    // …BUT NOT WHILE A QUESTION IS OPEN (maintainer 2026-12-07). The worker asks with its timers still armed, so the
     // resting card keeps its Snooze under the question card, and Enter in the empty box leaves both alone.
     const asked = await api.mutate("ask", { slug: "timer-park", questions: [{ question: "Ship the timer change now?", kind: "question", options: [{ label: "Ship it" }, { label: "Hold it" }] }] }) as { registered: { id: string }[] }
     const questionId = asked.registered[0].id

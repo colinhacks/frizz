@@ -81,7 +81,7 @@ export function writeMachineSettings(next: MachineSettings, home: string): void 
 export const defaultSettings = (): Settings => ({
   // `auto` is Claude Code's classifier mode: each action is reviewed, the ones it judges dangerous are
   // refused, and what it will not decide becomes an approval card. It is a classifier, not a boundary.
-  // The default since 2026-11-06 (maintainer: "we should probably have things default to auto"); it was
+  // The default since 2026-11-06 (maintainer); it was
   // `bypassPermissions` (--dangerously-skip-permissions) from 0.7.2 until then, and the selector in the
   // prompt box and the "Permissions" control behind the Claude Code gear in the model picker still offer
   // that, because how someone runs Frizz is theirs to choose. Those are the only two values a headless
@@ -123,8 +123,7 @@ export const defaultSettings = (): Settings => ({
 // What a project with no stored `permissionMode` starts in on THIS machine, when that is not the shipped
 // default. A record in the machine config store with no control behind it, so it survives a settings reset
 // and covers a project added later, which a value written into each project would not. The maintainer's
-// machine holds `bypassPermissions` (2026-11-06: "I want the defaults to be auto for other people, but I
-// want my own defaults to remain as bypass"). A project's own stored value still wins.
+// machine holds `bypassPermissions` (2026-11-06). A project's own stored value still wins.
 const PERMISSION_DEFAULT_KEY = "permissionDefault"
 
 function machineDefaultSettings(home: string): Settings {

@@ -285,8 +285,7 @@ test("stop hook: a second rest is bumped again immediately — no interval of it
   } finally { again.close() }
 })
 
-// Removed the same day it shipped (maintainer: "the status of any sub-agents or background shells is
-// irrelevant"). The heartbeat is the whole rate story, and consulting child liveness is also what would
+// Removed the same day it shipped (maintainer). The heartbeat is the whole rate story, and consulting child liveness is also what would
 // stop this rescuing a thread parked behind a child that never reports.
 test("heartbeat: live sub-agents and background shells are IRRELEVANT to firing", async () => {
   for (const state of ["running", "stale", "rested"] as const) {
@@ -428,8 +427,7 @@ test("heartbeat: live sub-agents and background shells do not suppress a beat ei
   } finally { h.close() }
 })
 
-// THE POINT OF THE FEATURE (maintainer 2026-08-03: "my intention was for the heartbeat to fire on its
-// regular cadence, regardless of whether the agent is currently running or not"). Every other wake
+// THE POINT OF THE FEATURE (maintainer 2026-08-03). Every other wake
 // source is held by the delivery gate until the thread rests; this one is not, because a beat that
 // waits for a rest is a stop hook wearing a clock — and a thread that never stops never hears it.
 test("heartbeat: a beat due MID-TURN is delivered mid-turn, not held until rest", async () => {
@@ -709,9 +707,6 @@ test("post-compaction: switching the trigger off supersedes a queued delivery", 
 // a `pause_on_questions` column inverted as "Autonomous mode" — and on 2026-08-16 the switch AND the
 // reading went, so every trigger now fires while the thread is waiting on a human, by any means.
 //
-// Maintainer: "the stop hook should just fire even when there are open questions, unconditionally, and we
-// could just drop the AutonomousMode toggle… If somebody enables the stop hook goal, then that kind of
-// implies to me that they don't really want to answer any more questions."
 //
 // WHAT SURVIVES is the fence rule and only the fence rule: a ```done, or an ```awaiting on a wake frizz
 // itself will deliver, still holds the stop hook — pinned by the test below, which is also this section's

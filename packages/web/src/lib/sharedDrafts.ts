@@ -22,7 +22,7 @@ import type { DraftStore } from "./drafts.ts"
 //    that sends: the others hear the edit through localStorage and send nothing. With an origin per tab, every
 //    other open tab took the typing tab's own echo, a keystroke or more behind, and wrote it back over the
 //    words in localStorage, which the typing tab then adopted: its box dropped characters as it was typed in,
-//    once per open tab (2026-12-11, four project tabs open: "what i'm writing in the prompt box keeps getting lost").
+//    once per open tab (2026-12-11, four project tabs open).
 //  - ON (RE)CONNECT THE NEWER COPY WINS. A box edited since it last matched the server is sent; one that
 //    still matched takes the server's; a copy this page never agreed with the server on (it has just opened,
 //    or another tab typed it) is weighed by its `touchedAt` against the server's time, on a read or a push,

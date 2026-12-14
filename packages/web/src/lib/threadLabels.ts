@@ -58,7 +58,7 @@ export function useLabelStyle(): (name: string) => CSSProperties {
   return useCallback((name: string) => ({ "--label-h": String(hues.get(name) ?? labelHue(name)) }) as CSSProperties, [hues])
 }
 
-// LABELS ARE AN EXPERIMENT (Settings.threadLabels, 2026-12-09; maintainer: "make labels opt-in"): off, which
+// LABELS ARE AN EXPERIMENT (Settings.threadLabels, 2026-12-09; maintainer): off, which
 // is the default, no surface draws a label, the picker or the filter, and an address's `labels=` filters
 // nothing. The machine setting is read from the cache entry the Settings drawer saves into, so a flip shows at
 // once, and mirrored in this browser so a reload draws the first frame as the last answer did, as the project

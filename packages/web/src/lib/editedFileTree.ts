@@ -1,9 +1,7 @@
 import type { EditedFile } from "@frizz/shared"
 import { isRooted, relativeTo, splitPath } from "./paths.ts"
 
-// THE RAIL'S EDITED FILES AS A TREE (maintainer 2026-09-03: "maybe we could do a file tree here
-// instead. with a tiny indent per-level. would help organize this and show more context … you can
-// collapse paths if there's a chain of directories, similar to github").
+// THE RAIL'S EDITED FILES AS A TREE (maintainer 2026-09-03).
 //
 // The flat list showed basenames alone — a 340px rail cannot hold a repo path, and truncating one
 // from the end lost the part that names the file — so twenty-two rows read as twenty-two names with
@@ -15,8 +13,7 @@ import { isRooted, relativeTo, splitPath } from "./paths.ts"
 // file as well as one subdirectory does branch — the file is a sibling — so it keeps its own row.
 //
 // Paths under the project directory are shown relative to it. A path under the server's home
-// directory is rooted at `~` (maintainer 2026-10-05: "abbreviate the machine's home directory to ~ in
-// the fullscreen view sidebar") — the memory and skill files a worker writes under `~/.claude` and
+// directory is rooted at `~` (maintainer 2026-10-05) — the memory and skill files a worker writes under `~/.claude` and
 // `~/.agents` are the everyday case, and spelled out they read `/Users/<user>/.claude`, a prefix that
 // never varies on a 340px rail. Anything else (a scratch file in /tmp) keeps its absolute path, rooted
 // at `/`. All three collapse the same way. A Windows path (`C:\Users\x\proj\src\a.ts`, which is how

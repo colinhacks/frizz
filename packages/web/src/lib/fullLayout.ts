@@ -17,8 +17,7 @@ export const RAIL_WIDTH = 340
 // the drawer's own width (lib/sheet.ts SHEET_BASE_WIDTH), the measure every thread surface kept until
 // 2026-11-18, 101 characters of transcript prose a line; Wide is 119 and Widest 133 (measured in sans on a
 // real stack, 2026-11-18). Three steps rather than a dragged width (maintainer 2026-11-18, closing
-// colinhacks/frizz#77: "There is no value in having the pane be that wide … it just still has a somewhat
-// opinionated max width").
+// colinhacks/frizz#77).
 export const THREAD_WIDTH_PX: Record<ThreadWidth, number> = {
   standard: SHEET_BASE_WIDTH,
   wide: 840,

@@ -18,11 +18,9 @@ export const WRAP_ANYWHERE = "[overflow-wrap:anywhere]"
 // ```question block, and the runtime banners (permission, provider fault, usage-limit pause, native
 // input) — wears the SAME shell, body scale and action row, so they read as one family rather than a
 // pile of one-off shapes
-// (maintainer 2026-07-24: "I like the little checkmark with the Done label — we should have something
-// similar for all the other kinds of cards").
+// (maintainer 2026-07-24).
 //
-// The ANATOMY came from shadcn/ui's Alert (maintainer 2026-07-29: "the default shadcn call-out or
-// alert box looks way better than ours"), minus its gutter. Two rules carry the look:
+// The ANATOMY came from shadcn/ui's Alert (maintainer 2026-07-29), minus its gutter. Two rules carry the look:
 //
 //   1. The kind is a real TITLE: sentence case, body size, medium weight, full-strength in the tone's
 //      own color, flush with the card's own left padding. It used to be a 10px UPPERCASE eyebrow,
@@ -30,8 +28,7 @@ export const WRAP_ANYWHERE = "[overflow-wrap:anywhere]"
 //   2. The glyph LEADS the title row, top-LEFT, beside the title — but it is not a gutter. shadcn
 //      indents the description to clear its icon; frizz does not, because that indent spends ~24px of
 //      every card's width on a decoration and leaves the body hanging off the one edge that should be
-//      flush (maintainer 2026-07-29: "I don't like how much space there is left padding for the actual
-//      content"). Only the TITLE steps right of the glyph; body and actions start on the card's own x.
+//      flush (maintainer 2026-07-29). Only the TITLE steps right of the glyph; body and actions start on the card's own x.
 //      (The glyph sat at the far right from 2026-07-29 until 2026-09-30, when the maintainer asked for
 //      it "back to the left. Upper left instead of the upper right.")
 
@@ -65,11 +62,9 @@ export const WRAP_ANYWHERE = "[overflow-wrap:anywhere]"
 // image, a queue banner. It is the Tailwind half of `--block-radius` in styles.css (both 12px, and
 // they must stay equal): JSX imports this, CSS uses the var. Cards used to be the only thing rounded
 // this far, so a signal card sat directly above a 6px tool card and an 8px image and no two of them
-// read as the same product (maintainer 2026-07-31: "we should make the rendering consistent across
-// all of these block-level elements").
+// read as the same product (maintainer 2026-07-31).
 //
-// It went out at 16px first and that was too round (maintainer, same day: "goes a little overboard
-// sometimes… It starts to impinge in expanded view"). See the var in styles.css for why the fix is
+// It went out at 16px first and that was too round (maintainer, same day). See the var in styles.css for why the fix is
 // this number AND every block's inset together, not the radius alone.
 //
 // OUTER containers only. A row or button NESTED inside one keeps the 6px control corner
@@ -185,10 +180,10 @@ function CardGlyph({ icon: Icon, className }: { icon: LucideIcon; className: str
 // The glyph used to sit in a left GUTTER with the body indented to clear it (shadcn's Alert grid).
 // That cost every card ~24px of content width for a decoration, which is most of a word on a queue
 // card, and it read as a hanging indent on the one thing that should have been flush (maintainer
-// 2026-07-29: "I don't like how much space there is left padding for the actual content"). So the
+// 2026-07-29). So the
 // glyph rides the title ROW only: the title steps right of it, while the body copy and the action
 // footer below still start on the card's own x. It spent 2026-07-29 → 2026-09-30 in the top-RIGHT
-// corner instead; the maintainer moved it back ("Upper left instead of the upper right").
+// corner instead; the maintainer moved it back.
 export function CardHead({
   icon: Icon,
   label,
@@ -197,8 +192,7 @@ export function CardHead({
 }: {
   /** Optional since 2026-08-31: the question card dropped its corner glyph, because a full-strength
    *  decorative mark parked beside the muted × read as the actionable thing while the actual control
-   *  read as chrome (maintainer: "the actionable thing is gray and light, whereas the not actionable
-   *  thing is a very bold white color"). A card with no icon just ends its title row at the aside. */
+   *  read as chrome (maintainer). A card with no icon just ends its title row at the aside. */
   icon?: LucideIcon
   label: ReactNode
   head?: string
@@ -231,13 +225,10 @@ export function CardHead({
 // 12px glyph and the kind's word, muted, with the title on its own line under it and a rule between that
 // header and the body. It is what EVERY block type wears since 2026-10-13 — the done card, every awaiting
 // shape and the question card — with the worker's own title under the kind, or the kind alone when the
-// worker named none (maintainer, picking it off the second round of mockups: "a small icon followed by a
-// small word over the title will look good"; and before that, "all block types should have a header").
+// worker named none (second design review).
 //
 // HOW IT GOT HERE, because each step is a thing not to undo. The steps card took a filled CHIP with the
-// glyph inside it on 2026-10-05 (maintainer: "a little icon … then a label that says just says to do, like
-// a chip basically. Then underneath that can be the title … another horizontal rule dividing the title and
-// chip from the actual body"): the 16px glyph beside a 16px title had read as two headings side by side.
+// glyph inside it on 2026-10-05 (maintainer): the 16px glyph beside a 16px title had read as two headings side by side.
 // On 2026-10-13 every done and awaiting card took that chip too, and with no title the result was "a giant
 // header, but it just contains a single, pretty useless chip". So the kind stays small and says itself
 // once, but as a LINE rather than an object: no fill to read as a control, no box to sit empty.
@@ -408,8 +399,7 @@ export const CARD_BODY = "block min-w-0 text-[13px] leading-5 text-fg/75"
 // same shape on every card that has a verb. It was a bare button row sitting in the body on every card
 // but one: the awaiting card alone drew its Snooze in a band like this (2026-08-31), so a done card's
 // "Mark as done" and an awaiting card's "Snooze" sat in two different shapes one card apart (maintainer
-// 2026-09-30: "the footer actually looks a lot better… these cards just need to have visual
-// consistency"). The band is now this component, and the awaiting card renders through it too.
+// 2026-09-30). The band is now this component, and the awaiting card renders through it too.
 //
 // It must be the card's LAST child. The negative margins pull it out through the shell's `p-4` on
 // three sides — `-mb-4` cancels the shell's bottom padding, so no card has to know whether it ended in

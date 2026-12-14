@@ -1,8 +1,7 @@
 import { proxy, useSnapshot } from "valtio"
 import { isConsolePath, projectSlug } from "./base-path.ts"
 
-// WHICH SIDEBAR BANDS ARE FOLDED, remembered per project in this browser (maintainer 2026-11-14: "we need
-// to remember persistently per project which rails are collapsed. running should be default open").
+// WHICH SIDEBAR BANDS ARE FOLDED, remembered per project in this browser (maintainer 2026-11-14).
 //
 // Each band header in the rail is a fold toggle — Running, Snoozed, Done and External, plus Pinned on
 // All projects (a project board's Pinned and every board's Queue never fold). Until 2026-11-14 the folds

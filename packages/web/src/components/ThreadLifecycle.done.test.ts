@@ -10,8 +10,7 @@ import { TooltipProvider } from "./Tooltip.tsx"
 
 // A COMPLETED thread used to render no lifecycle controls at all, which left its full view with nothing
 // anywhere that said the thread was finished — just a title, an activity stamp and a composer
-// (maintainer 2026-07-29, on a /full page: "why does this not have a footer with the mark as done
-// button?"). The cluster now stays and STATES the state. These assertions pin both halves of that: the
+// (maintainer 2026-07-29, on a /full page). The cluster now stays and STATES the state. These assertions pin both halves of that: the
 // readout appears, and the verbs it replaces do not come back on a thread that cannot take them. The
 // cluster was a footer strip under the prompt box until 2026-10-05; it closes the header's action
 // strip now, as a bare alarm clock and a bare check.

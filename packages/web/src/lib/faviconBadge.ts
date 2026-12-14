@@ -1,6 +1,5 @@
 // THE TAB'S OWN REST MARK: a dot on the favicon of a /full tab whose thread is in the queue (maintainer
-// 2026-09-19: "a little indicator should pop up in the favicon when a full-screen view tab is at
-// rest"). Several /full tabs are usually open on one repo at once and a tab strip shows a favicon and
+// 2026-09-19). Several /full tabs are usually open on one repo at once and a tab strip shows a favicon and
 // a few characters of title, so the favicon is the only place a background tab can say "this one is
 // waiting on you" without being opened.
 //
@@ -18,7 +17,7 @@ const SIZE = 64
 // rather than painted, because the strip behind it is the browser theme's and cannot be known.
 const DOT_RADIUS = 12
 const RING = 4
-// TOP RIGHT (maintainer 2026-09-19: "I feel like it should be in the top right") — where a notification
+// TOP RIGHT (maintainer 2026-09-19) — where a notification
 // badge sits on every icon the eye already knows. The mark has 180-degree rotational symmetry, so no
 // corner covers less ink than another and the choice is convention alone. Inset so the ring's outer
 // edge lands exactly on the canvas edge instead of being clipped flat.

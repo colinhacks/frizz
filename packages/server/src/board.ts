@@ -155,8 +155,7 @@ export function degradeIfNoTranscript(runtime: RuntimeState, noTranscript: boole
 // ```question card off the transcript; the rail bands on `needsYou`, which deriveNeedsYou refused to
 // grant anything not at rest. So one record that re-opened the turn — a task-notification, a wake
 // pulse, an echoed tool_result, none of which the chat even renders — put a thread in the ACTIVE rail,
-// shimmering "Thinking…", above a live question card with a Send answers button (maintainer 2026-08-24:
-// "this needs to be structurally impossible… it represents a complete failure of frizz").
+// shimmering "Thinking…", above a live question card with a Send answers button (maintainer 2026-08-24).
 //
 // Fixing the derivations was necessary and not sufficient: a fix inside `pendingQuestion` leaves the
 // next signal free to re-open the same gap. Degrading the RUNTIME closes it structurally, because
@@ -391,21 +390,18 @@ function stampStoppableShells(shells: ThreadView["bgShells"], row: SessionRow): 
 // A thread is "awaiting background work" when it SAYS SO, naming what it waits on — not when frizz
 // notices it happens to have something running. That inference is what put the resting card on a thread
 // whose only background work was a dev server nobody ever tore down: true by the letter, useless as a
-// signal (maintainer 2026-08-14: "For it to be truly awaiting something, it needs to list it
-// explicitly").
+// signal (maintainer 2026-08-14).
 //
 // THE FENCE REGISTERS NOTHING. It is display-only, and its whole job is to let a worker come to rest
 // without being bumped for a handoff. A background shell already wakes its agent when it finishes — the
 // harness reports the completion and the transcript carries a `wake` boundary for it, which is the
 // hairline you see in chat — and a sub-agent's return re-invokes its parent. Frizz does not need to arm
 // anything for either, and an earlier version of this that did was solving a problem that does not
-// exist (maintainer 2026-08-14: "Any time a background shell completes, it should notify the agent…
-// Both subagents and background shells should be display-only here").
+// exist (maintainer 2026-08-14).
 //
 // SO THE CHECK IS AN INTEGRITY CHECK, not a registration lookup: every item named must correspond to
 // something this thread ACTUALLY has out right now — a running background shell, a running sub-agent, or
-// a parked PR watcher (maintainer 2026-08-14: "Make sure that the items therein correspond to actual
-// background shells or agents or watchers"). A name that matches nothing is not a park, and the thread
+// a parked PR watcher (maintainer 2026-08-14). A name that matches nothing is not a park, and the thread
 // queues exactly as it would have; a typo must never be a way to disappear from the board.
 //
 // A FIXED-PERIOD WAIT NEEDS NO SYNTAX EITHER. A worker that wants to wait ten minutes starts a
@@ -825,10 +821,7 @@ export function hasDeclaredWait(
 // A PR-watching thread is normally a VISIBLE queue handoff, and that is deliberate — a PR whose reviews may
 // never arrive must not silently vanish (2026-07-22). But CI running is a wait with a KNOWN TERMINAL
 // CONDITION, which review does not have, so it is the one case where hiding the card cannot lose
-// anything: the checks finish, and the thread comes straight back (maintainer 2026-08-14: "if there is a
-// GitHub watcher registered and the GitHub actions are still running, then that should remain in the
-// running active rail. Only if CI has failed or completed successfully should it show up back in the
-// queue").
+// anything: the checks finish, and the thread comes straight back (maintainer 2026-08-14).
 //
 // ALL of them, not any. With several PRs watched, one finishing is something the human can act on, so
 // the thread queues — the same all-or-nothing reading the declared park uses.
@@ -849,7 +842,7 @@ export function hasDeclaredWait(
 //
 // A GATED PR DOES NOT HOLD. Workflows at GitHub's "Approve and run" gate read `checks: "running"` —
 // correctly, nothing has settled — but nothing is moving either, and nothing will until a maintainer
-// presses the button. The poller wakes the worker with that fact (`kind: "ci", verdict: "gated"`) so it
+// presses the button. The poller wakes the worker with that fact (`kind, verdict: "gated"`) so it
 // can go and ask; holding the thread in the Running band meanwhile would hide, behind a spinner, the
 // one PR wait that never resolves on its own. `running === 0 && gated > 0` is the shape: at least one
 // live check run keeps the hold, because a run that is going will finish and requeue the thread.
@@ -887,8 +880,7 @@ function hasLiveOwnWork(tele: SessionTelemetry | undefined, registeredPrWatches:
     // worker left it running, it will re-invoke the thread on its own, and until it does there is
     // nothing for the human to do. That makes it eligible for the resting card and — the point of
     // counting it — for that card's event-snooze, which is now the ONE control for hiding a parked
-    // watcher (maintainer: "the user can just use the generic snooze card… now GitHub watchers can be
-    // included in the ranks of those").
+    // watcher (maintainer).
     hasParkedPrWatch(tele, registeredPrWatches),
   )
 }
@@ -997,7 +989,7 @@ function hasParkedExternalWait(tele: SessionTelemetry | undefined, _nowMs: numbe
 
 // Every wait the thread has out, synthesized as watch rows so the ops strip under the prompt box can
 // list them beside the sub-agents and background shells the worker also has running (maintainer
-// 2026-08-13: "showing the active watchers underneath the prompt box, similar to how subagents work").
+// 2026-08-13).
 //
 // DERIVED FROM THE FENCE, and as of 2026-08-14 that is the ONLY source — the `thread_watch` registry is
 // retired. A `prs:` entry becomes a github row and a `shells:` entry a shell row, read from exactly the
@@ -1146,8 +1138,7 @@ export function fenceWatchViews(
     // group, BackgroundOpsStrip under the prompt box), read straight off `subAgents` and needing no
     // declaration to appear — see hasDeclaredWait. A row here is a SHELL row by construction, so an agent
     // hint listed the same sub-agent a second time under "Background shells", named by its raw `toolu_…`
-    // id because resolveShell can find no shell behind it (maintainer 2026-08-26: "why are these
-    // background shells showing up in the awaiting block but not underneath the prompt box"). It came in
+    // id because resolveShell can find no shell behind it (maintainer 2026-08-26). It came in
     // with the `watch:` → `shells:`/`agents:` cutover (5e0baf54), which widened the filter to both new
     // kinds while the push below still emitted one kind.
     if (hint.kind !== "shell") continue
@@ -1354,8 +1345,7 @@ export function deriveNeedsYou(
   // THE SAME EXCUSAL FOR AN ANSWER. answerQuestions stores the answer and the scheduler delivers it a
   // beat later, so between the two the thread is at rest with no question left open — and it read as a
   // BARE REST: the card stayed in the queue wearing the at-rest ellipsis, for a thread the human had just
-  // set back to work (maintainer 2026-09-25: "it switches over … to the three-dot ellipses, but then it
-  // doesn't move the card from the queue into the running rail"). The human has responded; nothing here
+  // set back to work (maintainer 2026-09-25). The human has responded; nothing here
   // is theirs to do until the worker has read it.
   if (answerInFlight) return false
   // THE EVENT-SNOOZE, ON ANY REST (2026-10-19). It was honoured only inside the per-wait branches below,
@@ -1383,9 +1373,7 @@ export function deriveNeedsYou(
   // thread off mid-work, so it queues as a failed thread the human must see. This REVERSES the
   // excusal that lived here until 2026-08-31 ("keeps a limit event from dumping the entire running
   // fleet into the queue at once") — a fleet the limit killed showed up as calmly Snoozed hourglasses
-  // instead, which is the opposite of what a mass kill should look like (maintainer 2026-08-31: "they
-  // should have shown up in the queue, right, as blocked threads, as threads that had failed in some
-  // way"). Auto-resume still fires on the window reset (the scheduler reads the fault, not the queue),
+  // instead, which is the opposite of what a mass kill should look like (maintainer 2026-08-31). Auto-resume still fires on the window reset (the scheduler reads the fault, not the queue),
   // and delivering that continue — or any human follow-up — clears the fault (tailer), which is what
   // dequeues the card; merely viewing it never does. Ahead of hasParkedExternalWait on purpose: a
   // stale ```awaiting fence from the rest BEFORE the kill must not bury it. The operator's own snooze
@@ -1420,8 +1408,7 @@ export function deriveNeedsYou(
   // A top-level turn that came to rest while a dispatched SUB-AGENT is still running is EXCUSED from
   // the queue for exactly as long as that holds. The rail already shows it in the ACTIVE band (the
   // spinning rows above the rule — see ARCHITECTURE.md § Board nomenclature), and the two surfaces must
-  // not both claim it (maintainer 2026-08-01: "if something is listed as currently running, then it
-  // should never show up in the queue"). That invariant is what `groups.inActiveBand` is written
+  // not both claim it (maintainer 2026-08-01). That invariant is what `groups.inActiveBand` is written
   // against — it bands on `isActivelyRunning && !needsYou`, so this excusal is the ONLY thing that puts
   // a rested-with-live-work row in the Active band, and nothing can land there carrying a card.
   //
@@ -1433,8 +1420,7 @@ export function deriveNeedsYou(
   // and only `running` holds here, so a child that never returns stops excusing its parent.
   //
   // A BACKGROUND SHELL DOES NOT EXCUSE, and the round trip is worth recording. Shells joined this
-  // excusal on 2026-08-01 and left it again on 2026-08-04 (maintainer: "if a thread has rested and the
-  // only thing remaining is background shells, we should put it into the queue"). The difference from a
+  // excusal on 2026-08-01 and left it again on 2026-08-04 (maintainer). The difference from a
   // sub-agent is the same one the rail already draws: a child returns and re-invokes its parent within
   // seconds, so the thread is genuinely mid-flight and there is nothing for the human to do; a shell is
   // DETACHED — 26% of real launches are servers that never exit, and there is no staleness clock — so a
@@ -1487,8 +1473,7 @@ export function deriveNeedsYou(
   // so it fell straight past this line to the bare-rest handoff below, which never reads the snooze:
   // the click was recorded (bg_snooze_rested_at set), the card stayed in the queue, and the client —
   // reading `bgSnoozed` — un-hid the fence card above the still-showing resting card, so the same wait
-  // rendered twice on one queue card (maintainer 2026-08-25: "I already hit the snooze button… but it's
-  // still in the queue"). Checked against the registry, not the declaration: a fence naming a fired
+  // rendered twice on one queue card (maintainer 2026-08-25). Checked against the registry, not the declaration: a fence naming a fired
   // timer is a bare rest, and a bare rest is not snoozable.
   if (runtime !== "exited" && (hasLiveOwnWork(tele, registeredPrWatches) || hasParkedTimerWatch(tele, armedTimerIds))) return !bgSnoozeArmed(row)
   // Bare rest is itself the handoff. It remains queued until the human explicitly sends more work,
@@ -1516,13 +1501,12 @@ export function deriveNeedsYou(
 // the human takes it out again: by typing to it (`restFromAt`, the boundary an open question stands
 // across), by snoozing it or by settling a question (handoffStands). A later quiet park does not: a PR
 // watcher's wake for news the worker had already read made it re-park `status: watching`, and its "ready,
-// unmerged" handoff sat in Snoozed with green CI (reported 2026-10-27: "it looks green to me"). The thread
+// unmerged" handoff sat in Snoozed with green CI (reported 2026-10-27). The thread
 // falls through to rule 2 instead, so the card keeps its event-snooze.
 //
 // A PLAIN `status: needs_input` REPORT IS NOT HELD (2026-11-06). It was until then, and most reports said
 // "nothing needed from you right now": each one held every CI and shell park after it in the queue until
-// the human typed, so the queue filled with threads whose card showed only a wait on CI (maintainer: "I
-// thought we had a good solution to this, where the agent got to choose"). What a report asked the human
+// the human typed, so the queue filled with threads whose card showed only a wait on CI (maintainer). What a report asked the human
 // to read is the worker's to hand off again, and its contract says so; the board takes its newest
 // `status:` as the answer.
 //
@@ -1664,7 +1648,7 @@ export function deriveParkInCorrection(
 // retire the OTHER questions that stand beside it (shared isHumanTypedMessage). This rule can, since a
 // question still standing queues the thread by itself, ahead of this one. Without it, answering the
 // question a handoff asked set the worker off on the answer, and every quiet park of that new work put a
-// card with nothing on it back in the queue (reported 2026-11-06: "there's nothing actionable for me").
+// card with nothing on it back in the queue (reported 2026-11-06).
 //
 // Opening the thread does not count (router threadSeen: viewing a resting handoff never acknowledges it),
 // and nor does a wall-clock snooze, whose point is to bring the card back when it ends.
@@ -1776,9 +1760,7 @@ export function deriveAwaitingBackground(
 // WHICH BAND A REST OUT OF THE QUEUE SITS IN (2026-10-05) — ThreadView.waitStatus. deriveNeedsYou answers
 // only whether the human is needed, and "not needed" used to mean Running: the client read
 // `awaitingBackground` as motion, so a thread parked for a day on a CI watcher spun in the Running band
-// and counted as running work on the project rail (maintainer 2026-10-03: "This doesn't need input, but
-// that doesn't mean that it should be marked as currently active. It's just kind of like a watcher
-// thread"). Two answers, and the worker gives them in the fence's `status:` line:
+// and counted as running work on the project rail (maintainer 2026-10-03). Two answers, and the worker gives them in the fence's `status:` line:
 //
 //  - `working` — the wait finishes BY ITSELF: a benchmark, a test run, a sub-agent doing a job. Running,
 //    with a spinner. Believed only while something it names is actually MOVING — a live sub-agent, a
@@ -2365,8 +2347,7 @@ function sessionThreadView(
     createdAt: new Date(w.created_at).toISOString(),
     expiresAt: new Date(w.expires_at).toISOString(),
   }))
-  // …AND A LIVE REGISTRATION OUTRANKS IT (maintainer 2026-08-27: "done always gets trumped by a watcher
-  // or a question"). The registering verbs clear the row themselves (router: ask, addOwnWatch,
+  // …AND A LIVE REGISTRATION OUTRANKS IT (maintainer 2026-08-27). The registering verbs clear the row themselves (router: ask, addOwnWatch,
   // addOwnPrWatch, setOwnThreadTimer) and `done` refuses while any is live, so this is the belt to
   // those braces: whatever path leaves a done row beside an open question or an armed wait, the board
   // presents the wait, never a finished thread that is also asking or waiting.
@@ -3069,8 +3050,7 @@ export function createBoard(
     notifyPrimed = true
   }
 
-  // THE RUNNING BAND'S ORDER: when each thread last switched INTO it (maintainer 2026-10-23: "The most
-  // recent agent to switch back into the running status should be at the top of running").
+  // THE RUNNING BAND'S ORDER: when each thread last switched INTO it (maintainer 2026-10-23).
   //
   // No single transcript event is that switch. A thread enters the band on a human reply, on a wake
   // Frizz delivers, on a sub-agent's report waking a parked thread, on a fresh dispatch — and stays in
@@ -3258,8 +3238,7 @@ export function createBoard(
   // them. They are their own rail band, never part of the registered set — see foreignThreadView for
   // why they cannot be sorted into frizz's own bands at all.
   //
-  // RESTED ONLY, by explicit decision (maintainer 2026-08-19): "if something is currently running,
-  // then presumably the user already has that open in Claude Code." A spinning terminal session is one
+  // RESTED ONLY, by explicit decision (maintainer 2026-08-19). A spinning terminal session is one
   // the human is watching in the window it belongs to, so listing it here is noise at best and an
   // invitation to double-drive one transcript at worst. `turn === "idle"` is the tailer's own rest
   // reading and is the SAME derivation a registered row's rest uses, so the two can never disagree.

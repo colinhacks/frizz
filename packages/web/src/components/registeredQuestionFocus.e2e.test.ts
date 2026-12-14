@@ -2,8 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // Runtime coverage for "focusing the free-text box unselects the chosen option" on a REGISTERED
-// question (maintainer 2026-08-28: "Focusing the free text option is supposed to unselect the other
-// options"). The card's onFocus hands the producer its unchanged text and relies on THAT clearing the
+// question (maintainer 2026-08-28). The card's onFocus hands the producer its unchanged text and relies on THAT clearing the
 // pick; this producer wrote only the draft and left the chip lit beside a focused box. Skipped unless a
 // Vite URL serving the fixtures is provided (same pattern as the other *.e2e.test.ts here): start
 // `vite` in packages/web and set FRIZZ_REGISTERED_QUESTION_FOCUS_E2E_URL to its origin.

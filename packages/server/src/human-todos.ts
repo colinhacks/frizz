@@ -2,15 +2,13 @@ import { createHash } from "node:crypto"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
 import { detached } from "./detached-string.ts"
 
-// THE HUMAN'S TO-DO LIST (2026-11-09, maintainer: "a single, coherent, human-facing to-do list for the
-// entire session. That's maintained by Frizz").
+// THE HUMAN'S TO-DO LIST (2026-11-09, maintainer).
 //
 // Two sources, joined only when the board reads them:
 //
 //   · WHAT IS ON THE LIST is a pure fold over the transcript (HumanStep, carried in the tail state): every
 //     ```awaiting fence that handed the human `steps:` and that the thread really rested on. So nothing
-//     is registered, as `steps:` never was (maintainer 2026-10-03: "I don't think this requires
-//     persistently registering it"), and a worker gains no new verb.
+//     is registered, as `steps:` never was (maintainer 2026-10-03), and a worker gains no new verb.
 //   · WHAT IS TICKED is the one thing a transcript cannot hold: the thread_human_todo row, written the
 //     moment the box is clicked, so every surface and every device agree before anything is sent.
 //

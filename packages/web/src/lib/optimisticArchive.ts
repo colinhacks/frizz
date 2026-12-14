@@ -12,7 +12,7 @@ import { overlayEach, plainEntries } from "./steering.ts"
 // SIDEBAR had no such path: its bands are derived purely from board.threads, so the row sat in Rested
 // until the server's board delta arrived. Every millisecond the server took to answer was a
 // millisecond where the card was gone and the row was still there
-// (maintainer 2026-08-11: "often extreme delay in updating sidebar after clicking Mark as done").
+// (maintainer 2026-08-11).
 // Server latency is worth fixing on its own terms — and is, separately — but a rail that waits on a
 // round-trip to show a decision the operator already made is the wrong shape at ANY latency.
 //

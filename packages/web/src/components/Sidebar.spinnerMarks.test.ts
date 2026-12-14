@@ -5,9 +5,7 @@ import type { ThreadView } from "@frizz/shared"
 import { sessionIndicatorFor } from "./Sidebar.tsx"
 
 // THE SPINNER IS THE FRAME, THE MARK INSIDE SAYS WHAT IS ALIVE (2026-09-20). The maintainer's rule for
-// the Running band: "everything in the running rail should always have this spinner animation going —
-// an empty square if the thread is actively running, a blue dot if there's a background shell, a solid,
-// non-pulsing blue dot", and for a parent resting on its sub-agents "the three ellipses for the top-level
+// the Running band, and for a parent resting on its sub-agents "the three ellipses for the top-level
 // parent agent with the spinner, and then the sub-agents can have their own spinners". A PR wait joins
 // the family while its checks run (maintainer: it "should just stay in the running rail if it's actively
 // waiting on checks") and drops back to the static octocat once they settle.

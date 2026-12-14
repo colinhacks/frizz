@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // Runtime coverage for a REGISTERED `multi` over a LONG option list. The `ask` tool's option count
-// carried `.max(8)` until 2026-09-03 (maintainer: "allow arbitrary numbers of options"), so nothing past
+// carried `.max(8)` until 2026-09-03 (maintainer), so nothing past
 // eight had ever reached the card. Options are lettered, so past `Z.` they run into `AA.`. The
 // fixture's `?wide=1` is thirty options; this drives the real card end
 // to end — every chip toggled, the prompt box's Send, the payload the worker would receive — so the answer that

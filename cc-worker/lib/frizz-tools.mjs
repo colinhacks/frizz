@@ -717,8 +717,7 @@ const SECRET = {
 }
 
 // STEER (2026-10-09): one thread messaging ANOTHER thread — of the same project until 2026-10-26, of any
-// project this Frizz serves since (maintainer: "frizz threads need the ability to steer other frizz
-// threads regardless of project"). Claude Code's own
+// project this Frizz serves since (maintainer). Claude Code's own
 // cross-session `SendMessage` reaches a session only while its process is live, so a worker told to hand
 // its results to a resting thread had no tool for it, and went looking for the board's `followUp` route
 // to curl by hand — sixteen tool calls to find the route, the slug and the session id. This is that
@@ -1047,7 +1046,7 @@ const WORKTREE = {
 
 // RETIRED (2026-11-06): `frizzctl watch-command` is `frizzctl monitor` now. The two shared a table, an id and
 // a fence key, and for an hour on 2026-11-06 they were one command under this name with `--persistent`;
-// then the maintainer named it: "I want them to be called monitors. That's a better name." It stays in the
+// then the maintainer named it. It stays in the
 // tool list, in its place, as `ask` and `secret` do: a resumed worker keeps the contract it started with,
 // so it may still call this, and the refusal is the command to run instead.
 const WATCH_COMMAND_RETIRED =
@@ -1297,7 +1296,7 @@ const MODELS = {
 // WATCH_ISSUE rides at the END (2026-09-14), and SECRET, STEER, WATCH_COMMAND, MONITOR and THREADS after it: the tool list is
 // read by position in frizz-mcp.test.ts, and a worker's runtime reads it by name, so the order costs nothing and appending
 // breaks nothing.
-// TAKEOVER (2026-12-06, plans: "Continue in another agent"): this thread continuing ANOTHER thread of the
+// TAKEOVER (2026-12-06, plans): this thread continuing ANOTHER thread of the
 // project, one that stopped on its harness's usage limit, on this thread's own harness. The human starts
 // this thread and tells it to take the other over; this moves the other's work here. The server builds a
 // handoff digest of its transcript (no model), moves its live registrations to this thread, marks it done
@@ -2861,8 +2860,7 @@ function parseSpawnArgs(args, role) {
   // defaulted model (e.g. the project's cheap default) is exactly the bug this guards. `effort` is
   // optional everywhere: left out, Frizz passes none and the harness applies its own default (Claude
   // Code's or Codex's configured effort, else the model's). Frizz picks no effort for the caller
-  // (maintainer 2026-12-13, after agents copied `--effort high` from these examples onto half the board:
-  // "Should probably just let the harness handle the defaults to the extent possible").
+  // (maintainer 2026-12-13, after agents copied `--effort high` from these examples onto half the board).
   const rawModel = typeof args.model === "string" ? args.model.trim() : ""
   if (!rawModel) {
     const scope = role === "child" ? "the child's task" : "the new task's complexity"

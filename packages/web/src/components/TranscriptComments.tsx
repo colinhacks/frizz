@@ -352,9 +352,7 @@ const HOVER_CLOSE_MS = 180
 const FLASH_MS = 1600
 
 // THE CARD IS A NOTE IN THE MARGIN where the window has room for one: beside the passage, right of the
-// thread's column, over the artifacts rail when that is showing (maintainer 2026-11-18: "floating to the
-// right, if there's room for that, as a marginal note. It can go over the top of the artifact right
-// sidebar"). The pane's 720 column leaves the rail's 340 at 1440, room for the card; at 1280, and in the
+// thread's column, over the artifacts rail when that is showing (maintainer 2026-11-18). The pane's 720 column leaves the rail's 340 at 1440, room for the card; at 1280, and in the
 // drawer, the column runs to the window's edge, and the card opens under the passage instead.
 const CARD_WIDTH = 300
 const MARGIN_GAP = 16
@@ -1029,7 +1027,7 @@ function linesSubject(root: HTMLElement, draft: Draft, inCopy: boolean): Subject
 /**
  * THE CARD, one shape for a comment being written and one already left: its words in a box, and a footer
  * band under them. A comment's words are edited by clicking into them, with no Edit button (maintainer
- * 2026-11-18: "You should just be able to click into the box and start editing"), so the band holds
+ * 2026-11-18), so the band holds
  * Delete until the words change, and Cancel and Save once they have.
  */
 function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, onDirty, onEngage, touch = false }: {

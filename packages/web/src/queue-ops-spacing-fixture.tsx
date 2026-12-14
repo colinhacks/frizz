@@ -75,7 +75,7 @@ const thread = {
   // ?links=1 appends the saved-reference rows (ThreadLinks) under the live ones — the one adjacency
   // in which a File/Link row's box can be read against an AGENT/SHELL row's. Their rows shipped
   // with `py-0.5 leading-5` on top of the ops rows' bare inherited line box, 24px against 17.25px
-  // (maintainer 2026-09-11: "It should be the exact same spacing and padding"); this is where that
+  // (maintainer 2026-09-11); this is where that
   // is measured.
   links: new URLSearchParams(location.search).get("links") === "1" ? [
     { id: "lnk_file_a", kind: "file", label: "Structured restriction report", target: "/tmp/reports/structured-restriction.md" },

@@ -2,9 +2,7 @@ import type { TranscriptMessage, TranscriptPage } from "@frizz/shared"
 
 export type PaginatedTranscriptData = TranscriptPage & { historyLoaded?: boolean }
 
-// MESSAGES LESS THAN A MINUTE APART ARE ONE EVENT (maintainer 2026-11-23: "If a bunch of messages came
-// through in the span of a minute, then it should consider that one kind of user event … and then it
-// should keep reaching further back").
+// MESSAGES LESS THAN A MINUTE APART ARE ONE EVENT (maintainer 2026-11-23).
 export const BURST_GAP_MS = 60_000
 
 // The next click opens the window back to the previous projected user message, and then keeps going on

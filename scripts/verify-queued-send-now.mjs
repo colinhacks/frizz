@@ -2,9 +2,8 @@
 //
 // The ↑ grew beside whichever queued bubble was under the pointer, though it always sent the WHOLE
 // queue, and a message sent to the queue carried a "Queued until the agent rests · Send now · Take
-// back" line of its own. The maintainer (2026-10-15): "we definitely don't need the Send Now button under
-// every one of the messages . it applies to all three", and of the line: "I don't think we need the
-// little message that says 'Queued until the agent rests'". So: one Send now under the run, always
+// back" label. The revised design drops that explanation and puts
+// one Send now under the run, always
 // visible, that stops waiting one step at a time — a held run goes to the agent's next step
 // (`releaseOnly`), a queued steer is pushed through now.
 //

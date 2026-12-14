@@ -74,7 +74,7 @@ export function runtimeStatusRung({ thread, showWorking, registeredDone, restedC
  *  words into the resting card (lib/restatedFences restingCardFence), and those words must not go with the
  *  card when a rung above it takes the slot instead: a wall-clock snooze, a provider fault or error, a
  *  limit pause, a frozen ask, a turn running. Then the sign-off keeps its own card (pullfrog on
- *  colinhacks/frizz#166, 2026-12-02: "its body appears nowhere in the transcript").
+ *  colinhacks/frizz#166, 2026-12-02).
  *
  *  The ladder's own answer, not its conditions restated. The three inputs the shell does not have only
  *  decide rungs BELOW "resting" (`registeredDone`, `restedCard`) or between nothing and the provider error

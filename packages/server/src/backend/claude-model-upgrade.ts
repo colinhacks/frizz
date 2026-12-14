@@ -15,8 +15,7 @@ import { claudeBrokerRecordPath, liveBrokerRecord } from "./claude-broker-host.t
 // retireDaemon):
 //
 //  - the operator's one-click upgrade in the composer's model picker (router `upgradeThreadModel`);
-//  - on its own, at the first message after the thread's next COMPACTION (maintainer 2026-09-24: "we want
-//    to always upgrade to the latest model version on compaction"). A model switch always re-reads the
+//  - on its own, at the first message after the thread's next COMPACTION (maintainer 2026-09-24). A model switch always re-reads the
 //    whole context uncached — the prompt cache is per model — and a compaction is when that context is at
 //    its smallest. The switch waits for the thread to be AT REST: a compaction usually lands mid-turn, and
 //    retiring a process mid-turn kills the turn, its in-memory sub-agents and its shells. So it rides the

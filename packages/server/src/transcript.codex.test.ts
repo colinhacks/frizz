@@ -1634,8 +1634,7 @@ test("pageProjectedTranscript walks past frizz's own deliveries to the human's m
 // Codex thinks immediately before nearly every tool call (~1:1 across the corpus), and a turn's
 // reasoning steps COALESCE into one block positioned where the FIRST step appeared. Every later step
 // therefore pushes nothing — it appends upstream — so closing the open assistant message on it split
-// each batch into a column of "Ran 1 tool call" rows (maintainer 2026-09-04: "Tool call collapsing is
-// also totally broken"). Measured on a real 17-child orchestration rollout: 104 calls in 84 runs, 73
+// each batch into a column of "Ran 1 tool call" rows (maintainer 2026-09-04). Measured on a real 17-child orchestration rollout: 104 calls in 84 runs, 73
 // of them a single call.
 function codexThinkThenRun(pairs: number): string {
   const out: string[] = [JSON.stringify({ timestamp: "2026-09-04T18:47:27.000Z", type: "event_msg", payload: { type: "task_started" } })]

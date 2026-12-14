@@ -48,8 +48,8 @@ name: release
 # Now `stager` approves both packages with one code from one notification, and nothing here waits for
 # it: the run ends once both versions are staged. Until 2026-11-12 a `finish` job waited on a
 # `release-approval` environment for npm to serve both, and resuming it cost a Touch ID on every
-# approval for a job that published and tagged nothing (maintainer: "I thought the whole point of
-# Stager is that it can resume those runs on its own"). `stager await` and the releaser, before it
+# approval for a job that published and tagged nothing.
+# `stager await` and the releaser, before it
 # tags, are what check that npm serves both.
 #
 # A REVIEWER GATES EVERY RUN (2026-11-05). `npm-publish` requires an approval from `colinhacks`, so a

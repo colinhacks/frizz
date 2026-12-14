@@ -75,8 +75,7 @@ test("a breadcrumb leads; the icons are right-justified with settings in the cor
 })
 
 test("the crumb names the project, not owner/repo — and no owner/repo is pinned to the right any more", () => {
-  // Maintainer 2026-10-26: "drop the owner/repo to the top right of the sidebar promptbox. instead make it
-  // <homeicon> / <breadcrumb dropdown>". The way to the repo moved into the crumb's menu.
+  // Maintainer 2026-10-26. The way to the repo moved into the crumb's menu.
   const html = render("colinhacks/frizz", { projectName: "frizz" })
   assert.match(html, /aria-label="frizz: switch project"/)
   assert.match(html, /<span class="min-w-0 truncate">frizz<\/span>/)
@@ -115,8 +114,7 @@ test("the connection dot stays gone", () => {
 test("a repo with no git remote shows its directory name, not the loading skeleton", () => {
   // The bug this fixes: `projectLabel` falls back to the directory basename with no origin remote, the
   // client folded that into "unavailable", and unavailable draws the cold placeholder — forever,
-  // because nothing was ever going to resolve (maintainer 2026-08-19: "it just shows a skeleton
-  // forever").
+  // because nothing was ever going to resolve (maintainer 2026-08-19).
   const html = render("scratch-pad")
 
   assert.match(html, /data-project-identity-state="local"/)
@@ -138,8 +136,7 @@ test("a cold board still reserves the crumb's measure, and says it is loading", 
 
 test("the Console's row is the house and the icons, with no crumb: the project chip rides in the prompt box", () => {
   // The chip stood in this row from 2026-11-06, alone and then after the house, until it moved into the
-  // prompt box's strip (maintainer 2026-11-15: "the project dropdown in the 'All projects' view needs to be
-  // inside the sidebar prompt box"). consoleProjectChip.e2e.test.ts pins where it went.
+  // prompt box's strip (maintainer 2026-11-15). consoleProjectChip.e2e.test.ts pins where it went.
   const html = render("colinhacks/frizz", { onConsole: true })
   const home = html.indexOf('aria-label="Projects"')
   assert.ok(home >= 0 && home < html.indexOf('aria-label="Settings"'), "the house leads, the icons follow")

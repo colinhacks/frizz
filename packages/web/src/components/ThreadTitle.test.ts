@@ -9,8 +9,7 @@ import { TooltipProvider } from "./Tooltip.tsx"
 
 // ThreadTitle is the ONE title element both the drawer header and the queue card render, so this is
 // where the manual-rename affordance is pinned. The queue card used to render its own plain div with
-// only the AI refresh mark beside it (maintainer 2026-09-13: "It only lets me rename. I should be able
-// to click on it to retitle it.").
+// only the AI refresh mark beside it (maintainer 2026-09-13).
 
 const base = { kind: "session", backend: "claude", title: "A worker", status: "active", runtime: "running", subAgents: [] } as unknown as ThreadView
 

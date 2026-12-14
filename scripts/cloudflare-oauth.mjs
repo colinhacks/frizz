@@ -10,8 +10,7 @@
 //
 // WHY OAUTH. Everything that mints the CI tokens needs Account API Tokens Write, and Cloudflare refuses
 // that permission on a token made through its API. Until 2026-11-09 the only other source was a token
-// the maintainer made by hand in the dashboard for each deploy, and pasted (maintainer: "That's so
-// annoying to me"). A consent screen gives the same permission for one sitting with one click.
+// the maintainer made by hand in the dashboard for each deploy, and pasted (maintainer). A consent screen gives the same permission for one sitting with one click.
 //
 // WHAT THIS MUST NOT BECOME. Whatever can mint a deploy token has code execution on every board behind
 // the relay (the 2026-09 chain), so:

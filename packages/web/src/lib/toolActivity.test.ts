@@ -147,9 +147,7 @@ test("an orphaned codex poll folds into the run while a real detached job keeps 
   assert.deepEqual(compact[0].message.tools.map((call) => call.name), ["Read", "Wait", "Poll process", "Grep"])
 })
 
-// Maintainer 2026-10-03: "we should stop having special rendering where we display screenshots in the
-// read tool … No images or screenshots are visible unless you make them visible to the user with the
-// light box". A picture a tool RETURNED is the worker looking, so it folds like any other call.
+// Maintainer 2026-10-03. A picture a tool RETURNED is the worker looking, so it folds like any other call.
 test("a call whose result is a picture folds into the run like any other call", () => {
   // An image Read: the harness returns the picture as the WHOLE result, so there is no excerpt text —
   // `outputImage` is the only signal that this Read is a screenshot rather than a source file.
@@ -729,8 +727,7 @@ test("a queued steer is transparent to the run it sits inside", () => {
   // The bubble is pinned to the BOTTOM of the pane and never drawn inline, so nothing visible separates
   // the calls either side of it. It used to end the run anyway: the calls above stranded into a settled
   // `Ran N tool calls` digest, and the thought below — the next turn's opening pause — found no run to
-  // fold into and took a row of its own (maintainer 2026-08-01: "I thought we'd dropped the 'thought for
-  // the x seconds' thing entirely").
+  // fold into and took a row of its own (maintainer 2026-08-01).
   const steer: ChatMessage = {
     sourceId: "steer", role: "user", queued: true,
     text: "So we still require TMUX?", tools: [], parts: [],
@@ -825,8 +822,7 @@ test("a retired background op never becomes the live gerund", () => {
 // A background shell's card is the reader's handle on a process that outlives the batch — and only that.
 // Once its terminal <task-notification> has landed the card drew no mark and read `done · 20s` exactly like
 // a foreground Bash, yet still stood alone between two digests: `Ran 43 tool calls` / the card / `Ran 1
-// tool call`, with nothing on it saying why (maintainer 2026-09-12: "why this random uncollapsed bash
-// call??", then "Fold it once finished"). The completion wake divider is the visible record of the run.
+// tool call`, with nothing on it saying why (maintainer 2026-09-12). The completion wake divider is the visible record of the run.
 test("a background shell keeps its own card while it runs and folds into the run once finished", () => {
   const shell = (status: TranscriptToolCall["status"]) =>
     tool("Bash", { command: "cargo check", desc: "Type-checking the standalone phantom eval tool", backgroundState: "background", status })

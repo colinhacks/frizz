@@ -93,8 +93,7 @@ test("a PR fence with a co-declared timer backstop also wears GitHub's mark", ()
 // grammar names LIVE THINGS, so the glyph says which SHAPE is being waited on — the shell's blue dot for
 // the thread's own background work, GitHub's octocat for a PR — and the hourglass is for the parks
 // whose subject is an instant the WORKER set: a TIMER. The human's own snooze is an instant too, but
-// it is THEIR park, and since 2026-09-19 it wears the alarm clock (maintainer: "something that's
-// snoozed … an icon that's like Zs, or an alarm clock"). What they all still share is that none may
+// it is THEIR park, and since 2026-09-19 it wears the alarm clock (maintainer). What they all still share is that none may
 // borrow GitHub's mark, which is the confusion this file exists to prevent.
 //
 // The timer park drew lucide's Clock from 2026-08-15 until 2026-09-07, when a QUEUED wait on a timer
@@ -102,8 +101,7 @@ test("a PR fence with a co-declared timer backstop also wears GitHub's mark", ()
 // one had to match it — one wait, one mark, whichever band the row sits in, the same rule the octocat
 // follows. The shell arm drew lucide's CircleDashed until 2026-08-31, when it became `shellDot` — the
 // SAME mark the undimmed Active row wears while resting on that shell, because the running shell is one
-// fact and the park is only how the row is presented (maintainer: "we use blue dots to represent
-// background shells"). It is a class, not an svg, so it is matched on the class rather than a lucide
+// fact and the park is only how the row is presented (maintainer). It is a class, not an svg, so it is matched on the class rather than a lucide
 // icon name.
 test("each park wears its own shape, and none of them borrows GitHub's mark", () => {
   const cases = [
@@ -189,8 +187,7 @@ test("an activity-snoozed rest with nothing running wears the alarm clock, not t
 // ── the 2026-09-04 widening: the octocat belongs to the WAIT, not to the Snoozed band ───────────────
 //
 // Everything above tests a PARKED row, because until now the Snoozed band was the only place GitHub's
-// mark could appear at all. That was the bug the maintainer reported: "it's kind of weird that this only
-// shows up on a snoozed card … the GitHub icon should show up anytime that an agent is awaiting a PR".
+// mark could appear at all. That was the bug the maintainer reported.
 // These pin the two shapes that used to miss it.
 
 const armedWatch = (target: string) => [{

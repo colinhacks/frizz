@@ -168,8 +168,7 @@ export function splitQuestionBlocks(text: string): MessageSegment[] {
 // A card that cannot be answered and shows front matter is the worst of the three, so all of them are now
 // the code block: the worker's own bytes, plainly not a card, until its corrected fence lands. Since
 // 2026-11-04 it is neither: the page draws its question as far as it reads, greyed, under the reader's
-// reason (`invalidFence`), like a fence the server refused — the maintainer, the same day: "I don't want
-// questions to be showing up as plain YAML". Only a fence with no `question:` line has nothing to draw,
+// reason (`invalidFence`), like a fence the server refused. Only a fence with no `question:` line has nothing to draw,
 // and its bytes then sit collapsed under the reason.
 
 /** A message's segments under the grammar its thread speaks. `fenceGrammar` false (a legacy thread, or a
@@ -407,8 +406,7 @@ export interface ParsedQuestion {
   // Block markdown belonging to ONE option, parallel to `options`, rendered INSIDE that option's chip,
   // ALWAYS — a multi-line description, a diff, a mockup, the message that would actually be posted.
   // Until 2026-09-01 this was `optionPreviews`, revealed only once the option was PICKED — which put
-  // the detail that should inform a choice after the choice (maintainer: "you should just be rendering
-  // it as part of the answer before I click on it"). Only a REGISTERED question
+  // the detail that should inform a choice after the choice (maintainer). Only a REGISTERED question
   // (lib/registeredQuestion.ts) carries these: a fence's options are one-liners by grammar, and a
   // native tool call has no such field. Absent for the other two producers, so the card is unchanged there.
   optionBodies?: (string | undefined)[]

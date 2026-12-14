@@ -160,7 +160,7 @@ export function formatAutoSnoozedUntil(until: string, nowMs = Date.now()): strin
 // it parks a rested thread until its next rest — the resting card's event-snooze, offered on any thread
 // — and sits at the bottom of the clock times, under the same alarm clock. Where nothing but a person
 // could end that park the row is GREYED OUT, and the reason is a hover, not a label (same maintainer,
-// same day: "should just show up when you hover over it. It should just be grayed out").
+// same day).
 
 export type ActivitySnoozeRow = { enabled: true } | { enabled: false; reason: string }
 

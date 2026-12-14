@@ -1,7 +1,6 @@
 // THE LAYOUT TIMELINE — every distinct arrangement a thread page paints around one moment, with the event
 // that committed each, on one clock. Built to answer "why does this jump around?" (maintainer 2026-10-13,
-// over a one-second recording of pressing Done: "Look at all the layout shift that happens in this
-// clip … figure out whatever it takes to gauge why").
+// over a one-second recording of pressing Done).
 //
 // The ideal around any send, steer or rest is ONE geometry change per piece of new content, and no state
 // that exists only in between. Every extra state is a defect with a cause, and this prints the cause's

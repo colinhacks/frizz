@@ -12,7 +12,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false 
 // ships in TWO stacks and any glyph measured beside it has to be checked in both. index.html applies
 // the stored value before first paint; a fixture that skips it silently renders the mono default, which
 // is how a chevron measured at a 0.00px residual here still rode high in a maintainer's sans window
-// (2026-08-05: "this is awful"). `?font=sans` selects the other one.
+// (2026-08-05). `?font=sans` selects the other one.
 document.documentElement.dataset.font =
   new URLSearchParams(location.search).get("font") === "sans" ? "sans" : "mono"
 

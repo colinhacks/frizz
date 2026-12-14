@@ -5,8 +5,7 @@
 // A worker can ask the same question twice at one rest: register it with `ask` (a row, the durable
 // form) and then, at sign-off, write it again as a ```question fence because the contract says the
 // fence is the handback. Both producers reach QuestionBlockCard, so the transcript drew the question
-// twice, back to back, on the thread page and the queue card (maintainer 2026-08-28: "Same question
-// showing up twice in a row" — a release go/no-go registered at 10:11 and re-fenced at 10:11 with
+// twice, back to back, on the thread page and the queue card (maintainer 2026-08-28 — a release go/no-go registered at 10:11 and re-fenced at 10:11 with
 // "(also on the board as a card)" appended, after two PR-watcher wakes had buried the first fence).
 //
 // The REGISTERED card is the one that survives, and it is not a coin toss: answering it settles the
@@ -47,8 +46,7 @@ function isTurn(m: AnchorMessage): boolean {
  *  it again, and that fence must fold and place exactly as one at the asking rest does. Until
  *  2026-08-28 only the asking rest saw it, so a placement marker in a later handoff drew nothing and the
  *  card fell back to its anchor — a rest above the queue card's window, which pinned it at the very top
- *  of the card while the handoff below spoke of it as if it sat right there (maintainer: "why is the
- *  question showing up above my last message?"). A group anchored above the loaded window (-1) stands at
+ *  of the card while the handoff below spoke of it as if it sat right there (maintainer). A group anchored above the loaded window (-1) stands at
  *  every loaded message: its rest is off the page, and everything on the page is later. Human turns map
  *  to nothing — a wake carries no fence of the worker's. */
 export function registeredStandingAt<Q extends { askedAt: string }>(
@@ -116,8 +114,7 @@ export function fenceRestatesRegistered(
 // in its slot, so a worker can couch a question inside its own handoff — the setup above it, the card,
 // then what happens either way — instead of every card landing at the tail of the rest.
 //
-// It has been in and out once. Built 2026-08-28 (maintainer: "it's kind of nice that they can couch a
-// registered question within some copy"), it placed the rest's WHOLE group at the first standing fence,
+// It has been in and out once. Built 2026-08-28 (maintainer), it placed the rest's WHOLE group at the first standing fence,
 // with a text-match fallback for a worker that re-fenced the question in prose. Retired 2026-08-30 on
 // usage data (15 of 17 real markers sat at the tail, where the card lands with no marker at all). Back
 // on 2026-09-11 for a different reason than couching: the free-form ```question fence — a question
@@ -125,9 +122,7 @@ export function fenceRestatesRegistered(
 // because a fence's answer is bytes in a later message that nothing tracks, and settling one means
 // guessing (PR #33, declined). The marker is the ONE fence a worker still writes, and it is safe
 // precisely because it names a ROW: the row is open or answered, and nothing about the fence is ever
-// inferred (maintainer 2026-09-11: "a version of the question fence that just contains a reference to
-// a specific registered question. Any question identifier that doesn't show up inside one of these
-// question reference fences can just show up at the end").
+// inferred (maintainer 2026-09-11).
 //
 // PLACEMENT IS PER QUESTION, BY ID, AND NOTHING ELSE. One marker places exactly the question it names;
 // a rest's other questions render at the anchor as they always did; a marker naming an id that is not
@@ -257,9 +252,7 @@ export function markerIdsIn(text: string): string[] {
  *
  *  THE HOME IS NOT THE ONLY LIVE CARD (2026-11-14). Every fence naming an open question draws it live and
  *  answerable, all sharing one answer (ChatView's question-fence path): a later sign-off naming it again
- *  says it is still open, which is no reason to grey it where it was asked (maintainer 2026-11-14: "There's
- *  no reason to automatically gray out a question just because it's been reiterated by a later sign-off
- *  message"). From 2026-11-06 to then, every naming but this one drew a greyed read-only copy. What the
+ *  says it is still open, which is no reason to grey it where it was asked (maintainer 2026-11-14). From 2026-11-06 to then, every naming but this one drew a greyed read-only copy. What the
  *  home still decides: the message a fold never hides (lib/stretchFolds is the net under a sign-off that
  *  forgot a question), the rest whose stack carries the Send where no prompt box sends, and that the card
  *  leaves its anchor group.
@@ -268,7 +261,7 @@ export function markerIdsIn(text: string): string[] {
  *  it names every open question (scheduler SOURCE 18 refuses one that does not), and the board folds
  *  everything since the human's last message behind one row except that sign-off (lib/stretchFolds). So it
  *  is the card the human reads, and an earlier naming in the same stretch is folded away (maintainer
- *  2026-11-11: "That way, there's only one copy of each question"). A naming that is no sign-off
+ *  2026-11-11). A naming that is no sign-off
  *  (narration mid-turn) never takes the home from one that is. Since 2026-11-16 every sign-off of the
  *  stretch stays in view and adds to the one before it, so a question is named once per human message and
  *  its home is, in practice, the sign-off that asked it.
@@ -279,13 +272,10 @@ export function markerIdsIn(text: string): string[] {
  *  it before the human read any of it, and it rested again on a two-line note re-listing all six as `id:`
  *  references (the maintainer's own instructions ask for every open question at every rest). Every card
  *  left the write-up for the foot of that note, stacked with no lead-in, and the write-up drew read-only
- *  copies in its slots (maintainer 2026-11-09: "I had a perfect write-up with a bunch of nicely
- *  interleaved questions … then it just kind of tacked all those same questions on at the end, in no
- *  particular order and with no preamble or lead-up"). The first fix kept the card in the FIRST message of
+ *  copies in its slots (maintainer 2026-11-09). The first fix kept the card in the FIRST message of
  *  that stretch and greyed every later naming, and the next day a triage thread that re-listed one open
  *  question in each of a dozen reports showed it greyed in the newest one, twelve hours below its live
- *  card (maintainer 2026-11-10: "That question is grayed out. But I haven't sent any messages in the
- *  meantime"). From 2026-11-10 it was live in every message of the stretch naming it, which drew each
+ *  card (maintainer 2026-11-10). From 2026-11-10 it was live in every message of the stretch naming it, which drew each
  *  re-listing as another live card; 2026-11-11 answered both reports at the source instead — the re-listing
  *  is refused, and the newest sign-off is complete and the only message of the stretch left unfolded. */
 export interface StretchSignOffOpts {

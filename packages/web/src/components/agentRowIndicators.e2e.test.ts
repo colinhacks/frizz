@@ -103,8 +103,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     // the left of the word Agent"), so the absence is pinned as hard as the presence.
     //
     // A static "finished" glyph filled that slot for exactly one commit and was removed (maintainer
-    // 2026-08-01: "remove the status indicator entirely for a sub-agent or background shell that has
-    // completed"). Worth keeping straight, because it is the obvious thing to reach for again: the whole
+    // 2026-08-01). Worth keeping straight, because it is the obvious thing to reach for again: the whole
     // column means "something is alive behind this row", so marking finished rows put a glyph on nearly
     // every row of a scrolled transcript while saying nothing the runtime reading did not already say.
     // The chevron is last on the right on every row.
@@ -122,7 +121,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
 
     // The profile LEADS the reading on every row that has a child record, resolved to model+effort
     // (`opus › high`) — the maintainer put it back on 2026-08-27 after `subagent_type` stopped carrying
-    // the model: "subagent dispatch cards should always show effort & model visible" (8b819995). What is
+    // the model (8b819995). What is
     // still banned is the RAW shape it used to wear: the `frizz:opus-high` slug, and the bracketed tag.
     for (const row of rows) assert.doesNotMatch(row.text, /frizz:|\[.*\]/)
 
@@ -131,8 +130,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     // palette of exactly TWO tones — quiet for every nominal or interrupted outcome, the failure red for a
     // real failure. It shipped as two renderers picked by whether a live child record survived, which put
     // two typographic systems, four saturations, two duration formatters and two separators in one column
-    // of eight (maintainer 2026-07-29: "a bizarre mix of font sizes, color saturations, and
-    // capitalization"). These two assertions are that complaint, made mechanical.
+    // of eight (maintainer 2026-07-29). These two assertions are that complaint, made mechanical.
     // Over the rows that HAVE a reading — a row reporting nothing has no treatment to be consistent with.
     const readingRows = rows.filter((row) => row.hasReading)
     assert.equal(readingRows.length, rows.length - 1, "exactly one row (the untracked pending dispatch) reports nothing")
@@ -170,7 +168,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     // never the harness's raw `agentStatus` enum, and the two outcomes are TONED APART:
     //   • a STOPPED child (interrupted / timed out) is not an error, so it reads at the quiet weight of
     //     every other reading on the row. It shipped in blood-red as "killed 10m" beside its neighbours'
-    //     "done · 9ms" (maintainer: "this is way too scary looking") — hence both halves are pinned;
+    //     "done · 9ms" (maintainer) — hence both halves are pinned;
     //   • a FAILED child keeps the red the tool cards use for a real failure.
     assert.equal(rows[4].indicators, 0)
     assert.equal(rows[4].rightText, "sonnet › Medium stopped · 41m")
@@ -217,9 +215,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
 
 // ONE LIVENESS COLUMN. A background SHELL card says the same thing a dispatch card says — something is
 // alive behind this row — so it must say it in the same PLACE: the mark leading the header, not stranded
-// in the right-hand reading at the opposite edge of an otherwise identical card (maintainer 2026-07-30:
-// "the blue indicator for a background bash tool is still on the right instead of on the left … its
-// rendering should align with the agent tool call component"). The geometry is asserted AGAINST the agent
+// in the right-hand reading at the opposite edge of an otherwise identical card (maintainer 2026-07-30). The geometry is asserted AGAINST the agent
 // rows rather than against literals, because "aligned" is a relationship: if either card's slot moves,
 // the two must move together or this fails.
 // The fixture starts the fresh call 15s in the FUTURE (`?freshAgeMs=-15000`) and
@@ -296,8 +292,7 @@ test("a background shell card marks its liveness in the same slot as a dispatch 
     // running — two detached, plus the FOREGROUND command that has been going long enough to earn the
     // mark. Rows 4-7 have nothing LIVE to show (a call issued a moment ago, two resolved foreground ones,
     // and a resolved BACKGROUND task) and render NO slot: this column means "something is alive behind
-    // this row", so a finished op belongs out of it entirely (maintainer 2026-08-01: "remove the status
-    // indicator entirely for a sub-agent or background shell that has completed"). Detachment does not
+    // this row", so a finished op belongs out of it entirely (maintainer 2026-08-01). Detachment does not
     // earn a mark; being ALIVE does. An empty reservation is the defect the dispatch card already had to
     // unlearn, and it stays unlearned here.
     const MARKED = 4

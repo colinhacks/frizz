@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url"
 import test from "node:test"
 import ts from "typescript"
 
-// EVERY CONTROL THAT TAKES THE PAGE SOMEWHERE IS A REAL LINK (AppLink.tsx has the rule and the maintainer's
-// words). A `<button>` that opens a thread moves the address bar as a link would, but ⌘-click, middle-click
+// EVERY CONTROL THAT TAKES THE PAGE SOMEWHERE IS A REAL LINK (AppLink.tsx has the rule and maintainer
+// review). A `<button>` that opens a thread moves the address bar as a link would, but ⌘-click, middle-click
 // and Open in new tab do nothing on it: the sidebar's rows were buttons, and ⌘-clicking one opened nothing
 // once the row's ⤢ door, the one real link on it, was removed (2026-12-07).
 //

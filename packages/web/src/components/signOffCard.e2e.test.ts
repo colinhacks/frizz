@@ -4,8 +4,7 @@ import { execFileSync } from "node:child_process"
 import test from "node:test"
 
 // EVERY SIGN-OFF STAYS ON SCREEN WHERE A QUEUED THREAD OPENS, AND THE NEWEST KEEPS ITS CARD (maintainer
-// 2026-11-06: "I'll open up a card, and it'll say that 7 rounds have passed … There's clearly one big message
-// that was intended for the user to consume, but afterwards, two PR reviews came in"). A worker hands off
+// 2026-11-06). A worker hands off
 // `status: needs_input`, is woken by CI and hands off again, then is woken by a review and by CI and parks
 // quietly each time. The server marks the messages each rest signed off on (server sign-offs.ts), and since
 // 2026-11-16 every sign-off since the human last spoke stays in view (lib/signOffs stretchSignOffs). Only

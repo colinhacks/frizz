@@ -5,10 +5,8 @@
 // parks, earlier sign-offs the newest one replaced — is how the worker got there. The queue card drew it
 // that way (`lib/queueCollapse`, an elision hairline per round), and the one-thread pane that replaced the
 // card on 2026-11-09 drew the thread view, which never had a fold: a reylo thread on 0.15.51 showed ~25
-// status lines, 6 park fences and 7 wakes above its one sign-off (maintainer 2026-11-11: "So many rounds
-// that weren't collapsed"). The maintainer then chose the card's look over a first rewrite that folded the
-// first message too (2026-11-12: "we always showed the very first text message that it gave after a user
-// steer, and then the collapsed hairline, and then the sign-off").
+// status lines, 6 park fences and 7 wakes above its one sign-off (maintainer 2026-11-11). The maintainer then chose the card's look over a first rewrite that folded the
+// first message too (2026-11-12).
 //
 // So every STRETCH — from a human turn (lib/messagePresentation isHumanTurn) to the next — that has a
 // sign-off keeps its LEAD (the worker's first message with words in it) and its sign-offs, and folds the

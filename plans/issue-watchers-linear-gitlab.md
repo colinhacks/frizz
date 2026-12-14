@@ -1,6 +1,6 @@
 # Watchers beyond GitHub — what Linear and GitLab would take
 
-Status: assessment, written 2026-09-14 alongside the GitHub issue watcher (`mcp__frizz__watch_issue`, commit `7a274712` and the follow-ups on `main`). Nothing here is built. The maintainer's framing: "a similar structure where we require the user to be signed in to their respective CLIs."
+Status: assessment, written 2026-09-14 alongside the GitHub issue watcher (`mcp__frizz__watch_issue`, commit `7a274712` and the follow-ups on `main`). Nothing here is built.
 
 ## What a watcher is made of today
 

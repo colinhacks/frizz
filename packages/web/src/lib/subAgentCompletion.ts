@@ -7,9 +7,7 @@ import { formatFixedDuration } from "./durationLabels.ts"
 // the completion <task-notification> landed, flagged `agentCompletion` (see shared TranscriptToolCall
 // and server transcript.ts completionEvents). That copy used to render as a second AgentBlock card,
 // byte-identical to the launch card up-thread and indistinguishable from every other card around it.
-// The maintainer's ruling (2026-07-27): "a background shell coming to rest or terminating renders in a
-// totally different way from an agent finishing … converge on the format … we use currently for
-// background shells resting, because it's more visually distinct in a big sea of tool call blocks."
+// The maintainer's ruling (2026-07-27)
 //
 // So it now draws the SAME centred wake divider a background shell's completion draws. This module
 // holds the two decisions that rendering rests on — which messages are markers, and what the label
@@ -48,7 +46,7 @@ export function agentCompletionCall(m: CompletionMessageLike): TranscriptToolCal
 // which is why the server files a killed dispatch under the tool status "cancelled", not "failed"
 // (transcript.ts). This map exists because the AgentBlock header duplicated the ternary and drifted:
 // it shipped a blood-red "killed 10m" beside its neighbours' quiet "done · 9 ms" (maintainer
-// 2026-07-29: "this is way too scary looking"). One source, so it cannot drift again.
+// 2026-07-29). One source, so it cannot drift again.
 export const AGENT_OUTCOME_VERB: Record<NonNullable<TranscriptToolCall["agentStatus"]>, string> = {
   completed: "finished",
   killed: "stopped",

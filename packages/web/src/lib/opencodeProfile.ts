@@ -6,14 +6,12 @@ import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "
 // each model has its own reasoning levels ("variants": `minimal`, `xhigh`, `none`), which line up with
 // neither each other nor the menu's effort columns. So the group is a DROPDOWN group: the desktop menu
 // draws a model dropdown and an effort dropdown under the OpenCode heading, and the phone's sheet lists
-// the models as rows with each one's levels as its effort chips (maintainer 2026-11-09: "For opencode, it
-// should be a dropdown because opencode obviously supports many models and many effort levels"). A
+// the models as rows with each one's levels as its effort chips (maintainer 2026-11-09). A
 // separate model pill stood to the right of the trigger until then, where it read as the effort or the
 // permission.
 //
 // The trigger reads "OpenCode" and then the model name in the edition ink, the way a Claude trigger reads
-// "Opus" and then "5.5" (maintainer, same day: "Let's have OpenCode be in that chip as well, kind of in
-// the same way that we have Opus, but then the whole model name is in that lighter gray font"). The bare
+// "Opus" and then "5.5" (maintainer, same day). The bare
 // `opencode:` is OpenCode's own configured model; it has no "Default" row, because the list shows that
 // model by name and checks it ("what is the point of having the word 'default' in that dropdown").
 //

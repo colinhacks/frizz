@@ -168,8 +168,7 @@ test("a question takes as many options as the choice has, and a multi answer may
   const h = harness()
   try {
     h.storage.upsertSession(row("t"))
-    // The option count carried `.max(8)` until 2026-09-03 (maintainer: "allow arbitrary numbers of
-    // options"). Forty is past every cap that ever sat here, and past the 26 the card letters `A.`–`Z.`,
+    // The option count carried `.max(8)` until 2026-09-03 (maintainer). Forty is past every cap that ever sat here, and past the 26 the card letters `A.`–`Z.`,
     // so this pins the RPC schema (the zod boundary, which the handler calls above skip), the row, and
     // the answer that picks the whole list — `chosen` carried the same cap and had to go with it.
     const labels = Array.from({ length: 40 }, (_, i) => `Finding ${i + 1}`)
@@ -575,8 +574,7 @@ test("turning the Goal OFF cancels nothing — the human is back, and back to an
   } finally { h.close() }
 })
 
-// READING THE OPEN SET WITHOUT MUTATING ANYTHING (maintainer 2026-08-28: "Is there a way for the agent
-// to read out the current set of watchers and questions?"). It could not: `ask` returns the open set but
+// READING THE OPEN SET WITHOUT MUTATING ANYTHING (maintainer 2026-08-28). It could not: `ask` returns the open set but
 // registers another question, and `unask` returns it but withdraws one — so the ids that block `done`,
 // and the id a ```question fence needs to PLACE a question in the handoff, were reachable only through a
 // mutation. `listOwnThreadActivity` is the read, and it is the same procedure that hands back the ids of

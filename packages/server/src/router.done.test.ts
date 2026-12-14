@@ -156,8 +156,7 @@ test("an unregistered thread is an error, not a silently recorded completion", a
   } finally { h.close() }
 })
 
-// A REGISTRATION TRUMPS A DONE (maintainer 2026-08-27: "done always gets trumped by a watcher or a
-// question"). The gate stops a done landing on a live registration; these pin the other direction —
+// A REGISTRATION TRUMPS A DONE (maintainer 2026-08-27). The gate stops a done landing on a live registration; these pin the other direction —
 // a registration landing on a recorded done unmarks it, at the verb, so the board can never hold a
 // finished thread that is also asking or waiting.
 test("a question registered after a done clears the done", async () => {

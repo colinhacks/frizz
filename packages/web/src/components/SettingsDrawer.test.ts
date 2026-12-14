@@ -79,8 +79,7 @@ test("the drawer no longer duplicates the composer's controls or offers vestigia
 // The drawer holds only machine and browser preferences. A setting that belongs to a project or to
 // one runtime is edited where it applies, and nowhere else: the runtime fields behind the gear on
 // their band in the model picker, the triage prompt behind the gear in the GitHub picker's header
-// (maintainer 2026-09-19: "the whole point of moving these settings to other places is that we don't
-// need to have them in the drawer anymore, so yeah, you can drop the tab switcher").
+// (maintainer 2026-09-19).
 test("the drawer is one untabbed list of interface preferences, with no project or runtime settings", () => {
   // (The note above the component NAMES the retired tab in prose; what must be gone is the markup.)
   assert.doesNotMatch(source, /role="tab(?:list)?"|SettingsTabs|label: "(?:Project|Frizz) settings"/)
@@ -104,7 +103,7 @@ test("the drawer is one untabbed list of interface preferences, with no project 
 
 // Both in-context panels open off THE APP'S settings gear — lucide `Settings`, the glyph the status
 // row and the mobile board use — never a second "settings" glyph (a sliders icon stood here briefly;
-// maintainer 2026-09-19: "it should be a gear icon for settings. That's the one we use everywhere else").
+// maintainer 2026-09-19).
 test("every settings affordance wears the same gear", () => {
   for (const src of [agentSource, promptPopoverSource, readFileSync(new URL("./StatusRow.tsx", import.meta.url), "utf8")]) {
     assert.match(src, /Settings as SettingsIcon[^\n]*from "lucide-react"/)
@@ -197,7 +196,7 @@ test("notification recovery aligns with its control and keeps recovery instructi
 
 // The Density switch (Comfortable|Compact) only decided whether an Edit diff opened expanded, and an
 // Edit card only appears once its folded tool row is opened — so it decided almost nothing. It was
-// retired 2026-10-20 (maintainer: "it should just always be compact"); every diff opens collapsed.
+// retired 2026-10-20 (maintainer); every diff opens collapsed.
 test("there is no diff density setting — diffs always open collapsed", () => {
   assert.doesNotMatch(source, /label="(?:Density|Compact mode)"|DensityToggle|CompactToggle|compactDiffs/)
   assert.doesNotMatch(helpSource, /\bdensity:/)

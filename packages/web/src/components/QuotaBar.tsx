@@ -17,18 +17,15 @@ import { antigravityQuery, authQuery, deadline, keepAntigravity, keepOpencode, k
 // new threads start on has left. Pointing at it opens the usage card (UsageCard.tsx, the same card the phone's
 // Settings draws) at once, led by that model's provider; clicking it rechecks.
 //
-// ONE GAUGE, IN THE COLUMN THAT HOLDS THE MACHINE'S OWN CONTROLS (maintainer 2026-12-09: "the usage popover is
-// basically provider agnostic. So, there's no point to put it down inside of the prompt box anymore"). The card
+// ONE GAUGE, IN THE COLUMN THAT HOLDS THE MACHINE'S OWN CONTROLS (maintainer 2026-12-09). The card
 // lists every provider in use and every account the helper holds, so only the dial and the row it puts in full
 // foreground follow a model. It stands at the project rail's foot, a Usage row over Update Frizz and Settings, and
 // wherever the rail does not show (turned off, under 800px) it stands in the status row above the prompt box, the
 // way reload and the gear do (StatusRow.tsx). lib/projectRail.ts useProjectRailShowing decides for all three.
 //
-// It stood beside every prompt box's model chip from 2026-11-06 (maintainer then: "those things' behavior is
-// obviously modified by the selected model"), one dial per box, a thread's box reading the thread's own model.
+// It stood beside every prompt box's model chip from 2026-11-06 (maintainer then), one dial per box, a thread's box reading the thread's own model.
 // Before that it rode the status row, and until 2026-10-26 it was two chips, a percentage each for Claude and
-// Codex (maintainer: "the usage should look like a fuel gauge and it should actually change to reflect the
-// remaining usage"). Which window it reads, the 5h one until a longer cap binding the model runs low, and why,
+// Codex (maintainer). Which window it reads, the 5h one until a longer cap binding the model runs low, and why,
 // is lib/quotaGauge.ts gaugeWindow.
 //
 // IT IS ALWAYS DRAWN (AGENTS.md § Controls stay put). With no reading for the new-thread model, a signed-out
@@ -68,8 +65,7 @@ const RAIL_PANEL_OFFSET = 13
 
 /**
  * Is there a percentage to show for this provider? Anything else — no reading yet, a signed-out account, an
- * unreachable usage endpoint — is NO DATA, and the dial draws no needle (maintainer 2026-08-19: "if there's no
- * data available for a given agent, then it should just be entirely hidden instead of showing an em dash").
+ * unreachable usage endpoint — is NO DATA, and the dial draws no needle (maintainer 2026-08-19).
  *
  * A signed-out provider counts as no data: a signed-out account HAS no quota.
  */
@@ -144,8 +140,7 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
   // The credential surface. Same cache key as the dispatch gate, so a sign-in from either place updates both.
   // Polled slowly; the click's refetch is the responsive path.
   const auth = useQuery({ ...authQuery(), refetchInterval: 120_000, staleTime: 30_000, refetchOnWindowFocus: true, enabled: subscription })
-  // The panel is a HOVER PANEL (maintainer 2026-10-26: "we need an immediate popover to show on the usage gauge
-  // when hovered"). Until then it opened on a click alone, and the hover had only a native `title`, which the
+  // The panel is a HOVER PANEL (maintainer 2026-10-26). Until then it opened on a click alone, and the hover had only a native `title`, which the
   // browser shows after about a second and draws as a one-line system label.
   const [open, setOpen] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -283,8 +278,7 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
         // the caret from the prompt box the pointer merely passed over.
         onOpenAutoFocus={(event) => event.preventDefault()}
         // The account helper's list puts addresses beside a reading, which needs the wider panel (#156), and since
-        // 2026-12-13 a Resets column too: 24rem keeps an ordinary address whole beside three readings (maintainer:
-        // "don't be afraid about letting this go wider, especially on bigger screens").
+        // 2026-12-13 a Resets column too: 24rem keeps an ordinary address whole beside three readings (maintainer).
         className={`${reading?.helperAccounts?.accounts.length ? "w-[min(24rem,calc(100vw-1.5rem))]" : "w-[min(17rem,calc(100vw-1.5rem))]"} overflow-hidden p-0 text-fg [&>*+*]:border-t [&>*+*]:border-border`}
       >
         <UsageCard phone={false} lead={backend} activeModel={model} reading={window?.key} rechecking={rechecking && backend ? backend : undefined} />

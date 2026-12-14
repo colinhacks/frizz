@@ -2,12 +2,10 @@ import type { ThreadView } from "@frizz/shared"
 import { setPinned } from "./optimisticPin.ts"
 import { showToast, type ToastAction } from "../store.ts"
 
-// WHAT MARK AS DONE DOES TO A PIN IS ASKED, EVERY TIME (maintainer 2026-11-24: "When you mark a pinned
-// thread as done, it should show you a pop-up asking you if you want to unpin it"). The desktop's Done
+// WHAT MARK AS DONE DOES TO A PIN IS ASKED, EVERY TIME (maintainer 2026-11-24). The desktop's Done
 // asks before it files the thread (ThreadLifecycle StateButton, UnpinAsk) and hands the answer here. A
 // pin outranks Done (router setThreadPinned), so keeping it leaves the thread on the shelf, visible and
-// one click away (2026-10-26: "I often have a lot of things pinned intentionally, and I mark them as
-// done"). The phone's swipe asks nothing, since the phone has no pin control; its toast offers "Unpin".
+// one click away (2026-10-26). The phone's swipe asks nothing, since the phone has no pin control; its toast offers "Unpin".
 // A per-browser choice ticked in a split button's caret (colinhacks/frizz#72) came before the question
 // and went with it.
 //

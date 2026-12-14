@@ -14,8 +14,7 @@ import { ChildOpRow } from "./ChildOpRow.tsx"
 // prompt box's own control one line up, not repeated on every child line. It still rides the drill-in
 // so the drawer knows which cell it opened.
 //
-// It DOES carry the dismiss × (maintainer 2026-07-30 — "the X button to stop a sub-agent should show up
-// everywhere sub-agents are listed"). That is not the "second operations toolbar" this comment has
+// It DOES carry the dismiss × (maintainer 2026-07-30). That is not the "second operations toolbar" this comment has
 // always warned against: the card names the live work, and retiring a child that finished without
 // signalling is the one action that reading provokes. The counters and the profile still stay off the
 // card. The kind tag does not, since 2026-10-03: the shell, watcher and File/Link rows that continue this

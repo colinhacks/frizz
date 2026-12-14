@@ -541,7 +541,7 @@ test("awaiting re-entry: every worker-contract surface requires a fresh fence af
     const c = raw.replace(/\s+/g, " ") // pin content, not line-wrap
     // NAME THE PR ON EVERY REST. The human reads these as a queue of cards from a dozen threads, and one
     // that says "pushed the fix, CI is green" without a number cannot be placed without opening it
-    // (maintainer 2026-08-16: "I keep being unclear what PR is being implemented in a given chat").
+    // (maintainer 2026-08-16).
     assert.match(c, /NAME THE PULL REQUEST, EVERY TIME YOU REST/)
     assert.match(c, /EVERY resting message, not just the one where it first appeared/)
     assert.match(c, /No PR yet.{0,40}say what the work is against instead/)
@@ -578,7 +578,7 @@ test("end-state contract: a fenceless rest is a DEFECT, done checks, awaiting pa
     // running work always takes the fence (board.needsInputQueues, scheduler evalSignoffNudges).
     //
     // A rest with no sign-off was accepted as the worker's reply from 2026-11-19 to 2026-11-20, when the
-    // maintainer took it back ("a huge mistake"): the contract again says always sign off.
+    // maintainer took it back: the contract again says always sign off.
     assert.match(c, /ALWAYS SIGN OFF/)
     assert.doesNotMatch(c, /ALWAYS SIGN OFF WITH A FENCE/, "a fence is no longer the only way to sign off")
     assert.doesNotMatch(c, /A REPLY NEEDS NO FENCE/)
@@ -681,7 +681,7 @@ test("end-state contract: a fenceless rest is a DEFECT, done checks, awaiting pa
     // same facts in parallel: `read the file, read up…` (nub) spawned four, three of those spawned more,
     // and three separate descendants independently rediscovered commit 4001cec5c5 over twenty hours
     // because none of them could tell the others. The exits now put DOING it — with a SUB-AGENT, whose
-    // result comes back — first, ASK second (OFFER since 2026-11-24), and a new card LAST. Maintainer: "these should be SUBAGENTS".
+    // result comes back — first, ASK second (OFFER since 2026-11-24), and a new card LAST.
     assert.match(c, /DO IT — the default, and it covers far more than "small"/)
     assert.match(c, /dispatch an in-session SUB-AGENT: its result comes BACK to you/)
     assert.match(c, /Size is not what disqualifies it/)
@@ -750,8 +750,7 @@ test("session-seed is a SLIM runtime pointer, not a fourth full contract copy", 
 })
 
 test("runtime release gate: WIPED — no worker surface carries browser-QA opinionation", () => {
-  // The settings-toggled Runtime-release-gate module was deleted (maintainer 2026-08-03: "extremely
-  // overfit to our specific requirements inside of this repo. Wipe it entirely."). Browser-QA policy
+  // The settings-toggled Runtime-release-gate module was deleted (maintainer 2026-08-03). Browser-QA policy
   // now belongs to a project's own FRIZZ.md/CLAUDE.md, which frizzConfigBlock injects per repo — never to
   // every worker Frizz dispatches anywhere.
   for (const raw of [loadWorkerPrompt("claude"), loadWorkerPrompt("codex")]) {

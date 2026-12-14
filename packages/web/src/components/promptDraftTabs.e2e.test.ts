@@ -6,9 +6,7 @@ import { createRpcClient } from "../../../../scripts/lib/rpc-client.mjs"
 
 // A thread's prompt box is ONE box: the board pane's and its /full page's, in the same tab or in two.
 // The thread's full-screen address opened in a NEW tab — which, while drafts were per-tab
-// sessionStorage, opened on an empty box (maintainer 2026-10-11: "The stuff that I type into the prompt
-// box when it's in the queue does not transfer over if I open that same queue card in full-screen
-// view"). The queue card that quote names was replaced by the one-thread pane on 2026-11-09: a queued
+// sessionStorage, opened on an empty box (maintainer 2026-10-11). The queue card that quote names was replaced by the one-thread pane on 2026-11-09: a queued
 // thread now opens in the pane's column, and hiding the sidebar folds that pane to full screen in place
 // instead of opening a page, so the same composer goes full screen; the address follows it to the
 // thread's own path since 2026-11-11.

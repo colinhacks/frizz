@@ -26,10 +26,10 @@ import { CARD_PRIMARY_ACTION, CardActions, TranscriptCard } from "./TranscriptCa
 // (ThreadPane.tsx QuestionsPane draws the header above it; lib/questionsFeed.ts has the rest). On a project's
 // board it is that project's questions, on All projects every project's, each card wearing its project's
 // square. A card's kind line names the thread that asked it, and the question itself is the card's title
-// (maintainer 2026-12-08: "a separate card for each question … a little header that says question in it",
+// (maintainer 2026-12-08,
 // in place of a group per thread under a marked edge).
 //
-// AN ANSWERED CARD LEAVES THE FEED (maintainer 2026-12-08: "cards should disappear once answered"). It goes the
+// AN ANSWERED CARD LEAVES THE FEED (maintainer 2026-12-08). It goes the
 // moment its Send commits, on the same optimistic settle the thread's own card greys on
 // (useKnownSettledQuestions), and stays mounted until the board drops the question, so a send the server
 // refuses brings it back with the refusal under its Send.

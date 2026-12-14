@@ -48,7 +48,7 @@ test("a recommended option's row is the height of the others on the phone's answ
 
 // A LINK IN AN OPTION OPENS, AND PICKS NOTHING. The row was one `<button>` around the option's markdown, so
 // a tap on an `owner/repo#123` in it picked the option, and the pick moved the sheet on to the next step
-// (2026-12-04: "basically impossible for me to click those links"). The fixture's SQLite option carries a
+// (2026-12-04). The fixture's SQLite option carries a
 // link and an `owner/repo#123` reference in its one-line description, and the JSON option a link and a
 // disclosure in its multi-line body; a pick of either would replace the question on screen (SQLite opens a follow-up, JSON
 // the review).

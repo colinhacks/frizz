@@ -9,15 +9,12 @@ import { carriesOwedSteps } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn } from "./messagePresentation.ts"
 
-// THE HUMAN'S TO-DO LIST, FROM THE BROWSER'S SIDE (2026-11-09, maintainer: "The user can indicate which
-// things they've completed and which ones they haven't, and it's a single, coherent, human-facing to-do
-// list for the entire session. That's maintained by Frizz").
+// THE HUMAN'S TO-DO LIST, FROM THE BROWSER'S SIDE (2026-11-09, maintainer).
 //
 // The list is the server's (human-todos.ts) and arrives on the thread. Clicking a box saves the tick at
 // once, so the queue card, the drawer, /full and a phone all agree before anything is sent. Saving tells
 // the worker nothing: a tick STAGES an answer, as picking a question's option does (maintainer
-// 2026-10-12: "you should have the ability to submit it as an answer just as you can with any other
-// question"), and the surface's one send (lib/sendScope) carries every tick the worker has not heard,
+// 2026-10-12), and the surface's one send (lib/sendScope) carries every tick the worker has not heard,
 // together with whatever is typed in the box.
 
 /** The slice of a thread these read — READONLY all the way down, because the prompt box hands in the
@@ -166,16 +163,14 @@ export function repliedSteps(text: string): StepsReply | null {
   return report.all ? "all" : new Set(report.rows.filter((row) => row.done).map((row) => row.text))
 }
 
-// A SETTLED STEPS CARD SHOWS WHAT ITS REPLY SAID (maintainer 2026-10-15: "we should have something to
-// indicate that the awaiting human block … was, in fact, completed"). Read off the TRANSCRIPT, not the
+// A SETTLED STEPS CARD SHOWS WHAT ITS REPLY SAID (maintainer 2026-10-15). Read off the TRANSCRIPT, not the
 // list: a card is the record of one rest, and the list has moved on since.
 
 /** The agent messages whose rest the human answered with a report (repliedSteps), by index: the first
  *  such reply to it. Only a message carrying an ```awaiting fence can be one.
  *
  *  A REPLY ANSWERS THE WORKER'S NEWEST WORD AS OF THE MOMENT IT WAS SENT, not the message drawn above it
- *  (2026-11-11, maintainer: "I checked all three boxes … all I did was show a message containing the word
- *  'done'"). A send that lands while the worker is busy waits in its queue and is drawn where the worker
+ *  (2026-11-11, maintainer). A send that lands while the worker is busy waits in its queue and is drawn where the worker
  *  took it in, after whatever the worker did first. On a nub thread a shell finished 14ms before the human
  *  sent, the worker woke and made a tool call, and the "Done" was drawn under that call; reading the call
  *  as the worker's next word left the card unpaired and its three ticked boxes empty. So the walk back

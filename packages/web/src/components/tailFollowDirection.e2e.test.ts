@@ -5,7 +5,7 @@ import type { Page } from "puppeteer"
 // A READER ON THEIR WAY DOWN WHO STOPS JUST SHORT OF THE LATEST IS STILL FOLLOWING IT; ONE WHO NUDGED UP IS
 // LEFT ALONE. A thumb scrolling down to the newest message lifts wherever it lifts, and nothing snaps a touch
 // scroll to the clamp, so a reader 10px short was handed "Jump to latest" and the next message went in below
-// them (2026-12-03: "even 1px off triggers that behavior"). The band on the way down is 24px; on the way up it
+// them (2026-12-03). The band on the way down is 24px; on the way up it
 // stays the 4px epsilon, because a reader who nudged up a line to re-read and was still counted as attached
 // was dragged 346px back down by the next append (scripts/verify-full-nudge-threshold.mjs).
 //

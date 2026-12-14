@@ -47,15 +47,13 @@ import { AppLink, threadLinkHref } from "./AppLink.tsx"
 // space, it should just be off to the far left and to the far right"). As the window grows the sidebar takes
 // the slack first, up to lib/threadPane.ts PANE_SIDEBAR_MAX_PX; then the thread grows to the Thread width
 // setting (lib/fullLayout.ts THREAD_WIDTH_PX), and the group centres in what is left. The setting is only
-// that cap (maintainer 2026-11-18, closing colinhacks/frizz#77, which let the thread fill the row: "There is
-// no value in having the pane be that wide"), so nothing below changes with it: these are the sidebar's
+// that cap (maintainer 2026-11-18, closing colinhacks/frizz#77, which let the thread fill the row), so nothing below changes with it: these are the sidebar's
 // minimums, and 300 + the thread's 720 + the rail's 340 is the 1360 the three columns start at at every
 // setting (lib/breakpoints.ts WIDE_MIN_PX). Its 16px insets are the peek's, so the two read alike.
 const WIDE_SIDEBAR_PX = 300
 const NARROW_SIDEBAR_PX = 272
 
-// THE SIDEBAR AND THE RAIL FLOAT IN THE MIDDLE OF THE WINDOW (maintainer 2026-11-09: "I want it to be
-// vertically centered"). Both were centred once and anchored to the top on 2026-10-13, because a centred
+// THE SIDEBAR AND THE RAIL FLOAT IN THE MIDDLE OF THE WINDOW (maintainer 2026-11-09). Both were centred once and anchored to the top on 2026-10-13, because a centred
 // column moves everything in it by half of any change in its height (Sidebar.tsx SIDEBAR_COLUMN_CLASS);
 // the pane brings the centring back for itself alone. Auto margins on the column's content, never
 // `justify-center` on the column: past the window's height the margins fall to zero and the list scrolls
@@ -132,7 +130,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   // queue card opened on), the Console's as a project's. The 12px below is the list's own bottom padding,
   // not the column's: with it outside the scroller, a list taller than the window was cut off along a line
   // 12px above the window's bottom edge, half a row hanging over a strip of page color (maintainer
-  // 2026-12-10: "getting cut off?"). Now the rows run to the edge, and the last one still stops 12px short.
+  // 2026-12-10). Now the rows run to the edge, and the last one still stops 12px short.
   const boardTop = "[&>aside]:!pt-3 [&>aside]:!pb-0"
 
   // The chords are lib/shortcuts.ts's entries, which the "?" sheet lists and the full-screen doors' tooltips

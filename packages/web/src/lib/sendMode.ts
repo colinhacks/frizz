@@ -13,8 +13,7 @@ import { proxy, useSnapshot } from "valtio"
 // A third way, the FORCED send that interrupts the turn, is deliberately not a row: it stays on
 // ⌘/Ctrl-Enter and on the Send now under the queued messages.
 //
-// ONE CHOICE FOR EVERY PROMPT BOX, KEPT UNTIL THE OPERATOR CHANGES IT (maintainer 2026-10-20: "that
-// value needs to be sticky and apply across all tabs"). The tick used to be per thread, in memory, and
+// ONE CHOICE FOR EVERY PROMPT BOX, KEPT UNTIL THE OPERATOR CHANGES IT (maintainer 2026-10-20). The tick used to be per thread, in memory, and
 // went back to steer whenever the agent rested, so every thread and every reload opened on steer. Now
 // it is the operator's way of sending: ticked in one prompt box it holds in every other — every thread,
 // every project, every tab of this browser — and through a reload. It is remembered in this browser

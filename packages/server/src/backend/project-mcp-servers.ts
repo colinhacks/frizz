@@ -11,7 +11,7 @@
 // it was the largest avoidable block in the two memory crashes of that day.
 //
 // WHAT A WORKER GETS, lowest precedence first (a later entry wins a name collision):
-//   1. the operator's user-scope REMOTE servers (`type: "http" | "sse"` in `~/.claude.json`, both the
+//   1. the operator's user-scope REMOTE servers (`type | "sse"` in `~/.claude.json`, both the
 //      machine-wide map and the cwd's local-scope record). A URL costs no process, so nothing about the
 //      double-spawn applies to them, and dropping them would change what a worker can reach for no
 //      memory in return.

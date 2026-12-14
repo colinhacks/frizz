@@ -9,8 +9,7 @@ import { frizzPaths } from "./frizz-paths.ts"
 // to one repository. Until 2026-08-25 there was no equivalent for a record that belongs to the
 // OPERATOR — one value for every project the singleton server serves — so each one grew its own file
 // with its own reader and writer (`settings.json`, `registry.json`, `cloud.json`), and the next one
-// would have too (maintainer: "surely we have some general-purpose system for storing bits of
-// persistent configuration like this?"). This is that system: one JSON object at `<data>/config.json`,
+// would have too (maintainer). This is that system: one JSON object at `<data>/config.json`,
 // keyed by record name, each value validated by the schema its owner hands in.
 //
 // The rules every record inherits, so no owner re-derives them:

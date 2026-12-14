@@ -9,8 +9,7 @@ import { ChildOpRow } from "./ChildOpRow.tsx"
 //
 // THE ROWS ARE THE OPS PANEL'S OWN (ChildOpRow, "panel"): its kind-hued live dot, the label, and how long
 // it has been running, in a panel-like well. They were a "1 BACKGROUND SHELL" heading over a ⤷ line of
-// bare text until 2026-11-24 (maintainer: "the rendering looks kind of weird … we have better ways of
-// rendering these kinds of running tasks"). A row here opens nothing and stops nothing: the answer to this
+// bare text until 2026-11-24 (maintainer). A row here opens nothing and stops nothing: the answer to this
 // dialog is the act, and a drawer opened under a modal would be out of reach.
 export function CompletionHoldBody({ hold, phone = false }: { hold: CompletionHold | undefined; phone?: boolean }) {
   const summary = completionHoldSummary(hold)

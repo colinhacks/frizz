@@ -6,9 +6,7 @@
 // sign-offs.ts), and a guess cannot tell a sign-off from a worker woken with nothing new that writes a line
 // anyway: on colinhacks/frizz#257's review a review wake drew the merge question a second time under a
 // bare reference, and the merge wake added "I already recorded this merge; nothing new to report." as one
-// more sign-off (maintainer: "i'm still seeing a lot of repeated questions...when a thread prints one then
-// gets bumps/awokedn a bunch of times"; his proposal: "mark a signoff message as a 'Signoff' with a secret
-// marker (html comment)").
+// more sign-off. Use an invisible HTML marker to distinguish these messages.
 //
 // PRODUCER AND STRIPPER LIVE TOGETHER, as the wake token's do: the marker is machine plumbing, and the chat
 // renders an HTML comment as literal text, so the server strips it from every message it projects and from

@@ -14,8 +14,7 @@ import { githubAction } from "./ProjectActions.tsx"
 // (ProjectCrumb.tsx), which switches to another project, and the Console's prompt-box chip
 // (ConsoleProjectChip.tsx), which picks the project a new thread runs in. They were two components that
 // looked nothing alike until 2026-12-08: the crumb's had a check and All projects pinned above a short band of
-// its own, the chip's a filled row and a column of new-tab arrows down its right edge (maintainer: "They should
-// be identical. We don't need to pin all projects at the top. It can scroll along with everything else."). He
+// its own, the chip's a filled row and a column of new-tab arrows down its right edge (maintainer). He
 // chose the crumb's look for both from a mockup sheet (project-menu-mockup-fixture.tsx).
 //
 //   ▣ All projects          a project page only, the first row, and it scrolls away with the list

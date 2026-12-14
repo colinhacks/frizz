@@ -30,8 +30,7 @@ export const CHILD_ARROW_CLASS = "shrink-0 text-[11px] leading-none text-muted-4
 // caps) and its COLUMN (`.frizz-kind-tag` in styles.css — a fixed, per-font width) are what put every
 // label at the same x.
 // The saved-reference rows had a 9px tag of their own in a 33px column, which put their labels 14.1px
-// right of the rows above them in mono and 7.2px in sans (maintainer 2026-09-11: "The label is further
-// to the right. Why? There's no reason for that at all").
+// right of the rows above them in mono and 7.2px in sans (maintainer 2026-09-11).
 export const CHILD_KIND_TAG_CLASS = "frizz-kind-tag petite-caps shrink-0 text-[9.5px] text-muted-45"
 
 // THE MARK SLOT between the arrow and the tag — 9px, the liveness dot plus its halo — on the same two
@@ -76,8 +75,7 @@ export const CHILD_STALE_SHELL_TITLE = "stale — its process has exited, but no
 
 // There is deliberately NO "finished" glyph in this vocabulary. Every mark here means the child is in
 // some state of being ALIVE — running, quiet, or stopped-with-live-descendants — so a completed one is
-// marked by the ABSENCE of a mark (maintainer 2026-08-01: "remove the status indicator entirely for a
-// sub-agent or background shell that has completed"). A static done-dot existed for one commit and was
+// marked by the ABSENCE of a mark (maintainer 2026-08-01). A static done-dot existed for one commit and was
 // removed: it put a mark on nearly every row of a settled transcript while saying nothing the row's own
 // runtime reading did not already say.
 
@@ -142,8 +140,7 @@ export function monitorEventsLabel(events: number | undefined): string | undefin
 //
 // It exists because the full reading had only one home. `checkCountLine` renders "1 failing, 2 in
 // progress, 31 successful" on the AWAITING CARD, which is drawn for a thread at REST — so a thread that
-// was working showed nothing at all about a PR it was watching, and the operator had to ask (2026-09-04:
-// "It does not appear to me that the PR watcher is working well here"). This strip runs under the prompt
+// was working showed nothing at all about a PR it was watching, and the operator had to ask (2026-09-04). This strip runs under the prompt
 // box on the queue card AND the thread drawer, spinning or not, so the row was already on screen; it
 // just had nothing to say.
 //
@@ -200,16 +197,14 @@ function compactCount(n: number | undefined): string | undefined {
   if (n < 1_000_000) return scale(n / 1_000, "k")
   return scale(n / 1_000_000, "M")
 }
-// The × on a child row — on EVERY surface that lists children, since 2026-07-30 (maintainer: "the X
-// button to stop a sub-agent should show up everywhere sub-agents are listed"). It was an ops-strip-only
+// The × on a child row — on EVERY surface that lists children, since 2026-07-30 (maintainer). It was an ops-strip-only
 // affordance, which meant the rail and the queue card showed the same phantom child and offered no way
 // to retire it. WHICH rows may carry it is a property of the ROW (a direct child with an id — see
 // lib/dismissChildOp.ts), never of the surface it happens to be rendered on.
 //
 // It CLEARS: it retires a stale or rested op from tracking, the phantom escape hatch it was built for,
 // and promises nothing more. A running row carries none. It stopped a running child until 2026-12-04, when
-// the maintainer took every stop out of the board ("most like first-party harnesses don't have like a stop
-// button"): the reader tells the worker instead. See AGENTS.md § Prompt first.
+// the maintainer took every stop out of the board: the reader tells the worker instead. See AGENTS.md § Prompt first.
 export const CHILD_DISMISS_TITLE = "Clear — stop tracking this finished operation"
 export const CHILD_DISMISS_VERB = "Clear"
 // A child thread's row carries no × (it is a thread: it is stopped or archived from its own drawer, and

@@ -8,8 +8,7 @@ import test from "node:test"
 const baseUrl = process.env.FRIZZ_SIGNAL_CARD_HEADS_E2E_URL
 
 // ONE HEAD FOR EVERY BLOCK TYPE (2026-10-13): a small glyph and the kind's word over the title, then a
-// rule (maintainer: "all block types should have a header"; "a small icon followed by a small word over
-// the title will look good"). Drawn against the real cards in fence-card-gallery-fixture.html — every done
+// rule (maintainer). Drawn against the real cards in fence-card-gallery-fixture.html — every done
 // and awaiting shape, and the question cards — and the registered question with its ×:
 //
 //   1. every card heads with its kind line, then its title when it has one, then the rule, then the body;

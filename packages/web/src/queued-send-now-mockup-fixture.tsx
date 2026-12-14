@@ -10,9 +10,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — ONE SMALLER "SEND NOW" ARROW UNDER THE QUEUED MESSAGES.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-15: "I think that the Send Now arrow should
-// actually be smaller, and it should probably be visible at all times underneath the set of queued
-// messages. Let's mock that up."
+// Not shipped UI and not a test. The maintainer, 2026-10-15
 //
 // PICKED: B, the same day, without the status words in either mode ("I don't think we need the little
 // message that says 'Queued until the agent rests'") — shipped as ChatView QueuedSendNow. The sheet

@@ -14,7 +14,7 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/Me
 // MarkdownDrawer's OpenAction, which the drawer and the /full split viewer both draw.
 //
 // NO BORDER AND NO RESTING FILL, like the sheet's X at the other corner (maintainer 2026-10-29, of this
-// reader: "No borders ever, just a background color change"). A hover fills the pair with `bg-hover` so it
+// reader). A hover fills the pair with `bg-hover` so it
 // reads as one control, and the half under the pointer with `bg-hover-strong`. The caret sits 13px of ink
 // from the label: at the 18px it first had, it read as a control of its own at rest. `-mr-[6.5px]` hands
 // its padding and the chevron's own 2.5px inset back to the footer, so its ink ends on the footer's text

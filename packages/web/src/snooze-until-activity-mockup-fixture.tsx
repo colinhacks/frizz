@@ -30,9 +30,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — "SNOOZE UNTIL ACTIVITY" AS AN OPTION OF THE HEADER'S SNOOZE MENU.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-19: "We should support a snooze till activity
-// option. mock it up", then: "There should probably be some kind of alert or notification if they do
-// this on a thread that has no possible awaker."
+// Not shipped UI and not a test. The maintainer, 2026-10-19
 //
 // PICKED: 1C and 2C, the same day — the row at the bottom of the clock times, greyed out where nothing can
 // wake the thread — and the resting card's own Snooze left exactly as it is ("it's all already clear from

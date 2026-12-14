@@ -4,7 +4,7 @@ import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "
 // AN ACP AGENT IN THE MODEL MENU, the way OpenCode is in it (lib/opencodeProfile.ts): each installed agent
 // is a DROPDOWN group under its own name, holding a model dropdown, and the trigger reads the agent and
 // then the model in the edition ink ("Cursor GPT-5.5"). Its models were a separate pill beside the
-// trigger until 2026-11-10 (maintainer: "Yes, into the menu", after OpenCode's moved for reading as the
+// trigger until 2026-11-10 (maintainer, after OpenCode's moved for reading as the
 // effort or the permission). An agent has no effort axis Frizz can set, so the group has no level
 // dropdown.
 //
@@ -74,8 +74,7 @@ export function acpProfileGroup({ agent, models, loading = false, saved, onReque
   }
 }
 
-// "OpenAI/GPT-5.5" → OpenAI + GPT-5.5 (maintainer 2026-09-16: "we should definitely group these by
-// provider"): an agent's list spans providers, and each name carries its provider as a prefix. A name with
+// "OpenAI/GPT-5.5" → OpenAI + GPT-5.5 (maintainer 2026-09-16): an agent's list spans providers, and each name carries its provider as a prefix. A name with
 // no slash falls back to its id's prefix ("anthropic/…" → "anthropic"), and a bare id with neither is filed
 // under "Models".
 export function splitProvider(model: { id: string; name: string }): { provider: string; model: string } {

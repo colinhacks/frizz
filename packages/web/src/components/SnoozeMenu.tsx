@@ -25,8 +25,7 @@ import { Tooltip } from "./Tooltip.tsx"
 // It was a split button in the lifecycle footer until 2026-10-05 — "Snooze 1d" plus a chevron — whose
 // one-click half relabelled itself to whatever was picked last (`prefs.snoozePreset`), so the same
 // click parked a thread for a different span depending on what you did on some other card yesterday
-// (maintainer: "I don't really like the fact that the snooze duration right now is sticky and it just
-// gets stuck to the most recently selected value"). The menu has no default to drift: every click
+// (maintainer). The menu has no default to drift: every click
 // lists every preset, each with the moment it would bring the thread back. The phone keeps its own
 // "Snooze length" setting for its swipe, which this control no longer reads or writes.
 //

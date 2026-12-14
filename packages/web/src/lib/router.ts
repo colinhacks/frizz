@@ -11,8 +11,7 @@ import { adoptLabelsParam, labelFilter, labelsParam, labelsQuery, LABELS_PARAM }
 // path, `/thread/<slug>`, is its full-screen page (lib/standaloneThreadRoute.ts), which is a different
 // route and not this module's to write.
 //
-// THE DRAWER IS A QUERY PARAMETER, not a path, since 2026-11-07 (maintainer: "a thread opened in a
-// drawer in a project console is indicated with a query parameter", with `/project/reylo/thread/<slug>`
+// THE DRAWER IS A QUERY PARAMETER, not a path, since 2026-11-07 (maintainer, with `/project/reylo/thread/<slug>`
 // as the full-screen view). It was `/thread/<slug>` until then, and full screen `/thread/<slug>/full`.
 // A query composes with the path the way a drawer composes with the board: the drawer sits OVER a view,
 // so a status list keeps its own path under it.

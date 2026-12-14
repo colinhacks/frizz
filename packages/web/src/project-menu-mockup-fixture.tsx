@@ -8,9 +8,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — ONE PROJECT MENU FOR THE PROJECT PAGE'S BREADCRUMB AND THE CONSOLE'S CHIP.
 //
-// Not shipped UI and not a test. The maintainer, 2026-12-08: "The project dropdown in the breadcrumb looks
-// totally different on the project sidebar versus the all projects console. They should be identical. We
-// don't need to pin all projects at the top. It can scroll along with everything else."
+// Not shipped UI and not a test. The maintainer, 2026-12-08
 //
 // Each frame is the real status row and prompt box (the status-row fixture's stubs), with the proposed menu
 // drawn open under the real trigger. The project list and icons come from `window.__MOCK_PROJECTS` and

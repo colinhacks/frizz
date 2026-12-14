@@ -158,7 +158,7 @@ test("on a Goal thread, a question is cancelled on the record and that wake has 
 // sessionIndicatorKind) and the ask count (shared needsAction) — took any open row for an ask. So a
 // thread whose worker had moved on wore the [?] and counted under "N need you" wherever it sat: parked in
 // Snoozed, working in Active with no card behind it, or queued as a finished handoff. That is the mark
-// the maintainer reported on 2026-08-31 ("marked as a question status, but there is no question"),
+// the maintainer reported on 2026-08-31,
 // re-opened by the rule that lets an older question fade. The view now says which rows stand.
 async function fadedQuestion() {
   const w = world()

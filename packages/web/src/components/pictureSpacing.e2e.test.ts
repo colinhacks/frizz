@@ -5,16 +5,14 @@ import test from "node:test"
 // fixtures is provided (same pattern as the other *.e2e.test.ts here): start `vite` in packages/web and
 // set FRIZZ_PICTURE_SPACING_E2E_URL to its origin.
 //
-// The invariant (maintainer 2026-08-11, on an image `Read` with the live shimmer under it: "we need
-// better spacing under the screenshots … it's too close"): a picture CARD is a tool-activity EXCEPTION,
+// The invariant (maintainer 2026-08-11, on an image `Read` with the live shimmer under it): a picture CARD is a tool-activity EXCEPTION,
 // so every spacing predicate used to see "a card" and charge the tight 6px run that binds a batch of
 // compact bands together. A picture is not a compact band — measured 6.19px from the frame's bottom
 // border to the shimmer's box — so it takes PICTURE_STEP against whatever it neighbours, on both sides,
 // while the compact exceptions around it keep their rail.
 //
 // The picture card is a SendUserFile delivery now. The image `Read` that prompted the rule folds into
-// the collapsed digest since 2026-10-03 (maintainer: "No images or screenshots are visible unless you
-// make them visible to the user with the light box"), so it is a bare label row and is spaced like one.
+// the collapsed digest since 2026-10-03 (maintainer), so it is a bare label row and is spaced like one.
 //
 // Measured in the browser rather than asserted on the tree because this is layout, and because the rule
 // is charged in FOUR places (the between-message gap, the working-indicator gap, the seams inside one

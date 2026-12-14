@@ -103,8 +103,7 @@ export function FileViewerPanel({ slug, path, active }: { slug: string; path: st
 
   // ⌘I / Ctrl-I: stage the current selection (when it lives inside this panel) as a context item —
   // splicing its `@file:line` token into the draft AT THE CARET — then FOCUS the composer
-  // (maintainer 2026-08-31: "Hit Command-I, which adds the chip. Type immediately into the prompt
-  // box."). A textarea keeps its own caret across blur, so the reference lands exactly where the
+  // (maintainer 2026-08-31). A textarea keeps its own caret across blur, so the reference lands exactly where the
   // writer was typing (maintainer 2026-09-02: the chip landed "at the beginning of the prompt box
   // instead of where the cursor currently exists"), and prose can interleave with references —
   // `… @guide.md:3 like so, and @guide.md:16 like this` — which is what lets the agent tie each

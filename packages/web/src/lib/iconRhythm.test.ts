@@ -8,8 +8,7 @@ test("without a microphone the rail keeps its measured offsets", () => {
   assert.deepEqual(composerRail({ lead: true }), { right: { send: 7, paperclip: 39, lead: 64 }, reserve: 96 })
 })
 
-// The maintainer, 2026-11-07, of the model chip in the box's corner: "The buttons, the radius of the prompt box,
-// and the model selector button don't even slot together in a good way." Each control on the bottom row is the
+// The maintainer, 2026-11-07, of the model chip in the box's corner. Each control on the bottom row is the
 // chip's height and corner, on one inset from the box's edges, and the box's corner is the control's plus that
 // inset, so the two arcs share a centre.
 test("the prompt box's bottom row sits in its corners: one height, one inset, arcs that share a centre", () => {
@@ -37,8 +36,7 @@ test("every bare mark in the prompt box paints one pen", () => {
   }
 })
 
-// The plug beside the model chip is the rail's square (maintainer 2026-11-11: "These icon buttons are the only ones
-// that are not square on the entire website"), and its target reaches a little past it.
+// The plug beside the model chip is the rail's square (maintainer 2026-11-11), and its target reaches a little past it.
 test("the agent's mark is the rail's square, with a target a little wider than its fill", () => {
   const px = (classes: string, utility: string) => Number(new RegExp(`(?:^| )${utility}\\[([\\d.]+)px\\]`).exec(classes)![1])
   assert.ok(` ${PLUG_MARK} `.includes(` ${RAIL_MARK_SQUARE} `), "the plug draws the rail's square")

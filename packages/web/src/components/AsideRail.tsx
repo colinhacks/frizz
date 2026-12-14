@@ -1,6 +1,5 @@
 // A THREAD'S ASIDES IN THE RAIL BESIDE IT (2026-12-04, colinhacks/frizz#216): where its side questions live
-// when the rail is in sight (maintainer: "asides should be showing up in the right sidebar … There should be a
-// little UI for it there, where it lives"). One row per aside, newest first, the one just asked open with its
+// when the rail is in sight (maintainer). One row per aside, newest first, the one just asked open with its
 // answer filling in; a row opens and closes on a click. With no rail in sight the answer comes up over the
 // prompt box instead (AsideAnswer), and SidePane tells the box which it is (store.asideRails).
 import { useEffect, useState, type ReactNode } from "react"

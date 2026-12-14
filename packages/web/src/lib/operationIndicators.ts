@@ -12,9 +12,7 @@ export function isRunningOperation(state: string | undefined): boolean {
 // for `run_in_background` and giving a pending foreground call a neutral spinner instead. The spinner is
 // what did not survive contact: once the mark moved to the head of the row, a long-running foreground
 // command was the ONE live thing on screen with no mark in the liveness column, announcing itself
-// through a small grey ring at the far edge instead (maintainer 2026-07-30: "we should use the blue dot
-// even for non-backgrounded bash scripts that are running for more than like a second or two … instead
-// of the spinner").
+// through a small grey ring at the far edge instead (maintainer 2026-07-30).
 //
 // So detachment is no longer what the hue encodes — RUNTIME KIND is: blue for a shell, accent-yellow for
 // a sub-agent, whichever way the shell was launched. What detachment still decides is the reading beside

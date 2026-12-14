@@ -29,8 +29,7 @@ import { trackLayerEdge } from "../lib/queueDockInset.ts"
 type Kind = "issues" | "prs"
 type Sort = "recent" | "reactions"
 
-// Rows per fetch. The list loads as it scrolls (maintainer 2026-11-07: "lazy-loaded scrolling instead of
-// pagination"): the server still answers one page at a time (`perPage`), and the next is asked for as the
+// Rows per fetch. The list loads as it scrolls (maintainer 2026-11-07): the server still answers one page at a time (`perPage`), and the next is asked for as the
 // bottom of the list comes within PREFETCH_MARGIN of view, so a steady scroll rarely meets the spinner.
 const PAGE_SIZE = 30
 const PREFETCH_MARGIN = "0px 0px 360px 0px"
@@ -480,10 +479,8 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
 // lucide's arrow-up-right, the "opens elsewhere" mark GitHub itself uses beside external links, at the
 // slug's own `1em` so the three read as one link.
 //
-// TEXT, NOT A BUTTON, on purpose. As muted text it read as a caption (maintainer 2026-11-07: "make the link
-// out to the repo a little more prominent"), and as a bordered chip, 2026-11-07 to 2026-11-09, it was one
-// box stacked on the sort control's (maintainer: "I really don't like the repo button in such close
-// proximity to the tab switcher"). The fg tone and the mark carry the prominence, and the header's rule
+// TEXT, NOT A BUTTON, on purpose. As muted text it read as a caption (maintainer 2026-11-07), and as a bordered chip, 2026-11-07 to 2026-11-09, it was one
+// box stacked on the sort control's (maintainer). The fg tone and the mark carry the prominence, and the header's rule
 // keeps it from reading as part of the controls.
 //
 // Each glyph goes on the slug's cap band by the documented translate, half its box minus half the cap

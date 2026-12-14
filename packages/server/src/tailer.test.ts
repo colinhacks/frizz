@@ -357,7 +357,7 @@ test("computeTurn: unknown stop_reason uses the 5s silence backstop", () => {
 // THE INTERRUPT RECEIPT IS THE ONE `user` RECORD THAT ENDS A TURN. Claude narrates its own abort as a
 // bare `[Request interrupted by user]` user record, and "user record → the model is about to respond"
 // read that as a prompt: a thread stopped mid-tool and never resumed sat in the Active band spinning
-// for 23 hours behind an idle worker (maintainer 2026-08-23, on a nub thread: "looks frozen"). Nothing
+// for 23 hours behind an idle worker (maintainer 2026-08-23, on a nub thread). Nothing
 // timed it out either — the 5s backstop above only guards the ASSISTANT branch.
 test("computeTurn: an interrupt receipt with nothing after it settles the turn", () => {
   const s = newTailState("t", "s", "/x")
@@ -3893,8 +3893,7 @@ test("tailer: discovers a drifted transcript by sentinel, re-links + caches tran
   assert.equal(h.events.length, before, "a discovered transcript replays as a SILENT prime — no spurious turn-done notify")
 })
 
-// THE RENAMED CHECKOUT (maintainer, 2026-08-11: "all of these threads in /project/frizz are frozen and
-// Retry doesn't work and I can't do a hard restart on the threads"). Claude Code shards its transcript
+// THE RENAMED CHECKOUT (maintainer, 2026-08-11). Claude Code shards its transcript
 // store by the cwd a session was BORN in and a resumed session keeps writing to its birth bucket
 // forever, so renaming `.../projects/fray` to `.../projects/frizz` left 417 transcripts one directory
 // over from where frizz looked. Every one of them read as "no transcript 60s after dispatch" → degraded

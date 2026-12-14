@@ -48,15 +48,12 @@ import { PHONE_SHEET_BAR, PHONE_SHEET_TITLE, SheetClose } from "./ui/SheetHeader
 //    deliver. The mid-turn refusal is the transient one: the box returns by itself when the thread
 //    rests, because this transcript query re-runs on every board push.
 //  · NO STOP (2026-12-04). The header carried a check that stopped the child from 2026-10-14, and a
-//    footer button before that. The maintainer took it out: "most first-party harnesses don't have a stop
-//    button", and the reader tells the worker to stop it instead. See AGENTS.md § Prompt first.
+//    footer button before that. The maintainer took it out, and the reader tells the worker to stop it instead. See AGENTS.md § Prompt first.
 //
 // THE HEADER IS A THREAD HEADER (2026-10-14). It was a bare title — "runtime/profile details live on
 // the dispatch row that opens this drawer" — with the stop as a labelled button in a footer of its own,
 // which made the one drawer that overlays a thread the one agent panel that did not read like one
-// (maintainer: "why is the Stop Subagent button at the bottom instead of there being another checkmark
-// icon in the upper right, as with the other agent panels? Why not include things like the context and
-// the last active stuff in the header"). So it takes the thread header's layout and its split of the
+// (maintainer). So it takes the thread header's layout and its split of the
 // two edges (ThreadLifecycle.tsx): the TOP manages the agent — its name, "Last active · ◔ context" read
 // off the child's own transcript, and at the far right, once the run has ended abnormally, how it ended
 // (Stopped / Failed). The BOTTOM steers the run.
@@ -226,8 +223,8 @@ export function SubAgentSheet({
               <TranscriptSkeleton label="Loading transcript" />
             ) : (
               // A child that dispatched children of its OWN renders Agent cards and completion
-              // dividers in here. Without a slug those titles were dead text — the maintainer's "some
-              // scenarios where that's not the case". The PARENT thread's slug is the drill root (the
+              // dividers in here. Without a slug those titles were dead text.
+              // The PARENT thread's slug is the drill root (the
               // tailer keys every sub-agent lookup by it); a grandchild it can no longer resolve comes
               // back "gone", which the drawer states plainly. This is deliberately NOT
               // ThreadSlugContext — see the note on ChildDrillSlugContext for why.
@@ -415,8 +412,7 @@ function SubAgentSteerFooter({
 //
 // It reads as the thread's own model chip reads — "OPUS 5.5 › XHIGH", the edition in the edition ink —
 // because the two sit in the same corner of the same prompt box one drawer apart, and a child chip that
-// said only "OPUS" read as a vaguer kind of fact (maintainer 2026-11-09: "In some places, we include a
-// version number, and in others, we don't"). The edition comes from the dispatch cell when the parent's
+// said only "OPUS" read as a vaguer kind of fact (maintainer 2026-11-09). The edition comes from the dispatch cell when the parent's
 // record stated it, and from `observedModel` — the child's own transcript — always when it has one,
 // which is the only source for a child dispatched on another family than its parent's.
 function SubAgentProfileReadout({ subagentType, observedModel }: { subagentType?: string; observedModel?: string }) {

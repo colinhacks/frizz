@@ -95,7 +95,7 @@ export const CodexModel = z.object({
   // The model's stock context window and the largest one it accepts, in tokens, straight from the
   // cache's `context_window` / `max_context_window` (272K / 872K on GPT-5.6, 128K / 128K on Spark).
   // The Settings "Context window" presets are built from these so the drawer names the numbers codex
-  // will actually run at (maintainer 2026-09-11: "reflect the actual numbers"). Optional: a cache from
+  // will actually run at (maintainer 2026-09-11). Optional: a cache from
   // before the fields existed, or the degraded fallback, simply carries neither.
   contextWindow: z.number().int().positive().optional(),
   maxContextWindow: z.number().int().positive().optional(),
@@ -131,7 +131,7 @@ export type ChangelogResult = z.infer<typeof ChangelogResult>
 
 // One selectable Claude Code model, as the pinned Claude runtime RESOLVES it (the claudeModels RPC).
 // `alias` is the `claude --model` word Frizz dispatches with and keys every preference on ("opus");
-// `label` is the resolved edition the operator should read in the picker ("Opus 5.5"), derived from
+// `label` is the resolved edition the operator should read in the picker, derived from
 // the runtime's own `supportedModels()` so the picker names the model the alias will actually run —
 // the same reason the Codex column reads "GPT-6 Astra" and not "gpt". `resolvedModel` is the canonical
 // wire id behind the alias ("claude-opus-5-5"); absent on the degraded fallback, where `label` is the
@@ -753,8 +753,7 @@ export type AwaitingHint = z.infer<typeof AwaitingHint>
  *
  *  Falling through quietly is the whole problem: the worker cannot see which line frizz ignored, so it
  *  writes the same one again. Recognising them by name is what lets the bump say "you wrote `pr-watch:`,
- *  that kind is gone, here is what replaced it" (maintainer 2026-08-17: "BLOCK THEM with an error
- *  message… tell them what is now supported"). */
+ *  that kind is gone, here is what replaced it" (maintainer 2026-08-17). */
 export const RETIRED_AWAITING_KINDS = ["watch", "pr-watch", "human", "ci", "session", "shell", "agent", "timer", "pr", "reason"] as const
 export type RetiredAwaitingKind = (typeof RETIRED_AWAITING_KINDS)[number]
 
@@ -887,8 +886,7 @@ const AWAITING_SCALAR_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["for",
  *  step must not fatten it — that is the cap's whole job, and keeping a step to one act is the worker
  *  contract's. It was 500, "a sentence's length", from 2026-10-03 to 2026-10-12, and that cut a real
  *  step: one naming three 32-character key ids beside a dashboard link ran 665 characters, and the card
- *  ended mid-sentence on "open each token" with nothing to say it had been cut (maintainer: "Did your
- *  question get cut off or something?"). The contract demands every link, id and value written in, and
+ *  ended mid-sentence on "open each token" with nothing to say it had been cut (maintainer). The contract demands every link, id and value written in, and
  *  Markdown link targets spend characters nobody reads, so 2,000 now — and a step past it ends on an
  *  ellipsis rather than mid-word in silence.
  *
@@ -918,8 +916,7 @@ export const AWAITING_QUESTIONS_MAX = 24
  *  THE CAP IS DEFENSIVE, NOT A FIT. It was 40 from 2026-08-26 to 2026-09-19, measured so the heading
  *  drew on ONE line at the queue card's narrowest (368px content box) in the then-wider mono font — and
  *  that cut real headings mid-thought: "Spread ask and soundness issue on…" was the whole title a reader
- *  got of a park on two TypeScript issues (maintainer 2026-09-19: "We are truncating this title way too
- *  aggressively. It should wrap if need be."). The heading WRAPS (TranscriptCard's head, plus
+ *  got of a park on two TypeScript issues (maintainer 2026-09-19). The heading WRAPS (TranscriptCard's head, plus
  *  `overflow-wrap:anywhere` on this one because a worker can write an unbreakable token), so the cap
  *  only has to stop a paragraph from becoming a heading: 120 is about two and a half lines at that
  *  narrowest width in sans (7.21px per character), which is still a heading and never a handoff.
@@ -975,8 +972,7 @@ const indentOf = (line: string) => line.length - line.trimStart().length
  *  `- ` item under the key is taken as written, and a value on the key line itself is one step — or,
  *  written `[a, b]`, a flow list YAML is allowed to try.
  *
- *  A STEP IS A MARKDOWN LIST ITEM: A TITLE, AND A BODY UNDER IT (maintainer 2026-11-09: "It should be able
- *  to have a full Markdown body that renders underneath each item"). Its first paragraph is the title —
+ *  A STEP IS A MARKDOWN LIST ITEM: A TITLE, AND A BODY UNDER IT (maintainer 2026-11-09). Its first paragraph is the title —
  *  the `- ` line and any indented line straight after it, joined, which is how every step written before
  *  bodies existed still reads. A blank line, or a code fence or list that opens the item's second line,
  *  starts the BODY: every line indented past the item's dash, kept as written and dedented, up to the next
@@ -1437,8 +1433,7 @@ export type SnoozePrompt = z.infer<typeof SnoozePrompt>
 //
 // Either, both, or neither. NEITHER IS THE OFF STATE — there is deliberately no separate enable switch,
 // because with both triggers off nothing can fire and a third toggle would only be a way to disagree
-// with the other two (maintainer 2026-08-03: "we can delete the top-level toggle since you can now
-// achieve that by just disabling both of the other two toggles").
+// with the other two (maintainer 2026-08-03).
 //
 // WHY ONE PROMPT AND NOT TWO FEATURES. These shipped as separate features with separate prompts, and
 // the argument for keeping them apart rested on something that is no longer true. While a beat was held
@@ -1464,13 +1459,10 @@ export const RecurringPromptText = z.string().trim().min(1).max(RECURRING_PROMPT
 // point, not a fixed string: it is seeded into an editable textarea and anything typed over it wins, and
 // it arms NOTHING until the operator switches a trigger on (see RecurringPromptControl).
 //
-// IT IS DELIBERATELY LOPSIDED (maintainer 2026-08-14: "should bias the agent strongly towards continuing
-// with its work if there is incomplete work, unless there is a pressing or imminent decision that is
-// needed from the human"). It lands on a thread that has already stopped, so the only outcome worth
+// IT IS DELIBERATELY LOPSIDED (maintainer 2026-08-14). It lands on a thread that has already stopped, so the only outcome worth
 // buying is the one where it starts again — hence it sends the worker straight back to the work.
 //
-// MAINTAINER-AUTHORED, VERBATIM (2026-08-24: "when did this get so fcking wordy?" … "Use my suggestion
-// verbatim"). The text below is the maintainer's own wording, byte for byte — do not grow it back. It
+// Keep the recurring prompt short (2026-08-24). Earlier versions
 // had grown twice: `0092d21c` added the decide-don't-ask clause and an enumeration of the endings a
 // worker mistakes for one, `b2d7dc58` cut it to one sentence on the maintainer's instruction, and
 // `b7cb8723` grew it again to 92 words carrying two ceiling guards. Those guards were real — traced
@@ -1525,8 +1517,7 @@ export type ThreadRecurringPrompt = z.infer<typeof ThreadRecurringPrompt>
 //
 // IT USED TO BE A SENTINEL WORD, `ALLDONE`, and collapsing the two is the change. One vocabulary beats
 // two: the worker already has to end its turn with a fence, and a second magic token that ALSO means
-// "stop" was a rule to remember on top of a rule to remember. Maintainer 2026-08-11: "we should drop
-// ALLDONE in favor of simply ```done".
+// "stop" was a rule to remember on top of a rule to remember. Maintainer 2026-08-11.
 //
 // It is not a "skip this one" — it is the end of the arrangement, and nothing but new activity on the
 // thread reopens it. Every delivered message therefore names it in one de-emphasized line and warns
@@ -1622,10 +1613,9 @@ export function restPromptMessage(prompt: string, opts: { overQuestion?: boolean
 // things the plain note does not: overrule the worker's correct instinct to re-ask, and tell it what to
 // do with the decision instead — because a call the operator cannot see is worse than the question.
 //
-// It named an operator SETTING until 2026-08-16 ("the operator has AUTONOMOUS MODE on"), which stopped
+// It named an operator SETTING until 2026-08-16, which stopped
 // being true when the question hold was deleted: arming a Goal at all is now the whole of that consent.
-// Maintainer, on dropping the switch: "If somebody enables the stop hook goal, then that kind of implies
-// to me that they don't really want to answer any more questions."
+// The switch was removed.
 const OVER_QUESTION_NOTE =
   "Your registered question is still unanswered, and a Goal armed at rest means the operator is not waiting" +
   " to answer it: decide it yourself, say in one line which way you went and what would reverse it," +
@@ -1773,7 +1763,7 @@ export const TimerDescriptionText = z.string().trim().min(1).max(TIMER_DESCRIPTI
 // a delivery some parser RECOGNIZED, and the browser is the half that routinely cannot: a tab is a
 // build behind whenever frizz restarts under it, so the first delivery in a shape its bundle predates
 // falls through to the raw-text card and prints this boilerplate to the operator (maintainer
-// 2026-09-04, on a conflict wake an hour-old tab could not parse: "this should just never show up").
+// 2026-09-04, on a conflict wake an hour-old tab could not parse).
 // Stripping in the display projection makes that impossible for a tab of ANY age, and for any wake
 // shape, including the ones not written yet.
 //
@@ -2122,7 +2112,7 @@ export function shellDoneMessage(shell: { taskId?: string; label: string; status
  *  worker RESTS is reported by frizz instead, because the runtime's notification only ever reaches a
  *  running turn — and that one arrived as a full-width card. So whether a shell's completion was a
  *  hairline or a panel came down to whether anyone happened to be awake, which is not a distinction the
- *  transcript should be drawing at all (maintainer 2026-08-19, extending the pr-watch fix: "yes").
+ *  transcript should be drawing at all (maintainer 2026-08-19, extending the pr-watch fix).
  *
  *  The trailer is not parsed and not rendered: "frizz sends this because your runtime's own completion
  *  notification does not reach you" explains frizz to the agent, and the human it is shown to never had
@@ -2195,8 +2185,7 @@ export function parseInterruptEndedWake(text: string): { agents: InterruptEndedS
 
 // ---- THE BUILT-IN SIGN-OFF NUDGE (scheduler SOURCE 9) --------------------------------------------
 // The rules arrive when they are ABOUT TO BE USED, rather than 200k tokens earlier in a system prompt
-// the agent has long since stopped attending to. Maintainer 2026-08-11: "the agent seems to often
-// forget about this stuff when it's added to the additional system prompt anyway."
+// the agent has long since stopped attending to. Maintainer 2026-08-11
 //
 // Delivered ONLY to a rest that carried NO fence at all — a thread that signed off correctly never sees
 // it, so the whole cost of the mechanism is paid by exactly the rests that were about to produce an
@@ -2230,9 +2219,7 @@ export function parseInterruptEndedWake(text: string): { agents: InterruptEndedS
 export const SIGNOFF_NUDGE_MARKER = "**This message is from frizz, not from the human.**"
 
 /** The live things a thread could legitimately park on, appended to the reminder so the agent does not
- *  have to go looking for ids it cannot see. Maintainer 2026-08-14: "the handoff lists out all of the
- *  background shells and sub-agents with their identifiers so that it's really easy for the agent to
- *  produce an awaiting fence that lists out the IDs properly."
+ *  have to go looking for ids it cannot see. Maintainer 2026-08-14
  *
  *  It goes at the END and stays short. A long preamble is what made an agent omit half its handoff once
  *  already, and this section is a lookup table, not an instruction. */
@@ -2508,7 +2495,7 @@ export const PARK_CORRECTION_RETIRED_LEAD = "⛔ Your ```awaiting fence uses "
 /** The third refusal (2026-08-28): the fence was well-formed and everything it named was live, but a
  *  REGISTERED QUESTION stood open on the thread. A question outranks a park everywhere else — the queue
  *  rule, the resting card — so the fence was refused outright rather than drawn beside the ask
- *  (maintainer: "it should not be allowed, basically"). Since 2026-10-05 a fence may stand beside open
+ *  (maintainer). Since 2026-10-05 a fence may stand beside open
  *  questions by NAMING every one under `questions:`; the refusal is for the ones it leaves out, or names
  *  that are not open questions at all. The lead is unchanged, so old corrections on disk still fold. */
 export const PARK_CORRECTION_QUESTION_LEAD = "⚠️ Your ```awaiting fence landed while "
@@ -2767,8 +2754,7 @@ export function isRestartResumeWake(text: string): boolean {
 //
 // Measured before the move: 73 of 12 891 delivered wakes on this machine drew that raw card, and every
 // live one was one of the three below. So they move here for the same reason `limitResumeSteer` did on
-// 2026-08-19 — "the parser has to sit beside the formatter, and only this package is reachable from both
-// sides". The agent-facing wording is UNCHANGED, byte for byte: workers read it and it is carefully
+// 2026-08-19. The agent-facing wording is UNCHANGED, byte for byte: workers read it and it is carefully
 // written; what changes is that the human now gets the one line it is news about.
 
 /** Scheduler SOURCE 12, cause `expired`: the `for:` ran out and nothing resolved. `status` is the live
@@ -2919,9 +2905,7 @@ export type ThreadWatchKind = z.infer<typeof ThreadWatchKind>
 /** How a watched PR's checks stand right now, in the shape GitHub's own merge box states it: a rollup
  *  verdict plus the counts behind it, and whether the PR can actually be merged.
  *
- *  IT DECIDES A QUEUE RULE, not just a readout (maintainer 2026-08-14: "if there is a GitHub watcher
- *  registered and the GitHub actions are still running, then that should remain in the running active
- *  rail. Only if CI has failed or completed successfully should it show up back in the queue"). So it
+ *  IT DECIDES A QUEUE RULE, not just a readout (maintainer 2026-08-14). So it
  *  has to travel — a card that renders check state the board cannot also read would put the two out of
  *  step, which is the drift that produced two cards saying different things about the same wait. */
 export const GithubChecksState = z.enum(["none", "running", "passing", "failing"])
@@ -3170,8 +3154,7 @@ export type ThreadWatchView = z.infer<typeof ThreadWatchView>
  *  unreviewed for as long as its maintainers take, and a watcher shorter than that expires against a PR
  *  that has not changed — which wakes the thread, produces nothing, and costs a re-arm. Measured on the
  *  live board: a worker's PR into `vercel/ai` re-armed at the 24h ceiling four days running, four wakes,
- *  zero maintainer activity (maintainer 2026-09-02: "for an external PR that we have no control over,
- *  you could snooze basically for like a year … much easier just to let the user hit the snooze button").
+ *  zero maintainer activity (maintainer 2026-09-02).
  *
  *  It is a CEILING, not a recommendation for every PR — a worker watching CI on its own PR still wants
  *  hours. What the ceiling buys is that the long wait is now REPRESENTABLE, so the guidance can ask for
@@ -3621,8 +3604,7 @@ function unfence(text: string): string {
 // every line it prints on stdout is an event that wakes the thread — a log tail filtered to its errors, a
 // loop that prints each new row a query returns, a listener on a socket (a PR or an issue needs none:
 // its watcher already wakes on each comment). The command watch above wakes ONCE, when a
-// check passes; a monitor is the wait that keeps reporting (maintainer 2026-11-02: "there needs to be a
-// way to register a script once that can trigger multiple wakeups. like a monitor").
+// check passes; a monitor is the wait that keeps reporting (maintainer 2026-11-02).
 //
 // It is Claude Code's own Monitor tool moved into the server, for the command watch's reason: that tool
 // is a process of the session, so it dies with it, caps at 30 minutes, and pins the thread's whole
@@ -3878,8 +3860,7 @@ export function parseMonitorWake(text: string): MonitorWake | null {
 // most days, and an answered fence stayed answerable because nothing tracks a fence's answer (a fence
 // is bytes in a message; the row is the only lifecycle). PR #33 proposed settling fences by matching
 // the human's later Answers: turns against them, and the maintainer declined it for what it is: guessing
-// which historical fences are done (2026-09-11: "I don't like the idea of guessing at which question
-// fences should be considered marked as complete or not"). So the fence stops being a question at all.
+// which historical fences are done (2026-09-11). So the fence stops being a question at all.
 // A thread dispatched at or after this instant reads under the new contract: `ask` is the ONLY way to
 // ask, and the one fence left is the empty PLACEMENT marker (```question qst_ab12cd34) that says where
 // a registered card renders — see questionFencesLive and web/lib/questionShadow.
@@ -3908,8 +3889,7 @@ export function questionFencesLive(spawnedAt: string | number | undefined | null
 // kind of wait: a live sub-agent kept it out, a shell did not, a declared shell did, a watched PR did
 // only while its CI ran. Each rule was a guess about what the worker wanted, and the worker knows — a
 // worker with a sub-agent out and half a report the human could already act on had no way to say so
-// short of asking a question or claiming `done` (maintainer: "the agent should have the ability to
-// specifically signal whether or not the user is needed or not").
+// short of asking a question or claiming `done` (maintainer).
 //
 // So a worker that rests on running work now SAYS it, in the ```awaiting fence: `needs_input: true` puts
 // the thread in the queue while the work runs, `needs_input: false` keeps it out. The answer is REQUIRED
@@ -3969,11 +3949,10 @@ export interface AskedOption {
   /** Marks an option the worker recommends. A pick-ONE question takes at most one — a second is
    *  refused, since "recommended" means nothing if it is on two of three choices. A `multi` takes as
    *  many as the worker would tick: one chip in a list the human ticks several of reads as "pick only
-   *  this" (maintainer 2026-10-10: "weird that there's a recommended chip on only a single item"). */
+   *  this" (maintainer 2026-10-10). */
   recommended?: boolean
   /** RETIRED 2026-09-01 (it revealed markdown under the option only once picked — detail that should
-   *  inform a choice arrived after the choice; maintainer: "you should just be rendering it as part of
-   *  the answer before I click on it"). Still ACCEPTED, never refused: stored rows and in-flight
+   *  inform a choice arrived after the choice; maintainer). Still ACCEPTED, never refused: stored rows and in-flight
    *  workers carry it, and the card now folds it into the option's always-visible body. New workers
    *  never see it — the `ask` tool schema no longer offers it; a rich `description` is the shape. */
   preview?: string
@@ -4020,8 +3999,7 @@ export interface AskedQuestion {
  *
  *  THE ONE COUNT THE TOOL STILL BOUNDS. The options per question, the questions per call, the
  *  follow-ups per option and the open set per thread all carried caps (8 / 4 / 4 / 12) until
- *  2026-09-03, when the maintainer had them removed as arbitrary ("what other stupid limits are
- *  there?"). The depth stays only because the MCP schema INLINES the tree to exactly this depth — no
+ *  2026-09-03, when the maintainer had them removed as arbitrary. The depth stays only because the MCP schema INLINES the tree to exactly this depth — no
  *  `$ref`, since some clients drop one (cc-worker/bin/frizz-mcp.mjs) — so it can be raised, never
  *  unbounded. */
 export const ASK_MAX_DEPTH = 3
@@ -4059,7 +4037,7 @@ export const AskedQuestionSchema: z.ZodType<AskedQuestion> = z.lazy(() => z.obje
   danger: z.boolean().optional(),
   secret: z.boolean().optional(),
   // UNBOUNDED, deliberately. This carried `.max(8)` from launch until 2026-09-03, when the maintainer
-  // asked for the cap to go ("allow arbitrary numbers of options"): a `multi` over a long list — which
+  // asked for the cap to go: a `multi` over a long list — which
   // gates to run, which of twenty findings to act on — is a real shape, and the card letters past 26
   // (`AA.`) already. The count is the worker's to choose; the answer's `chosen` is unbounded to match.
   options: z.array(AskedOptionSchema).optional(),
@@ -4449,9 +4427,7 @@ export function nameQuestionAnswer(answer: QuestionAnswer, spec: AskedQuestion |
  *  matching the format is the whole of the attribution. Until 2026-08-27 this composed
  *  `Answers to the questions you registered:` over `- ` bullets, which matched no parser: a registered
  *  question's answer landed in the transcript as frizz's own notification card, full of agent-facing
- *  prose, over the human's own words (maintainer: "Why did you regress how this looks when I answer a
- *  question? They used to look good. It just showed it, reiterated the question as well as my selected
- *  or typed answer", then, of the header: "Why would this show up in the UI?").
+ *  prose, over the human's own words.
  *
  *  EACH ROW NAMES ITS QUESTION BY THE WORKER'S OWN ID when it has one (answerRowId), ahead of the
  *  restated text: two questions may share a text, and no two share an id.
@@ -4497,9 +4473,7 @@ function answerRowsMessage(answers: readonly NamedQuestionAnswer[], dismissed: r
 }
 
 /** WHAT THE HUMAN TYPED BESIDE THEIR ANSWERS, in the same message. The prompt box's Send carries the
- *  staged answers and whatever is in the box as ONE turn (maintainer 2026-10-11: "It's very annoying to
- *  me that I can't send my answers and submit an additional steer at the same time, so we need to unify
- *  them"), and the answer wire has no place for free prose: its parsers fold any line after a row into
+ *  staged answers and whatever is in the box as ONE turn (maintainer 2026-10-11), and the answer wire has no place for free prose: its parsers fold any line after a row into
  *  that row's answer, so a note appended bare would render inside the last question's chip. This header
  *  on its own UNINDENTED line ends the rows — an answer's own continuation lines are indented
  *  (ANSWER_CONTINUATION_INDENT), so a typed answer can never forge it — and everything below it is the
@@ -4724,8 +4698,7 @@ export const ThreadLinkView = z.object({
 }).strict()
 export type ThreadLinkView = z.infer<typeof ThreadLinkView>
 
-// THE HUMAN'S TO-DO LIST (2026-11-09, maintainer: "a single, coherent, human-facing to-do list for the
-// entire session. That's maintained by Frizz"). One per thread: every `steps:` a worker hands over lands
+// THE HUMAN'S TO-DO LIST (2026-11-09, maintainer). One per thread: every `steps:` a worker hands over lands
 // on it (server human-todos.ts), and each item is ticked on its own. Not the WORKER's to-do list, which
 // is TranscriptTodo: that one is the agent's own plan, and this one is what the agent cannot do.
 export const HumanTodo = z.object({
@@ -4787,8 +4760,7 @@ export type RevokeShareInput = z.infer<typeof RevokeShareInput>
 export const RevokeShareResult = z.object({ revoked: z.boolean() }).strict()
 export type RevokeShareResult = z.infer<typeof RevokeShareResult>
 
-// A CHECKOUT A WORKER REGISTERED AS ITS OWN (`frizzctl worktree register`, maintainer 2026-11-14: "a tool
-// for registering a worktree root so the sidebar can show changes scoped to the current worktree"). Any git
+// A CHECKOUT A WORKER REGISTERED AS ITS OWN (`frizzctl worktree register`, maintainer 2026-11-14). Any git
 // checkout's top folder — a linked worktree, a separate clone, wherever the user's own habits put it; Frizz
 // creates none ("different users have different approaches. that's up to the user"). `base` is the ref the
 // rail diffs it against, as the worker gave it; absent, the repository's default branch.
@@ -5047,8 +5019,8 @@ export const ThreadView = z.object({
   /** The instant of the rest `handoffToParent` describes (the tailer's lastAssistantAt), so the scheduler
    *  can tell a verdict about the rest it sees from one a cached board still carries about an older rest. */
   handoffRestAt: z.string().optional(),
-  /** The EVENT snooze on the resting card is armed for this exact rest — the human has said "hide this
-   *  until something reports". Distinct from `snoozedUntil`, which is a wall-clock park on the whole
+  /** The event snooze applies only to this rest and ends when work reports back.
+   *  Distinct from `snoozedUntil`, which is a wall-clock park on the whole
    *  thread: this one has no deadline and clears itself when the thread comes to a NEW rest.
    *
    *  It travels because the chat has to honour it too (2026-08-14). Until then only the QUEUE did, on
@@ -5258,8 +5230,7 @@ export function isDeclaredAwaiting(t: ThreadView): boolean {
 }
 
 // INTERNAL WORK: a thread with a LIVE sub-agent is awaiting its OWN dispatched child — not an external
-// event — so it is a fully ACTIVE thread and is not dimmed (maintainer 2026-07-10: "when an agent is
-// merely awaiting its own sub-agents, we should NOT dim it — that's the differentiator"). The one
+// event — so it is a fully ACTIVE thread and is not dimmed (maintainer 2026-07-10). The one
 // exception is the worker's own word: a rest it called `watching` parks even with a child out, because
 // that child is watching the world for it (watchingRest, 2026-10-05).
 // Direct children only, matching the server's hasLiveBackgroundWork: `subAgents` also carries the live
@@ -5344,8 +5315,7 @@ export function watchingRest(t: Pick<ThreadView, "waitStatus" | "runtime">): boo
 // a Sept-2 timer: "showing up in a separate rail that isn't held".
 //
 // ALONE is the whole predicate. Anything else behind the same fence keeps the row visible and undimmed,
-// exactly as it is today: a live child or shell is own work in flight (maintainer 2026-07-10, "when an
-// agent is merely awaiting its own sub-agents, we should NOT dim it"), and a PR watcher is a handoff
+// exactly as it is today: a live child or shell is own work in flight (maintainer 2026-07-10), and a PR watcher is a handoff
 // that must never vanish into the dimmed band (see parkedAwaitingHint, maintainer 2026-07-22). Reading
 // raw `bgShells` is safe in that direction where it would not be in hasLiveOps: this is already gated on
 // the server's own verdict and only ever keeps a thread OUT of Snoozed, so a stale shell costs a dimming,
@@ -5383,10 +5353,9 @@ export function isSnoozed(t: ThreadView, nowMs = Date.now()): boolean {
   // predicate reads `awaitingBackground`, which the server keeps TRUE across the snooze (the flag states
   // what the thread waits on, and a snooze does not change that) — so the click took the card away and
   // left the row in the Active band, undimmed, wearing an at-rest mark. Reported on a thread parked on a
-  // green PR (maintainer 2026-08-28: "It's resting and snoozed, and for some reason it's in the actively
-  // running rail instead of a snoozed rail"). A live SUB-AGENT still wins, as it does over every park:
+  // green PR (maintainer 2026-08-28). A live SUB-AGENT still wins, as it does over every park:
   // a child's return re-invokes the parent within seconds, so that row keeps spinning in Active
-  // (maintainer 2026-07-10, "when an agent is merely awaiting its own sub-agents, we should NOT dim it")
+  // (maintainer 2026-07-10)
   // — unless the worker itself called the rest `watching` (see hasLiveOps).
   const eventSnooze = t.bgSnoozed === true && t.runtime === "turn-idle"
   const watching = watchingRest(t)
@@ -5473,8 +5442,7 @@ export function sectionAt(t: ThreadView, nowMs: number): SectionKey | null {
 // THE RULE THE CUE IS DRAWN ON: a row belongs above it EXACTLY WHEN it has a queue card. Everything
 // else in this section — spinning or not — belongs below, in the Active band.
 //
-// THE INVARIANT, both directions (maintainer 2026-08-01: "if something is listed as currently running,
-// then it should never show up in the queue"): nothing in this band has a card, and every card has a row
+// THE INVARIANT, both directions (maintainer 2026-08-01): nothing in this band has a card, and every card has a row
 // in the cue above the rule. `needsYou` IS the queue (see `queued`, which within this section reduces to
 // exactly this field — foreign rows never section, and the server clears needsYou on an archived row),
 // so keying the split on it alone is what makes both halves true by construction rather than by every
@@ -5601,11 +5569,10 @@ export function displayTitle(t: Pick<ThreadView, "title" | "aiTitle" | "id" | "t
   // DISPATCHED: a placeholder for a name that is on its way, a raw prompt frizz seeded and must never
   // show. Neither describes a terminal session, and the codex rule in particular replaced every
   // external codex row's resolved name with "Untitled thread" the day the server learned to name them
-  // (maintainer 2026-08-24: "for my externals all the codexes show up as 'untitled thread'").
+  // (maintainer 2026-08-24).
   if (t.foreign === true && t.title.trim()) return t.title.trim()
   // A machine-guessed dispatch title (titleAuto) with no aiTitle yet is NOT a real name — show the
-  // "Spinning up…" placeholder while the session is genuinely just spinning up (maintainer 2026-07-10:
-  // "do not try to guess at the thread title"). But that's BOUNDED (see titleIsProvisional): a session
+  // "Spinning up…" placeholder while the session is genuinely just spinning up (maintainer 2026-07-10). But that's BOUNDED (see titleIsProvisional): a session
   // Claude that never yields an aiTitle falls back after its bounded window; Codex gets a shorter
   // grace and then the neutral fallback below.
   if (titleIsProvisional(t)) return SPINNING_UP_TITLE
@@ -5697,8 +5664,7 @@ export function titleIsProvisional(t: Pick<ThreadView, "aiTitle" | "titleAuto" |
  * the same thing while every open question refused the park and held the queue. Once an older question
  * could fade, the two parted: a thread parked on `status: watching`, or handed off with a ```done
  * fence, still wore the [?] and counted under "N need you" for a question its worker had moved past —
- * with no card for it at that rest (the 2026-08-31 report again: "marked as a question status, but
- * there is no question").
+ * with no card for it at that rest (the 2026-08-31 report again).
  */
 export function hasStandingQuestion(t: { readonly questions?: readonly { readonly standing?: boolean }[] }): boolean {
   return (t.questions ?? []).some((q) => q.standing !== false)
@@ -6250,7 +6216,7 @@ export const Settings = z.object({
   notifications: z.boolean(),
   /**
    * The permanent column of project icons, with Settings and reload at its foot. ON by default since
-   * 2026-11-30 (maintainer: "let's make it so that the project sidebar is visible by default"), once
+   * 2026-11-30 (maintainer), once
    * the rail had taken the gear and the reload button off the status row.
    *
    * It was off from 2026-08-06 to then, as a standing invitation to leave the thread you are in ("just
@@ -6263,8 +6229,7 @@ export const Settings = z.object({
   /**
    * How the project rail draws while it is on. `labeled`, the default since 2026-12-04, is a dashboard's
    * sidebar: each project a row with a small icon and its name, and the Console, the add button, the
-   * updater and Settings rows of the same kind (maintainer: "I almost feel like this should be the
-   * default"). `icons` is the column of 40px squares it was before, Discord's and Slack's rail. Below the
+   * updater and Settings rows of the same kind (maintainer). `icons` is the column of 40px squares it was before, Discord's and Slack's rail. Below the
    * `wide` band (1360px) a labeled rail draws as icons, so a narrow window keeps its room for the board.
    *
    * Machine-level, like `projectRail`.
@@ -6292,7 +6257,7 @@ export const Settings = z.object({
   /** Also list waiting pins in Queue, on every project and device. */
   queuePinnedThreads: z.boolean().optional(),
   // There is no `font` key any more. The interface rendered in one of two type families as a machine
-  // setting until 2026-09-19 (maintainer: "let's drop monospace as an option"); every surface is sans
+  // setting until 2026-09-19 (maintainer); every surface is sans
   // now, and index.html pins `data-font="sans"` on <html> directly. Settings is a non-strict object,
   // so a stored `font` is stripped the moment an old blob parses — no migration.
   // Default action for a vetted non-image local path in agent markdown. Image clicks always use the
@@ -6304,7 +6269,7 @@ export const Settings = z.object({
   // 200K TUI session would, which is the single largest reason a Frizz thread spends quota faster than
   // the TUI (measured 2026-08-26). Reaches the worker as CLAUDE_CODE_AUTO_COMPACT_WINDOW, which Claude
   // Code caps to the model's real window. Optional so an old blob parses; defaultSettings pins 500_000
-  // (maintainer 2026-08-26: "a default compaction window of 500k by default").
+  // (maintainer 2026-08-26).
   autoCompactWindow: z.number().int().positive().optional(),
   // The prompt-cache tier a NEW Claude worker writes to. "auto" leaves the CLI's own choice (1h on a
   // subscription); "5m" and "1h" reach the worker as CLAUDE_CODE_PROMPT_CACHE_TTL (and the sub-agent
@@ -6963,8 +6928,7 @@ export const OwnThreadActivityResult = z.object({
    *  question is not running work, it waits on a PERSON, and there is no `questions:` key in the awaiting
    *  fence for it to be written into. Until 2026-08-28 a worker could read its open questions back only
    *  as a side effect of `ask` (which registers another) or `unask` (which withdraws one) — so the ids
-   *  that block `done` were readable only by mutating something (maintainer: "Is there a way for the
-   *  agent to read out the current set of watchers and questions?"). */
+   *  that block `done` were readable only by mutating something (maintainer). */
   questions: z.array(RegisteredQuestionView).default([]),
 }).strict()
 export type OwnThreadActivityResult = z.infer<typeof OwnThreadActivityResult>
@@ -8211,8 +8175,7 @@ export function humanGapNote(nowMs: number, lastAssistantAt?: string | null): st
 // to the copy handed to the worker and leaves the bubble and the delivery ledger untouched; but the chat
 // does not read either of those. It reads the worker's TRANSCRIPT, where the note is simply part of the
 // user record — so it rendered inside the operator's own right-justified bubble, over their own words,
-// as if they had typed it (reported 2026-08-20: "can we make these invisible? they're showing up in my
-// own user messages"). Stripping it is a DISPLAY projection only: the stored text keeps the note, which
+// as if they had typed it (reported 2026-08-20). Stripping it is a DISPLAY projection only: the stored text keeps the note, which
 // is the whole point of sending it.
 //
 // Anchored to end-of-text on a line of its own, and required to match the note's FULL shape down to the
@@ -8381,7 +8344,7 @@ export function parseMergedWake(text: string): MergedWakePart[] | null {
 // so the chat DROPPED these records while the tailer's fold counted them as ordinary user turns — two
 // projections of one transcript disagreeing about whether the human had spoken. That is what let a
 // thread render an unanswered ```question card and the working shimmer AT THE SAME TIME, in the Active
-// rail rather than the queue (maintainer 2026-08-24: "this needs to be structurally impossible").
+// rail rather than the queue (maintainer 2026-08-24).
 // Anything that decides what the HUMAN owes must ask this question the same way the chat does.
 const NOISE_PREFIXES = ["<task-notification>", "[SYSTEM NOTIFICATION", "<system-reminder>", "<frizz-", "[frizz]"]
 export function isInjectedNoise(text: string): boolean {
@@ -8749,9 +8712,7 @@ const WAKE_BACKLOG_TAIL =
 /** Is this delivered steer the FIRST-PARK REPLAY rather than news?
  *
  *  The chat needs to tell them apart, because they read as opposite things: activity that landed while
- *  the worker was parked is an event, and a PR's pre-existing history is not (maintainer 2026-08-13:
- *  "That already is preexisting on the PR, which I find quite weird… For PRs that have been around for a
- *  long time, it's going to render like a hundred reviews").
+ *  the worker was parked is an event, and a PR's pre-existing history is not (maintainer 2026-08-13).
  *
  *  Matched on the TAIL rather than carried in `GithubWakeSteer`, which keeps the formatter's round-trip
  *  intact — see the note above on why `backlog` is an argument and not a field. A legacy transcript
@@ -8884,8 +8845,7 @@ export function parseGithubWakeSteer(text: string): GithubWakeSteer | null {
 // since the card died (see FrizzWake), but "#760 was CLOSED" and "CI PASSED on #761" fell through
 // to the fallback card — so the same watcher, on the same PR, spoke in two completely different voices
 // down one transcript, and the louder voice was the one carrying the least news (maintainer 2026-08-18,
-// with a screenshot of two full-width CLOSED cards under a run of hairlines: "these callouts should
-// obviously be hairlines").
+// with a screenshot of two full-width CLOSED cards under a run of hairlines).
 //
 // It reads ONE line out of a delivery that may carry several parts — a CI verdict and a review steer
 // arrive together when one poll saw both — so the caller parses this AND `parseGithubWakeSteer`, and
@@ -9158,7 +9118,7 @@ export type GithubListInput = z.infer<typeof GithubListInput>
 // query (not just this page); `pageCount` is that clamped to the search API's 1000-result window, so
 // the pager never offers a page GitHub will refuse to serve.
 // Why Frizz's GitHub sign-in cannot see a repository that may well exist: its GitHub App is not installed
-// on the owner ("none"), or is installed there for selected repositories only. `url` is the page that
+// on the owner, or is installed there for selected repositories only. `url` is the page that
 // fixes it: the App's install page, or that installation's settings (server github-app-install.ts).
 export const GithubAppInstallGap = z.object({
   owner: z.string(),
@@ -9389,8 +9349,7 @@ export type TranscriptEdit = z.infer<typeof TranscriptEdit>
 //
 // Deliberately NOT reconstructed for Claude's per-task deltas (`TaskCreate`/`TaskUpdate`, whose payload
 // is `{taskId:"3", status:"completed"}` and nothing more). Deriving a list from them would mean the
-// projector accumulating list state across the transcript, which is not its job (maintainer 2026-07-29:
-// "don't bother with maintaining your own state here"). Those calls render as ordinary tool cards.
+// projector accumulating list state across the transcript, which is not its job (maintainer 2026-07-29). Those calls render as ordinary tool cards.
 export const TranscriptTodo = z.object({
   text: z.string(),
   status: z.enum(["pending", "in_progress", "completed"]),
@@ -9488,8 +9447,7 @@ export const TranscriptToolCall = z.object({
   // ---- SendMessage (peer / agent-to-agent messaging) block ----
   // Set only for a `SendMessage` tool_use (an orchestrator steering a sub-agent, or a teammate note).
   // The client promotes such a call into the centred WAKE DIVIDER the sub-agent completion and upward
-  // report already draw (maintainer 2026-07-31: "render 'Steered' or SendMessage using the same full
-  // width notifications, the horizontal rule style component that we render when an agent completes").
+  // report already draw (maintainer 2026-07-31).
   // `sendTo` is the recipient agent id/name, `sendSummary` the short recap, `sendBody` the (capped)
   // message body, and `sendType` the message type when it is NOT a plain "message" (e.g.
   // "shutdown_request"). Summary and body are retained because the SUB-AGENT DRAWER — where the same
@@ -9698,8 +9656,7 @@ export const TranscriptMessage = z.object({
   // dispatch's own description for this sender. It matters because a profile cell is not a name: every
   // child dispatched at `frizz:opus-high` reports under the identical string, so a divider reading
   // «frizz:opus-high» names the MODEL, not the work, and two siblings are indistinguishable
-  // (maintainer 2026-08-06: "I'm also still occasionally seeing things like 'Agent <OPUS:HIGH>
-  // rested'"). The client renders an unnamed sender as "Sub-agent reported" and keeps the cell in the
+  // (maintainer 2026-08-06). The client renders an unnamed sender as "Sub-agent reported" and keeps the cell in the
   // tooltip, rather than promoting a profile to a title.
   //
   // Resolution is genuinely late-arriving, not merely missing: the description comes from the DISPATCH

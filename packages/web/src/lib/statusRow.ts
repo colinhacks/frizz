@@ -15,7 +15,7 @@
 // (measured, both glyphs, `scripts/ink-gaps.mjs --pad=0`) — so each button wears 6px of nothing a
 // side. On a uniform `gap-2` that drew 20px of ink between the gear and the reload icon against 8px
 // between the divider and the first quota chip, and the maintainer read the widest of them straight
-// off the pixels (2026-08-14: "there's too much space between these two icons"). Collapsing the box
+// off the pixels (2026-08-14). Collapsing the box
 // onto the ink is the same fix lib/iconRhythm.ts documents for the old thread footer, and it leaves the
 // two squares exactly touching at the row's `gap-3` rather than overlapping.
 //

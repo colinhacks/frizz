@@ -1,6 +1,5 @@
 // THE READER HOLDS STILL WHILE THE LIST CHANGES UNDER THEM — a card or a row arriving, or moving, never
-// moves what the reader is looking at (maintainer 2026-10-26: "when a new item enters the queue it
-// shouldn't autoscroll me to the top of the queue. EVER. mobile or desktop").
+// moves what the reader is looking at (maintainer 2026-10-26).
 //
 // The browser's own scroll anchoring was trusted with this, and it fails in three places, each measured
 // on a real stack with a scripted worker whose turn ended while a reader sat in the list:

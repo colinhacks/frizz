@@ -9,17 +9,12 @@
 //
 // - Until 2026-08-27 the card was pinned above the composer. The moment the human replied past it, it
 //   sat UNDER their own newest message and under everything the worker had done since, claiming to be
-//   the current ask (maintainer 2026-08-27: "The questions should show up in the chat wherever the
-//   session came to rest").
+//   the current ask (maintainer 2026-08-27).
 // - 2026-08-27 froze it at the rest that asked it — and then a worker that rested AGAIN with the
-//   question open left the newest rest reading as a bare stop (maintainer 2026-08-31: "Why was this able
-//   to come to rest without a proper handoff?").
+//   question open left the newest rest reading as a bare stop (maintainer 2026-08-31).
 // - 2026-08-31 therefore pulled every open question to the CURRENT rest. That took each card out of the
 //   prose it was placed in and stacked them all under whatever the worker said last — a CI wake, an
-//   unrelated reply — where they superseded the worker's own sign-off (maintainer 2026-10-01: "the
-//   questions are taken out of the place where they were sort of embedded in the transcript and all
-//   just show up in a bunch at the bottom of the chat"; 2026-10-05: "the pending questions that may or
-//   may not be relevant kind of supersede how the agent actually signed off"). Measured over the 867
+//   unrelated reply — where they superseded the worker's own sign-off (maintainer 2026-10-01; 2026-10-05). Measured over the 867
 //   questions asked here since 2026-09-11, 38% outlived a later rest, and 72% of those resumes were
 //   wakes, not the human.
 //

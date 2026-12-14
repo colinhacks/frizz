@@ -42,8 +42,7 @@ test("a cadence the field can only round is left exactly as stored", () => {
 // ---- The pre-filled default -----------------------------------------------------------------------
 // The panel opens on the standard sentence with EVERY TRIGGER OFF, so accepting it costs one switch plus
 // a click out, and merely reading it costs nothing: an untouched open matches what `sent` was seeded
-// with, so the dismissal computes "unchanged" and writes nothing (maintainer 2026-08-16 — "it should not
-// automatically arm anything"). It used to seed the stop hook on as well, which made simply opening the
+// with, so the dismissal computes "unchanged" and writes nothing (maintainer 2026-08-16). It used to seed the stop hook on as well, which made simply opening the
 // panel arm the thread.
 //
 // The seed is still withheld on an ARCHIVED thread, and that branch outlived the change: the operator can

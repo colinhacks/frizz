@@ -14,7 +14,7 @@
 //    the human last typed, and named in no message since. Only answering, withdrawing or dismissing ends a
 //    question, so the first sign-off after the human writes names each faded one again (a reference, which
 //    puts it back in their queue) or the worker withdraws it: the eager withdrawal the maintainer asked for
-//    (2026-11-16: "It should also eagerly revoke questions that were previously asked"), forced once per
+//    (2026-11-16), forced once per
 //    message of theirs and never at a wake. Until 2026-11-16 every open question counted, standing ones
 //    included, because the board kept only the newest sign-off in view, and each sign-off re-named every
 //    question asked in the ones before it.
@@ -22,9 +22,7 @@
 //    new ask, no fence body. That is the re-listing itself; the cards are still where they were asked.
 //
 // Until 2026-11-11 a worker re-listed every open question at every rest, because the maintainer's own
-// instructions asked it to (2026-11-05), and each re-listing drew its card again (maintainer 2026-11-11:
-// "the thread will be reawakened by something or other, and it will repeat the questions it asked
-// previously"). Measured over the six days after: 952 `id:`-only references, 634 of them naming a card
+// instructions asked it to (2026-11-05), and each re-listing drew its card again (maintainer 2026-11-11). Measured over the six days after: 952 `id:`-only references, 634 of them naming a card
 // already on screen since the human last typed.
 //
 // NOT A FAULT: a question named mid-turn in a turn that then rests on a quiet park. It belongs to no

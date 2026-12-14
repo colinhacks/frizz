@@ -7,8 +7,7 @@ import { store } from "./store.ts"
 import { fixtureSetHumanTodo, fixtureTodos } from "./human-todos-fixture-stub.ts"
 import "./styles.css"
 
-// Browser QA for A STEPS CARD THAT OUTLIVES ITS REST (2026-10-08, maintainer: "We need to continue showing
-// the to do instructions even after they are complete & the thread has moved on"). The drawer, mounted as
+// Browser QA for A STEPS CARD THAT OUTLIVES ITS REST (2026-10-08, maintainer). The drawer, mounted as
 // production mounts it (ThreadView), over a transcript whose ```awaiting fence handed the
 // human steps — and then, per `?at=`, where the thread has got to since:
 //

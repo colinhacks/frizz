@@ -3,9 +3,7 @@
 // A pr-watch thread is normally a VISIBLE queue handoff, deliberately: a PR whose reviews may never
 // arrive must not silently vanish (2026-07-22). CI is the exception because it has a KNOWN TERMINAL
 // CONDITION — the checks finish and the thread comes straight back — so hiding the card while they run
-// cannot lose anything (maintainer 2026-08-14: "if there is a GitHub watcher registered and the GitHub
-// actions are still running, then that should remain in the running active rail. Only if CI has failed
-// or completed successfully should it show up back in the queue").
+// cannot lose anything (maintainer 2026-08-14).
 //
 // What these pin is that the hold is NARROW: only a live `running` reading on every watched PR holds a
 // thread out of the queue. Not-knowing, no-CI, done, failed, merged and closed all queue.
@@ -332,8 +330,7 @@ test("a github watch row carries its PR's status once polled, and nothing before
 // A DECLARATION WITH NO REGISTRATION BEHIND IT IS NOT A WAIT. The fence states what the thread waits on;
 // the tool is what makes anything happen. A `pr-watch:` line naming a PR nobody registered describes a
 // wake that will never arrive, so it neither cards nor excuses the queue — the same fail-open rule the
-// shell declaration gets (maintainer 2026-08-14: "The fence syntax itself is not used to register a
-// watcher or a background, anything").
+// shell declaration gets (maintainer 2026-08-14).
 test("an unregistered pr-watch line neither cards nor leaves the queue", () => {
   const running = book({ checks: "running", running: 2 })
   assert.equal(deriveNeedsYou(row(), watching(), "turn-idle", false, NOW, undefined, true, false, running, new Set()), true)

@@ -69,8 +69,7 @@ const scratch = scratchDirLabel(dir, sid ?? '<session-id>') ?? 'the scratch dire
 //
 // It used to restate the fence protocol, the stop criterion and the autonomy rule in full — ~4.4 KB
 // (~1,100 tokens) on every startup, resume, clear AND compact, all of it already in the 42 KB system
-// prompt. Trimmed 2026-08-26 (maintainer: "Definitely trim the session seed hook if it's fully
-// repetitive") as part of cutting the per-session token overhead Frizz adds over a plain TUI session.
+// prompt. Trimmed 2026-08-26 (maintainer) as part of cutting the per-session token overhead Frizz adds over a plain TUI session.
 const core =
   '⟦frizz worker contract⟧ You are a frizz WORKER driving EXACTLY ONE effort. Your FULL operating contract — the end-of-turn signal fences (```done / ```awaiting), the ```question fence that asks the human (a new `id:` registers a question where you write it; an `id:` alone references one you asked before), the scratch-directory rules, the sub-agent rules, the question handback and the stop criterion — lives in your SYSTEM PROMPT; follow it there. ALWAYS SIGN OFF — a fence OR a registration (`frizzctl done`, or a question you ask or reference at this rest, which is the sign-off: rest normally). A rest on running work takes the ```awaiting fence with `status: working|watching|needs_input` — `working` and `watching` are quiet parks and need no write-up.\n' +
   'SCRATCH DIRECTORY (OPTIONAL): `' + scratch + '` — a folder kept FOR YOU, nothing in it read automatically, never a substitute for doing the work. Give each sub-agent its OWN file rather than a shared one.';

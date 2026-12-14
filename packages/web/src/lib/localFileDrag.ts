@@ -3,9 +3,7 @@ import { localFileUrl } from "./consoleProjects.ts"
 import { isLightboxPath, localImageUrl } from "./markdownTargets.ts"
 import { basename } from "./paths.ts"
 
-// DRAGGING A FILE OUT OF FRIZZ (maintainer 2026-11-15: "it would be nice to be able to drag any file
-// handle into other applications on my computer. e.g. into notes or emails. anywhere we link a file
-// path or register a chip for it").
+// DRAGGING A FILE OUT OF FRIZZ (maintainer 2026-11-15).
 //
 // A web page cannot hand the OS a real file: Chromium strips a `file://` URL out of any drag a page
 // starts (RenderWidgetHostImpl filters drop data to what the renderer may request), and there is no

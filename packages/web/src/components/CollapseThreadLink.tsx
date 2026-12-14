@@ -38,9 +38,7 @@ export function exitFullscreen(slug: string): void {
 
 // THE FULLSCREEN DOOR, CLOSING — ExpandThreadLink's exact counterpart, and it stands in the exact
 // place: HeaderActions' `expand` slot, so the icon that took the reader to /full and the icon that
-// brings them back occupy one position in one strip (maintainer 2026-09-02: "instead of a back arrow
-// in the upper left, I think we should just have a collapse icon in the same place where the expand
-// icon is in the cue card").
+// brings them back occupy one position in one strip (maintainer 2026-09-02).
 //
 // It replaced an ArrowLeft that sat before the TITLE, at the header's far left — a second, unrelated
 // place to look for a whole-thread verb, and a glyph that says "previous page" about a control whose

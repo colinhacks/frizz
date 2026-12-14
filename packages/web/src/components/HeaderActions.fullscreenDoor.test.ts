@@ -15,8 +15,7 @@ import { clearFullscreenOrigin, rememberFullscreenOrigin } from "../lib/fullscre
 // The queue card's action strip carries the door OPENING (ExpandThreadLink, ⤢) and the /full page's
 // header carries it CLOSING (CollapseThreadLink, ⤡) — and the whole point is that they stand in the
 // SAME position in the same strip, so the icon that took the reader out of the queue is the icon that
-// brings them back (maintainer 2026-09-02: "instead of a back arrow in the upper left, I think we
-// should just have a collapse icon in the same place where the expand icon is in the cue card").
+// brings them back (maintainer 2026-09-02).
 //
 // Before that, /full's way out was an ArrowLeft sitting BEFORE THE TITLE, at the header's far left:
 // a second, unrelated place to look for a whole-thread verb, and a "previous page" glyph on a control

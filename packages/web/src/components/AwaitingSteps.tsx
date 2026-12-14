@@ -1,6 +1,4 @@
-// THE HUMAN'S TO-DO LIST (2026-11-09, maintainer: "a checklist component for the awaiting human stuff.
-// The user can indicate which things they've completed and which ones they haven't, and it's a single,
-// coherent, human-facing to-do list for the entire session"). One box per step, and no other control.
+// THE HUMAN'S TO-DO LIST (2026-11-09, maintainer). One box per step, and no other control.
 //
 // It replaced a numbered stepper over ONE box, "I have completed this" (2026-10-12), which could say only
 // all or nothing and forgot itself at every new fence. The list itself is the server's (human-todos.ts),
@@ -29,8 +27,7 @@ import { ExpandIcon } from "./ui/ExpandIcon.tsx"
 type TodoThread = { readonly id: string; readonly humanTodos?: readonly HumanTodo[] }
 
 // THE FRAME EVERY SHAPE SHARES, `md-body` so a step's code span and link read as they do in the prose
-// above it, in the prose's own colour (maintainer 2026-10-05: "the paragraphs looks like they're a
-// slightly lighter color than the text in the ol"). The gap above is the paragraph break the prose uses
+// above it, in the prose's own colour (maintainer 2026-10-05). The gap above is the paragraph break the prose uses
 // (`--md-step`), so the two read as one handoff in two pieces.
 const LIST_FRAME = `md-body ${WRAP_ANYWHERE} mt-[var(--md-step)] first:mt-0`
 
@@ -39,8 +36,7 @@ const owed = (todo: HumanTodo) => !todo.done || todo.staged
 
 /** The record of one past rest: the steps as that rest listed them, ticked as its reply said.
  *
- *  A STEP THE LIST STILL OWES STAYS A BOX TO TICK (2026-11-11, maintainer: "this 'Awaiting Human to Do'
- *  list is showing up but isn't clickable, and I don't know why"). The card is a record because its rest is
+ *  A STEP THE LIST STILL OWES STAYS A BOX TO TICK (2026-11-11, maintainer). The card is a record because its rest is
  *  over, but the list is the whole session's, and a rest ends on far more than the human's reply: a watch
  *  firing, a timer, a message in words, a send that set the worker running again. Each of those left the
  *  steps unticked on the list and drew them here as boxes that did nothing, beside a count over the prompt
@@ -48,8 +44,7 @@ const owed = (todo: HumanTodo) => !todo.done || todo.staged
  *  surface. What was sent as done stays the record, ticked and inert, as does a step the list no longer
  *  holds (the worker dropped it, or signed off).
  *
- *  AND THE CARD KEEPS EVERY ROW ITS REPLY SENT (2026-11-11, maintainer: "It seemed to remove the first
- *  item of three from the rendered to-do list, despite the fact that all of them were checked"). The
+ *  AND THE CARD KEEPS EVERY ROW ITS REPLY SENT (2026-11-11, maintainer). The
  *  resting card draws the whole list, so a box ticked at an earlier rest and not yet sent rides on it
  *  beside this rest's own steps, and the human ticks and sends them together. Drawing only the fence's
  *  own steps once the rest was over took that row away the moment Send was pressed. So the card the
@@ -147,7 +142,7 @@ function sentAlongside(todos: readonly HumanTodo[], own: readonly (HumanTodo | u
     .map((todo) => ({ step: { text: todo.text, ...(todo.body ? { body: todo.body } : {}) }, todo }))
 }
 
-// A STEP'S BODY (2026-11-09, maintainer: "a full Markdown body that renders underneath each item"), in the
+// A STEP'S BODY (2026-11-09, maintainer), in the
 // title's column. It is how to do the act, so it stays while the act is owed or its tick is still the
 // human's to send — a tick never moves the rows under the pointer — and folds once the worker has heard
 // it was done, leaving the title as the record.
@@ -240,8 +235,7 @@ export function HumanTodoList({ thread, sends }: { thread: TodoThread; sends?: b
 }
 
 /** The resting card's list. What was finished at an earlier rest folds away, because what matters on this
- *  card is what the human does next (maintainer 2026-10-15: "All that really matters is what the human is
- *  supposed to do next"), and it stays one click off because this is still the whole session's list.
+ *  card is what the human does next (maintainer 2026-10-15), and it stays one click off because this is still the whole session's list.
  *
  *  A surface with no prompt box to send it (a phone thread page, a collapsed queue card) draws the card's
  *  own Send under it, the same fallback the question cards keep. */

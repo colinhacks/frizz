@@ -12,9 +12,7 @@ import { splitThreadKey } from "./threadKey.ts"
 //
 // They were per-tab sessionStorage until 2026-10-11. The fullscreen door is a real link, so ⌘-click,
 // middle-click and "open in new tab" put /full in a NEW tab — and a new tab starts with an empty
-// sessionStorage, as does a /full tab that was already open (maintainer 2026-10-11: "The stuff that I
-// type into the prompt box when it's in the queue does not transfer over if I open that same queue card
-// in full-screen view"). Measured on a real stack before the move: typed into the queue card, then the
+// sessionStorage, as does a /full tab that was already open (maintainer 2026-10-11). Measured on a real stack before the move: typed into the queue card, then the
 // door in the same tab → the words are there; the same href in a second tab → "".
 //
 // Sharing has two halves. A tab that OPENS reads what is stored. A tab that is ALREADY open hears the

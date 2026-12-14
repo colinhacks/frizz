@@ -2,8 +2,7 @@
 // it ACT on it, and how fast does the transcript frizz renders actually SHOW it?
 //   nub packages/server/src/backend/_live_broker_steer_latency.mts
 //
-// THE COMPLAINT (maintainer, 2026-08-01): "a lot of times, there's a ton of tool calls that happen
-// before it actually gets dequeued inside of claude code session."
+// The reported delay spans several tool calls before Claude Code dequeues a steer.
 //
 // v1 of this probe measured only "when did the sentinel come back on the event stream" and answered
 // 3.3s / zero tool calls — which CONTRADICTS the complaint, so the thing being measured was wrong.

@@ -12,9 +12,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — ⌘⏎ PRESSES "SEND NOW", AND THE CONTROL SAYS SO.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-19: "'Send Now' should also be triggerable with
-// Command+Enter. That applies even if the focus is currently in the prompt box and you have nothing
-// written. It should also probably show that as a shortcut. Mock it up."
+// Not shipped UI and not a test. The maintainer, 2026-10-19
 //
 // PICKED: O, the same day — the flat keycap left of the words, its glyphs white and hairline grey on
 // hover, on a 50ms fade. Shipped as ChatView QueuedSendNow (`.send-now-key` in styles.css) with the

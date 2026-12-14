@@ -20,11 +20,7 @@ import type { SendMode } from "./sendMode.ts"
  *      restart → Snooze pill        13.00px
  *      Snooze pill → Mark as done    5.78px   ← narrowest
  *
- *  A 3.5× spread, and the maintainer read it exactly off the pixels: "the perceived distance between
- *  the plug-in icon and the restart icon is much larger than the perceived distance between the
- *  restart icon and the left side of the snooze button, both of which are much larger than the space
- *  between the context icon and the heart… I'm sure the spacing is consistent in terms of the CSS, but
- *  what matters here is the visual spacing."
+ *  A 3.5× spread, and the difference was visible
  *
  *  THE FIX. Collapse each mark's layout box onto its own ink with a negative margin equal to its
  *  MEASURED dead space, then let one `gap` mean what it says. After that the container's gap IS the
@@ -44,8 +40,7 @@ import type { SendMode } from "./sendMode.ts"
  *  read `deadLeft`/`deadRight` off each mark). */
 
 
-/** ONE PEN AND ONE SIZE FOR EVERY BARE MARK IN THE PROMPT BOX (maintainer 2026-11-06: "Let's make sure that
- *  there's consistency in the icons here. The paperclip still looks way bigger than the other ones.").
+/** ONE PEN AND ONE SIZE FOR EVERY BARE MARK IN THE PROMPT BOX (maintainer 2026-11-06).
  *
  *  Each mark is sized by what it PAINTS, because a shared box size means nothing here: lucide's plug paints
  *  10 of its 16 box px and its paperclip 13 of 15. Readings at a real 2x, with each mark isolated (width x
@@ -76,8 +71,7 @@ export const PAPERCLIP_GLYPH = markGlyph(12.5)
 export const GOAL_GLYPH = markGlyph(12.5)
 export const MIC_GLYPH = markGlyph(13)
 
-/** THE PLUG IS SIZED BY THE OUTLINE IT ENCLOSES (maintainer 2026-11-07: "the quota gauge seems a lot visually
- *  bigger than the microphone icon and the paperclip icon"). Matching heights left the gauge and the plug, which
+/** THE PLUG IS SIZED BY THE OUTLINE IT ENCLOSES (maintainer 2026-11-07). Matching heights left the gauge and the plug, which
  *  stood beside the model chip together until 2026-12-09, the two biggest marks in the box: a round dial and a
  *  diagonal plug wrap far more area than a paperclip or a microphone of the same height. Convex-hull area of all
  *  the ink in square px at a real 4x, each mark isolated:
@@ -88,7 +82,7 @@ export const MIC_GLYPH = markGlyph(13)
  *  The plug now encloses the paperclip's area. The pen is the one pen, so it gets no lighter as it shrinks. The
  *  gauge now stands among the status row's and the rail's own glyphs, drawn at their size in lucide's grid
  *  (components/QuotaBar.tsx FuelGauge). */
-/** THE PLUG IS DIAGONAL (maintainer 2026-11-06: "I like the diagonal plug"). Upright it paints a tall sliver
+/** THE PLUG IS DIAGONAL (maintainer 2026-11-06). Upright it paints a tall sliver
  *  beside the round gauge; turned 45° it is as wide as it is tall. Prongs up and to the right: at -45° it read
  *  as a slashed "off" icon. Turning it leaves its ink up and right of the box's centre, which the translate
  *  takes back. */
@@ -97,9 +91,7 @@ export const PLUG_GLYPH = {
   style: { transform: "translate(-0.68px, 0.68px) rotate(45deg)" },
 } as const
 
-/** THE PROMPT BOX'S BOTTOM ROW SITS IN ITS CORNERS (maintainer 2026-11-07, of the model chip's corner: "There's
- *  clearly an unnecessary amount of space, like padding-bottom here. The buttons, the radius of the prompt box,
- *  and the model selector button don't even slot together in a good way."). Measured on the real thread box:
+/** THE PROMPT BOX'S BOTTOM ROW SITS IN ITS CORNERS (maintainer 2026-11-07, of the model chip's corner). Measured on the real thread box:
  *
  *    before    box corner 12px · chip 22px tall, 6px corner, 9px from the left edge and 12px from the bottom
  *              Send 28px tall, 8px corner, 9px from the right edge and the bottom · rail squares 28px
@@ -126,9 +118,7 @@ export const RAIL_MARK_SQUARE = "h-6 w-6 rounded-md"
  *  gauge left for the rail's foot (2026-12-09): the paperclip's hover fill and tone at the chip's own 24px height
  *  and 6px corner, trimmed onto its ink.
  *
- *  IT IS THE RAIL'S 24PX SQUARE (maintainer 2026-11-11: "These icon buttons are the only ones that are not square
- *  on the entire website"), AND ITS TAP TARGET REACHES 2PX PAST EACH SIDE (maintainer 2026-11-09: "the tap target
- *  is just unnecessarily small"). The `before:` reach is invisible, so the fill is the square. Its fill fades in
+ *  IT IS THE RAIL'S 24PX SQUARE (maintainer 2026-11-11), AND ITS TAP TARGET REACHES 2PX PAST EACH SIDE (maintainer 2026-11-09). The `before:` reach is invisible, so the fill is the square. Its fill fades in
  *  and goes out at once, the lit states alone carrying the transition, as it did while a neighbour could light. */
 export const AGENT_MARKS = "ml-[9px] flex shrink-0 items-center empty:hidden"
 const AGENT_MARK = `icon-focus-outline relative flex ${RAIL_MARK_SQUARE} shrink-0 items-center justify-center text-muted outline-none before:absolute before:inset-y-0 before:-inset-x-[2px] transition-[color] hover:bg-hover-strong hover:text-fg hover:transition-[color,background-color] aria-expanded:bg-hover-strong aria-expanded:text-fg aria-expanded:transition-[color,background-color]`

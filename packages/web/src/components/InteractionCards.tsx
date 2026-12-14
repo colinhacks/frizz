@@ -48,8 +48,7 @@ import { draftKey, draftStore, useDraftValues, useProjectDir } from "../lib/draf
 import { clearSteered, markSteered } from "../lib/steering.ts"
 // THE question card. A native AskUserQuestion is a question, not an authorization request, so it
 // renders through the very component a ```question fence renders through — same card, same option
-// chips, same free-text box, same Send answers verb (maintainer 2026-07-27: "Ideally, they could
-// share a component"). Only the plumbing differs: a fence answers by composing a user message, a
+// chips, same free-text box, same Send answers verb (maintainer 2026-07-27). Only the plumbing differs: a fence answers by composing a user message, a
 // native question answers by resolving this interaction.
 import { QuestionBlockCard } from "./QuestionBlockCard.tsx"
 import { QueueDismissContext } from "./ChatView.tsx"

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// EACH COUNT OVER A PROMPT BOX OPENS ITS OWN PANEL (maintainer 2026-10-11: "there should be a popover
-// for each of the different categories … If you hover over Files, it should show the files. If you
-// hover over the pull request watchers, it should show the pull request"). Until then the whole line
+// EACH COUNT OVER A PROMPT BOX OPENS ITS OWN PANEL (maintainer 2026-10-11). Until then the whole line
 // was one control over one panel listing every row. Hover, the pointer's path into a panel and the
 // keyboard's way in are all browser facts, so they are driven in one against the real thread view.
 //
@@ -57,7 +55,7 @@ test("each op count opens a panel of its own rows, one panel at a time", { skip:
 
     // 1. Hover: every count, left to right. Going straight from one to the next swaps the panel — and
     // every panel opens in the same place, flush with the prompt box's right edge and sitting on the rule
-    // over the line (maintainer 2026-10-17: "those popovers should always show up in the same place").
+    // over the line (maintainer 2026-10-17).
     // Its triangle stands over the middle of the count that opened it, its rows are 26px and on one line
     // (lib/childOps PANEL_ROW_BOX_CLASS), and a panel of one row is that row and the panel's own 4px and border.
     const boxRight = await page.$eval("[data-queue-ops-summary] + [data-composer-box]", (el) => el.getBoundingClientRect().right)
@@ -163,8 +161,7 @@ test("each op count opens a panel of its own rows, one panel at a time", { skip:
 })
 
 // A WATCHED ISSUE'S OR PR'S ROW OPENS ITS GITHUB CARD, as a `#123` in the transcript does (maintainer
-// 2026-11-19: "when I hover over this, I don't see any information about the issue. It's almost worse than
-// just seeing a list of issues in the chat because in the chat, I actually get the GitHub popovers"). The
+// 2026-11-19). The
 // card stands beside the panel, on its left, its bottom on the row's, so it covers neither the row above
 // nor the prompt box. The pointer can go into the card to follow its title, and the panel waits for it.
 test("a watched issue's row opens its GitHub card beside the panel", { skip: !baseUrl, timeout: 120_000 }, async () => {
@@ -237,8 +234,7 @@ test("a watched issue's row opens its GitHub card beside the panel", { skip: !ba
   }
 })
 
-// THE POINTER'S WAY INTO A PANEL (maintainer 2026-11-06: "It's kind of hard to click on the things,
-// especially for links, without the little popover going away"). A panel is right-aligned to the line and
+// THE POINTER'S WAY INTO A PANEL (maintainer 2026-11-06). A panel is right-aligned to the line and
 // a row's label sits at its far left, so the natural line from "1 link" to its label runs far left and only
 // a little up, across its neighbours. It read link → file → issue → closed before this was fixed. Every
 // panel that mounts is logged from inside the page, so a swap that came and went between two reads is seen.
@@ -322,8 +318,7 @@ test("a count the pointer only crosses on its way to the panel does not take it"
   }
 })
 
-// NO PANEL IS AS WIDE AS THE BOX IT OPENS OFF (maintainer 2026-11-06: "There should be no full-width
-// popovers like that. There should always be some fraction of the full width of the card"). The Goal panel
+// NO PANEL IS AS WIDE AS THE BOX IT OPENS OFF (maintainer 2026-11-06). The Goal panel
 // measured exactly 100% of the box here until then.
 test("the Goal panel and the op panels take a share of the prompt box", { skip: !baseUrl, timeout: 180_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
@@ -370,8 +365,7 @@ test("the Goal panel and the op panels take a share of the prompt box", { skip: 
 })
 
 // THE LINE SITS IN THE MIDDLE OF THE SPACE IT IS IN: as far under the rule above the dock as it is over
-// the prompt box. It hung 4.6px low until 2026-10-11 (maintainer: "there's more space above the artifact
-// chips than below"). Measured on the cap band — baseline to cap height, which is what the eye reads as
+// the prompt box. It hung 4.6px low until 2026-10-11 (maintainer). Measured on the cap band — baseline to cap height, which is what the eye reads as
 // the line of text and what the digits fill — because the counts' boxes carry leading the eye never sees.
 test("the op counts stand midway between the dock's rule and the prompt box", { skip: !baseUrl, timeout: 60_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")

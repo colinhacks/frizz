@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // On the full-screen page (`/thread/<slug>`) the ops over the prompt box give way to the rail beside the
-// column (maintainer 2026-10-02: "it's already showing up in the sidebar to the right") — so the rail has to carry every row the
+// column (maintainer 2026-10-02) — so the rail has to carry every row the
 // line of counts holds, and the line has to come back the moment the window is too narrow for the rail.
 // Real server, real tailer, real broker-row thread; only the absent launcher status probe is stubbed.
 // Boot scripts/adhoc-stack.mjs, then scripts/seed-full-rail-ops.mjs --port=<its port> --home=<its HOME>.

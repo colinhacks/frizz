@@ -886,7 +886,7 @@ export class RestartSupervisorProxy {
       // is MAKING the request: the id is read out of this request's own cookie after its signature
       // verifies, and there is no body to name another one. So the worst a stolen session can do here is
       // sign ITSELF out — which is what the owner wanted done to it anyway — and the rule that protects
-      // the owner ("a stolen session must not be able to evict the owner and keep the board") is
+      // the owner is
       // untouched: evicting ANY OTHER device still needs loopback.
       //
       // CSRF: it is a POST, so the authority gate above has already demanded an Origin naming this

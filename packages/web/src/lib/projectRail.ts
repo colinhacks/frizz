@@ -17,8 +17,7 @@ import { withQueryParam } from "./queryParam.ts"
  *
  * `projectRail` lives in server settings, which arrive an RPC round trip after React's first render.
  * Without a local copy the rail was absent for that render and then appeared, pushing every page
- * 57px to the right in front of the operator on every refresh (maintainer 2026-08-25: "This is
- * layout shift"). Same problem, same cure as the font: `index.html` reads `frizz-font` from
+ * 57px to the right in front of the operator on every refresh (maintainer 2026-08-25). Same problem, same cure as the font: `index.html` reads `frizz-font` from
  * localStorage before first paint, and `font.ts` writes it back whenever settings load. Wrong only on
  * the first load in a fresh browser profile, and then only on a machine that turned the rail off: an
  * absent mirror reads as SHOWN, the server default since 2026-11-30.
@@ -66,8 +65,7 @@ function writeMirror(on: boolean, style: ProjectRailStyle) {
  * it stayed bound to whichever project's entry it was cold-loaded on. The settings drawer, which
  * only ever mounts inside a board, writes its save under the CURRENT project's entry. Cold-load `/`,
  * click into a project, flip "Project sidebar" to "Always shown": the select flipped and the rail
- * did not, until a reload happened to land on a board (maintainer 2026-08-24: "it literally only
- * shows up when I'm in the home page"). Reading the location re-renders this on every navigation,
+ * did not, until a reload happened to land on a board (maintainer 2026-08-24). Reading the location re-renders this on every navigation,
  * so the key re-hashes under the project now on screen — the same entry the drawer writes.
  *
  * `keepPreviousData` is what keeps that re-hash from blinking: the new project's entry starts empty
@@ -78,8 +76,7 @@ export function useProjectRailVisible(): boolean {
   return railShownBy(useSnapshot(page, { sync: true }).choice, useProjectRailSetting().on)
 }
 
-// SHOWING OR HIDING THE RAIL IS IN THE ADDRESS (maintainer 2026-12-08: "the sidebar visibility should be like
-// tracked in the URL"), as the thread sidebar and the artifacts are (lib/threadPane.ts). The knob on the rail's
+// SHOWING OR HIDING THE RAIL IS IN THE ADDRESS (maintainer 2026-12-08), as the thread sidebar and the artifacts are (lib/threadPane.ts). The knob on the rail's
 // edge (ProjectRail.tsx ProjectRailEdgeToggle) puts `projects=hidden` or `projects=shown` on the address when
 // the reader chose against the setting, and takes it off when the choice matches it, so a reload, Back, a
 // copied link and a second tab all open the page as it was being read. Settings' "Project sidebar" is the
@@ -223,9 +220,7 @@ export function useProjectRailStyle(): ProjectRailStyle {
  * so the column and the space reserved for it change together.
  *
  * It was the `split` band (1200px) until 2026-12-07, and widening the window across 1200 made the board's
- * sidebar NARROWER, 403px to 272px, as the rail took 167px more than its squares had (maintainer: "as you
- * switch between … iPad width to … desktop width there's a window where the … thread sidebar gets a
- * little too narrow"). At 1360 the sidebar beside it is 416px, and grows from there. The three columns
+ * sidebar NARROWER, 403px to 272px, as the rail took 167px more than its squares had (maintainer). At 1360 the sidebar beside it is 416px, and grows from there. The three columns
  * then open where the page beside the rail reaches 1360 (lib/threadPane.ts isPaneWide), 1584px.
  */
 export function useProjectRailLabeled(): boolean {

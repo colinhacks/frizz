@@ -123,7 +123,7 @@ export function selectOpenAsks(messages: readonly AskMsgLike[]): OpenAsk[] {
 // numbered form ("Answers:\n1. …", numbered by ORIGINAL block position) — INCLUDING a one-block ask,
 // which used to send its answer as bare text. The bare form had no marker for the renderer to key on,
 // so a single answer landed as a flat run-on bubble while every other shape of the same action got the
-// structured Answers card (maintainer 2026-08-03: "always render using the answers component"). One
+// structured Answers card (maintainer 2026-08-03). One
 // header line is the whole cost, and the resuming worker reads "Answers:\n1. B. Yes" as plainly as it
 // read the bare line. If ANY answer targets a BURIED ask, the numbered form is ambiguous (which turn's
 // question?), so emit a self-describing form that quotes each question — readable to both the human and
@@ -145,8 +145,7 @@ export function composeAnswerWire(input: {
 // their behavior can never drift. EVERY question in the transcript stays answerable, wherever
 // it sits: a question buried by a sub-agent return or the agent's own continuation, one a newer ask
 // stacked on top of, one a human turn already replied past. That scope is the SAME on both surfaces
-// (maintainer 2026-08-03: "question fences should be answerable, even if there's been a more recent
-// message… possible in the full view, but not in the queue card view") — the queue card used to narrow
+// (maintainer 2026-08-03) — the queue card used to narrow
 // it to the tail ask.
 // Deliberately best-effort, TRACKING NOTHING: no answered/unanswered bookkeeping, no "closing" of asks.
 // An already-answered question stays clickable (its AnswersCard renders right below it), and Send only

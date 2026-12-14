@@ -31,8 +31,7 @@ import { AppLink } from "./AppLink.tsx"
 // leaving the props optional is what keeps them honest without a second component.
 // `at` — the INSTANT of the event this line marks, and it puts a compact age on the line's tail
 // (`· 21m ago`) with the exact localized reading on hover (see DividerAge). Every hairline that stands
-// for a moment carries one (maintainer 2026-08-29, on the review-comment line that had it alone: "Most
-// hairlines should include a duration like this"); the one that stands for a SPAN — the collapsed
+// for a moment carries one (maintainer 2026-08-29, on the review-comment line that had it alone); the one that stands for a SPAN — the collapsed
 // intermediate run — has no single instant and passes none.
 // `trailing` — a control drawn AFTER the age, the one thing allowed past it: the disclosure chevron of a
 // line whose title is a link, so the row cannot be the button (SessionMessageLine).
@@ -41,7 +40,7 @@ import { AppLink } from "./AppLink.tsx"
 // `ageWideOnly` — the age leaves a narrow row, for a line whose narrow reading NAMES a thread and says what
 // it did (`«Fix the resolver cache» rested`, the watch hairlines). At 390px the label keeps about 200px and
 // "· just now" took 66 of them, which left the title five letters; a phone reader needs WHICH thread more
-// than when (maintainer 2026-12-10: "a hairline that just says done is not useful").
+// than when (maintainer 2026-12-10).
 type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: string; marker?: string; at?: string; trailing?: ReactNode; ageWideOnly?: boolean } & (
   | { onClick: () => void; href?: string; sourceId?: never; ariaExpanded?: boolean; ariaControls?: string }
   | { onClick?: never; href?: never; sourceId?: string; ariaExpanded?: never; ariaControls?: never }
@@ -49,8 +48,7 @@ type WakeDividerProps = { icon?: LucideIcon; children: ReactNode; ariaLabel?: st
 
 // `icon` is a prop rather than something each caller renders into `children`, so the glyph's size, its
 // position at the head of the label, and the measured petite-caps nudge below are stated ONCE. Five
-// dividers wear one now (maintainer 2026-07-31, on the GitHub one: "I like it so much that I think we
-// should include a similar icon for the other hairline dividers"), and five hand-rolled copies of a
+// dividers wear one now (maintainer 2026-07-31, on the GitHub one), and five hand-rolled copies of a
 // sub-pixel optical correction is exactly how a family drifts apart.
 export function WakeDivider({ icon, children, sourceId, ariaLabel, marker, at, trailing, onClick, href, ariaExpanded, ariaControls, ageWideOnly }: WakeDividerProps) {
   // The chrome itself, identical in both roots. The `group-hover/wake:` variants are inert on the inert
@@ -137,8 +135,7 @@ export function WakeDividerLabel({ icon: Icon, children, at, trailing, ageWideOn
 // A divider is a hairline with a label ON it, and it stops being one the moment the label takes the
 // whole row. Nothing stopped it: the rules were `flex-1` with no floor, so a background shell's
 // 61-character title ran a 700px column nearly edge to edge, and a label longer than a narrow row left
-// no rule at all (maintainer: "you can barely even see the hairline anymore. There needs to be at least
-// 50 pixels of hairline on each side").
+// no rule at all (maintainer).
 //
 // So the RULE has a floor and the LABEL is what gives. `min-w-[50px]` on both rules is the whole
 // guarantee — they are the only flex items here that refuse to shrink, and the label between them is
@@ -148,8 +145,7 @@ export function WakeDividerLabel({ icon: Icon, children, at, trailing, ageWideOn
 //   The word that is the news (`finished`, `expired`, the verdict) sits before it or outside it, so the
 //   ellipsis never lands on it. A quoted title goes through `DividerQuotedTitle`, which closes the quote.
 // - Words the row can do without are `WAKE_DIVIDER_WIDE_ONLY`: a clause that explains the news ("— its
-//   work finished"), a tally, a duration, a ref's `owner/repo`, and the noun the icon already says
-//   ("Background task", "Sub-agent"). Below the width where they stop fitting they are GONE rather than
+//   work finished"), a tally, a duration, a ref's `owner/repo`, and the noun the icon already says. Below the width where they stop fitting they are GONE rather than
 //   half-clipped — a row that ends "…ITS WOR…" beside a truncated title is two ellipses and no news.
 // - Everything else is short and rigid: the icon, the outcome word, the age.
 //
@@ -183,8 +179,7 @@ export const WAKE_DIVIDER_NARROW_ONLY = "@min-[34rem]/wake:hidden"
 const HINT_LEAVES = "@max-[19.5rem]/wake:hidden"
 /** `wideOnly`: a row whose narrow reading names a thread gives the hint's room to the title. A 390px phone
  *  keeps the news under 80px beside "expand" and the age, so `«Fix t…» done` named nothing, and a row
- *  that read `Done · expand` said what happened to no thread in particular (maintainer 2026-12-10: "a
- *  hairline that just says done is not useful"). The row is still the control; the title is the reason
+ *  that read `Done · expand` said what happened to no thread in particular (maintainer 2026-12-10). The row is still the control; the title is the reason
  *  to tap it. */
 export function DividerHint({ open, wideOnly }: { open?: boolean; wideOnly?: boolean }) {
   const leaves = wideOnly ? WAKE_DIVIDER_WIDE_ONLY : HINT_LEAVES

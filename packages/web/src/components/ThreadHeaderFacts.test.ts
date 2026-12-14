@@ -8,8 +8,7 @@ import { ThreadHeaderFacts } from "./ThreadHeaderFacts.tsx"
 import { threadKey } from "../lib/threadKey.ts"
 
 // On the Console a card's facts line opens on the project the thread belongs to, and that mark is a link
-// to the project's board (maintainer 2026-10-29: "clicking one of the icons for any card in the queue
-// should open up that project").
+// to the project's board (maintainer 2026-10-29).
 
 function render(id: string): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })

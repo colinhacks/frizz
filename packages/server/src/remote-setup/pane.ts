@@ -497,7 +497,7 @@ export function createRemoteSetupPane(options: RemoteSetupPaneOptions): RemoteSe
 
   // Putting the board on the internet takes an enter that names it. Until 2026-11-09 this row claimed on
   // the access answer alone, so a digit and two enters after R made a board public with full control
-  // (maintainer: "This should all be opt-in").
+  // (maintainer).
   const confirmPrivate = (back: Screen, relayAccess?: RelayAccess) => {
     const access = accessChoice(relayAccess ?? current()?.relayAccess)
     screen = {

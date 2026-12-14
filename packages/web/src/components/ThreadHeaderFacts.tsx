@@ -103,8 +103,7 @@ export function HeaderFacts({
 /**
  * The project a Console thread belongs to: its square and its name, from the machine's project list.
  *
- * A LINK TO THAT PROJECT'S BOARD (maintainer 2026-10-29: "clicking one of the icons for any card in the
- * queue should open up that project"). A real anchor, so hovering shows the address and ⌘-click opens a
+ * A LINK TO THAT PROJECT'S BOARD (maintainer 2026-10-29). A real anchor, so hovering shows the address and ⌘-click opens a
  * tab; a plain click is a router navigation through lib/router, which needs no router context, so the
  * line still renders in a bare test. The name comes with the square as one target: two links to one
  * place, side by side, would be one hover too many.

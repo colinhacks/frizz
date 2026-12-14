@@ -1,7 +1,6 @@
 // The human's own words need air inside their bubble. The off-white bubble carried px-3.5 py-2, so the
 // text sat 8px off the top and bottom edge against 14px left and right — visibly tight, and tighter than
-// every card in the transcript. This pins the corrected rhythm: 12px vertical (maintainer 2026-08-01,
-// "about 4px more padding above and below every user message"), 14px horizontal UNCHANGED.
+// every card in the transcript. This pins the corrected rhythm: 12px vertical (maintainer 2026-08-01), 14px horizontal UNCHANGED.
 //
 // It drives the REAL pipeline — JSONL → tailer → transcript → ChatView — with a simulated worker, because
 // a fixture can't: the frizz server mounts Vite with appType "custom", so every *.html falls back to

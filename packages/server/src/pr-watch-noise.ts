@@ -4,9 +4,7 @@ import { isBotGithubActor, type GithubReviewActivity } from "./github-review.ts"
 //
 // MEASURED, not guessed. 2026-08-26, over 1,028 public Pullfrog-customer PRs (205 repos, 8,979 wake-
 // eligible items — every `review` + issue-level `comment` node the poller can see). 80% of that
-// activity is bot-authored, and the maintainer's complaint (2026-08-28: "the watcher keeps on waking
-// up agents with bullshit … comments from things like Vercel and from Linear that are just not really
-// high signal") is about a SUBSET of it. Edits were ruled out first: the poller keys on the immutable
+// activity is bot-authored, but only routine status messages should be silent. Edits were ruled out first: the poller keys on the immutable
 // node id and never asks for `lastEditedAt`, so every bump is a genuinely new item — Vercel edits its
 // deploy table in place, which wakes once per PR, not once per deployment. The corpus and the script
 // that re-derives every figure here live in `.frizz/pr-watch-noise/` (gitignored, 17MB).

@@ -166,8 +166,7 @@ test("a staged answer box never submits a non-Enter key or an IME confirmation",
 
 // THE FORCED CHORD MAY ONLY INTERRUPT A CLAUDE TURN. A Codex follow-up steers the running turn and an
 // ACP follow-up queues behind it; neither runtime is ever sent an interrupt for a message, so a
-// worker's sub-agents on those backends cannot be ended by ⌘-Enter (maintainer 2026-09-24: "make sure
-// that we don't kill subagents unnecessarily for Codex either. Or any of the ACPs").
+// worker's sub-agents on those backends cannot be ended by ⌘-Enter (maintainer 2026-09-24).
 test("⌘-Enter may interrupt only a running Claude turn — never Codex or an ACP agent", () => {
   assert.equal(canInterruptAndSend({ runtime: "running", backend: "claude" }), true)
   assert.equal(canInterruptAndSend({ runtime: "running", backend: "codex" }), false, "codex: the chord is a plain send that steers")

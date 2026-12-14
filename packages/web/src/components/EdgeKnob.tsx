@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react"
 import { Tooltip } from "./Tooltip.tsx"
 
-// THE CONTROLS ON THE LINES (maintainer 2026-11-09, of a mock page of them: "K5, let's lock it in"). An 8px
+// THE CONTROLS ON THE LINES (maintainer 2026-11-09, of a mock page of them). An 8px
 // dot centered on the line a column stands on, which opens under the pointer into a knob holding the panel
 // icon. It belongs to the line, not to what either side of it holds ("setting this control inside of the
 // content column itself doesn't make semantic sense"), so the dot's center is the line's. Every column that

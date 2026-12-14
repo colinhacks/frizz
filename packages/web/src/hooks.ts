@@ -235,7 +235,7 @@ export function useSocketTranscripts(): boolean {
 // A READER'S LIVE HOLD on the local file it shows (the /full split viewer, the Markdown drawer). For
 // as long as the surface is mounted the server watches the file and pushes `file-changed`, which
 // invalidates the reader's query (api/socket.ts) — so a file a worker is editing re-renders as it is
-// saved instead of sitting at whatever it read on open (maintainer 2026-09-03: "it needs to be live").
+// saved instead of sitting at whatever it read on open (maintainer 2026-09-03).
 // Returns whether that push is up: without it (a pre-/ws server, the SSE fallback) the reader polls
 // on LOCAL_FILE_POLL_MS instead, which is the same "read it again" on a clock.
 export function useLiveLocalFile(path: string): boolean {

@@ -1,9 +1,7 @@
 // MOCKUP SHEET — the signal cards' HEAD, and where an awaiting card's watched PR goes.
 //
 // Not a test and not shipped UI: a design surface. On 2026-10-13 every done and awaiting card took the
-// steps card's kind-chip head (d7d047ce), and the maintainer's reading of it: "It's like a giant header,
-// but it just contains a single, pretty useless chip. Maybe we should support the agent providing a title
-// for the [done] block … What's going on with that PR link in the upper-right corner? That's weird."
+// steps card's kind-chip head (d7d047ce), and maintainer review
 //
 // Two sections. HEADS: one row per head shape, the same five cards in each (a titled done, a done the
 // worker gave no title, a titled awaiting card over a sub-agent row, a steps card, a registered question) so a shape is judged on

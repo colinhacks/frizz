@@ -30,15 +30,13 @@ const PROVIDER_LABEL = { claude: "Claude Code", codex: "Codex" } as const
 // to THAT runtime's new threads in this project — Claude's permission mode, prompt-cache tier and
 // compaction window; Codex's context window; and each runtime's launch prefix. They lived in the
 // Settings drawer under a "Claude" band until 2026-09-19, a drawer away from the picker where the
-// operator is actually choosing a worker (maintainer: "we want settings to appear in the context where
-// they are relevant").
+// operator is actually choosing a worker (maintainer).
 //
 // MODAL, and that is the whole reason this panel cannot vanish. Its predecessor — a plain context
 // dropdown on the same header row — was a NON-modal popover whose trigger was a menu item, and Radix
 // Menu focuses its own content the moment the pointer LEAVES an item (`onItemLeave`), which is a
 // focus-outside for a non-modal popover, which dismisses it: moving the mouse off the trigger toward
-// the panel closed the panel (maintainer 2026-09-19: "unacceptable and should not be structurally
-// possible"). A modal popover ignores focus leaving it, traps focus inside, and disables pointer
+// the panel closed the panel (maintainer 2026-09-19). A modal popover ignores focus leaving it, traps focus inside, and disables pointer
 // events everywhere else while it is open — so no hover, no focus wander and no menu bookkeeping can
 // close it. Only a pointer-down outside, Escape, or a control inside can.
 //

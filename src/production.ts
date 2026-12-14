@@ -874,7 +874,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   // A saved setup comes back, but no sign-in link is minted with it: one is minted only when asked for,
   // with L or --link. Until 2026-11-09 every public launch printed a fresh single-use link and its QR,
   // so a launch the maintainer did not mean to be public put a working way in on his screen and in the
-  // terminal's scrollback (maintainer: "This should all be opt-in").
+  // terminal's scrollback (maintainer).
   remote = createRemoteController({ host: supervisor, port, log: logger, say: (message) => console.error(`frizz: ${message}`) });
   try {
     await remote.serveSaved();

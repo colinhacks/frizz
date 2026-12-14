@@ -73,7 +73,7 @@ export const CONSOLE_SIDEBAR_COLUMN_CLASS =
  *
  * `-mr-1` sits it 4px closer to the status squircle than the row's `gap-2` spaces the squircle from the
  * title, so the square and the squircle read as one pair (maintainer 2026-10-20, option E of
- * console-row-gap-mockup-fixture.tsx: "4px closer"). MEASURED on that sheet: the square's ink fills its
+ * console-row-gap-mockup-fixture.tsx). MEASURED on that sheet: the square's ink fills its
  * box and the 15px squircle is centred in a 16px slot, so square → squircle is 4.5px of ink and
  * squircle → title stays 8.5px. The placeholder for a project the list no longer names takes the same
  * trim, so its row's title starts where every other row's does.
@@ -328,8 +328,7 @@ function useConsolePinReorder(pinned: readonly ThreadView[]): (ids: readonly str
 
 /**
  * A project's block header: its square where the rows' indicators sit, then its name. No count — the
- * rows under it are the count (maintainer 2026-10-11: "I don't think the numerical count to the right of
- * each project name is doing very much").
+ * rows under it are the count (maintainer 2026-10-11).
  */
 function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; slug: string }) {
   return (
@@ -347,8 +346,7 @@ function ProjectHeader({ project, slug }: { project: ProjectCard | undefined; sl
 /**
  * A project's running rows, the first RUNNING_CAP of them until the operator asks for the rest. A long
  * run of spinners is the least actionable thing in the column — nothing in it is waiting on anyone — so
- * it must not push the next project's queue off the screen (maintainer 2026-10-11: "cut it off at however
- * many you think is appropriate, with a Show more button"). Three keeps a busy project's block about
+ * it must not push the next project's queue off the screen (maintainer 2026-10-11). Three keeps a busy project's block about
  * as tall as a queue of three.
  */
 function RunningRows({

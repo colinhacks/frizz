@@ -4,9 +4,7 @@ import type { ProjectCard } from "@frizz/shared"
 //
 // The phone board's header waits for the registry to name its project and draw its square, and the board's
 // own name comes with the first snapshot, so a reload read "Frizz", then the bare name, then the name with
-// its square beside it: three headers in about 150ms on a stack, longer over the relay (2026-12-01, a report:
-// "refreshing the page inside a project shows Frizz in the header which later gets replaced with the
-// project name and icon"). The card kept here draws both at once, before any answer, and its square draws
+// its square beside it: three headers in about 150ms on a stack, longer over the relay (2026-12-01, a report). The card kept here draws both at once, before any answer, and its square draws
 // the picture this device kept too (lib/projectIconSeen.ts). The list's answer replaces it a moment later,
 // which changes nothing unless the project was renamed or re-iconed in between.
 //

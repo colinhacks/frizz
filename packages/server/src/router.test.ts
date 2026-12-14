@@ -961,8 +961,7 @@ test("completeRegisteredThread archives an inactive session without a confirmati
 // A worker that is DEAD but whose recorded turn never ended was cut off — a reboot, a signal, a crash
 // mid-tool-call. Its thread reads like the executing one, yet `live` is false, so the live hold was never
 // consulted and one click filed it under Done with its last tool call still open (2026-09-03: a reboot
-// cut eight nub workers off mid-turn and one of them was archived as ✓ Done — "a lot of cancelled sessions
-// got incorrectly marked as Done"). It is asked about now, and only the confirmation archives it.
+// cut eight nub workers off mid-turn and one of them was archived as ✓ Done). It is asked about now, and only the confirmation archives it.
 test("completeRegisteredThread asks before filing a cut-off worker as Done; the confirmation archives it", async () => {
   const h = harness()
   const slug = "cut-off-complete"
@@ -1659,8 +1658,7 @@ test("interrupt and send preempts the turn, and only AFTER the message is queued
   // Mid-turn, and still `delivered` — the landed interrupt IS the receipt. This used to open
   // `enqueued` "like any other send", which rendered the one message the operator paid a turn abort
   // to be read NOW as a gray bubble pinned under the working indicator answering it, for the whole
-  // window before the delivery record reached disk (maintainer 2026-08-24: "I hate that there is
-  // always a delay after I force push a message").
+  // window before the delivery record reached disk (maintainer 2026-08-24).
   assert.ok(after.some((i) => i.id === "d-int" && i.state === "delivered"), "and the preempted send is not still waiting")
   h.storage.close()
 })
@@ -2149,8 +2147,7 @@ test("a codex follow-up opens the ledger entry delivered — its receipt names t
 })
 
 // A CHARACTER NO PROVIDER CAN BE HANDED. The send used to be refused outright ("This message holds a
-// control or incomplete character frizz can't send. Edit and resend.", maintainer 2026-10-13: "wtf why
-// not strip this?"). It is taken out instead — and from the LEDGER's copy too, not only the worker's:
+// control or incomplete character frizz can't send. Edit and resend.", maintainer 2026-10-13). It is taken out instead — and from the LEDGER's copy too, not only the worker's:
 // a delivery is matched to its transcript record by text, so an entry that kept the character would
 // never match the record of what was actually sent and would draw a second bubble beside it.
 test("a follow-up carrying undeliverable characters is sent without them, and recorded that way", async () => {
@@ -2412,8 +2409,7 @@ test("an ordinary follow-up beside running sub-agents queues no such note", asyn
 // (the app-server owns steer-vs-start), on an ACP agent it QUEUES behind the turn (ACP has no steer),
 // and `turn/interrupt` / `session/cancel` are reserved for ending the thread. A client that sends the
 // flag anyway must get an ordinary delivery — never an interrupt that would end that turn's sub-agents
-// with it (maintainer 2026-09-24: "make sure that we don't kill subagents unnecessarily for Codex
-// either. Or any of the ACPs").
+// with it (maintainer 2026-09-24).
 
 test("followUp with interrupt:true on an app-server Codex row steers the turn and never interrupts it", async () => {
   const h = harness()
@@ -2762,7 +2758,7 @@ test("Compact now asks an app-server codex thread for thread/compact/start", asy
 })
 
 // ── "Send to queue": Frizz HOLDS the message until the agent rests ───────────────────────────────
-// The prompt box's Send menu has two rows (maintainer 2026-10-11): "Send as steer", which is the
+// The prompt box's Send menu has two rows (maintainer 2026-10-11), which is the
 // follow-up above, and "Send to queue" — "Frizz maintains that in memory until the agent comes to rest,
 // and then it pushes it". Held means no transport has been handed anything, so these pin both halves:
 // nothing reaches the runtime while the turn runs, and the same send — same id, same bubble — is what
@@ -2944,7 +2940,7 @@ test("releasing a held message on request delivers it as a steer and preempts no
 })
 
 // ── The queue goes out ONE MESSAGE PER TURN ─────────────────────────────────────────────────────────
-// Maintainer 2026-10-20: "Items in the queue should always DQ one at a time." Each rest hands over the
+// Maintainer 2026-10-20. Each rest hands over the
 // oldest held message alone, and the next waits until that message's turn has ended. `land` is the
 // correlator seeing a released message's record reach the transcript, which drops it from the ledger —
 // the moment its turn has started.

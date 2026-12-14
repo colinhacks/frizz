@@ -11,8 +11,7 @@ import type { SendMode } from "../lib/sendMode.ts"
 // button and Enter do. The third way, the forced send that interrupts the turn, is not a row: it stays
 // on ⌘/Ctrl-Enter and on the Send now under the queued messages.
 //
-// ITS FACE IS THE TICKED ROW, "Steer" or "Queue" (maintainer 2026-11-20: "The send button should switch
-// between steer and [queue] depending on the current value. It shouldn't just say 'send' for both"). From
+// ITS FACE IS THE TICKED ROW, "Steer" or "Queue" (maintainer 2026-11-20). From
 // 2026-10-11 until then it read "Send" whichever row was ticked, and only the placeholder said which:
 // with words typed in the box, nothing on screen did. It names the tick at rest too, when both rows
 // send at once: the tick is the operator's standing way of sending (lib/sendMode), and the face is
@@ -107,7 +106,7 @@ export function SendSplitButton({
     //
     // THE PRESS SHRINKS THE WHOLE PILL, never the half under the pointer. Scaled alone, the word's half
     // pulled in from the seam and the caret, which stayed full size: a short pill with a tall square-cornered
-    // stub stuck to its right (maintainer 2026-10-13: "This animation when you do a mouse down"). Only a
+    // stub stuck to its right (maintainer 2026-10-13). Only a
     // press on Send shrinks it: the caret opens its menu on pointer-down, and a pill shrinking under a
     // menu that just appeared reads as a wobble.
     <span

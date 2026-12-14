@@ -4,8 +4,7 @@
 // A thread keeps going after it signs off. A PR review or a CI result wakes the worker, it looks, and it
 // parks again quietly (`status: watching`) with nothing new to say. The queue card kept the first round and
 // the last, so after two or three of those the hand-off itself sat in the collapsed middle and the card
-// ended on a bare quiet park (maintainer 2026-11-06: "Because we only ever show the most recent rest
-// message …, the sign-off is hidden by default"). The card pinned the round holding the newest sign-off
+// ended on a bare quiet park (maintainer 2026-11-06). The card pinned the round holding the newest sign-off
 // until the one-thread pane replaced it (2026-11-09), and every surface still draws a kept sign-off's
 // ```awaiting card once a later round has made the fence stale (ThreadSurface useThreadMessages →
 // ChatMessage.keptSignOff).
@@ -15,11 +14,10 @@
 // over the five days before, 562 earlier sign-offs were folded behind a newer one in the same stretch, a
 // median of 1,729 characters each, and 174 times the one left in view was under half as long ("The old page
 // server on port 8792 stopped at its 24-hour limit" over the answer the human had asked for; maintainer
-// 2026-11-16: "I keep seeing important messages getting collapsed"). So a sign-off says what is new since
+// 2026-11-16). So a sign-off says what is new since
 // the one before it (the worker contract), and every sign-off of the stretch stays in view.
 //
-// …EXCEPT ONE WHOSE QUESTIONS WERE ALL WITHDRAWN, ONCE A LATER SIGN-OFF FOLLOWS IT (same date, the
-// maintainer's proposal: "if a sign-off message contains all revoked questions, then we collapse it"). A
+// …EXCEPT ONE WHOSE QUESTIONS WERE ALL WITHDRAWN, ONCE A LATER SIGN-OFF FOLLOWS IT (same date, maintainer review). A
 // sign-off that asked is about its asks, and a worker withdraws one when it has decided it itself or the
 // question stopped mattering, which its next sign-off says. Withdrawn and dismissed alike: both close a
 // question unanswered. Never the stretch's newest sign-off, which is what the thread rests on.
@@ -27,8 +25,7 @@
 // …AND EVERY ONE BEFORE THE STRETCH SIGNED OFF DONE (2026-12-09, doneTurnStart). A done card's ledger names
 // every deliverable of the effort, the ones earlier sign-offs reported included (the worker contract), so
 // the sign-offs before it are how the thread got there. A thread that worked two days on one
-// message, prompted by other threads' notes, drew 15 sign-offs above its done card (maintainer: "Why is all
-// this stuff not collapsed? I don't understand."). A sign-off after the done says something new and stays.
+// message, prompted by other threads' notes, drew 15 sign-offs above its done card (maintainer). A sign-off after the done says something new and stays.
 //
 // Pure index logic over the structural minimum.
 
@@ -120,8 +117,7 @@ export function doneTurnStart(messages: readonly (SignOffMsgLike & DoneRegistrat
  *  the sign-off before it standing (server sign-offs.ts). Then it is THAT sign-off's done card: the one the
  *  fold keeps in view (lib/stretchFolds), with the repeat folded under it. A reylo thread ended on two such
  *  repeats, each woken by another thread's note, and the verb rode on the last one, folded, while the card
- *  in view drew none (maintainer 2026-11-16: "It's showing me a done card from earlier in the thread that
- *  doesn't even contain the Mark as done button"). */
+ *  in view drew none (maintainer 2026-11-16). */
 export function restingDoneIndex(messages: readonly SignOffMsgLike[], last: number, from: number): number {
   if (last < 0 || !carriesDone(messages[last])) return -1
   const standing = latestSignOffs(messages, from).at(-1)

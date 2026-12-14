@@ -1,8 +1,7 @@
 // WHERE AN ANSWERED REGISTERED QUESTION STAYS: in the slot its open card filled at the moment the human
 // answered it. Until 2026-09-25 an answered card simply vanished — the row left `thread.questions`, and
 // nothing drew the ask again — so a rest that had asked something read, afterwards, as a handoff that
-// asked nothing (maintainer: "after a question is answered, it should continue showing up in a
-// grayed-out way in the chat transcript, in the exact position where it was previously rendering").
+// asked nothing (maintainer).
 //
 // "Where it was rendering" is not stored anywhere, and it does not need to be: it is a pure function of
 // the transcript AS IT STOOD when the answer was sent. The open card's position comes from two readers —

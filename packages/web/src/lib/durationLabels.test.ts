@@ -46,8 +46,8 @@ test("every formatter spells its units in the house grammar", () => {
 })
 
 test("formatCompactElapsed: seconds, minutes, hours — the dense child-row forms", () => {
-  // The maintainer's spec, 2026-07-28: "12m" or "1hr 5m" or "38s" — hours single-lettered by the
-  // 2026-08-31 grammar, nothing else about the reading moved.
+  // The compact form uses a single letter for hours (2026-08-31); minutes and
+  // seconds follow the original July format.
   assert.equal(formatCompactElapsed(0), "0s")
   assert.equal(formatCompactElapsed(38_000), "38s")
   assert.equal(formatCompactElapsed(59_999), "59s")

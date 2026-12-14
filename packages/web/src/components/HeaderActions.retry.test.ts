@@ -12,8 +12,7 @@ import { offersRetry } from "../groups.ts"
 // the Retry verb could disagree with the sidebar row about a thread. It used to: the drawer passed no
 // `showExitAction` and the component gated on raw `canRetry`, which ignores `state` — so every ARCHIVED
 // exited thread opened with a Retry pill while its rail row showed the muted [✓] (maintainer
-// 2026-07-23: "threads that appear to just have come to rest, but they have a retry button and they are
-// not yellow. They don't have an exclamation point"). It now gates on `offersRetry` — the ONE shared
+// 2026-07-23). It now gates on `offersRetry` — the ONE shared
 // derivation for the verb across every surface (stalled rows AND auto-resume usage-limit-held rows).
 
 const base = { kind: "session", backend: "claude", title: "A worker", status: "active", subAgents: [] } as unknown as ThreadView

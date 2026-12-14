@@ -459,8 +459,7 @@ export function SettledQuestionStack({ questions, className = "" }: { questions:
 /** THE FOLLOW-UPS UNDER A QUESTION, indented behind one continuous rule: everything below the root belongs
  *  to the option that opened it. Inside the parent's card, not a card nested in it (the nesting was
  *  dropped on colinhacks/frizz#172), and indented, so which question a follow-up hangs on is said by where
- *  it sits (maintainer 2026-12-02: "there should be an indent on follow-ups … doesn't need to be a nested
- *  card"). The rule starts level with the first follow-up's ask: each row carries a `pt-5` top pad rather
+ *  it sits (maintainer 2026-12-02). The rule starts level with the first follow-up's ask: each row carries a `pt-5` top pad rather
  *  than the list a `gap`, so a row that grows from nothing brings its own spacing (FollowUps). */
 function QuestionBranch({ children }: { children: ReactNode }) {
   return (
@@ -612,7 +611,7 @@ const NOT_ANSWERED = { chosenIdxs: [] }
  *  runs autonomously), or one that did not read (`invalidFence`, from its draft). The reason in one line,
  *  over the question read-only and greyed. Until 2026-11-04 both drew as the worker's YAML in a code
  *  block, and a well-formed question refused only for reusing an id read as a fence the parser could not
- *  read (maintainer, the same day: "I don't want questions to be showing up as plain YAML"). The reason
+ *  read (maintainer, the same day). The reason
  *  sits OUTSIDE the greyed card: inside it, at the card's footnote size, it was the faintest text on the
  *  card while being the one line the reader came for. */
 export function RefusedQuestionCard({ spec, reasons, unread }: { spec: AskedQuestion; reasons?: readonly string[]; unread?: boolean }) {
@@ -740,8 +739,7 @@ export function LiveSection({ q, a, titled = false }: { q: RegisteredQuestionVie
 
 /** ONE registered question in a card of its own, however many the rest asked: the kind line names the
  *  root's kind, and the × rides it. Back-to-back questions were merged into one numbered card on
- *  colinhacks/frizz#172 and split again before it landed (maintainer 2026-12-02: "we want to let the agent
- *  interleave their questions … I'm not sure it's worth combining the cards"). */
+ *  colinhacks/frizz#172 and split again before it landed (maintainer 2026-12-02). */
 export function RegisteredQuestionCard({ q, answering: given }: { q: RegisteredQuestionView; answering?: RegisteredAnswering }) {
   const shared = useContext(RegisteredAnsweringContext)
   const phone = usePhoneQuestions()
@@ -860,8 +858,7 @@ export function RegisteredQuestionStack({
   // it over a moment later (deliberately — an answer given while the worker's process is down has to
   // survive the gap). In between, the question card is gone and the delivered turn has not arrived, so
   // this slot went EMPTY and the thread — at rest, with nothing registered any more — drew the residual
-  // "Rested without a sign-off" card in the hole (maintainer 2026-08-27: "a little card that, for like
-  // 5+ seconds, just says that the thread rested without a sign-off before it shows up my answer").
+  // "Rested without a sign-off" card in the hole (maintainer 2026-08-27).
   //
   // The board composes the bytes the delivery will carry, and the caller parses them with the reader the
   // chat uses on the landed turn — so the in-flight card and the real one are the SAME card and the swap

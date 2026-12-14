@@ -17,7 +17,7 @@ import { StatusRow } from "./StatusRow.tsx"
 // a task goes to, as the Console's sidebar box does, so the one box still says where it sends.
 //
 // This was the queue's column (TodosView.tsx) until the one-thread pane replaced the queue's cards on
-// 2026-11-09; the cards went on 2026-11-10 (maintainer: "Delete it"). Its empty-inbox state is the pane's
+// 2026-11-09; the cards went on 2026-11-10 (maintainer). Its empty-inbox state is the pane's
 // own now (PaneEmpty).
 export function FirstTaskView({ onConsole = false }: { onConsole?: boolean } = {}) {
   return (

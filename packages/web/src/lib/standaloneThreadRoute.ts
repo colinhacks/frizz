@@ -15,8 +15,7 @@ import { splitThreadKey } from "./threadKey.ts"
  * It MUST carry the project prefix. One Frizz serves every project on the machine now, so the
  * unprefixed `/thread/<slug>` resolves against whichever project happened to launch the server:
  * the ↗ button on a thread in any OTHER project opened a page that either showed the wrong project's
- * thread of the same name or dead-ended in <MissingThread> (maintainer 2026-08-07, on the ↗ button:
- * "this is an old url"). Unprefixed output is still correct — and still what this returns — for the
+ * thread of the same name or dead-ended in <MissingThread> (maintainer 2026-08-07, on the ↗ button). Unprefixed output is still correct — and still what this returns — for the
  * launching project, which is served at the root.
  */
 export function standaloneThreadHref(slug: string, pathname?: string): string {
@@ -47,7 +46,7 @@ export function parseStandaloneThreadPath(path: string): string | null {
  * Only on a phone. On a desktop a thread's own path is the board with its pane put to full screen, the
  * sidebar away (lib/threadPane.ts, routes.tsx BoardRoute): two full-screen views of one thread, one at the
  * address and one not, is how the full-screen links stopped opening the view people read threads in
- * (maintainer 2026-11-11: "did we break all the links from before for the full-page thread view?"). The
+ * (maintainer 2026-11-11). The
  * Console has no page of its own for a thread: its thread path is its board, phone or not.
  */
 export function threadPageIsStandalone(pathname?: string): boolean {
@@ -63,8 +62,7 @@ export function standaloneThreadSlug(pathname?: string): string | null {
  * Is this click one the SPA should handle itself? The fullscreen affordance is a real `<a href>` so the
  * browser owns every "open elsewhere" gesture — ⌘/Ctrl-click, middle-click, shift-click, right-click
  * → Open in new tab — and only an unmodified primary click is intercepted to navigate in place
- * (maintainer 2026-08-28: "if you click it normally, it just happens in the same tab; right-click or
- * command-click opens a new tab").
+ * (maintainer 2026-08-28).
  */
 export function isPlainLeftClick(event: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; defaultPrevented: boolean }): boolean {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !event.defaultPrevented

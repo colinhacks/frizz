@@ -7,16 +7,14 @@
 // QUEUE it renders too — but only for the shape that queues, and the event-Snooze is passed in as
 // `actions` there (parking a card is a queue verb, and the queue is where a card you don't want to look
 // at costs you something). The drawer and standalone page pass none, since you opened the thread
-// deliberately and have nothing to dismiss (maintainer 2026-07-25: "in the drawer or in the full screen
-// view, it should not").
+// deliberately and have nothing to dismiss (maintainer 2026-07-25).
 //
 // WHICH SHAPE QUEUES has flipped twice, and the current split is the point of this card's two voices:
 //   • rest on a live SUB-AGENT — excused from the queue (board.deriveNeedsYou, 2026-07-30). The child
 //     returns and re-invokes the parent within seconds, so the thread is mid-flight in substance and
 //     there is nothing for the human to do. The drawer and the full-screen page are then the ONLY places
 //     this state is stated in words, which raises the stakes on the card rather than lowering them.
-//   • rest on a background SHELL alone — QUEUED (maintainer 2026-08-04: "if a thread has rested and the
-//     only thing remaining is background shells, we should put it into the queue"). A shell is detached;
+//   • rest on a background SHELL alone — QUEUED (maintainer 2026-08-04). A shell is detached;
 //     the thread has finished its turn in every sense that matters to the operator, so it is a handoff.
 //     Shells were briefly excused too (2026-08-01) and that is what this reverses.
 //
@@ -130,8 +128,7 @@ function hasUnrowedWork(thread: Pick<ThreadView, "subAgents" | "bgShells">): boo
 // different state on a different surface — it is genuinely awaiting a result, and calling it "background
 // shells" would name work it never launched — so it keeps the older title.
 //
-// THE AWAITING TITLE IS ONE WORD (maintainer 2026-08-24, off the round-5 mockups: "The title should
-// just say 'Awaiting'"). "Awaiting background work" was carrying the specifics the card now states
+// THE AWAITING TITLE IS ONE WORD (maintainer 2026-08-24, off the round-5 mockups). "Awaiting background work" was carrying the specifics the card now states
 // better below it — the worker's own prose and a row per thing — so the heading only has to name the
 // STATE. The shell-only title survives because that shape is not awaiting anything and its name was
 // ruled explicitly.
@@ -141,16 +138,14 @@ function hasUnrowedWork(thread: Pick<ThreadView, "subAgents" | "bgShells">): boo
 // wait mark on it would contradict the whole reason it is in the queue.
 // NO KIND-SPECIFIC TITLE FOR A WATCHER. This briefly read "PR watcher armed" here, which quietly
 // rebuilt the very card the consolidation removed — a bespoke PR-watcher card, just on a different
-// surface (maintainer 2026-08-13: "the card that you're showing me still says 'PR watcher armed'. It is
-// not a generic card, snooze card. I thought we decided to go generic").
+// surface (maintainer 2026-08-13).
 //
 // So the kind-naming title survives for EXACTLY the case the maintainer named it for — a rest on
 // background shells and nothing else (2026-08-04) — and every other shape takes the generic one. That
 // keeps it honest in both directions: "Background shells running" never names work the thread did not
 // launch, and no new kind gets a heading of its own. The sentence beneath is where the specifics live.
 //
-// THE WORKER MAY NAME IT ITSELF (maintainer 2026-08-26: "let's let the agent specify its own title for
-// these awaiting cards"), because only the worker knows what this particular wait IS — "Awaiting" is true
+// THE WORKER MAY NAME IT ITSELF (maintainer 2026-08-26), because only the worker knows what this particular wait IS is true
 // of every park and specific to none. A `title:` in the fence frontmatter REPLACED the derived heading
 // until 2026-10-13; it now rides UNDER the kind as the card's title (awaitingFenceTitle, read by the card
 // itself), so the kind and the specifics are each said once. It WRAPS, and it is capped at parse time
@@ -206,7 +201,7 @@ export { restingOnSteps }
  *  row. A registered PR is a github row below — verdict glyph, check counts, the same link — so a chip
  *  for it too would be one PR twice on a card that was trimmed for exactly that. What is left is a
  *  `prs:` entry nothing registered, whose ref then exists NOWHERE else on the card, and the card is
- *  about it (maintainer 2026-07-31: "obviously this should have a link to the PR being watched"). */
+ *  about it (maintainer 2026-07-31). */
 function unrowedWatchRefs(thread: Pick<ThreadView, "watches">, hints: readonly AwaitingHint[]) {
   const rowed = new Set((thread.watches ?? []).filter((w) => w.kind === "github" && w.state === "armed").map((w) => w.target))
   return prWatchRefs(hints).filter((w) => !rowed.has(w.ref))
@@ -235,10 +230,6 @@ function WatchedRef({ watch }: { watch: { ref: string; url: string | null } }) {
 }
 
 // ---- ONE ROW PER WATCHED PR ----------------------------------------------------------------------
-// Maintainer 2026-08-14: "in the card that renders all of the 'awaiting background tasks' stuff, we
-// should have a row for each GitHub watcher. If the PRs are mergeable, then we should indicate as much
-// in the UI. We should basically have it evoke the GitHub UI that shows up for running versus completed
-// checks."
 //
 // So the row is GitHub's merge box on ONE line: its own state glyph, the ref, the check counts and the
 // merge verdict. The count VOCABULARY is GitHub's, because the human has just come from there and a
@@ -288,8 +279,7 @@ function mergeClause(status: GithubWatchStatus): string | null {
 // own noise floor — leave it.
 export const ON_CAP = "shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]"
 
-/** RUNNING CHECKS SPIN (maintainer 2026-08-14: "the yellow should be a spinner if the checks are still
- *  running. A yellow spinner"). A static amber dot claimed "in progress" without showing it.
+/** RUNNING CHECKS SPIN (maintainer 2026-08-14). A static amber dot claimed "in progress" without showing it.
  *
  *  A RING, not lucide's Loader2: the row's other three marks are 12px circles, so a ring keeps ONE
  *  circular footprint down the mark column and the gutter does not jitter as a PR goes running → green.
@@ -303,8 +293,7 @@ function Spinner({ tone }: { tone: string }) {
 }
 
 /** A RUNNING PR WEARS GITHUB'S OWN IN-PROGRESS CHECK ICON, traced from GitHub's DOM rather than evoked
- *  (maintainer 2026-08-29, with a screenshot of the merge box: "mirror this more closely […] the exact
- *  shape and style of the yellow spinner"). The plain ring above read as a generic loader; the human has
+ *  (maintainer 2026-08-29, with a screenshot of the merge box). The plain ring above read as a generic loader; the human has
  *  just come from GitHub, and the same mark for the same fact is one less thing to translate.
  *
  *  GitHub's icon is three parts on a 16-box (read off github.com/…/pull/N/checks on 2026-08-29): a filled
@@ -336,8 +325,7 @@ function ChecksInProgress() {
 
 /** GITHUB'S STATE COLOURS, NOT TAILWIND'S NEAREST HUE (`lib/primer.ts` carries the readings). This row
  *  sits inches under the hovercard's `#238636` "Open" pill and its `#3fb950` "+316", and `emerald-500`
- *  renders `#00bc7d` — 32° of hue away, a teal beside a green (maintainer 2026-08-31: "These greens
- *  just don't match"). A bare 12px glyph takes the `fg*` family, never the `bg*Emphasis` fill.
+ *  renders `#00bc7d` — 32° of hue away, a teal beside a green (maintainer 2026-08-31). A bare 12px glyph takes the `fg*` family, never the `bg*Emphasis` fill.
  *
  *  The CircleDashed arms stay on the app's `muted`, deliberately: "frizz has not polled this PR yet" is
  *  not a GitHub state, so no Primer colour means it. */
@@ -410,9 +398,7 @@ export function watchStatusLine(status: GithubWatchStatus | undefined, nowMs = D
 
 /** THE ROW'S READING: ONE fact, the one that decides what the reader does next — and the whole sentence
  *  above (watchStatusLine) rides the row's tooltip. The sentence was the status until 2026-10-08, and it
- *  was the widest thing in the table ("2 failing, 1 in progress, 9 successful · view failures"; maintainer:
- *  "We need a better way to represent the PR status … We need to be picky about what we include as the
- *  light gray metadata").
+ *  was the widest thing in the table ("2 failing, 1 in progress, 9 successful · view failures"; maintainer).
  *
  *  The words are the ops strip's counter (checksCounterLabel — "1 failed", "9 held", "14 running", "29
  *  green", "merged"), so the strip and this table never count one PR in two vocabularies. Two merge facts
@@ -432,9 +418,7 @@ export function watchCounterLine(status: GithubWatchStatus | undefined, nowMs = 
 }
 
 // ---- ONE ROW SHAPE, EVERY KIND -------------------------------------------------------------------
-// Maintainer 2026-08-15, choosing the shape off the mockup sheet: "Definitely group them by kind. They
-// should all consistently use the chevron […] and right justify the status label, the light gray status
-// label."
+// Maintainer 2026-08-15, choosing the shape off the mockup sheet
 //
 // So: mark · name · light-gray status right-justified · chevron. Every status ends against its chevron
 // (or a chevron-wide spacer), so the statuses line up down ONE right edge across the group headings. The
@@ -467,7 +451,7 @@ export function watchCounterLine(status: GithubWatchStatus | undefined, nowMs = 
 // `px-2` INSETS every mark from the row's hover fill, and WaitGrid's `-mx-2` gives that inset back, so
 // the ink stays on the content edge it always sat on while the fill reaches 8px past it on both sides.
 // Without it the chevron's ink ran to 1.88px from the fill's right edge and the mark sat flush on its
-// left (maintainer 2026-10-08: "the chevron goes all the way to the very edge"). A row in a TREE (the
+// left (maintainer 2026-10-08). A row in a TREE (the
 // rail's edited files) indents by setting its left padding inline: its `indent` plus the same 8px.
 const ROW = "group relative flex items-baseline rounded-sm px-2 text-[12px] leading-5"
 /** The inset every row keeps inside its hover fill, in px — ROW's `px-2`, for the tree rows that set
@@ -546,8 +530,7 @@ export function WaitRow({ mark, name, status, onOpen, expanded, onPrewarm, href,
   /** The local file this row stands for, so the row drags out as that file (lib/localFileDrag.ts). */
   dragPath?: string
   /** The ops strip's stop/clear × (ChildOpRow), for the rows that REPLACE that strip: the /full rail's
-   *  sub-agents and shells (maintainer 2026-07-30: "the X button to stop a sub-agent should show up
-   *  everywhere sub-agents are listed"). Absent ⇒ no ×; the card leaves it to the strip beneath it. */
+   *  sub-agents and shells (maintainer 2026-07-30). Absent ⇒ no ×; the card leaves it to the strip beneath it. */
   dismiss?: { onDismiss: () => void; title: string; label: string }
   /** Truncate the name to one line instead of wrapping it (a timer's prompt — see NAME). */
   oneLine?: boolean
@@ -706,8 +689,7 @@ export function GithubWatchRow({ watch }: { watch: ThreadWatchView }) {
       ghRef={url ? watch.target : undefined}
       title={url ? `Open ${watch.target} on GitHub — ${watchStatusLine(status, now)}` : watch.target}
       status={
-        // THE FAILED COUNT IS THE LINK TO THE FAILURES (maintainer 2026-08-15: "there should just be a
-        // button to view the failures, and it can just link out to the PR"). It was a separate "view
+        // THE FAILED COUNT IS THE LINK TO THE FAILURES (maintainer 2026-08-15). It was a separate "view
         // failures" link after the counts until 2026-10-08; the count itself now goes to the PR's own
         // CHECKS tab, which is where the failures are, so the button costs no words of its own.
         // `relative` lifts it over the stretched overlay so it keeps its own click.
@@ -790,8 +772,7 @@ function GithubIssueWatchRow({ watch }: { watch: ThreadWatchView }) {
 // which of them it is actually resting behind" (board.hasDeclaredWait). So the list here is
 // `watches[kind: "shell"]`, NOT `bgShells` — an undeclared dev server says nothing and gets no row.
 //
-// That watch was rendered NOWHERE until now (maintainer 2026-08-15: "My understanding was that the agent
-// could mark at least background shells as things that it is explicitly waiting on"). It was: the fence
+// That watch was rendered NOWHERE until now (maintainer 2026-08-15). It was: the fence
 // parsed, the server built the row, and this card filtered for `kind === "github"` and dropped it.
 //
 // The watch's `target` is whichever handle the worker wrote, and there are three legal ones — the launch
@@ -869,8 +850,7 @@ export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
       name={shell.label}
       onOpen={openable ? () => pushBackgroundShellDrawer(slug, shell.id!, { label: shell.label, startedAt: shell.startedAt, monitor: shell.monitor }) : undefined}
       title={[openable ? `${shell.monitor ? "Read this monitor's events" : "Read this shell's output"} — ${state}` : running ? shell.label : `${shell.label} — ${state}`, watched ? SHELL_WATCHED_NOTE : null].filter(Boolean).join("\n")}
-      // The elapsed time alone (maintainer 2026-10-08: "We need to be picky about what we include as the
-      // light gray metadata"). The mark already says which: shell blue while it runs, grey once the OS
+      // The elapsed time alone (maintainer 2026-10-08). The mark already says which: shell blue while it runs, grey once the OS
       // confirms it gone, and the tooltip spells it out.
       status={elapsed}
       dismiss={railDismiss(onDismiss, running, "SHELL", shell.label)}
@@ -919,8 +899,7 @@ export function timerWatchTitle(watch: ThreadWatchView): string {
 export function timerWatchStatus(watch: ThreadWatchView, now: number): string {
   const fireMs = Date.parse(watch.timer?.fireAt ?? "")
   // "in 34m", counting down live off the card's shared clock — under a "Timers" heading the verb is
-  // implied, and "fires in 33m" was the widest status in the rail for it (maintainer 2026-10-08: "pretty
-  // unnecessarily verbose"). The "in" stays: beside the sub-agents' elapsed "1h 1m", a bare "33m" would
+  // implied, and "fires in 33m" was the widest status in the rail for it (maintainer 2026-10-08). The "in" stays: beside the sub-agents' elapsed "1h 1m", a bare "33m" would
   // read as time already spent rather than time left. A due-but-undelivered timer says
   // "firing…" rather than a 0s countdown or a negative one — the same present-progressive the PR row uses
   // for its own gap ("Checking…"). That gap is usually a scheduler tick, but it can run to minutes: a
@@ -1030,16 +1009,14 @@ export function liveAgents(thread: Pick<ThreadView, "subAgents">) {
 export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["subAgents"][number]; slug: string; now: number; onDismiss?: () => void }) {
   const elapsed = compactElapsedSince(agent.startedAt, now)
   // The profile in the words every other surface names a child's runtime with ("opus 5.5 › High", edition
-  // and all — lib/subAgentProfile.ts). It lives in the TOOLTIP, not the status (maintainer 2026-10-08: "I
-  // don't think the model and effort is very important") — the status track is width the title needs,
+  // and all — lib/subAgentProfile.ts). It lives in the TOOLTIP, not the status (maintainer 2026-10-08) — the status track is width the title needs,
   // and the elapsed time is the one reading on this row that changes.
   const profile = subAgentProfileCell(agent.subagentType)
   // STALE reaches the fullscreen rail only (this card's set is `liveAgents`): a child whose completion
   // never arrived and whose transcript has gone quiet past its window (tailer `quietPastWindow`). It does
   // not spin. It wears the flat dot every other surface gives a stale child, in a box the size of the
   // spinner so the column keeps one footprint. The dot is the whole signal and the tooltip the words: a
-  // "stale ·" in the status said the same thing a third time (maintainer 2026-10-08: "I don't think it's
-  // worth including the stale label either").
+  // "stale ·" in the status said the same thing a third time (maintainer 2026-10-08).
   const stale = agent.state === "stale"
   return (
     <WaitRow
@@ -1165,7 +1142,7 @@ export function hasAwaitingWaitRows(thread: Pick<ThreadView, "id" | "subAgents" 
 
 function awaitingWaitGroups(thread: Pick<ThreadView, "id" | "subAgents" | "bgShells" | "watches">, now: number, opts: AwaitingWaitOptions = {}): WaitGroup[] {
   const { prs, issues, runs, shells, agents, children, timers, commands } = awaitingWaitItems(thread, opts)
-  // GROUPED BY KIND (maintainer 2026-08-15: "Definitely group them by kind"), and the order is the one
+  // GROUPED BY KIND (maintainer 2026-08-15), and the order is the one
   // the ops strip already settled, for the same reason: a sub-agent and a shell are running RIGHT NOW,
   // a watched PR is waiting on somebody else, and a timer is waiting on nothing but the clock. Read
   // most-alive first. An empty group renders nothing — never a heading over no rows.
@@ -1214,7 +1191,7 @@ function GroupHeading({ group, first }: { group: WaitGroup; first: boolean }) {
   // `px-2`: the rows' inset (ROW), so a heading's first letter stays on the column of marks below it.
   // `mt-4` above every heading but the first — 16px against the rows' 1px. It was 10px while every row
   // was one line; once names wrap, a two-line row is 40px tall and 10px no longer read as a section
-  // break (maintainer 2026-10-08: "We need more spacing between sections").
+  // break (maintainer 2026-10-08).
   const cls = `px-2 text-[10.5px] uppercase tracking-wide text-muted-45 ${first ? "" : "mt-4"}`
   if (group.headless) return null
   if (!group.onToggle) return <div className={cls} title={group.title}>{group.head}</div>
@@ -1317,7 +1294,7 @@ export function offersRestSnooze(thread: RestSnoozeThread): boolean {
 
 /** IT HAS TO FIT ON ONE LINE beside the button, and that is a hard constraint rather than a preference:
  *  the pair reads as one control with its caption, and a caption that wraps stops being one (maintainer
- *  2026-08-13: "I hate that the 'removes this from the queue…' label is breaking onto two lines here").
+ *  2026-08-13).
  *  The wording is theirs, verbatim. */
 export const BG_SNOOZE_EXPLAINER = "Hides card until new activity is detected"
 
@@ -1363,8 +1340,7 @@ function AwaitingSnooze({ thread, onSnooze, onSnoozeFailed }: {
     // Button FIRST, explainer immediately to its right and centered against it (maintainer 2026-07-29):
     // the pair reads as one control with its caption. The explainer is not decoration — a snooze whose
     // wake condition is an EVENT rather than a clock is unguessable from the verb alone, and the
-    // maintainer asked for it in as many words (2026-08-04: "the snooze button should indicate that this
-    // will remove the item from the queue until one of the background shells completes").
+    // maintainer asked for it in as many words (2026-08-04).
     <>
       <button
         type="button"
@@ -1493,8 +1469,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
     ? STEPS_KIND
     : awaitingBackgroundKind(work, hints)
   const waiting = awaitsResults(work)
-  // THE WORKER'S OWN HANDOFF, opening the card (maintainer 2026-08-24: "the rendered message at the
-  // top of the card, followed by a horizontal divider, followed by all of the awaited items"). Until
+  // THE WORKER'S OWN HANDOFF, opening the card (maintainer 2026-08-24). Until
   // then the fence's body rendered as a SEPARATE message above this card (ChatView's FenceCard dropped
   // its chrome and left the prose free-standing), and the pair read as two objects about one wait —
   // FenceCard now renders THIS card rather than one of its own, so the prose lives here or nowhere.
@@ -1526,9 +1501,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   const groups = allGroups.length === 1 ? [{ ...allGroups[0], headless: true }] : allGroups
   const unrowed = listsWork ? unrowedWatchRefs(work, hints) : []
   // THE SNOOZE IS THE ONE THING THAT VARIES WITH THE RUNTIME, and the maintainer ruled it the only
-  // thing that may (2026-09-04: "you can remove the snooze button and stuff because the interactive
-  // elements obviously are no longer interactive, you should not be changing whether or not you
-  // truncate or don't truncate, or changing the rendering of the title or the description").
+  // thing that may (2026-09-04).
   //
   // It renders exactly when the thread is PARKED ON THIS REST — the same predicate the queue and the
   // transcript tail already gate the card on, so nothing changes for them. What it excludes is the two
@@ -1545,7 +1518,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // wakes it, which is the very park this button would make. The slot STATES that park instead
   // (AwaitingParkedReadout), because an empty one read as a missing control: nothing else in the thread
   // view says the thread is snoozed, since the header's clock lights only for a park the human made
-  // (maintainer 2026-11-13, on a thread parked on two timers: "Why does this not have a snooze button?").
+  // (maintainer 2026-11-13, on a thread parked on two timers).
   //
   // AND ONLY ON THE CARD THAT STATES THE REST (`fence` absent). A fence handed in is an earlier one: a held
   // handoff drawn above the resting card would otherwise grow a second Snooze for the same rest.
@@ -1558,8 +1531,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   const snoozable = slot === "snooze"
   // A CARD WHOSE `title:` IS ALL IT HAS DRAWS THAT HEADING ALONE, as a Done card with no body does: the
   // title already says what the rest is, so AWAITING_NO_PROSE under it said less, and wrongly for the
-  // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29: "The waiting
-  // for an external update thing should show up a lot less").
+  // `needs_input` rest this usually is, which waits on the reader (maintainer 2026-11-29).
   if (title && !prose && steps.length === 0 && !carried && unrowed.length === 0 && groups.length === 0 && !hasUnrowedWork(work) && !restVerbs) {
     return <TranscriptCard data-awaiting-background icon={Hourglass} kind={awaitingBackgroundKind(work, hints)} label={<span className="[overflow-wrap:anywhere]">{title}</span>} ruled={false} />
   }
@@ -1617,8 +1589,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
       {unrowed.length > 0 && (
         // A WATCHED PR THE TABLE DOES NOT ROW goes here, under the prose, whether there is one or several.
         // ONE used to ride the head's far right, in the slot the GitHub wake card's ref takes, and there it
-        // read as a stray link nothing on the card explained (maintainer 2026-10-13: "What's going on with
-        // that PR link in the upper-right corner? That's weird"). Under the worker's prose it reads as part
+        // read as a stray link nothing on the card explained (maintainer 2026-10-13). Under the worker's prose it reads as part
         // of the handoff that names it, and one PR and three take one shape.
         //
         // `gap-x-3` rather than a punctuation separator: the refs are a set of targets, not a sentence,

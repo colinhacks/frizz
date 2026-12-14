@@ -253,8 +253,7 @@ test("a token on its own line is stripped from anywhere, quoted prose is not", (
 // ---- isGithubWakeBacklog ----
 //
 // The chat has to tell a FIRST-PARK REPLAY apart from news, because they read as opposite things and
-// only one of them is an event (maintainer 2026-08-13: "That already is preexisting on the PR, which I
-// find quite weird"). The flag rides the delivered TEXT rather than the steer, which is what keeps the
+// only one of them is an event (maintainer 2026-08-13). The flag rides the delivered TEXT rather than the steer, which is what keeps the
 // formatter's round-trip above intact — so this is the test that the two stay in step.
 test("a backlog replay is recognizable from its delivered text, and ordinary news is not", () => {
   assert.equal(isGithubWakeBacklog(formatGithubWakeSteer(burst, { backlog: true })), true)
@@ -522,7 +521,7 @@ test("the two limit wakes never read as each other", () => {
 // The three formatters that stayed in the SERVER package until 2026-08-24 and so had no parser the chat
 // could reach. Every one fell through FrizzWake's legacy fallback and printed its whole agent-facing
 // body as a bordered "Frizz" card in the human's transcript — which tool to call, which fence to write
-// (maintainer: "frizz cards that seem to be exposing internals"). Measured across every transcript on
+// (maintainer). Measured across every transcript on
 // the machine: 73 of 12 891 delivered wakes drew that card, and every live one was one of these.
 //
 // Round-tripped against the REAL formatter, never a hand-written string, for the same reason every test

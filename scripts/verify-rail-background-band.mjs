@@ -160,8 +160,7 @@ try {
     if (thread.runtime !== "turn-idle") failures.push(`the worker did not read as rested (runtime=${thread.runtime})`)
     if (!shells.some((s) => s.state === "running")) failures.push("the tailer tracked no running background shell")
     if (thread.awaitingBackground !== true) failures.push("the server did not derive awaitingBackground for a rested thread with a live shell")
-    // EXCUSED FROM THE QUEUE (maintainer 2026-08-01: "if something is listed as currently running, then
-    // it should never show up in the queue"). The row goes in the running band, so the card must be gone
+    // EXCUSED FROM THE QUEUE (maintainer 2026-08-01). The row goes in the running band, so the card must be gone
     // — the two surfaces are mutually exclusive, and the server is the single place that decides it.
     if (thread.needsYou !== false) failures.push("a thread resting on a live shell must be excused from the queue (needsYou false)")
   }
@@ -204,8 +203,7 @@ try {
     if (ctrl.glyph !== "working") failures.push(`the control resolved "${ctrl.glyph}", not "working" — a dispatched child is real motion and must keep the spinner`)
     if (!ctrl.hasSpinner) failures.push("the control lost its spinner")
 
-    // THE REPORT THIS CLOSES (maintainer 2026-08-01): "even though the thread remains in the active
-    // running rail, its card shows up in the queue". The queue is the pane's now (2026-11-09), and the
+    // THE REPORT THIS CLOSES (maintainer 2026-08-01). The queue is the pane's now (2026-11-09), and the
     // pane steps through exactly the rows in the queue band, so the band reading above is that check.
 
     const seen = await page.evaluate((slug) => {

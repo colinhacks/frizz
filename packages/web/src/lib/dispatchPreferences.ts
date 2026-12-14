@@ -116,7 +116,7 @@ export function dispatchProfileGroups(
   antigravity?: Parameters<typeof antigravityProfileGroup>[0] & { installed: boolean; answered?: boolean },
 ): ProfileGridGroup[] {
   // Antigravity and OpenCode are always named, installed or not, each in its own place (maintainer
-  // 2026-12-08: "at least antigravity and opencode should always show up … they're big"); missing, the group
+  // 2026-12-08); missing, the group
   // is grayed with its install link (`install`). The ACP long tail gets a row only when it is on the server's
   // PATH: the catalogue lists eight, and a grid of "not installed" rows would bury the two the operator has.
   // Those the menu names under one "Other agents" row at its foot instead (lib/notInstalledAgents.ts). A

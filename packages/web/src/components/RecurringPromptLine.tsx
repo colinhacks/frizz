@@ -30,8 +30,7 @@ export function RecurringPromptLine({ bump, sourceId, at }: { bump: RecurringPro
   const scheduled = bump.kind === "schedule"
   // FRIZZ'S OWN SIGN-OFF REMINDER collapses hardest of all, because it is the only delivery here whose
   // body says nothing about this thread: it is the protocol, restated. Rendered in full it sat as a card
-  // ABOVE the agent's actual handoff and read as the more important of the two (maintainer 2026-08-12:
-  // "We shouldn't show the stop hook message in the UI, at least not by default").
+  // ABOVE the agent's actual handoff and read as the more important of the two (maintainer 2026-08-12).
   if (bump.kind === "signoff") {
     const label = "Frizz asked for a sign-off"
     return (

@@ -10,8 +10,8 @@ import { resetBandFolds, setBandFolded } from "../lib/sidebarBands.ts"
 import { Sidebar } from "./Sidebar.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
-// THE RUNNING BAND FOLDS (maintainer 2026-11-11: "make the running rail collapsible"), and OPENS by
-// default (2026-11-14: "running should be default open"). Folded, its header still counts the spinning
+// THE RUNNING BAND FOLDS (maintainer 2026-11-11), and OPENS by
+// default (2026-11-14). Folded, its header still counts the spinning
 // threads, so the glance survives. The queue above it never folds. Which bands are folded is remembered
 // per project (lib/sidebarBands.ts).
 

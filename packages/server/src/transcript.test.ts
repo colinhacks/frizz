@@ -839,8 +839,7 @@ test("boundary wake label reads 'finished' on a clean exit and 'stopped' when ki
 // a prose repair that re-invokes the agent. That is the SAME real event as a delivered completion, so it
 // owes the reader the same divider, the same card back-fill, and the same broken merge chain — and it paid
 // none of them, because the repair is not a `<task-notification>`. The thread just resumed with nothing
-// saying why (maintainer 2026-08-05: "it looks like the agent came to rest, then re-triggered with no
-// external event triggering").
+// saying why (maintainer 2026-08-05).
 const bgLaunch = JSON.stringify({
   type: "assistant",
   timestamp: "2026-07-01T00:00:00.000Z",
@@ -1585,7 +1584,7 @@ test("Claude Code's session-owner record (2.1.317+) draws nothing, even as a tra
 test("a long thinking window leaves NO row behind, only the turn's own card", () => {
   // Claude's thinking content is redacted, so this line could only ever have reported a DURATION — and a
   // permanent row whose whole payload is "the model paused here" is what the transcript stopped carrying
-  // (maintainer 2026-08-01: "it should never show up persistently like that"). The live shimmer says
+  // (maintainer 2026-08-01). The live shimmer says
   // `Thinking…` while it is happening, which is when the fact is worth something.
   const msgs = parseTranscript([userRec("2026-07-01T00:00:00.000Z"), thinkRec("2026-07-01T00:00:30.000Z", "m1"), bashRec("2026-07-01T00:00:31.000Z", "m1")].join("\n"))
   assert.equal(msgs.filter((m) => m.kind === "event").length, 0, "a thinking window emits no event line at any duration")
@@ -1885,8 +1884,7 @@ test("real Claude Code 2.1.207 SDK lifecycle dedupes its prompt and back-fills c
 
 // "SEND NOW" ENDS THE TURN TO DELIVER A MESSAGE, and the runtime answers the tool call it cut off with a
 // paragraph addressed to the model. `is_error` filed the card as a red "failed" with that paragraph as
-// the command's output (maintainer 2026-10-13: "this prints out even for a bash call, so the stuff about
-// the new_string, I'm not sure it even makes sense"). The cut record is a real one from Claude Code
+// the command's output (maintainer 2026-10-13). The cut record is a real one from Claude Code
 // 2.1.296, a Bash call 5s into a 45s build.
 const INTERRUPT_CUT_RESULT =
   "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.\n\n" +
@@ -2009,8 +2007,7 @@ test("Claude generic JSON inputs redact quoted secrets and harmless killed prose
 const PNG_1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 // A Read of the human's OWN prompt attachment keeps its plain header: the picture is already in their
-// bubble, and lifting it onto the card repeated it directly beneath (2026-08-27: "no need to auto-open
-// the images read from attachments in the transcript"). The control Read — the same image result from
+// bubble, and lifting it onto the card repeated it directly beneath (2026-08-27). The control Read — the same image result from
 // any other path (a screenshot the worker took) — still renders, which is the behaviour this gate must
 // not erode.
 function imageRead(id: string, filePath: string): string {
@@ -3511,8 +3508,7 @@ test("the retirement projection is a no-op when nothing was retired, and never t
 // mid-turn, and again afterwards as the thing that RE-INVOKES it. De-duping the second is right while
 // the agent never stopped in between — and deletes the only explanation the reader has when it did.
 //
-// Measured on `investigate-nubjs-nub-642` (maintainer 2026-08-17: "the agent came to rest, but then it
-// starts up again, and I have no idea why. What restarted it? Kind of mysterious"): shell `bfpp19dew`
+// Measured on `investigate-nubjs-nub-642` (maintainer 2026-08-17): shell `bfpp19dew`
 // drew its divider at 07:10:15 mid-turn, the agent rested at 07:10:24.613 on an ```awaiting fence naming
 // that shell, and the SAME completion arrived 46ms later and restarted it — landing in the
 // already-consumed branch and rendering nothing. The transcript read [rest] → [work], with no cause.

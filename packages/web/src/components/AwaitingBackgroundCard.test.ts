@@ -9,8 +9,7 @@ import type { ThreadView } from "@frizz/shared"
 
 // One card, three surfaces, and since 2026-08-15 one TABLE: every kind of live work the thread declared
 // gets a row, grouped by kind, with a light-gray status right-justified and a chevron
-// (maintainer: "Definitely group them by kind. They should all consistently use the chevron […] and right
-// justify the status label").
+// (maintainer).
 //
 // What these pin is what can silently go wrong: a row claiming work that is not live, a kind losing its
 // row entirely (which is how a declared shell watch went unrendered for a day), and the snooze leaking
@@ -57,7 +56,7 @@ test("awaitingBackgroundSubject names exactly the work that is RUNNING", () => {
   assert.equal(awaitingBackgroundSubject(thread([agent("running")], [])), "1 sub-agent")
   assert.equal(awaitingBackgroundSubject(thread([agent("running"), agent("running")], [])), "2 sub-agents")
   // A shell-only thread must never claim a sub-agent: a launched dev server is not a child whose
-  // result you await. The noun is the maintainer's own ("background shells"), matching the title.
+  // result you await. The noun is the maintainer's own, matching the title.
   assert.equal(awaitingBackgroundSubject(thread([], [shell("running")])), "1 background shell")
   assert.equal(awaitingBackgroundSubject(thread([], [shell("running"), shell("running")])), "2 background shells")
   // BOTH kinds live — the case that used to drop the shells behind the agent count entirely.
@@ -76,7 +75,7 @@ test("awaitingBackgroundSubject names exactly the work that is RUNNING", () => {
 // ```awaiting fence still resolves live is EXCUSED from the queue outright (board.deriveNeedsYou →
 // hasDeclaredBackgroundPark), so the one surface carrying the control was the one surface that thread
 // never reached. The better the fence, the more certainly the human lost the button (maintainer
-// 2026-08-31: "There are very few cases where an awaiting block should lock a snooze button").
+// 2026-08-31).
 test("the card carries its own snooze, and no surface has to hand it one", () => {
   const bare = render(thread([agent("running")], []))
   assert.match(bare, /Snooze/, "the drawer and the full-screen page draw the verb too")
@@ -110,8 +109,7 @@ test("the card's kind names the shape: shells running vs awaiting a dispatched r
   assert.doesNotMatch(text(thread([agent("running")], [shell("running")])), /Background shells running/)
 })
 
-// …AND THE WORKER MAY NAME THIS ONE (maintainer 2026-08-26: "let's let the agent specify its own title
-// for these awaiting cards"). "Awaiting" is true of every park on the board and specific to none, and the
+// …AND THE WORKER MAY NAME THIS ONE (maintainer 2026-08-26). "Awaiting" is true of every park on the board and specific to none, and the
 // worker is the only party that knows what THIS wait is. Capped at parse time, so the card renders the
 // hint verbatim and cannot draw a heading longer than the grammar allows. It REPLACED the derived heading
 // until 2026-10-13; it now goes under the kind, so the kind and the specifics are each said once.
@@ -452,9 +450,7 @@ test("the prose sentence yields to the rows entirely", () => {
 })
 
 // ---- THE UNIFIED CARD (2026-08-24) ---------------------------------------------------------------
-// Maintainer: "the card consist of the rendered message at the top of the card, followed by a
-// horizontal divider, followed by all of the awaited items. Then we could put the snooze button in a
-// footer." The fence's body used to render as a SEPARATE message above this card; now the card opens
+// The fence's body used to render as a SEPARATE message above this card; now the card opens
 // on it, and FenceCard renders nothing when the card shows.
 //
 // THE PROSE STRATUM ITSELF IS NOT PINNED HERE: rendering it calls the markdown pipeline, whose
@@ -551,7 +547,7 @@ test("AwaitingWaitTable draws nothing for a thread with nothing live", () => {
 // the fence is the worker's last word, and the tailer clears that on the very user record that bumps
 // the thread — so `thread.watches` keeps the PR and the timer (rows in their own registries) and drops
 // the shell, while the shell keeps running. The maintainer's screenshots: a three-row card at rest,
-// two rows the moment they replied ("it hides the background shell for some reason").
+// two rows the moment they replied.
 test("a fence's shell hint rows the shell the board no longer lists", () => {
   const bumped = {
     ...thread([], [shell("running")]),

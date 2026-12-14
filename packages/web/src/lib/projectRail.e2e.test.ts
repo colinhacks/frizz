@@ -14,8 +14,7 @@ const baseUrl = process.env.FRIZZ_PROJECT_RAIL_E2E_URL
 // hosts the rail is mounted once and never re-rendered by a navigation — so the rail's query stayed
 // bound to the project it was cold-loaded on (the grid's "" scope), while the drawer wrote its save
 // under the board's scope. The select flipped to "Always shown" and the rail did not appear until a
-// reload happened to land on a board (maintainer 2026-08-24: "it literally only shows up when I'm in
-// the home page"). Every piece is fine in isolation; only a real navigation followed by a real save
+// reload happened to land on a board (maintainer 2026-08-24). Every piece is fine in isolation; only a real navigation followed by a real save
 // reaches the seam, so this drives exactly that sequence.
 test("flipping 'Project sidebar' on a board reached from the grid shows the rail without a reload", {
   skip: !baseUrl,
@@ -89,7 +88,7 @@ test("flipping 'Project sidebar' on a board reached from the grid shows the rail
 // THE RAIL IS THERE ON THE FIRST RENDER OF A RELOAD, before the server has answered. `projectRail`
 // arrives in `settingsGet`, one round trip after React mounts, and the hook used to answer HIDDEN
 // until then — so with the rail on, every refresh painted the page flush left and then pushed it 57px
-// right when the answer came (maintainer 2026-08-25: "This is layout shift"). The hook now mirrors
+// right when the answer came (maintainer 2026-08-25). The hook now mirrors
 // the last answer into localStorage and reads it while the query is pending. Holding the RPC response
 // is what turns "a beat late" into something an assertion can see; the control writes "hidden" into the
 // mirror and holds the same response, and the rail must NOT be there — otherwise the check would pass on
@@ -278,8 +277,7 @@ test("the rail's Add a project, told there is no picker, opens the folder browse
   }
 })
 
-// THE RAIL'S KNOB IS THE PAGE'S, AND THE ADDRESS SAYS IT (maintainer 2026-12-08: "the sidebar visibility should
-// be like tracked in the URL"). It flipped the machine setting until then, so hiding the rail in one tab hid it
+// THE RAIL'S KNOB IS THE PAGE'S, AND THE ADDRESS SAYS IT (maintainer 2026-12-08). It flipped the machine setting until then, so hiding the rail in one tab hid it
 // in every tab. Now it writes `projects=hidden` and leaves Settings alone; the choice survives a reload, rides
 // along a thread, the grid and a project switch, and Back to an entry from before the choice is the setting
 // again. Showing it again, or choosing in Settings, takes the parameter off. Needs `alpha` with a thread in

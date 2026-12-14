@@ -68,8 +68,7 @@ const label = (r: Row) => (r.kind === "pr" ? r.ref : r.label)
 // EITHER font at any size. It needs a shared baseline, hence `items-baseline` on every row below.
 const ON_CAP = "shrink-0 self-baseline translate-y-[calc(0.5em_-_0.5cap)]"
 
-/** RUNNING, AND IT MOVES (maintainer 2026-08-14: "the yellow should be a spinner if the checks are still
- *  running. A yellow spinner"). A RING rather than lucide's Loader2: the other three states are 12px
+/** RUNNING, AND IT MOVES (maintainer 2026-08-14). A RING rather than lucide's Loader2: the other three states are 12px
  *  circles, so a ring keeps one circular footprint down the column and the glyph gutter never jitters
  *  as a PR goes from running to green. Same idiom as ChatView's own inline ring. */
 function Spinner({ tone = "border-attention" }: { tone?: string }) {
@@ -119,9 +118,7 @@ const state = (r: Row): string => {
   return [counts(r) || "no checks", mergeWord(r)].filter(Boolean).join(" · ")
 }
 
-/** THE FAILURES AFFORDANCE — the round-1 second line replaced (maintainer: "I don't think we should list
- *  out the failed checks. I think there should just be a button to view the failures, and it can just
- *  link out to the PR"). It goes to the PR's CHECKS tab, which is where the failures actually are. */
+/** THE FAILURES AFFORDANCE — the round-1 second line replaced (maintainer). It goes to the PR's CHECKS tab, which is where the failures actually are. */
 function ViewFailures({ bare = false }: { bare?: boolean }) {
   if (bare) return <span className="shrink-0 text-danger-80 underline decoration-danger/30 underline-offset-2 hover:decoration-danger">view failures</span>
   return (

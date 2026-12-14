@@ -1,6 +1,4 @@
-// WHERE A THREAD AT REST OPENS (maintainer 2026-11-18: "you should not be auto-scrolled to the bottom. You
-// should be auto-scrolled to a place where you can see the most recent user steer, and then it shows all
-// of the stuff that was collapsed. Then it shows the start of the thread's sign-off messages").
+// WHERE A THREAD AT REST OPENS (maintainer 2026-11-18).
 //
 // A thread at rest reads as the human's latest message, the worker's first words on it, one hairline over
 // the work, and then each sign-off of the stretch (lib/stretchFolds). So it opens with that message at the

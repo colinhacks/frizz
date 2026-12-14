@@ -208,9 +208,7 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
 }
 
 // THE SIDE PANE: the rail and the file viewer share the one region right of the thread column, and
-// the viewer FADES AND SLIDES IN OVER the rail instead of opening beside it (maintainer 2026-08-28:
-// "the right-side pane should slide over … hide the artifact readout … press the X to see the
-// artifacts again", then: "fade in and slide left over top of the artifact rail"). The region is
+// the viewer FADES AND SLIDES IN OVER the rail instead of opening beside it (maintainer 2026-08-28). The region is
 // ALWAYS its open width — the rail takes the leftmost 340 of it and the rest hangs off the page while
 // nothing is open — so the viewer's own width is a constant and it never re-wraps a line of code to
 // arrive. The rail stays MOUNTED under the pane — its live rows keep polling — but goes inert, so

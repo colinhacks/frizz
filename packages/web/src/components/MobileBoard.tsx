@@ -106,8 +106,7 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 // CHANGED 2026-11-29 (colinhacks/frizz#91): THE BANDS MOVED FROM UNDERLINE TABS UNDER THE HEADER TO A BAR
 // AT THE BOTTOM, within thumb reach, with New in its center slot and Pinned and Projects as tabs. On
 // 2026-12-02 (colinhacks/frizz#175) Running, Snoozed and Done were one Working tab with a switch at its top,
-// and the maintainer turned it down ("it doesn't make any sense to click on working … and then showing the
-// done threads … under working"). The layout he asked for instead, from its mockup:
+// and the maintainer turned it down. The layout he asked for instead, from its mockup:
 //
 //   · THE BAR IS FOUR LISTS: QUEUE · RUNNING · SNOOZED · DONE, the rail's bands, each with a fixed slot.
 //     Queue's badge counts what it holds that waits on you: every row of the Queue, as the desktop rail's
@@ -119,12 +118,12 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 //   · NEW IS A FLOATING + at the bottom right, over the bar, rather than a tab-shaped slot in it.
 //   · PROJECTS IS THE HEADER'S ‹, back to the Projects page (ProjectGrid MobileProjectList), as the ← was
 //     before #91. It wears no badge: a project's board shows that project alone, and the other projects'
-//     asks wait on the Projects page's rows (maintainer 2026-12-03: "That's part of focus"). It wore their
+//     asks wait on the Projects page's rows (maintainer 2026-12-03). It wore their
 //     sum in the accent, as the Projects tab had, until then.
 //   · PINNED IS A SHELF AT THE HEAD OF THE QUEUE, under a "Pinned" head that folds it, then a "Queue" head
 //     over the rest (ShelfHead). The fold is the rail's own, kept per board (lib/sidebarBands.ts); folded,
 //     the head wears its asks in the accent. Pinned was the top of the Queue until 2026-11-19, unlabeled
-//     (maintainer: "pinned threads show up in the queue tab, which I hate. It should be its own thing"),
+//     (maintainer),
 //     and a tab of its own from then until 2026-12-02.
 //   · THE QUEUE STAYS ONE LIST, ordered by time alone as the desktop cue is (lib/mobileTriage phoneBands).
 //     Settings › Queue › Show can narrow it to the threads asking for an answer (prefs.phoneQueueShow).
@@ -138,8 +137,7 @@ import { useLabelFilter, useLabelFiltered } from "../lib/threadLabels.ts"
 // questions view (QuestionsFeed.tsx), every open question as a card answered where it stands. The desktop opens it
 // from a row at the head of the sidebar into the pane. The phone has no pane, and it is not a fifth list beside the
 // bar's four: it is the Queue read another way, so a Threads | Questions switch at the top of the Queue flips
-// between them, and the bar's Queue stays lit on both (maintainer 2026-12-10, of a fifth tab: "that's kind of an
-// alternative to the existing four items in the tab bar … a little weird"). The switch scrolls away with the list
+// between them, and the bar's Queue stays lit on both (maintainer 2026-12-10, of a fifth tab). The switch scrolls away with the list
 // rather than standing over it. ITS ADDRESS IS THE VIEW'S, `/questions` under the board (lib/router.ts
 // QUESTIONS_PATH): the view is open exactly while the address says so, so a reload, a link from a desktop and
 // Back from a thread opened from a card all land on it.
@@ -1100,8 +1098,7 @@ export function MobileBoard() {
   // from the first paint and its squares fill in when the registry answers.
   // A PROJECT'S IS THE CARD THIS DEVICE KEPT until the registry answers (lib/projectCardKept.ts), so a
   // reload draws the square and the name in its first frame. It read "Frizz", then the board's name alone,
-  // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, a report:
-  // "the current state is horrible"). On a device that never read the list, a placeholder holds the
+  // then the name with its square pushing it right: three headers in the first 150ms (2026-12-01, a report). On a device that never read the list, a placeholder holds the
   // square's place and the name's, so nothing shifts when they arrive, and the header never says "Frizz":
   // that names no project, and is not this one's name.
   const scopeProject = onConsole ? undefined : (registry.data?.find((p) => p.slug === scope) ?? (registry.data ? undefined : keptProjectCard(scope)))

@@ -245,8 +245,7 @@ export function App() {
 
   const boardEmpty = useBoardIsEmpty()
   // THE CONSOLE TAKES THE SAME RULE: a machine that has never run a thread gets the centred prompt box, not
-  // a sidebar beside an empty inbox (maintainer 2026-11-10: "If there are no threads in the project at all,
-  // then it should be showing the sort of centered alignment … This is on the All Projects page"). Its
+  // a sidebar beside an empty inbox (maintainer 2026-11-10). Its
   // sidebar was always up until then, because it held the Console's only prompt box. The merged board is
   // shown once every project has answered or a deadline passes (api/consoleFeed.ts), so an empty one with a
   // project still on its way decides nothing: the last answer stands until that project arrives.

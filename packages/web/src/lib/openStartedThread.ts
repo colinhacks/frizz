@@ -2,9 +2,7 @@ import { subscribe } from "valtio"
 import { openThread, store, threadSnapshotBySlug, topThreadSlug } from "../store.ts"
 import { DISPATCH_LANDING_MS } from "./pendingDispatch.ts"
 
-// THE THREAD THE HUMAN STARTS IS THE THREAD THEY ARE LOOKING AT (maintainer 2026-11-17: "When you start a new
-// thread, it should remain open. The fact that it currently just shows up in running is a bit of a vestige
-// of the old queue based UI"). Until then a dispatch left the screen as it stood: beside the queue's cards
+// THE THREAD THE HUMAN STARTS IS THE THREAD THEY ARE LOOKING AT (maintainer 2026-11-17). Until then a dispatch left the screen as it stood: beside the queue's cards
 // that was the point, and the new thread was a Running row and a toast's "Open thread". It opens where a
 // click on its row opens it (openThread: the pane on a desktop board, a drawer on a phone), once the board
 // holds the row. Before that the pane has nothing to draw it from, and would call it missing.

@@ -8,7 +8,7 @@ import "./styles.css"
 
 // Browser QA for the space UNDER a rendered PICTURE card — the one card in the transcript that is a big
 // visual mass rather than a one-line band (maintainer 2026-08-11, on an image `Read` followed by the
-// live shimmer: "we need better spacing under the screenshots … it's too close").
+// live shimmer).
 //
 // The picture card is a tool-activity EXCEPTION (lib/toolActivity), so every spacing predicate used to
 // see "a card" and charge the tight run's 6px — the pitch that exists to erase the seam between two
@@ -16,8 +16,7 @@ import "./styles.css"
 //
 // The picture card is a SendUserFile delivery now, drawn open as a gallery. An image `Read` was one
 // until 2026-10-03, when the maintainer folded every picture a tool merely returned into the collapsed
-// digest ("No images or screenshots are visible unless you make them visible to the user with the light
-// box"); `?case=folded` pins that it is an ordinary label row now, spaced like one.
+// digest; `?case=folded` pins that it is an ordinary label row now, spaced like one.
 //
 // The GAPS are readable on a plain Vite dev server — they are decided by the tool's `sentImages`
 // field, not by whether the bytes arrived (pictureSpacing.e2e.test.ts asserts them there). To SEE the

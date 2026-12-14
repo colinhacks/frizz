@@ -106,8 +106,7 @@ function PromptBoxGhost() {
 
 // ── the pin verb, drawn as it would ship ──────────────────────────────────────────────────────────
 
-// ONE pin drawing everywhere (maintainer 2026-09-02: "use the solid pin icon to make sure that the
-// icons are consistent everywhere", after a tilted variant read badly): lucide's Pin, UPRIGHT, FILLED —
+// ONE pin drawing everywhere (maintainer 2026-09-02, after a tilted variant read badly): lucide's Pin, UPRIGHT, FILLED —
 // as the row mark, and as the hover verb. The unpin verb is PinOff with the same filled body; its slash
 // keeps the stroke, since that is the ink that says "off".
 const pinAction = (
@@ -130,8 +129,7 @@ const pinMark = <Pin size={11} fill="currentColor" className="text-muted-55" />
 
 // `labeled` is variant B's whole cost, drawn honestly (maintainer 2026-09-02: a labeled PINNED band
 // means the bands above Snoozed need labels too — one labeled band above bare ones would read as a
-// header for all of them). The label is ONE band, "Active" over queue + running together (maintainer:
-// "merge queue and running into Active"), with a NON-FULLWIDTH rule between the two groups so the
+// header for all of them). The label is ONE band, "Active" over queue + running together (maintainer), with a NON-FULLWIDTH rule between the two groups so the
 // split survives without claiming band rank. Variant A keeps the bands bare, split by full rules, as
 // the real rail is today.
 function RailBelowPinned({ labeled }: { labeled?: boolean }) {

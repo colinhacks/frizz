@@ -44,8 +44,7 @@ import { fencedInteriors, mayHoldQuestionFence, questionFenceClose, questionFenc
 import type { AskedOption, AskedQuestion } from "./index.ts"
 import { ASK_MAX_DEPTH, PREFILL_MAX, askedQuestionFaults } from "./index.ts"
 
-/** The four answer shapes a question fence declares, each explicit (maintainer 2026-10-13: "we need to have
- *  some pretty explicit options in terms of specifying multiple-choice answers versus other kinds"). */
+/** The four answer shapes a question fence declares, each explicit (maintainer 2026-10-13). */
 export const QUESTION_FENCE_KINDS = ["choice", "multi", "text", "secret"] as const
 export type QuestionFenceKind = (typeof QUESTION_FENCE_KINDS)[number]
 
@@ -432,8 +431,7 @@ export function readQuestionFence(body: string, fence: "`" | "~" = "`"): Questio
 
 /** What a fence that does NOT read would have asked, as far as it reads: its question, the options that
  *  have a label, its context. For the page alone, which draws a refused fence as its question greyed
- *  rather than as the worker's front matter (maintainer 2026-11-04: "I don't want questions to be showing
- *  up as plain YAML"); nothing registers from it. Undefined when the fence reads (it is the ask itself)
+ *  rather than as the worker's front matter (maintainer 2026-11-04); nothing registers from it. Undefined when the fence reads (it is the ask itself)
  *  and when it has no `question:` line to head a card with. */
 export function questionFenceDraft(body: string): AskedQuestion | undefined {
   return readFence(body, "`").draft

@@ -10,8 +10,7 @@ import { BURIED_ANSWERS_HEADER } from "@frizz/shared"
 const baseUrl = process.env.FRIZZ_ONE_SEND_E2E_URL
 
 // ENTER IN THE PROMPT BOX SENDS EVERYTHING STAGED IN THE TRANSCRIPT (lib/sendScope; maintainer
-// 2026-10-15: "verify that pressing Enter inside the prompt box also sends all of the answers that have
-// been supplied earlier in the transcript"). The thread in one-send-fixture.html asked a question at an
+// 2026-10-15). The thread in one-send-fixture.html asked a question at an
 // EARLIER rest, the human replied past it, and the newest rest asks another and hands the human steps.
 // Each is answered on its own card, then one Enter in the prompt box must carry all of them — and the
 // typed words — as ONE follow-up, and nothing may leave on its own. Pinned on the thread view every

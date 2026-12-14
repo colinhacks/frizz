@@ -3,8 +3,7 @@
 // one rhythm without making thought metadata look like a separate petite-caps label system.
 //
 // 14px is the ASSISTANT PROSE size (`.md-body` in styles.css), and these rows deliberately match it
-// (maintainer 2026-07-31, on a shot of `Ran 2 tool calls` above a reply: "is this the same font size?
-// shoudl be"). They sat at 13px, which read as a second, smaller type scale interleaved with the
+// (maintainer 2026-07-31, on a shot of `Ran 2 tool calls` above a reply). They sat at 13px, which read as a second, smaller type scale interleaved with the
 // prose rather than as the same column speaking quietly — the tone, not the size, is what makes these
 // rows recede. Any glyph sized against this line must be `1em` so it follows.
 export const TRANSCRIPT_META_LABEL_CLASS = "text-[14px] leading-5 text-muted"
@@ -18,7 +17,7 @@ export const TRANSCRIPT_META_LABEL_CLASS = "text-[14px] leading-5 text-muted"
 // never the same. The correction is DERIVED, not measured, because a measured one cannot survive this
 // column: the prose font is a SETTING (`html[data-font]`), so these rows ship in a mono stack AND a sans
 // stack whose cap heights differ, and a constant hand-fitted to one rides visibly high in the other —
-// which is exactly what shipped (2026-08-05: "this is awful", under sans, from a correction measured at
+// which is exactly what shipped (2026-08-05, under sans, from a correction measured at
 // a 0.00px residual under mono).
 //
 //   `self-baseline` puts the glyph's bottom margin edge on the text baseline — a flex item with no

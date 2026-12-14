@@ -24,8 +24,7 @@ import { remoteProjectDirs, remoteReadablePath } from "./remote-reads.ts"
 import { scratchFiles, scratchRoot } from "./scratch-files.ts"
 import { cleanupAdoptionSessionFiles } from "./session-files.ts"
 
-// THE HOME PROJECT (maintainer 2026-11-20: "a home project with the ability to start a Frizz thread just
-// inside of my home directory"). Its one hard rule: nothing may create `~/.frizz`, because that path is
+// THE HOME PROJECT (maintainer 2026-11-20). Its one hard rule: nothing may create `~/.frizz`, because that path is
 // Frizz's legacy state root and its existence alone moves every Frizz process on the machine onto it
 // (frizz-paths.ts rule 1), launchers too old to know any of this included. Every test here ends by
 // asking whether `<home>/.frizz` appeared.

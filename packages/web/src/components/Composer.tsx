@@ -70,10 +70,8 @@ function uploadBase(project: string | undefined): string {
 // BACKDROP below paints the pill behind each staged token; the token itself is ordinary textarea
 // text, which is what lets it sit at ANY position in the prose, wrap with it, and be edited like
 // text (the previous chips-in-an-overlay system could only open the first line, which put every
-// reference at the box's start regardless of the caret — maintainer 2026-09-02: "the context chip
-// still shows up at the beginning of the prompt box instead of where the cursor currently exists";
-// a numbered `[^1]` in between read as plumbing — 2026-09-03: "worse than just rendering the chip
-// inline").
+// reference at the box's start regardless of the caret — maintainer 2026-09-02;
+// a numbered `[^1]` in between read as plumbing — 2026-09-03).
 
 // THE PHONE LAYOUTS (below the 700px breakpoint; the caller decides, with useIsMobile). Same draft,
 // same attachment intake, same keyboard rules, same send — only the shell around the textarea differs.
@@ -214,7 +212,7 @@ export function Composer({
   // behind each staged token in the prose (an unstaged `@thing` the user happened to type stays
   // plain text) and the atomic Backspace that deletes a whole token. The pill IS the chip: there is
   // no roster of chips anywhere else in the box — a legend row along the bottom edge was tried and
-  // cut (maintainer 2026-09-03: "we DONT NEED THE CHIPS AT THE BOTTOM … just the inline chip"), so
+  // cut (maintainer 2026-09-03), so
   // removing a reference is deleting its text. Order-irrelevant; empty/omitted disables both.
   contextTokens?: string[]
   // A control at the rail's LEFT end, beyond the paperclip — the thread composer's Goal
@@ -235,8 +233,7 @@ export function Composer({
   // Enter sends, Shift/Option-Enter newlines, ⌘/Ctrl-Enter forces — maintainer 2026-08-26).
   //
   // KEYBOARD ONLY — there is deliberately no button here. It used to render a ⚡ in the rail, and the
-  // bolt was the wrong picture of the thing (maintainer, 2026-08-03: "we need to drop the lightning
-  // bolt icon to mean force push. That doesn't make any sense."). Preempting is now offered where the
+  // bolt was the wrong picture of the thing (maintainer, 2026-08-03). Preempting is now offered where the
   // waiting messages actually ARE: one Send now under the queued run (ChatView QueuedSendNow), which
   // needs no message payload because the send is already in the provider's queue. The shortcut stays
   // because it is a real send path with muscle memory behind it — only the picture was wrong. With the

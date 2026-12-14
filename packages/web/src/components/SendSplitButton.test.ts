@@ -16,8 +16,6 @@ test("a thread that can steer keeps the caret and says what its send does", () =
   assert.match(html, /width:71\.5px/)
 })
 
-// The maintainer, 2026-11-20: "The send button should switch between steer and [queue] depending on the
-// current value. It shouldn't just say 'send' for both."
 test("the button's face is the ticked way of sending, working or at rest", () => {
   for (const running of [true, false]) {
     const steer = renderToStaticMarkup(createElement(SendSplitButton, { ...base, running }))

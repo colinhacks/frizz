@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Seed an adhoc stack with the shape that decides WHERE an open REGISTERED question renders once the
 // human has replied past it and the worker has rested again (maintainer 2026-08-31, on
-// `evaluate-critically-never-assume`: "Why was this able to come to rest without a proper handoff?").
+// `evaluate-critically-never-assume`).
 //
 //   • q-current-rest — the worker registers a question and rests; the human replies WITHOUT answering
 //                      it; the worker answers the follow-up and RESTS AGAIN with the row still open.

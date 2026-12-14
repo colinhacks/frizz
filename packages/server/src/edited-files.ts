@@ -4,7 +4,7 @@ import path from "node:path"
 import { shellWriteTargets, type EditedFile, type TranscriptMessage } from "@frizz/shared"
 
 // THE FILES A THREAD'S WORKER HAS WRITTEN, derived from its projected transcript — the fullscreen
-// page's rail lists them (maintainer 2026-08-28: "the edited files, if that's even possible"). Two
+// page's rail lists them (maintainer 2026-08-28). Two
 // readings feed it:
 //
 //  1. TOOL CALLS. Every Edit/Write/MultiEdit call carries a structured `edit.file`, and a codex
@@ -33,13 +33,11 @@ import { shellWriteTargets, type EditedFile, type TranscriptMessage } from "@fri
 // another thread, by the maintainer, or by anything else. Until 2026-09-25 an Edit/Write row was kept
 // after its file was deleted, as part of "the account of what the effort did" — and two memory files a
 // worker wrote under `~/.claude` and then deleted stayed on the rail for good, each row opening a file
-// that was not there (maintainer: "These two files keep showing up in the sidebar … despite the fact
-// that they've been deleted"). The rail is a way into the files; one that is gone has no way in.
+// that was not there (maintainer). The rail is a way into the files; one that is gone has no way in.
 //
 // NOR IS A CLAUDE CODE MEMORY FILE, which a worker writes with the same Write and Edit tools as its real
 // work. The memory is Claude Code's bookkeeping about the maintainer and the project, kept across
-// sessions, not something this effort made (maintainer 2026-11-20: "exclude Claude memory directories
-// from the edited files in the artifact sidebar"). See isClaudeMemoryPath.
+// sessions, not something this effort made (maintainer 2026-11-20). See isClaudeMemoryPath.
 
 const FILE_WRITING_TOOL_NAMES = new Set(["edit", "multiedit", "write", "apply patch"])
 

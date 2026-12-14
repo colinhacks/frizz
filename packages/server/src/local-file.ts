@@ -142,8 +142,7 @@ export type LocalMarkdownRead = { path: string; markdown: string; truncated: boo
  * `binary` is the reader's answer to "can Frizz show this as text?", given as DATA rather than thrown:
  * the web routes every file click on it (lib/local-file-links.ts), and a binary file goes to the
  * system opener instead of opening a reader that can only say it cannot read it (maintainer
- * 2026-10-13, of a PDF: "Anything that's clickable and handled by Frizz needs to be openable in
- * Frizz. Otherwise, we should just fall through to the system click."). A binary read carries no
+ * 2026-10-13, of a PDF). A binary read carries no
  * text. `modifiedAt` is the file's mtime in ms, the revision the PDF view reloads on.
  */
 export type LocalTextRead = { path: string; text: string; truncated: boolean; binary: boolean; modifiedAt: number }
@@ -198,8 +197,7 @@ export function isBinaryLocalFile(path: string): boolean {
  * worktrees at `~/.cache/<tool>/worktrees/<slug>/`, sibling clones, `/tmp` scratch, the project's own
  * `attachments` state dir. Every one of those rail rows answered a click with "Local file is outside
  * Frizz's trusted roots" — while a `.md` in the SAME directory opened fine through the reader, which
- * had home-and-below all along (maintainer 2026-09-03: "why do we have this? I see it a lot, and it's
- * annoying").
+ * had home-and-below all along (maintainer 2026-09-03).
  *
  * The narrower gate also bought no security it was the last line of. In exposed mode (`--host` /
  * `--public-origin`) every request needs a board session, and anyone holding one can already dispatch a

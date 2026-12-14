@@ -33,9 +33,7 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // shadow, no z-index. Its two ends land on the composer's own border, which is what makes a borderless
 // strip read as belonging to the box below it.
 //
-// A BREADCRUMB LEADS, THE ICONS ARE RIGHT-JUSTIFIED (maintainer 2026-10-26: "drop the owner/repo … instead
-// make it <homeicon> / <breadcrumb dropdown> then right-justify the icons … settings icon should be far
-// right"). Until then the row ran home │ settings · reload │ quota chips at the left and the owner/repo,
+// A BREADCRUMB LEADS, THE ICONS ARE RIGHT-JUSTIFIED (maintainer 2026-10-26). Until then the row ran home │ settings · reload │ quota chips at the left and the owner/repo,
 // a link to the repo, alone at the right. Now the left end says where you are — the way out, a slash,
 // and this project as a dropdown that switches to any other (ProjectCrumb.tsx, which also carries the
 // repo link the right end used to be) — and the right end is the row's controls: reload, the GitHub
@@ -54,8 +52,7 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 // The gear and reload moved to the rail's foot (ProjectRail.tsx RailFoot), because this row rides a column
 // that centers and resizes with the window and the pane, so a gear at its right end was never in the same
 // place twice. From 2026-11-30 the left end went with them, down to the project's plain name linking its
-// repo, since the rail is a switcher too. The breadcrumb came back four days later (maintainer 2026-12-04:
-// "even with the project sidebar, I like having the breadcrumbs at the upper left"), and the repo link
+// repo, since the rail is a switcher too. The breadcrumb came back four days later (maintainer 2026-12-04), and the repo link
 // rides the GitHub picker's modal and the crumb's menu, as it does without the rail.
 //
 // WHERE THE RAIL DOES NOT SHOW — turned off, under 800px, a phone — usage, reload and the gear stay here too,
@@ -85,16 +82,14 @@ import { useShortcutContext } from "../lib/shortcutContext.ts"
 //
 // THE BREADCRUMB'S GAP IS SET BY ITS HOVER SURFACES, not by its ink. The house's square and the crumb's
 // pill each paint 6px past their ink, so at `gap-1.5` both lit surfaces ran edge to edge into the slash
-// (measured 0px) and the open menu's pill looked jammed against it (maintainer 2026-10-26: "i dont love
-// this spacing. UIs are conflicting here"). `gap-2.5` leaves 4px between the slash and either surface
+// (measured 0px) and the open menu's pill looked jammed against it (maintainer 2026-10-26). `gap-2.5` leaves 4px between the slash and either surface
 // when lit, and 10px of ink a side at rest: the slash stands centred between the house and the name.
 
 // THE CONSOLE'S ROW IS THE HOUSE AND THE ICONS, with no crumb: the project chip that says where the prompt
-// goes stands inside the prompt box, in its top-right corner (maintainer 2026-11-15: "the project dropdown
-// in the 'All projects' view needs to be inside the sidebar prompt box … actually top right";
+// goes stands inside the prompt box, in its top-right corner (maintainer 2026-11-15;
 // ConsoleProjectChip.tsx). The row read
 // `⌂ / All projects ▾` until 2026-10-29, a second project menu over the chip that then rode inside the
-// prompt box, and then the house alone (maintainer 2026-11-01: "keep the home icon!"). From 2026-11-06 the
+// prompt box, and then the house alone (maintainer 2026-11-01). From 2026-11-06 the
 // chip stood here, alone and then after the house as `⌂ / ▣ acme ▾`, until it went back into the box.
 
 /**

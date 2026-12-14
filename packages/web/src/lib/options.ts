@@ -91,10 +91,8 @@ export const PERMISSION_COLOR: Record<(typeof PERMISSION_MODES)[number], string>
 // present the chosen backend's axis (Claude permission-mode vs Codex sandbox; the codex effort set).
 
 // Claude Code models — the `claude --model` aliases, with the bare family as the DEGRADED label. The
-// label the operator should read is the EDITION the pinned runtime resolves the alias to ("Opus 5.5",
-// "Fable 5.1"), which the server's claudeModels() RPC reads off the runtime itself; claudeModelOptions
-// below overlays it (maintainer 2026-09-24: "if we have the full resolved version of the model … put
-// that in the model and effort selector … We already do this for GPT"). The VALUE stays the alias:
+// label the operator should read is the EDITION the pinned runtime resolves the alias to, which the server's claudeModels() RPC reads off the runtime itself; claudeModelOptions
+// below overlays it (maintainer 2026-09-24). The VALUE stays the alias:
 // dispatching on `opus` is what tracks a new Opus when the pin moves.
 export const CLAUDE_MODELS: SelectOption[] = [
   { value: "fable", label: "Fable" },
@@ -230,8 +228,7 @@ const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max", "ultra", "ultraco
 export function effortLabel(effort: string): string {
   if (effort === "") return "Default"
   // Every level, on both ladders and any future one, is its own slug in sentence case: "xhigh" reads
-  // "Xhigh", which the picker's petite caps draw XHIGH (maintainer 2026-12-01: "i like XHIGH (no
-  // hyphen)"). It read "X-high" in the grid and "x-high" on the phone until then.
+  // "Xhigh", which the picker's petite caps draw XHIGH (maintainer 2026-12-01). It read "X-high" in the grid and "x-high" on the phone until then.
   return effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 

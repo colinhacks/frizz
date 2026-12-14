@@ -64,8 +64,7 @@ try {
         await page.evaluate(() => document.activeElement?.blur())
         assert.doesNotMatch(await edge(selector), /inset/, `No resting icon edge: ${selector}`)
         const restFill = await fill(selector)
-        // A hover changes the fill and draws no edge (maintainer 2026-10-29: "No borders ever, just a
-        // background color change").
+        // A hover changes the fill and draws no edge (maintainer 2026-10-29).
         await page.hover(selector)
         assert.doesNotMatch(await edge(selector), /inset/, `Hover draws no icon edge: ${selector}`)
         // The fill rides the 120ms colour transition, so it is read once that has settled. Send is the

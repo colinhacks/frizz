@@ -811,8 +811,7 @@ export function completionNeedsConfirmation(telemetry: SessionTelemetry | undefi
 // one: the same half-finished transcript, the same trailing tool call. `live` is false there, so the
 // live hold was never consulted and Mark-as-done archived it in ONE click with no dialog: the queue's
 // Stalled card, whose verb is Retry, became a ✓ Done row. Observed 2026-09-03: a reboot cut eight nub
-// workers off mid-turn and one was filed under Done with its last Bash call still open (maintainer:
-// "a lot of cancelled sessions got incorrectly marked as Done").
+// workers off mid-turn and one was filed under Done with its last Bash call still open (maintainer).
 //
 // The hold says only that the turn never finished. It names no ops, because a dead daemon's children
 // cannot be running and listing them as such would be a lie; and nothing is terminated on this path,
@@ -1925,8 +1924,7 @@ export function createRouter(ctx: AppContext) {
         // kill a live child when FRIZZ is the one deciding to restart — and `freshProcess` is not frizz
         // deciding, it is the operator instructing. Refusing it made the recovery verb unavailable in
         // precisely the state that motivates it: a worker wedged behind background work that will not
-        // finish (maintainer 2026-08-01: "do not disable the button when there are sub-agents
-        // running"). The children die; that is what the operator asked for and already knows.
+        // finish (maintainer 2026-08-01). The children die; that is what the operator asked for and already knows.
       }
       // Every refusal above is a send that never started. From here on the server holds the text —
       // the write-ahead entry opens BEFORE the reopen and un-park below (the reopen's CAS can throw a
@@ -2645,9 +2643,7 @@ export function createRouter(ctx: AppContext) {
 
   // ---- A THREAD MARKING ITSELF DONE: `frizzctl done --archive` (2026-12-02) ----------------------
   //
-  // For the human who tells a thread "mark yourself done when you finish" (maintainer: "people can just
-  // use prompting to tell their threads to mark themselves as done. But it should be discouraged by
-  // default"). The done row lands when the command runs, behind markOwnDone's gate; the ARCHIVE waits
+  // For the human who tells a thread "mark yourself done when you finish" (maintainer). The done row lands when the command runs, behind markOwnDone's gate; the ARCHIVE waits
   // for the turn that ran it to end. The worker is mid-turn when it calls, its sign-off still unwritten,
   // and Mark as done on a live turn either asks the human (nobody is there) or stops the worker that is
   // writing it. At the rest this runs completeThreadAsDone, as the button does.
@@ -3106,8 +3102,7 @@ export function createRouter(ctx: AppContext) {
    *
    *  IT IS THE ARMED GOAL, and there is no separate switch. There WAS one: a `recurring_pause_on_questions`
    *  column shown in the footer as "Autonomous mode", deleted 2026-08-16 because arming a Goal already IS
-   *  that consent (maintainer: "If somebody enables the stop hook goal, then that kind of implies to me
-   *  that they don't really want to answer any more questions"). Collecting it twice only bought a way to
+   *  that consent (maintainer). Collecting it twice only bought a way to
    *  get it wrong, and plans/rest-by-registration.md keeps that shape — one control, the prompt as its
    *  payload — rather than restoring the switch.
    *
@@ -3443,8 +3438,7 @@ export function createRouter(ctx: AppContext) {
   // a sub-agent's own fan-out is NOT covered by its parent's id. Stopping only the named agent leaves
   // its children running, and that same flatness delivers their completions to the SESSION's main loop
   // — so the orphans keep spending tokens and then report into the ROOT thread, attributed to an agent
-  // the operator watched die (maintainer, 2026-07-31, on nub session a0c5fba3: "Two orphaned
-  // grandchildren of the killed agent just reported"). The subtree walk is the fix; the ORDER is the
+  // the operator watched die (maintainer, 2026-07-31, on nub session a0c5fba3). The subtree walk is the fix; the ORDER is the
   // rest of it.
   //
   //  · DEEPEST FIRST, then the target last. A still-running agent can dispatch another child between
@@ -3937,8 +3931,7 @@ export function createRouter(ctx: AppContext) {
     }),
 
     // Steer ONE running sub-agent: deliver the operator's text into the CHILD's own conversation
-    // rather than the thread's main turn. The maintainer's question — "don't we have the ability to
-    // steer them with prompts?" — turned out to be yes, but only through one narrow channel: an input
+    // rather than the thread's main turn. The investigation confirmed it, but only through one narrow channel: an input
     // message addressed with the child's dispatch tool_use id (`parent_tool_use_id`). There is no
     // control request for STEERING. Stopping is separate and does use the SDK's `stopTask` control.
     //
@@ -4058,7 +4051,7 @@ export function createRouter(ctx: AppContext) {
 
     // THE LIVE COUNTER on a background shell row: how many lines of output each named shell has
     // produced so far. Elapsed time already rides that row and it cannot answer the question the
-    // operator actually has about a watcher — "is this thing still doing anything, or is it wedged?".
+    // operator actually has about a watcher.
     // A number that climbs answers it at a glance; one that has sat still for ten minutes answers it
     // the other way.
     //
@@ -4236,8 +4229,7 @@ export function createRouter(ctx: AppContext) {
     // still gets a silent ledger entry, minted in deliverFollowUp, which is what lets it un-park a
     // snoozed thread as a message on its way rather than as a rest waiting on the human.
     //
-    // ANY PROJECT THIS FRIZZ SERVES (maintainer 2026-10-26: "frizz threads need the ability to steer
-    // other frizz threads regardless of project"). The call always lands on the SENDER's project — the
+    // ANY PROJECT THIS FRIZZ SERVES (maintainer 2026-10-26). The call always lands on the SENDER's project — the
     // command addresses its own — and that is where the sender is verified. The target is then found by
     // resolveSteerTarget, and one in another project is delivered by THAT project's router
     // (AppContext.threadInbox): wake, queue, reopen and the ledger behave exactly as within one project,
@@ -5560,8 +5552,7 @@ export function createRouter(ctx: AppContext) {
           throw new RpcRefusal(`this thread already has ${armed.length} armed timers (the limit is ${TIMER_MAX_ARMED}) — cancel one first`)
         }
         const id = `tmr_${randomUUID().replace(/-/g, "").slice(0, 12)}`
-        // A REGISTRATION TRUMPS A DONE (maintainer 2026-08-27: "done always gets trumped by a watcher or a
-        // question"). `done` refuses while any of these is live, so the only way both can exist is a
+        // A REGISTRATION TRUMPS A DONE (maintainer 2026-08-27). `done` refuses while any of these is live, so the only way both can exist is a
         // worker that signed off and then armed something — and a thread with a wait ahead of it is not
         // finished. Clearing the row here, at the registering verb, is what keeps the board from ever
         // holding a done card and a live wait about the same rest.
@@ -6713,9 +6704,7 @@ export function createRouter(ctx: AppContext) {
           // BUT THE HUMAN IS RIGHT HERE, so the sweep runs NOW rather than up to a whole tick from now.
           // Waiting for it cost a mean five seconds in which the question card was already gone and the
           // answer had not arrived, and the thread — at rest, with nothing registered any more — drew the
-          // residual "Rested without a sign-off" card in the hole (maintainer 2026-08-27: "I get a little
-          // card that, for like 5+ seconds, just says that the thread rested without a sign-off before it
-          // shows up my answer"). The durable path is unchanged: this only skips the wait.
+          // residual "Rested without a sign-off" card in the hole (maintainer 2026-08-27). The durable path is unchanged: this only skips the wait.
           if (answered.length > 0) {
             ctx.board.refresh()
             ctx.scheduler.kick()
@@ -7671,7 +7660,7 @@ export function createRouter(ctx: AppContext) {
      * refused with the registry's own message, and nothing is written.
      *
      * `renameDirectory` is opt-in and the dialog only offers it when the folder is already named after
-     * the project (maintainer 2026-09-18: "without actually changing the directory name by default").
+     * the project (maintainer 2026-09-18).
      * It moves the folder to a sibling of the same name and re-registers the id there, then closes
      * the tenant and reopens it at the new path — a context built on the old one would spawn every
      * worker into a directory that no longer exists. The launching project is refused: this process

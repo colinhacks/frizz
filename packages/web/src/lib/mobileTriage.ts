@@ -23,8 +23,7 @@ import { settleCompletion } from "./completionPins.ts"
  * the same band on both shells. lib/phoneLists.ts adds Snoozed and Done, and the column each list reads.
  *
  * Pinned is the rail's Pinned shelf, in its order (oldest pin first). It was folded into the top of the
- * Queue until 2026-11-19 (maintainer: "pinned threads show up in the queue tab, which I hate. It should
- * be its own thing"), since the phone had no band for it and `sectionThreads` diverts a pinned thread out
+ * Queue until 2026-11-19 (maintainer), since the phone had no band for it and `sectionThreads` diverts a pinned thread out
  * of every other one. A tab of its own from then, it is a labeled shelf at the head of the Queue tab since
  * 2026-12-02, under its own head, which folds it.
  *

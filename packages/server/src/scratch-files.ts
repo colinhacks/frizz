@@ -3,8 +3,7 @@ import path from "node:path"
 import type { ScratchFiles } from "@frizz/shared"
 import { projectFrizzDir } from "./project-root.ts"
 
-// THE THREAD'S SCRATCH DIRECTORY AS A ROOT OF ITS OWN ON THE RAIL (maintainer 2026-11-14: "We should
-// automatically register the scratch directory as well as its own root").
+// THE THREAD'S SCRATCH DIRECTORY AS A ROOT OF ITS OWN ON THE RAIL (maintainer 2026-11-14).
 //
 // Every thread gets `.frizz/threads/<session id>/` at dispatch (dispatch.ts writeScratchDir), keyed on the
 // row's session id for every backend. Neither of the rail's other sources can see into it: git ignores

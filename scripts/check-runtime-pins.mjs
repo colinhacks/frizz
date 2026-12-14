@@ -25,8 +25,7 @@
 // used to treat that as an eligibility test: behind, but hold until the release is a day old. On a
 // dependency you did not choose today that is exactly right. On these two it never converges —
 // Anthropic shipped 0.3.263 through 0.3.267 in two days, so every candidate was superseded BEFORE it
-// cleared the floor, and the pin was not one day behind but permanently behind (maintainer, 2026-09-09:
-// "I think we should ship these things as quickly as possible").
+// cleared the floor, and the pin was not one day behind but permanently behind (maintainer, 2026-09-09).
 //
 // It bought no safety the bump procedure does not already provide, either. Every pin move is verified
 // against the real binary — the wire contract against the app-server's own generated schema, and the

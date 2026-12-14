@@ -2,8 +2,7 @@
 //
 // The strip under the prompt box is on screen while the thread WORKS; the awaiting card that renders the
 // full check reading is only drawn at REST. So a watcher row said a ref and an age and nothing else, and
-// a maintainer watching a thread grind could not tell a red PR from a green one (2026-09-04: "It does
-// not appear to me that the PR watcher is working well here").
+// a maintainer watching a thread grind could not tell a red PR from a green one (2026-09-04).
 //
 // The order below must stay in step with `checkCountLine`'s (AwaitingBackgroundCard): the two surfaces
 // render the same fact, and leading on different numbers is how they would drift apart.

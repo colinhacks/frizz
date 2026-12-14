@@ -199,8 +199,7 @@ function hasAny(dir: string, names: readonly string[]): boolean {
  * 2026-08-06 a home "project" wrote `~/.frizz/.id` INTO that root, after which the walk-up below found it
  * from every unmarked directory under $HOME. The home project now keeps its folder elsewhere
  * (projectFrizzDir), and the walk-up stops before it reaches $HOME, so the maintainer's ask could be met
- * (2026-11-20: "a home project with the ability to start a Frizz thread just inside of my home
- * directory"). What still holds: a launch never adopts $HOME (launch-routing.ts classifyLaunch), however
+ * (2026-11-20). What still holds: a launch never adopts $HOME (launch-routing.ts classifyLaunch), however
  * many markers it carries, and only the dashboard's explicit add makes it one (router.ts addProjectAtPath).
  *
  * discoverProjectRoot still ANSWERS with the directory it was given — "where would the root be" has

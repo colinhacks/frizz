@@ -3,9 +3,7 @@ import test, { after, before } from "node:test"
 
 // ENTER ANSWERS A DIALOG WITH ITS WHITE BUTTON, in a real browser, on the real "End this session?"
 // confirmation (ThreadLifecycle over ui/Dialog). Until 2026-11-24 Radix put the focus on the header's ×,
-// so Enter closed the dialog instead of ending the session (maintainer: "When this or any other popover
-// is showing on the screen and I press Enter, then the default button should be triggered, the white
-// one. In all cases"). Which elements keep their own Enter is lib/dialogDefault.ts, held by its unit test.
+// so Enter closed the dialog instead of ending the session (maintainer). Which elements keep their own Enter is lib/dialogDefault.ts, held by its unit test.
 //
 // Skipped unless a Vite URL serving the fixtures is provided (scripts/e2e-web.mjs sets it): start `vite`
 // in packages/web and set FRIZZ_DIALOG_DEFAULT_E2E_URL to its origin.

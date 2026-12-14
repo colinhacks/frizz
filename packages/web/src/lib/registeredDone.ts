@@ -8,8 +8,7 @@ import { splitFenceBlocks } from "./fenceBlocks.ts"
 // FenceCard in place of the block (ChatView renderText). A registered done is in no message at all —
 // the board synthesizes the fence off a `thread_done` row and every predicate treats the two alike
 // (board.registeredDoneFence) — so nothing on the page drew it, and a thread that signed off by tool
-// rested with prose and no card of any kind (maintainer 2026-08-27: "I don't see anything: any
-// awaiting card or any question card or anything at all"). This is the rung that draws it, at the end
+// rested with prose and no card of any kind (maintainer 2026-08-27). This is the rung that draws it, at the end
 // of the ladder in both transcript paths and on the queue card.
 //
 // `lastAssistantText` is the dedupe: a worker that wrote the fence AND called the verb (the contract

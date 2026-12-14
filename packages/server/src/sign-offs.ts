@@ -12,7 +12,7 @@
 //
 // Without the mark a surface could only tell a rest by position, and the queue card kept the FIRST and the
 // LAST rounds: two PR-review wakes the worker quietly parked on pushed the hand-off they followed into the
-// collapsed middle, behind "7 more rounds" (maintainer 2026-11-06: "the sign-off is hidden by default").
+// collapsed middle, behind "7 more rounds" (maintainer 2026-11-06).
 //
 // A REST WITH NO FENCE IS READ BY THE ANSWER TO FRIZZ'S REMINDER ABOUT IT. Frizz nudges a bare rest
 // (scheduler SOURCE 9, SIGNOFF_NUDGE_MARKER), and what the worker rests on next says who the bare one was
@@ -44,7 +44,7 @@
 // often writes its write-up, runs one more command (`frizzctl done`, a cleanup, a commit) and ends on a line
 // about that command: "I've marked the thread done.", "The test stacks are all removed." Only the line was
 // the message the turn rested on, so only the line was marked, and the board folded the write-up behind a
-// hairline above it (maintainer 2026-11-16: "I keep seeing important messages getting collapsed"). So the
+// hairline above it (maintainer 2026-11-16). So the
 // last words before the rested-on message, in the same turn, are marked too when they say more than it does
 // (wordsSaid): its prose, its questions, and its signal fence's body and steps, never the fence's keys.
 // Measured over the five days before: 36 rests, 23 of them a write-up over 400 characters, the rest a status
@@ -54,8 +54,7 @@
 //
 // TWO MORE KINDS OF MESSAGE ARE KEPT IN VIEW, THOUGH NEITHER SIGNS ITS TURN OFF (2026-11-17). Both were
 // found by running every Claude transcript on the maintainer's Mac (776 threads) through this pass and the
-// web's fold, after a stretch of ~45 messages showed unfolded (maintainer: "this is not collapsing
-// properly", then "Find any related/similar bugs. This is not acceptable"):
+// web's fold, after a stretch of ~45 messages showed unfolded (maintainer):
 //   • A QUIET PARK THAT ANSWERS THE HUMAN, OR SAYS AS MUCH AS A WRITE-UP. The contract asks for the fence
 //     alone, and 6,369 of 7,896 quiet parks are. Of the 1,527 that carry words, the ones that matter are the
 //     worker's REPLY — the first rest after the human came in: a reply to "I feel like you've lost the
@@ -336,8 +335,7 @@ export function signOffIndices(messages: readonly TranscriptMessage[]): number[]
 // with something to say: on colinhacks/frizz#257's review a review wake brought the merge question back
 // under "Pullfrog found nothing new", which is a sign-off by every rule here, and the merge wake added
 // "I already recorded this merge; nothing new to report.", a bare rest. Both drew in view, the first with
-// the card a second time (maintainer: "i'm still seeing a lot of repeated questions...when a thread prints
-// one then gets bumps/awokedn a bunch of times"). Unmarked, both fold with the work now, and the question's
+// the card a second time (maintainer). Unmarked, both fold with the work now, and the question's
 // home stays in the sign-off that asked it (web lib/questionShadow placeQuestions). The web's other nets
 // still hold where a worker forgets the mark: no fold hides a question's home card, a picture or the done
 // card Mark as done rides on (ChatView).

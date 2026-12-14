@@ -38,8 +38,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { OTHER_AGENTS_LABEL, type NotInstalledAgent } from "../lib/notInstalledAgents.ts"
 
 // The model column's label: the family word, then its version one step dimmer (maintainer 2026-09-24,
-// picking candidate A of the version mockups: "a grade-out version after the model name in the left
-// column of the selector"). A label that does not END in its edition renders whole — never a guess.
+// picking candidate A of the version mockups). A label that does not END in its edition renders whole — never a guess.
 function ModelLabel({ label, edition }: { label: string; edition?: string }) {
   const suffix = edition ? ` ${edition}` : ""
   if (!suffix || !label.endsWith(suffix)) return <>{label}</>
@@ -781,8 +780,7 @@ function ProfileGridMoreRow({ group, options, value, typography, menuZClass, onP
 
 // An always-named agent this machine lacks (ProfileGridGroup.install): one muted cell under its grayed name,
 // where its models would be, linking to its install page. One font, the menu's own: the command Frizz looks
-// for on PATH is in the tooltip, not set beside the word in code type (maintainer 2026-12-08: "Why is install
-// in a different font than the name of the thing itself?").
+// for on PATH is in the tooltip, not set beside the word in code type (maintainer 2026-12-08).
 function InstallLinkRow({ label, install, typography }: {
   label: string
   install: NonNullable<ProfileGridGroup["install"]>
@@ -807,8 +805,7 @@ function InstallLinkRow({ label, install, typography }: {
 }
 
 // The menu's foot: the ACP agents Frizz supports that this machine lacks, folded under one quiet "Other
-// agents" heading that opens in place, as a pane of the menu itself (maintainer 2026-12-08: "should be like a
-// whole pane that expands. Not a dropdown"). Each links to its install page; the command Frizz looks for is
+// agents" heading that opens in place, as a pane of the menu itself (maintainer 2026-12-08). Each links to its install page; the command Frizz looks for is
 // in its tooltip. Folded by default, so the grid above never grows by rows the operator cannot pick.
 function NotInstalledRow({ agents, typography }: {
   agents: readonly NotInstalledAgent[]

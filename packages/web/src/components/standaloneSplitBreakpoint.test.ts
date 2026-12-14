@@ -37,8 +37,7 @@ test("the CSS breakpoint and the file-click gate are the SAME width", () => {
 test("below the split, the fullscreen column is the DRAWER's width at the default thread width", () => {
   // This is what makes the expand a pure translate rather than a rescale: the board's drawer and the
   // fullscreen column are the same size, so the shared-element morph has no size to animate. It is
-  // also what the maintainer asked after on 2026-09-02 ("the chat column widths are always the same
-  // in both views?"). Above the split the 50/50 rule takes the column down to half the page — 600 at
+  // also what the maintainer asked after on 2026-09-02. Above the split the 50/50 rule takes the column down to half the page — 600 at
   // the 1200 it was specified for — so the two agree again only from 1440 up. That divergence is the
   // 50/50 rule working as instructed, not a drift, which is why only the NARROW half is pinned here.
   // A wider Thread width setting (2026-11-18) raises the column's cap and not the drawer's, so the

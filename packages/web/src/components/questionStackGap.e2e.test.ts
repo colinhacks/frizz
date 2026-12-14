@@ -8,7 +8,7 @@ import test from "node:test"
 // The board's one-thread pane opens a queued thread at the human's last message (ChatView windowStart), so
 // a question the worker asked above that cut, still open, is drawn at the head over that message. The first
 // row under it opened at 0, so the human's Answers card sat flush on the question card's border
-// (maintainer 2026-11-29: "overlapping card error"). ChatView rowGapUnder.
+// (maintainer 2026-11-29). ChatView rowGapUnder.
 //
 // Real server, real broker; the worker is the scripted one, so nothing signs in:
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<a throwaway git repo> --claude-bin=$PWD/scripts/scripted-claude.mjs

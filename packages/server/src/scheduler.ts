@@ -356,9 +356,7 @@ function mergeGroupFailures(exit: GithubPrMergeExit): { names: string[]; omitted
 
 // ---- WHAT A WATCHED PR'S CHECKS LOOK LIKE FROM OUTSIDE ------------------------------------------
 // The `gh pr view` rollup, projected into the shape GitHub's own merge box states — because it DECIDES
-// A QUEUE RULE and not just a readout (maintainer 2026-08-14: "if there is a GitHub watcher registered
-// and the GitHub actions are still running, then that should remain in the running active rail. Only if
-// CI has failed or completed successfully should it show up back in the queue").
+// A QUEUE RULE and not just a readout (maintainer 2026-08-14).
 //
 // `none` and `running` are deliberately different answers. An EMPTY rollup means no check has reported
 // yet, which `evalRollup` already treats as pending — but a PR with no CI at all would then wait
@@ -747,10 +745,7 @@ type RecurringRow = Pick<
 // permission prompt alike, on every trigger, and there is no setting that changes it.
 //
 // THAT IS A DELETION, not a default flip. The row carried a `recurring_pause_on_questions` column and the
-// footer panel showed it inverted as an "Autonomous mode" switch; both are gone. Maintainer 2026-08-16:
-// "I feel like the stop hook should just fire even when there are open questions, unconditionally, and we
-// could just drop the AutonomousMode toggle… If somebody enables the stop hook goal, then that kind of
-// implies to me that they don't really want to answer any more questions." Arming a Goal IS the consent
+// footer panel showed it inverted as an "Autonomous mode" switch; both are gone. Maintainer 2026-08-16. Arming a Goal IS the consent
 // the switch used to collect, so collecting it twice only bought a way to get it wrong — and the hold's
 // original job (a half-finished thread resting silently, with nobody to bring it back) belongs to the
 // built-in sign-off nudge now (SOURCE 9), which fires on exactly the rests that need it.
@@ -1417,8 +1412,7 @@ function timerIdOf(fenceId: string): string {
 // (gh missing → ENOENT, not authed / rate-limited → nonzero exit, malformed JSON) resolves to undefined
 // so the tick logs + skips and NEVER crashes. Timeout-bounded so a hung gh can't wedge the scheduler.
 /** The first line gh printed on stderr, or the process-level reason — what a worker or an operator can
- *  act on. `gh` names the cause in one line ("Could not resolve to a Repository…", "authentication
- *  required", "HTTP 404"); everything after it is stack and hint. */
+ *  act on. `gh` names the cause in one line; everything after it is stack and hint. */
 export function conciseGhError(err: unknown): string {
   const code = (err as NodeJS.ErrnoException)?.code
   if (code === "ENOENT") return "the `gh` CLI is not installed on the PATH of the process Frizz runs as"
@@ -2086,8 +2080,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // until rest would break it in exactly the same way.
   //
   // It fires on its cadence
-  // regardless of what the thread is doing (maintainer 2026-08-03 — "my intention was for the heartbeat
-  // to fire on its regular cadence, regardless of whether the agent is currently running or not"). It
+  // regardless of what the thread is doing (maintainer 2026-08-03). It
   // used to be held here like everything else, which quietly made it a second rest trigger: one due at
   // 14:00 on a thread that stayed busy until 14:50 arrived at 14:50, so the cadence the operator set
   // described nothing.
@@ -2669,8 +2662,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   //
   // It fires on a rest that carried NO FENCE AT ALL, and its message is the sign-off protocol itself.
   // The rules therefore arrive at the one moment they are about to be used, rather than 200k tokens
-  // earlier in a system prompt the agent stopped attending to (maintainer 2026-08-11: "the agent seems
-  // to often forget about this stuff when it's added to the additional system prompt anyway"). A thread
+  // earlier in a system prompt the agent stopped attending to (maintainer 2026-08-11). A thread
   // that signs off correctly never sees it, so the mechanism costs nothing except on exactly the rests
   // that were about to produce an item nobody can triage.
   //
@@ -2767,8 +2759,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // An older question nobody referenced says nothing about THIS rest — it stays answerable where it was
       // asked — so a rest that says nothing else is a bare one. From 2026-10-05 to 2026-10-13 such a rest
       // drew a carried-question nudge demanding the worker name or withdraw every old question; the
-      // maintainer dropped that rule with the ```question fence ("questions may get registered and never
-      // answered, and then they just sort of fade away. I think it's probably fine"), so this is the plain
+      // maintainer dropped that rule with the ```question fence, so this is the plain
       // sign-off nudge like any other bare rest.
       //
       // A FENCE THAT COULD NOT REGISTER is answered by its own correction (evalQuestionFences, which runs
@@ -2804,7 +2795,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // fence". The fence that fits, `status: needs_input` naming nothing, is refused as a park that
         // names nothing, so the worker answered each reminder with a line about staying open, and the
         // thread ended on the last of them under "Rested without a sign-off" with its real write-up
-        // folded above (maintainer: "how tf did this rest withot a signoff"). The board queues the rest
+        // folded above (maintainer). The board queues the rest
         // as the handoff it is either way.
         tele.lastAssistantMarked ||
         tele.pendingQuestion ||
@@ -2824,8 +2815,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.pendingAsk || tele.permPrompt) continue
       // The sentinel still ends the arrangement for sessions that predate the fence (see `saidDone`).
       if (tele.lastAssistantAllDone) continue
-      // IT DOES NOT YIELD TO THE GOAL, and that is a deliberate reversal (maintainer 2026-08-12: "we
-      // should keep it separate from goal… It should just be enabled all the time"). The reminder used
+      // IT DOES NOT YIELD TO THE GOAL, and that is a deliberate reversal (maintainer 2026-08-12). The reminder used
       // to ride the Goal's at-rest trailer so a rest produced one delivery instead of two — but that
       // made the protocol a thing a thread only learned if an operator had armed a Goal, and put a copy
       // of it in the trailer, which is its own kind of repetition. It is frizz's own hook now: identical
@@ -3648,8 +3638,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // this one kind. A shell or a sub-agent is unaccounted because it FINISHED or the id is wrong;
         // a PR is unaccounted because the worker never registered it — a different mistake with a
         // different fix, and naming the fix here is the whole basis of the maintainer's 2026-08-24
-        // decision to keep declaring and registering separate ("the worker learns to call the tool
-        // first"). Without this line the correction sends it to `frizzctl activity`, which will
+        // decision to keep declaring and registering separate. Without this line the correction sends it to `frizzctl activity`, which will
         // faithfully report that it has no PRs — true, and no help at all.
         const note = !gone
           ? "still running"
@@ -3819,8 +3808,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // 617 bumps to a single thread, one every ~28 seconds, before anyone counted them (2026-08-17).
       //
       // `expired` is exempt because it is not a correction: the fence was right, the clock ran out, and
-      // re-parking on still-running work is unlimited by explicit decision (maintainer 2026-08-15, "a
-      // three-hour build under a one-hour estimate is a bad estimate, not a failure").
+      // re-parking on still-running work is unlimited by explicit decision (maintainer 2026-08-15).
       // (`parkCapSpent`: a rest that already took a bump for another correction is not spent for this one.)
       if (cause !== "expired" && parkCapSpent(row, spokeAt)) continue
       // Keyed on the REST plus which failure it is, so one fence gets one bump per cause: a park that is
@@ -3853,9 +3841,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   // ---- SOURCE 11: THE REGISTERED PR WATCHERS ------------------------------------------------------
   // A worker registers a pull request with `frizzctl watch-pr` and frizz brings it back whenever
-  // something happens on it (maintainer 2026-08-14: "The agent should have a tool to register a PR
-  // watcher… it should get notified when CI either succeeds or failed and on follow-up reviews and
-  // comments").
+  // something happens on it (maintainer 2026-08-14).
   //
   // IT REPORTS REPEATEDLY, which is what makes it unlike every other source here. A timer rings once and
   // is spent; this one stays armed across CI going red, a fix, CI going green and a reviewer's comment —
@@ -4944,10 +4930,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   // ---- SOURCE 10: A BACKGROUND SHELL FINISHED WHILE ITS AGENT WAS RESTING -------------------------
-  // AUTOMATIC, for every thread, with nothing to register and nothing to declare. Maintainer 2026-08-14:
-  // "the agent just uses the built-in tool from the harness to start a background shell. It should be
-  // watched automatically: every time a background shell completes, the agent should be woken up. That's
-  // how it should always work."
+  // AUTOMATIC, for every thread, with nothing to register and nothing to declare. Maintainer 2026-08-14
   //
   // It is not redundant with the runtime's own notification, and the split is the entire reason this
   // exists. Measured over this machine's whole session history (3972 shells): all 3011 delivered
@@ -5820,8 +5803,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // unbounded retry of a terminal error is the worse failure.
       if (tele.apiFault) continue
       // WHAT THIS DELIBERATELY DOES NOT CONSULT: live sub-agents and background shells. A hold on them
-      // shipped briefly and was removed the same day (maintainer 2026-08-02: "the status of any
-      // sub-agents or background shells is irrelevant"). The SCHEDULE trigger is the whole rate story — a
+      // shipped briefly and was removed the same day (maintainer 2026-08-02). The SCHEDULE trigger is the whole rate story — a
       // thread parked behind children is bumped on the same schedule as any other, which is also what
       // makes this able to rescue one parked behind a child that will never report. A worker that
       // genuinely has nothing to do until something returns says AWAITING — and an AWAITING naming a
@@ -5848,7 +5830,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // claimed gets no Goal on top. The two used to go out in the same tick, 5 ms apart; the runtime
       // queued the second behind the first's turn, so a worker that answered the Goal with a ```done
       // fence then read "you rested without a fence" and fenced again — two Done cards for one sign-off
-      // (thread `wrong-agent-id-re-fencing`, maintainer: "Redundant Dones"). The reminder's own
+      // (thread `wrong-agent-id-re-fencing`, maintainer). The reminder's own
       // supersession check in `deliveryContext` could not catch it: it ran at send, before any reply
       // existed. The reminder already opens by sending a half-finished thread back to the work, so the
       // operator's words lose nothing on that rest; they reach the worker on the first bare rest the

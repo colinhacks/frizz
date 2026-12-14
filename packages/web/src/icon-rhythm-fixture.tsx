@@ -8,8 +8,7 @@ import "./styles.css"
 // The measuring surface for the OPTICAL rhythm of frizz's icon strips — the thread HEADER's action
 // row and the composer's right rail. Both are clusters of small marks whose CSS spacing is uniform and
 // whose PERCEIVED spacing was not, because every glyph wears a different amount of dead padding inside
-// its box (maintainer 2026-08-04: "I'm sure the spacing is consistent in terms of the CSS, but what
-// matters here is the visual spacing"). A third strip, the thread lifecycle footer, was measured here
+// its box (maintainer 2026-08-04). A third strip, the thread lifecycle footer, was measured here
 // until 2026-10-05, when it went: its snooze and mark-as-done verbs joined the header strip after a
 // rule, and its goal joined the thread composer's rail — both rendered below.
 //

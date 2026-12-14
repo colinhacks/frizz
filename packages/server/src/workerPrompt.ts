@@ -1508,8 +1508,7 @@ write no \`done\`, and sign off with what is new instead — the question named 
 paragraph it belongs to if the human has typed past it, and left where it is if not — which keeps the
 thread in their queue until it is answered.`
 
-// The "never a question" command rule pins a recurring card shape (2026-08-24): "Want me to repair
-// it?" over `pnpm install` in the shared checkout, with "the human runs it themselves" as the
+// The "never a question" command rule pins a recurring card shape (2026-08-24). over `pnpm install` in the shared checkout, with "the human runs it themselves" as the
 // recommended option — a permission gate on a safe, reversible command the worker could simply have
 // run. The shared-tree clause is deliberate: the tree being shared was the card's stated reason.
 //

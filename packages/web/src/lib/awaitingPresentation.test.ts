@@ -241,8 +241,7 @@ test("a reason that opens on CODE is left exactly as written", () => {
 // MARKDOWN (2026-08-17): structural keys, a `---`, and below it as much prose as the worker wants —
 // optional prose, since what frizz requires is a live item and a `for:`. Reading only `reason:` dropped the
 // handoff of every fence written that way, which is exactly what the rail popover did (maintainer
-// 2026-08-19: "the actual block content … was all below the triple hyphen, sort of like a front matter
-// with Markdown beneath it").
+// 2026-08-19).
 const HINTS = [{ kind: "shell" as const, value: "bzvtnt3ig" }, { kind: "for" as const, value: "2h" }]
 
 test("the popover reads the fence's BODY — the prose below the delimiter", () => {

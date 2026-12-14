@@ -5,7 +5,7 @@
 //
 // The card used to stay pinned at the OLD rest — thousands of pixels up — while the tail drew the
 // group's bare disabled "Send answers" with nothing above it to answer, so the newest handoff read as a
-// rest with no sign-off at all (maintainer 2026-09-13: "How did this thread pause without a sign-off?",
+// rest with no sign-off at all (maintainer 2026-09-13,
 // which is the 2026-08-31 report arriving again through the marker). The anchor path's at-rest
 // re-anchor could never reach it: a PLACED question is subtracted before that path runs.
 //

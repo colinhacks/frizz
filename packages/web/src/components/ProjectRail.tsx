@@ -402,9 +402,7 @@ function RailBadge({ queued, running, corner = false }: { queued: number; runnin
 }
 
 /**
- * THE SPINNER LAPPING A PROJECT'S BADGE while the project has threads in flight (maintainer 2026-12-07: "add a
- * spinner on the badges in the project sidebar when it has running agents. Same one that we were using on
- * the … project icon style sidebar"). It is the ring from colinhacks/frizz#41, on the squares from 2026-09-24
+ * THE SPINNER LAPPING A PROJECT'S BADGE while the project has threads in flight (maintainer 2026-12-07). It is the ring from colinhacks/frizz#41, on the squares from 2026-09-24
  * until 2026-10-11, when it went with the running count it lapped: BoxSpinner's faint outline and travelling
  * segment at its 1.1s lap (`.frizz-box-spinner-lap`, paused off screen), in the badge's own accent so ring
  * and disc read as one object, 1.25px wide and 1.5px off the badge's face.
@@ -448,8 +446,7 @@ const LONE_RING_PX = 12
 /**
  * THE SPINNER ALONE, for a project with threads in flight and nothing queued: a 12px ring centred in the
  * place a one-digit badge takes, so it lines up with the badges above and below it. It lapped that whole
- * place at the badge's own 21.5px until the maintainer saw it (2026-12-07: "the huge spinner when there's no
- * [queue] items looks insane"): the size that reads as a frame round a count read as a mark of its own,
+ * place at the badge's own 21.5px until the maintainer saw it (2026-12-07): the size that reads as a frame round a count read as a mark of its own,
  * larger than every badge beside it.
  *
  * The same ring and lap as RunningRing, on the same whole-pixel box (the wrapper's), drawn at fractional
@@ -667,8 +664,7 @@ export function RailLink({
               // THE QUEUE BADGE — how many threads in this project are waiting on the human, and nothing
               // else. From 2026-09-24 the number was the queue PLUS the threads in flight, with a spinner
               // lapping the badge while any were (issue #41); the maintainer took both back out on
-              // 2026-10-11 ("showing just the number of threads in the queue is probably more useful for
-              // what the average person needs"), and asked for the spinner back on 2026-12-07 (RunningRing),
+              // 2026-10-11, and asked for the spinner back on 2026-12-07 (RunningRing),
               // the count staying the queue's. How much is running, and how much of the queue asks
               // something, is the square's tooltip. Badging the asks alone was tried and declined on
               // 2026-12-02 (colinhacks/frizz#174): finished handoffs are queue too, and the badge is what sends
@@ -1219,13 +1215,12 @@ function RailProjectMenu({ project, x, y, home }: { project: ProjectCard; x: num
 }
 
 /**
- * SHOW OR HIDE THE PROJECT SIDEBAR (maintainer 2026-12-07: "We should probably add some way to hide the
- * project sidebar"): the knob on its line that every column hides with (EdgeKnob.tsx), wherever the rail
+ * SHOW OR HIDE THE PROJECT SIDEBAR (maintainer 2026-12-07): the knob on its line that every column hides with (EdgeKnob.tsx), wherever the rail
  * could stand (lib/projectRail.ts useProjectRailCanStand: 800px and up, never a phone, never the grid).
  * Shown, it is on the rail's right border, and the nav carries it, so it follows the column between names
  * and squares. Hidden, the rail is not mounted, and RootLayout (routes.tsx) draws it on the window's left
  * edge, the line the rail would stand on, with the dot inside the window and the open knob 2px in from it.
- * It led the status row for a day (maintainer 2026-12-08: "shouldn't be to the upper left of the prompt box").
+ * It led the status row for a day (maintainer 2026-12-08).
  *
  * It shows or hides the rail on THIS page, and the address says so (lib/projectRail.ts PROJECTS_PARAM), so a
  * reload, Back or a copied link keeps it. Settings' "Project sidebar" is what every page starts from, and the
@@ -1269,7 +1264,7 @@ export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
  * THE RAIL'S FOOT: usage, reload, then Settings, pinned under the scrolling band as the house is pinned over it.
  * As squares, each is 32px tall with no gap between them (lib/railControls.ts RAIL_FOOT_ACTION), and the add
  * slot is the band's last square rather than the foot's first (maintainer 2026-12-10, of a foot that took 221px
- * of the column: "this takes way too much real estate").
+ * of the column).
  *
  * The gear is LAST, in the window's bottom-left corner. Reload sits above it and is always drawn
  * (RestartFrizzButton), grayed while there is nothing to install, and the usage gauge above that (QuotaBar.tsx),

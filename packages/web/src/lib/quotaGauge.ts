@@ -49,12 +49,10 @@ export function scopedElsewhere(key: string, family: string | undefined): boolea
  * A window binds the model unless it is a weekly cap scoped to a DIFFERENT model: the 5h session and the
  * general weekly bind every model, an unfamiliar future cap might bind any of them, and `weekly-opus`
  * binds Opus alone. So choosing Sonnet over Opus changes the reading exactly when Opus's own weekly cap
- * is the one running out (maintainer 2026-10-26: "it should show usage for the model that's currently
- * selected in the prompt box").
+ * is the one running out (maintainer 2026-10-26).
  *
  * It read the tightest PERCENTAGE among those windows until 2026-10-28, and that put the weekly on the
- * gauge for most of the week (maintainer: "The fuel gauge icon often is just showing me my weekly limit
- * when 5 hours would be far more relevant"). Percentages are not comparable across windows: 40% of a
+ * gauge for most of the week (maintainer). Percentages are not comparable across windows: 40% of a
  * week's allowance is several 5h windows' worth, so a weekly with less left than the 5h window is usually
  * still not the wall the next turn meets. A longer cap takes the gauge only once it is low enough to be
  * a warning, and since that is the threshold the gauge turns amber at, the colour announces the switch.

@@ -292,8 +292,7 @@ test("nesting: a branch whose ROOT child is gone is over, whatever its own mtime
 
 // ── RESTED roots: the child stopped, its own fan-out did not ──────────────────────────────────────
 //
-// The bug these pin, in the maintainer's words: "Subagent spun up a bunch of sub-subagents, then seemed
-// to rest, but when it rested, it totally disappeared from the UI." `status: completed` is what the
+// The regression under test: `status: completed` is what the
 // harness sends when a sub-agent merely STOPS — its own notification says so, and says the same task-id
 // may notify again — so retiring the row on it took the whole live branch off the board with it.
 
@@ -377,9 +376,7 @@ test("rested: KILLED never anchors — the operator's dismiss ends the branch, w
 
 // ── a descendant's OWN rest event ─────────────────────────────────────────────────────────────────
 //
-// The bug these pin, reported by the maintainer: "when I click into the sub-sub-agents, a lot of them
-// have rested or stopped, even though they're still showing up as running actively in my UI … they've
-// also been running for a weirdly long time."
+// The bug these pin, reported by the maintainer
 //
 // Descendant liveness used to be silence and nothing else, so a rested grandchild read `running` for
 // the whole 15-minute staleness window with its duration counting up from spawn. The rest signal was

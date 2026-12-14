@@ -5,7 +5,7 @@ import test from "node:test"
 import ts from "typescript"
 
 // NO CANCEL BESIDE THE ×. ui/Dialog draws a × in every header, and Escape closes it too, so its footer holds
-// only the real answers (maintainer 2026-11-24: "You don't need 'Cancel' when the X is right there"). Five
+// only the real answers (maintainer 2026-11-24). Five
 // dialogs still drew one on 2026-11-29, with nothing to stop a sixth from copying them.
 //
 // The scan reads the syntax tree of every file that imports ui/Dialog, and refuses the word as a label

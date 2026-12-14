@@ -5,7 +5,7 @@ import test from "node:test"
 // spill out over the workpane beside it. A sticky box is a stacking context whatever its z-index, so while
 // the panels stacked themselves in the row (`absolute z-50`) they ranked only against the sidebar and went
 // UNDER the queue cards' sticky headers, and under a thread drawer entirely (maintainer 2026-10-30, on the
-// Console: "Z-index issues"). The queue cards gave way to the one-thread pane on 2026-11-09, so the board
+// Console). The queue cards gave way to the one-thread pane on 2026-11-09, so the board
 // is now read with a thread open in its pane, whose column the panel spills across. A desktop board
 // opens no drawer, so the drawer is opened over a status list (`/status/<status>?thread=<slug>`). Unit
 // markup cannot see paint order; this asks the browser what is on top.

@@ -441,8 +441,7 @@ test("context window: a session joined mid-flight relearns its alias from the ne
 
 // A FRESHLY DISPATCHED THREAD HAS NO WINDOW OF ITS OWN for the whole of its first turn — the SDK names
 // one only on `result` — so the context dial was blank on exactly the thread an operator opens
-// (maintainer 2026-08-26: "the context breakdown is often not visible in the drawer view, which I find
-// quite odd"). It reads the window this process last measured for its own alias instead.
+// (maintainer 2026-08-26). It reads the window this process last measured for its own alias instead.
 test("context window: a session still inside its first turn borrows the window measured for its alias", async () => {
   const ingest = createClaudeRuntimeIngest({ nudge: () => {} })
   const fresh = "s2"

@@ -4,13 +4,11 @@ import type { PresencePhase } from "../../lib/presence.ts"
 /**
  * THE BODY OF A DISCLOSURE, OPENING AND CLOSING RATHER THAN POPPING (styles.css `.fold`). A chevron row in
  * the transcript (a run's tool calls, `Edited N files`, Reasoning, each tool card) mounted its body in one
- * frame and dropped it in the next, so everything under it jumped (2026-12-10: "make the toggle state transition
- * smooth with a pretty transition").
+ * frame and dropped it in the next, so everything under it jumped (2026-12-10).
  *
  * NOTHING RUNS PER FRAME. The first cut grew the body's height (a 0fr → 1fr grid), and the transcript is
  * virtualized: every frame of growth was a resize its rows are measured by, so each one re-rendered the
- * transcript in React. On a phone that was well under 30fps (2026-12-10: "It needs to be performant on
- * mobile, that's our benchmark"; traced at 4x CPU, 225ms of React in a 300ms open). Now the layout changes
+ * transcript in React. On a phone that was well under 30fps (2026-12-10; traced at 4x CPU, 225ms of React in a 300ms open). Now the layout changes
  * ONCE, at the start, and the motion is all compositor work:
  *
  *   - the body takes its full height (or, closing, leaves the flow) in one step, so the transcript measures

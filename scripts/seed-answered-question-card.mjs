@@ -5,7 +5,7 @@
 // The answer is the point. It is the one user turn frizz DELIVERS that the HUMAN wrote — it arrives as a
 // scheduler wake (the human may have answered while the worker's process was down), so a card that reads
 // `wake` as "frizz wrote this" walks straight past it, back to the ask, and paints both iterations
-// (maintainer 2026-08-31: "the cue card should only go back to the most recent user interaction"). The
+// (maintainer 2026-08-31). The
 // card must open on the ANSWER, with everything above it left to the drawer.
 //
 // The delivered text is composed by the SAME shared formatter the scheduler uses and carries the real

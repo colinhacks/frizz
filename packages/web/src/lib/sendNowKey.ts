@@ -5,9 +5,7 @@ import { pressSendNow } from "./deliverQueuedNow.ts"
 import type { QueuedRun } from "./restReply.ts"
 
 // ⌘⏎ PRESSES SEND NOW — the one under the queued messages (ChatView QueuedSendNow) — whenever there is
-// nothing typed to send instead (maintainer 2026-10-19: "'Send Now' should also be triggerable with
-// Command+Enter. That applies even if the focus is currently in the prompt box and you have nothing
-// written"). It is the same press as a click, one step at a time (lib/deliverQueuedNow sendNowStep).
+// nothing typed to send instead (maintainer 2026-10-19). It is the same press as a click, one step at a time (lib/deliverQueuedNow sendNowStep).
 //
 // WHERE THE CHORD COMES FROM, and which thread it presses:
 //   · focus anywhere inside a thread's surface — its queue card, drawer or full page (ThreadSurface) —

@@ -20,8 +20,7 @@ export const STEP = 14
 // and two labels are not one batch: they are two separate statements. Those take the ordinary STEP (see
 // messageGap). At 6px they sat 26px apart — the rows are 14px/20px and assistant prose is 14px/1.7 =
 // 23.8px — so three stacked read as one wrapped paragraph of grey rather than as three lines (maintainer
-// 2026-08-01, on `Ran 8 tool calls` / `Thought for 33s` / the shimmer: "All of these labels are way too
-// close together", and again after a first pass only reached 10px: "the issue I was most concerned with
+// 2026-08-01, on `Ran 8 tool calls` / `Thought for 33s` / the shimmer, and again after a first pass only reached 10px: "the issue I was most concerned with
 // was the fact that those three labels were all stacked so closely together").
 //
 // STEP is also the CEILING, measured rather than assumed: at 18px the labels stand further apart than
@@ -33,7 +32,7 @@ export const META_CARD_STEP = 6
 // fails twice over on it: the frame is tall enough to be its own region, and the picture inside is usually
 // dark UI whose own edges sit within a few px of the frame's faint one. At 6px the
 // next row lands on the image — measured 6.19px from the frame's bottom border to the shimmer's box
-// (maintainer 2026-08-11: "we need better spacing under the screenshots … it's too close").
+// (maintainer 2026-08-11).
 //
 // It is BIGGER than STEP rather than equal to it because STEP separates rows of one weight class from
 // each other; a picture outweighs everything around it, and matching the ordinary between-block gap
@@ -42,7 +41,7 @@ export const META_CARD_STEP = 6
 export const PICTURE_STEP = 22
 // The extra air beneath what the human said, on top of the ordinary STEP. A user message opens a turn,
 // and a little more room under its bottom edge is what separates "what I asked" from "what happened
-// next" (maintainer 2026-07-31: "a little more space underneath each user message, maybe 3 px more").
+// next" (maintainer 2026-07-31).
 //
 // It lands on the LAST message of a run, never on each one: consecutive user messages are one utterance
 // the human split across sends, and spacing them apart internally would break up the very thing this
@@ -51,8 +50,7 @@ export const USER_TAIL_EXTRA = 3
 // The pitch between two consecutive things the HUMAN sent — the run USER_TAIL_EXTRA closes. They are
 // one utterance split across sends, so they stack like one: at STEP each bubble stood as far from the
 // next as from the agent's prose, and three messages typed while the agent worked read as three
-// separate turns (maintainer 2026-10-15: "they have a weird amount of space between them, even though
-// they're all queued and you sent them all yourself"). Charged in the flow AND in the queued tail, so
+// separate turns (maintainer 2026-10-15). Charged in the flow AND in the queued tail, so
 // a run keeps its pitch when it lands.
 export const HUMAN_RUN_STEP = 6
 

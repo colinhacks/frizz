@@ -4,9 +4,7 @@ import { execFileSync } from "node:child_process"
 import test from "node:test"
 
 // A THREAD AT REST OPENS ON THE HUMAN'S LATEST MESSAGE AND THE FIRST SIGN-OFF UNDER IT, NEVER ON ITS TAIL
-// (lib/openLanding; maintainer 2026-11-18: "you should not be auto-scrolled to the bottom. You should be
-// auto-scrolled to a place where you can see the most recent user steer, and then it shows all of the stuff
-// that was collapsed. Then it shows the start of the thread's sign-off messages"). Every surface had its own
+// (lib/openLanding; maintainer 2026-11-18). Every surface had its own
 // landing until then, each aimed at the NEWEST sign-off or the tail, and since the fold keeps every sign-off
 // of a stretch the newest is the last thing in the thread: a queued thread opened 0px from its tail with
 // the write-up 555px above the pane, and a desktop's drawer opened on the tail outright.

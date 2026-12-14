@@ -1590,8 +1590,7 @@ test("a call landing in a restart window waits for the server instead of failing
   }
 })
 
-// THE QUESTIONS ARE READ OUT TOO, in their own section (maintainer 2026-08-28: "Is there a way for the
-// agent to read out the current set of watchers and questions?"), each by the worker's own id where it
+// THE QUESTIONS ARE READ OUT TOO, in their own section (maintainer 2026-08-28), each by the worker's own id where it
 // has one — the id `unask` takes and a reference fence names — and a legacy `qst_…` where it does not.
 // They do NOT reach the ready fence (2026-10-13): no rest has to name an open question any more.
 test("`activity` reads the open questions back by the worker's own ids, and keeps them out of the fence", async () => {

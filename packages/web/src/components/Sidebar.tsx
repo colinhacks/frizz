@@ -90,8 +90,7 @@ import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent 
 // OPAQUE PAINT, TRANSLUCENT BOX — `text-muted opacity-70`, never `text-muted-70`. The unpin is a lucide
 // glyph FILLED and STROKED in currentColor, and an SVG paints the stroke over the fill: with an alpha
 // colour the ring lands at ~0.8 alpha where it overlaps the 0.7 fill, so the pin read as a darker
-// outline around a lighter middle (maintainer 2026-09-11: "slightly dimmer in the middle. It looks
-// insane"). Group opacity composites the finished glyph once, so fill and stroke read as one solid
+// outline around a lighter middle (maintainer 2026-09-11). Group opacity composites the finished glyph once, so fill and stroke read as one solid
 // body. Identical for the stroke-only pin and Retry; `disabled:opacity-50` still wins, as a variant
 // utility over a bare one.
 const ROW_ACTION_CLASS = "flex h-[19px] w-[19px] items-center justify-center rounded text-muted opacity-70 outline-none transition-[color,opacity] hover:bg-panel-2 hover:text-fg hover:opacity-100"
@@ -101,7 +100,7 @@ const ROW_ACTION_CLASS = "flex h-[19px] w-[19px] items-center justify-center rou
 // (2026-11-09). It was centred
 // (`justify-center`) until 2026-10-13, and a centred column moves every row and the prompt box by half of
 // any change in its height: a send that put a thread in a fresh Running band moved the whole sidebar up
-// 24px, and its return moved it back (maintainer: "Anchor both to the top").
+// 24px, and its return moved it back (maintainer).
 export const SIDEBAR_COLUMN_CLASS =
   `sticky top-0 self-start h-screen ${SIDEBAR_WIDTH_CLASS} flex flex-col pt-[52px] max-columns:static max-columns:h-auto max-columns:pt-16`
 
@@ -404,8 +403,7 @@ export function Sidebar() {
   )
 }
 
-// THE PINNED BAND, rearranged by dragging a row (maintainer 2026-10-17: "make the pin list reorderable
-// with a simple drag operation"). It is the project rail's drag (ProjectRail.tsx), adapted to rows that
+// THE PINNED BAND, rearranged by dragging a row (maintainer 2026-10-17). It is the project rail's drag (ProjectRail.tsx), adapted to rows that
 // are not one height — a title wraps, and a thread's live sub-agents hang under it — so each row is
 // measured when the drag begins (lib/railReorder nearestSlot). A press becomes a drag only after
 // PIN_DRAG_THRESHOLD_PX, so a click still opens the thread; the held row follows the pointer inside the
@@ -842,8 +840,7 @@ function DoneBand({
 // The title's trailing adornments — the provider mark, the `terminal` tag, the legacy status chip —
 // are ATOMIC inline boxes, and the line breaker is free to break right BEFORE one even though no
 // whitespace separates it from the title. On a wrapping title that regularly stranded the provider
-// mark ALONE on a second line, with the whole title above it (maintainer 2026-07-31: "often the only
-// thing that breaks onto the new line is the agent icon"). Glue them to the title's LAST WORD in a
+// mark ALONE on a second line, with the whole title above it (maintainer 2026-07-31). Glue them to the title's LAST WORD in a
 // nowrap group so the pair wraps together instead.
 //
 // The group takes the whole last word when it is short enough to fit the narrowest rail beside the
@@ -952,8 +949,7 @@ export const ThreadRow = memo(function ThreadRow({
   // worker called that rest `watching` (2026-10-05), which parks it here like any other watcher.
   const snoozed = !legacy && isSnoozed(t)
   // A DONE THREAD IS GRAYED WHEREVER IT ROWS — the Done band, and the pinned band just the same
-  // (maintainer 2026-09-11: "a thread that's marked as done should always be grayed out, even if it's
-  // pinned"). The pin freezes a row's PLACE, never its state, so the dim has to ride the ROW rather than
+  // (maintainer 2026-09-11). The pin freezes a row's PLACE, never its state, so the dim has to ride the ROW rather than
   // the band it happens to sit in; the two dims share one treatment so the rail has exactly one way of
   // saying "nothing here is moving". Read off the indicator's own predicate, so a running-yet-archived
   // thread — which sectionOf files under Active with its spinner — keeps its full weight there too.
@@ -1160,8 +1156,7 @@ export const ThreadRow = memo(function ThreadRow({
   )
 })
 
-// THE CUE'S RIGHT-HAND COLUMN — how long ago this thread came to REST (maintainer 2026-08-08: "a
-// right-justified label on each item in the cue indicating when the thread came to rest").
+// THE CUE'S RIGHT-HAND COLUMN — how long ago this thread came to REST (maintainer 2026-08-08).
 //
 // The instant is `lastActiveLabelAt`, the SAME one the queue card's "Last active" line renders and the
 // same one the band is ORDERED by — so the column reads monotonically down the cue instead of
@@ -1242,9 +1237,7 @@ function RowRetryButton({ slug }: { slug: string }) {
 // rightmost to unpin), on every row the server can pin: sessions frizz owns, in any state,
 // because the pin deliberately outranks Done and Snoozed alike. THE FILL IS THE STATE: an outline pin
 // offers to pin, and the solid body with the slash offers to unpin, so a filled pin anywhere on the
-// rail means "pinned" and nothing else (maintainer 2026-09-02: "use the solid pin icon to make sure
-// that the icons are consistent everywhere"; 2026-09-03: "the pin icon should be unfilled for unpinned
-// threads").
+// rail means "pinned" and nothing else (maintainer 2026-09-02; 2026-09-03).
 //
 // The click moves the row and flips this button at once (lib/optimisticPin); a refusal moves it back.
 function RowPinButton({ t, className = "" }: { t: ThreadView; className?: string }) {
@@ -1406,8 +1399,7 @@ export function ThreadIndicator({ t, legacy }: { t: ThreadView; legacy?: boolean
 //   [ ] idle        — at rest, nothing pending (empty box)
 //   [/] in progress — the rounded-RECT spinner (a segment travels the box perimeter): this thread's own
 //                     turn. SINCE 2026-09-20 THE SPINNER IS ALSO THE FRAME for every row something will
-//                     wake, and the mark inside says what (maintainer: "everything in the running rail
-//                     should always have this spinner animation going"): empty for an own turn, the
+//                     wake, and the mark inside says what (maintainer): empty for an own turn, the
 //                     ellipsis for a parent at rest with a live SUB-AGENT out (restingOnSubAgents — the
 //                     children spin on their own rows), the blue dot below for a shell, the octocat for
 //                     a PR. SINCE 2026-10-05 A REST SPINS ONLY WHEN ITS WORKER CALLED IT `working`
@@ -1470,9 +1462,7 @@ function stackParked(tip: string | null, parked: string): string {
 // Active one (`kind === "background"` — resting on a live shell, undimmed) and the parked one (the same
 // thread after the human snoozed its resting card) are ONE fact about the process, and a park does not
 // change it. The parked arm wore lucide's CircleDashed until 2026-08-31, which said only "waiting on
-// something" — a generic mark for the one state the rail already had a specific one for (maintainer:
-// "we use blue dots to represent background shells … if we're not using a blue dot for a thread that's
-// awaiting a background shell, then what do we use it for?"). What separates the two is the BAND, which
+// something" — a generic mark for the one state the rail already had a specific one for (maintainer). What separates the two is the BAND, which
 // dims a snoozed row, and the tooltip, which names the park; the mark itself stays the shell's.
 //
 // THE DOT MUST NEVER CLAIM LIFE THAT IS NOT THERE (see restingOnLiveBackgroundWork's long note in
@@ -1492,8 +1482,7 @@ function stackParked(tip: string | null, parked: string): string {
 //
 // AND SINCE 2026-10-05 THE FRAME SPINS ONLY IN THE RUNNING BAND. The same dot sits in the static box on a
 // queued shell rest and in the Snoozed band (`restingShellDot`): a spinner there claimed the thread was
-// working when its worker had stopped for the human or parked on a watcher (maintainer 2026-10-03:
-// "it looks like it's actively working on stuff, but it's obviously not"). StatusBox and the spinner's
+// working when its worker had stopped for the human or parked on a watcher (maintainer 2026-10-03). StatusBox and the spinner's
 // children slot share one 13px content box, so the dot lands on the same pixels in both frames.
 const shellDot = <BoxSpinner><span aria-hidden className="frizz-rail-dot" data-running-indicator="thread-background" /></BoxSpinner>
 const restingShellDot = <StatusBox><span aria-hidden className="frizz-rail-dot" /></StatusBox>
@@ -1530,7 +1519,7 @@ const PR_MARK_NUDGE = PR_MARK_SIZE / 24
 // THE ONE MARK FOR "THIS THREAD IS WAITING ON A PULL REQUEST", drawn by both arms that can reach that
 // state — the parked one in the Snoozed band and the queued one below it — for the same reason shellDot
 // is shared: the PR is the fact, and which band the row happens to sit in is only how it is presented
-// (maintainer 2026-09-04: "the GitHub icon should show up anytime that an agent is awaiting a PR").
+// (maintainer 2026-09-04).
 //
 // The glyph alone, so the same octocat can sit inside the static box (settled checks) and inside the
 // spinner (checks running) — one glyph, two frames; see the `pr` arm.
@@ -1547,9 +1536,7 @@ const ellipsisGlyph = <Ellipsis size={11} className="text-muted-70" />
 // alarm clock below now.) A timer park QUEUES (board.deriveNeedsYou
 // keeps it a visible handoff), so most timer waits live below the rule in the Rested band, and there the
 // row wore the shell's blue dot — groups.restingOnLiveBackgroundWork counted an armed timer as motion —
-// while the SAME wait parked in Snoozed drew lucide's Clock. Three readings of one fact (maintainer:
-// "an item in the queue that's awaiting a timer should show up with the hourglass icon in the sidebar,
-// not with the flashing blue dot"). The clock is gone with it: the rail already had a word for "on the
+// while the SAME wait parked in Snoozed drew lucide's Clock. Three readings of one fact (maintainer). The clock is gone with it: the rail already had a word for "on the
 // clock". (A usage-limit kill wore this glyph in the attention colour from 2026-08-31 until 2026-11-30;
 // it wears the stall's [!] now, see stoppedMark.)
 const hourglassMark = <StatusBox><Hourglass size={9} className="text-muted-70" /></StatusBox>
@@ -1557,16 +1544,13 @@ const hourglassMark = <StatusBox><Hourglass size={9} className="text-muted-70" /
 // THE ONE MARK FOR "THIS THREAD STOPPED AND NEEDS A RETRY" — the yellow [!], drawn by both arms that can
 // reach that state: a stall and a usage-limit kill. Both are dead threads carrying the same one-click
 // Retry (offersRetry), so they wear one mark; the tooltip says which stop it was, and for a limit when
-// it resumes. A limit wore the yellow hourglass from 2026-08-31 until 2026-11-30 (maintainer, 2026-11-30:
-// "Exclamation point seems clearly better for something that's stalled or hit a usage limit. Seems like
-// that should be that way everywhere"). The phone draws this same node (MobileThreadMark).
+// it resumes. A limit wore the yellow hourglass from 2026-08-31 until 2026-11-30 (maintainer, 2026-11-30). The phone draws this same node (MobileThreadMark).
 const stoppedMark = <StatusBox accent><Glyph ch="!" /></StatusBox>
 
 // THE ONE MARK FOR "THE HUMAN SNOOZED THIS" — the muted alarm clock, on the row whose park the OPERATOR
 // set on a wall clock (futureSnoozedUntil), whether it re-surfaces the card or resumes the worker with a
 // prompt. Until 2026-09-19 it wore the hourglass above, which made the operator's own park read as one
-// more of the worker's timer waits (maintainer: "something that's snoozed … switch it over to some kind of
-// icon that's like Zs, or an alarm clock"). An alarm is the snooze metaphor everyone already carries, and
+// more of the worker's timer waits (maintainer). An alarm is the snooze metaphor everyone already carries, and
 // lucide has no Zs. Size 9, like the hourglass: the box's content is 13px, so only an ODD size centres
 // on a whole pixel, and 11 would put the clock's bells and feet — which reach its viewBox edge — over
 // the 0.62 extent ceiling the family holds to. The verify script has the readings
@@ -1945,7 +1929,7 @@ export function projectIdentity(
   // one. `projectLabel` deliberately falls back to the directory basename in that case, and this used
   // to fold that fallback into "unavailable": the row then rendered the cold loading skeleton, and
   // kept rendering it, because no keyframe was ever going to resolve into an owner/repo (maintainer
-  // 2026-08-19: "it just shows a skeleton forever"). It still must not GUESS an owner — there is
+  // 2026-08-19). It still must not GUESS an owner — there is
   // simply nothing to guess, and the directory name is a fact the server already computed.
   const name = label || board.projectName?.trim() || ""
   if (name) return { state: "local", name }

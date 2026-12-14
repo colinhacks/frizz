@@ -30,8 +30,7 @@ import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 
 // GITHUB is a PR watcher the worker parked on. It is a child op in every way that matters to this row —
 // something running underneath the thread that will wake it — even though nothing of ours is executing:
-// it is GitHub that is being watched (maintainer 2026-08-13: "now GitHub watchers can be included in the
-// ranks of those"). COMMAND and TIMER are the other two waits a worker parks on — a check the server
+// it is GitHub that is being watched (maintainer 2026-08-13). COMMAND and TIMER are the other two waits a worker parks on — a check the server
 // re-runs until it passes, and a clock — and they joined on 2026-10-15, when the line of counts over the
 // prompt box became where a steps card's waits are listed. Both are parked waits as a PR watch is, so
 // they take its hue, and neither has anything to open or stop.
@@ -50,8 +49,7 @@ export type ChildOpKind = "AGENT" | "SHELL" | "GITHUB" | "COMMAND" | "TIMER" | "
 //           subagent type in its tooltip, which is now the only place it appears at all. No kind tag.
 //   card  — a queue card's live child lines: dot + petite-caps kind tag + label, like the sheet.
 //   sheet — the drawer's background-ops strip: dot + petite-caps kind tag + label.
-// THE CARD CARRIES THE KIND TAG TOO (maintainer 2026-10-03: "sometimes that little small caps AGENT
-// label shows up and other times it doesn't, and I don't know why"). It used to be left off as "ops
+// THE CARD CARRIES THE KIND TAG TOO (maintainer 2026-10-03). It used to be left off as "ops
 // chrome", but the card's column was never agents alone: the shell, watcher and File/Link rows beneath
 // these lines render through the drawer's own strip, tag and all. So one card mixed tagged and untagged
 // rows — the agent labels starting a tag's width left of every other label in the column — and the same
@@ -142,8 +140,7 @@ export function ChildOpRow({
   // then a link (AppLink), so ⌘-click opens it in a new tab. A sub-agent's or a shell's drawer has no
   // address, and its row stays a button.
   href?: string
-  // The dismiss ×, on EVERY density (maintainer 2026-07-30: "the X button to stop a sub-agent should
-  // show up everywhere sub-agents are listed"). It used to be an ops-strip-only affordance, which meant
+  // The dismiss ×, on EVERY density (maintainer 2026-07-30). It used to be an ops-strip-only affordance, which meant
   // the rail and the queue card listed the same live child and offered no way to retire it — you had to
   // find the one surface that had the control. Absence is now a property of the ROW, not the surface:
   // a descendant or an id-less child has nothing to dismiss (see lib/dismissChildOp.ts), everything
@@ -153,9 +150,7 @@ export function ChildOpRow({
   title?: string
   // THE `owner/repo#N` OF A GITHUB ROW, stamped as `data-gh-ref` on the whole row so the app-wide hovercard
   // layer (GithubHovercards) opens the issue's or PR's card on it, as it does on a `#123` in prose
-  // (maintainer 2026-11-19, of a panel of watched issues: "when I hover over this, I don't see any
-  // information about the issue. It's almost worse than just seeing a list of issues in the chat because
-  // in the chat, I actually get the GitHub popovers"). The card IS the row's tooltip, so the row carries
+  // (maintainer 2026-11-19, of a panel of watched issues). The card IS the row's tooltip, so the row carries
   // no native `title` beside it. In a panel the card opens BESIDE the panel rather than over it: above
   // the row it would cover the row above, and the pointer going up to that row would land in the card.
   ghRef?: string
@@ -261,8 +256,7 @@ export function ChildOpRow({
   // the reading is `ml-auto`, so the label sits at its natural width and truncates only where the row
   // actually runs out. The prompt-box densities used to cap it at `max-w-[60%]`, which left room for a
   // "current step" reading after it; the step left the row, the cap stayed, and a 440px panel cut
-  // "Building the validate/is schema…" off with a third of the line empty (maintainer 2026-10-20:
-  // "There's no reason for them to get truncated there").
+  // "Building the validate/is schema…" off with a third of the line empty (maintainer 2026-10-20).
   const rowClass = panel
     // The row's press lands on the wrapper below; this button is what a keyboard reaches, and its label
     // truncates inside it.
@@ -329,8 +323,7 @@ export function ChildOpRow({
   // text-[11.5px] sits on the CONTAINER, not only on the label button: the ×, the counters and the
   // reading are all SIBLINGS of that button, so a size set only on it leaves them inheriting
   // the parent's larger one. That is exactly what happened when the reading moved to the right edge
-  // (maintainer 2026-07-28: "why did you make the 5 min ago labels bigger… it should be the same font
-  // size as the title"). One size here keeps every reading on the row in step.
+  // (maintainer 2026-07-28). One size here keeps every reading on the row in step.
   //
   // The RAIL's row box — its padding and its full-width hover highlight — moved to this wrapper when
   // the × arrived, because the button no longer spans the row and a highlight on the button would stop

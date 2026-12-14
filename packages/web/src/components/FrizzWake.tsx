@@ -17,8 +17,7 @@
 // rendered it in the off-white right-justified bubble the human's messages wear — which claimed the
 // operator had typed a message the PR watcher composed. This is the correction.
 //
-// It is a WAKE DIVIDER, not a card (maintainer 2026-07-31, after a gallery of ten alternatives: "I hate
-// the design of the new comment notification card… it just feels wrong"). The diagnosis that picked
+// It is a WAKE DIVIDER, not a card (maintainer 2026-07-31, after a gallery of ten alternatives). The diagnosis that picked
 // this shape: the transcript already had one idiom for this class of event, and this was the only
 // holdout. A background shell coming to rest, a Monitor timing out, a sub-agent finishing and a
 // sub-agent reporting up all render as WakeDivider — and a PR-watcher wake is the same class, an external
@@ -316,8 +315,7 @@ function TimerDivider({ wake, sourceId }: { wake: TimerWake; sourceId?: string }
 // re-invoked it — and they belong to the family for the same reason a shell finishing does.
 //
 // They arrived as CARDS until 2026-08-24, printing their whole body: which tool to call, which fence to
-// write, "end in ```done or ask a ```question". None of that is addressed to the reader (maintainer:
-// "frizz cards that seem to be exposing internals"). What IS theirs is the one line of news plus, on
+// write, "end in ```done or ask a ```question". None of that is addressed to the reader (maintainer). What IS theirs is the one line of news plus, on
 // the expired one, WHICH items are still outstanding — so the item list is the disclosure and the
 // instruction paragraph is dropped, exactly as the timer's agent-facing trailer is.
 // `Hourglass` deliberately, and it is NOT borrowed from the limit-resume line below: the hourglass is
@@ -595,8 +593,7 @@ function MonitorDivider({ wake, sourceId, at }: { wake: MonitorWake; sourceId?: 
 // A change is an expandable hairline that names the thread and says in the reader's words what it did:
 // `«Fix the resolver cache» asked you a question`, `You answered npm-otp on «Cut the 0.8.2 release»`. One
 // word beside the title (`Rested: «…»`, `«…» +1`) said nothing anyone could act on (maintainer
-// 2026-12-10: "a hairline that just says done is not useful", then "I just wanted you to have better
-// labels"). Clicking opens each changed thread as a link, the whole of what changed and the first line of
+// 2026-12-10). Clicking opens each changed thread as a link, the whole of what changed and the first line of
 // its newest message, and none of the commands addressed to the worker. The age stays off a narrow row,
 // where the title needs the room.
 

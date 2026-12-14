@@ -18,14 +18,12 @@ export function useInPaneSidebar(): boolean {
   return useContext(PaneSidebarContext)
 }
 
-// THE ONE-THREAD PANE (maintainer 2026-11-06: "we may just be optimized for only showing one card on the
-// screen at a time"; tried on its own branch and landed 2026-11-09). The board's right-hand column shows
+// THE ONE-THREAD PANE (maintainer 2026-11-06; tried on its own branch and landed 2026-11-09). The board's right-hand column shows
 // one thread at full height, picked by a sidebar row. Done and Snooze bring up the next thread in the
 // queue. With nothing picked the column offers the first item. A send stays on the thread; ⇧⌘⏎ sends
 // and moves on.
 
-// WHAT THE PANE SHOWS BESIDE ITS THREAD IS IN THE ADDRESS (maintainer 2026-11-11: "There needs to be a change
-// in the URL based on whether you are showing/hiding artifacts or showing/hiding the sidebar"). lib/router.ts
+// WHAT THE PANE SHOWS BESIDE ITS THREAD IS IN THE ADDRESS (maintainer 2026-11-11). lib/router.ts
 // writes both and reads them back, so a reload, Back, a copied link and a second tab all open the thread
 // the way it was being read:
 //   · the sidebar put away is the thread's own path, `…/thread/<slug>`, its full-screen page since
@@ -52,11 +50,8 @@ export function artifactsParam(search: string): PaneArtifacts {
   return value === "shown" || value === "hidden" ? value : "default"
 }
 
-// BESIDE THE SIDEBAR THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS THERE (maintainer 2026-11-11: "the artifact
-// sidebar should be visible on the screens that can support it by default. On the others, it should not
-// be"). That is the three columns' width, WIDE_MIN_PX (lib/breakpoints.ts); narrower, it stands only when
-// asked for. FULL SCREEN IT STANDS AT EVERY WIDTH (maintainer 2026-11-30: "when someone fullscreens a thread
-// it should always show artifacts"), from the split width up, where it has room (SidePane and ChatView's
+// BESIDE THE SIDEBAR THE RAIL STANDS BY ITSELF ONLY WHERE IT FITS THERE (maintainer 2026-11-11). That is the three columns' width, WIDE_MIN_PX (lib/breakpoints.ts); narrower, it stands only when
+// asked for. FULL SCREEN IT STANDS AT EVERY WIDTH (maintainer 2026-11-30), from the split width up, where it has room (SidePane and ChatView's
 // `railBeside` draw nothing narrower); and entering full screen drops any earlier choice to hide it
 // (setPaneFolded).
 function railByDefault(wide: boolean, folded: boolean): boolean {
@@ -125,8 +120,7 @@ export function focusPaneComposer(): () => void {
   return () => cancelAnimationFrame(frame)
 }
 
-/** CLICKING A THREAD OPENS IT WITH THE CARET IN ITS PROMPT BOX (maintainer 2026-12-04: "when you click on a
- *  thread the prompt box should automatically focus"). On a desktop board only: a phone's thread opens
+/** CLICKING A THREAD OPENS IT WITH THE CARET IN ITS PROMPT BOX (maintainer 2026-12-04). On a desktop board only: a phone's thread opens
  *  in a drawer, where a focused box would raise the keyboard over the transcript. */
 export function openThreadFocused(slug: string): void {
   if (paneEnabled()) {
@@ -138,8 +132,7 @@ export function openThreadFocused(slug: string): void {
 }
 
 /** Bring up what follows `slug`, or the prompt when nothing does. A no-op once the pane has moved on.
- *  A DISMISSAL PUTS THE CARET IN THE NEXT PROMPT BOX (maintainer 2026-12-09: "I'm not just able to hit enter
- *  repeatedly"): Enter in an empty box presses Mark as done or Snooze, so a queue of finished threads
+ *  A DISMISSAL PUTS THE CARET IN THE NEXT PROMPT BOX (maintainer 2026-12-09): Enter in an empty box presses Mark as done or Snooze, so a queue of finished threads
  *  empties one Enter at a time. */
 export function advanceFrom(slug: string, opts?: { dismissed?: boolean }): void {
   if (store.paneSlug !== slug) return
@@ -199,7 +192,7 @@ export function sendAndNext(canSend: boolean, submit: () => void): void {
 }
 
 // ── the wide layout ───────────────────────────────────────────────────────────────────────────────
-// AT 1360PX AND WIDER THE PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300,
+// AT 1360PX AND WIDER THE PANE IS THREE COLUMNS (maintainer 2026-11-06): the sidebar's minimum 300,
 // the thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away
 // to show the rail. Narrower, the sidebar and the rail cannot both stand beside a thread, and only full
 // screen brings the rail back. The width is the ladder's `wide` band in lib/breakpoints.ts, measured on the
@@ -213,8 +206,7 @@ export const PANE_SIDEBAR_MAX_PX = 480
 // THE 1360 IS THE PAGE'S WIDTH BESIDE THE PROJECT RAIL, NOT THE WINDOW'S (2026-12-07). The pane lives in the
 // page RootLayout insets by the rail (`data-page-root`, ProjectRail.tsx railInsetClass), and it asked the
 // window: at 1360 beside the labeled rail's 224px the pane had 1136px, the three columns opened anyway, and
-// the sidebar sat at its 300 while the thread fell to 496 (measured from 1360 to 1580; maintainer: "there's
-// a window there where the … thread sidebar gets a little too narrow"). So the line is read off the page
+// the sidebar sat at its 300 while the thread fell to 496 (measured from 1360 to 1580; maintainer). So the line is read off the page
 // root's own content box, which follows every way the inset changes (the rail turned on or off, its style,
 // a band, the route) with no second copy of when the rail takes how much. One observer for every caller.
 let pageObserver: ResizeObserver | null = null
@@ -259,8 +251,7 @@ export function usePaneWide(): boolean {
 }
 
 // ── full screen ───────────────────────────────────────────────────────────────────────────────────
-// FOCUS MODE, AT EVERY WIDTH (maintainer 2026-11-09: "open up a specific thread in a view that drops the
-// sidebar … This is the whole idea"). The same page with the sidebar put away: no remount, so the transcript
+// FOCUS MODE, AT EVERY WIDTH (maintainer 2026-11-09). The same page with the sidebar put away: no remount, so the transcript
 // keeps its place and the prompt box its draft. The address moves to the thread's own path (lib/router.ts),
 // a route that renders this same board, so the page under it does not change. The thread column morphs
 // through the view transition /full's door already uses (styles.css `thread-chat`), and it is a transition
@@ -278,12 +269,11 @@ export function setPaneFolded(next: boolean): void {
 }
 
 // THE ARTIFACT RAIL, SHOWN OR PUT AWAY (maintainer 2026-11-09, of the collapse controls on the lines between
-// the columns: a dot that opens into a knob, "K5, let's lock it in"). The columns that are left re-centre as
+// the columns: a dot that opens into a knob). The columns that are left re-centre as
 // a pair, and the thread's ops strip comes back above its transcript, as it does wherever no rail stands
 // beside it. A choice that matches what the layout does by itself is no choice, and leaves the address
 // clean (paneRailWanted). Asked for on a window too narrow for the sidebar and the rail together, the rail
-// takes the sidebar's room (maintainer 2026-11-11: "it should also hide the regular sidebar if the screen is
-// not big enough to include both").
+// takes the sidebar's room (maintainer 2026-11-11).
 export function setPaneRailShown(next: boolean): void {
   const wide = isPaneWide()
   const folded = next && !wide ? true : paneProto.folded

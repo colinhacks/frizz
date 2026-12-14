@@ -4,8 +4,7 @@ import { AGENT_MARKS } from "../lib/iconRhythm.ts"
 import { McpPlug } from "./McpPlug.tsx"
 
 // THE AGENT'S MARKS: what answers for the agent a prompt box's model chip has selected, to the right of the chip,
-// in every box on a desktop (maintainer 2026-11-06: "the move is just to put the agent-specific icons to the right
-// of the chip"). That is the MCP plug, whose servers are the selected agent's.
+// in every box on a desktop (maintainer 2026-11-06). That is the MCP plug, whose servers are the selected agent's.
 //
 // The usage gauge stood here beside it from 2026-11-06 until 2026-12-09, when it moved to the rail's foot and, where
 // the rail does not show, the status row (QuotaBar.tsx): its card reads every provider in use, so it answers for

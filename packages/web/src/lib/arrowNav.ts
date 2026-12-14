@@ -2,9 +2,7 @@ import { consoleThreadKey, openThread, store } from "../store.ts"
 import { openInPlace } from "./router.ts"
 import { paneKeyboardPeek } from "./threadPane.ts"
 
-// THE ARROW KEYS WALK A DESKTOP BOARD AS THREE COLUMNS (maintainer 2026-12-13: "move up and down the queue
-// with up and down, then hit right to open up that thread … If I click left from the thread sidebar, then I
-// should be in the project sidebar"). Left to right:
+// THE ARROW KEYS WALK A DESKTOP BOARD AS THREE COLUMNS (maintainer 2026-12-13). Left to right:
 //
 //   PROJECTS — the project rail (ProjectRail.tsx), or the breadcrumb's project menu where no rail stands.
 //   THREADS  — the pane's sidebar: its rows, with the new-thread prompt box above the first.

@@ -14,7 +14,7 @@ import "./styles.css"
 // established. The shipped mark for that state is lucide's CircleDashed (Sidebar.tsx,
 // sessionStateIndicatorFor → kind "snoozed", hint kind "shell"/"agent", and the shell-only
 // event-snooze arm beside it), and the maintainer's note is that a park on a background SHELL should
-// look like a shell — "a greater than sign and an underscore or something like that" — or, the other
+// look like a shell — or, the other
 // direction, that it should simply be the blue dot the ACTIVE background rows already wear.
 //
 // Both directions are drawn here, against the real family, because the question is not "does a

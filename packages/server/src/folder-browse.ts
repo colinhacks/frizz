@@ -8,8 +8,7 @@ import { containingProject, REPO_MARKERS } from "./project-root.ts"
 /**
  * BROWSING TO A PROJECT FROM A DEVICE WITH NO FOLDER PICKER. A phone, or a page on another computer, cannot
  * open this machine's native panel (router `pickerOnAnotherScreen`), and typing a full path on a phone's
- * keyboard was the only way in until 2026-11-30 (maintainer: "typing out a full path is not a good
- * experience"). So the add dialog lists folders instead: the ones someone has recently worked in, and any
+ * keyboard was the only way in until 2026-11-30 (maintainer). So the add dialog lists folders instead: the ones someone has recently worked in, and any
  * folder's subfolders, to tap down through.
  *
  * Names and paths only, never a file's contents. Both procedures are full control (remote-gate.ts), the

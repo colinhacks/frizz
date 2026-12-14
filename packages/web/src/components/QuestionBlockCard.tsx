@@ -9,14 +9,12 @@
 // one-line trade-off, an optional "select several" mode, and a free-text row at the bottom. The
 // tool call's `multiSelect` IS the fence's `multi` tag; its `options[].label/description` ARE the
 // fence's option lines. Anything that reads as a difference between them is a bug in a producer, not a
-// reason for a second card (maintainer 2026-07-27: "Ideally, they could share a component").
+// reason for a second card (maintainer 2026-07-27).
 //
 // THE BODY IS ITS OWN COMPONENT (QuestionBody), so a registered question's follow-ups draw INSIDE their
 // parent's card, indented behind a rule, rather than as cards nested in it (RegisteredQuestionCards).
 // Every question keeps a card of its own: a card holding several, numbered, was tried on
-// colinhacks/frizz#172 and dropped (maintainer 2026-12-02: "we want to let the agent interleave their
-// questions"), and so were lettered keys no keypress picks ("looks like key presses are not actually
-// used to select answers").
+// colinhacks/frizz#172 and dropped (maintainer 2026-12-02), and so were lettered keys no keypress picks.
 //
 // It lives in its own module rather than in ChatView so BOTH producers can reach it: the interaction
 // surface (InteractionCards.tsx) is imported BY ChatView, so a question card defined inside ChatView
@@ -179,7 +177,7 @@ export function QuestionBlockCard({
 /** The row under an answered question's picks that unfolds the options nobody picked, BELOW it, in the
  *  same list. It was a line at the card's foot until 2026-12-07, which opened the options in their old
  *  places up the card, above the line clicked, and summed a follow-up's options into its root's count
- *  (maintainer: "it doesn't even show up where the other options label is"). Each list now carries its
+ *  (maintainer). Each list now carries its
  *  own row. A row of the list on the options' grid, so the expand icon takes the marks' column and the
  *  words start where the labels do. */
 function OtherOptionsRow({ count, open, onToggle }: { count: number; open: boolean; onToggle: () => void }) {
@@ -248,8 +246,7 @@ export function QuestionBody({
 
   const answered = settled !== undefined && (settled.chosenIdxs.length > 0 || Boolean(settled.text))
   // A SETTLED card is a record of the answer: the picks draw, and the rest wait behind the "other options"
-  // row under them, which unfolds them below itself (maintainer 2026-09-25: "show the selected answer, as
-  // opposed to showing all the answers"). An ask that ended unanswered keeps every option, dimmed, under
+  // row under them, which unfolds them below itself (maintainer 2026-09-25). An ask that ended unanswered keeps every option, dimmed, under
   // its "Not answered".
   const [othersOpen, setOthersOpen] = useState(false)
   const hidden = answered ? hiddenOptionCount(parsed, settled!) : 0
@@ -268,8 +265,7 @@ export function QuestionBody({
       <OptionRow
         label={opt}
         // The option's BODY — a multi-line trade-off, the diff, the message that would actually be
-        // posted — rendered INSIDE the row, ALWAYS (maintainer 2026-09-01: "you should just be
-        // rendering it as part of the answer before I click on it").
+        // posted — rendered INSIDE the row, ALWAYS (maintainer 2026-09-01).
         bodyMd={parsed.optionBodies?.[i]}
         name={parsed.optionNames?.[i]}
         multi={isMulti}

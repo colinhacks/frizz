@@ -8,8 +8,7 @@
 // A HOME SCREEN, not a list of cards (maintainer 2026-11-03, choosing it from six mockups): the project's
 // square at 64px with its badge, and its name. The cards it replaced also showed each project's path, slug
 // and when it was last opened; the path is the tile's tooltip now, and the rest is in the rename dialog or
-// nowhere. A Projects | Console pill headed the page until 2026-11-10 (maintainer: "we just drop the entire
-// tab switcher between console and the projects page"); the way to the Console is the All projects tile
+// nowhere. A Projects | Console pill headed the page until 2026-11-10 (maintainer); the way to the Console is the All projects tile
 // beside "Add a project" (AllProjectsTile), once there is more than one project for it to gather.
 //
 // It draws from the registry index and the rail's counts — one file read and one cheap poll, no
@@ -68,15 +67,13 @@ const TILE_PX = 112
  * flight — with a spinner lapping it while any are in flight.
  *
  * ON THE SQUARE'S BOTTOM-RIGHT CORNER, overlapping it — Discord's placement, and the rail's (maintainer
- * 2026-11-03: "It should be in the bottom-right corner, like in the project sidebar"). It sat top-right,
+ * 2026-11-03). It sat top-right,
  * the phone home screen's corner, until then. 6px past the square's edges, the rail's 5px of a 16px
  * badge scaled to this 20px one, so the same share of the badge hangs off the square.
  *
- * ONE MARK FOR BOTH, issue #41's badge (maintainer 2026-09-24: "the number inside the yellow dot should
- * be the sum"), which the rail wore until 2026-10-11, when it went back to the queue alone. The home
+ * ONE MARK FOR BOTH, issue #41's badge (maintainer 2026-09-24), which the rail wore until 2026-10-11, when it went back to the queue alone. The home
  * screen drew the queue here and a "N working" line under the name until the maintainer asked for this
- * badge instead (2026-11-03: "I don't know why that would exist in addition to the badge … We should
- * just have that same thing again"). A badge with no ring is purely a queue count; the ring is what tells
+ * badge instead (2026-11-03). A badge with no ring is purely a queue count; the ring is what tells
  * work in flight from work waiting at a glance. The tile's tooltip splits the sum.
  *
  * THE CUT-OUT AND THE RING. The face's 2px `ring-bg` box-shadow is the cut-out that makes it read as
@@ -220,8 +217,7 @@ function ProjectTile({
 }
 
 /**
- * The name, with the project's menu to its LEFT (maintainer 2026-11-03: "put a three-dot menu to the
- * left of each project name").
+ * The name, with the project's menu to its LEFT (maintainer 2026-11-03).
  *
  * THE NAME STAYS CENTRED UNDER ITS SQUARE: the trigger takes 14px of the row and an empty span the same
  * 14px on the other side, so the pair balances and the name's centre is the square's (0.25px off,
@@ -262,8 +258,7 @@ function TileName({ project, title, menu }: { project: ProjectCard; title: strin
 }
 
 /** The first tile: a dashed square that opens the folder picker. FIRST, so it is always in the upper-left
- *  cell — after the projects it sat wherever the list happened to end (maintainer 2026-10-10: "move the
- *  Add a project card to the upper left"). */
+ *  cell — after the projects it sat wherever the list happened to end (maintainer 2026-10-10). */
 function AddTile({ add }: { add: AddProject }) {
   const pending = add.choosing
   return (
@@ -301,8 +296,7 @@ const FOLDER_GAP = 6
 
 /**
  * THE WAY TO THE CONSOLE: a tile of its own, second after "Add a project", named "All projects"
- * (maintainer 2026-11-11, choosing it from five mockups; the line it replaced, "Console · every project's
- * queue on one page", "doesn't even really look like a button"). It sits in the first row however many
+ * (maintainer 2026-11-11, choosing it from five mockups; the line it replaced). It sits in the first row however many
  * projects follow, and it reads as clickable for the reason its neighbours do: same square, same lift,
  * same badge.
  *

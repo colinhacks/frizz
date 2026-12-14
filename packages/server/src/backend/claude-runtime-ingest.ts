@@ -161,8 +161,7 @@ export interface ClaudeRuntimeIngest {
    * A SESSION'S OWN READING ARRIVES ONLY WHEN ITS FIRST TURN ENDS, because the window rides `result`
    * and nothing earlier says it (see ClaudeResultEvent.modelContextWindows — not `init`, not the
    * control-initialize capability list). That left every freshly dispatched thread with no readout for
-   * the whole of its first turn, which is exactly the thread an operator opens (maintainer 2026-08-26:
-   * "the context breakdown is often not visible in the drawer view, which I find quite odd"). So a
+   * the whole of its first turn, which is exactly the thread an operator opens (maintainer 2026-08-26). So a
    * session with no reading of its own BORROWS the window this process last saw for its own model
    * alias — see `modelWindows`. Not a hardcoded table and not a guess: it is a number the provider
    * reported, for this alias, on this account, and the session's own `result` overwrites it.

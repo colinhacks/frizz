@@ -262,9 +262,7 @@ export function LargeTitle({ children, trailing }: { children: ReactNode; traili
 }
 
 // ── lists ───────────────────────────────────────────────────────────────────────────────────────
-// FULL-WIDTH, NOT INSET-GROUPED (maintainer 2026-08-17: "Why do you even use cards here? Why not have
-// it go full width to save us more real estate? The cards just kind of make it so that we have to have
-// two sets of padding or padding and margin, and it's not necessary").
+// FULL-WIDTH, NOT INSET-GROUPED (maintainer 2026-08-17).
 //
 // This is iOS's PLAIN grouped table rather than its inset one, and on a 390pt viewport the difference
 // is real: an inset card spends 32pt on side margins and then 32pt again on its own padding, so a
@@ -469,8 +467,7 @@ export function BoxSpinnerM({ size = MOBILE_BOX, tone = "text-muted-85", frozen 
  * [▶] the QUEUE's mark — a static play triangle in the family's box.
  *
  * The tab bar used to draw the running spinner here and it was the wrong instrument for the job
- * (maintainer 2026-08-17: "We cannot have the tab icon for the active tab be continuously spinning.
- * That's awful… better yet, a play button. A play button makes the most sense"). A row's spinner
+ * (maintainer 2026-08-17). A row's spinner
  * animates because THAT thread is moving right now; a tab is permanent chrome, and permanent motion in
  * the corner of the eye is noise. Play says "this is the band where work is in flight" without moving.
  */
@@ -574,9 +571,7 @@ export function SheetHeader({ title, leading, trailing }: { title: ReactNode; le
 
 // ── the tab bar ─────────────────────────────────────────────────────────────────────────────────
 /**
- * THE BOARD'S BANDS, AS TABS (maintainer 2026-08-17: "having this rested versus active versus held
- * stuff kind of feels like that should just be some kind of tab switcher, essentially like a view
- * controller tab view controller along the bottom").
+ * THE BOARD'S BANDS, AS TABS (maintainer 2026-08-17).
  *
  * It buys the thing a phone is shortest of. Four stacked bands with headers spend ~150pt of a 844pt
  * screen on labels and rules for sections that are mostly not the one you are reading; four tabs spend
@@ -630,9 +625,7 @@ export function TabBar({
 }
 
 /**
- * The floating compose button (maintainer 2026-08-17: "For creating a new thread, there can just be a
- * floating arrow or feather icon in the bottom right… maybe a plus sign, actually, which is kind of the
- * classic mobile idiom for that").
+ * The floating compose button (maintainer 2026-08-17).
  *
  * NOT ACCENT, deliberately. A FAB is the loudest mark on the screen it sits on, and yellow here means "a
  * worker is waiting for you" — an always-present yellow circle would out-shout every ask in the list

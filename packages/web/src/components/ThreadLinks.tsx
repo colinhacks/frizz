@@ -10,14 +10,12 @@ import { localFileDragProps } from "../lib/localFileDrag.ts"
 // THE ROW'S BOX IS THE CHILD-OP ROW'S BOX: no vertical padding and the inherited line-height, so a
 // File/Link row measures exactly what the ⤷ AGENT / ⤷ SHELL rows above it measure (17.25px on the
 // strip's 2px gap). It shipped with `py-0.5 leading-5`, which made each of these rows 25px against
-// 17.25px and the column visibly looser than the live rows it continues (maintainer 2026-09-11:
-// "It should be the exact same spacing and padding"). `items-baseline` stays: the icon's
+// 17.25px and the column visibly looser than the live rows it continues (maintainer 2026-09-11). `items-baseline` stays: the icon's
 // `self-baseline` cap-band correction below has nothing to align to on an `items-center` row.
 // THE LABEL STARTS WHERE EVERY OTHER LABEL STARTS: the slot and the tag come from lib/childOps.ts, and
 // the tag's width is the shared per-font track in styles.css (`.frizz-kind-tag`). This row used to
 // give itself a 1em slot, a 9px tag and a 33px tag column, which put its label 14.1px right of a SHELL
-// row's in mono and 7.2px in sans (maintainer, same day: "The label is further to the right. Why?
-// There's no reason for that at all"). Ink gaps after, scripts/ink-gaps.mjs at dsf 6, mono: arrow→icon
+// row's in mono and 7.2px in sans (maintainer, same day). Ink gaps after, scripts/ink-gaps.mjs at dsf 6, mono: arrow→icon
 // 6.10px and icon→tag 6.25px against a SHELL row's 5.02 / 5.83 (inside the instrument's ±1px floor — the
 // dot's halo pulses); tag→label 12.21px against 8.04, the one gap the shared column widens, because
 // `File` is four letters in a five-letter track. Label x: 61.89px in every row in mono, 73.44px in sans.

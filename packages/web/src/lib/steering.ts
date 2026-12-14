@@ -142,7 +142,7 @@ export type SteerEvidence = Pick<TranscriptMessage, "role" | "kind" | "boundary"
 //
 // The thread view read the raw board until 2026-10-13, so a send drew its ghost bubble at once while the
 // rest's awaiting or sign-off card stayed beside it for the seconds the tailer took to see the turn start
-// (maintainer: "That should happen in the same render"). The rail's overlay above is not the answer
+// (maintainer). The rail's overlay above is not the answer
 // there: the stamp says nothing about what the transcript shows, so keyed on it the card could go before
 // the bubble came. So the rest ends on the HUMAN'S TURN: a send of theirs sits after the rest's last
 // assistant message (`restIndex`) and is still on its way —

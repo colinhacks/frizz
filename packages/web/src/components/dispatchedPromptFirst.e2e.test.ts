@@ -3,9 +3,7 @@ import { writeFileSync } from "node:fs"
 import test from "node:test"
 import type { Page } from "puppeteer"
 
-// A THREAD THE HUMAN STARTS OPENS ON THE WORDS THEY SENT (lib/dispatchedPrompt, maintainer 2026-11-17:
-// "Currently, it says 'Session starting' for kind of a long time, when it should be totally trivial for
-// you just to show the message that the user just sent at the top, followed by the thinking shimmer").
+// A THREAD THE HUMAN STARTS OPENS ON THE WORDS THEY SENT (lib/dispatchedPrompt, maintainer 2026-11-17).
 //
 // Driven end to end: the real prompt box dispatches, the real broker starts the worker, the board opens
 // the thread (lib/openStartedThread), and the worker writes the prompt to its transcript only after a

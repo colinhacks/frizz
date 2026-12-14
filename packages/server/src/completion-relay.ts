@@ -143,8 +143,7 @@ export function isAgentReport(summary: string | undefined, taskId: string): bool
  * 129 agent reports — and that is exactly the "the thread stopped churning" symptom that started this
  * whole investigation.
  *
- * Upstream this is anthropics/claude-code#20754 (OPEN since 2026-01-25): "Background Task
- * Notifications Not Delivered When Multiple Agents Complete Simultaneously" — 1 of 3 completed agents
+ * Upstream this is anthropics/claude-code#20754 (OPEN since 2026-01-25) — 1 of 3 completed agents
  * notified, the rest silent. Same shape, same runtime, still unfixed.
  */
 export function reportKind(summary: string | undefined, taskId: string): "agent" | "shell" | undefined {
@@ -238,8 +237,7 @@ export function relayMessage(report: QueuedReport): string {
 // Measured on a fixture against the delivered control, changing only how the completion arrived: three
 // messages with a `completed` card became ONE message whose card was stuck on `pending`, the post-wake
 // turn folded into the launch bubble, and nothing anywhere named the cause. That is what a maintainer
-// hit on 2026-08-05 — "it looks like the agent came to rest, then re-triggered with no external event
-// triggering" — after the only visible wake source on the thread had been switched off, leaving 55
+// hit on 2026-08-05 — after the only visible wake source on the thread had been switched off, leaving 55
 // relays as the sole driver and every one of them silent.
 //
 // The comment at RELAY_MARKER is still right that frizz should not NARRATE its own plumbing at the

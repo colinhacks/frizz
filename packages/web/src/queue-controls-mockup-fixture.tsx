@@ -22,11 +22,8 @@ import "./styles.css"
 
 // MOCKUP SHEET — THE QUEUE'S ORDER AND THE CONSOLE'S GROUPING AS ONE CONTROL ABOVE THE SIDEBAR'S BANDS.
 //
-// Not shipped UI and not a test. The maintainer, 2026-11-03, of the Settings sheet's "Queue order"
-// field: "I don't care about this, so we should just move the queue ordering to be an icon … right-
-// justified … far right of the queue label. Actually, maybe there's something here for a bit of a
-// control bar that combines the sorting and the grouping in some kind of clean bar that just shows up
-// above all of the different rails. Let's mock up different options there."
+// Design study only (2026-11-03): compare sort and group controls next to the queue
+// heading with a single toolbar above all rails, instead of using Settings.
 //
 // Every row is the REAL ThreadRow and every band label the REAL SectionHeader; the project header is
 // ConsoleSidebar.tsx's, copied because it is not exported. Each option draws three columns: All

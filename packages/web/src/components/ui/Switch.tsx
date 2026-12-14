@@ -3,7 +3,7 @@
 // It replaced a segmented `Off | On` pair wherever a single boolean is being set. That control was two
 // buttons and a border, so an off state still drew a box the eye had to read before finding which half
 // was lit; a switch says the same thing with position alone and needs no label to be scanned. Maintainer
-// 2026-08-11: "use regular pill toggles, shadcn style."
+// 2026-08-11
 //
 // HAND-ROLLED rather than `@radix-ui/react-switch`, which is not a dependency here. A switch is a
 // `role="switch"` button and a translated span — the package would buy keyboard handling the button

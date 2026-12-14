@@ -8,8 +8,7 @@ import type { ThreadView } from "@frizz/shared"
 import { ThreadRow } from "./Sidebar.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
-// A DONE thread is grayed wherever it rows (maintainer 2026-09-11: "a thread that's marked as done
-// should always be grayed out, even if it's pinned"). The dim rides the ROW's own state, not the band:
+// A DONE thread is grayed wherever it rows (maintainer 2026-09-11). The dim rides the ROW's own state, not the band:
 // the pinned band lifts a row out of Done without changing what it is, so a pinned done row wears the
 // same dim as one in the Done band — and the same dim a Snoozed row wears, so the rail has exactly one
 // way of saying "nothing here is moving". A running-yet-archived thread keeps its full weight: it sits

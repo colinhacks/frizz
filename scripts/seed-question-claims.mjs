@@ -1,8 +1,6 @@
 // Seed a disposable adhoc stack with TWO simulated workers that each asked two questions at one rest,
 // were replied past, and rested again with both questions still open — the shape that drew every old
-// card under the newest handoff, superseding the worker's own sign-off (maintainer 2026-10-05: "the
-// pending questions that may or may not be relevant kind of supersede how the agent actually signed
-// off").
+// card under the newest handoff, superseding the worker's own sign-off (maintainer 2026-10-05).
 //
 // Since 2026-10-05 a card stays where it was asked until a later ```awaiting fence names it under
 // `questions:` (web/src/lib/questionAnchor.ts questionClaims):

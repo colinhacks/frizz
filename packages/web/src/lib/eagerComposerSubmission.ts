@@ -119,7 +119,7 @@ export const DELIVERY_RETRY_BACKOFF_MS = [300, 800, 1_800, 3_500] as const
 //
 // Measured 2026-09-05 on `design-nub-static-server`: one `turn/start` blocked server-side for 1h 18m
 // (see codex-app-server.ts `ensureCurrentAuth`), and from the operator's side every later steer was
-// swallowed in silence — "my steers that I was typing into the box were not reopening the thread".
+// swallowed in silence.
 //
 // The deadline is deliberately far longer than any healthy send: a cold session resume plus a turn
 // start is seconds, and codex sends were measured at p50 3.3s with tails into the minutes. This is not

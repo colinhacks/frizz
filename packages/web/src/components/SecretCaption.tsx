@@ -6,8 +6,7 @@ import { Lock } from "lucide-react"
 //
 // THE COPY IS THE MAINTAINER'S, verbatim (2026-10-12). It replaced "Held in memory on the machine
 // running Frizz and handed to one command, once. The worker never sees it.", which wrapped to two lines
-// on every surface. Of five treatments of that long copy, the maintainer said: "They're all so bad …
-// shorten it onto one line and then go with something like option A with the hanging lock." Round 2,
+// on every surface. The first five treatments were rejected. Round 2,
 // which settled the lock, is the mockup sheet `secret-caption-mockups-fixture.tsx`. "Only in memory"
 // is the FIFO in packages/server/src/secret-files.ts, which never writes the value to disk. Windows has
 // no FIFOs, so there the value sits in a short-lived 0600 file. Measured in sans: one line on a desktop

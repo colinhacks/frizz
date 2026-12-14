@@ -1,10 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createListeners } from "./listeners.ts"
 
-// ONE SEND PER SURFACE (maintainer 2026-10-11: "drop the send answers button and instead have it such
-// that you send in your answers using the … button in the bottom right of the prompt box. It's very
-// annoying to me that I can't send my answers and submit an additional steer at the same time, so we
-// need to unify them").
+// ONE SEND PER SURFACE (maintainer 2026-10-11).
 //
 // A surface — a queue card, or a thread's drawer / full page — draws question cards in several places
 // and one prompt box under them. The answers staged on those cards and the words in the box now leave
@@ -61,10 +58,7 @@ export class ComposerSendHandle {
   subscribe = (listener: () => void): (() => void) => this.listeners.subscribe(listener)
 }
 
-// THE REST'S RECOMMENDED VERB, which Enter in an EMPTY prompt box presses (maintainer 2026-12-04: "if you
-// hit enter in the prompt box when there is a recommendation like a mark as done or a snooze button then
-// pressing enter even with an empty prompt box and no answers filled out should accept that
-// recommendation"). The button the card draws registers its own click here while it is drawn, so Enter
+// THE REST'S RECOMMENDED VERB, which Enter in an EMPTY prompt box presses (maintainer 2026-12-04). The button the card draws registers its own click here while it is drawn, so Enter
 // can only ever press a button the reader can see, through that button's own path: the pin question, the
 // session confirmation and the queue's exit all come with it. Whoever claimed last holds it, and a release
 // clears it only for its own claim, so a card unmounting after its successor mounted takes nothing away.

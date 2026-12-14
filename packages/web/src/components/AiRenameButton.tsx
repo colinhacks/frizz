@@ -9,12 +9,10 @@ import { Tooltip } from "./Tooltip.tsx"
 // RE-TITLE THIS THREAD FROM ITS OPENING REQUEST — the small refresh mark that appears to the right of
 // a thread's title when you point at it. Rendered beside the name by ThreadTitle, the one title element
 // in the thread header (ChatView). The queue card's header shared it until the card went (2026-11-10);
-// the queue had no rename affordance at all before that (maintainer 2026-08-26: "it should show up in
-// the cue card, in addition to showing up in the drawer").
+// the queue had no rename affordance at all before that (maintainer 2026-08-26).
 //
 // A RELOAD MARK, NOT SPARKLES, and REVEALED ON HOVER rather than always drawn (same maintainer, same
-// day: "it should be a reload icon, not the sparkles icon for refreshing the title… it should not
-// always be visible"). The sparkle said "AI did something here", which is not the question the operator
+// day). The sparkle said "AI did something here", which is not the question the operator
 // has — they want the title recomputed, and that is a refresh. `RotateCw` rather than the `RefreshCw`
 // the Restart worker verb wears: the two now sit in the same header bar, and one glyph must not mean
 // both "regenerate this name" and "replace this process".
@@ -81,7 +79,7 @@ export function AiRenameButton({ thread, hidden = false }: { thread: ThreadView;
         // `items-center` still centres the square on the title's own line box. Without it the row was
         // 24px tall against a 15px title's 18.75px line (leading-tight) — which pushed the "Last active"
         // line 2.6px down in the thread header and made that header 52.75px beside a 48px file viewer
-        // (2026-09-03, "headers should have consistent height"), and grew the queue card's title row by
+        // (2026-09-03), and grew the queue card's title row by
         // 3.4px the same way. The square now overhangs the line by ~2.6px a side, into empty band.
         className={`title-refresh-offset -mx-[7px] -my-3 flex h-6 w-6 shrink-0 items-center justify-center rounded-md outline-none transition-[color,background-color,opacity] focus-visible:opacity-100 group-hover/thread-title:opacity-100 ${
           revealed ? "opacity-100" : "opacity-0"

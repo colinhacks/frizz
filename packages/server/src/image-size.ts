@@ -8,7 +8,7 @@ import { resolveLocalImage } from "./local-image.ts"
 // screenshot there is the full-size file, often megabytes. Until it arrived the browser had no shape for
 // it: a gallery tiled it at a guessed 16:10 and a lone picture was 0px tall, and each one that landed
 // re-laid its message out. On a thread opened at its tail every one of those moved the text the reader
-// had landed on (2026-12-04: "I always see a lag and jump in the layout in my scroll position").
+// had landed on (2026-12-04).
 //
 // The shape is in the file's first bytes, so the server reads it there and ships it with the message
 // (`imageSizes`, keyed by the absolute path the browser resolves the same text to), and the browser lays

@@ -3,8 +3,7 @@
 // The pane, a drawer and the /full page draw the same thread, and until 2026-09-02 the door threw away
 // everything the reader had in front of them (then on a queue card): /full mounts its own transcript and scrolls to the END, so someone
 // parked at turn 15 of a long card arrived at turn 24 with none of what they were reading still on
-// screen (maintainer 2026-09-02: "the contents that are currently visible in the cue card, their
-// scroll position is totally lost"). Measured on a 24-turn fixture before this existed: eight messages
+// screen (maintainer 2026-09-02). Measured on a 24-turn fixture before this existed: eight messages
 // on screen before the click, ZERO of them after it.
 //
 // So the door notes which message is at the top of the reader's view and how far down the screen it

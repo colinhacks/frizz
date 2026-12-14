@@ -32,21 +32,15 @@ import { GITHUB_HOVERCARD_ATTR } from "./GithubHovercards.tsx"
 // lifecycle footer under those: on a busy thread the bottom of a card was a column of rows taller than
 // the reply it carried, all of it scrolling away with the card. The prompt box now docks to the bottom
 // of the screen while the card is on it, and a dock cannot carry a column of rows, so the rows fold into
-// counts (maintainer: "the area where we list out all of the sub agents and the files and all of that
-// should probably just show up as like a condensed view, like to the upper right of the prompt box,
-// where it just lists out the number of subagents, the number of files, et cetera … Then you can hover
-// over to see the details").
+// counts (maintainer).
 //
-// EACH COUNT OPENS ITS OWN PANEL, holding that kind of row and no other (maintainer 2026-10-11: "there
-// should be a popover for each of the different categories … If you hover over Files, it should show
-// the files. If you hover over the pull request watchers, it should show the pull request"). Until then
+// EACH COUNT OPENS ITS OWN PANEL, holding that kind of row and no other (maintainer 2026-10-11). Until then
 // the whole line was one control over one panel listing every row, so the count the pointer was on said
 // nothing about what opened. One panel is open at a time, and the pointer moving along the line swaps
 // it the way a menu bar does.
 //
 // EVERY PANEL OPENS IN THE SAME PLACE, right-aligned to the line, which ends where the prompt box does
-// (maintainer 2026-10-17: "those popovers should always show up in the same place, regardless of which
-// one you're hovering over"). Each panel was right-aligned to its own count until then, so sliding along
+// (maintainer 2026-10-17). Each panel was right-aligned to its own count until then, so sliding along
 // six counts walked it 322px sideways and the first count's panel hung 125px past the card's left edge.
 // The hovered count keeps its highlight, and that is what says which kind is open.
 //
@@ -59,8 +53,7 @@ import { GITHUB_HOVERCARD_ATTR } from "./GithubHovercards.tsx"
 // still opens its drawer, stops its child, and reads its CI the way it did. The COUNTS are taken from the same lists those components render, by the same filters, so
 // a count and its panel cannot disagree about how many there are (lib/queueOpsCounts.ts).
 //
-// THE DRAWER DRAWS THE SAME LINE, since 2026-10-09 (maintainer: "We should be using the condensed
-// activity summary in the queue cards as well as in the drawer view"). Until then the drawer kept the
+// THE DRAWER DRAWS THE SAME LINE, since 2026-10-09 (maintainer). Until then the drawer kept the
 // ⤷ column under its prompt box, so one thread read as counts on its card and as a column of rows in
 // its drawer. Both hand in the shells they read off the transcript (`transcriptShells`), which the board
 // does not report for a Codex thread. The phone and /full
@@ -70,8 +63,7 @@ import { GITHUB_HOVERCARD_ATTR } from "./GithubHovercards.tsx"
 // it pulses only while at least one row of that kind is running. Otherwise it is the rows' own settled
 // mark (lib/childOps.ts): the hollow ring when one of them rested, the flat dot when they went stale.
 
-// THE POINTER'S WAY INTO A PANEL IS ITS OWN (maintainer 2026-11-06: "It's kind of hard to click on the
-// things, especially for links, without the little popover going away"). Every panel is right-aligned to
+// THE POINTER'S WAY INTO A PANEL IS ITS OWN (maintainer 2026-11-06). Every panel is right-aligned to
 // the line and a row's label sits at the panel's far left, so from "1 link" the natural line to "Dev
 // server" runs 300px left and only 30px up: straight across "2 files" and "1 issue", each of which took
 // the panel for itself, and through the 4px gap at a shallow enough angle to outlast the close delay.
@@ -190,8 +182,7 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
     setOpenKind(null)
   }, [gone])
   // THE HUMAN'S OWN OUTSTANDING WORK OPENS THE LINE: open questions and inline comments waiting for the
-  // next send, on the left, with the agent's live work on the right (the mockup's reading, 2026-10-01:
-  // "what this run has outstanding — yours on the left, the worker's on the right").
+  // next send, on the left, with the agent's live work on the right (the mockup's reading, 2026-10-01).
   const openQuestions = useQuestionNav()?.questions.length ?? 0
   const pendingComments = useTranscriptComments()?.comments.length ?? 0
   if (groups.length === 0 && pendingComments === 0 && openQuestions === 0) return null
@@ -230,8 +221,7 @@ export function QueueOpsSummary({ thread: given, transcriptShells = [], only }: 
     // over its content (the drawer's footer pads the same), so the line starts on the rule and the prompt
     // box stands 32px under it, where it stood before. It was `-mt-2 h-7 items-center` until 2026-10-11,
     // which centred the counts in the lower 28px of those 32: 14.27px from the rule down to the cap band
-    // and 9.63px from the baseline to the box (maintainer: "there's more space above the artifact chips
-    // than below. The spacing looks off").
+    // and 9.63px from the baseline to the box (maintainer).
     //
     // THE BROWSER PLACES THE BASELINE, not a nudge fitted to one font. The strut is an empty box, whose
     // baseline is its bottom edge, and it is the tallest thing above the row's shared baseline — so the

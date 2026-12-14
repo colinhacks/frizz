@@ -112,8 +112,7 @@ export function reopenArchivedThreadForFollowUp(
  * A follow-up UN-PARKS the thread: reprompting IS re-engagement, so it disables whatever snooze the row
  * was holding — the wall-clock park and any bump that park owed at its deadline.
  *
- * This reverses the older rule that a follow-up preserved the park (maintainer 2026-08-03: "reprompting
- * a thread that snoozed should disable the snooze"). That rule read a snooze as a standing display
+ * This reverses the older rule that a follow-up preserved the park (maintainer 2026-08-03). That rule read a snooze as a standing display
  * preference — shelve until Friday, and typing into the thread must not drag it out of Snoozed. In practice
  * it does the opposite of what the operator wants: the turn you just sent runs in Active, then re-parks
  * the moment it rests, so the ANSWER to your own prompt drops back out of the queue unseen. A park says

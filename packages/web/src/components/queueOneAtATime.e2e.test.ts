@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import test from "node:test"
 
-// THE QUEUE GOES OUT ONE MESSAGE PER TURN (maintainer 2026-10-20: "Items in the queue should always DQ
-// one at a time"). Messages sent with "Send to queue" while the agent works reach it one per turn: the
+// THE QUEUE GOES OUT ONE MESSAGE PER TURN (maintainer 2026-10-20). Messages sent with "Send to queue" while the agent works reach it one per turn: the
 // next goes out only once it has rested after the one before. Driven end to end: the real thread page
 // ticks the row and sends three messages through the prompt box, the real server holds and releases them,
 // the real broker hands each to the worker, and the worker's own transcript is the judge — each message
@@ -80,8 +79,7 @@ test("messages sent to the queue from the prompt box reach the worker one turn e
     await page.waitForSelector(`${full} [data-composer-box] textarea`)
     const split = `${full} [data-send-split]`
     const modeNow = () => page.$eval(split, (el) => el.getAttribute("data-send-mode"))
-    // The word on the button, which is the ticked row (maintainer 2026-11-20: "It shouldn't just say
-    // 'send' for both").
+    // The word on the button, which is the ticked row (maintainer 2026-11-20).
     const faceOf = (target: import("puppeteer").Page, sel: string) => target.$eval(`${sel} [data-send-label]`, (el) => el.textContent)
     assert.equal(await modeNow(), "steer", "a thread's prompt box starts on steer")
     assert.equal(await faceOf(page, split), "Steer", "and its button says so")

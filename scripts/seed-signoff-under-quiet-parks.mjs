@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Seed an adhoc stack with the shape that hid a worker's sign-off on its queue card (maintainer 2026-11-06:
-// "it'll say that 7 rounds have passed … There's clearly one big message that was intended for the user to
-// consume, but afterwards, two PR reviews came in"). The card kept the first round and the last, and the
+// Seed an adhoc stack with the shape that hid a worker's sign-off on its queue card (maintainer 2026-11-06). The card kept the first round and the last, and the
 // hand-off sat in the collapsed middle under quiet parks.
 //
 //   • signoff-buried — the human's ask, a first hand-off, a CI wake that ends in the big hand-off

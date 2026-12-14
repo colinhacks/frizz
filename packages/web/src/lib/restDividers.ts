@@ -16,8 +16,7 @@ import { forkDividerOf } from "./forkDividers.ts"
 //     is not spinning" is therefore already on screen, and the hairline is a second copy of it.
 //   · ABOVE ANOTHER DIVIDER, it restates the divider. Nothing can WAKE an agent that had not come to
 //     rest, so "Agent rested" / "Frizz asked for a sign-off" is one fact drawn twice — two hairlines
-//     stacked with nothing between them (maintainer 2026-08-13: "we're just getting these back-to-back
-//     hairlines that are kind of unnecessary").
+//     stacked with nothing between them (maintainer 2026-08-13).
 //
 // A frizz wake DELIVERY counts as a divider even though it is a `role: "user"` record: `wake: true`
 // messages render as a FrizzWake or a RecurringPromptLine, never as a plain bubble, so they
@@ -27,9 +26,7 @@ import { forkDividerOf } from "./forkDividers.ts"
 // (agentCompletionCall) rather than a `boundary` event, but draws the same wake hairline. It is the one
 // divider here that can also land MID-TURN, so the rest above it does tell "woke a resting agent" apart
 // from "finished while it worked" — and that distinction is not worth a hairline: a parent waiting on N
-// children drew a rule above every child's return (maintainer 2026-10-12: "I don't think we need to be
-// showing this rested agent hairline every time a sub-agent completes … even if it did come to rest at
-// that point in time, maybe this isn't worth doing").
+// children drew a rule above every child's return (maintainer 2026-10-12).
 //
 // This is presentation, not projection — the server still emits every rest boundary. Dropping them
 // server-side would mean a trailing rest that vanishes and then reappears the moment a human replies,

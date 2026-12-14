@@ -238,8 +238,7 @@ function LabelPicker({ thread }: { thread: ThreadView }) {
 const STACK_MAX = 5
 
 /**
- * A FILTER'S FACE: the picked labels' dots, overlapping like a byline's avatars (maintainer 2026-12-08: "show
- * the dots all like semi-overlapping … how it renders when you have like multiple blog post authors"), on the
+ * A FILTER'S FACE: the picked labels' dots, overlapping like a byline's avatars (maintainer 2026-12-08), on the
  * sidebar's chip (RailViewChips.tsx) and the phone board's header (MobileLabels.tsx). The names are in the menu
  * and the control's label. Each dot is drawn over the one before it, and that one has a ring cut out of it round
  * the next, by a mask rather than a border in the background's color, since the chip's fill is translucent and

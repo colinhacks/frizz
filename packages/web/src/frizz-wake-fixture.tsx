@@ -9,7 +9,7 @@ import "./styles.css"
 // only way the defect this page was built for is visible at all. Review activity had rendered as a
 // hairline since the notification card died; a PR reaching a terminal state, CI reaching a verdict, and a
 // background shell finishing behind a resting worker had not, and arrived as full-width bordered cards
-// stacked under those hairlines (maintainer 2026-08-18: "these callouts should obviously be hairlines",
+// stacked under those hairlines (maintainer 2026-08-18,
 // and 2026-08-19 on extending it to the rest).
 //
 // Recognized wakes use the scheduler's real formatters — the merged delivery included, which is several
@@ -137,7 +137,7 @@ const messages: ChatMessage[] = [
     new Date(Date.now() - 3 * 3_600_000).toISOString(),
   )),
   // THE PARK-INTEGRITY WAKES (scheduler SOURCE 12), which arrived as full bordered cards of agent
-  // instructions until 2026-08-24 — "THE ONLY LINE KINDS NOW SUPPORTED", which tool to call, which fence
+  // instructions until 2026-08-24, which tool to call, which fence
   // to write. Measured across every transcript on the maintainer's machine, they were 32 of the 73
   // deliveries still drawing that card. The expired one keeps a disclosure because WHICH items are still
   // outstanding is the reader's half of the news; the instruction paragraph under it is not.

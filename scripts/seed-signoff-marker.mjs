@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Seed an adhoc stack with the shape the sign-off marker exists for (2026-12-09, of colinhacks/frizz#257's
-// review thread: "i'm still seeing a lot of repeated questions...when a thread prints one then gets
-// bumps/awokedn a bunch of times").
+// review thread).
 //
 //   • marker-relist   — the human's ask, the work, a sign-off that asks `merge-close` and carries the
 //                       marker, then a review wake the worker answers with a line and the question again,

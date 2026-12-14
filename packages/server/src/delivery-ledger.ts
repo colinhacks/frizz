@@ -588,8 +588,7 @@ export function heldDeliveries(storage: Storage, slug: string): DeliveryLedgerIt
 const OUTSTANDING: ReadonlySet<DeliveryState> = new Set(["sending", "pending", "enqueued", "delivered"])
 
 /**
- * THE QUEUE GOES OUT ONE MESSAGE AT A TIME (maintainer 2026-10-20: "Items in the queue should always DQ
- * one at a time"). This is the held message the thread's next rest hands the agent, or the next press of
+ * THE QUEUE GOES OUT ONE MESSAGE AT A TIME (maintainer 2026-10-20). This is the held message the thread's next rest hands the agent, or the next press of
  * Send now (`force`): the oldest, alone, so each message sent to the queue is a turn of its own. Until
  * that day every held message went out at the first rest, the first opening the turn and the rest landing
  * in it as it started.

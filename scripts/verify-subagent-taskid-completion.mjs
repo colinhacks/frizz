@@ -11,8 +11,7 @@
 // The TAILER has always correlated that (launchTaskId reads the ack's agentId), so the child's row left
 // the rail, the queue card and the ops strip — while the TRANSCRIPT parser resolved the task-id against a
 // map that only ever held background shells, drew no completion divider and left the launch card pending
-// forever. The child vanished with nothing said (maintainer 2026-07-30: "some sub-agents have disappeared
-// from the rendered list … but I don't see any notification of it"); 155 of 1905 Agent dispatches in this
+// forever. The child vanished with nothing said (maintainer 2026-07-30); 155 of 1905 Agent dispatches in this
 // machine's transcript corpus terminate this way.
 //
 // This drives the REAL stack — real tailer, real transcript projection, real render — against a fixture

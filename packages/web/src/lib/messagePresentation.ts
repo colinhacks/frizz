@@ -22,8 +22,7 @@ export function isHumanInteraction(m: HumanTurnLike): boolean {
 // Anything frizz composed is therefore out, not just anything frizz delivered. A `wake` user record is
 // frizz writing as the user — the Goal delivery, the sign-off reminder, a watcher wake — and cutting
 // there opened the card on frizz's own boilerplate with the human's task hidden above it (maintainer
-// 2026-08-12: "queue cards STILL need to go all the way back to the last user message. that's important
-// context that needs to be surfaced"). A `peerFrom` record is a SUB-AGENT reporting up, which is the
+// 2026-08-12). A `peerFrom` record is a SUB-AGENT reporting up, which is the
 // same defect with a different writer. An `agentInstruction` is a coordinator/peer speaking into a
 // CHILD, not the operator speaking here, and a `sessionPeer` is another thread messaging this one. A QUEUED send has not been delivered, so nothing after it is a
 // reply to it.
@@ -33,8 +32,7 @@ export function isHumanInteraction(m: HumanTurnLike): boolean {
 // worker's process was down — so `wake` alone cannot decide the writer, and isAnswersMessage is the
 // same tell the chat already draws it by. Answering is a steer like any other; walking past it back to
 // the ask before it made the card repaint the whole already-answered iteration under the human's
-// original message, twice over (maintainer 2026-08-31: "the cue card should only go back to the most
-// recent user interaction").
+// original message, twice over (maintainer 2026-08-31).
 //
 // SNOOZE AND MARK AS DONE COUNT TOO (2026-12-01): when the human snoozes or marks a thread done and
 // later activity lands after it (a wake, a peer steer, a new turn), that action is the boundary the new

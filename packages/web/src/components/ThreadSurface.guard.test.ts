@@ -9,8 +9,7 @@ import test from "node:test"
 // ChatView each assembled the thread's contexts,
 // its answering controller and its send scope by hand, so whatever was added to one was simply absent
 // from the other — a file dropped anywhere on a queue card went into its prompt box, and the same drop on
-// the drawer or the full-screen page did nothing (maintainer: "This shouldn't even be structurally
-// possible"). These pin the structure that makes it so: the pieces below appear in the shell and nowhere
+// the drawer or the full-screen page did nothing (maintainer). These pin the structure that makes it so: the pieces below appear in the shell and nowhere
 // else, every surface mounts the shell, and the prompt box takes its surface from the shell alone.
 //
 // If one of these fails on your change, the thing you are adding belongs in ThreadSurface.tsx, where

@@ -14,16 +14,14 @@ import { OPAQUE_PORTAL_SURFACE_CLASS } from "../lib/overlaySurface.ts"
 // the top of the rail, above every band: the queue's order whenever there is a queue, and on the Console
 // the grouping in front of it. Each chip names its current choice and opens a menu of the others.
 //
-// Both used to live elsewhere. The order was a Settings field (maintainer 2026-11-03: "I don't care
-// about this, so we should just move the queue ordering to be an icon"), and the Console's grouping a
+// Both used to live elsewhere. The order was a Settings field (maintainer 2026-11-03), and the Console's grouping a
 // full-width "By status" | "By project" segmented control. Of six mockups that joined the two
-// (queue-controls-mockup-fixture.tsx) the maintainer chose these chips, with one change: "it's weird to
-// me that the chips are so far to the left. They're aligned with the prompt box, but not the rails". So
+// (queue-controls-mockup-fixture.tsx) the maintainer chose these chips, with one change. So
 // the bar starts at the rows' own left edge — `pl-5`, past the 20px scroll-marker column, where every
 // row's first mark and every project header's square begin — and not at the prompt box's.
 //
 // The bar is the rail's first item, so it scrolls away with the rows, as the segmented control did
-// (maintainer 2026-10-20: "the tab switcher in the sidebar should scroll with the rest of the sidebar").
+// (maintainer 2026-10-20).
 
 /**
  * The prompt box's chip (ConsoleProjectChip.tsx DESKTOP_CHIP) — same 26px height, border, type and hover —

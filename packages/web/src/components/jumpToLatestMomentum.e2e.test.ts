@@ -4,8 +4,7 @@ import type { CDPSession, Page } from "puppeteer"
 
 // "JUMP TO LATEST" STOPS THE SCROLL IT INTERRUPTED. Pressed while a flick was still carrying the reader up,
 // it put them on the tail and the momentum carried on from there, straight back up: the momentum is the
-// browser's, and a programmatic scroll does not end it (reported 2026-11-28: "if we press the jump to
-// bottom button while scrolling up, it keeps the momentum so we go to bottom but keep going up").
+// browser's, and a programmatic scroll does not end it (reported 2026-11-28).
 //
 // Two kinds of momentum, both over transcript-scroll-back-fixture.html, a running thread on its tail:
 //   · a touch fling, which the compositor runs by itself after the finger lifts — a real one, synthesized;

@@ -8,8 +8,7 @@
 //   http://localhost:5477/secret-caption-mockups-fixture.html
 //
 // ROUND 1 (five treatments: hanging lock, indented, green lock, note strip, joined footer) is in this
-// file's history at da0b2889. The maintainer's read (2026-10-12): "They're all so bad … shorten it onto
-// one line and then go with something like option A with the hanging lock. That's the closest." The
+// file's history at da0b2889. The maintainer's read (2026-10-12). The
 // two-line wrap was most of what was wrong, so every row here is a SHORTER caption that holds one line
 // down to the phone's 13px.
 //

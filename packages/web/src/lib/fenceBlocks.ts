@@ -55,8 +55,7 @@ export function parseFenceBody(raw: string, kind: FenceKind): { body: string; hi
 // An earlier fence in a message that does signal is still the worker's words, so it stays as prose: the
 // ledger without the card's claim, the awaiting prose without its machinery. On 2026-11-11 a rest carrying
 // a ```done ledger and then an ```awaiting with steps drew a Done card back to back with an Awaiting human
-// card, while the server had parked the thread on the steps and ignored the done (maintainer: "It's also
-// very weird that it would show up back-to-back with a done card").
+// card, while the server had parked the thread on the steps and ignored the done (maintainer).
 export function splitFenceBlocks(text: string): FenceSegment[] {
   const signal = signalFenceOf(text)
   if (!signal) return text.trim() ? [{ kind: "prose", text }] : []

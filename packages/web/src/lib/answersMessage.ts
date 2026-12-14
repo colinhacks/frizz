@@ -266,8 +266,7 @@ export interface MsgLike {
 // tail is part of `text`. The server strips it into `displayText` (see transcript.ts userDisplayText),
 // and the plain bubble renders that. This pairing used to read `text` instead, so the numbered parser
 // took the note as a continuation line of the LAST answer and the Answers card printed it under the
-// human's chosen option, in their own card (reported 2026-08-25: "the freaking time stamps are still
-// showing up in my question answers"). The ask blocks of the ASSISTANT turn keep reading `text` — an
+// human's chosen option, in their own card (reported 2026-08-25). The ask blocks of the ASSISTANT turn keep reading `text` — an
 // assistant record never carries a projection, and that is the text the human answered.
 const answersText = (m: MsgLike): string => m.displayText ?? m.text
 

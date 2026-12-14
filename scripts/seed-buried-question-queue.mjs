@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // Seed an adhoc stack with the three transcript shapes that decide whether a ```question stays
-// ANSWERABLE ON THE QUEUE CARD once a newer message exists (maintainer 2026-08-03: "question fences
-// should be answerable, even if there's been a more recent message… possible in the full view, but not
-// in the queue card view").
+// ANSWERABLE ON THE QUEUE CARD once a newer message exists (maintainer 2026-08-03).
 //
 //   • q-buried  — the ask sits in the MIDDLE of the run: the agent asked, then kept working and closed
 //                 with a summary. Two things must hold: the card LIFTS the ask out of the intermediate

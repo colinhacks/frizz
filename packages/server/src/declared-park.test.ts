@@ -6,8 +6,7 @@
 //
 // THE FENCE REGISTERS NOTHING — it is display-only, and exists so a worker can rest without being bumped
 // for a handoff. A background shell already wakes its agent when it finishes, and a sub-agent's return
-// re-invokes its parent, so there was never anything for frizz to arm (maintainer 2026-08-14: "Both
-// subagents and background shells should be display-only here").
+// re-invokes its parent, so there was never anything for frizz to arm (maintainer 2026-08-14).
 //
 // So what these pin is the INTEGRITY CHECK: every name in the fence has to correspond to something the
 // thread ACTUALLY has out right now, and everything else must fail OPEN — back to the queue, never
@@ -418,8 +417,7 @@ test("the nameless bump fires once per rest, and does not collide with the other
   } finally { h.close() }
 })
 
-// A RETIRED LINE KIND IS BLOCKED BY NAME, not silently ignored (maintainer 2026-08-17: "BLOCK THEM with
-// an error message… tell them what is now supported").
+// A RETIRED LINE KIND IS BLOCKED BY NAME, not silently ignored (maintainer 2026-08-17).
 //
 // A worker's contract is frozen at dispatch, so every session started before the 2026-08-15 cut keeps
 // writing the old kinds. A deleted kind does not parse, so it falls into the fence BODY as prose and the
@@ -900,8 +898,7 @@ test("the correction lists a running sub-agent by its runtime agentId, not its t
 })
 
 // AN OPEN QUESTION NO LONGER REFUSES THE PARK (2026-10-13). From 2026-08-28 any open question refused
-// every park outright (maintainer: "Weird that there's both an awaiting block and open questions … it
-// should not be allowed, basically"); on 2026-10-05 that narrowed to a question the fence did not name
+// every park outright (maintainer); on 2026-10-05 that narrowed to a question the fence did not name
 // under `questions:`. The ```question fence retired the rule with the per-rest naming obligation: a
 // question stands only at the rest that asked or referenced it (question-fences.ts standingQuestions), and
 // one standing at this rest queues the thread on the board whatever the fence says. `questions:` is still

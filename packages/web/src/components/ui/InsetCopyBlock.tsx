@@ -8,8 +8,7 @@ import { flashCopied } from "../../lib/copy-code.ts"
  *  carries (`.md-code-copy`, styles.css), quiet until the block is hovered, always shown on a touch screen,
  *  and a check for a moment once copied. For a drawer field whose value is not Markdown, such as a shell's
  *  command or a timer's prompt. Until 2026-12-03 those fields put a labeled Copy button on the label's
- *  line instead, which the maintainer rejected: "Everything else just has a clean copy icon that's inset
- *  in the upper right corner." */
+ *  line instead, which the maintainer rejected. */
 export function InsetCopyBlock({ text, label, children }: { text: string | null; label: string; children: ReactNode }): ReactElement {
   return (
     <div className="inset-copy relative">

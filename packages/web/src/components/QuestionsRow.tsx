@@ -11,8 +11,7 @@ import { AppLink } from "./AppLink.tsx"
 import { FOCUSED_ROW } from "../lib/railControls.ts"
 import { onCapBand } from "./ui/CheckRow.tsx"
 
-// THE WAY INTO THE QUESTIONS VIEW (maintainer 2026-12-08, of six mockups: "A. A Questions row at the top of
-// the sidebar list"). The rail's first row, above Pinned and the Queue: it opens every open question on the
+// THE WAY INTO THE QUESTIONS VIEW (maintainer 2026-12-08, of six mockups). The rail's first row, above Pinned and the Queue: it opens every open question on the
 // board in the pane (QuestionsFeed.tsx), the way a thread's row opens its thread, and it is marked the same
 // way while the pane shows them. A link, so ⌘-click opens the feed in a tab of its own.
 //
@@ -20,8 +19,7 @@ import { onCapBand } from "./ui/CheckRow.tsx"
 // and still opens the feed, which says so. Not on a phone, which has no pane to show the feed in: a Threads |
 // Questions switch atop its Queue flips to the view instead (MobileBoard.tsx), behind the same setting.
 //
-// OPT-IN, off by default (maintainer 2026-12-08: "make the questions row opt-in for now … I'm not sure if
-// it's gonna be good or not"): Settings › Experiments › Questions view (lib/prefs.ts). Off, it draws
+// OPT-IN, off by default (maintainer 2026-12-08): Settings › Experiments › Questions view (lib/prefs.ts). Off, it draws
 // nothing, rule included, so the list is what it was before the row existed.
 //
 // Its count is every open question the feed draws, faded ones included, so it can exceed the Queue's: a

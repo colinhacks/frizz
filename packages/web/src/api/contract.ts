@@ -6,8 +6,7 @@
 // rpc-contract.ts` proves — procedure by procedure — that every declaration below is EXACTLY the
 // zod `input`/`output` of the real router. That is the structural gate that replaced the old
 // hand-mirroring hazard: a server schema change the client does not satisfy now fails
-// `npm run typecheck` instead of surfacing as a runtime toast in the operator's face
-// ("Couldn't finish: sessionId: Required").
+// `npm run typecheck` instead of surfacing as a runtime toast in the operator's face.
 //
 // The gate only works while this module stays importable from a NODE program with no DOM lib and no
 // browser globals. So: `import type` only, no runtime imports, no `location`/`fetch`/`window`, and

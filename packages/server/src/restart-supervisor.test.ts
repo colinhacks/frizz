@@ -797,7 +797,7 @@ test("--host: a non-loopback bind accepts IP-literal authorities, and loopback s
     assert.equal((await proxied(port, "/_frizz/rpc/x", { host: `192.168.1.5:${port}`, origin: "http://evil.example" }, "POST")).status, 403)
     assert.equal((await proxied(port, "/_frizz/rpc/x", { host: `evil.example:${port}` }, "POST")).status, 403)
     // Opening the board by an unlisted name is refused WITH the flag that would allow it — a bare
-    // "Forbidden" sent the operator back to the IP and a guess ("it seems to filter by hostname?").
+    // "Forbidden" sent the operator back to the IP and a guess.
     const byName = await proxied(port, "/", { host: `pupper:${port}` })
     assert.equal(byName.status, 403)
     assert.match(byName.headers?.["content-type"] ?? "", /text\/html/)

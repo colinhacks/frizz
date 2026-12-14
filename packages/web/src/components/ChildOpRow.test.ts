@@ -97,8 +97,7 @@ test("the card keeps the pulsing queue indicator and carries the kind tag the sh
   assert.match(html, /frizz-live-dot--agent/)
   assert.match(html, /data-subagent-parent="parent-thread"/)
   // The shell, watcher and File/Link rows beneath these lines on a queue card are tagged, and so is
-  // this same row in the drawer (maintainer 2026-10-03: "sometimes that little small caps AGENT label
-  // shows up and other times it doesn't").
+  // this same row in the drawer (maintainer 2026-10-03).
   assert.match(html, /petite-caps[^"]*">AGENT</, "the card tags its rows like the rest of its column")
   assert.doesNotMatch(html, /<svg /, "the card must not borrow the rail's checkbox spinner")
 })

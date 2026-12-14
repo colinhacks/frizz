@@ -13,7 +13,7 @@ import "./styles.css"
 // board.ts sets it on a parked ```awaiting fence, because that flag is the whole bug: hasLiveOps read it
 // as "its own dispatched work is still live", which stopped being what it means when a timer park
 // started setting it (2026-08-24, f50f9e60). The timer row banded ACTIVE, which is the band for a thread
-// with something in flight (maintainer 2026-08-26: "showing up in a separate rail that isn't held").
+// with something in flight (maintainer 2026-08-26).
 //
 //   RESTED (the queue — one row per card)
 //     D  QUEUED wait on a registered timer     → hourglass   (2026-09-07; wore the blue dot)

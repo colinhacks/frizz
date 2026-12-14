@@ -19,8 +19,7 @@ import "./styles.css"
 // MOCKUP SHEET — THE QUESTIONS VIEW AS A VIEW CHIP BESIDE THE QUEUE'S ORDER, AND A CARD PER QUESTION.
 //
 // Not shipped UI and not a test. The maintainer, 2026-12-08, of the Questions row at the head of the sidebar's
-// list: "a little too advanced to be as prominent as these … it just needs to be like a sibling thing with the
-// oldest first to newest first … a view switcher between like threads versus questions. Mock that up." And of
+// list. And of
 // the feed: "Not a huge fan of the yellow left padding … a separate card for each question … a little header
 // that says question in it … make the question title itself like cleanly rendered."
 //

@@ -227,8 +227,7 @@ test("a structural line AFTER the delimiter is prose, so quoting the grammar can
 // A SCALAR beside `for:`, not an item: it names nothing frizz can look up, so it never counts toward the
 // park (readAwaitingPark ignores it) and a fence carrying only a title still queues. It is capped at
 // PARSE time so the hint on the wire is already the string the card draws, and no consumer can render a
-// longer one (maintainer 2026-08-26: "let's let the agent specify its own title for these awaiting
-// cards … make sure to limit the character count appropriately").
+// longer one (maintainer 2026-08-26).
 test("an awaiting fence carries a title: hint beside its items", () => {
   const { hints, body } = parseFenceBody("agents: [toolu_01A]\nfor: 2h\ntitle: Three-platform CI run\n---\nThe macOS leg is the flaky one.", "awaiting")
   assert.deepEqual(hints, [
@@ -241,8 +240,7 @@ test("an awaiting fence carries a title: hint beside its items", () => {
 
 // THE CAP IS DEFENSIVE, NOT A FIT. It was 40 until 2026-09-19 — sized to one line on the narrowest
 // card — and cut "Spread ask and soundness issue on two TypeScript issues" to "Spread ask and soundness
-// issue on…" (maintainer: "We are truncating this title way too aggressively. It should wrap if need
-// be."). A heading-length title now survives whole and wraps at the card; only a paragraph is trimmed.
+// issue on…" (maintainer). A heading-length title now survives whole and wraps at the card; only a paragraph is trimmed.
 test("a heading-length title survives the parse whole; only a paragraph is trimmed", () => {
   const whole = "Waiting on the three-platform CI run before porting the v2 drivers"
   assert.equal(parseFenceBody(`for: 2h\ntitle: ${whole}`, "awaiting").hints.find((h) => h.kind === "title")?.value, whole)

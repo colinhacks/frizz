@@ -601,8 +601,7 @@ export function withFrizzCliOnPath(env: Record<string, string>, cli: FrizzCli, p
 // ── BASH_DEFAULT_TIMEOUT_MS ────────────────────────────────────────────────────────────────────
 // How long a FOREGROUND Bash call that names no `timeout` runs before Claude Code moves it to the
 // background. DELIBERATELY NOT SET: a worker runs on Claude Code's own default, 120_000 (2 min) in cli
-// 2.1.293, and follows it if Claude Code moves it (maintainer 2026-10-10: "we should just let the
-// agent follow its own best practices here as much as possible").
+// 2.1.293, and follows it if Claude Code moves it (maintainer 2026-10-10).
 //
 // Frizz pinned it at 60_000 from 2026-08-01 until then, so that a call the worker had not thought
 // about — a hung `curl` — bounced in a minute rather than sitting on the turn. Do not bring the pin
@@ -612,7 +611,7 @@ export function withFrizzCliOnPath(env: Record<string, string>, cli: FrizzCli, p
 //
 // ── BASH_MAX_TIMEOUT_MS ────────────────────────────────────────────────────────────────────────
 // The ceiling on an EXPLICIT `timeout`, lifted from Claude Code's 600_000 to 24 hours on 2026-08-11
-// (maintainer: "lift the cap globally, so a worker can block on anything it chooses").
+// (maintainer).
 //
 // A worker can now block for as long as the thing it is blocking on actually takes. The value that
 // makes this safe is not the ceiling, it is that a blocking wait is DELIBERATE: frizz's own watcher

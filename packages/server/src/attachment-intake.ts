@@ -132,7 +132,7 @@ async function writeAttachment(stateDir: string, name: string, buf: Buffer): Pro
   // millisecond still land at two paths (the second would otherwise overwrite the first, and the
   // message would carry a duplicate path). The uniqueness used to be a `<ms>-<hex>-` prefix on the
   // file itself, so the chip and the transcript showed a name nobody had uploaded (maintainer
-  // 2026-10-15: "I would like it if the file names remained consistent").
+  // 2026-10-15).
   const dir = join(stateDir, "attachments", `${Date.now()}-${randomUUID().slice(0, 8)}`)
   await mkdir(dir, { recursive: true })
   const path = join(dir, attachmentFileName(name))

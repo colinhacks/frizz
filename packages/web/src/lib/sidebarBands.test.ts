@@ -2,8 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { bandScope, DEFAULT_BAND_FOLDS, parseBandFolds, readBandFolds, resetBandFolds, setBandFolded, toggleBandFold } from "./sidebarBands.ts"
 
-// THE RAIL'S FOLDS, REMEMBERED PER PROJECT (maintainer 2026-11-14: "we need to remember persistently per
-// project which rails are collapsed. running should be default open").
+// THE RAIL'S FOLDS, REMEMBERED PER PROJECT (maintainer 2026-11-14).
 
 function withStorage(run: (stored: Map<string, string>) => Promise<void> | void) {
   return async () => {

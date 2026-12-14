@@ -148,7 +148,7 @@ test("the hard gates still outrank a false: an open question, a done handoff", (
 
 // ---- STEPS FOR THE HUMAN (2026-10-03) --------------------------------------------------------------
 // A fence can hand the human steps only they can perform. They ride the fence rather than a registered
-// row (maintainer 2026-10-03: "I don't think this requires persistently registering it"), and they are
+// row (maintainer 2026-10-03), and they are
 // PROSE inside the frontmatter, which is exactly what YAML cannot hold — so they are read verbatim.
 
 test("steps are read verbatim: code, colons and #refs survive, and the lookups beside them still parse", () => {

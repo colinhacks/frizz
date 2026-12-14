@@ -468,8 +468,7 @@ export function resolveRoutedThread(): void {
 // EXISTS and IS NAMED in the board's FIRST commit, the one the new-state snapshot reads. Left to the
 // ordinary flow, the drawer arrives two effects later (applyPath parks the slug, resolveRoutedThread
 // settles it) and no board surface ever wears the name, so Back played as a bare crossfade
-// (maintainer 2026-09-02: "when I hit the back button on full-screen view, it doesn't undo the
-// animation"). StandaloneRoute records its slug on every render; BoardRoute consumes it in a
+// (maintainer 2026-09-02). StandaloneRoute records its slug on every render; BoardRoute consumes it in a
 // render-phase initializer — the mirror of StandaloneRoute's own render-phase drawer clear.
 let lastStandaloneSlug: string | null = null
 export function noteStandaloneThreadRender(slug: string): void {

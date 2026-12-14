@@ -7,9 +7,7 @@ import { inheritWorkerEnvironment } from "./worker-env.ts"
 
 // The Claude Code side of the model catalogue, the analogue of codex-models.ts: the picker labels a
 // Claude alias with the EDITION the pinned runtime resolves it to ("Opus 5.5", "Fable 5.1"), never with
-// the bare family word (maintainer 2026-09-24: "if we have the full resolved version of the model, like
-// Fable 5.1 or Opus 5.5, I think we should probably just put that in the model and effort selector …
-// We already do this for GPT"). Frizz keeps dispatching on the ALIAS — `claude --model opus` is what
+// the bare family word (maintainer 2026-09-24). Frizz keeps dispatching on the ALIAS — `claude --model opus` is what
 // tracks a new Opus when the pin moves — so the alias is the value and only the label resolves.
 //
 // The resolution comes from the runtime itself, not a table: the SDK's `supportedModels()` answers from

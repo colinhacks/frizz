@@ -7,8 +7,7 @@ import { store } from "./store.ts"
 import "./styles.css"
 
 // Browser QA for the QUIET META COLUMN — the `Ran N tool calls` digest, a collapsed reasoning row and
-// the live shimmer, stacked (maintainer 2026-08-01: "All of these labels are way too close together.
-// Specifically, the ran 8 tool calls, the thought, and then the active shimmer").
+// the live shimmer, stacked (maintainer 2026-08-01).
 //
 // The transcript below is the REAL one from that screenshot, session 1dbbe276 records 1..51, replayed
 // shape-for-shape minus the thinking rows the transcript no longer carries: an opening prose message, a

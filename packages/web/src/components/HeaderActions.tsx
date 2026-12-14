@@ -26,8 +26,7 @@ export { STALLED_RETRY_MESSAGE } from "../lib/retrySession.ts"
 //     auto-resume (the same yellow [!], offered the same one-click continue). Every surface that renders this
 //     component reads that same derivation, so the verb can never disagree between the card, the header
 //     and the rail. It also carries the live-process MAINTENANCE verb, Restart worker, which sat in the
-//     lifecycle footer until 2026-08-26 (maintainer: "the restart worker button should be at the top. I
-//     just realized it shouldn't be along the bottom"). It gates itself (dev build, Claude, live
+//     lifecycle footer until 2026-08-26 (maintainer). It gates itself (dev build, Claude, live
 //     process), so it renders nothing on most rows.
 //     The two lifecycle verbs (snooze, mark as done) close the same strip after this component, from
 //     ThreadLifecycleActions; the AI rename refresh is revealed by the title's own hover, in both this

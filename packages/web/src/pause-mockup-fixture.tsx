@@ -14,7 +14,7 @@ import "./styles.css"
 // MOCKUP SHEET — PAUSE: a thread the human has frozen.
 //
 // Not shipped UI and not a test: a design surface, in the shape pin-mockup-fixture.tsx established.
-// The ask (maintainer 2026-09-03): "add a Pause feature — mock up the UIs and behavior".
+// The ask (maintainer 2026-09-03).
 //
 // WHAT A PAUSE IS, and what it is not. Frizz already has two ways to take a thread out of your way, and
 // neither stops the worker:

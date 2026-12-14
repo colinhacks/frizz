@@ -13,7 +13,7 @@ import type { Storage } from "./storage.ts"
 
 // The prompt box's model + effort profile is a property of the OPERATOR, not of a repository: the
 // person who picks Opus/xhigh in one project expects the next project's prompt box to open on the same
-// profile (maintainer 2026-08-25: "it should also be applied globally across all projects"). One
+// profile (maintainer 2026-08-25). One
 // server serves every project, so the record is the `dispatchPreferences` entry of the machine config
 // store (machine-config.ts), beside the machine's settings.
 //

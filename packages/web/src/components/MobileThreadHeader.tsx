@@ -82,8 +82,7 @@ export function MobileThreadHeader({ slug, onClose }: { slug: string; onClose: (
       data-mobile-thread-header
       // `pl-1` / `pr-[9px]` are measured: the ← paints 14.5px of its 21px glyph and the ⋯ 16px, so the ←'s
       // ink stands 20px from the screen's left edge and the ⋯'s 24px from its right, with 4px more room
-      // round the ⋯ than the ← has (maintainer 2026-12-04: "there should be more padding around the
-      // three-dot menu icon"). Its `ml-1` keeps the same 4px between it and the title.
+      // round the ⋯ than the ← has (maintainer 2026-12-04). Its `ml-1` keeps the same 4px between it and the title.
       className="flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border bg-panel py-1 pl-1 pr-[9px]"
     >
       <button

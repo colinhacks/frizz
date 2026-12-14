@@ -96,8 +96,7 @@ test("every child-operation surface renders through the one shared row component
 })
 
 test("every child-operation surface offers the dismiss ×, through the one shared dismisser", () => {
-  // Maintainer 2026-07-30: "the X button to stop a sub-agent should show up everywhere sub-agents are
-  // listed — in the sidebar, in the cue cards, in the full view." The × was an ops-strip-only control,
+  // Maintainer 2026-07-30. The × was an ops-strip-only control,
   // so the rail and the queue card named a phantom child and offered no way to retire it. This is the
   // guard against a surface silently dropping the control again, and against one of them growing its
   // own dismiss call: `childOpDismisser` is where the direct-child / has-an-id rule lives, and a local

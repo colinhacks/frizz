@@ -21,8 +21,7 @@ import { partitionBoard } from "./boardPartition.ts"
 // on of its own, the way it draws a sub-agent only while it runs or after it crashed. A child resting on a
 // handoff to its parent is the parent's business by then, and the parent's own row says what that waits
 // on. Five children resting a day on the questions their parent relayed drew five dim rows with hollow
-// marks there, which read as frozen sub-agents (maintainer 2026-11-15: "5 frozen subagents in sidebar.
-// why?", then picked hiding them). The counts over the parent's prompt box and its full page's rail
+// marks there, which read as frozen sub-agents (maintainer 2026-11-15, then picked hiding them). The counts over the parent's prompt box and its full page's rail
 // still list every open child.
 
 /** Is this child still listed under its parent? */

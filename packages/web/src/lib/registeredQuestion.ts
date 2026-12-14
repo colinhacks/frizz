@@ -165,7 +165,7 @@ export function registeredAnswer(
 
 /** One question of an ANSWERED registration as its settled card draws it: the ask, the option(s) the
  *  human picked, lettered as they were, and whatever they typed beside them. The card draws ONLY the
- *  picks (maintainer 2026-09-25: "show the selected answer, as opposed to showing all the answers") and
+ *  picks (maintainer 2026-09-25) and
  *  folds the rest behind one "other options" line, so the node keeps the WHOLE option list and says which
  *  were picked — the card, not this walk, decides what is out of sight. */
 export interface SettledQuestionNode {

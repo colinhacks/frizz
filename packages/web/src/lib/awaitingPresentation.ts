@@ -2,8 +2,7 @@ import { AWAITING_LINE_KEYS, awaitingQuestions, awaitingSteps, RETIRED_AWAITING_
 import { githubRefUrl } from "./githubRef.ts"
 import { runRefUrl } from "./runWatch.ts"
 
-/** AN ```awaiting FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08: "if there are
- *  questions that are getting rendered, we don't even need to bother rendering the awaiting card").
+/** AN ```awaiting FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08).
  *
  *  Since 2026-10-05 `questions:` is how a later rest keeps an old question's card (lib/questionAnchor),
  *  so a worker woken by CI with two answers still owed re-fences on nothing new — and the rest drew an
@@ -18,8 +17,7 @@ export function awaitingDefersToQuestions(hints: readonly AwaitingHint[] | undef
   return awaitingQuestions(hints).length > 0 && awaitingSteps(hints).length === 0
 }
 
-/** AN ```awaiting FENCE THAT STATES NOTHING DRAWS NO CARD EITHER (maintainer 2026-11-29: "The waiting for
- *  an external update thing should show up a lot less"). No prose, no `title:`, no steps, and no name of
+/** AN ```awaiting FENCE THAT STATES NOTHING DRAWS NO CARD EITHER (maintainer 2026-11-29). No prose, no `title:`, no steps, and no name of
  *  anything to wait on: `status: needs_input` alone, or with a `for:`. That is the rest the worker contract
  *  itself asks for once the handoff is written above the fence or a question is still open ("with nothing
  *  running, that fence names nothing else and waits on the question"), and it had no card to draw but a
@@ -34,7 +32,7 @@ export function awaitingStatesNothing(fence: { body: string; hints: readonly Awa
 const SILENT_HINT_KINDS: ReadonlySet<AwaitingHint["kind"]> = new Set(["status", "needs_input", "for"])
 
 /** …AND A CARD DRAWN WITH NO THREAD STATES ONLY WHAT ITS FENCE CARRIES (maintainer 2026-11-30, of the same
- *  sentence: "That card would basically never show up. Is that the case now?"). A kept sign-off's card has
+ *  sentence). A kept sign-off's card has
  *  no thread behind it (ChatView Message), so the sub-agents and shells its fence names draw no rows, and a
  *  handoff written above a fence that named only those still drew a heading over AWAITING_NO_PROSE once
  *  the thread had moved on. Without a thread, the prose, the `title:`, the steps and the watched refs are
@@ -70,7 +68,7 @@ export const AWAITING_NO_PROSE = "Waiting for an external update."
  *  card. It was the first card to name its kind apart from its title (a chip, 2026-10-05); every block
  *  type does since 2026-10-13, as a small line.
  *
- *  "Awaiting human", not "To do" (maintainer 2026-10-10: "lets call this 'Awaiting human'"). "To do"
+ *  "Awaiting human", not "To do" (maintainer 2026-10-10). "To do"
  *  named a list, and a worker filled it like one — commands it could have run itself beside the one
  *  approval it could not. This names the WAIT: the thread is stopped on a person, which is true only of
  *  an act nobody else can perform. The worker contract tells the worker the card's heading in the same
@@ -88,7 +86,7 @@ export const STEPS_CLOSED_KIND = "No longer awaiting"
 
 /** The PRs this fence is parked on, in fence order, deduped — clickable, because the fence line is the
  *  only place the ref exists and a card that names a PR without reaching it is a dead end (maintainer
- *  2026-07-31: "obviously this should have a link to the PR being watched").
+ *  2026-07-31).
  *
  *  `url` is null when the value is not `owner/repo#N`. A malformed ref still names what the worker
  *  meant, so the card shows it as plain text rather than hiding it or offering a broken link — and the
@@ -332,9 +330,7 @@ function monitorDescription(watch: ThreadWatchView): string | undefined {
 
  *
  *  Three conditions, and the last two were added on 2026-08-14 after the maintainer found it on threads
- *  it had no business being on: "this snooze card only shows up at the bottom of a rendered chat thread
- *  inside of an agent that has actually come to rest. Doesn't make sense for it to be showing up in a
- *  currently running thread. Or a thread that is currently snoozed."
+ *  it had no business being on
  *
  *  - `awaitingBackground` — the server says the thread is waiting on something it NAMED.
  *  - AT REST, checked here rather than inferred. The card's slot already loses to the working indicator,
@@ -366,8 +362,7 @@ export function showsRestingCard(
  *  (server human-todos.ts), so a worker that handed over three acts and then parked on its PR left them
  *  owed — the thread still queued on them — while its newest card named only the PR. On a phone that card
  *  and the bottom bar are all the thread page shows, and the bar's Done is withheld while steps are owed,
- *  so the human had a queued thread with nothing on it to act on (2026-12-02: "How come this thread is
- *  in Queue yet I have no action to do anything about it?"). The list was a day up the transcript, on the
+ *  so the human had a queued thread with nothing on it to act on (2026-12-02). The list was a day up the transcript, on the
  *  card of the rest that listed it, and behind ⋯ → To-do.
  *
  *  ANY REST, NOT ONLY AN `awaiting` ONE (2026-12-14). The fix above carried the list on the resting card,

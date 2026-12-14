@@ -1,8 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// The fuel gauge's breakdown opens the INSTANT the pointer reaches the gauge (maintainer 2026-10-26: "we
-// need an immediate popover to show on the usage gauge when hovered"), stays open while the pointer
+// The fuel gauge's breakdown opens the INSTANT the pointer reaches the gauge (maintainer 2026-10-26), stays open while the pointer
 // crosses into it, shuts when the pointer leaves — and a hover costs no forced quota read, which only a
 // click may spend. Hover timing, Radix's outside-interaction dismissal and the RPCs a gesture sends are
 // all things a static render cannot see, so this drives the status-row fixture in a real browser.

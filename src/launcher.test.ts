@@ -2474,8 +2474,7 @@ test("launch intent: a directory Frizz already knows opens its own board", () =>
   }
 });
 
-// Maintainer 2026-10-10: "If the folder that you run it in is not a pre-existing Frizz project, it
-// should just bring you to the root of the dashboard." A repository was adopted on sight until then.
+// Maintainer 2026-10-10. A repository was adopted on sight until then.
 test("launch intent: a repository Frizz has not seen lands on the dashboard, offered and unadopted", () => {
   const base = mkdtempSync(join(tmpdir(), "frizz launch intent repo "));
   const home = join(base, "home");

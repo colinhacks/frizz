@@ -4,8 +4,7 @@
 // morph it into the /full thread column. The browser's own group animation runs from the OLD element's
 // full border box to the new one's — which for a card that fits on screen is exactly right, and for a
 // tall card scrolled to its middle is a disaster. Measured on a 24-turn card, 2869px tall, parked
-// halfway down (maintainer 2026-09-12: "full screen animation is not smooth when scrolled to the
-// middle of a tall card"): the group's keyframes ran from `translate(629px, -1020px) 720×2869` to
+// halfway down (maintainer 2026-09-12): the group's keyframes ran from `translate(629px, -1020px) 720×2869` to
 // `translate(190px, 0) 720×900`, so every pixel the reader had in front of them rushed 1020px DOWN
 // the screen in 200ms while the new column cross-faded in over it — the card's sticky header, which
 // had been 1020px above the viewport, swept through mid-screen at the 40ms frame. The scroll hand-off

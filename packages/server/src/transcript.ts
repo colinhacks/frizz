@@ -666,8 +666,8 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
   // could ever resolve it. Measured in this machine's corpus: four identical
   // "asdf" sends queued at once, delivered as the single coalesced record "asdf\nasdf\nasdf\nasdf" —
   // one map key, so coalescedQueuedKeys could not reconstruct the delivery, all four bubbles stayed gray
-  // AND the joined record rendered as a fifth copy. That is the maintainer's "they show up as dequeued
-  // but the enqueued versions stick around as well", exactly. A list keeps one entry per SEND, so the
+  // AND the joined record rendered as a fifth copy. The old queued rows never disappeared.
+  // A list keeps one entry per SEND, so the
   // FIFO reconstruction below walks repeats one at a time.
   interface QueuedEntry { key: string; message: TranscriptMessage }
   const queuedPending: QueuedEntry[] = []
@@ -862,9 +862,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
     // more: Claude's thinking CONTENT is redacted in the JSONL (a `signature` + an empty `thinking`
     // field), so the line could only ever report a DURATION — a permanent row in the transcript whose
     // entire content was "the model paused here". The live shimmer already says `Thinking…` while it
-    // happens, which is when that fact is worth anything (maintainer 2026-08-01: "If the agent is in
-    // fact thinking, then we could show thinking in the shimmer, but it should never show up
-    // persistently like that").
+    // happens, which is when that fact is worth anything (maintainer 2026-08-01).
     const thisTs = typeof rec.timestamp === "string" ? rec.timestamp : undefined
 
     // CONTEXT COMPACTION — everything above this line left the agent's context. Claude writes the
@@ -2151,8 +2149,7 @@ function attachToolResults(
     if (outputImage && sourceId) noteImageOrigin(outputImage, sourceId, b.tool_use_id) // see restoreToolImage
     // A `&` job the worker's hook REFUSED never ran, so nothing is left untracked: the call is an ordinary
     // failed Bash and folds into `Ran N tool calls` like one. Kept as `"unknown"` it drew its own red row
-    // between two digests (maintainer 2026-11-07: "Why do I sometimes see tool calls like this, even
-    // without expanding it?"), and since the hook refuses every escaping job before it runs, that refusal
+    // between two digests (maintainer 2026-11-07), and since the hook refuses every escaping job before it runs, that refusal
     // was the only thing the `"unknown"` card still showed on a current worker.
     const refusedJob = failed && Boolean(text?.includes(BACKGROUND_JOB_REFUSAL))
     for (const call of entry.calls) {
@@ -2609,8 +2606,7 @@ function completionEvents(
           // actually RE-INVOKES it. De-duping the second is right only while the agent never stopped in
           // between; across a REST it deletes the one divider that explains why the thread started again.
           //
-          // Measured on `investigate-nubjs-nub-642` (maintainer 2026-08-17: "the agent came to rest, but
-          // then it starts up again, and I have no idea why. What restarted it? Kind of mysterious"):
+          // Measured on `investigate-nubjs-nub-642` (maintainer 2026-08-17):
           // shell `bfpp19dew` finished at 07:10:15 and drew its divider mid-turn; the agent rested at
           // 07:10:24.613; the SAME completion arrived again 46ms later and re-invoked it, and fell in
           // here — so the transcript read [rest] → [work] with nothing in between. The neighbouring rest
@@ -3259,8 +3255,7 @@ export function projectCodexTranscript(raw: string, identityPrefix = "codex"): T
               // Codex thinks before nearly every tool call (~1:1 across the corpus), so nulling on the
               // append fragmented every batch into singletons. Measured on a real 17-child orchestration
               // rollout: 104 tool calls in 84 runs, 73 of them ONE call — a column of "Ran 1 tool call"
-              // rows where the reader should see "Ran 9 tool calls" (maintainer 2026-09-04: "Tool call
-              // collapsing is also totally broken"). Only the CREATE below closes the message, which is
+              // rows where the reader should see "Ran 9 tool calls" (maintainer 2026-09-04). Only the CREATE below closes the message, which is
               // the case the comment above was ever describing.
             } else {
               turnReasoning = { sourceId, role: "assistant", kind: "reasoning", text, tools: [], parts: [], at: ev.at, ...(stepMs ? { durationMs: stepMs } : {}) }
@@ -3437,8 +3432,7 @@ const MAX_PINNED_BACKGROUND_OPERATIONS = 128
 // The board's pane opens a queued thread on that message (its window start, as the queue card did before
 // it) and shows everything after it, so a window that does not contain it leaves nothing to anchor on —
 // it falls back to the window head and opens mid-turn, on an assistant sentence answering a question the reader can no
-// longer see. That is exactly what the maintainer has now objected to twice (2026-08-12: "queue cards
-// STILL need to go all the way back to the last user message"; 2026-08-18 on a `nub` card that opened on
+// longer see. That is exactly what the maintainer has now objected to twice (2026-08-12; 2026-08-18 on a `nub` card that opened on
 // "It replaced a generic 'keep going' stop-hook prompt"). The EARLIER-page reader has always had this
 // boundary rule (pageProjectedTranscript); the latest reader was a blind `slice(-MAX_MESSAGES)`, so the
 // two disagreed about where a turn starts and only the paginated one was right.
@@ -3807,8 +3801,7 @@ interface WrappedInvocation {
 // it just took, often two of them (desktop and mobile) in one script. That rendered as ONE "Exec · 3
 // calls" card: the first picture on top (the result's inline image landed on the card) and, beneath it,
 // the exec_command's whole JSON envelope verbatim, because the picture stand-in glued onto that JSON kept
-// it from parsing (maintainer 2026-09-11: "this big blobby output, which I don't really want … just
-// render this screenshot normally in the chat … extract it out from the multi-tool call"). So every
+// it from parsing (maintainer 2026-09-11). So every
 // `view_image` invocation is split out as its own View image card, in source order, each with its
 // picture, and whatever remains projects exactly as it would have alone — a lone exec_command becomes the
 // ordinary Bash card, several calls the generic Exec card summarising only THEM. The remainder owns the
@@ -4093,7 +4086,7 @@ function isTemplateLiteral(source: string, at: number): boolean {
 // path repeats: `const s = "/p/zod/.frizz/threads/<id>"; tools.apply_patch(\`*** Begin Patch\n*** Add
 // File: ${s}/results.md …\`)`. Read verbatim (readJsString decodes escapes and nothing else), that
 // header named a file under a directory called `${s}`, and the rail drew it as one (maintainer
-// 2026-09-12: "what happened with these paths?") — a path no worker wrote, which the repo-carried filter
+// 2026-09-12) — a path no worker wrote, which the repo-carried filter
 // could not drop because git has no opinion on a directory that does not exist. 21 of the 2033 rollouts
 // on this machine carry a placeholder in an apply_patch header. Anything else inside `${…}` — a loop
 // variable, an expression, a binding this scanner did not see — stays verbatim: the card shows what the
@@ -5252,8 +5245,7 @@ export function pageProjectedTranscript(
   // records (`wake: true`, set by the server that composed them). Stopping at one cuts the page in the
   // middle of a stretch the human has never seen, which is the opposite of what this page is for: the
   // reader is opening a card cold and needs everything back to the last thing THEY said (maintainer
-  // 2026-08-12: "queue cards STILL need to go all the way back to the last user message. that's
-  // important context that needs to be surfaced").
+  // 2026-08-12).
   //
   // A queued send is skipped for a different reason: it has not been delivered, so it is not yet part of
   // the exchange being summarised. An `agentInstruction` is also user-side but belongs to a CHILD's

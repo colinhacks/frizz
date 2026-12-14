@@ -2,8 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 
 // THE CONSOLE'S PROJECT CHIP (ConsoleProjectChip.tsx): inline at the start of the prompt box's first line, the
-// placeholder and the prompt following it on that line (maintainer 2026-11-15: "a chip in the upper left, but it
-// wouldn't bump [Describe the task] down to a new line. It would kind of be an inline chip"). It stood in the
+// placeholder and the prompt following it on that line (maintainer 2026-11-15). It stood in the
 // status row above the box from 2026-11-06 to 2026-11-15, which is now the house and the icons. Its menu is the
 // breadcrumb's (ProjectMenu.tsx, 2026-12-08). A plain click on a row picks the project a prompt goes to; every
 // row is a link to its project, so ⌘-click opens it in a new tab, and that must not move the pick: a pick nobody

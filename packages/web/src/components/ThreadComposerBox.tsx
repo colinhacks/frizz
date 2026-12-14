@@ -476,8 +476,7 @@ function LocalThreadComposerBox({
   // or the awaiting card's Snooze, whichever is drawn. The desktop box only: the phone bar's resting row
   // draws that verb as its own button, and Return on a phone is a newline.
   //
-  // NEVER WHILE A QUESTION IS OPEN (maintainer 2026-12-07: "Frizz shouldn't snooze if there's open questions
-  // and I press enter in the prompt box"). A rest can ask and still name running work, so its resting card
+  // NEVER WHILE A QUESTION IS OPEN (maintainer 2026-12-07). A rest can ask and still name running work, so its resting card
   // draws a Snooze under the question cards, and Enter parked the thread on the questions it was waiting on.
   // A Mark as done there would end them unread. Staged answers arm the box, so Enter still sends those.
   const recommended = scope?.recommended

@@ -23,17 +23,14 @@ import { Switch } from "./ui/Switch.tsx"
 // file is the only caller. Tabler draws on the SAME grid as lucide — 24 viewBox, 2px stroke, round caps
 // and joins — so it sits in the prompt box's rail beside lucide's paperclip as one of the family.
 //
-// It replaces lucide's `Target`, which the maintainer read as not-a-target at all (2026-08-13: "Targets
-// are supposed to have a filled circle in the middle. Maybe you should find a different icon that has an
-// arrow sticking out of it"). They are right about the geometry: lucide's `Target` is three CONCENTRIC
+// It replaces lucide's `Target`, which the maintainer read as not-a-target at all (2026-08-13). They are right about the geometry: lucide's `Target` is three CONCENTRIC
 // OUTLINES whose innermost ring is a 2-unit circle drawn with a 2-unit stroke — so at 12px the mark
 // collapses into an even weave of rings with a HOLE where the bullseye should be. Tabler's centre is a
 // 1-unit circle under the same 2-unit stroke, which paints SOLID at any size, and the dart arrives
 // through a gap in both arcs so it reads as having hit the mark rather than sitting beside it.
 //
 // A HAND-DRAWN VERSION SHIPPED HERE FIRST, for a few hours on 2026-08-13, and the maintainer's reply is
-// the note worth keeping: "Are you just generating these icons yourself? This does not look like a good
-// icon for a target." It was — one ring, an oversized dot and a bare corner for an arrowhead — and beside
+// the note worth keeping. It was — one ring, an oversized dot and a bare corner for an arrowhead — and beside
 // this one it reads as a record button with a stick through it. Reach for a real icon set (Tabler,
 // Phosphor, Remix and Bootstrap were all compared here at 12px) before drawing anything.
 export function GoalMark({ size = 12, viewBox = "0 0 24 24", strokeWidth = 2, className = "" }: {
@@ -70,8 +67,7 @@ export function GoalMark({ size = 12, viewBox = "0 0 24 24", strokeWidth = 2, cl
 // THE GOAL PANEL: one glyph in the prompt box's rail, beside attach and send, holding what this thread is
 // TRYING TO ACHIEVE, which frizz re-sends so the operator does not have to type it again. It sat at the
 // left of the thread's lifecycle footer until 2026-10-05; the footer went, and a standing message is
-// something you send, so it moved to the box it is sent from (maintainer: "move the goal icon over to
-// the bottom right of the prompt box").
+// something you send, so it moved to the box it is sent from (maintainer).
 //
 // It was called "the recurring prompt" until 2026-08-11, which named the MECHANISM rather than the
 // content and left the panel describing itself by how it is delivered. What an operator writes here is
@@ -90,8 +86,7 @@ export function GoalMark({ size = 12, viewBox = "0 0 24 24", strokeWidth = 2, cl
 // ever fire AT a rest, where the rest trigger had already fired — same words, same instant). Once
 // mid-turn delivery pulled them apart, "nudge this whenever it stops, and at least every N minutes even
 // if it doesn't" became one intent costing two prompts to express. Maintainer 2026-08-03, on the master
-// switch: "we can delete the top-level toggle since you can now achieve that by just disabling both of
-// the other two toggles."
+// switch
 //
 // The trigger renders ALWAYS, muted when nothing is armed — a control that only appears once its own
 // feature is on cannot be used to turn the feature on.
@@ -172,7 +167,7 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
   //
   // IT TAKES A SHARE OF THE BOX, NEVER THE BOX. From 2026-10-20 it filled what that boundary left, which
   // on a 720px card landed it exactly on the box's two edges, a second box stacked on the first
-  // (maintainer 2026-11-06: "the fact that the goal popover is full width is very weird. It looks bad").
+  // (maintainer 2026-11-06).
   // `alignOffset` carries its end past the glyph to the box's edge, the one the panels of the counts over
   // the box end on too; left at the glyph it stood 138px short of that edge, lined up with nothing.
   //
@@ -377,8 +372,7 @@ const HOVER_DELAY_MS = 260
 // This surface existed once before as a plain tooltip that printed the ENTIRE armed prompt, and it was
 // removed on 2026-08-02 ("the hover-based popover is silly") because a 4000-character prompt dumped over
 // the footer every time the pointer crossed a 12px glyph is not a reading, it is an ambush. The
-// maintainer asked for the hover back on 2026-08-13 — "There should be a hover popover, then I should be
-// able to click on it to see the full popover" — so it returns CLAMPED and bounded, which is the part
+// maintainer asked for the hover back on 2026-08-13 — so it returns CLAMPED and bounded, which is the part
 // that was wrong the first time.
 function GoalPreview({ armed }: { armed: ThreadView["recurringPrompt"] }) {
   const text = armed?.prompt?.trim()
@@ -493,8 +487,7 @@ function sameAsSent(next: Draft, sent: ReturnType<typeof draftAsSent>): boolean 
  *
  *  IT SEEDS THE TEXT AND NOTHING ELSE (2026-08-16). It used to switch the stop hook on with it, so the
  *  dismissal that followed (dismissing was the save gesture then) armed the thread — merely opening the
- *  panel to read it was enough. Maintainer: "When you first click the archery target icon, it should not
- *  automatically arm anything. It could show you the default stop hook prompt". So the sentence is a
+ *  panel to read it was enough. So the sentence is a
  *  PREFILL now: it is there to be accepted with one switch instead of typed, it renders muted until a
  *  trigger is on (nothing is being sent yet), and an untouched open has nothing to save — see `sent` in
  *  PromptPanel, which is seeded from this same text so "nothing changed" is true of a panel nobody
@@ -560,7 +553,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
   // NOTHING IS BEING SENT while every trigger is off, so the words say so themselves rather than sitting
   // there in full-strength text as if they were live. It is the same reading the glyph gives from outside
   // the panel — grey until something is armed — carried onto the surface that holds the words
-  // (maintainer 2026-08-16: "It should also appear grayed out if none of the toggles are toggled on").
+  // (maintainer 2026-08-16).
   const anyTrigger = stopHook || heartbeat || postCompaction
   // The minutes field is a STRING while it is being typed, so a half-typed value ("", "1" on the way to
   // "120") is not immediately clamped out from under the caret. It becomes a number on commit.
@@ -767,8 +760,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
           // `rows={4}`, which made a prompt that can run to 4000 chars a four-line peephole you scrolled
           // your own writing through. `min-h`/`max-h` are the only bounds it needs.
           //
-          // Deliberately NOT a JS auto-grow (maintainer 2026-08-02: "this should be a browser-native
-          // style, you shouldn't need to write JavaScript auto-grow logic"). The measure-and-set version
+          // Deliberately NOT a JS auto-grow (maintainer 2026-08-02). The measure-and-set version
           // is also the one that broke: driven from an effect it ran with a null ref, because the panel
           // mounts behind a Radix portal a render later, and never ran again. Chromium ≥123.
           // GREY WHILE NOTHING IS ARMED (see `anyTrigger`). Not `disabled` and not `readOnly` — the words

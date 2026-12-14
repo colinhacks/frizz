@@ -240,8 +240,7 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
     ? visibleWindows(provider, quota.windows, { phone, active: !inactive, activeModel })
     : undefined
   // ONE LIST WHEN A HELPER LISTS ACCOUNTS (2026-12-13): the account in use is a row like the others, marked
-  // with the tick, rather than the gauge's bars above a list of the rest (maintainer: "have a standard way of
-  // displaying all of the available accounts, and then indicating separately what the active account is").
+  // with the tick, rather than the gauge's bars above a list of the rest (maintainer).
   // The Weekly column takes the cap binding the model in the prompt box, or the one new threads start on.
   const accounts = signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? quota.helperAccounts : undefined
   let body
@@ -351,8 +350,7 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  * RESETS (2026-12-13): a column after the windows says how long until each account's bright window, the one
  * that stops it first, resets: `45m`, `2d 5h`. Until then a reset was only in a cell's tooltip, which a phone
  * never shows, so "when is this spent account back?" had no answer there. It is a countdown in the house
- * grammar, not a clock time or a weekday (maintainer: "Don't say resets weekly Friday. Just say resets in
- * 2d 5h"); the clock time rides the cell's title. One column, not a reset under every number: those drafts
+ * grammar, not a clock time or a weekday (maintainer); the clock time rides the cell's title. One column, not a reset under every number: those drafts
  * read as too busy, and the popover widens to make room instead.
  *
  * It is the provider's whole body since the same day: the gauge's bars for the account in use no longer sit

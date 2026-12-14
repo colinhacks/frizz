@@ -216,8 +216,7 @@ test("a child rest Frizz is still nudging is not reported until the child has an
 
 // "UNTIL ACTIVITY" ON A PARENT WAITING ON ITS CHILD (2026-11-24). A parent that signed off while its child
 // worked read "Nothing can wake it", because board.wakesOnItsOwn did not count child threads, so the
-// snooze menu greyed the row out and the RPC refused it (maintainer, to the worker: "Snooze until there's
-// activity, please."). The real board and the real RPC together, since the menu, the refusal and the
+// snooze menu greyed the row out and the RPC refused it (maintainer, to the worker). The real board and the real RPC together, since the menu, the refusal and the
 // queue all read the one view field.
 test("a parent resting on a working child can be snoozed until activity, and the snooze lasts until the child reports", async (t) => {
   const { storage, project } = sandbox(t)

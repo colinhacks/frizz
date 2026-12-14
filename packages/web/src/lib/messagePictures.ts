@@ -1,5 +1,4 @@
-// A MESSAGE THAT SHOWS THE HUMAN A PICTURE NEVER FOLDS (2026-11-17, maintainer: "We should probably just
-// never collapse any message containing screenshots").
+// A MESSAGE THAT SHOWS THE HUMAN A PICTURE NEVER FOLDS (2026-11-17, maintainer).
 //
 // A worker puts a picture in front of the human on purpose: the worker contract says nothing it LOOKS at
 // reaches the human's screen, and only a ```lightbox fence (or a Markdown image, or a picture it sends) does.

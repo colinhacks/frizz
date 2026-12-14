@@ -550,8 +550,7 @@ function resubscribe(): void {
   // that was dropped with the refusal has to be re-asked for anyway. Clear every latch and let the replay
   // retry; a refusal that still stands simply re-latches, with its banner. Without this a tab that hit one
   // refusal in its lifetime stayed paused across every reconnect — including a server upgrade that had
-  // fixed the very overflow it was paused on (maintainer 2026-09-18: "the problem definitely still
-  // exists"; it did not, in a fresh tab).
+  // fixed the very overflow it was paused on (maintainer 2026-09-18; it did not, in a fresh tab).
   for (const slug of Object.keys(store.socketTranscriptFallbacks)) delete store.socketTranscriptFallbacks[slug]
   for (const slug of budgetRetryTimers.keys()) cancelBudgetRetry(slug)
   budgetRetries.clear()

@@ -30,8 +30,7 @@ import { useAsideRailRows } from "./AsideRail.tsx"
 // WaitGrid, so a watched PR reads here exactly as it reads on the card: the same checks glyph (a
 // spinner while CI runs, green/red when it settles), the same count line, the same link to GitHub.
 // The first cut of this rail drew its own rows with its own icons and threw the CI state away, and
-// the maintainer met a PR he could not click beside a timer wearing a different clock (2026-08-28:
-// "Please just spend a bare minimum amount of time trying to understand visual consistency").
+// the maintainer met a PR he could not click beside a timer wearing a different clock (2026-08-28).
 //
 // The one row the card does not have is a FILE: the same shape (mark · name · status · chevron),
 // opening the file in the page's viewer. The list arrives on the transcript page, derived by the
@@ -44,8 +43,7 @@ import { useAsideRailRows } from "./AsideRail.tsx"
 // alone and twenty-two of them read as twenty-two names from nowhere. The file rows are still the
 // card's own WaitRow, indented through its `indent`.
 //
-// IT REPLACES THE OPS STRIP UNDER THE PROMPT BOX while it is on screen (maintainer 2026-10-02: "it's
-// already showing up in the sidebar to the right"), so it has to carry every row that strip did — or
+// IT REPLACES THE OPS STRIP UNDER THE PROMPT BOX while it is on screen (maintainer 2026-10-02), so it has to carry every row that strip did — or
 // hiding the strip hides the row. Two had been the strip's alone: the files and links the worker SAVED
 // for the human (`thread.links`, the same list the phone's ⋯ sheet calls "Files and links"), and a
 // Codex thread's background execs, which reach the page through its transcript rather than the board's
@@ -166,7 +164,7 @@ function FileRow({ file, name, depth, homeDir, status }: {
   // first frame of its slide instead of a frame or two into it.
   const client = useQueryClient()
   // The status is the file's DIFFSTAT, GitHub-green and GitHub-red — the edit count and the
-  // last-edited clock both came off on review (maintainer 2026-08-31: "hide the 2×…", the age
+  // last-edited clock both came off on review (maintainer 2026-08-31, the age
   // "seems useless to me"). A zero side stays quiet; a file with no counted lines (an
   // unreconstructed apply_patch) carries no status at all rather than a fabricated 0.
   //
@@ -206,7 +204,7 @@ function FileRow({ file, name, depth, homeDir, status }: {
 // A file or link the worker SAVED for the human (`frizzctl link`). The card's row shape again: the
 // label it was saved under is the name, and the full target is the tooltip (a file's home written as
 // `~`, as the edited-files tree writes it). A URL's status is its host, the one thing its label may not
-// say; a FILE has none (maintainer 2026-10-08: "I don't think the file name is super important") — its
+// say; a FILE has none (maintainer 2026-10-08) — its
 // basename restated the label and took the width the label needed to stop wrapping. Never the whole URL
 // or path: the status track is shared by every row in the grid, so one long target there would squeeze
 // every name above it (see WaitGrid's `fit-content(50%)`). A file opens in the page's viewer, a link in
@@ -444,7 +442,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     // old counterpart and plays the enter animation in styles.css (slides in from the right).
     //
     // ANCHORED TO THE TOP whenever it lists anything, the rule the sidebar follows (maintainer
-    // 2026-10-13, of it and the queue column: "Anchor both to the top"; Sidebar.tsx). It was centred in the
+    // 2026-10-13, of it and the queue column; Sidebar.tsx). It was centred in the
     // window, and a centred column turns every height change into a move of everything in it: a
     // background shell starting under a running sub-agent moved the Sub-agents group up 26px, and the
     // shell finishing moved it back (layout sweep, 2026-10-14). Top-anchored, a group coming or going
@@ -464,7 +462,7 @@ export function FocusRail({ thread, centred = false }: { thread: ThreadView; cen
     // where auto margins collapse to zero when there is no room.
     //
     // `centred` is the one-thread pane's: there the maintainer wants the column centred in the
-    // window again, lists included (2026-11-09, "I want it to be vertically centered"), by the same auto
+    // window again, lists included (2026-11-09), by the same auto
     // margins, so a list taller than the window still opens at its top.
     //
     // Keyed on the thread, so another thread's rail opens at its top: the full-screen page moves from one

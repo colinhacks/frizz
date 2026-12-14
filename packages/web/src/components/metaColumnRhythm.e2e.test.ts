@@ -7,7 +7,7 @@ import test from "node:test"
 // its origin.
 //
 // Two invariants, both from the same report (maintainer 2026-08-01, on a column reading `Ran 8 tool
-// calls` / `Thought for 33s` / the shimmer: "All of these labels are way too close together"):
+// calls` / `Thought for 33s` / the shimmer):
 //
 //   1. A QUEUED steer is invisible inline — it is pinned to the bottom of the pane — so it must not end
 //      the activity run it happens to sit inside. It used to, which stranded the calls above it as a

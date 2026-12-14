@@ -17,10 +17,7 @@ import { useBackClosesLayer } from "../lib/backDismiss.ts"
 //
 // The mockup's first attempt put a per-question "Answer" button in the transcript that opened a PAGE
 // rendering every question at once with a single Send at the bottom, and the maintainer took it apart
-// (2026-08-17): "will there be an answer button like that on every question? When you open it up, for
-// some reason it's showing you all of the questions. Seems odd, very odd… I think it's nicer to only
-// show a single question at a time in that pop-up. It'd also be nicer if it slid up from the bottom,
-// the question pane, so it feels more like a modal and less like you are pushing a new page."
+// (2026-08-17)
 //
 // So: one step per question, presented as a modal rather than a place you navigate to. The transcript
 // keeps the questions in view behind it — read-only, in the context that produced them — which is the

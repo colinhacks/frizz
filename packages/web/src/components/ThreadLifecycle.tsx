@@ -116,8 +116,7 @@ export function LifecycleReadout({
 // sending it another message, so the button is always "Mark as done".
 //
 // ON A PINNED THREAD IT ASKS FIRST whether to unpin it too (UnpinAsk), before anything is filed
-// (maintainer 2026-11-24: "When you mark a pinned thread as done, it should show you a pop-up asking you
-// if you want to unpin it"), until the answer is "Leave pinned": the thread remembers that for good
+// (maintainer 2026-11-24), until the answer is "Leave pinned": the thread remembers that for good
 // (ThreadView.leavePinned, written by the completion that carried it), and its later Dones keep the pin
 // without asking, with "Unpin" on offer in the toast (same day: "after somebody says 'leave pinned,' it
 // should remember that forever for that particular thread"). Asking BEFORE the completion keeps the question on the thread it
@@ -289,8 +288,7 @@ export function StateButton({
         // should be filed as done at all (lib/threadLifecycle.ts completionHoldSummary).
         title={hold?.cutOff ? "Mark an unfinished thread done?" : "End this session?"}
         className="w-[390px] max-w-[92vw]"
-        // No Cancel: the × beside the title already closes it (maintainer 2026-11-24: "You don't need
-        // 'Cancel' when the X is right there"). A resting thread whose own sub-agents or shells still run
+        // No Cancel: the × beside the title already closes it (maintainer 2026-11-24). A resting thread whose own sub-agents or shells still run
         // is offered the other real answer, the Snooze menu's "Until activity" park, so it can leave the
         // queue without ending that work. Mark as done stays the default either way: Enter answers the
         // question the title asks, whichever buttons sit beside it.

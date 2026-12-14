@@ -6,8 +6,7 @@ import test from "node:test"
 // *.e2e.test.ts here): start `vite` in packages/web and set FRIZZ_WORKING_TAIL_SPACING_E2E_URL to its
 // origin.
 //
-// The invariant (maintainer 2026-07-31: "there's more space above the working shimmer than there is
-// below the 'Thought for 37 seconds'"): the shimmer is the LIVE member of the quiet meta column, so
+// The invariant (maintainer 2026-07-31): the shimmer is the LIVE member of the quiet meta column, so
 // under a meta tail it joins the same tight 6px run that binds a thought label to the tool bands below
 // it — and it must land at the SAME optical white as a settled meta label sitting in that slot. Prose
 // above it is the control: that boundary keeps the full STEP break.

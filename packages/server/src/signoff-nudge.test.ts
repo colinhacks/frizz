@@ -352,8 +352,7 @@ for (const [what, arrange] of [
 // A QUESTION SIGNS OFF ONLY THE REST IT STANDS AT (2026-10-05, narrowed 2026-10-13): the rest that asked
 // it, or a later one that references it with an `id:`-only ```question fence. From 2026-10-05 a question
 // carried past a human turn or a wake drew its own nudge telling the worker to name it or withdraw it; the
-// maintainer dropped that obligation with the fence ("questions may get registered and never answered, and
-// then they just sort of fade away"), so an old question nobody referenced says nothing about this rest —
+// maintainer dropped that obligation with the fence, so an old question nobody referenced says nothing about this rest —
 // and a rest that says nothing else is an ordinary bare rest, nudged like any other.
 const ASKED_EARLIER = Date.parse("2026-08-11T23:00:00.000Z")
 const LAST_TURN = "2026-08-11T23:59:00.000Z" // a CI wake or a reply, before the rest at 00:00
@@ -622,7 +621,7 @@ for (const [what, rec] of [
 // the RUNTIME'S queue, not frizz's: both left in one tick, 5 ms apart, the worker answered the Goal with
 // a ```done fence, and then read "you rested without a fence" — the supersession check ran at send,
 // before that reply existed — and fenced again. Two Done cards on one thread (`wrong-agent-id-re-fencing`,
-// maintainer: "Redundant Dones"). So now ONE source takes a bare rest: the reminder, which mints first
+// maintainer). So now ONE source takes a bare rest: the reminder, which mints first
 // and already sends a half-finished thread back to the work; the Goal stands down on that rest and takes
 // the bare rests the reminder does not (its cap spent — see the test after next).
 test("a Goal and the reminder are due for one rest: the reminder goes, the Goal stands down, and a fence ends it", async () => {

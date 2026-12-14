@@ -7,7 +7,7 @@ import { AGENT_OUTCOME_VERB } from "./subAgentCompletion.ts"
 // held a live record for the child, and the two disagreed about everything a reader can see. Eight rows
 // of the same kind rendered as: "3m" / "stopped 41m" / "failed 12m" in lowercase sans at three different
 // alphas, then "CANCELLED" in amber petite-caps and "FAILED · 12 SEC" in red petite-caps (maintainer
-// 2026-07-29: "a bizarre mix of font sizes, color saturations, and capitalization"). Two of those pairs
+// 2026-07-29). Two of those pairs
 // were the SAME EVENT twice: a killed child reads "stopped", and a dispatch whose child record aged out
 // reads "cancelled" — same interruption, different word, different colour, different typography.
 //
@@ -99,8 +99,7 @@ export function agentReading(input: AgentReadingInput): AgentReading | null {
   //    so their own terminal timing remains honest and useful.
   //
   //    A PENDING one renders nothing either, and that is the point: this reading may never claim
-  //    liveness (maintainer 2026-08-01, of the spinner that used to live here — "a right-justified
-  //    spinner with the 'running' label that should not show up under any circumstances"). `pending` is
+  //    liveness (maintainer 2026-08-01, of the spinner that used to live here). `pending` is
   //    not evidence a child is alive — the server keeps an Agent launch pending until a task-notification
   //    correlates to it, so a dispatch whose terminal signal never arrived stays pending FOREVER and the
   //    spinner went on advertising a child that had been dead for hours. Liveness is now stated in

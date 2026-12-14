@@ -8,8 +8,7 @@ import type { Page } from "puppeteer"
 //   FRIZZ_QUESTION_PICK_ENTER_E2E_URL=http://127.0.0.1:5235 nub run test packages/web/src/components/questionPickEnter.e2e.test.ts
 const baseUrl = process.env.FRIZZ_QUESTION_PICK_ENTER_E2E_URL
 
-// CLICK AN ANSWER, THEN ENTER: IT SENDS, ALWAYS (lib/pickEnter; maintainer 2026-11-12: "If I click on an
-// answer inside of a question card and then I hit Enter, it should just submit it, always"). A pick parks
+// CLICK AN ANSWER, THEN ENTER: IT SENDS, ALWAYS (lib/pickEnter; maintainer 2026-11-12). A pick parks
 // the focus on the card's options, and that held only while the card stayed mounted: a thread whose
 // transcript lands after its questions draws them at the bottom first and then moves them into the
 // message that asked them, replacing each card, and a pick made before the move left the focus on

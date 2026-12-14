@@ -131,8 +131,7 @@ const undoneCopy = (rejected: string, version: string | undefined) =>
 // its own even with no z-index, so the panel's z-50 ranked only against the sidebar's own contents. The
 // sidebar as a whole paints at z-auto, under every positioned layer the workpane draws after it, so the
 // popover spilled out over the queue and went under each card's sticky z-10 header and under its user
-// bubbles while the card's plain body showed through beside them (maintainer 2026-10-30, on the Console:
-// "Z-index issues"). The sidebar keeps no z-index on purpose (Sidebar.tsx), so the panel leaves it.
+// bubbles while the card's plain body showed through beside them (maintainer 2026-10-30, on the Console). The sidebar keeps no z-index on purpose (Sidebar.tsx), so the panel leaves it.
 // This button renders only on the desktop shell, which the phone shell replaces at 700px; the phone's
 // update lives on its Settings page (MobileUpdateRow in SettingsDrawer.tsx), and its failure card
 // renders inline there (`mobile`), not off this anchor.
@@ -224,8 +223,7 @@ const NOTICE_WIDTH = "w-[min(34rem,calc(100vw-1.5rem))]"
 // Both panels are OPAQUE. Anything anchored here hangs over the sidebar list and the dispatch
 // composer, and a tinted-but-transparent fill let every one of those lines read straight through the
 // text on top of it — the failure message became unreadable exactly when it mattered most
-// (maintainer, 2026-08-01, on a wall of build log over the board: "these translucent error messages
-// look insane"). Same contract as lib/overlaySurface.ts states for portal menus: opaque from the
+// (maintainer, 2026-08-01, on a wall of build log over the board). Same contract as lib/overlaySurface.ts states for portal menus: opaque from the
 // first painted frame.
 const PANEL_SURFACE = "rounded-xl bg-elevated p-3.5 shadow-xl shadow-shadow-ink/45"
 
@@ -944,8 +942,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
   const control = useUpdateRestart()
   const check = useUpdateCheck()
   const news = usePendingNews(control)
-  // ALWAYS DRAWN, whether or not there is anything to install (maintainer 2026-12-04: "The updater icon
-  // should always be visible, even if there's no update required"). Before a supervisor has answered, and
+  // ALWAYS DRAWN, whether or not there is anything to install (maintainer 2026-12-04). Before a supervisor has answered, and
   // where none ever does, it sits grayed as when up to date: `current` holds with no status, so it takes
   // no click and its popover says there is nothing to install. It used to wait for that answer, so it
   // popped into the row a beat after the page and never appeared on a board no launcher serves.

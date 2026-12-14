@@ -55,14 +55,11 @@ export function normalizedToolName(name: string): string {
  *     while still `pending`, plus the blocked `&` job the Bash parser flags `"unknown"`. These used to
  *     fold into the run like any other call, which meant a detached dev server, a CI watcher and a
  *     wait-for-agents poller were all invisible behind `Ran 7 tool calls` — the one class of call whose
- *     whole point is that it is still going after the batch that started it (maintainer 2026-08-01:
- *     "eject background tasks from the tool call collapsing logic. It's important that those show up in
- *     the chat"). ONLY WHILE IT IS GOING, though: once the shell's terminal <task-notification> has
+ *     whole point is that it is still going after the batch that started it (maintainer 2026-08-01). ONLY WHILE IT IS GOING, though: once the shell's terminal <task-notification> has
  *     landed the call is `completed`/`failed`/`cancelled`, the completion wake divider is the visible
  *     record, and the card — which by then draws no mark and reads `done · 20s` exactly like a
  *     foreground Bash — was standing alone between two digests for a reason nothing on it stated
- *     (maintainer 2026-09-12: "why this random uncollapsed bash call??"; 2026-09-13: "Fold it once
- *     finished"). So a finished background op folds back into the run — see finishedBackgroundOp. The
+ *     (maintainer 2026-09-12; 2026-09-13). So a finished background op folds back into the run — see finishedBackgroundOp. The
  *     `"unknown"` job never gets a completion signal, so it keeps its card whatever its status.
  *     An ORPHANED POLL wears the same `"unknown"` and is deliberately NOT here — see orphanedPoll.
  *   • A SendUserFile delivery carrying images — the worker SENDING pictures to the human. The whole
@@ -72,24 +69,20 @@ export function normalizedToolName(name: string): string {
  *     A picture a tool merely RETURNED — an image `Read`, a `take_screenshot`, codex's `view_image` — is
  *     deliberately NOT here. That is the worker looking, not the worker showing, and it folds into the
  *     run like any other call; the human sees a picture only where a worker chose to show it, in a
- *     ```lightbox fence (maintainer 2026-10-03: "we should stop having special rendering where we
- *     display screenshots in the read tool … No images or screenshots are visible unless you make them
- *     visible to the user with the light box"). Until then every such call was lifted out of the digest
- *     and drawn open (2026-08-02: "the screenshots should just be rendered in the chat automatically"),
+ *     ```lightbox fence (maintainer 2026-10-03). Until then every such call was lifted out of the digest
+ *     and drawn open (2026-08-02),
  *     which put every shot a worker took to check its own work in front of the human, wanted or not.
  *
  *   • A SETTLED native ask (`AskUserQuestion` carrying its structured questions, with a result). The
  *     question was ON SCREEN as an answerable card until it settled; folding it into `Ran N tool calls`
  *     is how an unanswered question vanished from the transcript the moment the operator steered past
- *     it (maintainer 2026-08-30: "the questions should continue to render as they were from earlier in
- *     the transcript, even if they weren't answered"). A PENDING ask stays foldable: while it is live,
+ *     it (maintainer 2026-08-30). A PENDING ask stays foldable: while it is live,
  *     the interaction stack owns the answerable copy, and history must not draw it twice.
  *
  * Deliberately NOT here: codex's `list_agents` ("Agents · list live agents"), which is a plain READ of
  * the roster — it starts nothing, addresses nobody, and its whole body is a one-line count, so a model
  * that polls it mid-burst was splitting one batch into `Ran 1 tool call` / a standalone Agents card /
- * `Ran 4 tool calls` (maintainer 2026-07-31: "The agent listing should not be specially handled here.
- * It's a tool call like any other"). Nor a SendUserFile carrying only NON-image files: that renders as a
+ * `Ran 4 tool calls` (maintainer 2026-07-31). Nor a SendUserFile carrying only NON-image files: that renders as a
  * row of openable chips, which the digest's label already describes as well as the card would.
  */
 export function isToolActivityException(tool: Pick<
@@ -138,8 +131,7 @@ export function isSettledAsk(tool: Pick<TranscriptToolCall, "ask" | "status">): 
  * picture breaks that premise on both counts —
  * it is a tall block of arbitrary content, usually a dark screenshot whose own edges land near the
  * frame's, so at the run pitch the next row reads as glued to the bottom of the image rather than as
- * the next statement (maintainer 2026-08-11, on an image `Read` under the live shimmer: "we need better
- * spacing under the screenshots … it's too close"). ChatView.PICTURE_STEP is the answer; this predicate
+ * the next statement (maintainer 2026-08-11, on an image `Read` under the live shimmer). ChatView.PICTURE_STEP is the answer; this predicate
  * is who it applies to.
  */
 export function isPictureTool(tool: Pick<TranscriptToolCall, "sentImages">): boolean {
@@ -230,8 +222,7 @@ function trailingOrdinaryRun(tools: readonly TranscriptToolCall[]): TranscriptTo
 // prose or a dedicated card. A provider can batch an ordinary call and a dispatch into ONE assistant
 // message ([ToolSearch, Agent] between thinking blocks), and all-or-nothing folding left that leading
 // call stranded as its own `Ran 1 tool call` digest directly under the previous run's — two successive
-// one-call digests where the reader sees one unbroken run (maintainer 2026-08-26: "seeing 2 successive
-// uncollapsed tool calls"). Worse, LIVE it did merge — the batch's exception had not landed yet, so the
+// one-call digests where the reader sees one unbroken run (maintainer 2026-08-26). Worse, LIVE it did merge — the batch's exception had not landed yet, so the
 // message was still pure — and then split retroactively when the dispatch block arrived. Returns null
 // when there is nothing to strip, or when no visible block bounds the prefix (that message is pure and
 // the whole-message fold owns it).
@@ -272,7 +263,7 @@ function withoutToolPrefix(message: ChatMessage, prefix: readonly TranscriptTool
 // matches the flat copy. Filtering the flat list by that identity left the run's FIRST call behind in
 // `tools` while `parts` emptied; the renderer, seeing no parts, fell back to the flat list and drew a
 // settled `Ran 1 tool call` directly above a shimmer already counting the same call (maintainer
-// 2026-08-27: "back-to-back tool calls like this are not supposed to happen"). Reproduced on a replayed
+// 2026-08-27). Reproduced on a replayed
 // transcript: every run that OPENS on a pure tool batch — right under the human's ask — paid it, because
 // only a run opened by prose keeps a text part that hides the fallback. So when the message has parts,
 // the flat list is DERIVED from what survives in them; a part-less legacy message filters it directly.
@@ -383,9 +374,7 @@ function settledToolCall(tool: Pick<TranscriptToolCall, "status">): boolean {
  * do with it, which is what the bottom slot's `Thinking…` says (returning undefined is how the caller
  * gets it). Without this the label pinned the last call's gerund across the whole inter-call gap, and a
  * model that spends thirty seconds reasoning over a returned file reads as `Reading foo.ts` that has hung
- * — the tool finished in 18ms (maintainer 2026-08-04: "it seems like a tool call is hanging for a long
- * time, but it's only because the tool call has already completed and the agent is thinking about the
- * results").
+ * — the tool finished in 18ms (maintainer 2026-08-04).
  *
  * ANY, not the newest one specifically: a parallel batch returns out of order, and the newest call
  * settling first must not blank the label while its siblings are still executing. The newest call still
@@ -446,8 +435,7 @@ function newestLandedEntry(entries: readonly ToolActivityMessage[]): ToolActivit
  * last visible block. So the clock belongs to that stretch, not to the turn. It used to count from
  * `thread.lastUserAt`, which on an autonomously-driven thread is the last time a HUMAN spoke — hours back —
  * so a model three calls into a fresh burst was captioned `Ran 3 tool calls` beside `2h 14m` (maintainer
- * 2026-08-08: "does not reflect the amount of time since the start of that block of tool calls. I believe it
- * reflects the total session run time thus far"). The count and the clock now describe the same run.
+ * 2026-08-08). The count and the clock now describe the same run.
  *
  * The newest landed entry supplies it: a live run's own opening batch (`runStartedAt`, which survives the
  * coalescing that walks `at` forward), or otherwise that block's `at` — the prose the model is reasoning past,
@@ -752,8 +740,7 @@ export interface FileWritingTool {
  * How many DISTINCT files a settled run wrote.
  *
  * Creation, deletion and modification all collapse to one "edited" reading — the digest is a one-line
- * recap, not a changelog, and splitting it three ways buys nothing (maintainer 2026-07-31: "no need to
- * be pedantic"). The path comes from the structured `edit` payload where there is one; a codex
+ * recap, not a changelog, and splitting it three ways buys nothing (maintainer 2026-07-31). The path comes from the structured `edit` payload where there is one; a codex
  * apply_patch the server could not reconstruct (a `Delete File`, a multi-file hunk) still arrives named
  * Edit with the file as its `detail`, which is why the name check is the fallback rather than dead code.
  * A Bash `rm`/`mv` is deliberately not inspected — the digest counts file tools, not shell side effects.
@@ -815,9 +802,7 @@ export function settledToolActivityLabel(total: number, editedFiles = 0): string
  *
  * A bare `Thinking…` is true and says nothing about what the turn has already done, while the clock
  * beside it counts the whole TURN — so a model that has run twenty-three calls and paused to reason over
- * the last result reads as a thread that has sat there thinking for ten minutes (maintainer 2026-08-08:
- * "there's a period where it's thinking, and it looks like the thread has just been thinking for like ten
- * minutes"). The run's own count carries that work across the gap, and because the slot alternates
+ * the last result reads as a thread that has sat there thinking for ten minutes (maintainer 2026-08-08). The run's own count carries that work across the gap, and because the slot alternates
  * `Ran 23 tool calls. Thinking…` → the next call's gerund → `Ran 24 tool calls. Thinking…`, the number
  * ticking up is itself the evidence the turn is moving.
  *

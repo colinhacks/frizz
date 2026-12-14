@@ -34,8 +34,7 @@ export interface Prefs {
   // operator who dictates with a system-wide tool and does not want a second microphone in the box
   // (maintainer 2026-10-10, using Wispr Flow).
   dictation: boolean
-  // Long lines in code blocks and Edit diffs wrap (the default, maintainer 2026-10-13: "code blocks
-  // should auto-wrap, just like the prompt box") or keep to one line and scroll their block sideways.
+  // Long lines in code blocks and Edit diffs wrap (the default, maintainer 2026-10-13) or keep to one line and scroll their block sideways.
   // lib/codeWrap.ts mirrors it onto <html>, where the stylesheet reads it.
   wrapCode: boolean
   // MCP servers the operator told the prompt box's plug menu to IGNORE: `<backend>:<server>` → the state
@@ -44,13 +43,11 @@ export interface Prefs {
   // like the rest of this file: it decides what this window draws, not what the agent mounts.
   mcpIgnored: Record<string, string>
   // The most a thread's column grows to when the window has room for it, set in Settings (maintainer
-  // 2026-11-18, closing colinhacks/frizz#77: "There is no value in having the pane be that wide … it just
-  // still has a somewhat opinionated max width"). Three fixed steps, never a dragged width: the px are in
+  // 2026-11-18, closing colinhacks/frizz#77). Three fixed steps, never a dragged width: the px are in
   // lib/fullLayout.ts THREAD_WIDTH_PX. Per browser, because the right width is the screen's.
   threadWidth: ThreadWidth
   // The door to the questions view: the Questions row at the head of the sidebar's list
-  // (components/QuestionsRow.tsx), and the Threads | Questions switch atop a phone's Queue (MobileBoard.tsx). An experiment, so OFF by default (maintainer 2026-12-08: "make the
-  // questions row opt-in for now … I'm not sure if it's gonna be good or not"); the view itself stays at
+  // (components/QuestionsRow.tsx), and the Threads | Questions switch atop a phone's Queue (MobileBoard.tsx). An experiment, so OFF by default (maintainer 2026-12-08); the view itself stays at
   // its address either way.
   questionsRow: boolean
 }

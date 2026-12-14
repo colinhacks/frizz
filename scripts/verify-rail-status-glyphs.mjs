@@ -60,7 +60,7 @@ const UNDER_TEST = "background"
 // is 15px with a 1px border and border-box sizing, so its CONTENT is 13px — an ODD number. Centring an
 // EVEN-sized glyph in it leaves 1.5px a side, the glyph starts on a half pixel, and the rasteriser pushes
 // its ink half a pixel right and down. That is not noise: on a 15px mark it is the whole complaint the
-// maintainer raised ("the heartbeat icon is not optically centered", of that since-removed mark), and no geometry reading shows it —
+// maintainer raised about the old mark, and no geometry reading shows it —
 // getBoundingClientRect on the SVG's paths reports a dead-centred mark either way. An odd size lands on
 // the grid and measures centred, which is why every mark here is 9 or 11 and none is 10.
 // EXEMPT: `done`/`archived` wear the Check at 10 and have shipped that way for months, carrying the same
@@ -110,7 +110,7 @@ try {
   // NOT JUST THE SVGs. This read `[data-rail-glyph] svg` alone until 2026-09-04, so the one mark in the
   // family that is NOT an SVG — the background dot, a bare <span> — was never gated, and it had been
   // shipping at `calc(15px * 0.31)` = 4.65px: the exact defect the rule below describes, in the exact
-  // place the rule was written to prevent it (maintainer: "this is also not perfectly centered"). Any
+  // place the rule was written to prevent it (maintainer). Any
   // mark that stands INSIDE the box is measured now, whatever element draws it.
   // A MARK IS NAMED BY THE FIXTURE'S SLOT, NOT BY ITS KIND. `data-rail-glyph` carries the kind
   // sessionIndicatorKind resolved, and since 2026-09-19 two slots share one: a worker's timer park and the

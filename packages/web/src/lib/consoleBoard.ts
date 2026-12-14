@@ -21,10 +21,9 @@ import { withQueryParam } from "./queryParam.ts"
 //
 // GROUPED BY STATUS, the bands hold every project's rows mixed, each row wearing its project's square,
 // and Snoozed and Done follow Running, as on a project's board. Both are COLLAPSED until opened and then
-// PAGED, BAND_PAGE rows at a time behind "Show more" (maintainer 2026-10-23: "Add both, both collapsed.
-// They'll need pagination"): Done holds every project's history, so it is the longest list on the page.
+// PAGED, BAND_PAGE rows at a time behind "Show more" (maintainer 2026-10-23): Done holds every project's history, so it is the longest list on the page.
 // Open or folded is remembered across reloads (lib/sidebarBands.ts); the page count is not.
-// They were left out until then (2026-10-11: "I don't think those are worth including").
+// They were left out until then (2026-10-11).
 //
 // GROUPED BY PROJECT, each project with anything waiting or running is one block, in the rail's order,
 // its waiting rows first and its running rows after (RUNNING_CAP of them until asked for more). It has no

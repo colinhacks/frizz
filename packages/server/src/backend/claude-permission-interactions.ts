@@ -359,7 +359,7 @@ function askFields(spec: ClaudeAskSpec): InteractionField[] {
       label: singleLine(question.header, 160, `Question ${index + 1}`),
       description: displayText(question.question, 4_000, "Claude asked for a decision."),
       // NOT required: the card offers the same free-text escape a ```question fence does, and an
-      // operator who only types ("neither — do X instead") has answered without picking an option.
+      // operator who only types has answered without picking an option.
       // "at least one of pick/notes" is enforced where the decision is built, not per field.
       required: false,
       secret: false,

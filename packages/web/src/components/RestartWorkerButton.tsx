@@ -42,8 +42,7 @@ import { Tooltip } from "./Tooltip.tsx"
 //
 // NEVER disabled for running sub-agents. It used to be — a restart kills the parent's in-memory
 // children, so the verb greyed itself out until they finished — and that made the one recovery
-// affordance unavailable at exactly the moment it is reached for (maintainer 2026-08-01: "do not
-// disable the button when there are sub-agents running"). See lib/restartWorker.ts.
+// affordance unavailable at exactly the moment it is reached for (maintainer 2026-08-01). See lib/restartWorker.ts.
 export function RestartWorkerButton({ thread }: { thread: ThreadView }) {
   const queryClient = useQueryClient()
   const [busy, setBusy] = useState(false)
@@ -68,13 +67,11 @@ export function RestartWorkerButton({ thread }: { thread: ThreadView }) {
           restartWorker(queryClient, thread.id).finally(() => setBusy(false))
         }}
         // AN ICON IN THE HEADER'S ACTION STRIP, wearing that strip's own chrome (lib/headerIcon.ts) —
-        // never a labelled pill (maintainer, 2026-08-01: "It should just be a simple reload button, a
-        // simple update icon. It doesn't need to be a full button."). The hover fill is what says
+        // never a labelled pill (maintainer, 2026-08-01). The hover fill is what says
         // "control"; an earlier pass shipped this as bare TEXT with no box at all and read as a static
         // label, which is the failure being avoided, not the absence of a border.
         //
-        // IT SAT IN THE LIFECYCLE FOOTER UNTIL 2026-08-26 (maintainer: "the restart worker button
-        // should be at the top. I just realized it shouldn't be along the bottom"), at 24px and
+        // IT SAT IN THE LIFECYCLE FOOTER UNTIL 2026-08-26 (maintainer), at 24px and
         // `text-fg/55` under a hand-measured `INK_TRIM_REFRESH` that collapsed its box onto its ink so
         // one gap could space a strip of pills and bare glyphs alike. None of that came with it: this
         // strip is uniform 28px squares on a flat `gap-0.5`, where every mark carries the same box, so

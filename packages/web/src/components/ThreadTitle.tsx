@@ -7,8 +7,7 @@ import { AiRenameButton } from "./AiRenameButton.tsx"
 // the queue card's header drew it too, from this ONE component, until the card went (2026-11-10). The
 // two had drifted before that: the queue card carried only the refresh mark until 2026-09-13 — its title was a
 // plain div, on the theory that the queue is a triage surface and a manual rename belongs in the
-// drawer — and the maintainer met the asymmetry on the first card they wanted to retitle ("It only
-// lets me rename. I should be able to click on it to retitle it.").
+// drawer — and the maintainer met the asymmetry on the first card they wanted to retitle.
 //
 // The editor is the title's OWN box: the name is a button, the click swaps in an input. What a commit,
 // a cancel and a refusal do is hooks/useThreadRename.ts, shared with the rail row's double-click editor.

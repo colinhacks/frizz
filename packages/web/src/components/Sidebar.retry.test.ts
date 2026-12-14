@@ -86,8 +86,7 @@ test("a HELD row parked by something other than a limit (a user snooze) gets NO 
 })
 
 test("on a STALLED row the Retry verb and the yellow [!] mark always ship together", () => {
-  // THE REPORTED BUG (maintainer 2026-07-23): "the card in the queue has a retry button, but it's not
-  // marked as stalled in the sidebar with the yellow and the exclamation point". The row's mark gated
+  // THE REPORTED BUG (maintainer 2026-07-23). The row's mark gated
   // on the server's `crashed` bit while the Retry verb gated on the process being gone, so an
   // exited-at-rest thread rendered a Retry button beside a calm "At rest" […]. ONE predicate now
   // decides both FOR A STALL — this pins the pairing on the rendered DOM, where the operator actually

@@ -83,8 +83,7 @@ export const COLUMNS_QUERY = `(width >= ${COLUMNS_MIN_PX}px)`
  *   • The FILE-CLICK gate was a separate `1000px` media query, so between 768 and 999 the rail was on
  *     screen while a file click still fell back to the overlay drawer. One number now drives both.
  *
- * A consequence worth knowing, because it is what the maintainer asked after (2026-09-02: "the chat
- * column widths are always the same in both views?"): the board's card and drawer are 720 wide, and so
+ * A consequence worth knowing, because it is what the maintainer asked after (2026-09-02): the board's card and drawer are 720 wide, and so
  * is this column below 1200 and again at 1440+, which makes the fullscreen morph a pure translate at
  * those sizes. Between 1200 and 1440 the 50/50 rule puts this column at 600–719 against the drawer's
  * 720, so the morph rescales by up to 120px there. The two rules cannot both hold at 1200; the
@@ -95,7 +94,7 @@ export const SPLIT_MIN_PX = 1200
 export const SPLIT_QUERY = `(width >= ${SPLIT_MIN_PX}px)`
 
 /**
- * WHERE THE BOARD'S PANE IS THREE COLUMNS (maintainer 2026-11-06, "4C"): the sidebar's minimum 300, the
+ * WHERE THE BOARD'S PANE IS THREE COLUMNS (maintainer 2026-11-06): the sidebar's minimum 300, the
  * thread's 720 and the rail's 340 add up to exactly 1360, so from there on nothing has to be put away to
  * show the rail. The pane measures it on the page beside the project rail, not the window (lib/threadPane.ts
  * has what happens on either side of it). The window's 1360 is where a labeled project rail shows its names.

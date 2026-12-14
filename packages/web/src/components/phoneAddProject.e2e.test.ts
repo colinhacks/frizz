@@ -17,7 +17,7 @@ const baseUrl = process.env.FRIZZ_PHONE_ADD_PROJECT_E2E_URL
 // the computer running Frizz). The phone's Projects page draws the row (on `/`, and from a board's ‹), and on
 // a touch screen it opens the folder browser without asking for the picker (AddProjectDialog
 // useAddProject): a phone is never the computer the panel would open on. A folder is reached by tapping, not
-// by typing its path (maintainer 2026-11-30: "typing out a full path is not a good experience"). The browser
+// by typing its path (maintainer 2026-11-30). The browser
 // opens IN the list, in the projects' place under the row, not as a dialog over the page (2026-12-01), and
 // the row closes it again.
 //

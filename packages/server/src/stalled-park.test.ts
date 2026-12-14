@@ -1,5 +1,4 @@
-// A PARK THAT NOTHING WILL WAKE IS NOT A PARK (reported 2026-10-25: "The snoozed items are often frozen
-// waiting for something that will never happen"). Of fourteen Snoozed threads in one project, five were PR
+// A PARK THAT NOTHING WILL WAKE IS NOT A PARK (reported 2026-10-25). Of fourteen Snoozed threads in one project, five were PR
 // parks with green CI and only the maintainer's merge left, and two were PR parks on red CI their workers had
 // chosen not to fix. The rule (awaiting parkWaitsOnThisSide): a park naming nothing but PRs that wait on this
 // side is not honoured, so the board queues the thread and the scheduler tells the worker why, exactly as it

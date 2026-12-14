@@ -15,8 +15,7 @@
 //      "Google Chrome for Testing.app", which macOS registers as a foreground app before Chrome
 //      demotes itself a few milliseconds later: the Dock opens a gap for a tile and closes it again.
 //      Measured 2026-10-11 with `lsappinfo listen +all forever`: 187 of those in 40 minutes, 25 a
-//      minute at the peak, from a dozen agents taking screenshots (maintainer: "something was
-//      constantly trying to open an item in the dock and failing"). The shell is a bare executable
+//      minute at the peak, from a dozen agents taking screenshots (maintainer). The shell is a bare executable
 //      and registers as background-only from birth.
 //    · It keeps drawing while the display sleeps. New headless stops producing frames then, and every
 //      screenshot and rAF-polled wait hangs (headless-browser skill § 3b); the shell drew 6 of 6 in

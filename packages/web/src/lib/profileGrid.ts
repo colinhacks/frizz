@@ -259,7 +259,7 @@ export function profileGridMorePickEffort(
 }
 
 // The trigger's readout in parts, so the version can be set in the edition ink the menu's model column
-// uses (maintainer 2026-09-25: "make sure that the version numbers show up with the light gray" in both
+// uses (maintainer 2026-09-25 in both
 // composers' prompt boxes). `edition` is present only when it is the literal tail of the model label.
 export interface ProfileGridDisplayParts {
   name: string

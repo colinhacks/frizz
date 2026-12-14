@@ -121,8 +121,7 @@ function recheckBroken(paths: string[], project: string | undefined, found: (pat
 // usual ~700px that is ~180px, which lays 2 shots as one row, 4 as two rows of 2 and 6 as two rows of 3.
 const targetRowHeight = (width: number) => clamp(width / 4, 112, 180)
 
-// A GALLERY WHOSE ROWS WOULD BE THUMBNAILS IS A STRIP INSTEAD (2026-12-04: "I also find the layout for
-// multiple assets weird … a horizontal carousel would be better on mobile"). At a phone's ~330px a pair of
+// A GALLERY WHOSE ROWS WOULD BE THUMBNAILS IS A STRIP INSTEAD (2026-12-04). At a phone's ~330px a pair of
 // desktop shots tiled as one row 105px tall, and four mixed captures as one row 60px tall: every picture
 // there, too small to read, with nothing to say so. Below this row height the gallery lays its pictures
 // out one beside the next at a readable size and scrolls sideways, snapping to each, with the next one
@@ -1252,7 +1251,7 @@ function ViewerVideo({ image, view, reserve, videoRef }: { image: LightboxImage;
 // closes with — the same hover edge and the same immediate tooltip. They were a family of their own
 // until 2026-10-11 (16px and 18px glyphs on a pinned 1.5px pen in 36px squares, trimmed to 16px of ink
 // apart), which a reader coming off a queue card met as a second, larger and heavier icon set
-// (maintainer: "We need to have consistent visual language").
+// (maintainer).
 //
 // Only the TONES are spelled here, because the viewer is near-black in both themes and the strip's are
 // theme tokens. They are the dark palette's, moved onto black: at rest `muted` less the `panel` it sits

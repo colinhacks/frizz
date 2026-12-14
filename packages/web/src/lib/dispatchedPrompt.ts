@@ -7,8 +7,7 @@ import { messagePresentationText } from "./messagePresentation.ts"
 // A dispatch answers once the worker's process is up, and the thread opens then (lib/openStartedThread).
 // The human's message reaches the transcript only after that: the session writes it to its file when its
 // first turn starts, and the tailer folds it a beat later. Until 2026-11-17 the thread view said
-// "Session starting…" over an empty column for all of it (maintainer: "it should be totally trivial for
-// you just to show the message that the user just sent at the top, followed by the thinking shimmer").
+// "Session starting…" over an empty column for all of it (maintainer).
 //
 // So the tab that sent the prompt keeps it, keyed by the id the board shows the thread under
 // (pendingDispatch dispatchedThreadId), and the thread view draws it as the transcript's first message

@@ -12,9 +12,8 @@ import { ALLDONE_SENTINEL, DEFAULT_RECURRING_PROMPT, SetOwnThreadRecurringPrompt
 // that is needed from the human"). It used to read as two equal branches — keep going, or ask — which is
 // not what a delivery that lands on an ALREADY-STOPPED thread is for.
 //
-// MAINTAINER-AUTHORED, VERBATIM (2026-08-24: "when did this get so fcking wordy?"). The text had grown
-// to 92 words of guards; the maintainer replaced it with their own wording and said "Use my suggestion
-// verbatim", so the pin is byte equality — any drift is someone editing the maintainer's own words. The
+// The August 2026 revision cut the reminder down from 92 words.
+// Pin the approved short version so it cannot accumulate more instructions. The
 // guards it dropped (the task is the ceiling, a write-up is an ending) live in the worker contract and
 // the fence-less-rest nudge; see the comment on DEFAULT_RECURRING_PROMPT for the history and the
 // incident that put them here.
@@ -198,8 +197,7 @@ test("a pre-2026-08-16 worker's `start` still parses, and the hold is dropped ra
 // A broker-run worker is given no clock at all, so an answer arriving after four hours is
 // indistinguishable from one arriving after four seconds — and it will resume on a stale premise, re-run
 // a build whose result has gone cold, or re-park on a shell that finished while nobody was reading
-// (maintainer 2026-08-19: "when the user responds to a message after an hour of silence… is there a
-// reason why we can't inject some temporal information in that scenario?").
+// (maintainer 2026-08-19).
 test("a human reply after a long gap carries the gap; a fast one carries nothing", () => {
   const spoke = "2026-08-19T06:00:00.000Z"
   const at = (mins: number) => Date.parse(spoke) + mins * 60_000

@@ -29,7 +29,7 @@ test("a repo with NO REMOTE is LOCAL and carries its directory name", () => {
   // `projectLabel` falls back to the directory basename when there is no origin remote, and this used
   // to fold into "unavailable" — which draws the cold placeholder. No keyframe was ever going to
   // resolve it into an owner/repo, so that skeleton stayed up for the life of the session (maintainer
-  // 2026-08-19: "it just shows a skeleton forever"). It is a settled ANSWER, not a pending one.
+  // 2026-08-19). It is a settled ANSWER, not a pending one.
   assert.deepEqual(projectIdentity(board("scratch-pad")), { state: "local", name: "scratch-pad" })
   // It still refuses to GUESS an owner: there is a name, and no owner/repo anywhere in the result.
   assert.deepEqual(projectIdentity(board("scratch-pad")), { state: "local", name: "scratch-pad" })

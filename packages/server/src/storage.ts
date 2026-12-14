@@ -95,8 +95,7 @@ export interface SessionRow {
   // ensureStorageSchema and kept in the table DDL for schema compatibility.
   console_pinned_at?: string | null
   // When the human answered "Leave pinned" to Mark as done's pin question (null/absent = never). Once
-  // set, Done on this thread keeps its pin without asking, for good (maintainer 2026-11-24: "after
-  // somebody says 'leave pinned,' it should remember that forever for that particular thread").
+  // set, Done on this thread keeps its pin without asking, for good (maintainer 2026-11-24).
   // Written by completeThread alone, and nothing clears it: an unpin and a later re-pin keep it too.
   leave_pinned_at?: string | null
   // The thread's LABELS (shared thread-labels.ts), a JSON array of folded names, alphabetical (null/absent =
@@ -482,8 +481,7 @@ export interface ThreadTimerRow {
  *  armed and reports repeatedly — CI turning green or red or being held for an approval, every later
  *  review or comment, and since 2026-09-04 the PR's own state moving (a label, a conflict, a review
  *  request) — until the worker drops it or the PR merges. The cursor below carries the baseline for all
- *  of them. That is the whole ask (maintainer 2026-08-14: "it should get
- *  notified when CI either succeeds or failed and on follow-up reviews and comments"), and it is why the
+ *  of them. That is the whole ask (maintainer 2026-08-14), and it is why the
  *  row carries a CURSOR rather than a settled flag: the question is never "has it happened" but "has
  *  anything happened since I last said so". */
 export interface PrWatchRow {

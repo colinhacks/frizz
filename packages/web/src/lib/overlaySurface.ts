@@ -9,8 +9,7 @@ import { Z_POPOVER, Z_SELECT, Z_SELECT_IN_POPOVER } from "./layers.ts"
 export const OPAQUE_SURFACE_BASE =
   "isolate bg-elevated opacity-100 border border-border shadow-2xl shadow-overlay-shadow"
 
-// NO PANEL IS AS WIDE AS THE BOX IT OPENS OFF (maintainer 2026-11-06: "There should be no full-width
-// popovers like that. There should always be some fraction of the full width of the card"). The Goal panel
+// NO PANEL IS AS WIDE AS THE BOX IT OPENS OFF (maintainer 2026-11-06). The Goal panel
 // and the skills menu both took the prompt box's exact span until then, which on a 720px card is every
 // time, and a panel that lands on both edges of the box reads as a second box stacked on the first rather
 // than something opened from one control in it. A panel takes this share of the box at most, up to

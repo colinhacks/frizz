@@ -39,8 +39,7 @@ export { displayTitle, readableMachineTitle, SPINNING_UP_TITLE, titleIsProvision
 // `lastAssistantAt`), or for a turn in flight its newest real user interaction (`lastUserAt`, which the
 // server derives to EXCLUDE tool_results, else spawn time). Not `lastActivityAt`: a background sub-agent's
 // completion notice and tool_results bump that, and keying on it let a CHILD finishing reshuffle the
-// parent (maintainer 2026-07-16: "it should just be based on when the agent rested … user turns don't
-// actually factor in"). A thread RESTING with live work is at rest, so the in-flight test is the turn's,
+// parent (maintainer 2026-07-16). A thread RESTING with live work is at rest, so the in-flight test is the turn's,
 // not `isActivelyRunning` (2026-11-05: A resumed thread read 35m and sorted from 15 hours earlier).
 // It lives in @frizz/shared since 2026-12-04, with `doneAt`, so the server's Done window (a board's
 // newest Done threads, BoardSnapshot.olderDone) sorts by exactly the key the Done band does.
@@ -86,8 +85,7 @@ export function orderByInteraction(threads: readonly ThreadView[]): ThreadView[]
   return byKey(threads, lastActiveAt, -1)
 }
 
-// THE RUNNING BAND: the thread that most recently switched INTO it first (maintainer 2026-10-23: "The
-// most recent agent to switch back into the running status should be at the top of running"). The key
+// THE RUNNING BAND: the thread that most recently switched INTO it first (maintainer 2026-10-23). The key
 // is `runningSince`, which the server stamps on the first board build that finds the thread in the band
 // and keeps until it leaves (board.ts stampRunningSince) — so a row moves when it ENTERS the band and
 // never while it is in it: not on a working rest, a mid-turn message or a child returning. A row with
@@ -125,13 +123,12 @@ function byKey(threads: readonly ThreadView[], key: (t: ThreadView) => number, d
 // The queue is a SINGLE strictly time-ordered list — no priority band. Every waiting card orders by
 // DIRECTION (a per-browser view preference — see lib/prefs.ts) alone, so the visible "oldest first"
 // rule is literally true across every card, attention and passive alike (maintainer 2026-07-21:
-// removed the hidden hard-attention band — "too confusing"; a fresh crash/permission-prompt no longer
+// removed the hidden hard-attention band; a fresh crash/permission-prompt no longer
 // floats above an older done card):
 //   • FIFO (default): the thread gone LONGEST without activity surfaces first (oldest lastActiveAt =
 //     ascending), so answering it sends it to the BACK of the line and the next-oldest rises — the
 //     human cycles through every waiting item instead of endlessly re-triaging whatever rested most
-//     recently (maintainer 2026-07-15: "first in first out is a better system… you are not constantly
-//     cycling through all of the tasks").
+//     recently (maintainer 2026-07-15).
 //   • LIFO: the most-recently-active first (descending) — the older last-in-first-out feel.
 // lastActiveAt keys off when an AT-REST thread came to rest (matching its "Last active" label) and off
 // the stable user-interaction time for a running row, so agent tool churn never reorders a card.
@@ -175,8 +172,7 @@ export function externalThreads(threads: readonly ThreadView[]): ThreadView[] {
 
 // ── SIDEBAR SECTIONS (session-first) ───────────────────────────────────────────────────────────────
 // THE VOCABULARY, because the `"active"` key below does NOT mean what the maintainer means by Active
-// (2026-08-05: "when I say active, I'm only referring to the things that are currently spinning; the
-// things beneath that I would refer to as rested, or just items in the queue"). Written out in full in
+// (2026-08-05). Written out in full in
 // ARCHITECTURE.md § Board nomenclature; the short form, top of the rail to the bottom:
 //   RESTED   — the cue: the same set as "the queue", exactly one row per card. It sits DIRECTLY UNDER
 //              THE PROMPT BOX (maintainer 2026-08-08) — what is waiting on the human is what the human
@@ -270,8 +266,7 @@ export function parkedAwaitingHint(_hints: readonly AwaitingHint[], _nowMs = Dat
 
 // A QUEUE HANDOFF THAT HAS ALREADY COME TO REST: the server queued it (`needsYou`) and the thread's
 // OWN turn is over (turn-idle/exited). It must not make the PARENT's rail mark claim motion the parent
-// does not have (maintainer 2026-07-27: "when an agent comes to rest and shows up in the queue, it
-// should get the ellipsis indicator in the sidebar, even though its sub-agents are still spinning").
+// does not have (maintainer 2026-07-27).
 // The children keep their own spinners on their own indented rows (Sidebar SubAgentRows → ChildOpRow);
 // the parent's indicator speaks for the parent. A queued row therefore sits in the rested band AND
 // reads as rested.
@@ -295,20 +290,15 @@ function restedQueueHandoff(t: ThreadView): boolean {
 // RESTING ON BACKGROUND WORK, AND NOTHING ELSE: the thread's own turn is OVER (turn-idle) and the only
 // thing it still has out is something it launched or parked on — a background shell/Monitor, or (since
 // 2026-08-13) a PR watcher. That earns its own mark — the pulsing blue dot in the rail's rounded box
-// (maintainer 2026-08-01: "if a thread has rested but it still has background work going, like
-// background shells, we should keep it in the actively running rail, but we should stop the spinner and
-// put a pulsing blue dot in the middle of the rounded circle shape").
+// (maintainer 2026-08-01).
 //
-// The MARK outlived the band. Since 2026-08-04 such a thread carries a queue card again (maintainer:
-// "if a thread has rested and the only thing remaining is background shells, we should put it into the
-// queue"), so `needsYou` drops its row below the rule into the rested band — and the dot stays, because
+// The MARK outlived the band. Since 2026-08-04 such a thread carries a queue card again (maintainer), so `needsYou` drops its row below the rule into the rested band — and the dot stays, because
 // it is the one thing that tells that row apart from an ordinary bare rest at a glance. Snoozing the
 // card parks it in the dimmed Snoozed band (isSnoozed reads `bgSnoozed`). Until 2026-08-28 the snooze
 // sent it back to the running band with the same dot — "still alive, no longer asking" — and the
 // maintainer read that as a row the snooze had not touched at all.
 //
-// A LIVE SUB-AGENT IS DELIBERATELY EXCLUDED (maintainer, same day: "this should not show up if there
-// are sub-agents"), and the two are genuinely different states rather than two flavours of one. A
+// A LIVE SUB-AGENT IS DELIBERATELY EXCLUDED (maintainer, same day), and the two are genuinely different states rather than two flavours of one. A
 // dispatched child is work the parent is WAITING ON: its return re-invokes the parent within seconds,
 // so the thread is mid-flight in substance even though its own turn ended, and the spinner tells the
 // truth. A background shell is DETACHED — the worker launched it and moved on, and 26% of real launches
@@ -348,8 +338,7 @@ function workingOnChildThread(t: ThreadView): boolean {
 // with green CI").
 //
 // So the dot needs motion, and this is the SAME rule the band already draws server-side — CI still
-// running holds the thread out of the queue (board.heldByRunningChecks, maintainer 2026-08-14: "only if
-// CI has failed or completed successfully should it show up back in the queue"). The mark simply never
+// running holds the thread out of the queue (board.heldByRunningChecks, maintainer 2026-08-14). The mark simply never
 // got it, so the two disagreed about one thread: banded as a handoff, marked as live work.
 //
 // ANY watched PR still running counts, where the band's excusal needs ALL of them. The two questions are
@@ -367,8 +356,7 @@ function restingOnLiveBackgroundWork(t: ThreadView): boolean {
   // timer as motion "the same way running CI is" — a wake with a known instant — so a QUEUED rest on a
   // timer wore the shell's blue dot, the mark for "something it launched is still running". Nothing is
   // running behind a timer; the clock is. The maintainer read the dot as a claim of live work
-  // (2026-09-07: "an item in the queue that's awaiting a timer should show up with the hourglass icon in
-  // the sidebar, not with the flashing blue dot"), so the timer wait is now its own kind — awaitingTimerWatch,
+  // (2026-09-07), so the timer wait is now its own kind — awaitingTimerWatch,
   // resolved ABOVE this predicate in sessionIndicatorKind — and this one is back to what its name says:
   // a shell that is still running, or CI that is. A settled watcher — passing, failing, no checks at all,
   // closed, or never polled — is not motion, and falls through to the at-rest ellipsis.
@@ -411,9 +399,7 @@ export function restIsWorking(t: Pick<ThreadView, "waitStatus" | "runtime">): bo
  *  direct child is running. The thread still resolves to `working` (the child's return re-invokes it, so
  *  the motion is real and the row keeps its place in the Running band), but since 2026-09-20 the mark
  *  inside the spinner is the ELLIPSIS rather than an empty box: the parent itself is at rest, and the
- *  children carry their own spinners on their own indented rows (maintainer 2026-09-19: "the three
- *  ellipses for the top-level parent agent with the spinner, and then the sub-agents can have their own
- *  spinners"). A parent whose OWN turn is running keeps the empty spinner even with children out. */
+ *  children carry their own spinners on their own indented rows (maintainer 2026-09-19). A parent whose OWN turn is running keeps the empty spinner even with children out. */
 export function restingOnSubAgents(t: ThreadView): boolean {
   return t.runtime === "turn-idle" && hasLiveSubAgents(t)
 }
@@ -423,8 +409,7 @@ export function restingOnSubAgents(t: ThreadView): boolean {
  *  sessionIndicatorKind deliberately resolves this to `working`, and the server keeps it out of the queue
  *  until it rests, so before 2026-10-08 the ask was visible only to someone who opened the thread: the
  *  rail drew the plain spinner for the whole stretch the worker spent on work that did not depend on the
- *  answer (reported 2026-10-08: "There were questions I could answer to influence the agent but it
- *  looks like it is still working on other things in the bg"). The `working` arm now draws the "?"
+ *  answer (reported 2026-10-08). The `working` arm now draws the "?"
  *  INSIDE the spinner — the motion is real and the band does not change, only the mark inside it says
  *  that an answer would steer the work. Outranks the sub-agent ellipsis: the ask is what the human can act on. */
 export function workingWithOpenQuestion(t: ThreadView): boolean {
@@ -439,8 +424,7 @@ export function workingWithOpenQuestion(t: ThreadView): boolean {
  *  watched PR with CI still running drew the shell's blue dot (restingOnLiveBackgroundWork below counts
  *  running checks as motion), and one whose checks had SETTLED fell all the way through to the bare-rest
  *  ellipsis. So the rail drew three different marks for one state, and the only one that named the state
- *  was the one behind a park (maintainer 2026-09-04: "it's kind of weird that this only shows up on a
- *  snoozed card … the GitHub icon should show up anytime that an agent is awaiting a PR").
+ *  was the one behind a park (maintainer 2026-09-04).
  *
  *  THE REGISTERED WATCH IS THE PRIMARY SIGNAL, not the fence. `frizzctl watch-pr` creates the row
  *  the scheduler actually polls, and it is what survives a compaction and a restart; the `prs:` fence
@@ -484,8 +468,7 @@ export function waitNamesPr(t: Pick<ThreadView, "watches" | "lastFence">): boole
  *  waits sit in the Rested band rather than in Snoozed — and there the row wore the shell's blue dot,
  *  because restingOnLiveBackgroundWork counted an armed timer as motion. The dot is the rail's word for
  *  "a process it launched is still running", and nothing is running behind a timer; the maintainer read
- *  it as exactly that claim (2026-09-07: "an item in the queue that's awaiting a timer should show up
- *  with the hourglass icon in the sidebar, not with the flashing blue dot"). The hourglass is the mark
+ *  it as exactly that claim (2026-09-07). The hourglass is the mark
  *  the rail already uses for "parked on the clock" — the Snoozed band's park, the limit kill's accent
  *  twin — so a queued timer wait joins that family instead of the shell's.
  *
@@ -523,8 +506,7 @@ export function awaitingMonitor(t: Pick<ThreadView, "runtime" | "watches">): boo
 export type SessionIndicatorKind = "archived" | "needs-input" | "working" | "background" | "pr" | "monitor" | "timer" | "done" | "stalled" | "limit" | "network" | "snoozed" | "rest"
 
 // NO RAIL MARK FOR AN ARMED STOP HOOK, and the reason is worth keeping because one shipped briefly
-// (2026-08-02, removed the same day — maintainer: "the whole point of a stop hook is that it means the
-// agent never stops, so it should always just be loading").
+// (2026-08-02, removed the same day — maintainer).
 //
 // The rail's marks are mutually exclusive and `working` outranks everything below it, so a mark for
 // "this thread has a hook" could only ever render in the gap where the thread is at REST — and a live
@@ -545,8 +527,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // concrete ask, permission prompt, or crash". Only the MARK disagreed, and the disagreement was
   // visible: a snoozed thread carrying an unanswered ```question sat in the dimmed Snoozed band wearing
   // the [?] of a queue member while the server had dequeued it, so NOTHING anywhere drew the question the
-  // mark advertised (maintainer 2026-08-31: "marked as a question status, but there is no question
-  // rendering"). Measured on this machine that day: 3 of the 37 threads the rail marked [?] had no card
+  // mark advertised (maintainer 2026-08-31). Measured on this machine that day: 3 of the 37 threads the rail marked [?] had no card
   // on any surface, on three different projects, and all three were user-snoozed with a pending ask.
   // Gated on isSnoozed so its carve-outs still hold — a running turn and a live sub-agent keep their
   // spinner, because motion is a fact about the process that a park does not change — and on
@@ -641,9 +622,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // it stopped; a worker that exited at BARE REST — no done fence, turn not in flight — is just as
   // dead and just as unable to move without a nudge, so it earns the same [!] mark. Gating the mark on
   // `crashed` while the Retry verb gated on the process being gone is precisely what let the queue
-  // card and the rail row disagree about ONE thread (maintainer 2026-07-23: "the card in the queue has
-  // a retry button, but it's not marked as stalled in the sidebar with the yellow and the exclamation
-  // point"). The tooltip still names the distinction; the glyph and the verb no longer care about it.
+  // card and the rail row disagree about ONE thread (maintainer 2026-07-23). The tooltip still names the distinction; the glyph and the verb no longer care about it.
   // Every branch ABOVE wins first, so an archived / needs-input / working / held / done-fenced row
   // keeps its own better-suited mark and affordance even when its process happens to be gone.
   if (canRetry(t)) return "stalled"

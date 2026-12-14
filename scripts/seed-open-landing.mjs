@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// Seed an adhoc stack with the threads that say where a thread OPENS (maintainer 2026-11-18: "you should
-// not be auto-scrolled to the bottom. You should be auto-scrolled to a place where you can see the most
-// recent user steer, and then it shows all of the stuff that was collapsed. Then it shows the start of the
-// thread's sign-off messages").
+// Seed an adhoc stack with the threads that say where a thread OPENS (maintainer 2026-11-18).
 //
 // Every long thread carries the same shape: five earlier stretches the human typed past, then the newest
 // one — the human's steer, the worker's first words, a long run of work the fold hides, a long sign-off, a

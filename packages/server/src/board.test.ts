@@ -597,8 +597,7 @@ test("deriveNeedsYou: every owned bare rest queues; a live SUB-AGENT excuses it,
   // The excusal is bounded by the tailer's staleness ceiling: only "running" holds, so a child whose
   // completion signal was lost stops excusing its parent rather than burying it.
   assert.equal(deriveNeedsYou(row({ seen_at: null, rested_at: T0 }), tele({ subAgents: [{ label: "c", startedAt: T0, state: "stale", id: "a1" }], lastActivityAt: LATER }), "turn-idle"), true, "a stale child no longer excuses")
-  // A live background SHELL does NOT excuse the rest (maintainer 2026-08-04: "if a thread has rested and
-  // the only thing remaining is background shells, we should put it into the queue"). Shells were briefly
+  // A live background SHELL does NOT excuse the rest (maintainer 2026-08-04). Shells were briefly
   // excused on the sub-agent's terms (2026-08-01) and this is the reversal: a detached shell — 26% of
   // real launches are servers that never exit, and there is no staleness clock to bound the excusal —
   // leaves a thread that has finished its turn in every sense the operator cares about, so it is a
@@ -633,8 +632,7 @@ test("deriveNeedsYou: a live sub-agent excuses the rest only while the worker de
 
 // THE EVENT-SNOOZE, WHICH THE SHELL-ONLY REST PUT BACK IN REACH. It hides the awaiting-background QUEUE
 // CARD until the parent comes to a NEW rest — the exact promise the button's caption makes to the human
-// (maintainer 2026-08-04: "remove the item from the queue until one of the background shells completes,
-// in which case the agent will resume automatically"). It was stranded for three days while a shell-only
+// (maintainer 2026-08-04). It was stranded for three days while a shell-only
 // rest had no queue card to snooze; the whole mechanism — RPC, column, branch — survived intact, which is
 // why re-queueing shells needed nothing new.
 test("deriveNeedsYou: the event-snooze parks a shell-only rest for exactly the current rest", () => {
@@ -1671,9 +1669,7 @@ test("an external row is named by its harness, else by the turn the conversation
   }
 })
 
-// The band's ONE selection rule, and the reason it exists (maintainer 2026-08-19): "they should only
-// be showing the rested ones because if something is currently running, then presumably the user
-// already has that open in Claude Code." A spinning terminal session is one the human is watching in
+// The band's ONE selection rule, and the reason it exists (maintainer 2026-08-19). A spinning terminal session is one the human is watching in
 // the window it belongs to; listing it here would be noise, and clicking into it would invite two
 // drivers on one transcript.
 test("the External band lists only RESTED foreign sessions, and drops one the moment its turn starts", async () => {
@@ -2056,8 +2052,7 @@ test("board carries the live tool and the handoff's first line from the tailer o
 // ---- fenceWatchViews ----
 //
 // The strip under the prompt box lists what this thread has OUT — the same place its sub-agents and
-// background shells are listed (maintainer 2026-08-13: "showing the active watchers underneath the
-// prompt box, similar to how subagents work"). Its two kinds come from two different places, and that
+// background shells are listed (maintainer 2026-08-13). Its two kinds come from two different places, and that
 // split is the thing to hold on to:
 //
 //   • a GITHUB row is one REGISTERED PR watcher (`mcp__frizz__watch_pr`). It stands whether or not the
@@ -2179,8 +2174,7 @@ test("an armed command watch gets a row carrying its command, cadence and last c
 // resting card's own live-agent group and the strip under the prompt box, both read straight off
 // `subAgents` and neither needing a declaration — so an agent hint listed the same child a SECOND time
 // under "Background shells", named by its raw `toolu_…` id because no shell exists behind it to resolve
-// a name from (maintainer 2026-08-26: "why are these background shells showing up in the awaiting block
-// but not underneath the prompt box"). Introduced by the `watch:` → `shells:`/`agents:` cutover
+// a name from (maintainer 2026-08-26). Introduced by the `watch:` → `shells:`/`agents:` cutover
 // (5e0baf54), which widened the filter to both new kinds while the push stayed one kind.
 const LIVE_SHELL = { label: "gh run watch 1842", startedAt: FENCE_AT, state: "running" as const, id: "toolu_shell", taskId: "bzvtnt3ig" }
 const LIVE_AGENT = { label: "Auditing token overhead", startedAt: FENCE_AT, state: "running" as const, id: "toolu_agent" }
@@ -2317,8 +2311,7 @@ test("a registered park excuses the thread from the queue and still states itsel
 // ---- LIMIT FAULTS QUEUE (2026-08-31) ----
 //
 // A usage-limit kill is a HARD queue member, like the crash net: it was a queue EXCUSAL until a quota
-// limit killed a whole fleet and every thread showed up calmly Snoozed (maintainer: "they should have
-// shown up in the queue, right, as blocked threads, as threads that had failed in some way").
+// limit killed a whole fleet and every thread showed up calmly Snoozed (maintainer).
 const LIMIT_PAUSE = { backend: "claude", window: "session", at: new Date(NOW - 60_000).toISOString(), autoResume: true } as const
 
 test("deriveNeedsYou: a limit fault queues — auto-resume promised or not", () => {

@@ -124,8 +124,7 @@ test("the empty-message predicates take the settled case", () => {
   assert.match(code, /\(m\.fenceRefused \|\| restingCardShown \|\| !\(settledFenceDraws\(s\.hints\) \|\| signOffFenceDraws\(m, s\)\)\)/)
 })
 
-// A FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08: "if there are questions that are
-// getting rendered, we don't even need to bother rendering the awaiting card"). Its prose stays as the
+// A FENCE THAT NAMES QUESTIONS DRAWS NO CARD (maintainer 2026-10-08). Its prose stays as the
 // message's own text, and the branch sits before the card push so no slot is spent on a card.
 test("a fence that names questions renders its prose and no card", () => {
   const render = renderText()
@@ -135,8 +134,7 @@ test("a fence that names questions renders its prose and no card", () => {
   assert.match(render.slice(branch), /^[^]*?const prose = awaitingProseBlock\(fseg\.body\)\n\s*if \(prose\) push\(<ProseHtml [^\n]*\/>\)\n\s*continue/)
 })
 
-// A FENCE THAT STATES NOTHING DRAWS NOTHING (maintainer 2026-11-29: "The waiting for an external update
-// thing should show up a lot less"). `status: needs_input` alone is the contract's own rest once the handoff
+// A FENCE THAT STATES NOTHING DRAWS NOTHING (maintainer 2026-11-29). `status: needs_input` alone is the contract's own rest once the handoff
 // is written above the fence or a question is open, and it drew a heading over "Waiting for an external
 // update." — every such card on the boards that day. Skipped before the card push, as the questions case is.
 test("a fence that states nothing draws no card", () => {
@@ -147,8 +145,7 @@ test("a fence that states nothing draws no card", () => {
   assert.ok(branch < render.indexOf("<FenceCard"), "…and before the card push, so no slot is spent on it")
 })
 
-// A SETTLED STEPS FENCE KEEPS ITS CARD (2026-10-08, maintainer: "We need to continue showing the to do
-// instructions even after they are complete & the thread has moved on"). Drawn with NO thread, so it
+// A SETTLED STEPS FENCE KEEPS ITS CARD (2026-10-08, maintainer). Drawn with NO thread, so it
 // carries no live rows and no Done; settledSteps.e2e.test.ts drives it in the real drawer.
 test("a settled fence that handed the human steps keeps its card, with no thread behind it", () => {
   const render = renderText()
@@ -160,8 +157,7 @@ test("a settled fence that handed the human steps keeps its card, with no thread
   assert.match(source, /function settledFenceDraws\(hints: readonly AwaitingHint\[\]\): boolean \{\n\s*return awaitingSteps\(hints\)\.length > 0\n\}/)
 })
 
-// THE NEWEST SIGN-OFF KEEPS ITS CARD (2026-11-06, maintainer: "make sure that at least the most recent
-// sign-off block is made visible"). A hand-off followed by quiet parks on PR reviews went with the settled
+// THE NEWEST SIGN-OFF KEEPS ITS CARD (2026-11-06, maintainer). A hand-off followed by quiet parks on PR reviews went with the settled
 // fences. Drawn with no thread, like the steps card, and only on the message the surface marked
 // (ChatMessage.keptSignOff, ThreadSurface useKeptSignOffs); a fence naming questions keeps only its
 // prose, as it does live, and so does an earlier sign-off, whose wait is over. The emptiness predicates read the same mark, so the spacer walk sees the row
@@ -205,7 +201,7 @@ test("every transcript surface cuts staleness at the same index", () => {
   assert.match(helper, /new WeakSet<ChatMessage>\(\)/, "it keys on the message object the entry holds")
   assert.match(helper, /entry\.messageIndex < awaitingCut && entry\.messageIndex !== heldIdx/, "…cut at the same index the renderer uses, sparing the same held handoff")
   // NO AWAITING CARD WHILE THE THREAD RUNS (maintainer 2026-09-24, on a screenshot of a park card above a
-  // spinning worker: "When the agent is running, an awaiting card should never be shown at all"). The cut
+  // spinning worker). The cut
   // sits past every message while running, so each fence in the window is stale; at rest it is the last
   // assistant message, which the resting card at the tail keys on too. This replaced the 2026-08-28 rule
   // that kept the card at the last REST while the worker ran past it (lib/restAnchor, deleted with it).
@@ -247,8 +243,7 @@ test("the awaiting fence renders the resting card itself, not a second card besi
   // THE FENCE IS PASSED IN, not read off the thread: the board holds `lastFence` only while the fence is
   // the worker's last word, and the tailer clears it on the very user record that bumps the thread — so a
   // card reading the thread alone lost the shell row at the bump while the PR and timer rows (rows in
-  // their own registries) survived (maintainer 2026-08-28: "it hides the background shell for some
-  // reason").
+  // their own registries) survived (maintainer 2026-08-28).
   assert.match(code, /return <AwaitingBackgroundCard thread=\{fenceThread\} fence=\{\{ body, hints \}\} \/>/, "the resting card itself, stating this fence")
   // Nothing about the awaiting card may be built HERE — a heading, a glyph, a prose call, a chip. Every
   // one of those was a place the two cards could disagree, and one of them is how each difference got in.

@@ -32,8 +32,7 @@ const toRadix = (v: string) => (v === "" ? EMPTY : v)
 const fromRadix = (v: string) => (v === EMPTY ? "" : v)
 
 // `ghost` (default): borderless, a hover filling it — the quiet inline row under the new-thread composer.
-// No variant changes its BORDER on hover or open, only its fill (maintainer 2026-10-29: "No borders
-// ever, just a background color change"); `ghost` drew a hairline on hover until then.
+// No variant changes its BORDER on hover or open, only its fill (maintainer 2026-10-29); `ghost` drew a hairline on hover until then.
 // `bordered`: a full-width control with a resting border+bg, for stacked settings rows. In BOTH
 // variants the border + bg + padding + hover-bg all live on the Trigger itself (one element), so the
 // hover highlight covers the full hit area edge-to-edge — never an inset box painted inside a

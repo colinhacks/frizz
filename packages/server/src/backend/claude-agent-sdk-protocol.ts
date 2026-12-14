@@ -70,7 +70,7 @@ const UNDELIVERABLE_LINE_BREAK_CODES = new Set([0x0b, 0x0c, 0x85, 0x2028, 0x2029
  *
  * Until 2026-10-13 the bridge REFUSED such a message ("This message holds a control or incomplete
  * character frizz can't send. Edit and resend."), which asked a human to find a character they cannot
- * see in text they pasted (maintainer: *"wtf why not strip this?"*). None of these code points carries
+ * see in text they pasted (maintainer). None of these code points carries
  * anything the worker can read, so removing them loses nothing the refusal was protecting.
  *
  * Exactly those code points go and nothing around them: an escape sequence loses its ESC and keeps

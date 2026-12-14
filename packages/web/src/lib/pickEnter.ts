@@ -1,8 +1,6 @@
 import { isSubmitEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
 
-// ENTER AFTER A PICK SENDS, WHEREVER THE FOCUS ENDED UP (maintainer 2026-11-12: "If I click on an answer
-// inside of a question card and then I hit Enter, it should just submit it, always … It shouldn't matter
-// if I've focused the prompt box. It shouldn't matter if questions remain").
+// ENTER AFTER A PICK SENDS, WHEREVER THE FOCUS ENDED UP (maintainer 2026-11-12).
 //
 // A pick parks the focus on the card's options (QuestionBlockCard), whose own Enter sends, and that holds
 // only while the card stays mounted. A card is replaced as a whole when the transcript moves it: above all

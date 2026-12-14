@@ -303,8 +303,7 @@ const FOOTER_DEFAULT = "bg-accent-fill font-medium text-on-accent hover:brightne
 
 /**
  * BROWSE TO A PROJECT, DON'T TYPE IT. On a phone, and wherever else no native folder panel opens, this is how
- * a project is added (maintainer 2026-11-30, of the typed-path field it replaced: "typing out a full path is
- * not a good experience"). It opens on the repositories worth offering first (server folder-browse.ts
+ * a project is added (maintainer 2026-11-30, of the typed-path field it replaced). It opens on the repositories worth offering first (server folder-browse.ts
  * suggestFolders), with a row into the home folder; from there a tap on a folder goes into it, and a tap on
  * a repository adds it. The folder being shown can be added as it is, for a project that is not a repository.
  *

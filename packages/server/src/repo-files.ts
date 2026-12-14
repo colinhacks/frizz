@@ -5,8 +5,7 @@ import { execFileOffThread, type OffThreadExecError } from "./off-thread-exec.ts
 // WHICH OF A THREAD'S WRITTEN FILES BELONG ON THE RAIL: the ones git would carry, and nothing else.
 //
 // The rail lists what a worker wrote (edited-files.ts). Restricting it to files git is not ignoring is
-// the maintainer's product call (2026-09-04): "it's fine to only track changes that are tracked in git
-// here". The rail becomes an account of work on the REPOSITORY, and a thread's scratch — `.frizz/`
+// maintainer review (2026-09-04). The rail becomes an account of work on the REPOSITORY, and a thread's scratch — `.frizz/`
 // notes, plans, research docs — drops out of it along with build output and `node_modules`.
 //
 // It is deliberately a FILTER and never a SOURCE. Attribution stays with the transcript, which is the

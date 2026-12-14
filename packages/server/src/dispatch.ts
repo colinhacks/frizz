@@ -1683,8 +1683,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
 
     // ---- PROMOTION: the human steered one of their own terminals, so it becomes a frizz thread ----
     //
-    // There is no "adopt" button and no separate ceremony (maintainer 2026-08-24: "once the user steers
-    // an external thread, it should then be essentially promoted to operate as a regular thread"). The
+    // There is no "adopt" button and no separate ceremony (maintainer 2026-08-24). The
     // External band's rows carry an ordinary composer; sending the first message calls this, and by the
     // time that message is delivered the row is registered and every other surface treats it as normal.
     //

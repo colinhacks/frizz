@@ -204,8 +204,7 @@ function usePaneSwap(pane: Pane): { current: Pane; leaving: Pane | null; arrivin
  * one the desktop rail draws from. No handles or arrows: every row would wear one for a thing done rarely,
  * and the sheet already says a hold does something.
  *
- * THE PAGE NEVER SCROLLS WHILE A ROW IS HELD (2026-12-02: "You should not be scrolling the page if I'm
- * dragging"). Not by the finger (lib/longPress.ts cancels its moves), not by a second finger (the same), and
+ * THE PAGE NEVER SCROLLS WHILE A ROW IS HELD (2026-12-02). Not by the finger (lib/longPress.ts cancels its moves), not by a second finger (the same), and
  * not by an auto-scroll near the header or the tab bar, which the rail's drag has and this one dropped the
  * same day: a row moves within the screen it was picked up on, and a farther move is a scroll and a second drag.
  *
@@ -355,8 +354,7 @@ function ProjectRow({ project, home, counts, current, onClick, onLongPress, onDr
  * (useAddProject, the rail's and the grid's flow too). Here the browser is not a dialog: it opens in the
  * list, in the projects' place, under this row (2026-12-01), so the tab bar stays live while it is open.
  *
- * FIRST IN THE LIST, as the grid's tile is first (maintainer 2026-10-10: "move the Add a project card to the
- * upper left"): after the projects it sat wherever the list happened to end. The rail's square is at the
+ * FIRST IN THE LIST, as the grid's tile is first (maintainer 2026-10-10): after the projects it sat wherever the list happened to end. The rail's square is at the
  * bottom only because the rail pins it there, outside its scrolling band; a phone list scrolls whole, so
  * the bottom would put it off screen with a dozen projects.
  *

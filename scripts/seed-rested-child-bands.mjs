@@ -1,8 +1,5 @@
 // Seed an adhoc stack with the FOUR board states that the "rested parent keeps its Active-rail place"
-// change distinguishes (maintainer 2026-07-30: "if an agent has children that are still running child
-// subprocesses or subagents, but it itself has rested, it should still stay in the active agent's rail
-// instead of shifting down to the queue … it should only show up in the queue when it's fully rested and
-// it has no running sub-agents").
+// change distinguishes (maintainer 2026-07-30).
 //
 // Every row is built from the REAL record shapes a worker writes, so the assertion runs through the real
 // tailer → board → push pipeline rather than a hand-made ThreadView:

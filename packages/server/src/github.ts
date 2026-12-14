@@ -528,10 +528,8 @@ function labelsLine(labels: string[]): string {
 // a hard newline INSIDE one is the regression the golden test guards. The metadata block wraps
 // naturally, one field per line, so its newlines are structural too.
 //
-// The prose below is the maintainer's own (2026-08-15), copy-corrected on their say-so the next day:
-// "thoroug" → "thorough", "theads" → "threads", "the impact the of changes" → "the impact of the
-// changes", one stray double space, and the heading "Issue #{n}" → "Issue/PR #{n}" so a dispatched PR
-// is not labelled an issue. Wording is otherwise theirs — change the MEANING only when they ask.
+// Keep the approved triage prompt stable. Since August 2026 its heading covers both
+// issues and pull requests; substantive changes require approval.
 export const DEFAULT_GITHUB_PROMPT = `Triage this GitHub issue/PR and make recommendations. Be thoughtful, thorough, and dubious. Think through whether this is truly a good idea or not. Many ideas are bad.
 
 Read the full thread first — body, labels, and the whole discussion — then classify the report as a BUG or a FEATURE request and say which it is and why.

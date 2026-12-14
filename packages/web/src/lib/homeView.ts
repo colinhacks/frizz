@@ -8,12 +8,10 @@ import { proxy, useSnapshot } from "valtio"
 // Projects when it is reached through PROJECTS_HREF, the address that says it was chosen.
 //
 // No switcher stands between them. A Projects | Console pill headed both pages from 2026-10-20 until
-// 2026-11-10 (maintainer: "I kind of don't think that the console page should have the switcher. I think
-// we just drop the entire tab switcher between console and the projects page").
+// 2026-11-10 (maintainer).
 //
 // THE HOUSE IS NOT A WAY TO THE KEPT HOME. Every house — the rail's, a project's status row, the
-// Console's — always goes to the grid, through PROJECTS_HREF (maintainer 2026-10-27: "Clicking the home
-// button … should always bring you to the root / not /console"). They followed the kept home until then,
+// Console's — always goes to the grid, through PROJECTS_HREF (maintainer 2026-10-27). They followed the kept home until then,
 // so with the Console kept the house sent the operator to the page they were already on, or back to it
 // from a project.
 

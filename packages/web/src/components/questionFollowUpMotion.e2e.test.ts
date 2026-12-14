@@ -3,8 +3,7 @@ import test from "node:test"
 import type { Page } from "puppeteer"
 
 // A FOLLOW-UP OPENS UNDER THE PICK THAT ASKED IT, AND CLOSES WHEN THE PICK GOES (RegisteredQuestionCards
-// FollowUps, lib/presence; maintainer 2026-11-27: "conditional questions should animate in when an
-// answer is selected. expand/collapse animation"). Until then a follow-up popped in and out with the pick.
+// FollowUps, lib/presence; maintainer 2026-11-27). Until then a follow-up popped in and out with the pick.
 // Driven on the fixture's ?tree=1 question, whose "Land it" opens two follow-ups and "Hold it" one, with
 // the page's animations slowed so every frame of the motion can be read.
 //
@@ -105,8 +104,7 @@ test("a pick opens its follow-ups, a switch trades them, and taking the pick bac
     }
     assert.ok(open.every((f) => f.rootTop === open[0].rootTop), "the question above does not move")
 
-    // At rest a follow-up is a question of the SAME card, indented behind one rule (2026-12-02: "there
-    // should be an indent on follow-ups … doesn't need to be a nested card"): 20px under the options above
+    // At rest a follow-up is a question of the SAME card, indented behind one rule (2026-12-02): 20px under the options above
     // it, the rule 12px in from the root's edge and level with the first follow-up's ask, the follow-ups
     // 25px in.
     const geometry = await page.evaluate((card) => {
@@ -200,9 +198,7 @@ test("under reduced motion a follow-up appears and goes at once", { skip: !baseU
   }
 })
 
-// EXPANDING A CONDITIONAL FOLLOW-UP NEVER SCROLLS OR FIRES A SCROLL EVENT (maintainer 2026-12-01:
-// "When I click an answer on a question card and it expands out a conditional question beneath it, it
-// should never scroll. It should never cause a scroll event."). Three mechanisms used to scroll here:
+// EXPANDING A CONDITIONAL FOLLOW-UP NEVER SCROLLS OR FIRES A SCROLL EVENT (maintainer 2026-12-01). Three mechanisms used to scroll here:
 // QuestionBlockCard's `gridRef.current?.focus()` without `{ preventScroll: true }`, TanStack Virtual's
 // `wasAtEnd` / `shouldAdjustScrollPositionOnItemSizeChange`, and ChatView's `syncTailFollow`.
 async function clickAndMeasureScroll(page: Page, cardSelector: string, optionLabel: string, waitMs = 600) {

@@ -7,8 +7,7 @@ import type { ProjectCard, ProjectRailCounts } from "@frizz/shared"
 import { ProjectSquare, RailLink } from "./ProjectRail.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
-// THE RAIL'S BADGE COUNTS THE QUEUE, AND ONLY THE QUEUE (maintainer 2026-10-11: "showing just the number of
-// threads in the queue is probably more useful for what the average person needs"). From 2026-09-24 its
+// THE RAIL'S BADGE COUNTS THE QUEUE, AND ONLY THE QUEUE (maintainer 2026-10-11). From 2026-09-24 its
 // number was the queue plus the threads in flight, with a spinner lapping it while any were. The sum stays
 // gone; the spinner came back on 2026-12-07 (ProjectRail.tsx RunningRing), so threads in flight add a ring
 // and never a number, and a project that is only working draws the ring alone.

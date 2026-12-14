@@ -87,7 +87,7 @@ test("a batch of held wakes draws one hairline per wake, and the fallback card r
         })
         // THE RULE IS NEVER SQUEEZED OUT: 50px of hairline either side of every label, on one line, with
         // nothing cut off at the label's own edge. A long shell description used to take the whole row
-        // (maintainer 2026-10-11: "you can barely even see the hairline anymore").
+        // (maintainer 2026-10-11).
         assert.ok(result.hairlines.length >= 30, `the fixture's hairlines, got ${result.hairlines.length}`)
         for (const line of result.hairlines) {
           assert.ok(line.left >= 49.5 && line.right >= 49.5, `${width}px ${font}: "${line.reads}" leaves ${line.left.toFixed(1)}px / ${line.right.toFixed(1)}px of rule`)

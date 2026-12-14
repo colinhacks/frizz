@@ -16,8 +16,7 @@
 // checkbox status family — expressed as a two-level drill-down where every drawer becomes a sheet at a
 // detent, every rail row becomes a full-width list row, and the four bands become four tabs.
 //
-// THIS IS A WEBSITE, not an app-store submission (maintainer 2026-08-17: "This is a freaking website
-// that people go to, not a mobile app at this point"). So there is no push notification, no lock
+// THIS IS A WEBSITE, not an app-store submission (maintainer 2026-08-17). So there is no push notification, no lock
 // screen and no install flow here: everything drawn is something a browser tab can do today.
 //
 // ── The rulings, and who made them ────────────────────────────────────────────────────────────────
@@ -304,9 +303,7 @@ function HomeScreen() {
 const TAB_ICON = 21
 
 /**
- * THREE TABS, NOT FOUR — Rested and Active are one band called QUEUE (maintainer 2026-08-17: "perhaps
- * we should just unify rested and active into one tab… something is active until it's marked done. I
- * know that's a bit of a redefinition of the word active, but still, I think it makes sense").
+ * THREE TABS, NOT FOUR — Rested and Active are one band called QUEUE (maintainer 2026-08-17).
  *
  * It is a redefinition, and it is the right one for this surface. On the desktop the Rested/Active
  * split answers "which of these is spinning right now", which matters when forty rows are in front of
@@ -332,9 +329,7 @@ function BoardTopBar() {
   return (
     <NavBar
       back="Projects"
-      // No switcher. The way to another project is the way you came (maintainer 2026-08-17: "Kind of
-      // weird to have that and the projects, like the ability to go back to a project… I think we
-      // should probably just drop the switcher").
+      // No switcher. The way to another project is the way you came (maintainer 2026-08-17).
       title={
         <span className="flex items-center gap-1.5">
           <ProjectSquare label="N" tint="bg-[#e8b923] text-bg" size={17} />

@@ -477,7 +477,7 @@ export function createRemotePane(options: RemotePaneOptions): Pane {
   // Putting the board on the internet takes an enter that names it. Until 2026-11-09 this row claimed on
   // the access answer alone, so a digit and two enters after R made a board public with full control,
   // and every launch after served it again: the maintainer met his board on a random name picked four
-  // days earlier (maintainer: "This should all be opt-in").
+  // days earlier (maintainer).
   const confirmPrivate = (back: Screen, relayAccess?: RelayAccess) => {
     const access = accessChoice(relayAccess ?? options.current()?.relayAccess);
     screen = {

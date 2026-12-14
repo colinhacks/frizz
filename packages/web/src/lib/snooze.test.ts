@@ -132,7 +132,7 @@ test("a snooze prompt preview collapses to one line and truncates without spilli
 
 // "UNTIL ACTIVITY" — the snooze menu's one row that is not a clock (2026-10-19). Offered only where the
 // server says something can end it; greyed out where nothing can, with the reason kept for the hover
-// (maintainer: "should just show up when you hover over it. It should just be grayed out").
+// (maintainer).
 test("activitySnoozeRow: offered on a rest something can end, greyed out with a hover reason otherwise", () => {
   assert.deepEqual(activitySnoozeRow({ runtime: "turn-idle", wakesOnItsOwn: true }), { enabled: true })
   assert.deepEqual(activitySnoozeRow({ runtime: "turn-idle", wakesOnItsOwn: undefined }), { enabled: false, reason: NOTHING_CAN_WAKE_IT })

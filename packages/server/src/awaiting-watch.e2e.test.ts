@@ -1,9 +1,7 @@
 // THE BACKGROUND-SHELL WAKE END TO END — real tailer folding a real transcript file, real scheduler,
 // real SQLite, no fake telemetry anywhere.
 //
-// A SHELL IS WATCHED AUTOMATICALLY. Maintainer 2026-08-14: "the agent just uses the built-in tool from
-// the harness to start a background shell. It should be watched automatically: every time a background
-// shell completes, the agent should be woken up. That's how it should always work." So the wake owes
+// A SHELL IS WATCHED AUTOMATICALLY. Maintainer 2026-08-14. So the wake owes
 // nothing to the awaiting fence, and the FIRST test here is the one with no fence at all.
 //
 // This is the seam a unit test cannot reach, because the mechanism is a hand-off between two things that

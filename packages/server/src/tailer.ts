@@ -199,8 +199,7 @@ const SUSPENDED_GAP_MS = 60_000
 // does exactly that — `until grep -q '^DONE' gates.log; do sleep 15; done` with `timeout: 3600000`,
 // waiting on a Rust build — writes its tool_use and then nothing for the hour it asked for. At minute
 // 15 it read "stale": a flat grey dot on every surface, and no longer live work its parent could rest
-// on, while it was working (maintainer 2026-10-03: "It looks like it's come to rest or perhaps has
-// frozen or died"). Measured over this machine's last 14 days of sub-agent transcripts: 104 Bash calls
+// on, while it was working (maintainer 2026-10-03). Measured over this machine's last 14 days of sub-agent transcripts: 104 Bash calls
 // held a child silent past 15 minutes, 98 of them under a declared `timeout` longer than that, and none
 // returned later than 1.2 s past the deadline it declared — the harness writes the result AT the
 // deadline ("Command did not complete within its 900s timeout and was moved to the background").
@@ -3339,8 +3338,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // `[Request interrupted by user]` receipt is a user record that means the OPPOSITE of a prompt. The
     // turn it names was cut short and the model will write nothing more until new input arrives, so
     // reading it as "about to respond" left an abandoned thread spinning on the board until the next
-    // reboot (maintainer 2026-08-23, on a nub thread interrupted mid-tool and never resumed: "looks
-    // frozen" — 23 hours in the Active band with an idle worker behind it).
+    // reboot (maintainer 2026-08-23, on a nub thread interrupted mid-tool and never resumed — 23 hours in the Active band with an idle worker behind it).
     // THE WHOLE TEXT, WHATEVER SHAPE IT CAME IN. Claude writes a typed prompt's content as a bare string
     // (2,754 of 2,834 human prompts over two days on this Mac, 2026-11-11), and this read only the block
     // list, so every string prompt reached the three readers below as "": a sent "Done" never closed the
@@ -3359,8 +3357,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // on ANY user record meant a task-notification, a wake pulse or a bare tool_result — none of which
     // the chat even renders — silently emptied the queue's evidence that the human was being waited on,
     // while the same record flipped the turn in-flight. The thread then drew its ```question card AND the
-    // working shimmer, in the Active rail instead of the queue (maintainer 2026-08-24: "this needs to be
-    // structurally impossible"). isHumanSpeaking asks the question the CHAT asks, off the SHARED
+    // working shimmer, in the Active rail instead of the queue (maintainer 2026-08-24). isHumanSpeaking asks the question the CHAT asks, off the SHARED
     // classifier, so the two projections cannot drift again — but the chat draws Frizz's own deliveries
     // too, so it is only the first gate. The question asks the narrower one below the row-order key.
     state.lastAssistantAllDone = false
@@ -4117,8 +4114,7 @@ export interface TailerDeps {
   // marker cannot say. A deferred marker reads as a block until the TRANSCRIPT advances past it, and
   // an approved tool call writes nothing until it FINISHES, so without this an approved five-minute
   // command kept its thread on perm-prompt for five minutes: the answered card left the chat and the
-  // "respond in your external terminal" net drew in its place (maintainer 2026-10-10: "every time
-  // after I approve a command … it changes the render to this"). On the broker path every deferred
+  // "respond in your external terminal" net drew in its place (maintainer 2026-10-10). On the broker path every deferred
   // request is ALSO journaled as an interaction, so the journal knows the moment it is answered:
   // true iff nothing is pending for the session and something reached a terminal lifecycle at or
   // after `markerAt` (InteractionStore.settledSince). Absent (tests, a store-less server) or a session
@@ -7239,7 +7235,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // The tick runs SYNCHRONOUSLY on the event loop, so its duration is a hard floor on every RPC reply,
   // board delta and transcript push the server owes a client while it runs. When it exceeds its own poll
   // period the server is, by definition, permanently behind — and the whole UI reads as laggy (the
-  // 2026-07-23 report: "I mark something as done and the sidebar won't update for a number of seconds").
+  // 2026-07-23 report).
   // That regression is invisible without a signal, so say it once per occurrence and name the board size.
   // Silent on a healthy board — this must never become log noise.
   let overBudgetTicks = 0
@@ -7437,7 +7433,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // What the gate did instead was make the ask disappear the instant anything re-opened the turn —
     // and the chat, which reads the transcript rather than the turn, went on drawing the answerable
     // card. One thread showed its ```question card AND the working shimmer, in the Active rail instead
-    // of the queue (maintainer 2026-08-24: "this needs to be structurally impossible"). An unanswered
+    // of the queue (maintainer 2026-08-24). An unanswered
     // question is a claim on the HUMAN; whether the agent happens to be mid-turn is a fact about the
     // agent. The board reports both, and `boardRuntime` decides which one the row is allowed to draw.
     //

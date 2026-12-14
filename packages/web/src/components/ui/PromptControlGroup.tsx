@@ -1,8 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react"
 import { useIsMobile } from "../../lib/mobile.ts"
 
-// THE PROMPT BOX'S DROPDOWNS, DRAWN AS ONE PILL (maintainer 2026-11-06: "The joint pill is good, and I like
-// the no chevrons"). The model and the permission mode stood as two bordered pills with a chevron each, 178px
+// THE PROMPT BOX'S DROPDOWNS, DRAWN AS ONE PILL (maintainer 2026-11-06). The model and the permission mode stood as two bordered pills with a chevron each, 178px
 // together on a line the sidebar floors at 272px. Joined they read 130px.
 //
 // The group owns the shape: the height, the hairline, the corners and the divider. A dropdown inside one (the

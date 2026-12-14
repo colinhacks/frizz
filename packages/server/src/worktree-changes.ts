@@ -4,8 +4,7 @@ import type { WorktreeChangedFile, WorktreeChanges } from "@frizz/shared"
 import { execFileOffThread } from "./off-thread-exec.ts"
 import type { Storage } from "./storage.ts"
 
-// A CHECKOUT A THREAD REGISTERED AS ITS OWN, AND WHAT GIT SAYS CHANGED IN IT (maintainer 2026-11-14: "a
-// tool for registering a worktree root so the sidebar can show changes scoped to the current worktree").
+// A CHECKOUT A THREAD REGISTERED AS ITS OWN, AND WHAT GIT SAYS CHANGED IN IT (maintainer 2026-11-14).
 //
 // The rail's "Edited files" is read off the transcript, and deliberately never off git (repo-files.ts): in
 // the shared checkout every agent on the machine commits, and a git sweep there put 282 files on the rail of
