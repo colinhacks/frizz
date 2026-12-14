@@ -3,6 +3,7 @@
 
 # the maintainer's machine-only agent rules and private notes (AGENTS.md § Fixtures and comments use placeholders)
 /AGENTS.local.md
+/.codex/visualizations/
 
 # per-user Claude Code overrides
 .claude/settings.local.json
