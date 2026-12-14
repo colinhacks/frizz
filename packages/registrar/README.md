@@ -54,7 +54,9 @@ keyward --reason "deploy the frizz.sh Workers" -- gh workflow run workers-deploy
 - **The relay still reads KV.** Each `claim:<name>` row is copied to the `CLAIMS` namespace after D1 is written, and removed there with it. The relay has no D1 binding.
 - **KV was imported once.** The first claim after the database appeared copied every `claim:`, `owner:`, `gh:` and `retired:` row into D1, under the lock, and set a flag so it never runs again.
 - **Without the binding the registrar takes no claims.** It answers `registrar-busy` rather than racing in KV.
-- **Creating it** is the deploy sitting's `registrar-db` verb ([`cloudflare-sitting.sh`](../../scripts/cloudflare-sitting.sh)), which prints the database id for `wrangler.toml` and for `BASELINE` in [`workers-drift.mjs`](../../scripts/workers-drift.mjs).
+- **Creating it** is the deploy sitting's `registrar-db` verb ([`cloudflare-sitting.sh`](../../scripts/cloudflare-sitting.sh)), which prints the database id to store as `FRIZZ_CLAIMS_DATABASE_ID`.
+
+**Worker IDs stay out of the repo.** Both [deploy](../../.github/workflows/workers-deploy.yml) and [drift](../../.github/workflows/workers-drift.yml) read `CLOUDFLARE_ACCOUNT_ID`, `FRIZZ_CLAIMS_NAMESPACE_ID` and `FRIZZ_CLAIMS_DATABASE_ID` from repository Actions secrets. Local scripts read the same keys from the gitignored `.local/worker-ids.json`. Before deploying, [`worker-ids.mjs`](../../scripts/lib/worker-ids.mjs) renders `wrangler.deploy.toml` from those values.
 
 On the maintainer's Mac wrangler is never signed in: it runs as `keyward --reason "<the task>" -- wrangler …` from a frizz checkout, with the token Keyward holds for this repository, and the `cloudflare` skill has the details. That token can read this Worker, but Cloudflare refuses it an upload, a secret change or a KV write, so the `wrangler secret` and `wrangler kv` commands above take the dashboard or a one-day token. This Worker deploys only through the workflow, and an upload from anywhere else raises the alarm.
 
@@ -67,7 +69,7 @@ Three things that will waste your time otherwise:
 - **Routes and crons do not ship with a deploy.** The workflow uses `wrangler versions`, which leaves
   them alone, so its token needs no route permission. A plain `wrangler deploy` deletes and recreates each
   route on every run, and exits 1 after uploading if the token cannot read them. Changing a route or cron
-  in `wrangler.toml` is a deliberate `wrangler triggers deploy`, plus the same change to `BASELINE` in
+  in `wrangler.toml` is a deliberate `wrangler triggers deploy --config wrangler.deploy.toml`, plus the same change to `BASELINE` in
   [`scripts/workers-drift.mjs`](../../scripts/workers-drift.mjs).
 - **Deleting a secret needs `--name`.** Plain `wrangler secret delete X --force` prints usage and
   silently does nothing, so a temporary override outlives the test that set it. Use

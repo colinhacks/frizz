@@ -39,7 +39,7 @@ export function relayDevConfig() {
     "",
     "[[kv_namespaces]]",
     'binding = "CLAIMS"',
-    'id = "aa4a9c11473d4511a556e3e3a6857058"',
+    'id = "22222222222222222222222222222222"',
     "",
   ].join("\n");
 }

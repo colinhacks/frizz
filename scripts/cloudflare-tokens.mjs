@@ -220,7 +220,7 @@ export const MINTER_SCOPES = ["account-api-tokens.write", "account-settings.read
 
 /**
  * The registrar's own database (packages/registrar/src/claim-db.ts), which `--registrar-db` creates once and
- * names. Its id goes in packages/registrar/wrangler.toml and in BASELINE in scripts/workers-drift.mjs.
+ * names. Set FRIZZ_CLAIMS_DATABASE_ID locally and in Actions for both deploy and drift.
  */
 export const REGISTRAR_DATABASE = "frizz-registrar-claims"
 

@@ -75,8 +75,10 @@
 
 import { createHash } from "node:crypto"
 import { pathToFileURL } from "node:url"
+import { workerIds } from "./lib/worker-ids.mjs"
 
-export const ACCOUNT_ID = "dde3ec1f6b1f0a397ea82a9ed322f5ce"
+const { CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID, FRIZZ_CLAIMS_NAMESPACE_ID: CLAIMS_NAMESPACE, FRIZZ_CLAIMS_DATABASE_ID: CLAIMS_DATABASE } = workerIds()
+export { ACCOUNT_ID, CLAIMS_NAMESPACE }
 export const WORKERS = ["frizz-relay", "frizz-registrar"]
 export const DEPLOY_WORKFLOW = ".github/workflows/workers-deploy.yml"
 // The repository variable listing every token scripts/cloudflare-tokens.mjs has minted, which it adds to
@@ -85,7 +87,6 @@ export const MINTED_VARIABLE = "WORKERS_MINTED_TOKENS"
 // The step of that workflow that uploads. Renaming it there fails every deploy's check here.
 export const DEPLOY_STEP = "Deploy"
 export const LOOKBACK_MS = 2 * 60 * 60 * 1000
-export const CLAIMS_NAMESPACE = "aa4a9c11473d4511a556e3e3a6857058"
 export const REGISTRAR = "https://registrar.frizz.sh"
 // A claim lapses 30 days after its last renewal, and then anyone can have the name.
 const CLAIM_RENEWAL_ALARM_MS = 25 * 24 * 60 * 60 * 1000
@@ -112,11 +113,11 @@ export const BASELINE = {
   ],
   workers: {
     "frizz-relay": {
-      bindings: ["durable_object_namespace BOARD Board", "kv_namespace CLAIMS aa4a9c11473d4511a556e3e3a6857058", "plain_text FRIZZ_ZONE frizz.sh"],
+      bindings: ["durable_object_namespace BOARD Board", `kv_namespace CLAIMS ${CLAIMS_NAMESPACE}`, "plain_text FRIZZ_ZONE frizz.sh"],
       crons: [],
     },
     "frizz-registrar": {
-      bindings: ["d1 CLAIMS_DB 8d67ee04-82f2-416f-855b-6081964df5e6", "kv_namespace CLAIMS aa4a9c11473d4511a556e3e3a6857058", "plain_text FRIZZ_ZONE frizz.sh"],
+      bindings: [`d1 CLAIMS_DB ${CLAIMS_DATABASE}`, `kv_namespace CLAIMS ${CLAIMS_NAMESPACE}`, "plain_text FRIZZ_ZONE frizz.sh"],
       crons: ["17 4 * * *"],
     },
   },

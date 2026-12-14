@@ -6,10 +6,8 @@ compatibility_date = "2026-08-24"
 # date can stay where it is. Without it every hybrid signature fails to verify.
 compatibility_flags = ["webcrypto_modern_algorithms"]
 
-# The Frizz account, not the personal one. Without this a non-interactive `wrangler deploy` fails with
-# "More than one account available but unable to select one" — a machine with several accounts cannot
-# guess, and CI has nobody to ask. An account id is not a secret; the API token is, and that stays out.
-account_id = "dde3ec1f6b1f0a397ea82a9ed322f5ce"
+# The deployment workflow supplies the account and storage IDs to scripts/lib/worker-ids.mjs.
+account_id = "__CLOUDFLARE_ACCOUNT_ID__"
 
 # THE WILDCARD IS THE WHOLE POINT. One record in front of every board, rather than one record per
 # user — which is what the tunnel design could never get past, because a CNAME points at exactly one
@@ -50,4 +48,4 @@ new_sqlite_classes = ["Board"]
 # forge. Same namespace id as packages/registrar/wrangler.toml.
 [[kv_namespaces]]
 binding = "CLAIMS"
-id = "aa4a9c11473d4511a556e3e3a6857058"
+id = "__FRIZZ_CLAIMS_NAMESPACE_ID__"

@@ -63,6 +63,7 @@ package.json.publish-backup
 # beside whatever directory it was launched from, so it appears at the root AND under packages/relay.
 # Machine-local scratch that regenerates on the next run.
 .wrangler/
+packages/*/wrangler.deploy.toml
 # the gh CLI's per-machine device id, written under a repo-local XDG state dir. Machine identity, and
 # so exactly the sort of thing that must never reach a commit.
 .local/

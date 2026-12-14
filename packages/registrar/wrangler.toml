@@ -6,10 +6,8 @@ compatibility_date = "2026-08-24"
 # date can stay where it is. Without it every hybrid signature fails to verify.
 compatibility_flags = ["webcrypto_modern_algorithms"]
 
-# The Frizz account, not the personal one. Without this a non-interactive `wrangler deploy` fails with
-# "More than one account available but unable to select one" — a machine with several accounts cannot
-# guess, and CI has nobody to ask. An account id is not a secret; the API token is, and that stays out.
-account_id = "dde3ec1f6b1f0a397ea82a9ed322f5ce"
+# The deployment workflow supplies the account and storage IDs to scripts/lib/worker-ids.mjs.
+account_id = "__CLOUDFLARE_ACCOUNT_ID__"
 
 # The registrar runs during signup and never again — it is NOT on the data plane. A board that is
 # already running keeps working whether or not this Worker is up, and protecting that property is
@@ -48,10 +46,10 @@ enabled = false
 #   wrangler secret put CF_ZONE_ID
 
 # One small JSON row per claimed name: owner public key, tunnel id, port, and the lease timestamps.
-# Recreate with `wrangler kv namespace create CLAIMS` and paste the new id here.
+# Recreate with `wrangler kv namespace create CLAIMS` and update FRIZZ_CLAIMS_NAMESPACE_ID.
 [[kv_namespaces]]
 binding = "CLAIMS"
-id = "aa4a9c11473d4511a556e3e3a6857058"
+id = "__FRIZZ_CLAIMS_NAMESPACE_ID__"
 
 # The registry itself (src/claim-db.ts): every claim, the lock that serializes them, the hourly budgets.
 # KV above stays a mirror the relay reads. Created by `scripts/cloudflare-tokens.mjs --registrar-db` in a
@@ -59,4 +57,4 @@ id = "aa4a9c11473d4511a556e3e3a6857058"
 [[d1_databases]]
 binding = "CLAIMS_DB"
 database_name = "frizz-registrar-claims"
-database_id = "8d67ee04-82f2-416f-855b-6081964df5e6"
+database_id = "__FRIZZ_CLAIMS_DATABASE_ID__"

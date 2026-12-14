@@ -1,3 +1,4 @@
+import "./fixtures/worker-ids.mjs"
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { once } from "node:events"
@@ -290,7 +291,7 @@ function account(overrides = {}) {
     [`${a}/workers/scripts/${name}/schedules`]: { schedules: crons.map((cron) => ({ cron })) },
     [`${a}/workers/scripts/${name}/subdomain`]: { enabled: false, previews_enabled: false },
   })
-  const kv = { type: "kv_namespace", name: "CLAIMS", namespace_id: "aa4a9c11473d4511a556e3e3a6857058" }
+  const kv = { type: "kv_namespace", name: "CLAIMS", namespace_id: "22222222222222222222222222222222" }
   const zone = { type: "plain_text", name: "FRIZZ_ZONE", text: "frizz.sh" }
   const answers = {
     [`${a}/workers/scripts`]: [{ id: "frizz-relay" }, { id: "frizz-registrar" }],
@@ -313,8 +314,8 @@ function account(overrides = {}) {
     [`${z}/pagerules`]: [],
     [`${z}/settings/zaraz/config`]: { tools: {}, triggers: { Pageview: {}, AllTracks: { name: "All Tracks" } } },
     [`${z}/settings/ssl`]: { value: "strict" },
-    ...script("frizz-relay", [{ type: "durable_object_namespace", name: "BOARD", class_name: "Board", namespace_id: "f56284c028544a1582161e1e2b6f3c52" }, kv, zone], []),
-    ...script("frizz-registrar", [{ type: "d1", name: "CLAIMS_DB", id: "8d67ee04-82f2-416f-855b-6081964df5e6" }, kv, zone], ["17 4 * * *"]),
+    ...script("frizz-relay", [{ type: "durable_object_namespace", name: "BOARD", class_name: "Board", namespace_id: "44444444444444444444444444444444" }, kv, zone], []),
+    ...script("frizz-registrar", [{ type: "d1", name: "CLAIMS_DB", id: "33333333-3333-4333-8333-333333333333" }, kv, zone], ["17 4 * * *"]),
     ...overrides,
   }
   return async (path) => {

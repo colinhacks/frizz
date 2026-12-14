@@ -105,7 +105,9 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: dde3ec1f6b1f0a397ea82a9ed322f5ce
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FRIZZ_CLAIMS_NAMESPACE_ID: ${{ secrets.FRIZZ_CLAIMS_NAMESPACE_ID }}
+          FRIZZ_CLAIMS_DATABASE_ID: ${{ secrets.FRIZZ_CLAIMS_DATABASE_ID }}
           WRANGLER_SEND_METRICS: "false"
         run: |
           case "$TARGET" in
@@ -113,13 +115,14 @@ jobs:
             relay|registrar) packages="$TARGET" ;;
             *) echo "::error::unknown target $TARGET"; exit 1 ;;
           esac
+          node scripts/lib/worker-ids.mjs
           stamp="ci:$GITHUB_SHA run:$GITHUB_RUN_ID"
           for package in $packages; do
             echo "::group::deploy packages/$package"
-            uploaded=$(pnpm --dir "packages/$package" exec wrangler versions upload --message "$stamp")
+            uploaded=$(pnpm --dir "packages/$package" exec wrangler versions upload --config wrangler.deploy.toml --message "$stamp")
             echo "$uploaded"
             version=$(printf '%s\n' "$uploaded" | sed -n 's/^Worker Version ID: //p')
             [ -n "$version" ] || { echo "::error::wrangler printed no version id for $package"; exit 1; }
-            pnpm --dir "packages/$package" exec wrangler versions deploy "$version@100%" --message "$stamp" --yes
+            pnpm --dir "packages/$package" exec wrangler versions deploy "$version@100%" --config wrangler.deploy.toml --message "$stamp" --yes
             echo "::endgroup::"
           done
