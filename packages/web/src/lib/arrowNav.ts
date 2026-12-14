@@ -12,7 +12,7 @@ import { paneKeyboardPeek } from "./threadPane.ts"
 //
 // ↑ and ↓ move within a column, → goes one column right and ← one column left. Each column and each row is
 // marked in the markup (`data-arrow-column`, `data-arrow-nav`), so what is walked is what is drawn, in the
-// order it is drawn, and a band folded shut is skipped because its rows are not there.
+// order it is drawn. A band folded shut draws no rows, so its header is the stop instead, and → unfolds it.
 //
 // A ROW THE ARROWS LAND ON OPENS IN THE PANE, as j and k step it (lib/threadPane.ts stepPane), but without
 // the caret: the pane is where a thread is read, so walking the sidebar reads each one. → is what puts the
@@ -104,6 +104,8 @@ export function arrowAction(s: ArrowState): ArrowAction {
 
 const COLUMN = "data-arrow-column"
 const ITEM = "data-arrow-nav"
+/** A folded band's header (Sidebar.tsx SectionHeader): a stop the arrows land on, which → unfolds. */
+const FOLD = "data-arrow-fold"
 const TRANSCRIPT = "[data-drawer-transcript-scroll]"
 const PROMPT_BOX = "[data-thread-chat-footer] textarea"
 
@@ -250,6 +252,8 @@ function step(delta: 1 | -1, repeat: boolean): boolean {
 /** Show a row's thread, or its view, in the pane without moving the caret there. */
 function preview(row: HTMLElement): void {
   heldOn = null
+  // A folded band's header opens nothing until → unfolds it.
+  if (row.hasAttribute(FOLD)) return
   const slug = row.closest("[data-sidebar-item]")?.getAttribute("data-sidebar-item")
   if (!slug) {
     // A view of its own (the questions row): its link, which opens in place.
@@ -273,6 +277,11 @@ function open(): boolean {
     if (active.getAttribute("aria-current") === "page") return toThreads()
     landing = Date.now() + LANDING_MS
     active.click()
+    return true
+  }
+  // A folded band unfolds, the focus staying on its header for ↓ to go on into the rows it showed.
+  if (active.hasAttribute(FOLD)) {
+    if (active.getAttribute("aria-expanded") === "false") active.click()
     return true
   }
   const slug = active.closest("[data-sidebar-item]")?.getAttribute("data-sidebar-item")

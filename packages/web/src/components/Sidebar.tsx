@@ -688,7 +688,16 @@ export function SectionHeader({ label, count, collapsed, onToggle }: { label: st
   const cls = "flex w-full items-center gap-1 px-1.5 py-1 text-[11px] leading-4 uppercase tracking-wide text-muted-70"
   const band = label.toLowerCase()
   return onToggle ? (
-    <button onClick={onToggle} aria-expanded={!collapsed} data-band-header={band} className={`${cls} transition-colors hover:text-fg`}>
+    <button
+      onClick={onToggle}
+      aria-expanded={!collapsed}
+      data-band-header={band}
+      // A FOLDED band's header is a stop for the arrow keys, so the rows it hides can be reached: → unfolds it
+      // (lib/arrowNav.ts). An open band's is passed over, its rows being stops of their own.
+      data-arrow-nav={collapsed ? "threads" : undefined}
+      data-arrow-fold=""
+      className={`${cls} rounded-md outline-none transition-colors hover:text-fg focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60`}
+    >
       {inner}
     </button>
   ) : (

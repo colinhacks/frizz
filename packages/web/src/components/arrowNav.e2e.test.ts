@@ -60,8 +60,19 @@ test("the arrows walk the projects, the sidebar and the thread", { skip: !boardU
     await press("ArrowDown", (w) => w.row === first && w.pane === first, "↓ from rest")
     await press("ArrowDown", (w) => w.row === second && w.pane === second, "↓ to the second row")
     assert.equal(await page.evaluate(() => history.length), history0 + 1, "the walk is one history entry, not one a row")
-    // ↑ off the first row is the new-thread box, and ↓ in it, empty, is the first row again.
-    await press("ArrowUp", (w) => w.row === first, "↑")
+    // Past the open bands' rows, a folded band's header is the stop; → unfolds it and ↓ goes on into its rows.
+    let fold: string | null = null
+    for (let i = 0; i < 12 && fold === null; i++) {
+      await page.keyboard.press("ArrowDown")
+      fold = await page.evaluate(() => document.activeElement?.closest("[data-arrow-fold]")?.getAttribute("data-band-header") ?? null)
+    }
+    assert.ok(fold, "↓ reaches a folded band's header")
+    await press("ArrowRight", (w) => w.tag === "BUTTON", "→ unfolds the band")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-expanded")), "true")
+    const inBand = await press("ArrowDown", (w) => w.row !== null, "↓ into the unfolded band")
+    assert.equal(inBand.pane, inBand.row, "its first row opens")
+    // Back to the top: ↑ from the first row is the new-thread box, and ↓ in it, empty, is the first row again.
+    await page.evaluate((slug) => (document.querySelector(`[data-sidebar-item="${slug}"] [data-arrow-nav]`) as HTMLElement).focus(), first)
     await press("ArrowUp", (w) => w.column === "threads" && w.tag === "TEXTAREA", "↑ to the new-thread box")
     await press("ArrowDown", (w) => w.row === first, "↓ out of the empty box")
 
