@@ -1455,7 +1455,8 @@ function AttachmentTile({ name, kind, large, sending, src, srcSet, sizes, onLoad
   name: string
   kind: "image" | "file"
   large?: boolean
-  /** A document going up spins in its icon's place; drawn over the icon, the spinner tangled with it. */
+  /** Going up: a picture spins over its dimmed face, and a document in its icon's place, where a spinner drawn over
+   * the icon tangled with it. The tile picks one, so a picture that falls back to the document tile spins once. */
   sending?: boolean
   src: string | null
   srcSet?: string
@@ -1466,16 +1467,23 @@ function AttachmentTile({ name, kind, large, sending, src, srcSet, sizes, onLoad
   const tile = tileSize(large)
   if (kind === "image" && !broken) {
     return (
-      <img
-        src={src ?? undefined}
-        srcSet={srcSet}
-        sizes={sizes}
-        decoding="async"
-        alt={name}
-        onLoad={(e) => onLoad?.(e.currentTarget)}
-        onError={() => setBroken(true)}
-        className={`${tile} rounded-md border border-border object-cover`}
-      />
+      <>
+        <img
+          src={src ?? undefined}
+          srcSet={srcSet}
+          sizes={sizes}
+          decoding="async"
+          alt={name}
+          onLoad={(e) => onLoad?.(e.currentTarget)}
+          onError={() => setBroken(true)}
+          className={`${tile} rounded-md border border-border object-cover`}
+        />
+        {sending && (
+          <span className="absolute inset-0 flex items-center justify-center rounded-md bg-bg/40">
+            <Loader2 size={large ? 20 : 16} strokeWidth={2.25} className="animate-spin text-fg" aria-hidden />
+          </span>
+        )}
+      </>
     )
   }
   const ext = (name.includes(".") ? name.split(".").pop()! : "").toUpperCase()
@@ -1520,11 +1528,6 @@ function PendingAttachmentChip({ pending, large }: { pending: PendingAttachment;
       className={`relative ${tile} shrink-0 transition-opacity duration-200 ${stage === "landed" ? "opacity-100" : stage === "sending" ? "opacity-70" : "opacity-40"}`}
     >
       <AttachmentTile name={name} kind={kind} large={large} src={src} sending={stage === "sending"} />
-      {stage === "sending" && kind === "image" && (
-        <span className="absolute inset-0 flex items-center justify-center rounded-md bg-bg/40">
-          <Loader2 size={large ? 20 : 16} strokeWidth={2.25} className="animate-spin text-fg" aria-hidden />
-        </span>
-      )}
     </div>
   )
 }
