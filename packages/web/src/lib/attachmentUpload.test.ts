@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { ATTACHMENT_PIECE_BYTES, RELAY_MAX_VISITOR_BODY } from "@frizz/shared"
-import { takesBinaryUploads, UPLOAD_TOO_LARGE, UPLOAD_UNREACHABLE, uploadAttachment, uploadStatusReason, type AttachmentFetch } from "./attachmentUpload.ts"
+import { takesBinaryUploads, UPLOAD_TOO_LARGE, UPLOAD_UNREACHABLE, uploadAttachment, uploadAttachments, uploadStatusReason, type AttachmentFetch } from "./attachmentUpload.ts"
 
 // The frizz.sh relay's cap on a request body, the value the relay itself enforces, and its answer.
 const RELAY_CAP = RELAY_MAX_VISITOR_BODY
@@ -73,6 +73,39 @@ test("a full-screen screenshot crosses the relay in pieces and is joined byte fo
   assert.ok(board.largest.body <= RELAY_CAP, `a ${board.largest.body}-byte request would meet the relay's 413`)
   assert.ok(board.joined()!.equals(Buffer.from(bytes)))
   assert.equal(board.mostInFlight(), 3, "pieces go up a few at a time")
+})
+
+test("a batch goes up a few files at a time, under one cap on requests, and answers in the order it was given", async () => {
+  // Twenty phone screenshots and two photos large enough for pieces: sent one file at a time, every request
+  // waited out the one before it.
+  const board = relayedBoard()
+  const names = [...Array.from({ length: 20 }, (_, i) => `IMG_${8200 + i}.png`), "IMG_8300.heic", "IMG_8301.heic"]
+  const files = names.map((name, i) => ({ name, blob: new Blob([screenshot(i < 20 ? 200_000 : ATTACHMENT_PIECE_BYTES * 3)]) }))
+  const events: string[] = []
+  let sending = 0
+  let mostFiles = 0
+  const results = await uploadAttachments(files, ({ blob, name }, send) => uploadAttachment(blob, name, BASE, send), {
+    onStart: (i) => {
+      events.push(`start ${i}`)
+      mostFiles = Math.max(mostFiles, ++sending)
+    },
+    onSettled: (i) => {
+      events.push(`settled ${i}`)
+      sending--
+    },
+  }, board.send)
+  assert.deepEqual(results.map((r) => ("path" in r ? r.path.split("/").pop() : r.error)), names)
+  assert.equal(mostFiles, 3, "three files are in flight at once")
+  assert.equal(board.mostInFlight(), 4, "however many pieces those files have, four requests at most")
+  for (let i = 0; i < files.length; i++) assert.ok(events.indexOf(`start ${i}`) < events.indexOf(`settled ${i}`))
+})
+
+test("a file that fails in a batch fails alone", async () => {
+  const board = relayedBoard()
+  const send: AttachmentFetch = async (url, init) => (url.includes("name=b.png") ? Response.json({ error: "disk full" }, { status: 500 }) : board.send(url, init))
+  const files = ["a.png", "b.png", "c.png"].map((name) => ({ name, blob: new Blob([screenshot(10)]) }))
+  const results = await uploadAttachments(files, ({ blob, name }, pooled) => uploadAttachment(blob, name, BASE, pooled, true), {}, send)
+  assert.deepEqual(results, [{ path: "/state/attachments/1/a.png" }, { error: "disk full" }, { path: "/state/attachments/1/c.png" }])
 })
 
 test("a file of one piece goes up whole, as before", async () => {
