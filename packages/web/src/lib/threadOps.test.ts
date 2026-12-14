@@ -41,9 +41,9 @@ test("a shell watch is a mark on the shell's own row, matched by task id, id or 
 })
 
 // THE TO-DO COUNT GIVES WAY TO A CARD THAT LISTS THE STEPS: the card resting on its own `steps:`, and the
-// resting card of a later quiet park that carries the owed list forward (awaitingPresentation
-// carriesOwedSteps, 2026-12-02). Anywhere else the count is the list's way in.
-test("the to-do count is left out while the resting card lists the steps, and only then", () => {
+// tail of any later rest, which carries the owed list forward (awaitingPresentation carriesOwedSteps,
+// 2026-12-02; every rest since 2026-12-14). Anywhere else the count is the list's way in.
+test("the to-do count is left out while a card at the tail lists the steps, and only then", () => {
   const todo = (done: boolean, staged = false) => ({ id: done ? "a" : "b", text: done ? "Did it" : "Do it", done, staged })
   const rest = (over: Partial<ThreadView>) =>
     ({ id: "t", state: "rested", runtime: "turn-idle", awaitingBackground: true, subAgents: [], links: [], bgShells: [], watches: [], ...over }) as unknown as ThreadView
@@ -54,8 +54,10 @@ test("the to-do count is left out while the resting card lists the steps, and on
   assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(true, true)] } as Partial<ThreadView>)), 0, "or a tick not yet sent")
   assert.equal(todoCount(rest({ lastFence: { kind: "awaiting", body: "", hints: [{ kind: "step", value: "Do it" }] }, humanTodos: [todo(false)] } as Partial<ThreadView>)), 0, "a rest on its own steps")
 
+  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], bgSnoozed: true } as Partial<ThreadView>)), 0, "a rest the human snoozed carries it too")
+  assert.equal(todoCount(rest({ humanTodos: [todo(false)], awaitingBackground: false } as Partial<ThreadView>)), 0, "and a sign-off in words")
+  assert.equal(todoCount(rest({ lastFence: { kind: "done", body: "", hints: [] }, humanTodos: [todo(false)], awaitingBackground: false } as Partial<ThreadView>)), 0, "or on a done fence")
+
   assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(true)] } as Partial<ThreadView>)), 1, "a list all done and sent is the record, counted")
-  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], bgSnoozed: true } as Partial<ThreadView>)), 1, "a rest the human snoozed draws no card, so the count stays")
-  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], runtime: "running" } as Partial<ThreadView>)), 1, "a running thread draws no resting card")
-  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], awaitingBackground: false } as Partial<ThreadView>)), 1, "nor does a rest the server names no wait for")
+  assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], runtime: "running" } as Partial<ThreadView>)), 1, "a running thread draws no card at its tail")
 })

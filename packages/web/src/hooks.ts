@@ -8,7 +8,7 @@ import { queued } from "./groups.ts"
 import { partitionBoard } from "./lib/boardPartition.ts"
 import { childThreadsOf } from "./lib/childThreads.ts"
 import { forksFromKey, forksKey, type ForkRef } from "./lib/forkDividers.ts"
-import { restingCardCarriesSteps } from "./lib/awaitingPresentation.ts"
+import { carriesOwedSteps } from "./lib/awaitingPresentation.ts"
 import { rpc } from "./api/rpc.ts"
 import { retryTranscriptSocket, subscribeFile, subscribeTranscript, unsubscribeFile, unsubscribeTranscript } from "./api/socket.ts"
 import { transcriptFedBySocket } from "./api/transcript-live.ts"
@@ -221,10 +221,10 @@ export function useThreadHumanTodos(slug: string | null | undefined): ThreadView
   return useSyncExternalStore(onStoreChange, read, read)
 }
 
-/** Does the thread's resting card carry its owed to-do list (lib/awaitingPresentation restingCardCarriesSteps)?
+/** Does the thread's tail carry its owed to-do list (lib/awaitingPresentation carriesOwedSteps)?
  *  Read as one boolean, for the same reason as the list above: an earlier steps card asks it. */
-export function useRestingCardCarriesSteps(slug: string | null | undefined): boolean {
-  const read = () => restingCardCarriesSteps(threadSnapshotBySlug(slug))
+export function useCarriesOwedSteps(slug: string | null | undefined): boolean {
+  const read = () => carriesOwedSteps(threadSnapshotBySlug(slug))
   return useSyncExternalStore(onStoreChange, read, read)
 }
 

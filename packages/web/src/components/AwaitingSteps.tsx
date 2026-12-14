@@ -13,7 +13,7 @@
 import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react"
 import { Check } from "lucide-react"
 import type { AwaitingStep, HumanTodo } from "@frizz/shared"
-import { useRestingCardCarriesSteps, useThreadHumanTodos } from "../hooks.ts"
+import { useCarriesOwedSteps, useThreadHumanTodos } from "../hooks.ts"
 import { boxKey, shouldSubmitStagedEnter } from "../lib/composerKeyboard.ts"
 import { useEagerFollowUp } from "../lib/eagerComposerSubmission.ts"
 import { LONG_PRESS_MS } from "../lib/longPress.ts"
@@ -56,8 +56,8 @@ const owed = (todo: HumanTodo) => !todo.done || todo.staged
  *  reply answered (`done`) also draws, first, as the list orders them, every other box that one send
  *  reported, which the list stamps with the same instant.
  *
- *  NOT WHILE THE RESTING CARD CARRIES THE LIST (2026-12-02, lib/awaitingPresentation carriesOwedSteps).
- *  A quiet park after a steps rest now draws the owed list live on the card at the thread's tail, so this
+ *  NOT WHILE THE TAIL CARRIES THE LIST (2026-12-02, lib/awaitingPresentation carriesOwedSteps).
+ *  Any later rest that lists no steps draws the owed list live on a card at the thread's tail, so this
  *  card, a day up the transcript or held just above it, is the record of the rest that asked: one live
  *  copy of the list on a surface, and one Send on a phone, not two (pullfrog on colinhacks/frizz#163).
  *  Its boxes take ticks again the moment the tail stops carrying them. */
@@ -83,7 +83,7 @@ export function useStepsList(steps: readonly AwaitingStep[], done?: StepsReply |
   const slug = useContext(ThreadSlugContext)
   const watchedSlug = active ? slug : undefined
   const listed = useThreadHumanTodos(watchedSlug)
-  const carriedBelow = useRestingCardCarriesSteps(watchedSlug)
+  const carriedBelow = useCarriesOwedSteps(watchedSlug)
   const thread = useMemo(() => (watchedSlug && listed ? { id: watchedSlug, humanTodos: listed } : undefined), [watchedSlug, listed])
   const todos = useHumanTodos(thread)
   if (!active || steps.length === 0) return { thread: undefined, rows: [], carriedBelow: false, status: "live" }

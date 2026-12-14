@@ -276,7 +276,8 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   const code = card.replace(/^\s*\/\/.*$/gm, "").replace(/\{\/\*[\s\S]*?\*\/\}/g, "")
   // The fence it STATES is a parameter, defaulting to the thread's own — that default is the at-rest
   // case, and the parameter is what lets one card also state a fence the board has already dropped.
-  assert.match(code, /const stated = fence \?\? \(thread\?\.lastFence\?\.kind === "awaiting" \? thread\.lastFence : undefined\)/)
+  // …except the owed list drawn alone (2026-12-14, ChatView RuntimeStatusSlot), which states no fence at all.
+  assert.match(code, /const stated = owedOnly \? undefined : fence \?\? \(thread\?\.lastFence\?\.kind === "awaiting" \? thread\.lastFence : undefined\)/)
   // A resting card carrying an earlier rest's owed list is a wait on the reader too (2026-12-02,
   // lib/awaitingPresentation carriesOwedSteps), so it takes the steps' kind and glyph; settled steps
   // relabel through `stepsState` (2026-12-10) while live cards still route through `carried ? STEPS_KIND : awaitingBackgroundKind(work, hints)`.
@@ -288,7 +289,7 @@ test("the resting card owns the heading, the glyph, the prose and the chips", ()
   assert.match(code, /const prose = awaitingProseBlock\(stated\?\.body\)/)
   assert.match(code, /const unrowed = listsWork \? unrowedWatchRefs\(work, hints\) : \[\]/, "a PR the table already rows gets no chip — one PR, one place")
   // A steps card lists none of the work: its box sits right under the steps (maintainer 2026-10-15).
-  assert.match(code, /const listsWork = steps\.length === 0/)
+  assert.match(code, /const listsWork = steps\.length === 0 && !owedOnly/)
   assert.match(code, /const allGroups = listsWork \? awaitingWaitGroups\(work, now, \{ hints, childThreads \}\) : \[\]/)
   // THE VERBS ARE THE ONLY THINGS THE RUNTIME MAY CHANGE, and each is withheld rather than re-styled: a
   // thread already bg-snoozed has no rest for the Snooze to park, and a thread that has left the rest its
