@@ -17,6 +17,7 @@ declare global {
     __openLightbox?: typeof import("../store.ts").openLightbox
     __knownImageSize?: typeof import("../lib/imageSizes.ts").knownImageSize
     __holdPictureWait?: typeof import("../lib/picturePending.ts").holdPictureWait
+    __showGallery?: (entries: { target: string }[]) => void
   }
 }
 
@@ -1147,6 +1148,39 @@ test("a picture's placeholder carries on through a remount, breathes in phase, a
     const phases = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-mark]")].map((img) => Number(getComputedStyle(img).opacity)))
     assert.equal(phases.length, 2)
     assert.ok(Math.abs(phases[0] - phases[1]) < 0.02, `two bones breathed out of phase: ${phases}`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// The same through a real gallery and every listener the page installs: its files held back, the window
+// narrowed and made 2× while the placeholders fade in, so the rows become a strip whose tiles remount
+// asking for other copies of the same files. Each placeholder carries on from where it was.
+test("a gallery whose layout changes mid-load keeps its placeholders where they were", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const served: Served = { missing: false }
+  const { browser, page, errors } = await launch(DESKTOP, served)
+  try {
+    served.hold = (path) => path.startsWith("/shots/held-gallery-")
+    await page.evaluate(() => window.__showGallery!(["a", "b", "c", "d"].map((n) => ({ target: `/shots/held-gallery-${n}-390x844.png` }))))
+    const read = () => page.$$eval("[data-fixture-on-demand] [data-lightbox-tile] img", (imgs) => ({
+      strip: !!document.querySelector("[data-fixture-on-demand] [data-lightbox-strip]"),
+      opacity: imgs.map((img) => Number(getComputedStyle(img).opacity)),
+    }))
+    await page.waitForSelector("[data-fixture-on-demand] [data-lightbox-tile] img")
+    // Halfway through the fade: 250ms clear, then 400ms in.
+    await new Promise((r) => setTimeout(r, 500))
+    const before = await read()
+    assert.equal(before.strip, false)
+    assert.ok(before.opacity.every((o) => o > 0.2), `the bones had not faded in: ${before.opacity}`)
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 })
+    for (let frame = 0; frame < 3; frame++) {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+      const after = await read()
+      assert.equal(after.strip, true, "the narrowed gallery did not become a strip")
+      assert.ok(after.opacity.every((o) => o >= Math.min(...before.opacity) - 0.05), `frame ${frame}: the bones went from ${before.opacity} to ${after.opacity}`)
+    }
+    await release(served)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

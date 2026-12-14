@@ -106,18 +106,19 @@ function pictureSettled(event: Event): void {
   const img = event.target
   if (!(img instanceof HTMLImageElement) || !img.classList.contains(PICTURE_PENDING)) return
   img.classList.remove(PICTURE_PENDING)
-  endPictureWait(pictureKey(img))
+  if (img.dataset.localPath) endPictureWait(img.dataset.localPath)
 }
 
-// A Markdown picture's placeholder, on the same clock as every other picture's (lib/picturePending.ts).
-// React's own pictures already went onto it as they mounted; for them this is a no-op.
+// A Markdown picture's placeholder, on the same clock as every other picture's (lib/picturePending.ts),
+// keyed by its path as React's pictures key theirs. Only a picture named by `data-local-path`: a gallery
+// tile's picture carries none, and keyed by its URL instead, a remount that asked for another size of the
+// same file started a second wait and rewound the fade the tile's own ref had just put back (a gallery
+// narrowed from rows to a strip on a 2× screen, colinhacks/frizz#293's review). A tile's wait is its own.
 function pictureWaiting(event: Event): void {
   const img = event.target
-  if (img instanceof HTMLImageElement && img.classList.contains(PICTURE_PENDING)) holdPictureWait(img, pictureKey(img))
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains(PICTURE_PENDING) || !img.dataset.localPath) return
+  holdPictureWait(img, img.dataset.localPath)
 }
-
-// The file a picture waits for, named as React's pictures name it: by its path.
-const pictureKey = (img: HTMLImageElement) => img.dataset.localPath ?? img.src
 
 // A picture opens in Frizz's own viewer (components/Lightbox.tsx) — a screenshot a worker drew as a
 // bare path line (BlockImage) or as Markdown, on any surface — with every other picture of the same
