@@ -200,12 +200,14 @@ for (const layout of LAYOUTS) {
       assert.deepEqual({ ...inputs[0], accept: undefined }, { accept: undefined, capture: null, multiple: true }, "with no capture: iOS's menu, all three in one")
       assert.deepEqual(inputs[1], { accept: "image/*", capture: "environment", multiple: false })
 
-      // ── A pick, through the photos and files row: the tray stays, says "Uploading…", and the chip arrives.
+      // ── A pick, through the photos and files row: the tray stays, says "Uploading…", the file is drawn where its
+      // chip will land while it goes up, and the chip arrives.
       stop = await sample()
       const [chooser] = await Promise.all([page.waitForFileChooser(), page.tap("[data-attach-tray-row=files]")])
       await chooser.accept([png])
       await page.waitForFunction(() => document.querySelector<HTMLElement>("[data-attach-tray-row=files]")?.innerText.includes("Uploading…"))
-      await page.waitForSelector('[title="screenshot.png"]')
+      await page.waitForSelector('[data-attachment-pending][title="screenshot.png"]')
+      await page.waitForSelector('[data-attachment-chip][title="screenshot.png"]')
       await wait(150)
       assertStill(await stop(), top, "a pick and its upload")
       assert.equal((await tray())?.labels[0], "Photos and files", "the row says what it is again once the upload is done")
@@ -218,7 +220,7 @@ for (const layout of LAYOUTS) {
         navigator.clipboard.read = async () => [new ClipboardItem({ "image/png": blob })]
       })
       await page.tap("[data-attach-tray-row=paste]")
-      await page.waitForSelector('[title="pasted.png"]')
+      await page.waitForSelector('[data-attachment-chip][title="pasted.png"]')
       // A refused clipboard is a toast, not an error, and adds nothing.
       await page.waitForFunction(() => !document.querySelector<HTMLElement>("[data-attach-tray-row=paste]")?.innerText.includes("Uploading…"))
       await page.evaluate(() => {
@@ -226,7 +228,7 @@ for (const layout of LAYOUTS) {
       })
       await page.tap("[data-attach-tray-row=paste]")
       await wait(200)
-      assert.equal(await page.$$eval('[title="pasted.png"]', (els) => els.length), 1)
+      assert.equal(await page.$$eval('[data-attachment-chip][title="pasted.png"]', (els) => els.length), 1)
 
       // ── Back to typing: the prompt is tapped, the keyboard comes up over the tray, and the tray goes.
       stop = await sample()

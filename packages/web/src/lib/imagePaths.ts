@@ -29,7 +29,9 @@ const PATH_CHARS = String.raw`(?:[^\s\`]|[ ](?!/))+`
 // Absolute path ending in an INLINE-renderable raster extension (see ATTACHMENT_IMAGE_EXTENSIONS —
 // these mirror the server's /local-image content-type map, which is why svg is NOT here: svg is a
 // document chip, not an inline image). The whole (trimmed) line, optional surrounding backticks.
-const IMAGE_LINE = new RegExp(String.raw`^\s*\`?(/${PATH_CHARS}\.(?:png|jpe?g|gif|webp))\`?\s*$`, "i")
+const IMAGE_EXTENSION = "(?:png|jpe?g|gif|webp)"
+const IMAGE_LINE = new RegExp(String.raw`^\s*\`?(/${PATH_CHARS}\.${IMAGE_EXTENSION})\`?\s*$`, "i")
+const IMAGE_NAME = new RegExp(String.raw`\.${IMAGE_EXTENSION}$`, "i")
 // The same shape for a non-image allowlisted document (pdf/svg/text/code, plus the office, data and
 // archive tiers), built from the shared allowlist so the two never drift. Matched only when the line
 // is NOT already an image line.
@@ -154,6 +156,11 @@ export function splitProseAttachments(md: string): ProsePart[] {
 }
 
 export type ComposerAttachment = { path: string; kind: "image" | "file" }
+
+/** How the draft will draw a file of this name once its path is in it: by extension, as splitComposerValue reads it. */
+export function composerAttachmentKind(name: string): ComposerAttachment["kind"] {
+  return IMAGE_NAME.test(name) ? "image" : "file"
+}
 
 // The composer keeps attachment absolute paths INSIDE the draft value (trailing lines) so submit,
 // draft persistence, and the worker/transcript pipeline all stay untouched — but presents them as

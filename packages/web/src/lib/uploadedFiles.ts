@@ -6,9 +6,10 @@ import { useLayoutEffect, useState } from "react"
 // picked, through an object URL, and /local-image serves only a path this tab did not send (a draft restored
 // after a reload, or one from another device).
 //
-// Kept by the path the board stored it at, a few at a time: a draft holds a handful, and a File the picker gave
-// is a handle on the disk, but a pasted screenshot is its bytes in memory.
-const KEPT = 16
+// Kept by the path the board stored it at, a few dozen at a time: a draft can hold twenty pictures picked at once,
+// and at 16 the first four of those were downloaded back from the board the moment they landed. A File the picker
+// gave is a handle on the disk; a pasted screenshot is its bytes in memory.
+const KEPT = 40
 const sent = new Map<string, Blob>()
 
 /** Note the file a successful upload stored at `path`, so its tile can draw it without reading it back. */
