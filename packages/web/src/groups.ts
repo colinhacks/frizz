@@ -332,10 +332,7 @@ function workingOnChildThread(t: ThreadView): boolean {
 // 2026-08-13 (it earns the resting card and that card's snooze), and it brought a shape a shell never
 // has: a wait whose subject has ALREADY FINISHED. A green PR is not background work in flight — it is a
 // handoff sitting on the human's merge, and the row wore the same live blue dot as a running dev server
-// (maintainer 2026-08-19, on an ```awaiting fence naming a PR — `pr:` in the grammar of that day, `prs:`
-// since 2026-08-24 — whose card read "10 successful · no
-// conflicts": "this task should not be listed as in the actively running rail if it's only awaiting a PR
-// with green CI").
+// (2026-08-19).
 //
 // So the dot needs motion, and this is the SAME rule the band already draws server-side — CI still
 // running holds the thread out of the queue (board.heldByRunningChecks, maintainer 2026-08-14). The mark simply never
@@ -367,8 +364,7 @@ function restingOnLiveBackgroundWork(t: ThreadView): boolean {
  *  something is happening somewhere, and its finish is a wake frizz delivers — as opposed to the settled
  *  readings (green, red, no checks, merged, closed, never polled), which are a handoff sitting on a
  *  human. It picks the rail's mark for the `pr` kind: the octocat inside the spinner while checks run,
- *  the static octocat once they settle (maintainer 2026-09-20: a PR wait "should just stay in the running
- *  rail if it's actively waiting on checks"). Exported for the Sidebar arm and pinned by its tests.
+ *  the static octocat once they settle (2026-09-20). Exported for the Sidebar arm and pinned by its tests.
  *
  *  GATED CI IS NOT RUNNING. Workflows held at GitHub's "Approve and run" gate read `checks: "running"`
  *  (nothing has settled), but nothing is moving either: a maintainer has to press a button. The PR row's
@@ -389,8 +385,7 @@ export function prChecksRunning(t: Pick<ThreadView, "watches">, nowMs = Date.now
  *  ThreadView.waitStatus (board.deriveWaitStatus, 2026-10-05). The spinner means that and nothing else:
  *  a QUEUED rest never carries the field, so a queue row never spins, and a `watching` rest is Snoozed
  *  and still. Each at-rest arm that used to spin on its own reading — the shell's dot, the octocat over
- *  running checks — keeps its glyph and asks this whether the frame around it moves (maintainer
- *  2026-10-03: a watcher thread "shouldn't show up as actively running"). */
+ *  running checks — keeps its glyph and asks this whether the frame around it moves. */
 export function restIsWorking(t: Pick<ThreadView, "waitStatus" | "runtime">): boolean {
   return t.waitStatus === "working" && t.runtime === "turn-idle"
 }
@@ -671,9 +666,7 @@ export function offersRetry(t: ThreadView): boolean {
 // human has nothing to answer, spinning or merely in flight — BELOW it. Rested is ordered by the EXACT
 // queue comparator (orderQueue), so the rested rows and the queue cards share ONE order. That shared
 // order is what makes the scroll-position marker monotonic: scrolling the queue down walks the marker
-// straight down the rail instead of hopping around (maintainer 2026-07-15: the queue/sidebar mismatch
-// "totally defeats the purpose of the scroll position indicator"; running agents "should not render in
-// the queue at all"). Putting the cue first (maintainer 2026-08-08) aligns the rail's top with the
+// straight down the rail instead of hopping around (2026-07-15). Putting the cue first (maintainer 2026-08-08) aligns the rail's top with the
 // workpane's top: the first card in the queue is now opposite the first row in the rail. Active rows have
 // no queue card, so their own order (orderRunning: newest entry into the band first) never affects the
 // marker — grouping them below just

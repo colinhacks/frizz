@@ -12,9 +12,7 @@ import "./styles.css"
 // <body> only when <html> is visible in both axes, so a root that declares its own overflow makes that
 // `hidden` apply to the BODY BOX instead — <body> becomes a scroll container pinned at scrollTop 0, and
 // every sticky descendant re-anchors to it. The rail then renders at the top of the DOCUMENT, `scrollY`
-// pixels above the fold, and the whole column reads as having stopped rendering (maintainer 2026-08-26,
-// on the "End this session?" confirmation: "the sidebar that's sort of behind the pop-up just stops
-// rendering"). Nothing in the sidebar's own CSS looks wrong; the cause is one declaration in styles.css.
+// pixels above the fold, and the whole column reads as having stopped rendering (2026-08-26). Nothing in the sidebar's own CSS looks wrong; the cause is one declaration in styles.css.
 //
 // So this fixture is deliberately thin around the two things that actually interact — the REAL
 // SIDEBAR_COLUMN_CLASS in the REAL page-scroll shell, and the REAL shared Dialog — and the e2e beside

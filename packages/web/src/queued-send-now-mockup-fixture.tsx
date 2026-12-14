@@ -10,10 +10,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — ONE SMALLER "SEND NOW" ARROW UNDER THE QUEUED MESSAGES.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-15
-//
-// PICKED: B, the same day, without the status words in either mode ("I don't think we need the little
-// message that says 'Queued until the agent rests'") — shipped as ChatView QueuedSendNow. The sheet
+// Option B shipped as ChatView QueuedSendNow on 2026-10-15, without status labels. The sheet
 // stays as the record of what was weighed; its "today" frame went with the control it drew.
 //
 // WHAT IS TRUE TODAY (read from the code on 2026-10-15):

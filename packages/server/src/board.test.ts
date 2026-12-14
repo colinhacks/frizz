@@ -769,9 +769,7 @@ test("deriveAwaitingBackground: true only when own-work rest is the SOLE reason 
 // FACT about the thread and drives all three surfaces; only the QUEUE honours the snooze, and it does so
 // through needsYou (groups.ts `queued`). Inheriting it here meant one queue click left the drawer showing
 // nothing at rest — the "reads as if the agent died" state this card exists to prevent.
-// A TIMER PARK CARDS LIKE A PR PARK (maintainer 2026-08-24: the resting card "enumerates all of the
-// pull requests and the background shells … I don't understand why timer isn't represented in the same
-// way"). Until this, a timer-only park had NO resting card at all, so the fence card fell back to
+// A TIMER PARK CARDS LIKE A PR PARK (2026-08-24). Until this, a timer-only park had NO resting card at all, so the fence card fell back to
 // reading its machinery footer at the human — "a timer   for 2h".
 test("deriveAwaitingBackground: a timer park cards, checked against the armed registry", () => {
   const timerPark = tele({ lastActivityAt: LATER, lastFence: { kind: "awaiting", body: "Holding for the hourly re-check.", hints: [{ kind: "timer", value: "tmr_1" }] } })
@@ -2110,9 +2108,7 @@ test("several registered PRs each get a row, and a repeat of one does not", () =
 // row whether or not the fence mentions it — a registration is live work that WILL wake the thread —
 // while a `timers:` line naming nothing armed yields no row, because it describes a wake that will
 // never come. The row carries the timer's own prompt and fire instant, because those are the whole
-// rendering: the id names nothing to a human (maintainer 2026-08-24, on the fence card printing
-// "a timer   for 2h": the resting card "enumerates all of the pull requests and the background shells …
-// I don't understand why timer isn't represented in the same way").
+// rendering: the id names nothing to a human (2026-08-24).
 const ARMED_TIMER = { id: "tmr_a1b2c3", prompt: "Re-check: tip quiet, install green", fireAt: "2026-08-13T05:00:00.000Z", createdAt: FENCE_AT }
 
 test("an armed timer gets a row carrying its prompt and fire instant, fence or no fence", () => {

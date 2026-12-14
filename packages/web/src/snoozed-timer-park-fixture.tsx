@@ -29,9 +29,7 @@ import "./styles.css"
 //
 // D joined on 2026-09-07 and is the row the maintainer actually sees most: a timer park QUEUES
 // (board.deriveNeedsYou keeps it a visible handoff), so it sits in the cue with a card behind it, and
-// there it wore the pulsing dot — groups.restingOnLiveBackgroundWork counted an armed timer as motion
-// ("an item in the queue that's awaiting a timer should show up with the hourglass icon in the sidebar,
-// not with the flashing blue dot"). No fence on D, deliberately: `frizzctl timer` then a bare rest
+// there it wore the pulsing dot — groups.restingOnLiveBackgroundWork counted an armed timer as motion. No fence on D, deliberately: `frizzctl timer` then a bare rest
 // is the shape the worker contract steers toward, and the one with nothing but the registered row to read.
 
 // The timer's own instant is computed at load so the wake always sits in the future.

@@ -5,8 +5,7 @@
 // A worker can ask the same question twice at one rest: register it with `ask` (a row, the durable
 // form) and then, at sign-off, write it again as a ```question fence because the contract says the
 // fence is the handback. Both producers reach QuestionBlockCard, so the transcript drew the question
-// twice, back to back, on the thread page and the queue card (maintainer 2026-08-28 — a release go/no-go registered at 10:11 and re-fenced at 10:11 with
-// "(also on the board as a card)" appended, after two PR-watcher wakes had buried the first fence).
+// twice, back to back, on the thread page and the queue card (2026-08-28).
 //
 // The REGISTERED card is the one that survives, and it is not a coin toss: answering it settles the
 // row, which is what un-gates `done` and dequeues the thread; answering the fence sends a plain
@@ -426,7 +425,7 @@ export function placedFrom<Q extends Pick<RegisteredQuestionView, "id">>(placeme
 /** The rest each PLACED question sits in, as the index of the message closing it. A rest whose every
  *  card is inside its prose has no stack of its own, so this is where the surface draws that rest's Send
  *  — and only there: a Send-only stack at the transcript's tail with nothing above it to answer is the
- *  2026-09-13 report ("How did this thread pause without a sign-off?"). */
+ *  2026-09-13 report. */
 export function placedRestEnds<Q>(messages: readonly AnchorMessage[], placement: QuestionPlacement<Q>): Set<number> {
   const ends = new Set<number>()
   for (const at of placement.placed.keys()) ends.add(restEnd(messages, at))

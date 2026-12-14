@@ -7,8 +7,7 @@
 }
 
 /* Bare icon actions stay quiet at rest in both palettes, and KEYBOARD focus draws an edge.
-   A HOVER DRAWS NO EDGE: it changes the fill and nothing else (maintainer 2026-10-29: "No borders ever,
-   just a background color change"). This was `icon-focus-outline` until then and lit the edge on hover
+   A HOVER DRAWS NO EDGE: it changes the fill and nothing else (2026-10-29). This was `icon-focus-outline` until then and lit the edge on hover
    too, but only on a <button>: `:enabled` matches no <a>, so the fullscreen door, a link, lit its fill
    alone beside a Collapse button that lit fill and edge, one 28px square apart.
    THE FILL IS `bg-hover-strong` on every one of them: a translucent step (white 6% dark, black 8%
@@ -119,15 +118,12 @@
      fence, a table, an image or a queue banner is drawn on. One value, because the thing that made
      the transcript read as a pile of unrelated shapes was these disagreeing: a 16px signal card sat
      directly above a 6px tool card and an 8px image, and no two of them looked like the same product
-     (maintainer 2026-07-31, on a shot of the GitHub wake card above the tool-batch bar: "we should
-     make the rendering consistent across all of these block-level elements").
+     (2026-07-31).
 
      12px is `rounded-xl`, so JSX spells it with that Tailwind token and CSS spells it with this var;
      they are the same number on purpose. `BLOCK_RADIUS` in TranscriptCard.tsx is the JSX half.
 
-     It shipped at 16px for a day and was too much (maintainer, same day: "that radius goes a little
-     overboard sometimes, especially with the tables looking pretty weird. It starts to impinge in
-     expanded view"). The impingement is the real defect and it is a PAIR of numbers, not one: an arc
+     It shipped at 16px for a day and was too much. The impingement is the real defect and it is a PAIR of numbers, not one: an arc
      eats the top-left of its own box, so a block whose content starts ~5px in — a table cell at
      0.32em, a tool card's code body at 10px — had its first characters crowded by the curve. So the
      radius came down AND every block's inset went up (cells to 0.4em/0.8em, tool headers and bodies
@@ -226,7 +222,7 @@ body {
    border, so the box measure and the optical one stop agreeing: the row's baseline parks above its own
    box bottom by the line box's half-leading, and the frame reads as that much MORE air. Left
    uncorrected the column sat ~16px off the footer — and it used to add another 8px of its own on top,
-   which is the 20px the maintainer read as "too much padding at the bottom" (2026-08-01).
+   leaving too much space below the last row (2026-08-01).
 
    Hand the leading back, so the last row's BASELINE lands 12px off the box's edge — the same air the
    hairline above gives the composer's border. FONT-DEPENDENT for the same reason --icon-label-nudge
@@ -414,9 +410,7 @@ body {
 /* THE LIVENESS DOT'S SLOT on a child-op row (ChildOpRow, the card and sheet densities). The row is
    `items-center`, which centres the dot's BOX on the flex line — but the eye reads the dot against the
    CAP BAND of the label beside it, baseline to cap height, and that band sits above the line box's
-   centre because the box also has to hold descender space the label is not using (maintainer
-   2026-08-13: "the vertical alignment of these labels with the status indicator dots… they're not
-   looking so hot").
+   centre because the box also has to hold descender space the label is not using (2026-08-13).
 
    Historical measurements before the Mono option was removed
    and a constant fitted in one is only ever right in one. Canvas cap-band reference, 11.5px rows, ops
@@ -437,8 +431,7 @@ body {
    label on the strip starts at the same x. Each row is its own flex line, so nothing shares a track
    unless the tag's box does the sharing: with natural-width tags the column was exactly as wide as the
    word, and a saved-reference row's own 33px column then put its label 14.1px right of a SHELL row's in
-   mono and 7.2px in sans (maintainer 2026-09-11: "The label is further to the right. Why? There's no
-   reason for that at all").
+   mono and 7.2px in sans (2026-09-11).
 
    Sized in em of the tag's own 9.5px, PER FONT, because petite caps measure differently in the two
    (html[data-font], applied before first paint). Natural widths at 9.5px, measured 2026-09-11:
@@ -474,8 +467,7 @@ body {
    rail-status-glyphs-fixture, which set no `data-font` and therefore rendered MONO while the maintainer's
    window runs SANS. Readings from scripts/verify-rail-status-glyphs.mjs, positive = ink sits ABOVE centre:
    with that constant the "?" read +0.563px in mono and -1.375px in SANS (the "!" +0.563 / -1.438) — i.e.
-   in the font actually on screen both marks rode a pixel and a half LOW inside a 15px box (maintainer:
-   "you broke the optical balance on the question mark"). No single `em` can serve both fonts: mono wanted
+   in the font actually on screen both marks rode a pixel and a half LOW inside a 15px box. No single `em` can serve both fonts: mono wanted
    +0.146em and sans -0.048em. With the trim, all four readings land at 0.000px.
    A browser without text-box support simply falls back to em-box centring — the behaviour that shipped
    before the constant existed, and never worse than it. */
@@ -503,7 +495,7 @@ body {
   /* SOLID SINCE 2026-09-20 — no pulse. The dot pulsed at 1.25s (tone only, 50% → 0.45) while the box
      around it stood still, which was how a shell-only rest said "alive, not moving". The motion now
      lives on the FRAME: the rail draws this dot inside the BoxSpinner (Sidebar.tsx shellDot), and the
-     maintainer's rule is a "solid, non-pulsing blue dot" inside the spinner — two animations on one
+     blue dot inside the spinner stays still. Two animations on one
      15px mark would fight. The transcript's live-shell dot (.frizz-live-dot--shell) keeps its own pulse;
      that surface has no spinner around it. */
 }
@@ -636,8 +628,7 @@ body {
 /* Breathes on OPACITY ALONE. It used to scale 0.82→1 as well, which made the quiet dot read as a
    physically SMALLER mark than the bright one beside it rather than a calmer one — 4.92px against
    6px, and at the same keyframe as the 0.4 opacity trough, so the smallest instant was also the
-   faintest (maintainer 2026-07-30: "I don't understand why the blue dot is so small for an idle
-   shell… it should be the same size as the other ones"). Size is what says "this is the same kind of
+   faintest (2026-07-30). Size is what says "this is the same kind of
    mark"; tone and motion are what say "quiet". Only the latter two may vary. */
 @keyframes frizz-live-breathe {
   0%, 100% { opacity: 0.4; }
@@ -650,8 +641,7 @@ body {
   .frizz-live-dot-quiet { animation: none; opacity: 1; background: transparent; box-shadow: none; border: 1.5px solid var(--quiet-dot); }
 }
 /* NO "FINISHED" DOT EITHER. `.frizz-live-dot-done` briefly filled the liveness slot on every settled
-   background/dispatch card so they stayed findable in a scrolled transcript. Removed 2026-08-01
-   ("remove the status indicator entirely for a sub-agent or background shell that has completed"): the
+   background/dispatch card so they stayed findable in a scrolled transcript. Removed 2026-08-01: the
    whole column means "something is alive behind this row", so marking finished rows put a glyph on
    nearly every row while saying nothing the row's own runtime reading did not. Its own design conceded
    this — a still frame cannot show a pulse, so the finished dot had to be MUTED to avoid reading as
@@ -678,8 +668,7 @@ body {
    gives it back to every element that is clickable by what it IS — its tag, or the ARIA role a menu,
    select, palette or tab strip puts on its rows — and a new control gets it without remembering a
    utility. Rows in a Radix menu and a cmdk list are not buttons, and three project menus had opted out
-   with `cursor-default` (maintainer 2026-10-20: "audit everything in Frizz for anything that's
-   actionable and should have the cursor pointer").
+   with `cursor-default` (2026-10-20).
 
    A DISABLED control keeps the arrow, and `aria-disabled` counts: a control that stays focusable so its
    tooltip can say why it is off (AiRenameButton, RestartFrizzButton, the lightbox's spent arrows) sets
@@ -1171,8 +1160,7 @@ a[href] {
 
 /* A FOLLOW-UP QUESTION OPENING UNDER THE PICK THAT ASKED IT, and closing when the pick is taken back or
    changed (RegisteredQuestionCards FollowUpRow, lib/presence). They popped in and out until 2026-11-27,
-   so switching an answer jumped everything below it (maintainer: "conditional questions should animate
-   in when an answer is selected. expand/collapse animation").
+   so switching an answer jumped everything below it.
    A one-row grid whose track runs 0fr ↔ 1fr animates a height nobody has to measure; the row inside
    needs `min-height: 0` to be allowed below its content. It clips only while it moves, so nothing at
    rest is ever cut off. The fade trails the height on the way in, so the card is not read through a
@@ -1306,8 +1294,7 @@ a[href] {
    THE LINE HEIGHT FOLLOWS TOO (2026-10-05): CARD_BODY's 20px, not the transcript's 1.7. The size was
    matched and the leading was not, so a card's markdown set its 13px lines 22.1px apart while the plain
    sentence in the card above it set them 20px apart — the same inconsistency one property over, and it
-   is most of why prose inside a card read loose (maintainer: "in terms of prose rendering inside of
-   these cards … The spacing isn't quite right"). Measured on the steps card, ink to ink: 9.75px between
+   is most of why prose inside a card read loose. Measured on the steps card, ink to ink: 9.75px between
    a paragraph's lines and 16px between list items at 1.7; 7.75px and 14px at 20px.
    Written as a RATIO (20px at this 13px) so it inherits the way the transcript's 1.7 does: a smaller
    inline code chip or table cell takes proportionally smaller leading instead of a pinned 20px. */
@@ -1394,8 +1381,7 @@ a[href] {
    lib/markdown.ts renders the checkbox as an inert `.md-task` span (marked's real `<input>` is
    neither in the render allowlist nor appropriate inside a transcript), so every mark is drawn HERE.
 
-   THE REFERENCE IS THE SIDEBAR (maintainer 2026-07-31: "reference the sidebar UI for good looking
-   box-with-icons"), and that is not a coincidence — Sidebar.tsx's own comment describes its rail
+   THE REFERENCE IS THE SIDEBAR (2026-07-31), and that is not a coincidence — Sidebar.tsx's own comment describes its rail
    indicators as "a markdown-task CHECKBOX family … Obsidian-flavored: every state is the SAME
    rounded-rect outer box with a glyph inside". This block is that family rendered in prose, so the
    two surfaces speak one language:
@@ -1427,8 +1413,7 @@ a[href] {
 .md-body ol:has(> li > p > .md-task) {
   padding-left: var(--md-task-gutter);
 }
-/* The box gets its OWN column — it is not a character in the sentence (maintainer 2026-07-31:
-   "checkbox on left, text on right. the checkbox should not be inlined"), so every wrapped line
+/* The box gets its OWN column — it is not a character in the sentence (2026-07-31), so every wrapped line
    starts under the TEXT, never under the box. It is still IN the line, though, as a zero-advance
    inline-block: its negative margins add up to minus its own width, which hangs it in the gutter
    and leaves the text where a plain bullet's text starts. `> p >` catches the loose-list shape,
@@ -1588,8 +1573,7 @@ a[href] {
 }
 /* NO FINGER PADDING ON AN AWAITING CARD'S ROWS (`data-wait-row`). From 2026-11-19 a touch screen gave each
    row 6px above and below, a 32px pitch where the desktop draws 20, and a card listing sub-agents read
-   loose on a phone (maintainer 2026-12-07: "There's way too much margin between each row … desktop is more
-   compact than on mobile"). The rows sit edge to edge, so no hit area can grow without taking a neighbor's;
+   loose on a phone (2026-12-07). The rows sit edge to edge, so no hit area can grow without taking a neighbor's;
    they keep the desktop's pitch on every screen. */
 
 /* ── The human's to-do list (AwaitingSteps.tsx, 2026-11-09) ───────────────────────────────────────
@@ -1776,7 +1760,7 @@ a[href] {
    them: the body wears `opacity-90`, and an element with opacity < 1 paints as if positioned at
    z-index 0, so it lands in the same layer as the button and, being later in tree order, takes the
    hover. The chip therefore read as a pointer on its label line and a plain arrow over everything below
-   it (maintainer 2026-09-03: "the entire answer block should be a cursor pointer"). Declaring the
+   it (2026-09-03). Declaring the
    cursor on the ROW fixes it once for whatever paints above the button — the body, its code blocks, the
    recommended badge — because `cursor` inherits, where a rule on the button alone cannot. A PAST
    question's rows are inert (the stretched button is `disabled`), and they must keep the plain arrow
@@ -1802,8 +1786,7 @@ a[href] {
 /* Block chrome INSIDE an answer chip sits on a bg that changes with the chip's state — the card's own
    panel-2 when neutral, accent/10 when selected, elevated on hover — so the prose surface's OPAQUE
    fills fail in both directions: a panel-2 code chip or table header is invisible on the neutral chip
-   (the card fill IS panel-2) and reads as a foreign near-black slab on the selected tint (maintainer
-   2026-09-02: tables "look weird when selected"). Translucent fg/bg mixes keep the same one-step
+   (the card fill IS panel-2) and reads as a foreign near-black slab on the selected tint (2026-09-02). Translucent fg/bg mixes keep the same one-step
    contrast on every fill the chip can take. The percentages reproduce the prose surface's own steps
    (panel-2 over bg ≈ 7% fg; border over panel-2 ≈ 9% fg), so a neutral chip looks unchanged. */
 [data-question-option] {
@@ -1868,8 +1851,7 @@ a[href] {
   background: color-mix(in srgb, var(--color-fg) 6%, transparent);
 }
 /* CODE WRAPS BY DEFAULT, the way the prompt box does: a line breaks at its spaces, and a token longer
-   than the line breaks wherever it has to (maintainer 2026-10-13: "code blocks should auto-wrap, just
-   like the prompt box"). It is a SETTING — "Wrap code", a browser preference that lib/codeWrap.ts
+   than the line breaks wherever it has to (2026-10-13). It is a SETTING — "Wrap code", a browser preference that lib/codeWrap.ts
    mirrors onto <html> as `data-code-wrap` — and Off is what the thread view did until that day: each
    line stays on one line and its block scrolls sideways. One switch for every surface; the queue card's
    column (gone 2026-11-10) had its own always-wrap rule only while the thread view had no way to wrap
@@ -1909,12 +1891,11 @@ html[data-code-wrap="off"] {
    that block's border takes, so its body's text still starts where a fence's code does.
 
    How it got here. Until 2026-10-20 it was a quote's 2px rule in the type's colour with a bare title,
-   and the maintainer found it "so saturated": rule, icon and title in one full-strength status colour,
+   with the rule, icon and title all using the same full-strength status colour,
    the warning's amber-400 beyond sRGB on a P3 screen. The inks became their own calm five (theme.css
    `--frizz-callout-*`), and the shape a code block's neutral frame with the title in a 9% header strip
    (picked from eight shapes, packages/web/src/callout-mockup-fixture.tsx). Its grey frame around the
-   coloured strip "look[ed] absolutely horrendous" (2026-10-21), so frame and strip rule took the ink,
-   45% into the border. Then, 2026-11-16: "I'm not sure tinting the border is the right move." Of five
+   coloured strip clashed, so the border took a 45% tint on 2026-10-21. On 2026-11-16, of five
    edges mocked on the real stylesheet (a titled code block, the header strip with no frame, this
    panel, GitHub's left rule, a neutral block with a coloured edge), the maintainer picked this one: no
    line anywhere, so there is no grey around the colour and no coloured outline either.
@@ -2353,9 +2334,7 @@ html[data-code-wrap="off"] {
    so it never overhangs the border. A quote's button (lib/quoteCopy.ts) is this same button, placed
    differently — see `.md-quote-copy` below. And a drawer field's value that is not Markdown (a shell's
    command, a timer's prompt) takes this same button through `.inset-copy` (ui/InsetCopyBlock.tsx), so
-   every copy control on a block is the one inset icon (maintainer 2026-12-03, of a labeled Copy button on
-   the field's label line: "Everything else just has a clean copy icon that's inset in the upper right
-   corner"). */
+   every copy control on a block is the one inset icon (2026-12-03). */
 :is(.md-body, .inset-copy) :is(.md-code-copy, .md-quote-copy) {
   /* --md-copy-box and --md-copy-inset are declared just above. ONE inset, used three times, because the
      corner depends on it — see the radius below. */

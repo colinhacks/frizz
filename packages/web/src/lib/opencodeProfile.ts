@@ -13,7 +13,7 @@ import type { ProfileGridGroup, ProfileGridOption, ProfileGridSelection } from "
 // The trigger reads "OpenCode" and then the model name in the edition ink, the way a Claude trigger reads
 // "Opus" and then "5.5" (maintainer, same day). The bare
 // `opencode:` is OpenCode's own configured model; it has no "Default" row, because the list shows that
-// model by name and checks it ("what is the point of having the word 'default' in that dropdown").
+// model by name and checks it.
 //
 // A selection is the model slug WITHOUT its variant, with the variant as the effort ("" for the model's
 // own default), and the stored slug puts them back together: `opencode:<provider>/<id>#<variant>`.

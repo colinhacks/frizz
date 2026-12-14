@@ -199,8 +199,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
       )}
       {/* An ACP thread's menu holds its own agent's group alone (lib/acpProfile.ts): the agent itself is
           not a choice on a live thread, since a session belongs to the process that opened it, exactly as
-          a thread never moves between Claude Code and Codex (maintainer 2026-09-16, of a disabled agent
-          pill: "that shouldn't be possible"). Only the model inside it changes; an ACP thread has no
+          a thread never moves between Claude Code and Codex (2026-09-16). Only the model inside it changes; an ACP thread has no
           effort. */}
       {backend === "acp" && acpAgentId && model && (
         <ProfileGridSelector
@@ -349,8 +348,7 @@ export function useThreadComposerControls(slug: string): { busy: boolean; footer
           </PromptControlGroup>
           {/* No Stop here, on any backend: Mark as done stops a run, and Send now interrupts a turn where the
               agent can take a message without losing its sub-agents. OpenCode and Antigravity carried a Stop
-              of their own from 2026-11-06 until 2026-11-24 (maintainer: "Claude and Codex don't have this and
-              don't seem to really need this"). */}
+              of their own from 2026-11-06 until 2026-11-24. */}
           {/* Up: this box sits at the bottom of its surface. No usage gauge: that is the machine's, at the rail's
               foot or in the status row (QuotaBar.tsx), and its card reads every provider in use. */}
           <AgentMarks mcp={{ slug }} side="top" />

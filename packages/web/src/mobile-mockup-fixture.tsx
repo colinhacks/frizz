@@ -565,9 +565,7 @@ function ThreadScreen() {
           </div>
 
           {/* THE ASK, in the one place it is answerable: inside the thread, under the context that
-              produced it (maintainer 2026-08-17: "you should just be clicking into the thread in order
-              to review the rest of the message and the full context, and then answer the questions that
-              way"). The card wears the app's ordinary chrome — the "?" carries the state, not a colour. */}
+              produced it (2026-08-17). The card wears the app's ordinary chrome — the "?" carries the state, not a colour. */}
           <div className="rounded-[12px] border border-border-strong bg-panel p-3.5">
             <div className="flex items-baseline gap-2">
               <span className={CAP_ALIGN} style={capAlign(15)}><AskBox size={15} /></span>

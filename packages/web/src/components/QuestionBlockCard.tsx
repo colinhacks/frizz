@@ -156,7 +156,7 @@ export function QuestionBlockCard({
   const kind = answered ? { icon: Check, label: "Answered" } : questionKindOf(parsed)
   const kindLabel = label ?? kind.label
   // `risk`, not `danger`: the neutral border with a red kind line. A destructive gate is a question nobody
-  // has answered wrongly yet, not a thing that has broken (maintainer 2026-08-26: they "look way too scary").
+  // has answered wrongly yet, not a thing that has broken (2026-08-26).
   return (
     <TranscriptCard
       tone={parsed.danger && !answered ? "risk" : "neutral"}

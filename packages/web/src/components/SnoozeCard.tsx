@@ -76,7 +76,7 @@ export function SnoozeCard({ thread }: {
   // for it wears the same mark (Sidebar.tsx alarmMark). The hourglass stays the worker's timer.
   return (
     <TranscriptCard data-snooze-card icon={AlarmClock} label="Snoozed">
-      {/* The countdown IS the card (maintainer: "it should basically look like a countdown"), so it
+      {/* The countdown IS the card, so it
           takes the headline scale. `tabular-nums` holds the digits to one width and formatCountdown
           holds the SHAPE (padded trailing unit), so the line ticks in place instead of reflowing. The
           title attribute carries the exact local instant for the reader who wants the precision the

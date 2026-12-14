@@ -164,8 +164,7 @@ function FileRow({ file, name, depth, homeDir, status }: {
   // first frame of its slide instead of a frame or two into it.
   const client = useQueryClient()
   // The status is the file's DIFFSTAT, GitHub-green and GitHub-red — the edit count and the
-  // last-edited clock both came off on review (maintainer 2026-08-31, the age
-  // "seems useless to me"). A zero side stays quiet; a file with no counted lines (an
+  // last-edited clock both came off on review (2026-08-31). A zero side stays quiet; a file with no counted lines (an
   // unreconstructed apply_patch) carries no status at all rather than a fabricated 0.
   //
   // "GitHub-green" is now literally GitHub's green (`lib/primer.ts`), which is what the comment

@@ -12,9 +12,7 @@ import "./styles.css"
 // SINGLE line and the wake detail lives only in the hourglass tooltip (hover the indicator).
 //
 // The ACTIVE band below carries the rows a snooze does NOT quiet — a running thread, and one still
-// waiting on a sub-agent. Those kept an inline "SNOOZED · …" / "BUMPS · …" subtitle until 2026-08-03
-// ("hide the SNOOZED label from the sidebar … the user should be able to see the snooze duration by
-// hovering over the icon"), so they are single-line too now and their park rides the SPINNER's tooltip
+// waiting on a sub-agent. Those kept an inline "SNOOZED · …" / "BUMPS · …" subtitle until 2026-08-03, so they are single-line too now and their park rides the SPINNER's tooltip
 // as a second line under "Working".
 
 // Wall-clock targets computed at load so the rows always sit in the future (Snoozed requires it).

@@ -19,8 +19,7 @@ export const STATUS_BOX = 15
 // mark and only gains or loses the motion around it. The mark is centred over the SVG rather than drawn
 // into it so it can be any element, including the CSS-sized `.frizz-rail-dot`.
 export function BoxSpinner({ size = STATUS_BOX, children }: { size?: number; children?: ReactNode }) {
-  // Geometry MUST match StatusBox exactly (maintainer 2026-07-10: the spinner read "slightly smaller
-  // and bolder"). StatusBox is a 15px border-box with a 1px border and rounded-[4px] corners, so the
+  // Geometry MUST match StatusBox exactly (2026-07-10). StatusBox is a 15px border-box with a 1px border and rounded-[4px] corners, so the
   // border's outer edge sits at 0/15. To replicate that with a center-drawn SVG stroke: strokeWidth 1,
   // inset the path by 0.5 (x=0.5, w=14) so the stroke's outer edge lands on the box edge, and rx=3.5
   // (4px outer radius minus the 0.5 half-stroke). Perimeter of that rounded rect ≈ 50, so the dash sum

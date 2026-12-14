@@ -19,9 +19,7 @@ export const STEP = 14
 // shimmer. A label has no border and no inset, so the gap is the ONLY separation there is,
 // and two labels are not one batch: they are two separate statements. Those take the ordinary STEP (see
 // messageGap). At 6px they sat 26px apart — the rows are 14px/20px and assistant prose is 14px/1.7 =
-// 23.8px — so three stacked read as one wrapped paragraph of grey rather than as three lines (maintainer
-// 2026-08-01, on `Ran 8 tool calls` / `Thought for 33s` / the shimmer, and again after a first pass only reached 10px: "the issue I was most concerned with
-// was the fact that those three labels were all stacked so closely together").
+// 23.8px — so three stacked read as one wrapped paragraph of grey rather than as three lines (2026-08-01).
 //
 // STEP is also the CEILING, measured rather than assumed: at 18px the labels stand further apart than
 // the prose→label boundary above them, which inverts the hierarchy and reads as three orphaned lines.

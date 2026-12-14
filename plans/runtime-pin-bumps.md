@@ -104,7 +104,7 @@ If it fails, the vendor moved the format and the parser — `parseCodexLine` in 
 
 ## Then the releaser ships it — a pin nobody can install is not a bump
 
-The point of a pin is the binary a user runs. The selected `frizz-server` generation owns the provider pins; updating that server brings the new private runtimes without changing the stable launcher or global provider installations. A pin that lands on `main` alone remains unpublished, and publishing it is the dedicated releaser thread's job (maintainer 2026-10-11, superseding 2026-09-07's *"you should cut a new release as well"*; see `AGENTS.md` § Cutting a release). Any other thread asked to move a pin lands it on `main` and stops there: no package version, no dispatch, no offer to. The sequence below is the releaser's.
+The point of a pin is the binary a user runs. The selected `frizz-server` generation owns the provider pins; updating that server brings the new private runtimes without changing the stable launcher or global provider installations. A pin that lands on `main` alone remains unpublished, and publishing it is the dedicated releaser thread's job (2026-10-11). Any other thread asked to move a pin lands it on `main` and stops there: no package version, no dispatch, no offer to. The sequence below is the releaser's.
 
 ### Releases publish from the `release` branch, not from main
 

@@ -29,7 +29,7 @@ Two PRs against `nodejs/node`, both opened by the worker at 15:15Z on 2026-09-04
 | 16:43:19 | **`x86_64-darwin: with shared libraries / build` FAILS on #65796** | detected 16:44:07 — **48s** |
 | 16:44:07 → 16:54:11 | worker is mid-turn | report 3 **held for 10m 04s** |
 | 16:54:11.371 | — | report 3 finally released into the runtime's queue |
-| 16:54:11.582 | **the maintainer types "There are already reviews. Why don't you incorporate them?"** | — |
+| 16:54:11.582 | The maintainer asks the worker to address the existing reviews. | — |
 
 The maintainer's message and Frizz's own wake landed in the same queue drain, 211ms apart. He had been looking at a PR page showing a red build and an unanswered review while the thread worked on something else, with no way to tell whether the watcher was alive.
 

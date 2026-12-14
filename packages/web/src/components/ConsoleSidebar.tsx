@@ -191,8 +191,7 @@ export function ConsoleSidebar() {
         {/* The list scrolls BEHIND the prompt box, as a project's does (Sidebar.tsx): its scroll edge is
             the box's bottom edge, and the 20px between them is the list's own top padding. The view chips
             are the list's first item, so they scroll away with the rows rather than standing fixed over
-            them (maintainer 2026-10-20: "the tab switcher in the sidebar should scroll with the rest of the
-            sidebar"). Every scroller here keeps a 7px scrollbar gutter (styles.css, `--sbw`), which inside
+            them (2026-10-20). Every scroller here keeps a 7px scrollbar gutter (styles.css, `--sbw`), which inside
             the list would leave anything spanning it 7px short of the prompt box's right edge. So the list
             reaches 7px past the column, its scrollbar standing in the gap beside it, and the rows take the
             7px back. In the pane the list also runs to the window's bottom edge, the column's 12px below it

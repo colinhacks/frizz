@@ -37,9 +37,7 @@ test("a detached call marks instantly; a foreground one marks on elapsed time", 
 // THE SPINNER IS GONE, and so is the static "finished" dot that briefly replaced the absent mark. Both
 // were second opinions about liveness in a column that already has one, and both could be WRONG: the
 // spinner rode the dispatch call's `pending`, which the server never clears when a task-notification
-// fails to correlate, so it advertised long-dead children indefinitely (maintainer 2026-08-01: it
-// "should not show up under any circumstances"; and "remove the status indicator entirely for a
-// sub-agent or background shell that has completed"). This pins their ABSENCE, because the failure mode
+// fails to correlate, so it advertised long-dead children indefinitely (2026-08-01). This pins their ABSENCE, because the failure mode
 // is somebody reintroducing a glyph that cannot go false.
 test("no second liveness glyph exists — the left-hand mark is the only one", () => {
   const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8")

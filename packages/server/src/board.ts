@@ -765,9 +765,7 @@ const FENCE_PARK_LIMB: Record<AwaitingItemKind, (tele: SessionTelemetry | undefi
   pr: (tele, r) => hasParkedPrWatch(tele, r.registeredPrWatches),
   issue: (tele, r) => hasParkedPrWatch(tele, r.registeredPrWatches),
   run: (tele, r) => hasParkedPrWatch(tele, r.registeredPrWatches),
-  // A TIMER PARK CARDS LIKE A PR PARK (maintainer 2026-08-24: the resting card "enumerates all of the
-  // pull requests and the background shells … I don't understand why timer isn't represented in the same
-  // way"). Until this limb existed a timer-only park had no resting card at all, so the fence card fell
+  // A TIMER PARK CARDS LIKE A PR PARK (2026-08-24). Until this limb existed a timer-only park had no resting card at all, so the fence card fell
   // back to reading its machinery at the human — "a timer   for 2h". A monitor rides the timers' set.
   timer: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),
   command: (tele, r) => hasParkedTimerWatch(tele, r.armedTimerIds),

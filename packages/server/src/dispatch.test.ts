@@ -768,10 +768,7 @@ test("runtime release gate: WIPED — no worker surface carries browser-QA opini
   }
 })
 
-// Maintainer 2026-10-03: the lightbox "should be the dominant way for agents to be servicing images to
-// the user, and other forms of multimedia … like videos … The agent should be told that, by default,
-// everything is collapsed. No images or screenshots are visible unless you make them visible to the user
-// with the light box."
+// Tool output starts collapsed. Images and videos reach the reader through the lightbox.
 test("showing pictures: both contracts say tool output is collapsed and the lightbox fence is the one way to show media", () => {
   for (const raw of [loadWorkerPrompt("claude"), loadWorkerPrompt("codex")]) {
     const c = raw.replace(/\s+/g, " ") // pin content, not line-wrap

@@ -2286,9 +2286,7 @@ function retireToRing(state: TailState, entry: SubAgentEntry, finishedAt: string
 // "running", its duration counting up from spawn the whole time. Measured on the live board
 // (nub session 0bb9560b, 2026-07-30): 36 of 38 depth-2 descendants had a terminal notification sitting
 // in the root transcript, each landing 0-13s AFTER the descendant's own last write; the 2 without one
-// were the 2 genuinely still running. Reported by the maintainer as "when I click into the
-// sub-sub-agents, a lot of them have rested or stopped, even though they're still showing up as
-// running actively".
+// were the 2 genuinely still running. Otherwise, stopped descendants still appeared active.
 function recordDescendantTerminal(state: TailState, agentId: string, at: number): void {
   const seen = state.descendantTerminals ?? new Map<string, number>()
   state.descendantTerminals = seen
@@ -5057,7 +5055,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // still tracks. Six rows of live fan-out, invisible under the prompt box — for 107 s in that session,
   // and only because the coordinator happened to re-steer the child (trackResumes revives on the restart
   // ack); with no re-steer the branch stays invisible for as long as it runs. That is the bug this exists
-  // to close, reported by the maintainer as "it totally disappeared from the UI".
+  // to close, making the row disappear.
   //
   // So a retired child STILL ANCHORS its subtree, and is surfaced as `rested` for exactly as long as
   // something under it is running. It self-retires on the same terms every descendant row does — when

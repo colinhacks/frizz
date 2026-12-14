@@ -140,10 +140,7 @@ function openPicture(source: HTMLElement, path: string): void {
   openLightbox(opened, Math.max(pictures.indexOf(source), 0))
 }
 
-// Act on a vetted local path. THE RULE (maintainer 2026-10-13, after a PDF opened the /full viewer onto
-// "Couldn't read this file: Local file is not a text file"): "Anything that's clickable and handled by
-// Frizz needs to be openable in Frizz. Otherwise, we should just fall through to the system click." So a
-// click never opens a reader that cannot show what it was handed. By kind:
+// Use Frizz's own viewer only for files it can display. Leave other links to the system. By kind:
 //
 //   · Markdown → the reader, rendered (a drawer; the split panel on /full).
 //   · a picture or a video → the lightbox, which shows and plays exactly what `/local-image` serves.

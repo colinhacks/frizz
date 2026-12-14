@@ -153,8 +153,7 @@ createRoot(document.getElementById("root")!).render(
           <AgentBlock detail="Fan out the migration sweep" prompt="Fan out the sweep across every package." subagentType="frizz:opus-high" agentId="agent-rested" status="pending" />
           {/* Completed child: NO mark, only the ordinary node, and the bare runtime is what says it ran and
               stopped. A static "finished" dot filled the mark's place here for one commit and was removed
-              (maintainer 2026-08-01: "remove the status indicator entirely for a sub-agent or background
-              shell that has completed") — the mark means "something is alive behind this row", and a
+              (2026-08-01) — the mark means "something is alive behind this row", and a
               finished child is not. */}
           <AgentBlock detail="Diagnose remotion model routing anomaly" prompt="Diagnose the routing anomaly." subagentType="frizz:opus-high" agentId="agent-done" agentStatus="completed" agentElapsedMs={183_000} status="completed" durationMs={183_000} />
           {/* A NON-nominal outcome keeps its verb — no mark can say it — but the two are TONED APART, and
@@ -176,8 +175,7 @@ createRoot(document.getElementById("root")!).render(
               reports NOTHING at all, no mark and no reading. It used to spin here beside the word
               "running", which was the single reading in this matrix that could be flatly false: the
               server holds an Agent launch pending until a task-notification correlates, so a dispatch
-              whose terminal signal never arrived spun forever over a long-dead child (maintainer
-              2026-08-01: it "should not show up under any circumstances"). */}
+              whose terminal signal never arrived spun forever over a long-dead child (2026-08-01). */}
           <AgentBlock detail="Untracked pending dispatch (no child record)" prompt="This dispatch has not been correlated yet." status="pending" />
         </ThreadSlugContext.Provider>
       </div>

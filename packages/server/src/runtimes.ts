@@ -61,7 +61,7 @@
 // (runtime-lease.ts); sweepRuntimes skips a version directory with a live lease and logs why.
 //
 // OPENCODE AND ANTIGRAVITY ARE PROVISIONED TOO, since 2026-12-08, but never at boot and never over an
-// install of the person's own (maintainer: they "should work out of the box"). Both come down on their
+// install of the person's own. Both come down on their
 // first thread, through the same download, check and rename as the pins above, into the same root:
 //
 //   <cache>/runtimes/opencode/<OPENCODE_VERSION>/bin/opencode           (@opencode/cli-<os>-<arch>)

@@ -4,8 +4,7 @@ import { compactElapsedSince, formatAgo, formatCountdown, formatCountdownSeconds
   formatToolDuration, formatCompactElapsed, formatRuntimeElapsed,
 } from "./durationLabels.ts"
 
-// THE HOUSE DURATION GRAMMAR (maintainer 2026-08-31: `"40 minutes" -> "40m"` / `2hr 35m` / "Use this
-// stylization everywhere. EVERYWHERE", then "h is better than hr"). Every formatter in this module
+// THE HOUSE DURATION GRAMMAR (2026-08-31). Every formatter in this module
 // spells its units the same way — ms · s · m · h · d · w — whatever ladder it climbs. This test is the
 // pin: a reading that reverts to `40 min`, `2 hr 8 min`, `1hr 5m` or `12 minutes` fails here rather
 // than shipping as a sixth vocabulary.

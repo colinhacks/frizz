@@ -59,8 +59,7 @@ export function ProjectCrumb({
     >
       {/* THE SAME HOVER SURFACE AS THE HOUSE beside it (STATUS_ROW_ACTION): 24px tall, `rounded-md`,
           `bg-hover-strong`, so the breadcrumb's two controls light up as one family rather than a square
-          and a shorter, lower pill (it was 22px and sat 1px low until the maintainer read it off a
-          screenshot, 2026-10-26: "i dont love this spacing. UIs are conflicting here").
+          and a shorter, lower pill (it was 22px and sat 1px low until 2026-10-26).
           Its padding is 6px of INK a side: `pl-1.5` before the name, and `pr-[3px]` after the chevron,
           whose own box carries the other 3px. The negative margins hand that padding back to the
           layout, so the name's ink starts where the crumb's slot does and StatusRow's breadcrumb gap

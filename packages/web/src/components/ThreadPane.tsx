@@ -41,10 +41,7 @@ import { AppLink, threadLinkHref } from "./AppLink.tsx"
 // height. The thread is the same ThreadView the drawer and /full draw; everything a queue card did about
 // scrolling and fading is simply absent, because nothing here moves but the swap of one thread for another.
 
-// THE COLUMNS MEET EDGE TO EDGE, AND THE SIDEBAR TAKES THE SLACK UP TO A LIMIT (maintainer 2026-11-09: the
-// rail "just immediately up against the content window", "the same thing for the sidebar", and of a sidebar
-// with no limit, "That looks insane … some reasonable max width, and then, if there's extra horizontal
-// space, it should just be off to the far left and to the far right"). As the window grows the sidebar takes
+// THE COLUMNS MEET EDGE TO EDGE, AND THE SIDEBAR TAKES THE SLACK UP TO A LIMIT (2026-11-09). As the window grows the sidebar takes
 // the slack first, up to lib/threadPane.ts PANE_SIDEBAR_MAX_PX; then the thread grows to the Thread width
 // setting (lib/fullLayout.ts THREAD_WIDTH_PX), and the group centres in what is left. The setting is only
 // that cap (maintainer 2026-11-18, closing colinhacks/frizz#77, which let the thread fill the row), so nothing below changes with it: these are the sidebar's

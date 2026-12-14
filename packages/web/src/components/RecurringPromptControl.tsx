@@ -278,15 +278,12 @@ export function RecurringPromptControl({ thread }: { thread: ThreadView }) {
 
               QUIET, NOT DIMMER THAN ITS NEIGHBOURS. Its resting tone is the paperclip's `text-muted`:
               when it sat in the footer at `text-muted-45` beside two readouts at `text-muted-60`, the
-              cluster read as three marks from three families (maintainer 2026-08-04: "the icon
-              brightnesses and spacing look absolutely terrible"). The armed/idle distinction is the
+              cluster read as three marks from three families (2026-08-04). The armed/idle distinction is the
               amber, never a dimmer resting glyph.
 
               THE GLYPH BRIGHTENS ON THE BUTTON'S HOVER, NOT ITS OWN. It carried a bare `hover:`, so the
               outline lit the moment the pointer crossed the button's padding while the glyph waited for
-              the pointer to reach its 12px of ink — two reactions to one target (maintainer 2026-09-26:
-              "As soon as I'm hovering over the box at all, the icon and the border should both
-              animate"). The group is NAMED because Tailwind's `group-hover` matches ANY `.group`
+              the pointer to reach its 12px of ink — two reactions to one target (2026-09-26). The group is NAMED because Tailwind's `group-hover` matches ANY `.group`
               ancestor, not the nearest one. */}
           {/* The paperclip's scale and pen (lib/iconRhythm.ts), so the two read as one family. */}
           <GoalMark
@@ -598,8 +595,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
   // dismissal saved, but every switch ALSO wrote itself on its own click — and that per-click half is
   // what the maintainer asked to stop on 2026-08-31 (checking "Stop hook" on a rested thread armed it
   // mid-configuration and the scheduler bumped the thread before the other toggles could be reached),
-  // which shipped as an explicit Save button. 2026-09-02 dropped the button ("just have it so that when
-  // you click out of the popover, that's when it saves"): the whole panel is a draft while it is open —
+  // which shipped as an explicit Save button. 2026-09-02 dropped the button: the whole panel is a draft while it is open —
   // nothing arms mid-configuration, which is what the button was actually for — and leaving it any way
   // at all (click out, Escape, the trigger again) commits the draft in one write. Enter in the textarea
   // is the same write a close is, just explicit, and it holds the panel open on a refusal.
@@ -889,10 +885,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
         {/* THERE IS NO FOURTH ROW. An "Autonomous mode" switch sat here under a rule — the inverted face of
             a `pause_on_questions` column that held every trigger while the thread was waiting on the human
             — and it is deleted rather than re-defaulted. Arming a Goal is now the whole of that consent
-            (maintainer 2026-08-16: "the stop hook should just fire even when there are open questions,
-            unconditionally, and we could just drop the AutonomousMode toggle… If somebody enables the stop
-            hook goal, then that kind of implies to me that they don't really want to answer any more
-            questions"). A bump that crosses an unanswered question is worded for it — see the shared
+            (2026-08-16). A bump that crosses an unanswered question is worded for it — see the shared
             `restPromptMessage` — and the ```done and ```awaiting carve-outs are untouched, because those
             are about the fence answering the trigger rather than about who is waiting on whom. */}
       </div>

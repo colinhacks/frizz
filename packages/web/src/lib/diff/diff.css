@@ -2,8 +2,7 @@
    token colours are the selected Frizz palette (see theme.css). Import this where the diff is rendered.
    Class names are namespaced `frizz-diff-*` / `ftk-*` (frizz token kind). */
 
-/* THE TIMELINE RAIL — how every tool call in the transcript draws (maintainer 2026-11-05, choosing it out
-   of fifteen redesigns: "Definitely timeline rail"). No capsule: a run of calls is one vertical line with a
+/* THE TIMELINE RAIL — how every tool call in the transcript draws (2026-11-05). No capsule: a run of calls is one vertical line with a
    node per call, and each row is plain text beside its node. Until then each call was a bordered, filled,
    12px-radius pill; a run of them read as a stack of buttons rather than as what happened in order.
 
@@ -93,8 +92,7 @@
 .frizz-bash-label { color: var(--color-muted); }
 
 /* THE SAME PITCH ON A PHONE. A touch screen padded each row to 32px from 2026-11-19, which drew a column of
-   tool calls and sub-agents looser on a phone than on the desktop's 26px (maintainer 2026-12-07: "desktop
-   is more compact than on mobile"). The rows sit edge to edge on the rail, so no padding can be given back
+   tool calls and sub-agents looser on a phone than on the desktop's 26px (2026-12-07). The rows sit edge to edge on the rail, so no padding can be given back
    with a margin; an awaiting card's rows dropped theirs the same day. */
 
 /* What the call was about: prose in sans (a Bash description, a sub-agent's title), anything literal in

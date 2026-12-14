@@ -613,8 +613,7 @@ function settledParentFault(parent: string, state: ThreadQuestionRow["state"]): 
  * thread after that. A reference is an `id:` fence, the worker restating its fence, or (for a worker
  * whose contract predates the fence) an ```awaiting fence naming it under `questions:`. Once the human
  * has typed past it, the question FADES: still open, still answerable in the message that asked it, but
- * no longer what the thread is waiting on (maintainer 2026-10-13: questions "may get registered and
- * never answered, and then they just sort of fade away. I think it's probably fine") — until the worker
+ * no longer what the thread is waiting on (2026-10-13) — until the worker
  * references it again.
  *
  * ONLY A MESSAGE THE HUMAN WROTE MOVES THE BOUNDARY (`restFromAt`, the fold's reading of shared

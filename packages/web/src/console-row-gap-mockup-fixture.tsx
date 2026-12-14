@@ -9,8 +9,7 @@ import "./styles.css"
 
 // MOCKUP SHEET — THE CONSOLE ROW'S PROJECT SQUARE, A HAIR CLOSER TO ITS STATUS SQUIRCLE.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-20, on All projects' "By status" rows: "I think
-// the project icons and status squircles should be just a HAIR closer together. mock it up".
+// Development mockup for tighter spacing between project and status icons (2026-10-20).
 //
 // TODAY the row button's `gap-2` spaces all three of its marks alike: project square → status box →
 // title, 8px of box each. The square is a filled 16px tile, so its ink reaches its box edge; the status

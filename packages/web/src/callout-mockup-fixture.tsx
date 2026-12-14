@@ -9,11 +9,9 @@ import "./styles.css"
 
 // MOCKUP SHEET — A BETTER DRAWING FOR `> [!WARNING]` AND ITS FOUR SIBLINGS.
 //
-// Not shipped UI and not a test. The maintainer, 2026-10-19, on a shot of a "Broken today" warning in a
-// transcript: "Why does this look so saturated? I really don't like it", then: "I think these
-// GitHub-flavored Markdown callouts need a better UI in general. Why don't you mock up some options?"
+// Development mockup for reducing the saturation of transcript callouts (2026-10-19).
 //
-// PICKED: G, the header bar, with the calm ink, 2026-10-20 ("header bar."). Shipped as styles.css
+// PICKED: G, the header bar, with the calm ink, 2026-10-20. Shipped as styles.css
 // § Callouts with the inks as theme.css `--frizz-callout-*`. The sheet stays as the record of what was
 // weighed, but every shape here is drawn OVER the base styles, and the base is now G — so the other
 // sections no longer show what they showed then. Check out 0fafff76 to see them as they were.

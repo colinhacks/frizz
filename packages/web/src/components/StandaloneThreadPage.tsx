@@ -129,14 +129,10 @@ export function StandaloneThreadPage({ slug }: { slug: string }) {
             maximum width on the agent pane" — with the file viewer sliding in over the rail when a
             file opens (see SidePane). The column's ceiling is the Thread width setting
             (lib/fullLayout.ts THREAD_WIDTH_PX), whose Standard is the DRAWER's own width
-            (lib/sheet.ts SHEET_BASE_WIDTH; maintainer 2026-08-31: "the same width as the regular
-            drawer width" — an earlier fixed 960px "still lets the chat go too wide"). 960 came back
+            (lib/sheet.ts SHEET_BASE_WIDTH). The earlier fixed width of 960px was too wide. It returned
             on 2026-11-18 as a choice, Widest, never as the default.
 
-            NOTHING HERE IS SIZED BY WHAT IS BESIDE IT (maintainer 2026-09-01: "you should not be
-            resizing the chat transcript column … you also should never resize the code panes that
-            slide in. Otherwise, it's going to be re-flowing in a way that just takes unnecessary
-            CPU"). Both columns are pure functions of the PAGE width — see layoutVars — so opening
+            NOTHING HERE IS SIZED BY WHAT IS BESIDE IT (2026-09-01). Both columns are pure functions of the PAGE width — see layoutVars — so opening
             or closing a file changes no width anywhere and neither the transcript nor the file
             re-wraps. What moves is the ROW, by one transform, from centered to hard left; a
             transform is composited, so the whole open costs no layout at all. The flex-grow /

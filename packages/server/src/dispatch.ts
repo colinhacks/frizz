@@ -1324,8 +1324,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
       const taken = (s: string) => inFlightSlugs.has(s) || deps.storage.getSession(s) !== undefined
       // A NEW THREAD IS NAMED BY ITS FIRST SESSION ID (2026-12-02). The slug was `slugify` of the
       // prompt's opening words, which a rename never follows, so the address kept words the thread had
-      // stopped using (colinhacks/frizz#138; maintainer: the address should be "stable for the lifetime
-      // of the thread … I think I prefer UUIDs or something, or a hash"). An external session is
+      // stopped using (colinhacks/frizz#138). An external session is
       // already named by its session id, on the board and once adopted (adoptSession), so every thread
       // now takes one shape, and the slug matches the scratch directory `.frizz/threads/<session id>/`.
       // When a later session replaces the first, the slug stays, and `rowOwnedIds` keeps counting it as

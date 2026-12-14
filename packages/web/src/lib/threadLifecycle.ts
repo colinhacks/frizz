@@ -90,9 +90,7 @@ export interface CompletionHoldSummary {
 // unreadable transcript. `hold` absent (an older server, or a mispredicted needsConfirmation with no
 // evidence attached) degrades to the original generic sentence rather than asserting something false.
 //
-// THE COUNT LIVES IN THE SENTENCE, the labels in the rows under it (maintainer 2026-11-24, of a
-// "1 BACKGROUND SHELL" heading over a ⤷ line: "the rendering looks kind of weird … we have better ways of
-// rendering these kinds of running tasks"). The rows are the ops panel's, whose dot already carries the
+// THE COUNT LIVES IN THE SENTENCE, the labels in the rows under it (2026-11-24). The rows are the ops panel's, whose dot already carries the
 // kind's hue, so a heading per kind had nothing left to say that the sentence could not.
 export function completionHoldSummary(hold: CompletionHold | undefined): CompletionHoldSummary {
   const generic = {

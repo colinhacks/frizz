@@ -6,8 +6,7 @@ import type { LucideIcon } from "lucide-react"
 import { mdToHtml } from "../lib/markdown.ts"
 
 // A worker message carrying a long UNBREAKABLE token — a Windows path, a box-drawing error dump — wraps
-// at the character level rather than bleeding past its card's edge (maintainer 2026-07-10, of the queue
-// card: it "looks so bad"). `overflow-wrap:anywhere` breaks unbreakable PROSE runs to fit. The queue card
+// at the character level rather than bleeding past its card's edge (2026-07-10). `overflow-wrap:anywhere` breaks unbreakable PROSE runs to fit. The queue card
 // applied it to every message it drew until the card went (2026-11-10); the awaiting card's prose and its
 // steps wear it on every surface. Whether CODE wraps is a separate setting, one for every surface ("Wrap
 // code", styles.css `.md-body pre`): on, a fence breaks at its spaces; off, it scrolls inside its own <pre>.
@@ -29,11 +28,9 @@ export const WRAP_ANYWHERE = "[overflow-wrap:anywhere]"
 //      indents the description to clear its icon; frizz does not, because that indent spends ~24px of
 //      every card's width on a decoration and leaves the body hanging off the one edge that should be
 //      flush (maintainer 2026-07-29). Only the TITLE steps right of the glyph; body and actions start on the card's own x.
-//      (The glyph sat at the far right from 2026-07-29 until 2026-09-30, when the maintainer asked for
-//      it "back to the left. Upper left instead of the upper right.")
+//      The glyph moved from the upper right back to the upper left on 2026-09-30.
 
-// The card's MEANING, and the ONLY thing allowed to vary between kinds (maintainer 2026-07-24: the
-// styling across kinds was "vastly different… almost no consistency"). Every card is otherwise the
+// The card's MEANING, and the ONLY thing allowed to vary between kinds (2026-07-24). Every card is otherwise the
 // same shell — same fill, same border weight, same padding, same body scale, same action row — so a
 // tone is a two-token swap on the border and the title, never a different card:
 //   neutral   — a statement of fact (done, awaiting, a question)
@@ -47,7 +44,7 @@ export const WRAP_ANYWHERE = "[overflow-wrap:anywhere]"
 // lit borders they were indistinguishable — and a self-resolving pause must never compete for the eye
 // with "your agent is stuck waiting on you". Border = how loud; the title = what it is.
 //
-// `risk` SPLIT OFF FROM `danger` on 2026-08-26 (maintainer: danger questions "look way too scary"),
+// `risk` SPLIT OFF FROM `danger` on 2026-08-26,
 // applying that same law to the other end. A destructive gate and a dead sign-in were wearing one
 // full-strength red border, and they are not the same event: one is a question waiting on a choice
 // nobody has made wrongly yet, the other is a thing that has already failed. A question is a statement
@@ -321,10 +318,9 @@ export function CardContent({ children, gap = "plain" }: { children: ReactNode; 
 // Radius and padding are ONE decision, not two, and which rule binds them depends on which is bigger.
 // This card spent a day at the CONCENTRIC solve — two nested corners share an arc centre iff
 // `cardRadius − buttonRadius == inset`, which at a 13px inset (p-3 + the 1px border) and the standard
-// 6px control corner wanted ~19px, and 16px was the closest in-vocabulary token. The maintainer then
-// asked for the opposite trade (2026-07-31): less radius, more inset, because 16px "goes a little
-// overboard" and the tight inset let the arc crowd the content ("it starts to impinge in expanded
-// view"). That inverts the geometry — at p-4 (a 17px inset) and a 12px corner the solve runs NEGATIVE,
+// 6px control corner wanted ~19px, and 16px was the closest in-vocabulary token.
+// Since 2026-07-31 the inset is larger and the radius smaller to avoid crowding the content.
+// That inverts the geometry: at p-4 (a 17px inset) and a 12px corner the solve runs NEGATIVE,
 // so there is no button radius that could be concentric with this card.
 //
 // That is not a compromise, it is a different regime, and it is the one to reason in from here: once

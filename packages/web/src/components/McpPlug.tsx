@@ -395,8 +395,7 @@ function SignInCard({ attempt, server }: { attempt: Attempt; server: string }) {
 
 // GitHub Actions' own marks — octicons `check`, `dot-fill` and `x` (16px grid) — in Primer's GLYPH
 // colours (lib/primer.ts: a bare mark takes fg*, never the bg*Emphasis fill). Not lucide's circled set:
-// the maintainer asked for "a green check mark that looks like the results of GitHub Actions. It's not
-// inside of a circle" (2026-10-19). Vertical placement is in styles.css `.mcp-mark`.
+// use a plain green check, positioned by the .mcp-mark rule in styles.css.
 const OCTICON: Record<"check" | "dot" | "x", string> = {
   check: "M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z",
   dot: "M8 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z",

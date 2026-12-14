@@ -1,9 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-// Escape on /full exits fullscreen — after every layer above the page has had its turn (maintainer
-// 2026-10-01,
-// then "respect the hierarchy": a file open in the viewer closes first).
+// Escape on /full exits fullscreen — after every layer above the page has had its turn (2026-10-01).
 // Real server, real transcript, real file reads; only the absent launcher status probe is stubbed.
 // Boot scripts/adhoc-stack.mjs, then scripts/seed-file-panel-stack.mjs --home=<its HOME>.
 // FRIZZ_FULL_ESCAPE_E2E_URL=http://127.0.0.1:<port> nub --test <this file>

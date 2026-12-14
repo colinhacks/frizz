@@ -66,8 +66,7 @@ export function DrawerStack({ onEscapeAtRest }: { onEscapeAtRest?: () => void } 
       // The /full page's split file viewer sits UNDER any drawer (it is part of the page, not an
       // overlay), so it unwinds last. A no-op on the queue page, where filePanels is empty.
       else if (store.filePanels.length > 0) closeFilePanel()
-      // Nothing is open over the page, so the page itself goes (maintainer 2026-10-01 — and the layers above
-      // still come first: "respect the hierarchy"). A Radix popover, menu or dialog that dismissed on
+      // Nothing is open over the page, so the page itself goes (2026-10-01). A Radix popover, menu or dialog that dismissed on
       // this same press marked it defaultPrevented at document capture, before this bubble listener;
       // an IME's Escape cancels the composition, not the page.
       else if (!e.defaultPrevented && !e.isComposing) onEscapeAtRestRef.current?.()

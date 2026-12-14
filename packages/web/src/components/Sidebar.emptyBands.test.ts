@@ -11,8 +11,7 @@ import { RailViewChips } from "./RailViewChips.tsx"
 import { Sidebar } from "./Sidebar.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
-// WHAT THE RAIL DRAWS WITH NOTHING OPEN (maintainer 2026-11-06, of a dim "No open threads" line sitting
-// between a "Newest first" chip and a rule over Snoozed: "kind of looks out of place and sloppy"). An
+// WHAT THE RAIL DRAWS WITH NOTHING OPEN (2026-11-06). An
 // empty queue draws nothing where it would be: no stand-in line, no chip to order it, and no rule over
 // the first band that is left, which would be a line under nothing.
 

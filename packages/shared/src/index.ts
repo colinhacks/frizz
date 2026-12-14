@@ -2749,8 +2749,7 @@ export function isRestartResumeWake(text: string): boolean {
 // and the instructions under that line are addressed to the WORKER — its own registrations, its own
 // fence grammar, the tools it should call. Left in the server package a formatter has no parser the chat
 // can reach, so it fell through `FrizzWake`'s legacy fallback and printed VERBATIM: a bordered "Frizz"
-// card of agent-contract prose, in the human's transcript (maintainer 2026-08-24, on a card reading
-// "THE ONLY LINE KINDS NOW SUPPORTED": "frizz cards that seem to be exposing internals").
+// card of agent-contract prose, in the human's transcript (2026-08-24).
 //
 // Measured before the move: 73 of 12 891 delivered wakes on this machine drew that raw card, and every
 // live one was one of the three below. So they move here for the same reason `limitResumeSteer` did on
@@ -4157,7 +4156,7 @@ export function isSecretAnswerText(text: string): boolean {
 }
 
 /** What every card draws for a sent secret: the masked field the human typed into, and nothing about
- *  where the value went (maintainer 2026-10-09: the path note on the card was "useless" commentary). */
+ *  where the value went (2026-10-09). */
 export const SECRET_ANSWER_MASK = "••••••••••••"
 
 /** How long a secret waits to be read before the server drops it (`secret-files.ts`). Here rather than
@@ -9439,8 +9438,7 @@ export const TranscriptToolCall = z.object({
   // the position the completion <task-notification> landed (see transcript.ts completionEvents). That
   // copy is a TIMELINE MARKER, not a second tool call, so the client renders it as the centered wake
   // divider a background shell's completion already uses — never as a second AgentBlock card
-  // (maintainer 2026-07-27: converge an agent finishing onto the background-shell rendering, which is
-  // "more visually distinct in a big sea of tool call blocks"). The LAUNCH card, which carries the same
+  // (2026-07-27). The LAUNCH card, which carries the same
   // agentStatus/agentElapsedMs after back-fill, never sets this and stays an expandable prompt card.
   // Optional + additive: an old client ignores it and shows the previous duplicate-card rendering.
   agentCompletion: z.boolean().optional(),
@@ -9698,8 +9696,7 @@ export const TranscriptMessage = z.object({
   // whole point is that nobody is meant to read it. Set by the server's projection (sign-offs.ts) on the
   // newest prose the agent wrote before each `rest` divider, so a surface can tell the message a turn
   // ended on FOR THE READER from the narration around it, and keep the newest one in view after quiet
-  // rounds pile up behind it (maintainer 2026-11-06: a card read "7 more rounds" with the hand-off folded
-  // inside, under two PR-review wakes the worker had quietly parked on).
+  // rounds pile up behind it (2026-11-06).
   //
   // Additive + optional: an old client ignores it, and an old server never sets it, so the card falls back
   // to showing the first and last rounds only.

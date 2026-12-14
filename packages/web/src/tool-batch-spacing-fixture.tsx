@@ -109,8 +109,7 @@ const messages: TranscriptMessage[] = [
     tools: [],
     // A LIVE background launch DOES fracture the run into digest/card/digest, and since 2026-08-01 that is
     // the point rather than a defect: a detached process outlives the batch that started it, so its card
-    // is ejected from the activity disclosure and stays visible ("It's important that those show up in
-    // the chat" — see lib/toolActivity.isToolActivityException). Only while it runs, though: a finished
+    // stays visible outside the disclosure (lib/toolActivity.isToolActivityException). A finished
     // one folds back into the run (2026-09-13, `?bg=finished` above), so this row stays `pending` by
     // default — a detached process that outlives even the settled turn — to keep the arrangement it
     // pins: a real layout case, so this fixture pins ITS pitch too: the ejected card must join the

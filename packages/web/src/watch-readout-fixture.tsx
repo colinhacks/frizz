@@ -8,9 +8,7 @@ import "./styles.css"
 
 // Browser QA for HOW MANY PLACES ONE BACKGROUND SHELL IS DESCRIBED IN. It used to be two: a row under
 // the prompt box, and a line in the footer eye's menu naming the same shell by a runtime handle that
-// appears nowhere else — which read as two unrelated things ("shells are not watchers… I don't see
-// either of them as background shells underneath the prompt box", then "we do not need to redundantly
-// list out background shells inside of the watcher icon menu", maintainer 2026-08-14).
+// appears nowhere else. Showing the same shell in both places made it look like two jobs.
 //
 // It is now ONE: the shell's own row, blue dot and all. This surface rendered the strip AND the lifecycle
 // footer together, because the property under test was what the two said about the same shell at the

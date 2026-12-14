@@ -316,8 +316,7 @@ function DesktopProfileGridSelector({
                       </span>
                     )}
                   </RadixMenu.Label>
-                  {/* At the heading's far end, where Claude Code's and Codex's settings gear sits (maintainer
-                      2026-12-08: "the experimental chip should be right justified"). */}
+                  {/* At the heading's far end, where Claude Code's and Codex's settings gear sits (2026-12-08). */}
                   {group.experimental && <ExperimentalChip className="ml-auto shrink-0" />}
                   {agentSettings && (group.id === "claude" || group.id === "codex") && (
                     <AgentSettingsPopover

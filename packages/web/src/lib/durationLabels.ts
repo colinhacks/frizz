@@ -1,6 +1,4 @@
-// THE HOUSE DURATION GRAMMAR — one stylization, every surface (maintainer 2026-08-31: `"40 minutes" ->
-// "40m"` / `2hr 35m` / "Use this stylization everywhere. EVERYWHERE", then, hours corrected the same
-// evening: "h is better than hr").
+// THE HOUSE DURATION GRAMMAR — one stylization, every surface (2026-08-31).
 //
 //   ms · s · m · h · d · w · mo · y
 //
@@ -77,8 +75,7 @@ export function formatCompactElapsed(ms: number): string {
   return minutes ? `${hours}h ${minutes}m` : `${hours}h`
 }
 
-// The BOTTOM RUNTIME SLOT's clock: `42s`, `2m`, `1h 17m`, `3d 4h`, `2w 3d` (maintainer 2026-08-08:
-// `"2m" "1h 17m" etc (smhdw)`). At most TWO units, and the ladder runs all the way to weeks because
+// The BOTTOM RUNTIME SLOT's clock: `42s`, `2m`, `1h 17m`, `3d 4h`, `2w 3d` (2026-08-08). At most TWO units, and the ladder runs all the way to weeks because
 // that row times a live stretch of work whose length nobody bounds. The 2026-08-31 sweep left this
 // reading exactly as it was and spread it to every other surface.
 //

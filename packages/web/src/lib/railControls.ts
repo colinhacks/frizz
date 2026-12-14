@@ -12,7 +12,7 @@ export const RAIL_ACTION = `${RAIL_CONTROL} h-10 rounded-[30%]`
 
 /**
  * THE FOOT'S CONTROLS (usage, reload, the gear) are 40px wide and 32px tall, stacked with no gap between them
- * (maintainer 2026-12-10: the foot "takes way too much real estate"). They were the head's 40px squares 8px
+ * (2026-12-10). They were the head's 40px squares 8px
  * apart, which with the add slot under the band came to 221px of the column's height; 96px now holds all three.
  * The 9px corner is the squares' 30% read against the shorter side, as the options page drew it.
  */

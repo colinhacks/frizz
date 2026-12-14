@@ -646,8 +646,7 @@ export function updateInFlight(input: {
  * hand-off and the same failure reading. Only the markup differs.
  *
  * The control is live only while there is something to install; on a current Frizz it stays greyed and
- * inert rather than offering a plain restart that changes nothing (maintainer 2026-09-25: hidden first,
- * then "Actually, just gray it out"). A click in flight or a failure on screen keeps it live, so neither
+ * inert rather than offering a plain restart that changes nothing (2026-09-25). A click in flight or a failure on screen keeps it live, so neither
  * greys out mid-read.
  */
 export function useUpdateRestart() {

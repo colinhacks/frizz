@@ -71,8 +71,7 @@ test("only a genuine failure is toned as one", () => {
 // spinner here, on the theory that "we have no record of this child" is the one thing elapsed time
 // cannot speak for. But `pending` is not evidence of life: the server holds an Agent launch pending
 // until a task-notification correlates to it, so a dispatch whose terminal signal never arrived stays
-// pending forever and that spinner advertised a child dead for hours (maintainer 2026-08-01: it "should
-// not show up under any circumstances"). Liveness now lives in exactly one place — the left-hand mark,
+// pending forever and that spinner advertised a child dead for hours (2026-08-01). Liveness now lives in exactly one place — the left-hand mark,
 // which requires an OBSERVED live child record.
 test("an untracked pending dispatch claims nothing at all", () => {
   assert.equal(agentReading({ status: "pending" }), null)

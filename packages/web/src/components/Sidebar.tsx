@@ -237,8 +237,7 @@ export function Sidebar() {
         {/* The rows scroll BEHIND the prompt box: the list's scroll edge is the box's bottom edge, and the
             20px between them is the list's own top padding, not the block's margin. With the gap outside
             the scroller, a row scrolled up was cut off 20px short of the box in a strip of page colour
-            (maintainer 2026-10-20: "should look like they scroll behind the prompt box. no black padding
-            under it"). At rest nothing moves: the first row sits where it did. In the pane the same holds at
+            (2026-10-20). At rest nothing moves: the first row sits where it did. In the pane the same holds at
             the bottom: the list runs to the window's edge, and its 12px is padding inside it (ThreadPane.tsx
             boardTop), kept by a row scrolled into view too. */}
         <div data-scroll-view="one" ref={railRef} data-sidebar-rail className={`-mt-5 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden pt-5 ${inPane ? "scroll-pb-3 pb-3" : "max-columns:overflow-y-visible"}`}>
@@ -258,9 +257,7 @@ export function Sidebar() {
               reading. A pinned row that holds a queue card is dated whatever it has running, as the cue
               dates it (PinnedBand). The shelf keeps its drag order even when the same threads also
               appear in Queue. Its yellow dots flag queue membership, not unread status.
-              LABELED since 2026-09-19, like every band below it, and NOT collapsible (maintainer: the Pinned,
-              Queue and Running labels "should not be collapsible"; Running became collapsible on
-              2026-11-11) — the header is the static form of SectionHeader, so it lines up with the
+              LABELED since 2026-09-19, like every band below it, and NOT collapsible — the header is the static form of SectionHeader, so it lines up with the
               collapsible Running/Snoozed/Done headers. */}
           {sections.pinned.length > 0 && (
             <section aria-label="Pinned">
@@ -273,10 +270,9 @@ export function Sidebar() {
             </section>
           )}
           {/* RESTED + ACTIVE — two rule-separated bands (see groups.ts orderActive/partitionActive), each
-              under a label since 2026-09-19. The QUEUE label is static: you can't hide your queue
-              (maintainer: "sidebar labels for pinned, queue, and running … should not be collapsible").
-              RUNNING is COLLAPSIBLE since 2026-11-11 (maintainer: "make the running rail collapsible"),
-              and OPEN by default since 2026-11-14 ("running should be default open"); every band's fold
+              under a label since 2026-09-19. The QUEUE label is static: you can't hide your queue.
+              RUNNING is COLLAPSIBLE since 2026-11-11,
+              and OPEN by default since 2026-11-14; every band's fold
               is remembered per project (lib/sidebarBands.ts). Folded, a dispatch still ticks its count
               at the click; its StartingRow is drawn only while the band is open. The labels use the maintainer's own words for the bands —
               QUEUE for the cue, RUNNING for the spinning rows — rather than the code's Rested/Active
@@ -1002,24 +998,21 @@ export const ThreadRow = memo(function ThreadRow({
           at the rail's very left, square, as the left edge of the open row's wash (above). */}
       <span aria-hidden="true" data-sidebar-marker-rail className="pointer-events-none absolute inset-y-0 left-0 w-5">
         {active && <span data-sidebar-scroll-marker className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
-        {/* THE QUEUE DOT (maintainer 2026-11-17: "we need an indicator when a thread that's in the queue
-            is awaiting human attention. Probably just a yellow dot"). A row in the Queue band needs none:
+        {/* THE QUEUE DOT (2026-11-17). A row in the Queue band needs none:
             the band is the emphasis, which is why the "?" mark stays gray (sessionStateIndicatorFor). A
             queued row anywhere else had nothing at all, so a pinned question read exactly like a pinned
             timer park. Plain reports get the same dot when pinned threads are included in Queue.
             THE OPEN ROW NEVER DRAWS IT.
             EVERY OTHER QUEUED ROW DRAWS IT, read or not. From 2026-11-17 to 2026-12-07 it was UNREAD,
             cleared once the human had opened the rest, so a question read and left standing still counted
-            on the project's rail badge with nothing on the shelf saying which row it was (maintainer: "It's
-            pretty hard to tell what the two threads in the sidebar are even referring to"). With the Queue
+            on the project's rail badge with nothing on the shelf saying which row it was. With the Queue
             band's rows, the dots now add up to the badge.
             MEASURED 2026-11-17 at a real 2x (--force-device-scale-factor; an emulated scale snaps the dot
             to whole pixels and misread it by 0.5px), sans: its centre is the status box's to 0.00px and
             0.25px above the title's cap band, and its ink stands 6.5px clear of the box. */}
         {showsQueueDot && <span data-sidebar-queue-dot className="absolute left-[8px] top-[10.5px] size-1.5 rounded-full bg-accent" />}
       </span>
-      {/* DOUBLE-CLICK THE ROW TO RENAME ITS THREAD (maintainer 2026-11-22: "You should be able to
-          double-click on a thread name in the sidebar to rename it"). The first click has already opened
+      {/* DOUBLE-CLICK THE ROW TO RENAME ITS THREAD (2026-11-22). The first click has already opened
           the thread, as any click does. While the editor is open the row is a plain box instead of a
           button: a text box inside a button is invalid, and the button's click would reopen the thread
           on every click into the text. */}
@@ -1116,12 +1109,10 @@ export const ThreadRow = memo(function ThreadRow({
       {/* THE ROW'S HOVER ACTIONS, pinned to the right edge over the title's first line — exactly where
           the cue's rest time sits, which yields to them on hover (maintainer 2026-08-28). A row frizz
           owns gets the pin; a stalled/held row gets Retry, because recovery is the verb the row is
-          pointing at. There is no fullscreen door here any more (maintainer 2026-12-04: "having the full
-          screen button in the sidebar is kind of weird"): clicking the row opens the thread in the pane,
+          pointing at. There is no fullscreen door here any more (2026-12-04): clicking the row opens the thread in the pane,
           and hiding the sidebar (the pane's edge, or ⌘\) is full screen.
 
-          NO BOX around the strip (maintainer 2026-09-03: "drop the background color around the icon
-          buttons"). It still needs an OPAQUE backing — it overlays the title's first line, and a long
+          NO BOX around the strip (2026-09-03). It still needs an OPAQUE backing — it overlays the title's first line, and a long
           title's last words would show through the glyphs — so the backing is the rail's base colour
           (`bg-bg`), with a short gradient off its left edge that dissolves the covered letters instead
           of slicing one in half. Both are invisible because the row's hover wash paints ABOVE them (the
@@ -1134,7 +1125,7 @@ export const ThreadRow = memo(function ThreadRow({
         <div className="absolute right-1.5 top-1 hidden items-center gap-0.5 bg-bg group-hover:flex group-focus-within:flex before:pointer-events-none before:absolute before:inset-y-0 before:right-full before:w-3 before:bg-linear-to-r before:from-transparent before:to-bg">
           {/* The pin sits LEFT of Retry on a row that can be pinned. On a PINNED row the same button is
               the unpin and goes RIGHTMOST — after Retry too — over the spot the rest time yields on hover
-              (maintainer 2026-09-03: "unpin button should be far right for pinned threads on hover"). It
+              (2026-09-03). It
               is the only pin a pinned row shows: the band's label says pinned, so the row spends its
               right edge on the rest time (colinhacks/frizz#66). Not on a foreign row: the server refuses
               to pin what it does not own, so no button rather than a throwing one. */}
@@ -1788,8 +1779,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
   // WITHOUT declaring done or a machine-wait, and with NOTHING it launched still running (that is the
   // pulsing dot above). (An exited one is `stalled` above; this ellipsis is now honestly reserved for a
   // session you can still just type at.) Read it as WAITING
-  // (maintainer 2026-07-10: a rested-not-done thread "should be blocked or waiting", never a stark
-  // empty box and never a false check). We don't know the reason — the worker didn't fence — so: no
+  // (2026-07-10). We don't know the reason — the worker didn't fence — so: no
   // hint gloss (vs an ```awaiting fence, which names what it waits on AND dims + sinks the row). The
   // honest fix is the worker emitting ` ```awaiting ` when it's blocked on a machine.
   // RESTED AND AWAITING lands here whenever the park is not Snoozed — the fence declared a wait but frizz

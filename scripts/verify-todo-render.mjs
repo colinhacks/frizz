@@ -34,8 +34,8 @@ const SLUG = "todo-render-check"
 const SESSION_ID = randomUUID()
 const now = new Date().toISOString()
 
-// The description that used to BE the card title, verbatim in shape (long, quoted, prose).
-const RULING = `MAINTAINER RULING: "Unconfined reads are not acceptable for this. That would be fatal to the entire build jail." So the restricted-token + low-IL fallback is DISQUALIFIED as a shipping posture — it leaves ~/.ssh, .npmrc, .aws readable. AppContainer is the only measured route to deny-by-default reads.`
+// Synthetic long description to distinguish a task body from its title.
+const RULING = `MAINTAINER RULING: Keep the sample export inside its project directory. The validation step should report each missing document separately so the reader can see which files to restore before trying again. Preserve the order of the entries and include the total at the end of the report.`
 
 const logDir = join(home, ".claude", "projects", cwd.replace(/[/.]/g, "-"))
 mkdirSync(logDir, { recursive: true })

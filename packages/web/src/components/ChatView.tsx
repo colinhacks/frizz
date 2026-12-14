@@ -4133,7 +4133,7 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 // these to check its own work, and the human sees a picture only where the worker chose to SHOW one, in
 // a ```lightbox fence (maintainer 2026-10-03). So the call folds into the `Ran N tool calls` digest like any other
 // (lib/toolActivity.isToolActivityException), and the picture is one click further in. It reverses
-// 2026-08-02 ("those should just be rendered … automatically"), which drew every one of them open.
+// 2026-08-02, which drew every one of them open.
 //
 // The one Read the server does NOT hand a picture is a Read of the human's own prompt attachment, whose
 // bubble already shows it (server/frizz-paths.ts isPromptAttachmentPath); that call keeps its plain
@@ -6501,9 +6501,7 @@ function AgentCompletionLine({ call, sourceId, at }: { call: TranscriptToolCall;
 // above, and for the same reason: this is a child the worker launched reaching a notable state and
 // re-invoking the agent, which is exactly the class the divider was converged on to carry.
 //
-// It is deliberately NOT a message and NOT a card (maintainer 2026-07-29: it "should look more like tool
-// calls, or even more like the kind of full-width messages that show up whenever a subagent or a sub-shell
-// complete… we don't need to render its full message in the chat like any other message"). The earlier
+// It is deliberately NOT a message and NOT a card (2026-07-29). The earlier
 // TranscriptCard version rendered the child's whole markdown body inline, which read as a full peer turn
 // and competed with the parent's own prose for the eye.
 //

@@ -147,8 +147,7 @@ test("full-screen file links push readers and Escape restores the reader underne
   }
 })
 
-// THE ROUTING RULE, against the real server's gates (maintainer 2026-10-13, after a PDF opened this
-// page's viewer onto "Couldn't read this file … not a text file"): a click opens what Frizz can show IN
+// THE ROUTING RULE, against the real server's gates (2026-10-13): a click opens what Frizz can show IN
 // Frizz, and hands everything else to the system — never a reader that cannot show it. The opener is
 // set to "copy" first, so a fall-through answers with the path instead of launching an app on this Mac.
 test("full-screen file links open what Frizz can show and hand the rest to the system", { skip: !baseUrl, timeout: 120_000 }, async () => {

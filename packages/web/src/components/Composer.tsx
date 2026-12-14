@@ -40,7 +40,7 @@ import { fitTextareaHeight } from "../lib/textareaHeight.ts"
 /** Box px between an inline lead's right edge and the first letter after it (Composer's `lead`). */
 const LEAD_GAP = 6
 
-// The shared prompt composer (the pattern the user called "perfect"): ONE rounded bordered box
+// The shared prompt composer: one rounded bordered box
 // holding a borderless auto-growing textarea plus a small round accent send button hovering INSIDE
 // at the bottom-right. Grows with content up to maxHeight, then scrolls. ⌘/Ctrl-Enter submits
 // (2026-08-26); every other Enter — plain, Shift, Option — keeps the browser's native newline, with a

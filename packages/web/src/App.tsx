@@ -326,9 +326,7 @@ export function App() {
           so titles get real room on large screens; the workpane keeps its readable 720px measure
           (shrinking first when space runs out) and scrolls as normal top-anchored page flow.
           TABLET BAND (801px–~1170px) — the pair used to be WIDER than the viewport there, so both
-          outer edges sat FLUSH against it while a 52px gutter ate the middle (maintainer 2026-08-01:
-          "we should never have it so the left and right edges are flush against the viewport", and
-          "reduce the gap between the sidebar and the Queue on smaller screens"). Two things keep that
+          outer edges sat FLUSH against it while a 52px gutter ate the middle (2026-08-01). Two things keep that
           from recurring, both CONTINUOUS so nothing jumps at a breakpoint:
             · px-5 on the container at EVERY width — the pair centers inside the padded box and the
               workpane (min-w-0) shrinks into it, so a side margin can never reach 0. Above ~1170px

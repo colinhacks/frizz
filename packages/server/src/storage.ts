@@ -1675,8 +1675,7 @@ export const STORAGE_SCHEMA = `
       ON thread_timer(project_id, thread_slug, state, fire_at);
     -- A worker's registered PR WATCHERS (2026-08-14). Registered by tool call, never by a fence: the
     -- fence states what a thread is waiting on, and watching is a separate, orthogonal thing that
-    -- happens whether or not anything is written down (maintainer: "We should have a tool for this. The
-    -- agent should have a tool to register a PR watcher").
+    -- happens whether or not anything is written down.
     --
     -- REPEATING, not one-shot. It reports CI turning green or red (or being held for an approval),
     -- every later review or comment, and the PR's own state moving — a label, a conflict, a review

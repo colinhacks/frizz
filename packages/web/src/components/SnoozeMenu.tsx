@@ -186,8 +186,7 @@ export function SnoozeMenu({ thread, onSnoozed }: { thread: ThreadView; onSnooze
               </span>
             </MenuItem>
           ))}
-          {/* UNDER THE CLOCK TIMES, under the same alarm clock (maintainer 2026-10-19, picking it off the
-              mockup sheet, then: "Keep the alarm clock icon"). Greyed out where nothing but a person could
+          {/* UNDER THE CLOCK TIMES, under the same alarm clock (2026-10-19). Greyed out where nothing but a person could
               end it — a park nothing ends would hide the thread for good — with the reason on HOVER only.
               The icon is drawn inside the hover target, not in MenuItem's own slot, and the target takes
               back the item's padding, so the whole row answers the pointer rather than the words alone. */}

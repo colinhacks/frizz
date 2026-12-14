@@ -200,8 +200,7 @@ test("an agent row mirrors the child-line shape and shows exactly one running in
     // AN UNTRACKED PENDING DISPATCH CLAIMS NOTHING. It used to render "running" beside a spinner here,
     // which is the one reading in this matrix that could be flatly FALSE: the server holds an Agent launch
     // `pending` until a task-notification correlates, so a dispatch whose terminal signal never arrived
-    // spun forever over a child that was long dead (maintainer 2026-08-01: it "should not show up under
-    // any circumstances"). Now the row states its title and stops.
+    // spun forever over a child that was long dead (2026-08-01). Now the row states its title and stops.
     assert.equal(rows[8].indicators, 0, "an untracked pending dispatch must not spin")
     assert.equal(rows[8].rightText, "", "…nor claim 'running' in the reading")
     assert.doesNotMatch(rows[8].text, /running/i)

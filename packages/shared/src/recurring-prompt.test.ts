@@ -7,9 +7,7 @@ import { ALLDONE_SENTINEL, DEFAULT_RECURRING_PROMPT, SetOwnThreadRecurringPrompt
 
 // THE DEFAULT TEXT IS THE ONE GOAL MOST THREADS EVER RUN: the Goal panel prefills an unarmed thread's
 // with it, so almost nobody types their own. Its BIAS is therefore a product decision rather than a
-// wording choice, and it is deliberately lopsided (maintainer 2026-08-14: bias "strongly towards
-// continuing with its work if there is incomplete work, unless there is a pressing or imminent decision
-// that is needed from the human"). It used to read as two equal branches — keep going, or ask — which is
+// wording choice, and it is deliberately lopsided (2026-08-14). It used to read as two equal branches — keep going, or ask — which is
 // not what a delivery that lands on an ALREADY-STOPPED thread is for.
 //
 // The August 2026 revision cut the reminder down from 92 words.

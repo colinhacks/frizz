@@ -10,7 +10,7 @@ import { TooltipProvider } from "./Tooltip.tsx"
 // THE QUEUE DOT (maintainer 2026-11-17). A queued row in the Queue band needs none, the band being
 // its label; a queued row on a Pinned shelf, which mixes queued threads with ones that are not, wears it.
 // A pinned plain report is not queued (2026-11-06) and stays unmarked (2026-11-09). The open row never
-// draws it ("you should never see the dot and the sort of left yellow border at the same time"), and every
+// draws it, and every
 // other queued row does, read or not (2026-12-07), so the dots say which rows the rail's badge counts.
 
 const base = {

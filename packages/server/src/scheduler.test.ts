@@ -2671,7 +2671,7 @@ test("a resume that REJECTS asynchronously is retried, exactly like a synchronou
   assert.equal(h.resumes.length, 1, "and the retry delivered exactly once")
 })
 
-// CI TRANSITIONS WAKE EVERY TIME, IN BOTH DIRECTIONS — maintainer 2026-08-15, asked as "every time".
+// CI TRANSITIONS WAKE EVERY TIME, IN BOTH DIRECTIONS (2026-08-15).
 //
 // One registration covers the whole life of the PR: red, a fix, green, a break, green again. Each of
 // those is news the worker acts on, and a watcher that reported only the first would be worse than
@@ -3041,7 +3041,7 @@ test("pr-watch: a report minted BEFORE the re-mint existed is held the old way u
 
 // ---- A VERDICT BELONGS TO ONE COMMIT (2026-11-06) ----
 //
-// The maintainer asked for "freshness checking on the CI watcher cards": a report waits up to
+// Check freshness before delivering a CI update. A report waits up to
 // MID_TURN_HOLD_MAX_MS behind a busy thread, and in those minutes the worker is usually pushing the fix
 // for the very failure the report names. These drive the path a worker walks: red on one head, a push, and
 // a rest. Each asserts on what the worker is finally handed, because that is what used to be wrong.

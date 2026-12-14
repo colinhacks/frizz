@@ -926,8 +926,7 @@ test("a fence is a gallery on a done card and in a question option, and any pict
   }
 })
 
-// A video in a fence (maintainer 2026-10-03: the lightbox is the way to show "images … and other forms of
-// multimedia, I suppose, like videos"): a tile of its first frame with a play mark, at the video's own
+// A video in a fence (2026-10-03): a tile of its first frame with a play mark, at the video's own
 // shape, that plays in the viewer — and does not zoom, because a player is not a picture.
 test("a video is a tile of its first frame with a play mark, and plays in the viewer without zooming", { skip: !baseUrl, timeout: 120_000 }, async () => {
   const { browser, page, errors } = await launch()

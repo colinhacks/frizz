@@ -1142,8 +1142,7 @@ function CommentCard({ saved, subject, onSave, onCancel, onDelete, onAskAside, o
       {/* The footer band of the transcript cards (CardActions): a full-width hairline and tint, out to the
           panel's edges, so its corners take the panel's inner radius (rounded-lg less the 1px border).
           10px from the text to the hairline, the same as the panel's own top padding. Buttons stay on the
-          right, where a comment box's submit is and where typing ends (maintainer 2026-11-16, picked from
-          a mockup over the cards' left-aligned rule; the comment's own card took the same band 2026-11-18). */}
+          right, where a comment box's submit is and where typing ends (2026-11-16). */}
       <div className="-mx-3 -mb-2.5 mt-2.5 flex items-center justify-end gap-1 rounded-b-[7px] border-t border-border bg-fg/[0.03] px-3 py-[7px]">
         {isNew || changed ? (
           <>

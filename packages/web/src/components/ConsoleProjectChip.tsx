@@ -18,7 +18,7 @@ import { CheckRow } from "./ui/CheckRow.tsx"
 // IN A PROMPT BOX THE CHIP IS INLINE, the first thing on the text's first line, and the placeholder and the
 // prompt follow it on that line (maintainer 2026-11-15). The composer
 // places it and indents the first line by its width (Composer's `lead`). The same day it had stood first in the
-// box's bottom row, then on a row of its own above the text in either top corner ("These are all pretty bad");
+// box's bottom row, then on a row of its own above the text in either top corner;
 // from 2026-11-06 it stood just outside the box, in the status row's crumb. Its menu is the breadcrumb's
 // (ProjectMenu.tsx, 2026-12-08): a plain click on a row picks that project, and ⌘-click opens it in a new tab.
 

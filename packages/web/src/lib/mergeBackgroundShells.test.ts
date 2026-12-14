@@ -7,8 +7,7 @@ import { mergeBackgroundShells } from "./childOps.ts"
 // the transcript projection knows only what the rendered message carries. The ops strip lists both and
 // must draw ONE row.
 //
-// The regression these pin (maintainer, 2026-07-31, screenshot of two identical "Building release
-// candidate and launcher" rows — "One background shell is clickable. The other is not"): the old key was
+// The regression these pin (2026-07-31): the old key was
 // label + startedAt, and the two sources DO NOT SHARE AN INSTANT. The board's is the tool_use record's
 // timestamp; the transcript's is the projected message's, and a turn whose thinking and prose land before
 // its call splits them by seconds. Real bytes from that launch (nub session ccc520d9): one message id

@@ -859,8 +859,7 @@ export function BgShellRow({ shell, slug, now, testId, onDismiss, watched }: {
 }
 
 // ---- THE ARMED TIMERS ----------------------------------------------------------------------------
-// The fourth kind (maintainer 2026-08-24: this card "enumerates all of the pull requests and the
-// background shells … I don't understand why timer isn't represented in the same way"). Until then a
+// The fourth kind (2026-08-24). Until then a
 // timer park's one rendering was the fence card's machinery footer — "a timer   for 2h".
 //
 // The row's NAME is the worker's description of the timer (`frizzctl timer set --description`, 2026-11-12),

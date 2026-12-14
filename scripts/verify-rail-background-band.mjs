@@ -36,8 +36,7 @@ const RUN = Date.now().toString(36).slice(-6)
 const SLUG = `preview-server-e2e-${RUN}`
 const SESSION_ID = `e2e11111-2222-3333-4444-${RUN.padStart(12, "0")}`
 const THREAD_NAME = `frizz-${SLUG}`
-// THE NEGATIVE CONTROL, and it is not optional: the maintainer scoped this mark with "this should not
-// show up if there are sub-agents". A pass on the shell case alone would not distinguish "the dot
+// Check that sub-agents suppress this mark. A shell-only test would not distinguish "the dot
 // appears for a live shell" from "the dot appears for any live background work" — the exact thing the
 // scope forbids. So a second real session rests on a real dispatched CHILD and must keep the spinner.
 const CTRL_SLUG = `subagent-control-e2e-${RUN}`

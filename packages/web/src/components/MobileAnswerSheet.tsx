@@ -20,9 +20,7 @@ import { useBackClosesLayer } from "../lib/backDismiss.ts"
 // (2026-08-17)
 //
 // So: one step per question, presented as a modal rather than a place you navigate to. The transcript
-// keeps the questions in view behind it — read-only, in the context that produced them — which is the
-// other half of that review ("you should just be clicking into the thread in order to review the rest
-// of the message and the full context, and then answer the questions that way").
+// keeps each question visible behind the modal, alongside its original context.
 //
 // IT OWNS NO ANSWER STATE. The chips, the free-text and the send are the SAME `MessageAnswering`
 // controller the desktop cards use (lib/answering.ts, scoped to this message), so a phone answer and a

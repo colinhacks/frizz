@@ -131,8 +131,7 @@ function choicesFor(current: CloudConfig | null, devices: Array<Pick<SessionReco
   // only where there is a relay to ask about. Each signed-in device is a row of its own, named by the
   // browser and system it signed in from, on every board: sessions outlive a setup, so a board turned Off
   // still holds them for the next time it is reachable. "Sign out all" appears beside two or more, and with
-  // nobody signed in there is nothing to list and no row saying so (maintainer, 2026-11-10: a sign-out row
-  // that cannot say which devices it means "doesn't make human sense").
+  // nobody signed in there is nothing to list and no row saying so (2026-11-10).
   const access: Choice[] = [
     ...(current && isRelayConfig(current)
       ? [{ kind: "access" as const, title: "Signed-in devices", blurb: `${accessChoice(current.relayAccess).title}: ${accessChoice(current.relayAccess).blurb}` }]

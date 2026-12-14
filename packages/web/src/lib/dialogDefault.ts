@@ -1,8 +1,6 @@
 import { isSubmitEnter, type ComposerKeyboardEvent } from "./composerKeyboard.ts"
 
-// ENTER PRESSES A DIALOG'S DEFAULT BUTTON, the white one, wherever the focus is in the dialog (maintainer
-// 2026-11-24, of "End this session?": "When this or any other popover is showing on the screen and I
-// press Enter, then the default button should be triggered, the white one. In all cases"). Until then
+// ENTER PRESSES A DIALOG'S DEFAULT BUTTON, the white one, wherever the focus is in the dialog (2026-11-24). Until then
 // Radix put the focus on the first control in the dialog, the header's ×, so Enter closed the dialog
 // instead of answering it.
 //

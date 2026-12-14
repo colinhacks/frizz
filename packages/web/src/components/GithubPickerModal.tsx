@@ -255,9 +255,9 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
             is the picker's one way OUT to the repo.
             The title says what the picker DOES. It read "Investigate this issue and make
             recommendations" until 2026-10-26 — the lead line of the prompt each issue thread is sent,
-            heading a list of many issues and PRs (maintainer: "this title doesnt make sense").
+            heading a list of many issues and PRs.
             The rule under it, and its twin above the footer, run edge to edge in the tone of the app's
-            other panel rules (maintainer 2026-11-09: "a little more Frizz-like"): a heading, a body, and
+            other panel rules (2026-11-09): a heading, a body, and
             what the body starts. */}
         {/* `items-baseline`, not `items-center`: the link's two glyphs are each put on its CAP BAND by a
             browser-computed translate — half the glyph's box minus half the resolved cap height — which
@@ -397,9 +397,7 @@ function GithubPicker({ onClose }: { onClose: () => void }) {
 
         {/* Footer: the running selection on the left, and on the right the gear and the Start button. One
             row: the totals line, the model chip and the button were three bands of chrome under the list
-            (maintainer 2026-11-09: "It still feels kind of insane. Let's just combine the model and effort
-            selector inside of the settings popover and just have a single settings icon immediately to
-            the left of the Start Investigation button").
+            (2026-11-09).
             12px above and below, like the app's other panel footers. The bottom 12 is the modal's own
             `pb-3`, so a model error under this row keeps its margin.
             whitespace-nowrap: the running-selection cluster holds its size, and only the repo total (the

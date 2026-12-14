@@ -98,8 +98,7 @@ test("a thread nobody can park draws no snooze — foreign or archived", () => {
   assert.doesNotMatch(render(archived), /Snooze/)
 })
 
-// THE KIND NAMES THE SHAPE, and there are two of them outside steps (maintainer 2026-08-04: 'the card
-// that says "awaiting background work" should be renamed to "background shells running"'). The rename is
+// THE KIND NAMES THE SHAPE, and there are two of them outside steps (2026-08-04). The rename is
 // scoped to the rest it describes: a shell-only rest is the one that queues, and it is not awaiting
 // anything. These were the card's TITLE until 2026-10-13, when every block type took the kind head.
 test("the card's kind names the shape: shells running vs awaiting a dispatched result", () => {
@@ -278,8 +277,7 @@ test("every kind the thread declared gets a row, under its own heading", () => {
   assert.ok(body.indexOf("Pull requests") < body.indexOf("Timers"))
 })
 
-// THE FOURTH KIND (maintainer 2026-08-24: this card "enumerates all of the pull requests and the
-// background shells … I don't understand why timer isn't represented in the same way"). The row's NAME
+// THE FOURTH KIND (2026-08-24). The row's NAME
 // is the worker's description of it — else its prompt's first line, all a row had before descriptions
 // (2026-11-12) — and its status counts down to the fire instant. It opens the timer's drawer, as a
 // shell's row opens its output: it was non-interactive until 2026-11-12.

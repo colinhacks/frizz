@@ -154,8 +154,7 @@ const sectionOf = (choice: Choice): string | null =>
 function choicesFor(current: CloudConfig | null, devices: RemoteSetupDevice[], githubLogin?: string | null): Choice[] {
   // The Access and Devices sections, after the setups. Access appears only where there is a relay to ask
   // about. Each signed-in device is a row of its own, on every board: sessions outlive a setup. "Sign out
-  // all" appears beside two or more, and with nobody signed in there is no row saying so (maintainer,
-  // 2026-11-10: a sign-out row that cannot say which devices it means "doesn't make human sense").
+  // all" appears beside two or more, and with nobody signed in there is no row saying so (2026-11-10).
   const access: Choice[] = [
     ...(current && isRelayConfig(current)
       ? [{ kind: "access" as const, title: "Signed-in devices", blurb: `${accessChoice(current.relayAccess).title}: ${accessChoice(current.relayAccess).blurb}` }]

@@ -56,8 +56,7 @@ export function humanStepId(text: string): string {
 /** The list after a fence listing `steps` landed at `atMs`. Pure: the fold's state is cached as JSON, and
  *  the board reads a fence that has not ended its rest yet through this same function.
  *
- *  THE NEWEST FENCE SETS THE ORDER OF WHAT IT LISTS (2026-11-17, maintainer: the report "is also rendering
- *  in a different order than the checkboxes did in the original message"). A worker that put a new first
+ *  THE NEWEST FENCE SETS THE ORDER OF WHAT IT LISTS (2026-11-17). A worker that put a new first
  *  step ahead of three it had handed over before ("Sign up for Azure", then the app, its secret and the
  *  database) got it appended as the fourth, so the list, and the "Done 1 of 4" a send composes from it,
  *  read in a different order from the card the human ticked. What no fence lists any more is the record of
