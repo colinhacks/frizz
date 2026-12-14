@@ -56,7 +56,7 @@ test("the to-do count is left out while a card at the tail lists the steps, and 
 
   assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], bgSnoozed: true } as Partial<ThreadView>)), 0, "a rest the human snoozed carries it too")
   assert.equal(todoCount(rest({ humanTodos: [todo(false)], awaitingBackground: false } as Partial<ThreadView>)), 0, "and a sign-off in words")
-  assert.equal(todoCount(rest({ lastFence: { kind: "done", body: "", hints: [] }, humanTodos: [todo(false)], awaitingBackground: false } as Partial<ThreadView>)), 0, "or on a done fence")
+  assert.equal(todoCount(rest({ lastFence: { kind: "done", body: "", hints: [] }, humanTodos: [todo(true, true)], awaitingBackground: false } as Partial<ThreadView>)), 1, "but a done sign-off keeps an unsent tick as the record, counted")
 
   assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(true)] } as Partial<ThreadView>)), 1, "a list all done and sent is the record, counted")
   assert.equal(todoCount(rest({ lastFence: parkOnPr, humanTodos: [todo(false)], runtime: "running" } as Partial<ThreadView>)), 1, "a running thread draws no card at its tail")

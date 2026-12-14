@@ -383,6 +383,10 @@ export function carriesOwedSteps(
   thread: { readonly runtime?: ThreadView["runtime"]; readonly lastFence?: { readonly kind: string; readonly hints: readonly AwaitingHint[] }; readonly humanTodos?: readonly HumanTodo[] } | undefined,
 ): boolean {
   if (thread?.runtime !== "turn-idle") return false
+  // A DONE SIGN-OFF OWES NOTHING, fenced or registered: the server drops what was never ticked and keeps a
+  // tick as the record, still `staged` if it was never sent (server human-todos.ts humanTodoView), and a
+  // record is no reason to hide the phone's Done behind a Send (pullfrog on colinhacks/frizz#294).
+  if (thread.lastFence?.kind === "done") return false
   if (thread.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) return false
   return (thread.humanTodos ?? []).some((todo) => !todo.done || todo.staged)
 }
