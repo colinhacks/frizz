@@ -4316,8 +4316,8 @@ export function createRouter(ctx: AppContext) {
     //      also ends its limit pause: an archived thread is never auto-resumed (scheduler, limit resume);
     //   3. its LIVE REGISTRATIONS move onto the caller in one transaction (storage takeOverThread): armed
     //      timers and PR/issue/run watches, monitors and checks, board and thread watches, open questions, registered worktrees,
-    //      saved links, child threads, its goal, title and pin — everything that would otherwise wake a
-    //      thread that can no longer run;
+    //      saved links, child threads, its goal and pin — everything that would otherwise wake a thread
+    //      that can no longer run — and its title, unless the human named the caller or pinned it;
     //   4. a LINK both ways (`continued_from_slug`), drawn as a divider in each transcript.
     //
     // REFUSED while the source is mid-turn or may have background work alive (mayHaveLiveBackgroundWork,

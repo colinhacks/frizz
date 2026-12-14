@@ -71,6 +71,8 @@ export function takeoverOrientation(input: TakeoverOrientationInput): string {
     ...owned,
     ...(moves.goalKept ? ["- Its goal stayed on it, because you already have one of your own."] : []),
     "",
+    ...(moves.title ? [`This thread goes by its title now, «${source.title}».`, ""] : []),
+    ...(moves.titleKept ? [`This thread keeps its own title, because the human named or pinned it, so it does not take «${source.title}».`, ""] : []),
     ...(source.scratchDir ? [`Its scratch directory stays where it was, and you can read it: \`${source.scratchDir}/\`. Write your own notes in yours.`] : []),
     `Background shells and sub-agents ran inside its own runtime and did not come with it. Skills, MCP servers and sandbox rules on ${harnessName(input.callerBackend)} may differ from what it had.`,
     "`frizzctl activity` lists everything you now have out. Carry on with the work from where it stopped.",

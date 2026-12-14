@@ -821,6 +821,11 @@ export interface TakeoverMoves {
   goal: boolean
   /** The goal stayed on the source because the caller already had one of its own. */
   goalKept: boolean
+  /** The source's title, with its provenance, is the caller's now. Optional, as are the next: a takeover
+   *  committed before 2026-12-14 always copied it and recorded neither. */
+  title?: boolean
+  /** The caller kept its own title, because a human set it or pinned the thread. */
+  titleKept?: boolean
   pinned: boolean
 }
 
@@ -3262,7 +3267,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
     WHERE project_id = @project_id AND slug = ?
   `)
   // The title travels with its provenance, so a worker title stays the worker's to change and a human's
-  // stays locked: the new thread is the same work under the same name.
+  // stays locked: the new thread is the same work under the same name. Only onto a caller whose own name
+  // is still the machine's (takeOverThreadTxn decides).
   const copyTitleStmt = scope.prepare(`
     UPDATE session SET title = src.title, title_auto = src.title_auto, title_locked = src.title_locked, title_agent = src.title_agent
     FROM (SELECT title, title_auto, title_locked, title_agent FROM session WHERE project_id = @project_id AND slug = @from AND title IS NOT NULL) AS src
@@ -3397,13 +3403,22 @@ export function createStorage(source: string | Database, projectId: string): Sto
       copyGoalStmt.run({ from, to, at })
       clearGoalStmt.run(from)
     }
-    copyTitleStmt.run({ from, to })
+    // THE CALLER'S OWN NAME STAYS WHEN THE HUMAN GAVE IT ONE (2026-12-14). The title move is for a fresh
+    // thread started from the prompt box to continue the old one, whose name is still the prompt's chop or
+    // its worker's first guess. A long-lived thread taking another over keeps its name: a human-set title
+    // (sessionTitleLocked: a rename, native /rename, an adopted heading), or any title on a thread the
+    // human pinned, which they find on the board by that name. Copying over the first renamed a pinned
+    // thread to the watcher it took over, under a lock its worker could not lift.
+    const sourceTitle = !!source?.title
+    const titleKept = sourceTitle && !!target?.title && (sessionTitleLocked(target) || !!target.pinned_at)
+    const title = sourceTitle && !titleKept
+    if (title) copyTitleStmt.run({ from, to })
     const pinned = !!source?.pinned_at
     if (pinned) {
       movePinStmt.run({ from, to })
       clearPinStmt.run(from)
     }
-    const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, pinned }
+    const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, title, titleKept, pinned }
     const committed: CommittedTakeover = { ...moves, ...(source ? { source: { slug: from, sessionId: source.session_id } } : {}) }
     linkContinuedStmt.run(from, at, JSON.stringify(committed), to)
     return moves

@@ -83,12 +83,13 @@ const resting: Partial<SessionTelemetry> = {
   limitFault: { window: "weekly", at: "2026-12-06T10:07:00.000Z", resetClock: { hour: 9, minute: 0, timeZone: "Europe/London" } },
 }
 
-/** X, a Claude thread stopped on its weekly limit with everything a worker registers; Y, a Codex thread. */
+/** X, a Claude thread stopped on its weekly limit with everything a worker registers, named by the human;
+ *  Y, a Codex thread just started from the prompt box, still under its prompt's automatic title. */
 function seedStuckThread(h: ReturnType<typeof harness>) {
   const now = Date.now()
   h.storage.upsertSession(row("x", { title: "Fix the resolver cache" }))
   h.storage.setPinnedAt("x", "2026-12-06T09:00:00.000Z")
-  h.storage.upsertSession(row("y", { title: "Take over the resolver thread" }))
+  h.storage.upsertSession(row("y", { title: "Take over the resolver thread", title_auto: 1, title_locked: 0 }))
   h.storage.setBackend("y", "codex")
   h.storage.upsertSession(row("kid"))
   h.storage.setParentSlug("kid", "x")
@@ -148,13 +149,17 @@ test("takeover writes the digest, archives the source and moves its live registr
     assert.deepEqual(h.storage.listThreadLinks("y").map((l) => l.id), ["lnk_1"])
     assert.equal(h.storage.getSession("kid")?.parent_slug, "y")
 
-    // The goal, title and pin travel; the source keeps none of them.
+    // The goal and pin travel, and the source keeps neither. Its title goes onto a caller still under an
+    // automatic one, with the human's lock it carried there.
     const y = h.storage.getSession("y")!
     const x = h.storage.getSession("x")!
     assert.equal(y.recurring_prompt, "Keep the PR green")
     assert.equal(y.recurring_on_rest, 1)
     assert.equal(x.recurring_prompt, null)
     assert.equal(y.title, "Fix the resolver cache")
+    assert.equal(y.title_locked, 1)
+    assert.equal(h.storage.continuedMoves("y")?.title, true)
+    assert.equal(h.storage.continuedMoves("y")?.titleKept, false)
     assert.equal(y.pinned_at, "2026-12-06T09:00:00.000Z")
     assert.equal(x.pinned_at, null)
 
@@ -187,6 +192,37 @@ test("takeover writes the digest, archives the source and moves its live registr
     await assert.rejects(h.router.takeoverThread.handler({ input: { from: "y", source: "z" } }), /already continues/)
   } finally {
     h.close()
+  }
+})
+
+test("a caller the human named or pinned keeps its own title; one named only by a machine takes the source's", async () => {
+  const cases: { name: string; prepare: (h: ReturnType<typeof harness>) => void; title: string; kept: boolean }[] = [
+    // A long-lived thread the human renamed, taking over another: the name they find it by stays.
+    { name: "renamed by the human", prepare: (h) => h.storage.setTitle("y", "Release desk"), title: "Release desk", kept: true },
+    // Pinned under the title it was given automatically: the human finds it in the pinned band by that name.
+    { name: "pinned", prepare: (h) => h.storage.setPinnedAt("y", "2026-12-06T08:00:00.000Z"), title: "Take over the resolver thread", kept: true },
+    // Its worker named it (or the provider's own titler did) before taking over: still the machine's name.
+    { name: "named by its worker", prepare: (h) => assert.ok(h.storage.setAgentTitle("y", "Continue the resolver work")), title: "Fix the resolver cache", kept: false },
+  ]
+  for (const c of cases) {
+    const h = harness()
+    try {
+      seedStuckThread(h)
+      c.prepare(h)
+      const before = h.storage.getSession("y")!
+      await h.router.takeoverThread.handler({ input: { from: "y", source: "x" } })
+      const y = h.storage.getSession("y")!
+      assert.equal(y.title, c.title, c.name)
+      assert.equal(h.storage.getSession("x")?.title, "Fix the resolver cache", `${c.name}: the source keeps its own`)
+      assert.equal(h.storage.continuedMoves("y")?.titleKept, c.kept, c.name)
+      assert.equal(h.storage.continuedMoves("y")?.title, !c.kept, c.name)
+      if (c.kept) {
+        // Kept whole: no lock borrowed from the source, so a worker named under a machine title stays free to rename it.
+        assert.deepEqual([y.title_auto, y.title_locked, y.title_agent], [before.title_auto, before.title_locked, before.title_agent], c.name)
+      }
+    } finally {
+      h.close()
+    }
   }
 })
 
