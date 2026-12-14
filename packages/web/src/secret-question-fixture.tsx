@@ -22,7 +22,7 @@ const question: ParsedQuestion = {
   danger: false,
   secret: true,
   contextMd:
-    "A NEW OpenRouter management key for Pullfrog production: open https://openrouter.ai/settings/management-keys, click Create New Key, name it vercel-production-2026-10-09, and paste the key here.",
+    "A fictional management key for the Acme preview: open https://example.com/settings/keys, choose Create, name it example-preview, and use a dummy value here.",
   options: [],
   recommendedIdxs: [],
 }

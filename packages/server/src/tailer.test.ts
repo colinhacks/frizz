@@ -868,13 +868,13 @@ test("applyRecord: a child that FAILED and was re-steered comes back live under 
 })
 
 test("applyRecord: a resume landing between the carriers of the OLD completion keeps the new run live", () => {
-  // The real lando thread (2026-09-30): one completion reached the transcript three times, byte-identical
+  // On resume, one completion reached the transcript three times, byte-identical
   // — queue enqueue, inline attachment, queue remove — and the parent's SendMessage resumed the child
   // between the first and the second. The later copies used to retire the resumed run 100 ms after it
   // started, and Frizz told the worker its helper was "NOT RUNNING" for the hour it went on building.
   const s = newTailState("t", "s", "/x")
   const agentId = "a0b3e54c10910201e"
-  applyRecord(s, agentDispatch("toolu_dispatch", "Renaming Lando to Porg", "2026-09-30T17:40:00.000Z"))
+  applyRecord(s, agentDispatch("toolu_dispatch", "Renaming Red to Blue", "2026-09-30T17:40:00.000Z"))
   applyRecord(s, agentLaunch("toolu_dispatch", agentId, OUT, "2026-09-30T17:40:00.200Z"))
   const old = notify("toolu_dispatch", agentId, "completed", "2026-09-30T18:27:12.887Z")
   applyRecord(s, old)
@@ -1037,7 +1037,7 @@ test("applyRecord: a Monitor timeout notification (no <status>, no <tool-use-id>
     content: `<task-notification>\n<task-id>${taskId}</task-id>\n<summary>Monitor event: "wait for agent sweep"</summary>\n<event>${event}</event>\n</task-notification>`,
   })
   // BOTH spellings Claude Code picks between (isMonitorTimeoutEvent). The `expired` pair is the default
-  // today, and the one a real lando Monitor carried while frizz still read it as "running" two days on.
+  // today, and the one a Monitor carried while frizz still read it as "running" two days on.
   for (const sentinel of [
     "[Monitor timed out — re-arm if needed.]",
     "[Monitor expired after 30m with 2 events delivered. Re-arm it if you still need the watch.]",
@@ -1262,7 +1262,7 @@ test("applyRecord: a FOREGROUND Bash auto-backgrounded on timeout becomes a trac
   // The regression this closes: the harness moves a foreground Bash that outlives its `timeout` into
   // the background and says so ONLY in the result. `trackDispatches` registers nothing for a foreground
   // Bash, so the detached shell was invisible on every surface, could not hold its thread Active, and
-  // its completion notification correlated to nothing. Real shape, 2026-07-30 pullfrog session.
+  // its completion notification correlated to nothing. Real shape, 2026-07-30 session.
   const s = newTailState("t", "s", "/x")
   applyRecord(s, bashFg("toolu_fg", "Wait for the backfill to finish", "until grep -q '^TOTALS' log; do sleep 25; done"))
   assert.equal(s.subAgents.size, 0, "a foreground Bash is not a background op while it is still foreground")

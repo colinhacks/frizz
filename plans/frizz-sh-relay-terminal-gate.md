@@ -4,7 +4,7 @@ Answers section 3 of [`frizz-sh-incident-todo.md`](frizz-sh-incident-todo.md). I
 
 ## Answer
 
-**No stranger could reach a board's pages, RPC or terminals through `*.frizz.sh` in any published version.** So `colin.frizz.sh` is not supported as the first-theft route. The route that took the SSH key and the Cloudflare token is still unknown.
+**No stranger could reach a board's pages, RPC or terminals through `*.frizz.sh` in any published version.** So `board.example.com` is not supported as the first-theft route. The route that took the SSH key and the Cloudflare token is still unknown.
 
 | Question | Answer | Status |
 |---|---|---|
@@ -12,23 +12,23 @@ Answers section 3 of [`frizz-sh-incident-todo.md`](frizz-sh-incident-todo.md). I
 | Did a relayed HTTP request ever reach the child without a session? | No, in every build tested from the first relay commit that can run to `main` | VERIFIED BY TEST |
 | What could a stranger do? | Read `/_frizz/control/status`, `POST` restart and `POST` update-restart, on frizz 0.4.0 to 0.13.5. Fixed in 0.13.6 by `ad780770` | VERIFIED BY TEST |
 | Was there a version with no gate at all? | Yes, before the relay: `--public-origin` on frizz 0.1.0 to 0.3.0. See "The gap that was real" | VERIFIED BY TEST |
-| Did the production gate hold? | One sample: an unauthenticated `GET https://colin.frizz.sh/` answered 401 on 2026-09-20 13:52:24Z | From the thread `8cce0695` transcript |
+| Did the production gate hold? | One sample: an unauthenticated `GET https://board.example.com/` answered 401 on 2026-09-20 13:52:24Z | Archived transcript |
 
 ## Three corrections to the record
 
-1. **The board was public far earlier than 2026-09-19.** The launcher logs show `colin.frizz.sh` through the relay from 2026-08-26 11:19 PDT. The 09-19 date is only the last launcher start before the theft.
+1. **The board was public far earlier than 2026-09-19.** The launcher logs show `board.example.com` through the relay from 2026-08-26 11:19 PDT. The 09-19 date is only the last launcher start before the theft.
 2. **`/term` was not a full terminal.** Since `ed3b5dab` (2026-08-02) it served only a provider sign-in pty, for a slug with a sign-in in progress. What a stranger would have wanted is `/ws` and RPC, which sit behind the same gate.
 3. **Deleting the CNAME on 2026-09-21T22:09:21Z did not move the name onto the Worker.** The Worker already held it. See below.
 
 ## Which path served the name
 
-| Period | What served `colin.frizz.sh` | Evidence |
+| Period | What served `board.example.com` | Evidence |
 |---|---|---|
-| 2026-08-15 15:34Z to 08-25 16:25Z | Tunnel `colin` (`0ed3f50d…`), a proxied CNAME, `frizz.yml` ingress to `127.0.0.1:9494`, when a connector ran | Cloudflare audit log; sweep prong quoting `frizz.yml` |
+| 2026-08-15 15:34Z to 08-25 16:25Z | Tunnel through a proxied CNAME to the development launcher when a connector ran | Cloudflare records |
 | 08-25 16:25Z to 16:28Z | `*.frizz.sh` route, root path only | Audit log |
 | 08-25 16:28:59Z onward | `*.frizz.sh/*` Worker route, with the proxied CNAME still present until 09-21 | Audit log, and the proof below |
 
-**Proof the Worker won over the CNAME.** On 2026-09-20 a phone rendered raw brotli from `colin.frizz.sh`. The cause was the Worker compressing a second time. Thread `8cce0695` ran `wrangler deploy` at 14:11Z, changing nothing but the Worker, and the same URL then decoded correctly (verified by it at 14:12Z). The CNAME was still in place for another 32 hours. `packages/relay/README.md` records the same precedence for `registrar.frizz.sh`. A cloudflared connector had no traffic after 08-25, including the one the launcher ran from 08-25 16:03 PDT to 08-26 11:03 PDT.
+**Proof the Worker won over the CNAME.** On 2026-09-20 a phone rendered raw brotli from `board.example.com`. The cause was the Worker compressing a second time. The operator ran `wrangler deploy` at 14:11Z, changing nothing but the Worker, and the same URL then decoded correctly (verified by it at 14:12Z). The CNAME was still in place for another 32 hours. `packages/relay/README.md` records the same precedence for `registrar.frizz.sh`. A cloudflared connector had no traffic after 08-25, including the one the launcher ran from 08-25 16:03 PDT to 08-26 11:03 PDT.
 
 So the tunnel was not serving the name from 09-19 to 09-21. Why the attacker deleted the record is unexplained. It did not change routing.
 
@@ -36,19 +36,19 @@ So the tunnel was not serving the name from 09-19 to 09-21. Why the attacker del
 
 The gate and the relay agent live in the launcher, `frizz`. Reading the published tarballs: `frizz@0.13.1` carries `arrivedPublicly` and `headers.host = publicUrl.host`, `frizz-server@0.14.1` carries neither. So the launcher version decides this and the `frizz-server` version does not.
 
-| Started (PDT) | Launcher, port | Transport |
+| Started (PDT) | Launcher | Transport |
 |---|---|---|
-| 08-25 16:03 | `frizz-dev`, 9494 | Tunnel, already behind the Worker route |
-| 08-26 11:19 to 09-04 15:57 | `frizz-dev` builds of the working tree, 9494 | Relay. Uncommitted source can't be retested |
-| 09-11 11:15 | `frizz` 0.12.11, 9393 | Relay |
-| 09-14 14:19 | `frizz` 0.13.0, 9393 | Relay |
-| 09-19 11:20, 11:21, 13:18 | `frizz` 0.13.1, 9393, server child 0.14.1 per the 10-08 sweep | Relay, until 09-25 |
+| 08-25 16:03 | `frizz-dev` | Tunnel, already behind the Worker route |
+| 08-26 11:19 to 09-04 15:57 | `frizz-dev` builds of the working tree | Relay. Uncommitted source can't be retested |
+| 09-11 11:15 | `frizz` 0.12.11 | Relay |
+| 09-14 14:19 | `frizz` 0.13.0 | Relay |
+| 09-19 11:20, 11:21, 13:18 | `frizz` 0.13.1, server child 0.14.1 per the 10-08 sweep | Relay, until 09-25 |
 | 09-25 13:01 and 16:00 | 0.13.1, then 0.13.5 | None: the claim failed once `gh` was signed out |
-| 09-26 12:31 | 0.13.5 | Relay, as `kpfhl7cbp5qf4olyh2t7.frizz.sh` |
+| 09-26 12:31 | 0.13.5 | Relay, under a private name |
 
 The board at the moment of the first attacker push (2026-09-21T11:01:56Z) and the first stolen-token action (16:15:58Z) was launcher 0.13.1, started 09-19 13:18 PDT.
 
-Logs: `frizz-projects.zip` on the `FreshArchive` drive, `projects/029a30af…/logs` and `projects/b47f4055…/logs`.
+Source: archived launcher logs from both projects.
 
 ## The windows
 
@@ -64,13 +64,13 @@ Logs: `frizz-projects.zip` on the `FreshArchive` drive, `projects/029a30af…/lo
 
 Frizz 0.1.0 to 0.3.0 with `--public-origin` had no secret at all. At `ab88796f` and `v0.3.0`, raw requests with the public `Host` returned 200 for RPC and 101 for `/_frizz/term/x` and `/ws`. It came before the relay, so it needed an operator running their own tunnel.
 
-Colin's tunnel was created at 2026-08-15 15:34Z, 7h45m after `ec6ecb1a` closed this, and its ingress pointed at 9494, the dev launcher's port, whose builds came from the tree at or after that commit. The one way left is a published 0.3.0 started by hand on that port. Nothing suggests it, but the launcher logs for that span are gone. **What is not settled:** whether any board on this Mac was tunnelled under another hostname from 08-03 to 08-15. Claude transcripts from before 08-27 are gone. The Frizz account's audit log starts 08-15. The human shell history has no `cloudflared tunnel run` and no quick tunnel, but agents' commands are not in it. The Pullfrog Cloudflare account's audit log for 08-03 to 08-15 would settle it, for tunnel and DNS events. This matters because the theft date has only an upper bound: `~/.frizz-cf-token` dates from about 2026-08-04 (`7f6fe6a9`) and the key from 2015.
+The tunnel was created after `ec6ecb1a` closed the gap. No earlier public exposure was established from the available records.
 
 The maintainer should decide on an advisory for 0.1.0 to 0.3.0 with `--public-origin`, and whether to deprecate them. Who else used the flag in those twelve days can't be known from here.
 
 ## How it was tested
 
-Each ref was exported with `git archive` into its own scratch folder and installed there. Harnesses: `~/Documents/scratch/redteam-gate-history/`.
+Each ref was exported with `git archive` into its own scratch folder and installed there.
 
 - `redteam-gate.mjs`: the real `RestartSupervisorProxy` and real relay agent at that commit, a toy child counting everything that reaches it, and frames shaped as the Worker builds them.
 - `redteam-tunnel.mjs`: raw HTTP and upgrades at the proxy with the public `Host` and Cloudflare's headers, as cloudflared delivers them.
@@ -95,4 +95,4 @@ The harness rows `L1` on builds before 0.13.8 mean only that `signOutAll` didn't
 - **Nobody can show who sent what.** Before the audit trail (`1f8d38be`, 2026-10-09), the board logged no visitor, session or RPC origin, and the Worker kept no logs. The launcher logs show two "requested from browser" restarts and two failed update-candidate lines in 08-26 to 09-24, none attributable. Restart or update can't read a file.
 - **Update without a session was a real capability.** `update-restart` installs the npm `latest`. That is code execution only for someone who could also publish `frizz-server`. No update line lands in the theft window, and the frizz repository was not among those pushed on 09-21.
 - **The `frizz-dev` builds of 08-26 to 09-04 ran the working tree.** The commits around them were tested, not those exact bytes.
-- **The first theft.** The prior investigations (`thread-5c6eacc1-sweep.zip`, `investigate-vector-local.md`) concluded a silent file read by code running as the user. This report adds nothing against that and doesn't explain it.
+- **The first theft.** Prior investigations concluded that a process running as the user read local files. This report does not identify that process.

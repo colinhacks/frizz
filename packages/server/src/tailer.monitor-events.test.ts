@@ -5,14 +5,14 @@ import { join } from "node:path"
 import { applyRecord, monitorEventsOf, newTailState, parseLine, unescapeNotificationText, type TailState } from "./tailer.ts"
 import { decodeTailState, encodeTailState } from "./tail-cache.ts"
 
-// A real Claude Code Monitor, trimmed out of a reylo thread (2026-10-22, task b1zy0xrln): the launch,
+// A real Claude Code Monitor, with synthetic identifiers: the launch,
 // its ack, and every record that carried one of its notifications — 26 carrier copies of 10 blocks, in
 // the order the transcript wrote them. Paths in the events are rewritten to /work and /tmp.
 const FIXTURE = readFileSync(join(import.meta.dirname, "tailer.fixtures/monitor-events.jsonl"), "utf8")
   .split("\n")
   .filter((line) => line.trim())
-const TOOL_USE = "toolu_01M7TP1j2E4HYtoqFaNk5g2C"
-const TASK = "b1zy0xrln"
+const TOOL_USE = "toolu_0123456789abcdefghijklmn"
+const TASK = "b12345678"
 
 function fold(lines: readonly string[], state: TailState = newTailState("t", "sid", "/x")): TailState {
   for (const line of lines) {

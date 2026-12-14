@@ -100,7 +100,7 @@ const EMPTY: Registry = { version: 1, projects: [] }
 
 /**
  * Basenames too generic to be a useful URL on their own — `~/x/app` and `~/y/app` are both `app`.
- * Qualified with the parent directory at registration (`pullfrog/app` → `pullfrog-app`).
+ * Qualified with the parent directory at registration (`acme/app` → `acme-app`).
  */
 const GENERIC = new Set([
   "app", "src", "web", "www", "main", "repo", "code", "server", "client",
@@ -358,7 +358,7 @@ export function registerProject(
  *
  * CONSERVATIVE ON PURPOSE. A state dir is adopted only when the project STILL CLAIMS THAT ID. It may
  * claim it either way Frizz has ever stored one: `.frizz/.id`, or the older `git config frizz.id`.
- * Checking only the file was a real bug — boron and pullfrog/app both predate the gitless change and
+ * Checking only the file was a real bug — two boards both predate the gitless change and
  * had never been reopened since, so they carried a git-config id and no file, and the backfill
  * silently skipped two of the four projects actually in use (2026-08-06). A checkout that has since been re-identified (copied,
  * or re-created after a delete) is skipped rather than guessed at, because the cost of guessing is a
@@ -441,7 +441,7 @@ export function ensureHomeProject(home = homedir()): RegistryEntry {
  * The SURVIVORS FIRST, and that ordering is the whole point. `server.lock` and `project-launch.owner`
  * are liveness records and are removed when the server stops, so a backfill that consulted only those
  * could recover a project that happened to be running and nothing else — which on this machine meant
- * boron and pullfrog/app, both stopped, stayed invisible even after the identity fix that was supposed
+ * two boards, both stopped, stayed invisible even after the identity fix that was supposed
  * to find them (2026-08-06). `serving.json` leads: every server that opens the project writes it and
  * keeps the folder when it closes (project-serving.ts), where `launcher.json` is written only for the
  * folder a launcher ran the server on, which since the server moved onto Frizz's own folder is none.

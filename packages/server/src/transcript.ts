@@ -663,7 +663,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
   //
   // An ORDERED LIST, not a Map keyed by text: two queued messages may carry the SAME words, and under a
   // Map the second `set` silently overwrote the first, orphaning the first bubble in `out` where nothing
-  // could ever resolve it. Measured in this machine's corpus (pullfrog-app 11610c49): four identical
+  // could ever resolve it. Measured in this machine's corpus: four identical
   // "asdf" sends queued at once, delivered as the single coalesced record "asdf\nasdf\nasdf\nasdf" —
   // one map key, so coalescedQueuedKeys could not reconstruct the delivery, all four bubbles stayed gray
   // AND the joined record rendered as a fifth copy. That is the maintainer's "they show up as dequeued
@@ -2120,9 +2120,8 @@ function attachToolResults(
       // The tailer correlated that (findLiveByTaskId) and retired the row, so the child's line left the
       // rail, the queue card and the ops strip — while THIS parser resolved the task-id against a map
       // that only ever held shells, emitted no `agentCompletion` divider, and left the launch card
-      // pending forever. The child simply vanished with nothing said, which is exactly how the
-      // maintainer found it ("some sub-agents have disappeared from the rendered list … but I don't see
-      // any notification of it", 2026-07-30, nub thread we-need-to-get-the-ball). Measured over this
+      // pending forever. The child vanished without a notification.
+      // Measured over this
       // machine's whole transcript corpus (682 files, 1905 Agent dispatches): 1671 terminals carried a
       // tool-use-id, 155 — 8.1% — carried ONLY the task-id and so said nothing at all.
       //

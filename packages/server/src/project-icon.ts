@@ -797,7 +797,7 @@ function manifestIcons(manifestPath: string): string[] {
  * Enough to lift a declared icon over the undeclared files around it, and not so much that a site's
  * 32px favicon beats the 512px icon beside it. A declared SVG favicon a level or two down does now edge
  * out a root `logo.svg` (84 to 78), and that is the right way round: the favicon is the mark drawn for
- * a small square, where scythe's and xwatch's root logos are the README's, scythe's with its wordmark.
+ * a small square, while a root logo can include an entire wordmark.
  */
 const DECLARED_WEB = 8
 

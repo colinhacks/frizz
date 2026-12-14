@@ -55,7 +55,7 @@ test("every sign-off after the human's turn is kept, less a superseded one whose
 
 // The reylo shape (2026-11-16): a done sign-off, then two rests on the same fence again, each woken by
 // another thread's note. The server marks only the first (sign-offs.ts), so the fold keeps it in view.
-const done = "```done\ntitle: Kyber built\n---\n- Landed on `next`.\n```"
+const done = "```done\ntitle: Atlas built\n---\n- Landed on `next`.\n```"
 const note = (text: string): SignOffMsgLike => ({ role: "user", text, peerFrom: "other-thread" } as SignOffMsgLike)
 
 test("Mark as done rides on the done sign-off a later rest only repeated", () => {

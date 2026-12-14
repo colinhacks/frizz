@@ -6,8 +6,7 @@
 // quiet rounds pass (ChatView renderText). Neither asked what the RESTING card at the tail was drawing.
 // A worker woken by something that changes nothing often rests by pasting its last fence back, and the
 // thread then drew the same to-do card twice, one above the fold of the round between them and one below
-// it (maintainer 2026-11-12, of a pullfrog-app thread: "it just shows the same question back-to-back with
-// one tool call in between"). The to-do list is one list per thread, so the two cards even ticked
+// it. The to-do list is one list per thread, so the two cards even ticked
 // together.
 //
 // The resting card is the one kept: it carries the thread's live controls (the Snooze, the steps' verbs).

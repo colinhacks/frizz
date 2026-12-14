@@ -428,7 +428,7 @@ test("the nameless bump fires once per rest, and does not collide with the other
 // loop re-writing `pr-watch:` every six seconds.
 test("a fence using a RETIRED kind is bumped by name, with what replaced it", async () => {
   // The exact shape from the looping thread: the deleted kind lands in the body, hints are empty.
-  const h = parkHarness([], { body: "pr-watch: pullfrog/app#1221\nDrift check re-run: CI green." })
+  const h = parkHarness([], { body: "pr-watch: acme/app#42\nDrift check re-run: CI green." })
   try {
     await h.s.tick()
     const rows = h.queued()

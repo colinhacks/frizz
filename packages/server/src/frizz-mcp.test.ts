@@ -370,7 +370,7 @@ test("`steer` POSTs steerThread from the CALLING thread, to a slug read out of a
 // ONE frizz serves every project on the machine, and it publishes exactly ONE `server.lock` — the
 // LAUNCHING project's. A worker in any other open project therefore has to be told two things it
 // cannot derive: where that lock is, and which project it is acting for. Get the first wrong and every
-// frizz tool dies on ENOENT (the observed break: nub, boron and pullfrog-app workers all reported
+// frizz tool dies on ENOENT (the observed break: workers in three projects all reported
 // "could not read the frizz server lock … ENOENT", and zod, which still had a stale lock from its own
 // pre-singleton server, reported "dispatch request failed" against a dead port). Get the SECOND wrong
 // and it is worse than an error: an unprefixed `/_frizz/rpc/dispatch` is the LAUNCHING project by

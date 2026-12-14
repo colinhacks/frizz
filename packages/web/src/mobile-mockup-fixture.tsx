@@ -213,7 +213,7 @@ const PROJECTS = [
   { slug: "zod", label: "colinhacks/zod", tint: "bg-[#4a9eff] text-bg", initial: "Z", path: "~/code/zod", asks: 1, active: 0, snoozed: 2, when: "2h" },
   { slug: "frizz", label: "colinhacks/frizz", tint: "bg-[#b47feb] text-bg", initial: "F", path: "~/Documents/projects/frizz", asks: 0, active: 3, snoozed: 0, when: "12m" },
   { slug: "acme-app", label: "acme/app", tint: "bg-[#4ac97e] text-bg", initial: "A", path: "~/work/acme/app", asks: 0, active: 0, snoozed: 1, when: "yesterday" },
-  { slug: "pullfrog", label: "pullfrog/web", tint: "bg-[#6b7280] text-bg", initial: "P", path: "~/code/pullfrog", asks: 0, active: 0, snoozed: 0, when: "3d" },
+  { slug: "acme", label: "acme/web", tint: "bg-[#6b7280] text-bg", initial: "A", path: "~/code/acme", asks: 0, active: 0, snoozed: 0, when: "3d" },
   { slug: "sonner", label: "emilkowal/sonner", tint: "bg-[#33363c] text-fg", initial: "S", path: "~/code/sonner", asks: 0, active: 0, snoozed: 0, when: "1w" },
 ]
 
@@ -1001,7 +1001,7 @@ function EmptyScreen() {
         title={
           <span className="flex items-center gap-1.5">
             <ProjectSquare label="P" tint="bg-[#6b7280] text-bg" size={17} />
-            <span className="font-mono-keep text-[15px]">pullfrog/web</span>
+            <span className="font-mono-keep text-[15px]">acme/web</span>
           </span>
         }
         trailing={<NavAction label="Board actions"><Ellipsis size={20} /></NavAction>}

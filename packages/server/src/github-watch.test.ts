@@ -108,8 +108,8 @@ test("the `gh run list` fallback's lower-case failures are NAMED, as the batched
 })
 
 // A RUN GOES RED ONLY ONCE ITS LAST JOB HAS FINISHED, so a reading taken after that has the red job in the
-// rollup and its own workflow red beside it. The shape a real run on colinhacks/ci-testing#2 served
-// (2026-11-12): naming both listed one failure twice. A red run with no red job of its own still counts.
+// rollup and its own workflow red beside it. In a regression on 2026-11-12,
+// naming both listed one failure twice. A red run with no red job of its own still counts.
 test("a red workflow beside its own red job is one failure, and is named once", () => {
   for (const served of ["checkSuites", "workflowRuns"] as const) {
     const s = githubWatchStatus(pr({

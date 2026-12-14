@@ -31,7 +31,7 @@ test("the resting card restates an earlier fence when it lists every one of that
   assert.equal(restatesFence(parsed("status: needs_input\nfor: 1h"), parsed("status: needs_input\nfor: 1h")), false)
 })
 
-test("the pullfrog-app shape: the write-up's card goes, since the resting card restates it", () => {
+test("the repeated-card shape: the write-up's card goes, since the resting card restates it", () => {
   const messages = [
     wake("Answers to earlier questions:\n1. `keep-dns-provider` → Stay on the current DNS provider"),
     say(`The DNS provider stays.\n\n${fence(STEPS)}`),
@@ -137,7 +137,7 @@ test("the handoff is carried only while the resting card takes the slot", () => 
 })
 
 test("a snoozed thread draws a pasted-back fence once, in place of the resting card", () => {
-  // The pullfrog-app shape: the same to-do fence pasted back after a wake. At rest, the resting card states it
+  // The repeated-card shape: the same to-do fence pasted back after a wake. At rest, the resting card states it
   // and the earlier copy goes. With a wall-clock snooze in the slot, the last fence draws in place (FenceCard)
   // and states the same thing, so the earlier copy goes too: one card either way (pullfrog on #166).
   const messages = [wake("Answers to earlier questions:\n1. `keep-dns-provider` → Stay on the current DNS provider"), say(`The DNS provider stays.\n\n${fence(STEPS)}`), { role: "user", text: "Done, from the docs thread.", peerFrom: "docs" }, say(fence(STEPS))]

@@ -525,19 +525,19 @@ test("hasQuestionBlock: true only for a real fence, and never for a QUOTED one",
 
 // ---- orphaned-option self-heal (options written OUTSIDE the fence) ----
 
-test("heal: an option-less fence adopts the A-led list immediately after it (pullfrog-app 2026-08-25)", () => {
+test("heal: an option-less fence adopts the A-led list immediately after it", () => {
   // The real failure shape: the worker closed the fence after the question sentence and wrote the
   // options outside as ordinary markdown — a freetext-only card over an inert bullet list.
   const text = [
     "Context prose above.",
     "",
     "```question",
-    "Pullfrog runs stop for 85 active orgs on Sep 8. What should happen?",
+    "The calendar opens for 20 clubs on May 1. What should happen?",
     "```",
     "",
-    "- A. Send an opt-out notice, then auto-start (recommended: gets the conversion)",
-    "- B. Auto-charge with no further notice",
-    "- C. Keep confirmation mandatory, but soften the deadline",
+    "- A. Send a reminder, then open (recommended: keeps the date)",
+    "- B. Open without a reminder",
+    "- C. Wait for the other clubs",
     "- D. Change nothing",
   ].join("\n")
   const segs = splitQuestionBlocks(text)
@@ -547,9 +547,9 @@ test("heal: an option-less fence adopts the A-led list immediately after it (pul
   assert.equal(q.kind, "question")
   const parsed = parseQuestionBlock(q.text, "question")
   assert.equal(parsed.options.length, 4)
-  assert.equal(parsed.contextMd, "Pullfrog runs stop for 85 active orgs on Sep 8. What should happen?")
+  assert.equal(parsed.contextMd, "The calendar opens for 20 clubs on May 1. What should happen?")
   assert.deepEqual(parsed.recommendedIdxs, [0])
-  assert.equal(parsed.recommendedNote, "gets the conversion")
+  assert.equal(parsed.recommendedNote, "keeps the date")
 })
 
 test("heal: two option-less fences each adopt their own trailing list", () => {

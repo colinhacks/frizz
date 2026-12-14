@@ -37,7 +37,7 @@ const agoIso = (minutes: number) => new Date(Date.now() - minutes * 60_000).toIS
 const aheadIso = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString()
 
 // ---- the releaser's real watch -------------------------------------------------------------------
-const COMMAND = "/Users/colin/.cache/nub/node/26.11.1/bin/node /Users/colin/Documents/frizz/.frizz/threads/a381aaca-1980-487c-b9d2-cb9ddd7040c0/others-idle.mjs"
+const COMMAND = "/Users/me/.cache/nub/node/26.11.1/bin/node /Users/me/Documents/frizz/.frizz/threads/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/others-idle.mjs"
 const OUTPUT = [
   "active: Layout shift when a send ends a rest",
   "active: Assess registering questions from markdown",

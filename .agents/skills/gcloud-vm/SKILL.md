@@ -17,8 +17,8 @@ metadata:
 # Google Cloud VMs
 
 You have `gcloud` and can create/start/stop VMs yourself. Any time a task needs a real OS the Mac host
-and Docker cannot give you, spin one up. Project `pullfrog`, zone **`us-central1-a`**. gcloud runs
-through Keyward with no saved configuration, so **always pass `--project pullfrog` and
+and Docker cannot give you, spin one up. Set `FRIZZ_GCLOUD_PROJECT` to the project ID from local instructions. Use zone **`us-central1-a`**. gcloud runs
+through Keyward with no saved configuration, so **always pass `--project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}"` and
 `--zone us-central1-a` explicitly**. Every `gcloud` below runs as
 `keyward --reason "<what it is for>" -- gcloud …`; see [Auth](#auth-keyward-holds-the-service-account-key).
 
@@ -33,7 +33,7 @@ interactive gcloud sign-in is not durable, and none is kept on this Mac. Keyward
 key sealed and writes it out for one run at a time:
 
 ```sh
-keyward --reason "frizz: list the VMs" -- gcloud compute instances list --project pullfrog
+keyward --reason "frizz: list the VMs" -- gcloud compute instances list --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}"
 ```
 
 - **A run asks for Touch ID unless a grant period, a forever grant or YOLO mode covers `GCLOUD_KEY`**
@@ -44,7 +44,7 @@ keyward --reason "frizz: list the VMs" -- gcloud compute instances list --projec
 - **The command's first word must be `gcloud`.** A runner or `sh -c` is refused, so each gcloud call gets
   its own `keyward`; the shell around it is fine (`IP=$(keyward … -- gcloud …)`).
 - **gcloud runs with an empty configuration**, and the key's own project is the wrong one. Pass
-  `--project pullfrog` on every command and `--zone` on everything that takes one. With no terminal
+  `--project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}"` on every command and `--zone` on everything that takes one. With no terminal
   attached, pass `--quiet`, or gcloud's yes/no questions wait forever.
 - **The key manages compute instances and nothing else**, so `list`/`describe`/`start`/`stop`/`create`/
   `delete` work, and a box must be created with `--no-service-account --no-scopes` (attaching the default
@@ -65,14 +65,14 @@ and `nub-win2` refused its key with "Too many authentication failures".) When th
 ```sh
 keyward --reason "frizz: create a Windows VM" -- \
 gcloud compute instances create frizz-win-tmp \
-  --zone us-central1-a --project pullfrog \
+  --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}" \
   --machine-type e2-standard-4 \
   --image-family windows-2022 --image-project windows-cloud \
   --boot-disk-size 50GB \
   --no-service-account --no-scopes
 
 keyward --reason "frizz: delete the Windows VM" -- \
-gcloud compute instances delete frizz-win-tmp --zone us-central1-a --project pullfrog --quiet   # a created VM bills its disk even when STOPPED
+gcloud compute instances delete frizz-win-tmp --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}" --quiet   # a created VM bills its disk even when STOPPED
 ```
 
 ## SSH — user `nub`, a throwaway key per box, and the IP is DYNAMIC
@@ -94,7 +94,7 @@ means "it moved", not "it wedged".
 
 ```sh
 IP=$(keyward --reason "frizz: look up the address of $NAME" -- \
-      gcloud compute instances describe "$NAME" --zone us-central1-a --project pullfrog \
+      gcloud compute instances describe "$NAME" --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}" \
       --format='value(networkInterfaces[0].accessConfigs[0].natIP)')
 ssh -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     -o IdentitiesOnly=yes -o IdentityAgent=none -o ConnectTimeout=15 nub@"$IP" 'echo ok'
@@ -139,13 +139,13 @@ Restart-Service sshd -ErrorAction SilentlyContinue
 
 ```sh
 keyward --reason "frizz: create a Windows VM that takes SSH" -- \
-gcloud compute instances create frizz-win-tmp --zone us-central1-a --project pullfrog \
+gcloud compute instances create frizz-win-tmp --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}" \
   --machine-type e2-standard-4 --image-family windows-2022 --image-project windows-cloud \
   --boot-disk-size 50GB --no-service-account --no-scopes \
   --metadata enable-windows-ssh=TRUE,ssh-keys="nub:$(cat "$KEY.pub")" \
   --metadata-from-file windows-startup-script-ps1=win-ssh-setup.ps1
 keyward --reason "frizz: reset the Windows VM so its startup script runs" -- \
-gcloud compute instances reset frizz-win-tmp --zone us-central1-a --project pullfrog
+gcloud compute instances reset frizz-win-tmp --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}"
 ```
 
 Then poll for `$env:PROCESSOR_ARCHITECTURE` to come back `AMD64`. Read the progression: `Operation
@@ -182,14 +182,14 @@ not listening; `Disconnected from … port 22` → sshd is up and your key is be
 - **A RUNNING instance can be a DEAD instance — read the serial console FIRST.**
   ```sh
   keyward --reason "frizz: read $NAME's serial console" -- \
-    gcloud compute instances get-serial-port-output "$NAME" --zone us-central1-a --project pullfrog | tail -40
+    gcloud compute instances get-serial-port-output "$NAME" --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}" | tail -40
   ```
   This diagnosed an 11-day SSH-dead box instantly (an OOM had wedged sshd). It beats guessing "network
   problem" every time, and on Windows it is the only way to see what the guest agent is doing.
 - **Judge results by behavioral/differential evidence** — EPERM vs success, a before/after delta, a
   control that must still fail — not wall-clock, since a shared VM may be contended.
 - **Delete your box.** `keyward --reason "frizz: delete the VM <name>" -- gcloud compute instances delete
-  <name> --zone us-central1-a --project pullfrog --quiet`, and `rm -rf ~/.cache/nub/vm-keys/<name>`. Verify
+  <name> --zone us-central1-a --project "${FRIZZ_GCLOUD_PROJECT:?set the VM project}" --quiet`, and `rm -rf ~/.cache/nub/vm-keys/<name>`. Verify
   with `instances list` that only the pre-existing ones remain.
 
 ## Worked example: what this caught

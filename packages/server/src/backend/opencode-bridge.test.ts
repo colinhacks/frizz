@@ -780,7 +780,7 @@ test("opencode-skills: listSkills maps canonical ids and sources, filters denied
     const { opencodeSessionId } = await r.bridge.spawnDispatch({
       threadSlug: "t1", sessionId: "s1", cwd: projectDir, mode: "bypassPermissions",
       model: { providerID: "opencode", id: "big-pickle" },
-      prompt: "Check /Users/colin/src/foo.ts and https://example.com/compact-doc [say:plain]",
+      prompt: "Check /Users/me/src/foo.ts and https://example.com/compact-doc [say:plain]",
     })
     await until(() => ends(r) === 1)
     assert.equal(r.fake.requests.filter((q: any) => q.path === "/api/skill").length, skillRequestsBefore)

@@ -15,7 +15,7 @@ test("an unprefixed page has no base and addresses the unprefixed API", () => {
 test("a project page lives under /project, and its API stays flat", () => {
   assert.equal(basePath("/project/nub"), "/project/nub")
   assert.equal(basePath("/project/nub/thread/fix-auth"), "/project/nub")
-  assert.equal(projectSlug("/project/pullfrog-app/status/active"), "pullfrog-app")
+  assert.equal(projectSlug("/project/acme-app/status/active"), "acme-app")
   assert.equal(projectHref("nub"), "/project/nub")
   // The API is already inside a reserved namespace, so it has no root to protect: `/project` would
   // buy nothing there, and the server's split stays a two-part one.

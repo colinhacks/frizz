@@ -15,7 +15,7 @@ test("a `/` at the start of the draft, or after whitespace, opens a token at the
 test("a `/` inside a word, a path, or a caret that has left the token opens nothing", () => {
   assert.equal(slashTokenAt("src/foo", 7), null)
   assert.equal(slashTokenAt("and/or", 6), null)
-  assert.equal(slashTokenAt("/Users/colin", 12), null)
+  assert.equal(slashTokenAt("/Users/me", 9), null)
   assert.equal(slashTokenAt("/review now", 11), null, "arguments have begun")
   assert.equal(slashTokenAt("/review ", 8), null)
   assert.equal(slashTokenAt("/review", 0), null, "the caret sits before the `/`")

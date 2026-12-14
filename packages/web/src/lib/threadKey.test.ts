@@ -3,11 +3,11 @@ import { test } from "node:test"
 import { bareSlug, keyProject, splitThreadKey, threadKey } from "./threadKey.ts"
 
 test("a key round-trips its project and slug", () => {
-  const key = threadKey("pullfrog-app", "fix-auth-2")
-  assert.equal(key, "pullfrog-app~fix-auth-2")
-  assert.deepEqual(splitThreadKey(key), { project: "pullfrog-app", slug: "fix-auth-2" })
+  const key = threadKey("acme-app", "fix-auth-2")
+  assert.equal(key, "acme-app~fix-auth-2")
+  assert.deepEqual(splitThreadKey(key), { project: "acme-app", slug: "fix-auth-2" })
   assert.equal(bareSlug(key), "fix-auth-2")
-  assert.equal(keyProject(key), "pullfrog-app")
+  assert.equal(keyProject(key), "acme-app")
 })
 
 test("a plain slug is not a key", () => {

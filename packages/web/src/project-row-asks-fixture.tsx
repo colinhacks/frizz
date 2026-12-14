@@ -24,14 +24,14 @@ const projects = [
   project("zod", "zod"),
   project("nub", "nub"),
   project("acme", "widgets"),
-  project("pullfrog", "pullfrog"),
+  project("example", "example"),
 ]
 const counts: Record<string, ProjectRailCounts> = {
   frizz: { queued: 2, running: 1, asks: 2 },
   zod: { queued: 1, running: 0, asks: 1 },
   nub: { queued: 0, running: 3, asks: 0 },
   acme: { queued: 12, running: 0, asks: 12 },
-  pullfrog: { queued: 104, running: 0, asks: 104 },
+  example: { queued: 104, running: 0, asks: 104 },
 } as Record<string, ProjectRailCounts>
 
 createRoot(document.getElementById("root")!).render(

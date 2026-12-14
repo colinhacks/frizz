@@ -63,12 +63,12 @@ test("a fresh registration takes the directory basename", () => {
   }
 })
 
-// `~/x/app` and `~/y/app` are both `app`. This is a live case — pullfrog/app is registered today.
+// `~/x/app` and `~/y/app` are both `app`.
 test("a generic basename is qualified by its parent", () => {
   const home = sandbox()
   try {
-    const { entry } = registerProject({ dir: project(home, "pullfrog/app", A), id: A }, home)
-    assert.equal(entry?.slug, "pullfrog-app")
+    const { entry } = registerProject({ dir: project(home, "acme/app", A), id: A }, home)
+    assert.equal(entry?.slug, "acme-app")
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -454,7 +454,7 @@ test("reordering a subset keeps the projects it did not name, after the ones it 
 
 // `server.lock` and `project-launch.owner` are LIVENESS records — removed when the server stops. A
 // backfill reading only those recovers whatever happened to be running and nothing else, which is why
-// boron and pullfrog/app stayed missing from the maintainer's grid even after the identity fix that
+// two boards stayed missing from the maintainer's grid even after the identity fix that
 // was supposed to find them. `launcher.json` is the one that survives (2026-08-06).
 test("backfill recovers a project whose server is STOPPED, not just a running one", () => {
   const home = mkdtempSync(join(tmpdir(), "frizz-backfill-stopped-"))
@@ -606,7 +606,7 @@ test("a scanner version NEVER overrules the operator's own uploaded icon", () =>
 
     // Every entry written before versioning existed has NO iconScanVersion, so it reads as stale. A
     // version bump discarding those would have thrown away every uploaded icon on the machine at
-    // once — measured on a real registry, where `pullfrog/app` fell back to its monogram with the
+    // once — measured on a real registry, where one project fell back to its monogram with the
     // file it had been given sitting right there on disk.
     let scanned = 0
     const got = resolveProjectIcon(A, () => { scanned++; return join(dir, "detected.png") }, { home, version: 99 })

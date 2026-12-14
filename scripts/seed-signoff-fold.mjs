@@ -11,7 +11,7 @@
 //                      the queue's window lands the sign-off a little below the top instead of opening there.
 //   • fold-history   — two stretches: an older one, answered, folds the same way above the newest.
 //   • fold-restated  — a write-up ending on a to-do fence, then a wake the worker answers by pasting that
-//                      fence back word for word (pullfrog-app, 2026-11-12). Expect: the write-up kept
+//                      fence back word for word (2026-11-12). Expect: the write-up kept
 //                      whole, one hairline, and ONE to-do card, the live one at the tail.
 //   • fold-restated-quiet — the same with tool calls and no words before the write-up, the reported
 //                      thread's own shape, where the card was drawn twice.

@@ -8,14 +8,14 @@ import { store } from "./store.ts"
 import "./styles.css"
 
 // Browser QA for the orphaned-option self-heal: a worker that closes its ```question fence after the
-// question sentence and writes the lettered options OUTSIDE it (pullfrog-app, 2026-08-25) must still
+// question sentence and writes the lettered options OUTSIDE it must still
 // get an answerable card — the splitter adopts the orphan list into the block. Renders the real
 // Message + useLiveAnswering path with the failing shape (two option-less fences, lists outside),
 // plus a well-formed control block that must be unaffected.
 
 const slug = "orphaned-options-thread"
 const thread: ThreadView = {
-  id: slug, title: "Confirm pullfrog pricing emails went out", status: "active", mechanism: null, humanBlocked: false,
+  id: slug, title: "Review the community calendar", status: "active", mechanism: null, humanBlocked: false,
   ready: false, dependsOn: [], externalDeps: [], agents: [], errors: [], warnings: [], runtime: "running",
   unread: false, archived: false, hasPlan: false, pendingQuestion: false, kind: "session", foreign: false,
   backend: "claude", permissionMode: "default", subAgents: [], bgShells: [], watches: [], questions: [],
@@ -29,27 +29,27 @@ const asMsg = (m: Partial<ChatMessage> & { role: string; text: string }): ChatMe
 // The real failure shape, verbatim in structure: fence carries ONLY the question, options follow as
 // ordinary markdown, twice in one message. Both must render chips, with A badged as recommended.
 const messages: ChatMessage[] = [
-  asMsg({ role: "user", text: "Did the pricing emails go out?" }),
+  asMsg({ role: "user", text: "Is the calendar ready?" }),
   asMsg({
     role: "assistant", sourceId: "ask-orphaned",
     text: [
-      "An opt-out notice fixes both objections cleanly.",
+      "A reminder covers both cases.",
       "",
       "```question",
-      "Pullfrog runs stop for 85 active orgs on Sep 8. Only 36 have a card. What should happen?",
+      "The calendar opens for 20 clubs on May 1. Only 12 have a listing. What should happen?",
       "```",
       "",
-      "- A. Send an opt-out notice, then auto-start for card-on-file orgs (recommended: keeps the gate intact)",
-      "- B. Auto-charge the 36 card-on-file orgs with no further notice",
-      "- C. Keep confirmation mandatory, but soften the deadline",
-      "- D. Change nothing — the 85 pause on Sep 8",
+      "- A. Remind everyone, then open for listed clubs (recommended: keeps the date)",
+      "- B. Open for the 12 listed clubs without a reminder",
+      "- C. Wait for the other clubs",
+      "- D. Change nothing — open on May 1",
       "",
       "```question",
-      "Separately: the hourly sweep has been erroring because 8 orgs have no contact email. What should happen to that?",
+      "Separately: three clubs have no logo. What should happen to that?",
       "```",
       "",
-      "- A. Fix the code and backfill the 8 contacts (recommended: no org is paused unnotified)",
-      "- B. Fix only the code — the 8 pause with no notice",
+      "- A. Use a default logo (recommended: consistent spacing)",
+      "- B. Leave the space empty",
     ].join("\n"),
   }),
   asMsg({

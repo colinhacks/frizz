@@ -605,10 +605,10 @@ const COMPOSED: [string, string][] = [
   ["own sub-agent watch lapsed", ownWatchExpiredWakeMessage("agent", "a01b2d20b32feab11")],
   ["questions cancelled", questionsCancelledWakeMessage(2)],
   ["board watch changes", boardWatchWakeMessage({
-    id: "bdw_b7234c3d43c5", board: "`kyber`", nowMs: Date.parse("2026-12-08T23:12:00Z"),
-    changes: [{ slug: "787d19e9", title: "Evaluating IVM", questions: [{ id: "ivm-direction", question: "Which direction?" }], steps: [], lastLine: "On `main`, not the right move." }],
+    id: "bdw_aabbccddeeff", board: "`atlas`", nowMs: Date.parse("2026-12-08T23:12:00Z"),
+    changes: [{ slug: "11111111", title: "Choosing a layout", questions: [{ id: "map-layout", question: "Which direction?" }], steps: [], lastLine: "On `main`, not the right move." }],
   })],
-  ["board watch expired", boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })],
+  ["board watch expired", boardWatchExpiredWakeMessage({ id: "bdw_aabbccddeeff", board: "`atlas`" })],
   ["board watch over every board", boardWatchWakeMessage({
     id: "bdw_0a1b2c3d4e5f", nowMs: Date.parse("2026-12-10T12:00:00Z"),
     changes: [{ slug: "cut-0-8-2", title: "Cut 0.8.2", project: "reylo", stuck: "waiting on a permission prompt (Bash)", questions: [], steps: [] }],
@@ -960,27 +960,27 @@ test("parseGithubWakeSteer strips javascript:, data:, and off-repo URLs (H9)", (
 test("parseBoardWatchWake: single and multi-thread changes round-trip, with or without trailer and clock", () => {
   const now = Date.parse("2026-12-08T23:12:00.000Z")
   const singleWake = boardWatchWakeMessage({
-    id: "bdw_b7234c3d43c5",
-    board: "`kyber`",
+    id: "bdw_aabbccddeeff",
+    board: "`atlas`",
     nowMs: now,
     changes: [{
-      slug: "787d19e9-bc66-41e9-9bbe-7d4a92871b80",
-      title: "Evaluating IVM for Kyber live queries",
-      questions: [{ id: "ivm-direction", question: "Which direction should Kyber take on IVM?" }],
+      slug: "11111111-2222-4333-8444-555555555555",
+      title: "Choosing a layout for Atlas maps",
+      questions: [{ id: "map-layout", question: "Which layout should Atlas use for maps?" }],
       steps: [],
-      lastLine: "On `main` of `kyber`, incorporating general-purpose IVM is not the right move.",
+      lastLine: "On `main` of `atlas`, using a fixed-width panel is not the right move.",
     }],
   })
   const wantSingle = {
     kind: "changes" as const,
-    id: "bdw_b7234c3d43c5",
-    board: "kyber",
+    id: "bdw_aabbccddeeff",
+    board: "atlas",
     count: 1,
     items: [{
-      slug: "787d19e9-bc66-41e9-9bbe-7d4a92871b80",
-      title: "Evaluating IVM for Kyber live queries",
-      detail: "new question ivm-direction: Which direction should Kyber take on IVM?",
-      quote: "On main of kyber, incorporating general-purpose IVM is not the right move.",
+      slug: "11111111-2222-4333-8444-555555555555",
+      title: "Choosing a layout for Atlas maps",
+      detail: "new question map-layout: Which layout should Atlas use for maps?",
+      quote: "On main of atlas, using a fixed-width panel is not the right move.",
     }],
   }
   assert.deepEqual(parseBoardWatchWake(singleWake), wantSingle)
@@ -1015,16 +1015,16 @@ test("parseBoardWatchWake: single and multi-thread changes round-trip, with or w
 })
 
 test("parseBoardWatchWake: expiry round-trips for named and gone boards, and prose does not match", () => {
-  const named = boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })
-  assert.deepEqual(parseBoardWatchWake(named), { kind: "expired", id: "bdw_b7234c3d43c5", board: "kyber" })
+  const named = boardWatchExpiredWakeMessage({ id: "bdw_aabbccddeeff", board: "`atlas`" })
+  assert.deepEqual(parseBoardWatchWake(named), { kind: "expired", id: "bdw_aabbccddeeff", board: "atlas" })
   assert.doesNotMatch(stripWakeTrailer(named), /frizzctl/)
-  assert.deepEqual(parseBoardWatchWake(stripWakeTrailer(named)), { kind: "expired", id: "bdw_b7234c3d43c5", board: "kyber" })
+  assert.deepEqual(parseBoardWatchWake(stripWakeTrailer(named)), { kind: "expired", id: "bdw_aabbccddeeff", board: "atlas" })
 
   const gone = boardWatchExpiredWakeMessage({ id: "bdw_00000000", board: "watched" })
   assert.deepEqual(parseBoardWatchWake(gone), { kind: "expired", id: "bdw_00000000" })
 
-  assert.equal(parseBoardWatchWake("Why did Board watch bdw_1 on the `kyber` board show up?"), null)
-  assert.equal(parseBoardWatchWake("Board watch bdw_1 on the `kyber` board: a thread changed for the human."), null)
+  assert.equal(parseBoardWatchWake("Why did Board watch bdw_1 on the `atlas` board show up?"), null)
+  assert.equal(parseBoardWatchWake("Board watch bdw_1 on the `atlas` board: a thread changed for the human."), null)
 })
 
 test("parseBoardWatchWake: a watch over every board names each item's board, and its expiry reads as every board", () => {

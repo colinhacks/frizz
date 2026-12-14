@@ -135,13 +135,13 @@ const codexModels = [{ slug: codexSlug, displayName: codexSlug, defaultEffort: "
 
 // The crumb's menu: every registered project, the grid's own cards. A stale one must be left out.
 const projectCard = (slug: string, name: string, extra: Record<string, unknown> = {}) => ({
-  id: `id-${slug}`, slug, name, path: `/Users/colin/Documents/${slug}`, lastOpenedAt: "2026-10-26T00:00:00.000Z", stale: false, iconStatus: "none", ...extra,
+  id: `id-${slug}`, slug, name, path: `/Users/me/Documents/${slug}`, lastOpenedAt: "2026-10-26T00:00:00.000Z", stale: false, iconStatus: "none", ...extra,
 })
 const projects = [
   projectCard("frizz", "frizz"),
   projectCard("nub", "nub"),
   projectCard("zod", "zod"),
-  projectCard("pullfrog", "pullfrog"),
+  projectCard("acme", "acme"),
   projectCard("gone", "gone", { stale: true }),
 ]
 

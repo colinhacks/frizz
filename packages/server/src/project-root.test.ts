@@ -286,8 +286,8 @@ test("the home directory is recognised even when it is reached through a symlink
   }
 })
 
-// Boron and pullfrog/app were both in this state on the maintainer's machine — established boards
-// with 15 and 85 threads, carrying only a `git config frizz.id` because they predate the gitless
+// Two established boards were in this state,
+// carrying only a `git config frizz.id` because they predate the gitless
 // change and had not been reopened since. A file-only check made them invisible to the registry
 // backfill AND made the launcher offer to "add" them as if they were new, which would have minted a
 // fresh id and orphaned every thread (2026-08-06).

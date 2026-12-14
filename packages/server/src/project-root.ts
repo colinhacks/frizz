@@ -233,7 +233,7 @@ function canonical(value: string): string {
  * Both stores count, and checking only the file is a bug that has now bitten twice. `.frizz/.id` is
  * where an id lives once a current Frizz has opened the project; `git config frizz.id` is where it
  * lived before, and a repository that has not been reopened since the gitless change still carries
- * only that. On this machine boron and pullfrog/app were both in that state — established boards with
+ * only that. On this machine two boards were both in that state — established boards with
  * 15 and 85 threads — so a file-only check made them invisible to the registry backfill AND made the
  * launcher offer to "add" them as if they were new (2026-08-06).
  *

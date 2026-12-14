@@ -58,7 +58,7 @@ const TILE_ICON = 64
 
 /**
  * A tile's width. The name row inside it keeps 18px a side for the ⋯ trigger and its counterweight
- * (TileName), so a name truncates at 76px — "pullfrog-app" fits. Eight tiles and their 8px gaps fill the
+ * (TileName), so a name truncates at 76px — "acme-app" fits. Eight tiles and their 8px gaps fill the
  * grid's 952px cap; the mockup's 104px tiles left a name 60px, which cut "frizz-cloud" short.
  */
 const TILE_PX = 112

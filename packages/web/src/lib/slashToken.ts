@@ -8,7 +8,7 @@
 // for it. Codex receives either as text and reads the name as a mention of the skill.
 //
 // What does NOT open it: a `/` inside a word (`src/foo`, `and/or`), and a second `/` before the caret
-// (`/Users/colin`), both of which are paths or prose rather than a skill being named.
+// (`/Users/me`), both of which are paths or prose rather than a skill being named.
 
 export type SlashToken = {
   /** Offset of the `/`. */

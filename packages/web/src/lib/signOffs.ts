@@ -26,7 +26,7 @@
 //
 // …AND EVERY ONE BEFORE THE STRETCH SIGNED OFF DONE (2026-12-09, doneTurnStart). A done card's ledger names
 // every deliverable of the effort, the ones earlier sign-offs reported included (the worker contract), so
-// the sign-offs before it are how the thread got there. A Kyberbase thread that worked two days on one
+// the sign-offs before it are how the thread got there. A thread that worked two days on one
 // message, prompted by other threads' notes, drew 15 sign-offs above its done card (maintainer: "Why is all
 // this stuff not collapsed? I don't understand."). A sign-off after the done says something new and stays.
 //

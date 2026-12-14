@@ -169,7 +169,7 @@ test("a rest on the fence alone leaves the sign-off before it standing", () => {
 test("a rest on the sign-off's own fence again, word for word, leaves that sign-off standing", () => {
   const steps = fence("awaiting", "title: Add the staging DNS record\nsteps:\n  - In the DNS provider, add a CNAME record for staging.\n\n    The values it asks for are in the deploy notes.\n---\nThe provider emails a confirmation once the record resolves.")
   const writeUp = "The DNS provider stays. The one thing left is getting the two staging records added."
-  // pullfrog-app 2026-11-12: a message from another thread woke it, it looked, and it pasted the fence back.
+  // Regression, 2026-11-12: a message from another thread woke it, it looked, and it pasted the fence back.
   const pasted = project(human("Stay on the current DNS provider?"), narrate("Reading the deploy notes."), rest(`${writeUp}\n\n${steps}`), wake("Done, from the docs thread."), narrate("Checking the notes."), rest(steps))
   assert.deepEqual(marked(pasted), [writeUp])
   // Pasted twice, still the same: each copy holds against the sign-off it repeats.

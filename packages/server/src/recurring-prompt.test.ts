@@ -946,9 +946,9 @@ test("a thread whose every turn fails is never re-prompted — the Goal has no c
 // nameless and dead-item bumps directly.
 
 // AN UNHONOURABLE AWAITING FENCE STILL HOLDS THE GOAL — and this is the fix for a measured LOOP, not a
-// tidiness rule (2026-08-17, thread `we-need-to-unify-some-development`).
+// tidiness rule (2026-08-17).
 //
-// A worker on the OLD contract wrote `pr-watch: pullfrog/app#1221`, a kind the grammar cut deleted. Zero
+// A worker on the OLD contract wrote `pr-watch: acme/app#42`, a kind the grammar cut deleted. Zero
 // hints parse, so the park could never be honoured, so the Goal's stop hook fired ~6 seconds after every
 // rest — three identical fences in 40 seconds, each re-writing the same dead line, because the Goal's
 // text is a generic "keep going" that says nothing about fence grammar.

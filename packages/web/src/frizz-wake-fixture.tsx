@@ -159,7 +159,7 @@ const messages: ChatMessage[] = [
   // A COMMAND WATCH SETTLING, all three ways. It had no parser and drew the fallback card — its closing
   // instructions to the worker included — until 2026-10-14. Named by its command with the paths cut, as
   // the board's row names it; click one for the whole command and what its check printed.
-  wake("w22", commandWatchPassedWakeMessage({ id: "cmw_3d480448ae89", command: "/Users/colin/.local/share/nub/node/26.11.1/bin/node /Users/colin/Documents/frizz/.frizz/threads/a74bbfc8/screen-unlocked.mjs", output: "newest: keywardd: screen unlocked", runs: 49, armedMs: 8_040_000 })),
+  wake("w22", commandWatchPassedWakeMessage({ id: "cmw_1234567890ab", command: "/Users/me/.local/share/nub/node/26.11.1/bin/node /Users/me/Documents/frizz/.frizz/threads/aabbccdd/screen-unlocked.mjs", output: "newest: keywardd: screen unlocked", runs: 49, armedMs: 8_040_000 })),
   wake("w23", commandWatchExpiredWakeMessage({ id: "cmw_6197f27a1cb0", command: "npm view frizz-server@0.13.14 version", lastRun: { outcome: "exit", exitCode: 1, output: "npm error code E404\nnpm error 404 No match found for version 0.13.14" } })),
   wake("w24", commandWatchCancelledWakeMessage({ id: "cmw_a1b2c3d4e5f6", command: "gh run view 18273645 --exit-status", reason: `this thread runs in \`default\` permission mode. ${COMMAND_WATCH_FALLBACK}` })),
   // A MONITOR (`frizzctl watch-command add --persistent`, 2026-11-02): one hairline per EVENT, named by the worker's
@@ -167,7 +167,7 @@ const messages: ChatMessage[] = [
   // went out MERGED — the script's final line and its exit, which the scheduler queues together — and
   // must draw exactly the two hairlines it would apart.
   wake("w27", monitorEventWakeMessage({ id: "cmw_0a1b2c3d4e5f", label: "errors in deploy.log", lines: ["ERROR 502 from upstream api.internal", "ERROR retry budget exhausted"], event: 3 })),
-  wake("w28", monitorExitedWakeMessage({ id: "cmw_0a1b2c3d4e5f", label: "CI steps on nubjs/nub#879", command: "/Users/colin/.local/share/nub/node/26.11.1/bin/node /Users/colin/Documents/frizz/.frizz/threads/a74bbfc8/ci-steps.mjs 879", events: 6, run: { outcome: "exit", exitCode: 1, output: "gh: HTTP 502: Bad Gateway\n" } })),
+  wake("w28", monitorExitedWakeMessage({ id: "cmw_0a1b2c3d4e5f", label: "CI steps on nubjs/nub#879", command: "/Users/me/.local/share/nub/node/26.11.1/bin/node /Users/me/Documents/frizz/.frizz/threads/aabbccdd/ci-steps.mjs 879", events: 6, run: { outcome: "exit", exitCode: 1, output: "gh: HTTP 502: Bad Gateway\n" } })),
   wake("w29", monitorExpiredWakeMessage({ id: "cmw_6197f27a1cb0", label: "new comments on acme/app#62", command: "node poll-comments.mjs acme/app#62", events: 0 })),
   wake("w30", monitorCancelledWakeMessage({ id: "cmw_a1b2c3d4e5f6", label: "errors in app.log", command: "tail -F /var/log/app.log", events: 30, reason: MONITOR_FLOOD_REASON })),
   // …and the human's own stop, from the monitor's drawer: "stopped by you", not "by Frizz".
@@ -185,15 +185,15 @@ const messages: ChatMessage[] = [
   // that changed for the human, and expiry when its `for` runs out. Fell through to the raw-prose card
   // until 2026-12-08 because its formatters stayed in packages/server with no parser in @frizz/shared.
   wake("w33", boardWatchWakeMessage({
-    id: "bdw_b7234c3d43c5",
-    board: "`kyber`",
+    id: "bdw_aabbccddeeff",
+    board: "`atlas`",
     nowMs: heldAt,
     changes: [{
-      slug: "787d19e9-bc66-41e9-9bbe-7d4a92871b80",
-      title: "Evaluating IVM for Kyber live queries",
-      questions: [{ id: "ivm-direction", question: "Which direction should Kyber take on IVM and broader incremental query support?" }],
+      slug: "11111111-2222-4333-8444-555555555555",
+      title: "Choosing a layout for Atlas maps",
+      questions: [{ id: "map-layout", question: "Which layout should Atlas use for maps and other illustrations?" }],
       steps: [],
-      lastLine: "On `main` of `kyber`, incorporating general-purpose IVM is probably not the right move — mostly because Kyber already solves query coverage.",
+      lastLine: "On `main` of `atlas`, using a fixed-width panel is probably not the right move — the map should scale with the page.",
     }],
   })),
   wake("w34", boardWatchWakeMessage({
@@ -206,7 +206,7 @@ const messages: ChatMessage[] = [
       { slug: "cut-release", title: "Cut the 0.14 release", questions: [], steps: ["Approve the npm sign-in"] },
     ],
   })),
-  wake("w35", boardWatchExpiredWakeMessage({ id: "bdw_b7234c3d43c5", board: "`kyber`" })),
+  wake("w35", boardWatchExpiredWakeMessage({ id: "bdw_aabbccddeeff", board: "`atlas`" })),
   wake("w36", boardWatchExpiredWakeMessage({ id: "bdw_000000000000", board: "watched" })),
   // A board watch over EVERY board (`--all`, 2026-12-10): each changed thread names its own board.
   wake("w37", boardWatchWakeMessage({

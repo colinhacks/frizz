@@ -33,7 +33,7 @@ What actually matters is that collisions are handled *correctly* when they happe
 Derive **once at registration**, persist, allow rename. Never re-derive on boot — a directory rename must not silently change a URL.
 
 1. `slug = slugify(basename(realpath(dir)))` — reuse `slugify` from `packages/shared/src/thread-slug.ts`, which already produces exactly the `^[a-z0-9][a-z0-9-]*$` shape a path segment wants.
-2. If the basename is **generic** (`app`, `src`, `web`, `www`, `main`, `repo`, `code`, `server`, `client`, `packages`, `site`, `scratch`, `tmp`, `test`), qualify with the parent: `pullfrog/app` → `pullfrog-app`. This is a live case — `~/Documents/pullfrog/app` is in the registry today, and `app` is the single most likely real collision at small scale.
+2. If the basename is **generic** (`app`, `src`, `web`, `www`, `main`, `repo`, `code`, `server`, `client`, `packages`, `site`, `scratch`, `tmp`, `test`), qualify with the parent: `acme/app` → `acme-app`. This separates sibling checkouts with the same generic basename.
 3. On collision, **the incumbent always keeps its slug** — a URL must never change under someone who bookmarked it. Qualify the newcomer, first match wins: `<remote-owner>-<base>` (`colinhacks-zod`) → `<parent-dir>-<base>` → `<base>-2`, `-3`, …
 4. Lowercase-normalize. On a case-insensitive filesystem two paths differing only in case are already the same project after `realpath`.
 5. Renaming is a first-class registry field from day one. It costs nothing to add now and it is the escape hatch for every rule above.
@@ -241,11 +241,11 @@ The fix is the one already used correctly for the broker sockets — hash the st
 §7 asked for this experiment before any lifecycle code. It was run against COPIES of this machine's
 real project databases, reading the real transcripts, timing `tailer.tick()` directly.
 
-| board | rows | cold first tick | warm p50 | warm p95 | duty @ p50 |
+| board | rows (rounded) | cold first tick | warm p50 | warm p95 | duty @ p50 |
 | --- | --- | --- | --- | --- | --- |
-| frizz | 398 | **6875 ms** | 17.5 ms | 28.2 ms | 1.75 % |
-| nub | 245 | **7547 ms** | 8.7 ms | 15.7 ms | 0.87 % |
-| pullfrog/app | 82 | **1489 ms** | 3.9 ms | 8.6 ms | 0.39 % |
+| A | ~400 | **6875 ms** | 17.5 ms | 28.2 ms | 1.75 % |
+| B | ~250 | **7547 ms** | 8.7 ms | 15.7 ms | 0.87 % |
+| C | ~80 | **1489 ms** | 3.9 ms | 8.6 ms | 0.39 % |
 
 **Steady state is a non-issue.** `scheduleTick` delays the next tick by `clamp(lastTickMs, 1000,
 10_000)`, so the ~50 % bound only BINDS once a tick already costs a full second — and real warm ticks

@@ -70,7 +70,7 @@ window.fetch = async (input, init) => {
 const project = (id: string, name: string) =>
   ({ id, slug: id, name, path: `/fixture/${id}`, lastOpenedAt: "2026-12-08T00:00:00.000Z", stale: false, iconStatus: "none" }) as unknown as ProjectCard
 const FRIZZ = project("frizz", "frizz")
-const PULLFROG = project("pullfrog", "pullfrog")
+const ACME = project("acme", "acme")
 const ZOD = project("zod", "zod")
 
 const base = {
@@ -104,12 +104,12 @@ const running = (p: ProjectCard, id: string, title: string, min: number): Row =>
 
 // Oldest first.
 const QUEUE: Row[] = [
-  waiting(PULLFROG, "webhooks", "Webhook retries double-count deliveries", 262, [
+  waiting(ACME, "webhooks", "Webhook retries double-count deliveries", 262, [
     q(262, {
-      question: "Which customer's webhook log should the double-count fix in pullfrog/app be checked against?",
+      question: "Which customer's webhook log should the double-count fix in acme/app be checked against?",
       kind: "question",
       context:
-        "The fix dedupes deliveries on their id. Three customers saw double counts last week:\n\n| Customer | Doubled deliveries |\n|---|---|\n| acme-io | 412 |\n| birchwood | 38 |\n| nimbus | 7 |",
+        "The fix dedupes deliveries on their id. Three customers saw double counts last week:\n\n| Customer | Doubled deliveries |\n|---|---|\n| example-a | 120 |\n| example-b | 30 |\n| example-c | 5 |",
     }),
   ]),
   waiting(FRIZZ, "settings-store", "Move settings out of the JSON file", 180, [
@@ -176,9 +176,9 @@ const QUEUE: Row[] = [
       ],
     }),
   ]),
-  waiting(PULLFROG, "secret", "Rotate the preview client secret", 41, [
+  waiting(ACME, "secret", "Rotate the preview client secret", 41, [
     q(41, {
-      question: "Revoke the old pullfrog preview client secret now that every deploy reads the new one?",
+      question: "Revoke the old acme preview client secret now that every deploy reads the new one?",
       kind: "question",
       danger: true,
       options: [
@@ -190,7 +190,7 @@ const QUEUE: Row[] = [
   waiting(FRIZZ, "quota", "Audit the quota read path", 24),
   waiting(ZOD, "changelog", "Draft the 4.2.1 changelog", 9),
 ]
-const RUNNING: Row[] = [running(FRIZZ, "pins", "Console pins for the By status view", 1), running(PULLFROG, "verifier", "Migrate the webhook verifier", 2)]
+const RUNNING: Row[] = [running(FRIZZ, "pins", "Console pins for the By status view", 1), running(ACME, "verifier", "Migrate the webhook verifier", 2)]
 
 type Order = "fifo" | "lifo"
 type View = "threads" | "questions"

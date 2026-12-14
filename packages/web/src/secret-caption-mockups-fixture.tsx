@@ -28,7 +28,7 @@ import { useMarkdownHtml } from "./lib/useMarkdown.ts"
 import "./styles.css"
 
 const CONTEXT =
-  "A NEW OpenRouter management key for Pullfrog production: open https://openrouter.ai/settings/management-keys, click Create New Key, name it vercel-production-2026-10-09, and paste the key here."
+  "A fictional management key for the Acme preview: open https://example.com/settings/keys, choose Create, name it example-preview, and use a dummy value here."
 const TODAY = "Held in memory on the machine running Frizz and handed to one command, once. The worker never sees it."
 
 type Row = {
@@ -104,7 +104,7 @@ function Card({ r, width }: { r: Row; width: number }) {
 function Sheet({ r }: { r: Row }) {
   return (
     <div data-surface="sheet" className="w-[390px] shrink-0 overflow-hidden rounded-t-[14px] border-t border-border-strong bg-panel pb-5 pt-4">
-      <div className="px-[18px] pb-3 text-[17px] font-semibold leading-[23px] text-fg">A NEW OpenRouter management key for Pullfrog production.</div>
+      <div className="px-[18px] pb-3 text-[17px] font-semibold leading-[23px] text-fg">A fictional management key for the Acme preview.</div>
       <div className="px-[18px]">
         <input
           type="password"

@@ -6,14 +6,14 @@ import { describeBootTimings, describeServerStart, foreignAddOffer, isViteEditor
 // and `/_frizz/nub/rpc/board` are indistinguishable until you know which slugs exist. The registry
 // settles it — and cannot be ambiguous, because it refuses to mint a slug that shadows a route name.
 test("splitTenantRequest tells a project slug from one of Frizz's own routes", () => {
-  const known = (s: string) => ["nub", "frizz", "pullfrog-app"].includes(s)
+  const known = (s: string) => ["nub", "frizz", "acme-app"].includes(s)
 
   assert.deepEqual(splitTenantRequest("/_frizz/nub/rpc/board", known), {
     slug: "nub",
     rest: "/_frizz/rpc/board",
   })
-  assert.deepEqual(splitTenantRequest("/_frizz/pullfrog-app/events", known), {
-    slug: "pullfrog-app",
+  assert.deepEqual(splitTenantRequest("/_frizz/acme-app/events", known), {
+    slug: "acme-app",
     rest: "/_frizz/events",
   })
   // Query strings ride along on the rest, untouched.
@@ -81,14 +81,14 @@ test("registeredTenantHealth answers the join probe for a registered project wit
 // call it makes is answered 404 by the launching project, the board never lands, and it sits on
 // "connecting…" retrying forever. The registry is the authority, so the server answers instead.
 test("unknownProjectPage names the slug of a project page that does not exist", () => {
-  const known = (s: string) => ["nub", "frizz", "pullfrog-app"].includes(s)
+  const known = (s: string) => ["nub", "frizz", "acme-app"].includes(s)
 
   assert.equal(unknownProjectPage("/project/deleted-last-week", known), "deleted-last-week")
   assert.equal(unknownProjectPage("/project/deleted-last-week/thread/fix-auth", known), "deleted-last-week")
   assert.equal(unknownProjectPage("/project/deleted-last-week/thread/x/full", known), "deleted-last-week")
   // A slug can be percent-encoded in the address bar and must be compared decoded, or every project
   // with a character worth encoding looks missing.
-  assert.equal(unknownProjectPage("/project/pullfrog%2Dapp", known), undefined)
+  assert.equal(unknownProjectPage("/project/acme%2Dapp", known), undefined)
 
   // Everything that is NOT a missing project page is left alone.
   assert.equal(unknownProjectPage("/project/nub", known), undefined)

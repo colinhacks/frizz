@@ -7548,7 +7548,7 @@ export type BoardWatchWake =
   | {
       kind: "changes"
       id: string
-      /** The watched board's slug (`kyber`), without surrounding backticks. Empty on a watch over every
+      /** The watched board's slug (`atlas`), without surrounding backticks. Empty on a watch over every
        *  board (`all`), whose items each name their own. */
       board: string
       /** A watch over every board (`--all`). */

@@ -41,7 +41,7 @@ export { displayTitle, readableMachineTitle, SPINNING_UP_TITLE, titleIsProvision
 // completion notice and tool_results bump that, and keying on it let a CHILD finishing reshuffle the
 // parent (maintainer 2026-07-16: "it should just be based on when the agent rested … user turns don't
 // actually factor in"). A thread RESTING with live work is at rest, so the in-flight test is the turn's,
-// not `isActivelyRunning` (2026-11-05: Reylo's Kyber thread read 35m and sorted from 15 hours earlier).
+// not `isActivelyRunning` (2026-11-05: A resumed thread read 35m and sorted from 15 hours earlier).
 // It lives in @frizz/shared since 2026-12-04, with `doneAt`, so the server's Done window (a board's
 // newest Done threads, BoardSnapshot.olderDone) sorts by exactly the key the Done band does.
 

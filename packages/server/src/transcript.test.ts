@@ -994,7 +994,7 @@ test("a Monitor card stays pending through launch ack + progress event; the time
   assert.equal(stillLive.length, 1, "a progress event emits no boundary card")
   // The timeout record reaches a terminal state and emits a labeled wake boundary — in BOTH spellings
   // Claude Code picks between (isMonitorTimeoutEvent). The `expired` one is the default today; reading
-  // only the legacy one left a lando Monitor "running · 45h" and pinned to its transcript's tail.
+  // only the legacy one left a Monitor "running · 45h" and pinned to its transcript's tail.
   for (const sentinel of [
     "[Monitor timed out — re-arm if needed.]",
     "[Monitor expired after 5m with 1 event delivered. Re-arm it if you still need the watch.]",
@@ -1071,7 +1071,7 @@ test("a FOREGROUND Bash auto-backgrounded on timeout keeps its card pending, the
   // Regression: the harness moves a foreground Bash that outlives its `timeout` into the background,
   // saying so ONLY in the result. The projector keyed `backgroundState` off `run_in_background` alone,
   // so the card read COMPLETED the instant the shell detached and its real completion landed on
-  // nothing — no wake boundary, no terminal status. Real shape, 2026-07-30 pullfrog session.
+  // nothing — no wake boundary, no terminal status. Real shape, 2026-07-30 session.
   const launch = JSON.stringify({
     type: "assistant",
     timestamp: "2026-07-01T00:00:00.000Z",
@@ -2970,7 +2970,7 @@ test("an UNATTRIBUTABLE peer attachment renders nothing at all — never the hum
 })
 
 test("IDENTICAL messages queued at once and dequeued together each resolve exactly once", () => {
-  // The maintainer's report, and the exact corpus case (pullfrog-app 11610c49): four identical "asdf"
+  // The maintainer's report, and the exact corpus case: four identical "asdf"
   // sends enqueued in the same instant, four content-less dequeues, then ONE record joining them with
   // "\n". `queuedPending` used to be a Map keyed by TEXT, so all four collapsed onto one entry: the
   // three orphaned bubbles could never be resolved, coalescedQueuedKeys could not rebuild the delivery

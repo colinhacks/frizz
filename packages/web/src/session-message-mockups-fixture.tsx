@@ -44,7 +44,7 @@ const BODY = [
   "",
   "So Colin's three answers from this thread (`create` from the development database, one plain `migrations.sql`, transactions owned by the migration) are decisions inside a separate proposal. They are not changes to [colinhacks/reylo#179](https://github.com/colinhacks/reylo/pull/179). If you've started building any of them on the branch, stop, and don't push. Tell Colin on your thread what you'd already changed, so he can say what happens to it.",
   "",
-  "The design notes you asked for are at /Users/colin/Documents/reylo/.frizz/threads/b6731fd4-f51f-4104-9a0b-e0544829e240/one-file-design.md. I've marked them as a separate proposal, not a build spec for the branch.",
+  "The design notes you asked for are at /Users/me/Documents/reylo/.frizz/threads/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/one-file-design.md. I've marked them as a separate proposal, not a build spec for the branch.",
 ].join("\n")
 const BODY_HTML = mdToHtml(BODY)
 // The first paragraph alone, for the options that preview the message while it is collapsed. Shipped,

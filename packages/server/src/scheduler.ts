@@ -288,8 +288,8 @@ export function failedCheckNames(rollup: RollupEntry[], runs: WorkflowRun[] = []
   }
   // The workflows a red job above already names. A run concludes red only once its last job has finished,
   // so a reading taken after that listed one failure twice, the job and then its own workflow ("test,
-  // ci"), and a red report minted when CI settles is always taken after that (2026-11-12, against a real
-  // run on colinhacks/ci-testing#2). A run red with no red job of its own, a startup failure, still counts.
+  // ci"), and a red report minted when CI settles is always taken after that (2026-11-12).
+  // A run red with no red job of its own, a startup failure, still counts.
   const named = new Set<string>()
   for (const c of Array.isArray(rollup) ? rollup : []) {
     if (!c || typeof c !== "object") continue
@@ -886,8 +886,8 @@ function restMessageIsSignedOff(
   // firing on top of that is a second bump for one rest, and its text is a generic "keep going" that says
   // nothing about fence grammar — so a worker whose fence is unhonourable cannot learn anything from it.
   //
-  // MEASURED, and it is a tight loop rather than a nuisance (2026-08-17, thread
-  // `we-need-to-unify-some-development`): a worker on the OLD contract wrote `pr-watch: pullfrog/app#1221`,
+  // MEASURED, and it is a tight loop rather than a nuisance (2026-08-17):
+  // a worker on the OLD contract wrote `pr-watch: acme/app#42`,
   // a kind the grammar cut deleted. Zero hints parse, so the park was never honourable, so the Goal fired
   // ~6s after every rest — three identical fences in 40 seconds, each one re-writing the same dead line
   // because nothing it received mentioned the grammar. Holding the Goal here leaves SOURCE 12 as the one
@@ -2980,7 +2980,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   //
   // THE HUMAN TYPING IS NOT THE WORKER BEING TOLD (2026-10-21). Until then the window also closed at the
   // human's last typed message (`restFromAt`), on the reading that the human had moved the thread on and
-  // the mistake was moot. It is not moot: the worker still believes what its fence said. A pullfrog worker
+  // the mistake was moot. It is not moot: the worker still believes what its fence said. A worker
   // rested on two `id:` references to questions no fence had ever asked, and the human's next message
   // landed 150ms after each rest — the queue delivered it as the turn ended, before a tick could see the
   // thread idle — so both faults fell outside the window untold. The worker kept writing "signing in waits

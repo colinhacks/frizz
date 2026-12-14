@@ -53,9 +53,9 @@ type Group = "status" | "project"
 const project = (id: string, name: string) =>
   ({ id, slug: id, name, path: `/fixture/${id}`, lastOpenedAt: "2026-11-03T00:00:00.000Z", stale: false, iconStatus: "none" }) as unknown as ProjectCard
 const FRIZZ = project("frizz", "frizz")
-const PULLFROG = project("pullfrog", "pullfrog")
+const ACME = project("acme", "acme")
 const ZOD = project("zod", "zod")
-const PROJECTS = [FRIZZ, PULLFROG, ZOD]
+const PROJECTS = [FRIZZ, ACME, ZOD]
 
 const now = Date.now()
 const ago = (min: number) => new Date(now - min * 60_000).toISOString()
@@ -99,12 +99,12 @@ const running = (p: ProjectCard, id: string, title: string, min: number): Row =>
 
 const CONSOLE_QUEUE = [
   queued(FRIZZ, "c-q1", "Console pins for the By status view", 14),
-  queued(PULLFROG, "c-q2", "Rotate the preview client secret", 42),
+  queued(ACME, "c-q2", "Rotate the preview client secret", 42),
   queued(ZOD, "c-q3", "Triage the discriminated-union regression in 4.2", 95),
   queued(FRIZZ, "c-q4", "Audit the quota read path", 130),
-  queued(PULLFROG, "c-q5", "Webhook retries double-count deliveries", 260),
+  queued(ACME, "c-q5", "Webhook retries double-count deliveries", 260),
 ]
-const CONSOLE_RUNNING = [running(PULLFROG, "c-r1", "Migrate the webhook verifier", 1), running(ZOD, "c-r2", "Draft the changelog", 2)]
+const CONSOLE_RUNNING = [running(ACME, "c-r1", "Migrate the webhook verifier", 1), running(ZOD, "c-r2", "Draft the changelog", 2)]
 const BOARD_QUEUE = [
   queued(FRIZZ, "b-q1", "Lightbox arrows skip the last image", 9),
   queued(FRIZZ, "b-q2", "Snooze menu remembers the wrong preset", 51),

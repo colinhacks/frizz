@@ -37,7 +37,7 @@ window.fetch = async (input, init) => {
 
 const project = (id: string, name: string) => ({ id, slug: id, name, path: `/fixture/${id}`, lastOpenedAt: "2026-10-20T00:00:00.000Z", stale: false, iconStatus: "none" }) as unknown as ProjectCard
 const FRIZZ = project("frizz", "frizz")
-const PULLFROG = project("pullfrog", "pullfrog")
+const ACME = project("acme", "acme")
 const ZOD = project("zod", "zod")
 
 const now = Date.now()
@@ -65,10 +65,10 @@ const QUEUED = { runtime: "turn-idle", needsYou: true, lastAssistantAt: ago(14),
 
 const ROWS: { project: ProjectCard; t: ThreadView; restedAge?: boolean }[] = [
   { project: FRIZZ, t: thread("q1", "Console pins for the By status view", { ...QUEUED, pinnedAt: ago(60) }) },
-  { project: PULLFROG, t: thread("q2", "Rotate the preview client secret", { ...QUEUED, lastAssistantAt: ago(42) }), restedAge: true },
+  { project: ACME, t: thread("q2", "Rotate the preview client secret", { ...QUEUED, lastAssistantAt: ago(42) }), restedAge: true },
   { project: ZOD, t: thread("q3", "Triage the discriminated-union regression reported against 4.2, with a title long enough to wrap", { ...QUEUED, lastAssistantAt: ago(95) }), restedAge: true },
   { project: FRIZZ, t: thread("q4", "Audit the quota read path", { runtime: "exited", crashed: true, needsYou: true, lastAssistantAt: ago(130) }), restedAge: true },
-  { project: PULLFROG, t: thread("r1", "Migrate the webhook verifier", { runtime: "running", lastActivityAt: ago(1) }) },
+  { project: ACME, t: thread("r1", "Migrate the webhook verifier", { runtime: "running", lastActivityAt: ago(1) }) },
   { project: ZOD, t: thread("r2", "Draft the changelog", { runtime: "running", lastActivityAt: ago(2) }) },
 ]
 
@@ -82,7 +82,7 @@ const OPTIONS = [
 
 // Short titles for the magnified comparison, so each row is one line at 3×.
 const SHORT: { project: ProjectCard; t: ThreadView; restedAge?: boolean }[] = [
-  { project: PULLFROG, t: thread("s1", "Rotate secret", { ...QUEUED, lastAssistantAt: ago(42) }), restedAge: true },
+  { project: ACME, t: thread("s1", "Rotate secret", { ...QUEUED, lastAssistantAt: ago(42) }), restedAge: true },
   { project: ZOD, t: thread("s2", "Draft changelog", { runtime: "running", lastActivityAt: ago(2) }) },
 ]
 

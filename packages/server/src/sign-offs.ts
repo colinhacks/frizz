@@ -32,7 +32,7 @@
 //
 // …AND SO DOES A REST ON THE SAME FENCE AGAIN, WORD FOR WORD (2026-11-12). A worker woken by something that
 // changes nothing often pastes its last fence back, steps and all, rather than resting on an empty one: on
-// a pullfrog-app thread a message from another thread brought back the identical to-do fence its write-up
+// one wake the worker brought back the identical to-do fence its write-up
 // had ended on. Read as a new sign-off, that bare fence took the write-up's place and the write-up survived
 // only as the stretch's first words, so a worker that had narrated anything first would have had its whole
 // handoff folded away. The copy says nothing the sign-off before did not, so that one stands (tailer

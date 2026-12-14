@@ -30,9 +30,9 @@ declare global {
 document.documentElement.dataset.font = "sans"
 document.documentElement.dataset.theme = "dark"
 
-const generic = ["frizz", "nub", "zod", "pullfrog", "reylo", "kyber"].map((slug) => ({ id: `id-${slug}`, slug, name: slug, iconStatus: "none" }))
+const generic = ["frizz", "nub", "zod", "acme", "reylo", "atlas"].map((slug) => ({ id: `id-${slug}`, slug, name: slug, iconStatus: "none" }))
 const projects = (window.__MOCK_PROJECTS ?? generic).map((p) => ({
-  path: `/Users/colin/Documents/${p.slug}`,
+  path: `/Users/me/Documents/${p.slug}`,
   lastOpenedAt: "2026-12-01T00:00:00.000Z",
   ...p,
   stale: false,

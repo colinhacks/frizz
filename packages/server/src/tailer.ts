@@ -1322,7 +1322,7 @@ export interface TailState extends FoldState {
   // notification reaches the transcript up to THREE times, byte-identical — queue enqueue, the inline
   // attachment, queue remove — and a `SendMessage` resume can land BETWEEN the copies. A later copy
   // then found the REVIVED run live under the same task id and retired it as if the new run had
-  // finished: a rename helper resumed at 18:28:15 on a real lando thread (2026-09-30) vanished from the
+  // finished: a rename helper resumed at 18:28:15 on a thread (2026-09-30) vanished from the
   // board 100 ms later and stayed gone for an hour while it built. See trackCompletions. Bounded;
   // absent until the first terminal lands.
   foldedTerminals?: Map<string, string>
@@ -1780,7 +1780,7 @@ export function bareStepsSignature(text: string | undefined): string | undefined
 
 /** Is this message the signal fence of the sign-off before it again, word for word, and nothing else?
  *  `standing` is that sign-off's fence (signalFenceText). A worker woken by a wake that changes nothing
- *  often rests by pasting its last fence back, steps and all (pullfrog-app, 2026-11-12: the same
+ *  often rests by pasting its last fence back, steps and all (2026-11-12: the same
  *  to-do fence after a message from another thread). That is the fence alone in all but form: it says
  *  nothing the sign-off before did not, so that sign-off stands (sign-offs.ts). Only a VERBATIM copy:
  *  a fence that rewords its title or prose is something new. */
@@ -2578,8 +2578,8 @@ function trackLaunchResults(state: TailState, rec: Record): void {
 //   • "Agent \"<id>\" had no active task; resumed from transcript …"          230 · resumedAgentId
 //   • "Agent \"<id>\" was stopped (completed); resumed it in the background …"  95 · resumedAgentId
 //   • "Agent \"<id>\" was stopped (failed); resumed it in the background …"     11 · resumedAgentId
-// A fifth, newer shape carries `resumedAgentId` but no output path: "Resuming agent <short id>" (lando
-// thread, 2026-09-30). It parses the same way; only the task id correlates it.
+// A fifth, newer shape carries `resumedAgentId` but no output path: "Resuming agent <short id>" (observed on
+// resume). It parses the same way; only the task id correlates it.
 // The first is the child already being alive — reviving on it would DOUBLE a row the fold still holds,
 // which is the phantom class this whole path has leaked three times. The other three each promise the
 // <task-notification> that will retire the revived row, so nothing minted here can dangle without a
@@ -2782,8 +2782,8 @@ function notificationText(rec: Record): string | undefined {
 // that misses it leaves the Monitor "running" forever. Claude Code has two spellings and picks one behind
 // a flag (read from the 2.1.280 binary): the legacy `[Monitor timed out — re-arm if needed.]`, and the
 // default `[Monitor expired after 30m with 2 events delivered. Re-arm it …]` (or `… with no events
-// delivered …`). Matching only the legacy one left every expired Monitor pending: on lando
-// `we-ve-got-to-start-working` one expired 2026-09-30 still read "running · 45h" two days later, and its
+// delivered …`). Matching only the legacy one left every expired Monitor pending: one that
+// expired 2026-09-30 still read "running · 45h" two days later, and its
 // pinned copy at the transcript tail folded the thread's sign-off out of the queue card. The tailer's live
 // chip and the transcript projection both read this one predicate.
 export function isMonitorTimeoutEvent(block: string): boolean {
@@ -2832,7 +2832,7 @@ function trackCompletions(state: TailState, rec: Record): void {
     // collect before retiring, since retireLive mutates the map findLiveByTaskId scans.
     // A LATER CARRIER OF A NOTIFICATION ALREADY FOLDED IS NOT A NEW TERMINAL. Any run it could end is
     // one that started after it was written — a `SendMessage` resume landing between the copies — so it
-    // leaves that run alone. NOT consumed on a match: the lando thread carried THREE byte-identical
+    // leaves that run alone. NOT consumed on a match: the thread carried THREE byte-identical
     // copies (queue enqueue, inline attachment, queue remove, 18:27:12 → 18:28:15) around one resume.
     // The resumed run's own notification carries its own <result>, so it fingerprints differently.
     const fingerprint = createHash("sha1").update(block).digest("hex").slice(0, 16)
@@ -2877,7 +2877,7 @@ function trackCompletions(state: TailState, rec: Record): void {
 // and recorded as many times as the carrier that has seen it most: a block seen twice in `enqueue` is two
 // events (a script that printed the same line twice), seen once in each of three carriers is one. A copy
 // is named by its record's timestamp, so a replayed record (same timestamp) is never a second copy.
-// Measured on a real reylo thread (e21652a1, task b1zy0xrln): 10 events reached the transcript as 26
+// In the monitor-events fixture: 10 events reached the transcript as 26
 // carrier copies, and the Monitor's own expiry notice counts "9 events delivered" before it.
 //
 // THE QUEUE-OPERATION CAN LAND BEFORE THE LAUNCH (see trackCompletions), so events are keyed by task id

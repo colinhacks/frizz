@@ -11,11 +11,11 @@ import { threadKey } from "./lib/threadKey.ts"
 import { store } from "./store.ts"
 import "./styles.css"
 
-// Browser QA for THE QUEUE DOT (Sidebar.tsx ThreadRow `queueDot`): the real <Sidebar/> over a board shaped
-// like the one it was asked for on (maintainer 2026-11-17) — a Pinned shelf where two questions and a
-// queued timer park are waiting on the human, beside a pinned done report, a pinned handoff and a
+// Browser QA for THE QUEUE DOT (Sidebar.tsx ThreadRow `queueDot`): the real <Sidebar/> over a sample board:
+// a Pinned shelf where two questions and a queued timer park
+// are waiting on the human, beside a pinned done report, a pinned handoff and a
 // pinned timer park that are not, over a Queue band and a Running row. The queued timer park has been opened
-// since it rested and keeps its dot, and `&pane=pilot-books` (the default) opens one of the questions,
+// since it rested and keeps its dot, and `&pane=seasonal-map` (the default) opens one of the questions,
 // whose row then draws the marker and no dot.
 //
 //   /queue-dot-fixture.html                              — a project's board
@@ -70,18 +70,18 @@ setThemePreference(params.get("theme") === "light" ? "light" : "dark")
 
 // [project, slug, title, rested minutes, overrides, pinned]
 const ROWS: [string, string, string, number, Partial<ThreadView>, boolean][] = [
-  ["alpha", "releaser", "Releaser", 359, { ...timer, ...notQueued }, true],
+  ["alpha", "formatter", "Formatter", 359, { ...timer, ...notQueued }, true],
   // Queued, and opened since it rested: it keeps its dot.
-  ["alpha", "leak-watcher", "Leak watcher", 300, { ...timer, seenAt: at(301) }, true],
-  ["beta", "hiring", "Hiring candidates", 338, doneReport, true],
-  ["alpha", "issue-watcher", "Issue watcher", 343, handoff, true],
-  ["beta", "new-user-watcher", "New-user watcher", 327, question, true],
-  ["alpha", "pilot-books", "Pilot October books and company tax records", 326, question, true],
-  ["alpha", "soc2", "SOC 2 Type I readiness and auditor quotes", 60, timer, false],
-  ["beta", "oss-showcase", "Static, active-only /for-oss showcase", 323, doneReport, false],
-  ["alpha", "offboarding", "Savannah Bosse offboarding", 326, handoff, false],
-  ["beta", "org-defaults", "Org automation defaults inherited by repos (pullfrog/pullfrog#132)", 343, question, false],
-  ["alpha", "smart-guidance", "Plain-text Smart guidance (pullfrog/app#1711)", 355, { needsYou: false, runtime: "running" }, false],
+  ["alpha", "link-check", "Link checker", 300, { ...timer, seenAt: at(301) }, true],
+  ["beta", "snippets", "Code snippets", 338, doneReport, true],
+  ["alpha", "font-cache", "Font cache", 343, handoff, true],
+  ["beta", "theme-toggle", "Theme switcher", 327, question, true],
+  ["alpha", "seasonal-map", "Choose a color palette for the seasonal map", 326, question, true],
+  ["alpha", "map-legend", "Choose icons for the interactive map legend", 60, timer, false],
+  ["beta", "print-preview", "Print preview for the hiking guide", 323, doneReport, false],
+  ["alpha", "trail-markers", "Update the trail markers", 326, handoff, false],
+  ["beta", "gallery-defaults", "Inherit gallery defaults for individual albums (acme/gallery#42)", 343, question, false],
+  ["alpha", "image-labels", "Plain-text labels in the gallery (acme/gallery#17)", 355, { needsYou: false, runtime: "running" }, false],
 ]
 
 const PIN = at(10)
@@ -98,8 +98,8 @@ if (surface === "console") {
 }
 store.board = { projectDir: "/fixture/alpha", threads } as BoardSnapshot
 store.drawers = []
-const pane = params.get("pane") ?? "pilot-books"
-if (pane !== "none") store.paneSlug = surface === "console" ? threadKey(pane === "smart-guidance" || pane === "pilot-books" ? "alpha" : "beta", pane) : pane
+const pane = params.get("pane") ?? "seasonal-map"
+if (pane !== "none") store.paneSlug = surface === "console" ? threadKey(pane === "image-labels" || pane === "seasonal-map" ? "alpha" : "beta", pane) : pane
 
 const json = (result: unknown) => new Response(JSON.stringify({ result }), { headers: { "content-type": "application/json" } })
 const nativeFetch = window.fetch.bind(window)

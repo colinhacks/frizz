@@ -576,7 +576,7 @@ test("orderQueue: high-frequency agent activity on a RUNNING row cannot oscillat
 })
 
 test("orderQueue: a queued row with LIVE WORK is at rest, so it keys on its rest time and not the last user message", () => {
-  // Reylo's Kyber thread on 2026-11-05: its handoff still stood, it woke, messaged a sub-agent and rested
+  // A resumed thread on 2026-11-05: its handoff still stood, it woke, messaged a sub-agent and rested
   // again. Its row read 35m and sorted from its last user message, 15 hours older, so it led a queue of
   // threads that really had been waiting for hours.
   const liveWork = {
@@ -585,11 +585,11 @@ test("orderQueue: a queued row with LIVE WORK is at rest, so it keys on its rest
   }
   for (const live of Object.values(liveWork)) {
     const rows = [
-      thread({ id: "kyber", kind: "session", state: "open", needsYou: true, ...live, lastUserAt: "2026-11-05T00:48:24.798Z", lastAssistantAt: "2026-11-05T15:41:58.958Z" }),
+      thread({ id: "atlas", kind: "session", state: "open", needsYou: true, ...live, lastUserAt: "2026-11-05T00:48:24.798Z", lastAssistantAt: "2026-11-05T15:41:58.958Z" }),
       thread({ id: "waiting", kind: "session", state: "open", needsYou: true, lastUserAt: "2026-11-05T07:14:05.139Z", lastAssistantAt: "2026-11-05T07:14:14.540Z" }),
     ]
-    assert.deepEqual(orderQueue(rows).map((item) => item.id), ["waiting", "kyber"])
-    assert.deepEqual(orderQueue(rows, "lifo").map((item) => item.id), ["kyber", "waiting"])
+    assert.deepEqual(orderQueue(rows).map((item) => item.id), ["waiting", "atlas"])
+    assert.deepEqual(orderQueue(rows, "lifo").map((item) => item.id), ["atlas", "waiting"])
   }
 })
 

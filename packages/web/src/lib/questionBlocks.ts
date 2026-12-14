@@ -281,7 +281,7 @@ export function followUpParentsIn(text: string, refused?: ReadonlySet<string>): 
 
 // ---- Orphaned-option self-heal ----
 //
-// The commonest way a worker's question markup goes wrong (pullfrog-app, 2026-08-25): the ```question
+// The commonest way a worker's question markup goes wrong: the ```question
 // fence closes right after the question sentence and the lettered options follow OUTSIDE it as ordinary
 // markdown. Parsed literally that is a freetext-only card with an inert bullet list under it — the
 // options are all there, the human just cannot click them. The intent is unambiguous when the prose
