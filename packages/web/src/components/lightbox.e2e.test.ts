@@ -1222,6 +1222,9 @@ test("when a gallery's picture fails, the next file's tile is its own and waits 
       const img = document.querySelectorAll<HTMLImageElement>("[data-fixture-on-demand] [data-lightbox-tile] img")[1]
       return img?.complete && img.naturalWidth > 0
     }, { timeout: 10_000 })
+    // Held no longer, then answered: a tile that re-laid out as its neighbor loaded may already have asked for
+    // a second copy of the failing file, and a hold still naming it kept that one waiting forever.
+    served.hold = (path) => path.startsWith("/shots/held-moves-")
     await releasePath(served, failing)
     await page.waitForFunction(() => document.querySelector("[data-fixture-on-demand] [data-lightbox-missing]"), { timeout: 10_000 })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
