@@ -43,15 +43,17 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
   const failed = imageFailureHandler()
   // `error` does NOT bubble, so the delegated listener has to run in the CAPTURE phase.
   document.addEventListener("error", failed, true)
-  // Nor does `load`: a Markdown picture that has arrived stops drawing its placeholder.
-  document.addEventListener("load", pictureLoaded, true)
+  // Nor does `load`: a Markdown picture that has arrived, or failed, stops drawing its placeholder.
+  document.addEventListener("load", pictureSettled, true)
+  document.addEventListener("error", pictureSettled, true)
   // The same elements drag out as their files, into Finder, Mail, Notes (lib/localFileDrag.ts).
   const removeDragOut = installLocalFileDragOut()
   return () => {
     document.removeEventListener("click", handler)
     document.removeEventListener("keydown", keys)
     document.removeEventListener("error", failed, true)
-    document.removeEventListener("load", pictureLoaded, true)
+    document.removeEventListener("load", pictureSettled, true)
+    document.removeEventListener("error", pictureSettled, true)
     removeDragOut()
   }
 }
@@ -93,8 +95,10 @@ function imageFailureHandler(): (event: Event) => void {
 // it has loaded, so it carries its placeholder class until this takes it off (ImageFrame PICTURE_PENDING).
 // Not scoped to the Markdown surfaces, unlike the failure handler: a picture React draws drops the class
 // from its own state in the same event, so taking it off here first changes nothing React then writes,
-// and a Markdown picture on a surface nobody listed never breathes on after it has landed.
-function pictureLoaded(event: Event): void {
+// and a Markdown picture on a surface nobody listed never breathes on after it has landed. A failure clears
+// it too: the failure handler above swaps out only pictures on the Markdown surfaces it names, and a dead
+// picture anywhere else (or one from outside the project) would otherwise breathe forever.
+function pictureSettled(event: Event): void {
   const img = event.target
   if (img instanceof HTMLImageElement) img.classList.remove(PICTURE_PENDING)
 }
