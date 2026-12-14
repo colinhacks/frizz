@@ -1182,11 +1182,11 @@ try {
     const relayCwd = join(repo, "packages/relay")
     const identity = await generateClaimIdentity()
     const pubkey = await exportClaimPublicKey(identity.publicKey)
-    const seeded = spawn("nubx", ["-y", "wrangler", "kv", "key", "put", "claim:ada", JSON.stringify({ pubkey, pq: identity.pq.publicKey, tunnelId: "", port: PROXY + 3, claimedAt: Date.now(), renewedAt: Date.now() }), "--binding", "CLAIMS", "--local", "--persist-to", relayState], { cwd: relayCwd, env: wranglerEnv, stdio: "ignore" })
-    const seededCode = await new Promise((done) => seeded.once("exit", done))
-    if (seededCode !== 0) throw new Error(`seeding the claim failed with exit ${seededCode}`)
     const devConfig = join(relayState, "wrangler.dev.toml")
     writeFileSync(devConfig, relayDevConfig())
+    const seeded = spawn("nubx", ["-y", "wrangler", "kv", "key", "put", "claim:ada", JSON.stringify({ pubkey, pq: identity.pq.publicKey, tunnelId: "", port: PROXY + 3, claimedAt: Date.now(), renewedAt: Date.now() }), "-c", devConfig, "--binding", "CLAIMS", "--local", "--persist-to", relayState], { cwd: relayCwd, env: wranglerEnv, stdio: "ignore" })
+    const seededCode = await new Promise((done) => seeded.once("exit", done))
+    if (seededCode !== 0) throw new Error(`seeding the claim failed with exit ${seededCode}`)
     workerdRelay = spawn("nubx", ["-y", "wrangler", "dev", "-c", devConfig, "--port", String(WORKERD), "--ip", "127.0.0.1", "--persist-to", relayState], { cwd: relayCwd, env: wranglerEnv, stdio: "ignore" })
     const relayOrigin = `http://ada.localhost:${WORKERD}`
     const viaWorkerd = async (path, { cookie, method = "GET", body, headers = {} } = {}) => {

@@ -73,6 +73,16 @@ try {
   const identity = await generateClaimIdentity();
   const pubkey = await exportClaimPublicKey(identity.publicKey);
 
+  // A dev config of its own, WITHOUT the production `[[routes]]`.
+  //
+  // `wrangler dev` synthesizes the request URL from the route pattern, so with `*.frizz.sh` in the
+  // config every request arrives at the Worker as `frizz.sh` no matter what was actually requested —
+  // and the relay refuses it, correctly, for not being a board name. That reads as a broken relay and
+  // is entirely an artefact of the config. Write it before seeding KV so `kv key put` writes into the
+  // same synthetic CLAIMS namespace id that `wrangler dev` reads.
+  const devConfig = join(state, "wrangler.dev.toml");
+  writeFileSync(devConfig, relayDevConfig());
+
   // The registry row the relay reads to learn who owns `ada`, seeded into wrangler's LOCAL kv so the
   // run touches no real Cloudflare state. BEFORE `wrangler dev` starts: the dev process holds that
   // store open, and a write from a second process afterwards is not seen by the running Worker.
@@ -82,20 +92,11 @@ try {
      // Bound to the identity's ML-DSA key, as every name is once its board has updated: the relay then takes
      // only a hybrid handshake, checked by workerd's own ML-DSA (the compatibility flag in wrangler.toml).
      JSON.stringify({ pubkey, pq: identity.pq.publicKey, tunnelId: "", port: BOARD_PORT, claimedAt: Date.now(), renewedAt: Date.now() }),
-     "--binding", "CLAIMS", "--local", "--persist-to", state],
+     "-c", devConfig, "--binding", "CLAIMS", "--local", "--persist-to", state],
     { cwd: join(repo, "packages/relay"), stdio: ["ignore", "ignore", "pipe"] },
   );
   const [seedCode] = await once(seed, "exit");
   if (seedCode !== 0) throw new Error(`seeding the claim failed with exit ${seedCode}`);
-
-  // A dev config of its own, WITHOUT the production `[[routes]]`.
-  //
-  // `wrangler dev` synthesizes the request URL from the route pattern, so with `*.frizz.sh` in the
-  // config every request arrives at the Worker as `frizz.sh` no matter what was actually requested —
-  // and the relay refuses it, correctly, for not being a board name. That reads as a broken relay and
-  // is entirely an artefact of the config.
-  const devConfig = join(state, "wrangler.dev.toml");
-  writeFileSync(devConfig, relayDevConfig());
 
   dev = spawn(
     "nubx",
