@@ -328,16 +328,18 @@ function openOrRaiseDrawer(next: Omit<Drawer, "id" | "closing" | "openedAt">): v
   queueMicrotask(() => focusDrawer(existing.id))
 }
 
-export function pushDrawer(kind: "thread" | "doc", slug: string, opts?: { routed?: boolean }): void {
-  if (kind === "thread" && paneEnabled()) {
+export function pushDrawer(kind: "thread" | "doc", slug: string, opts?: { routed?: boolean; drillIn?: boolean }): void {
+  // A child row drills in like a sub-agent. Keep the pane underneath it, but never
+  // stack a second copy over the same thread opened directly from a link.
+  if (kind === "thread" && paneEnabled() && (!opts?.drillIn || store.paneSlug === slug)) {
     showInPane(slug)
     return
   }
   openOrRaiseDrawer({ kind, slug, routed: opts?.routed })
 }
 
-// THE ONE-THREAD PANE: on a desktop board a thread opens in the right-hand column, never in a
-// sheet over it. The phone keeps its own shell and its sheets. A desktop's thread path is this same board
+// THE ONE-THREAD PANE: on a desktop board ordinary thread navigation replaces the right-hand column.
+// The phone keeps its own shell and its sheets. A desktop's thread path is this same board
 // with the pane full screen (lib/threadPane.ts), so the pane is there too; a phone's is the full-screen page,
 // which has no pane to show one in, so a link there still opens a drawer.
 export function paneEnabled(): boolean {
@@ -392,7 +394,7 @@ export function consoleThreadKey(slug: string): string | null {
   return hits.length === 1 ? hits[0]!.id : null
 }
 
-export function openThread(slugOrKey: string): void {
+export function openThread(slugOrKey: string, opts?: { drillIn?: boolean }): void {
   const slug = consoleThreadKey(slugOrKey)
   // A bare slug the Console cannot place: its own project's full page finds it (MissingThread).
   if (slug === null) {
@@ -400,7 +402,7 @@ export function openThread(slugOrKey: string): void {
     return
   }
   const t = store.board?.threads.find((x) => x.id === slug)
-  pushDrawer(t && t.runtime === "none" ? "doc" : "thread", slug)
+  pushDrawer(t && t.runtime === "none" ? "doc" : "thread", slug, opts)
 }
 
 // Is the board still waiting on part of itself? The Console's merged board is shown once its projects

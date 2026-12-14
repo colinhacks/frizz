@@ -1043,7 +1043,7 @@ export function AgentRow({ agent, slug, now, onDismiss }: { agent: ThreadView["s
 // at rest — in the spinner's 12px box, so the mark column keeps one footprint. The status says what the
 // mark cannot: how long it has been working, "needs you" when it waits on a gate only the human can
 // settle, "waiting" while it rests quietly on a wait of its own (its PR's CI, its timer), else "rested".
-// The row opens the child (store.ts openThread). No ×: a thread is stopped or archived from its own page,
+// The row opens the child's drawer. No ×: a thread is stopped or archived from its own page,
 // not from a row of its parent's.
 export function ChildThreadRow({ child, now }: { child: ThreadView; now: number }) {
   const title = displayTitle(child)
@@ -1061,7 +1061,7 @@ export function ChildThreadRow({ child, now }: { child: ThreadView; now: number 
       mark={mark}
       name={title}
       href={threadLinkHref(child.id)}
-      onOpen={() => openThread(child.id)}
+      onOpen={() => openThread(child.id, { drillIn: true })}
       title={`Open child thread — ${state === "running" ? `working for ${elapsed}` : state === "stale" ? CHILD_THREAD_STALE_TITLE : child.needsYou ? CHILD_THREAD_NEEDS_YOU : waiting ? CHILD_THREAD_WAITING_TITLE : CHILD_THREAD_RESTED_TITLE}`}
       status={status}
     />

@@ -866,6 +866,49 @@ test("Back onto a thread a lateral move replaced pops without writing history", 
   }
 })
 
+test("a desktop child row keeps the pane underneath through URL sync, Escape and Back", async () => {
+  resetStore()
+  const globals = globalThis as typeof globalThis & { location?: Location }
+  const previous = globals.location
+  globals.location = at("/project/demo?thread=parent")
+  const restore = mountPage({ width: 1440 })
+  const writes: string[] = []
+  const stop = startRouter((path, { replace }) => {
+    writes.push(`${replace ? "replace" : "push"} ${path}`)
+    globals.location = at(path)
+    applyLocation(location.pathname, location.search)
+  })
+  try {
+    boardWith([{ id: "parent" }, { id: "child" }])
+    resolveRoutedThread()
+    openThread("child", { drillIn: true })
+    await Promise.resolve()
+    assert.equal(store.paneSlug, "parent")
+    assert.deepEqual(store.drawers.map((d) => d.slug), ["child"])
+    markDrawerClosing(store.drawers[0]!.id)
+    await Promise.resolve()
+    assert.deepEqual(writes, ["push /project/demo?thread=child", "replace /project/demo?thread=parent"])
+    assert.equal(store.paneSlug, "parent")
+
+    openThread("child", { drillIn: true })
+    await Promise.resolve()
+    globals.location = at("/project/demo?thread=parent")
+    primeRoute()
+    assert.equal(store.drawers.length, 0)
+    assert.equal(store.paneSlug, "parent")
+
+    openThread("child")
+    assert.equal(store.paneSlug, "child", "ordinary navigation still uses the pane")
+    openThread("child", { drillIn: true })
+    assert.equal(store.drawers.length, 0, "no duplicate over a direct link")
+  } finally {
+    stop()
+    restore()
+    globals.location = previous
+    resetStore()
+  }
+})
+
 // THE ONE-THREAD PANE keeps the same rule on a desktop board: each thread a row or a link brings up is a
 // history entry, and Back is a pure pop onto the thread before it, then onto the board.
 test("in the board's pane, Back onto the thread before pops without writing history", async () => {

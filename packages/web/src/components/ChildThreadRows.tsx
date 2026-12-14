@@ -13,9 +13,8 @@ import { threadLinkHref } from "./AppLink.tsx"
 // children to pass: the panel passes every open child, the rail only those with something going on of
 // their own (lib/childThreads railChildThread).
 //
-// EACH ROW OPENS THE CHILD (store.ts openThread): its card when it is queued for the human, else its
-// drawer — stacked over this thread's drawer when that is the one open (stacksOver), so closing the child
-// lands back on its parent. `parentSlug` marks the row as the parent drawer's own child row, which keeps
+// Each row opens the child's drawer over the pane or its parent's drawer (stacksOver).
+// `parentSlug` marks the row as the parent drawer's own child row, which keeps
 // that drawer from dismissing itself on the press (ThreadSheet onPointerDownOutside).
 //
 // The reading at the right edge: how long a running child has been at its current stretch of work,
@@ -42,7 +41,7 @@ export function ChildThreadRows({ parent, childThreads, density }: { parent: str
             counterTitle={waiting ? CHILD_THREAD_WAITING_TITLE : undefined}
             parentSlug={parent}
             href={threadLinkHref(child.id)}
-            onOpen={() => openThread(child.id)}
+            onOpen={() => openThread(child.id, { drillIn: true })}
             title={`Open child thread: ${title}`}
           />
         )
