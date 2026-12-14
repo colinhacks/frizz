@@ -137,7 +137,7 @@ export function useTickingSteps(view: BootView | undefined): BootView | undefine
 /** The mark column's three marks and a hollow ring for what has not started. */
 function StepMark({ state }: { state: BootViewStep["state"] }) {
   if (state === "done") return <Check aria-hidden="true" size={12} strokeWidth={3} className="block text-success" />
-  if (state === "stalled") return <AlertTriangle aria-hidden="true" size={13} strokeWidth={2.25} className="block text-accent" />
+  if (state === "stalled") return <AlertTriangle aria-hidden="true" size={13} strokeWidth={2.25} className="block text-attention" />
   // The two rings are centred on the line box, whose centre sits below the label's cap band: both read
   // 0.75px low beside a 12.5px sans label (ink-align, 2026-11-30), where the check's own path lands it
   // at 0. `translate` is its own property, so it composes with animate-spin's `transform`.
@@ -168,13 +168,13 @@ export function BootSteps({ steps, className = "" }: { steps: BootViewStep[]; cl
             {typeof step.fraction === "number" ? (
               <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-fg/[0.09]">
                 <b
-                  className={`block h-full rounded-full transition-[width] duration-[400ms] ${step.state === "stalled" ? "bg-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-muted))]" : "bg-accent"}`}
+                  className={`block h-full rounded-full transition-[width] duration-[400ms] ${step.state === "stalled" ? "bg-[color-mix(in_srgb,var(--color-attention)_45%,var(--color-muted))]" : "bg-accent"}`}
                   style={{ width: `${(Math.max(0, Math.min(1, step.fraction)) * 100).toFixed(1)}%` }}
                 />
               </div>
             ) : null}
             {step.meta ? (
-              <div className={`mt-[5px] font-mono text-[11px] tabular-nums pointer-coarse:text-[12px] ${step.state === "stalled" ? "text-[color-mix(in_srgb,var(--color-accent)_80%,var(--color-muted))]" : "text-muted"}`}>{step.meta}</div>
+              <div className={`mt-[5px] font-mono text-[11px] tabular-nums pointer-coarse:text-[12px] ${step.state === "stalled" ? "text-[color-mix(in_srgb,var(--color-attention)_80%,var(--color-muted))]" : "text-muted"}`}>{step.meta}</div>
             ) : null}
           </div>
         </li>
@@ -242,7 +242,7 @@ export function BootProgressCard({
         {/* Ready turns the live dot steady green, in the same place, so the title does not move on the last
             frame (a check mark there was wider than the dot and pushed the title along). */}
         {ready || stalled ? (
-          <span aria-hidden="true" className={`block h-1.5 w-1.5 shrink-0 translate-y-[calc(3px_-_0.5cap)] rounded-full ${ready ? "bg-success" : "bg-accent"}`} />
+          <span aria-hidden="true" className={`block h-1.5 w-1.5 shrink-0 translate-y-[calc(3px_-_0.5cap)] rounded-full ${ready ? "bg-success" : "bg-attention"}`} />
         ) : (
           <LiveDot hue="agent" aria-hidden="true" style={{ transform: "translateY(calc(3px - 0.5cap))" }} />
         )}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import type { QuotaWindow } from "@frizz/shared"
-import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "./quotaGauge.ts"
+import { CRITICAL_MAX, GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, quotaTone, remainingPercent, windowsMetering } from "./quotaGauge.ts"
 
 const w = (key: string, usedPercent: number): QuotaWindow => ({ key, label: key, usedPercent })
 
@@ -120,4 +120,12 @@ test("a window that lists its models meters those alone, and the gauge reads the
   assert.deepEqual(windowsMetering([gemini, others, account], "claude-sonnet-4-6"), [others, account])
   assert.deepEqual(windowsMetering([gemini, others], "gemini-4-neon"), [gemini, others])
   assert.equal(gaugeWindow(windowsMetering([gemini, others], "gemini-4-neon"), undefined), gemini)
+})
+
+test("a window warns amber from HEALTHY_MIN left and red from CRITICAL_MAX, never in the accent", () => {
+  assert.equal(quotaTone(HEALTHY_MIN + 1), undefined)
+  assert.equal(quotaTone(HEALTHY_MIN), "attention")
+  assert.equal(quotaTone(CRITICAL_MAX + 1), "attention")
+  assert.equal(quotaTone(CRITICAL_MAX), "danger")
+  assert.equal(quotaTone(0), "danger")
 })
