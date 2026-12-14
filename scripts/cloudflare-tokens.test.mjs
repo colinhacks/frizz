@@ -141,7 +141,7 @@ test("a snapshot saves every read it can, records each refusal, and covers a Wor
     assert.ok(saved.some((s) => s.name === "routes"), "a zone's reads run under the zone Cloudflare named")
     assert.ok(asked.includes("/zones/zone1/workers/routes"))
     assert.ok(asked.includes("/accounts/acct/builds/workers/tag1/triggers"), "a Workers Builds connection is read through the Worker's tag")
-    assert.equal(readFileSync(join(outDir, "claim-colinhacks.value"), "utf8"), "code of /accounts/acct/storage/kv/namespaces/22222222222222222222222222222222/values/claim:colinhacks")
+    assert.equal(readFileSync(join(outDir, "claim-mapleworks.value"), "utf8"), "code of /accounts/acct/storage/kv/namespaces/22222222222222222222222222222222/values/claim:mapleworks")
     assert.equal(statSync(join(outDir, "audit-log.json")).mode & 0o077, 0, "evidence is readable by its owner alone")
     assert.deepEqual(tokensAsked.map((path) => path.split("?")[0]), ["/accounts/acct/tokens", "/user/tokens"], "token lists use the credential that can read them")
     assert.ok(!asked.some((path) => path.includes("/tokens")), "and the everyday token is never asked for them")

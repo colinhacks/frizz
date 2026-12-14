@@ -75,9 +75,14 @@
 
 import { createHash } from "node:crypto"
 import { pathToFileURL } from "node:url"
-import { workerIds } from "./lib/worker-ids.mjs"
+import { driftSettings } from "./lib/worker-ids.mjs"
 
-const { CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID, FRIZZ_CLAIMS_NAMESPACE_ID: CLAIMS_NAMESPACE, FRIZZ_CLAIMS_DATABASE_ID: CLAIMS_DATABASE } = workerIds()
+const {
+  CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID,
+  FRIZZ_CLAIMS_NAMESPACE_ID: CLAIMS_NAMESPACE,
+  FRIZZ_CLAIMS_DATABASE_ID: CLAIMS_DATABASE,
+  FRIZZ_WATCHED_CLAIM,
+} = driftSettings()
 export { ACCOUNT_ID, CLAIMS_NAMESPACE }
 export const WORKERS = ["frizz-relay", "frizz-registrar"]
 export const DEPLOY_WORKFLOW = ".github/workflows/workers-deploy.yml"
@@ -121,8 +126,8 @@ export const BASELINE = {
       crons: ["17 4 * * *"],
     },
   },
-  // The maintainer's own board, claimed from the R menu through Frizz's GitHub sign-in on 2026-11-11.
-  claims: { colinhacks: "d9kLXHjYy72vpsoYcWCsO04DjxKJk39M4QukIDPeIpE" },
+  // Keep the public key in reviewable source, but supply the board label privately.
+  claims: { [FRIZZ_WATCHED_CLAIM]: "d9kLXHjYy72vpsoYcWCsO04DjxKJk39M4QukIDPeIpE" },
 }
 
 /** The sha and run id a CI deploy stamps, or null for any other message. */
@@ -524,8 +529,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   try {
     const problems = await checkClaims({ read: claimReader() })
-    const pinned = Object.keys(BASELINE.claims).map((name) => `${name}.${BASELINE.zone}`)
-    if (problems.length === 0) console.log(`✓ the registry: ${pinned.length ? `${pinned.join(", ")} owned by the expected key` : "no names pinned"}`)
+    if (problems.length === 0) console.log("✓ the registry: the pinned board has the expected key")
     for (const problem of problems) console.error(`::error::${problem}`)
     failed ||= problems.length > 0
   } catch (error) {

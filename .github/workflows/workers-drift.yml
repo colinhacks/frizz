@@ -45,6 +45,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FRIZZ_CLAIMS_NAMESPACE_ID: ${{ secrets.FRIZZ_CLAIMS_NAMESPACE_ID }}
           FRIZZ_CLAIMS_DATABASE_ID: ${{ secrets.FRIZZ_CLAIMS_DATABASE_ID }}
+          FRIZZ_WATCHED_CLAIM: ${{ secrets.FRIZZ_WATCHED_CLAIM }}
           CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           WORKERS_CI_AUTHOR: ${{ vars.WORKERS_CI_AUTHOR }}

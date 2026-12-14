@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { workerIds, renderWorkerConfig } from "./lib/worker-ids.mjs"
+import { driftSettings, workerIds, renderWorkerConfig } from "./lib/worker-ids.mjs"
 import "./fixtures/worker-ids.mjs"
 
 const ids = workerIds()
@@ -17,10 +17,20 @@ test("CI and a partial environment cannot fall back to a local account", () => {
   }
 })
 
+test("drift requires a single board label alongside the IDs, upload does not", () => {
+  assert.equal(driftSettings().FRIZZ_WATCHED_CLAIM, "mapleworks")
+  assert.deepEqual(workerIds(ids), ids)
+  assert.ok(!("FRIZZ_WATCHED_CLAIM" in ids))
+  for (const label of [undefined, "", "maple.example", "-maple", "a/board", "a".repeat(64)]) {
+    assert.throws(() => driftSettings({ ...ids, FRIZZ_WATCHED_CLAIM: label }), /FRIZZ_WATCHED_CLAIM/)
+  }
+})
+
 test("both workflows receive the same pins and only the registrar gets D1", () => {
   for (const name of ["deploy", "drift"]) {
     const workflow = readFileSync(new URL(`../.github/workflows/workers-${name}.yml`, import.meta.url), "utf8")
     for (const key of Object.keys(ids)) assert.ok(workflow.includes(key + ": ${{ secrets." + key + " }}"), key)
+    assert.equal(workflow.includes("FRIZZ_WATCHED_CLAIM: ${{ secrets.FRIZZ_WATCHED_CLAIM }}"), name === "drift")
   }
   for (const worker of ["relay", "registrar"]) {
     const toml = renderWorkerConfig(worker, ids)
