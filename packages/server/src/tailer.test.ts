@@ -3515,6 +3515,19 @@ test("the fold marks a fence that does not close the message, and clears it with
   assert.equal(state.strayFence, undefined, "a message with no fence at all is a bare rest, not a stray fence")
 })
 
+test("the fold records a fence that never closed, by its glued closing line, and clears it with the next turn", () => {
+  const state = newTailState("t", "sid", "/nowhere.jsonl")
+  const say = (ts: string, text: string) => applyRecord(state, { type: "assistant", timestamp: ts, message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text }] } } as Parameters<typeof applyRecord>[1])
+  const fence = () => state.lastFence
+  say("2026-12-14T00:00:00.000Z", "```awaiting\nboards: [bdw_a1b2c3d4e5f6]\nstatus: watching\nfor: 30d\n```Bleach\nWait, again?\n```")
+  assert.equal(fence(), undefined, "the swallowed token is no park")
+  assert.equal(state.strayFence, undefined)
+  assert.deepEqual(state.unclosedFence, { kind: "awaiting", line: "```Bleach" })
+  say("2026-12-14T00:01:00.000Z", "```awaiting\nboards: [bdw_a1b2c3d4e5f6]\nstatus: watching\nfor: 30d\n```")
+  assert.equal(fence()?.kind, "awaiting")
+  assert.equal(state.unclosedFence, undefined)
+})
+
 test("parseSignalFence: the body is capped, defensively, with a trailing ellipsis", () => {
   const f = parseSignalFence("```done\n" + "x".repeat(FENCE_BODY_MAX + 400) + "\n```")
   assert.equal(f?.body.length, FENCE_BODY_MAX + 1) // the cap + the ellipsis char

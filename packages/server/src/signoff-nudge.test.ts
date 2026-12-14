@@ -830,6 +830,24 @@ test("a fence that does not close the message is named as that, not as no fence 
   }
 })
 
+// A FENCE THAT NEVER CLOSED (2026-12-14): Gemini 4 Neon glued a token to its closing backticks, was told it
+// had rested without a fence, and spent its next turns guessing why. The reminder quotes the line.
+test("a fence that never closed is named by the line that stood where its closer belongs", async () => {
+  const glued = nudger({ unclosedFence: { kind: "awaiting", line: "```Bleach" }, strayFence: undefined })
+  const open = nudger({ unclosedFence: { kind: "done" } })
+  try {
+    await glued.s.tick()
+    await open.s.tick()
+    assert.match(glued.delivered[0], /opens a ```awaiting fence that never closes: the line `` ```Bleach `` stands where/)
+    assert.match(glued.delivered[0], /send the fence again with its\nclosing line bare/)
+    assert.doesNotMatch(glued.delivered[0], /You rested without a fence/)
+    assert.match(open.delivered[0], /opens a ```done fence and never closes it/)
+  } finally {
+    glued.close()
+    open.close()
+  }
+})
+
 // A REGISTERED DONE STANDS UNTIL THE HUMAN TYPES (2026-11-19), so a wake that reaches a finished thread and
 // the worker's "nothing new" reply to it draw neither the reminder nor the Goal. The control is the human
 // typing after the done.

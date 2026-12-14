@@ -1,4 +1,4 @@
-import type { LimitWindow, LiveTool, PermissionMode, ProviderError } from "@frizz/shared"
+import type { LimitWindow, LiveTool, PermissionMode, ProviderError, UnclosedSignalFence } from "@frizz/shared"
 import type { FenceView, SubAgentView, BgShellView, PendingAskData, TurnState } from "../tailer.ts"
 import type { HumanStep } from "../human-todos.ts"
 import type { NetworkBlockFault } from "./network-block.ts"
@@ -143,6 +143,7 @@ export interface NormalizedTail {
   firstUserText?: string
   lastFence?: FenceView // parsed by the shared fence grammar from the final message
   strayFence?: boolean // the final message wrote a signal fence that does not close it (see FoldState.strayFence)
+  unclosedFence?: UnclosedSignalFence // …or opened one and never closed it (see FoldState.unclosedFence)
   pendingQuestion: boolean
   // The final message carries the AWAITING sentinel — the worker's answer to a stop hook when
   // nothing in it is actionable. Optional (absent ⇒ false) because it is an additive observation, not
@@ -306,6 +307,10 @@ export interface FoldState {
   // The final message WROTE a ```done or ```awaiting fence, but not as its end, so lastFence is empty: the
   // sign-off nudge says so instead of "you rested without a fence". Same lifecycle as lastFence.
   strayFence?: boolean
+  // The final message OPENED a ```done or ```awaiting fence and never closed it, most often because the
+  // closing line has text glued after its backticks (```Bleach, @frizz/shared unclosedSignalFence): the
+  // sign-off nudge quotes that line. Same lifecycle as lastFence.
+  unclosedFence?: UnclosedSignalFence
   lastAssistantHasQuestion: boolean // the final message carries an unanswered ```question fence
   // Every assistant message that carried a ```question fence, newest last, capped (QUESTION_SIGHTINGS_MAX
   // in tailer.ts). NOT cleared by a user turn, unlike the two above: a fence registers a ROW, and the row

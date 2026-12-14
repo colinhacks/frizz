@@ -2,6 +2,7 @@ import { parse as parseYaml } from "yaml"
 import { z } from "zod"
 import { InteractionDecisionSemantic, InteractionLifecycle, InteractionOpaqueId, InteractionRevision, InteractionThreadSlug, InteractionValues } from "./interactions.ts"
 import { LAUNCH_PREFIX_MAX_LENGTH } from "./launch-prefix.ts"
+import type { UnclosedSignalFence } from "./signal-fence.ts"
 import { ThreadSlug } from "./thread-slug.ts"
 import { BoardLabel } from "./thread-labels.ts"
 import { SOCKET_HELD_MAX_MESSAGES } from "./wire-patch.ts"
@@ -2297,9 +2298,10 @@ export function liveOpsLines(ops?: SignoffLiveOps, needsInput = false): string[]
  *  worker dispatched under the answer-required cut is taught `status:` — the 2026-10-05 spelling, which
  *  a worker that learned `needs_input:` can write just as well, since the fence reads both — and one
  *  dispatched before the cut is taught the grammar it can actually satisfy. */
-export function signoffNudgeMessage(ops?: SignoffLiveOps, needsInput = false, strayFence = false): string {
+export function signoffNudgeMessage(ops?: SignoffLiveOps, needsInput = false, fenceMiss: boolean | UnclosedSignalFence = false): string {
   const plain = needsInput ? SIGNOFF_NUDGE_MESSAGE_NEEDS_INPUT : SIGNOFF_NUDGE_MESSAGE
-  const base = strayFence ? plain.replace(SIGNOFF_NUDGE_BARE_LINE, SIGNOFF_NUDGE_STRAY_LINE) : plain
+  const base = typeof fenceMiss === "object" ? plain.replace(SIGNOFF_NUDGE_BARE_LINE, signoffNudgeUnclosedLine(fenceMiss))
+    : fenceMiss ? plain.replace(SIGNOFF_NUDGE_BARE_LINE, SIGNOFF_NUDGE_STRAY_LINE) : plain
   const lines = liveOpsLines(ops, needsInput)
   if (lines.length) {
     lines.push("", "An ```awaiting fence names only what you are ACTUALLY waiting on, one such list per kind, plus")
@@ -2372,6 +2374,28 @@ const SIGNOFF_NUDGE_STRAY_LINE = [
   "turns it into a plain code block, and so does a code block inside it whose own closing ``` line closes a",
   "three-backtick fence early: open a fence that holds code blocks with four backticks.",
 ].join("\n")
+/** …for a rest whose message opened a ```done or ```awaiting fence and never closed it (@frizz/shared
+ *  unclosedSignalFence), quoting the line that stood where the closer belongs. Gemini 4 Neon glues a stray
+ *  token to its closing backticks (```Bleach); told "You rested without a fence" or that its park "names
+ *  nothing", it spent turns guessing why (2026-12-14). */
+function signoffNudgeUnclosedLine(fence: UnclosedSignalFence): string {
+  const opener = `\`\`\`${fence.kind}`
+  if (!fence.line) {
+    return [
+      `Your last message opens a ${opener} fence and never closes it: no line of backticks with nothing else on`,
+      "it follows the opener. Frizz reads it as an unfinished code block, so it signals nothing and this thread",
+      "cannot be triaged. Send the fence again, closed.",
+    ].join("\n")
+  }
+  return [
+    `Your last message opens a ${opener} fence that never closes: the line \`\` ${fence.line} \`\` stands where the`,
+    "closing line belongs, with text after its backticks. A fence closes only on a line of backticks with",
+    "nothing else on it, so Frizz reads the fence as a plain code block, the human sees it as one, and this",
+    "thread cannot be triaged. If that line was meant to close the fence, send the fence again with its",
+    "closing line bare: nothing after the backticks, not even one word. If it opens a code block inside the",
+    "fence, open the fence itself with four backticks.",
+  ].join("\n")
+}
 
 function signoffNudgeText(needsInput: boolean): string {
   return [
