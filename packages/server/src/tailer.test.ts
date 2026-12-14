@@ -1779,7 +1779,7 @@ test("tailer: a shell whose task id has not arrived yet is NOT marked stoppable"
   // The window this closes: a shell's row is minted at its `tool_use` record, but the task id frizz
   // would stop it with only arrives at the LAUNCH ACK one record later. `stoppable` is what the client
   // renders the × off, so advertising it before the handle exists puts a control on the row that would
-  // fail on click — "We shouldn't show the X if it doesn't fucking work" (maintainer 2026-07-30).
+  // fail on click.
   const h = harness()
   h.storage.upsertSession(row())
   const shellLine = JSON.stringify(bashBg("toolu_sh", "Watch CI", "gh run watch"))

@@ -7,14 +7,12 @@
 //   nub scripts/tag-release.mjs frizz-server --notes-file notes.md       the server, packages/server-release's
 //   nub scripts/tag-release.mjs frizz-server 0.15.28 --notes-file notes.md
 //
-// RELEASE NOTES ARE REQUIRED (maintainer 2026-10-16: "You should start publishing release notes with each
-// one. That's important."). Until then a shell release carried one line pointing at npm and a server
+// RELEASE NOTES ARE REQUIRED. Until then a shell release carried one line pointing at npm and a server
 // release got nothing at all, so nobody could tell what 0.15.25–0.15.27 changed. A release is never
 // created without `--notes-file`; the script appends the npm link itself. Given notes for a release that
 // already exists, it replaces that release's notes, so a re-run is how notes are corrected.
 //
-// AND THEY ARE NOTES, NOT A PARAGRAPH (the same day, of 0.15.28's two unlinked bullets: "absolutely
-// fucking terrible. They don't link to the relevant commits or PRs"). Draft them with
+// AND THEY ARE NOTES, NOT A PARAGRAPH. Draft them with
 // `scripts/release-notes.mjs`, which links every change to its commit and pull request and closes on a
 // compare link. Notes still carrying its DRAFT line, or missing a commit/PR link or the compare link,
 // are refused before anything is written.

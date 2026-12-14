@@ -12,7 +12,7 @@ export const TRANSCRIPT_META_LABEL_CLASS = "text-[14px] leading-5 text-muted"
 // The DISCLOSURE CHEVRON of that same column — one measured treatment for the tool digest, the codex
 // reasoning toggle and the live shimmer alike. Each used to place its own by hand and the three drifted:
 // two different vertical offsets, two different tones, and a horizontal rhythm nobody had measured at
-// all (maintainer 2026-08-05: "fix the fucking optical spacing on that chevron").
+// all.
 //
 // VERTICAL — `items-center` centres the glyph's BOX on the flex line; the eye reads INK, and the two are
 // never the same. The correction is DERIVED, not measured, because a measured one cannot survive this
@@ -41,9 +41,9 @@ export const TRANSCRIPT_META_LABEL_CLASS = "text-[14px] leading-5 text-muted"
 // 24 viewBox units across (6 of path + 1 of stroke either side), so a third of its 1em box is dead space
 // on EACH side. On `gap-1` beside its label and `gap-2` before the shimmer's clock, the row therefore
 // drew 9.06px and 13.00px of INK where the CSS claimed 4 and 8 — the chevron floated almost equidistant
-// between the two and read as a third, unrelated mark instead of the label's handle (2026-08-05: "fix
-// the fucking optical spacing on that chevron"). A negative margin sized to that dead space collapses
-// the box onto the ink; after it, a container's `gap` IS the optical distance.
+// between the two and read as a third, unrelated mark instead of the label's handle. A negative margin
+// sized to that dead space collapses the box onto the ink; after it, a container's `gap` IS the
+// optical distance.
 //
 // The trim is STATE-DEPENDENT because rotating the glyph rotates its ink box — 8/24 units wide pointing
 // right, 14/24 pointing down — so an open chevron wears only 0.208em of dead space a side. One constant

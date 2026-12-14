@@ -329,11 +329,10 @@ export function StateButton({
 
 // THE PIN QUESTION a pinned thread's Done asks first (StateButton). The title is the whole question, so
 // it draws no body. Either answer marks the thread done; Escape and the × mark nothing done, so closing
-// it is never a silent "leave pinned". No Cancel button: the × beside the title is that verb already
-// (maintainer 2026-11-24: "You don't need 'Cancel' when the X is right there"). Unpin, the yes to the
-// question asked, is the dialog's default: the focus starts there and Enter answers it. So it wears no
-// focus ring, like Mark as done's: a ring on the button that always opens focused is a second border
-// round the white one (maintainer 2026-12-03: "wtf is this fucking border").
+// it is never a silent "leave pinned". No Cancel button: the × beside the title is that verb already.
+// Unpin, the yes to the question asked, is the dialog's default: the focus starts there and Enter
+// answers it. So it wears no focus ring, like Mark as done's: a ring on the button that always opens
+// focused is a second border round the white one.
 function UnpinAsk({ open, onOpenChange, onAnswer }: { open: boolean; onOpenChange: (open: boolean) => void; onAnswer: (unpin: boolean) => void }) {
   const button = "button-outline rounded-md px-3 py-1.5 text-[12px] outline-none"
   return (

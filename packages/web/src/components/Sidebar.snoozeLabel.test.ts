@@ -69,10 +69,9 @@ test("a snoozed row never glosses its park inline, in any band", () => {
 })
 
 test("and neither does anything else — the row is a title, full stop", () => {
-  // The park label went first (2026-08-03), the worker's reason next (2026-08-16), and the PR ref last
-  // (maintainer 2026-08-19: "there should never ever be any fucking thing in the sidebar except for the
-  // fucking title"). `needsYou` is the row that held out longest: the server leaves an unhonoured park in
-  // the QUEUE, and that row is the one that still had a subtitle to put a ref in.
+  // The park label went first (2026-08-03), the worker's reason next (2026-08-16), and the PR ref
+  // last. `needsYou` is the row that held out longest: the server leaves an unhonoured park in the
+  // QUEUE, and that row is the one that still had a subtitle to put a ref in.
   const html = row({ needsYou: true, lastFence: { kind: "awaiting", body: "", hints: [{ kind: "pr", value: "acme/app#391" }] } } as Partial<ThreadView>)
   assert.doesNotMatch(html, /acme\/app#391/, "the ref is a hover away, on the indicator's popover")
 })

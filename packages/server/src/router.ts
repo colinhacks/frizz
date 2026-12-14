@@ -4110,8 +4110,7 @@ export function createRouter(ctx: AppContext) {
     // THE × ON A LIVE CHILD ROW. It means STOP, and it now tries to actually stop.
     //
     // It used to mean only "retire this op from tracking", which is what the maintainer hit
-    // (2026-07-30): "The fucking X button didn't actually kill the sub-agent. it removed it from my UI,
-    // but then I click on the title and it's still running." A control that clears the row while the
+    // (2026-07-30). A control that clears the row while the
     // work keeps burning tokens is worse than no control — it hides live work behind a gesture that
     // reads as a kill. So the order here is stop FIRST, retire second:
     //

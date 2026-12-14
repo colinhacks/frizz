@@ -433,8 +433,7 @@ const RETRY_CONTRACT: { name: string; over: Partial<ThreadView>; kind: string; r
   { name: "foreign (read-only — nothing frizz can restart)", over: { foreign: true, crashed: true, needsYou: true, runtime: "exited" }, kind: "rest", retry: false },
   { name: "registry lost the row (runtime none — not reattachable)", over: { needsYou: true, crashed: true, runtime: "none" }, kind: "rest", retry: false },
   // ── KILLED BY A USAGE LIMIT frizz will auto-resume: the rail's OTHER yellow mark, with Retry ──
-  // Snoozed until 2026-08-31 (maintainer: killed threads "showed up and fucking snoozed … they should
-  // have shown up in the queue, as threads that had failed in some way"); the server now queues them.
+  // Snoozed until 2026-08-31; the server now queues them.
   { name: "killed by a session limit (auto-resume) — yellow [!], retry", over: { needsYou: true, runtime: "exited", limitPause: { backend: "claude", window: "session", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
   { name: "killed by a weekly limit (auto-resume) — same one-click continue", over: { needsYou: true, runtime: "exited", limitPause: { backend: "codex", window: "weekly", at: "2026-07-23T00:00:00.000Z", autoResume: true } }, kind: "limit", retry: true },
   // The mark must not hinge on needsYou arriving: a stale snapshot still reads as a limit kill.

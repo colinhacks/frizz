@@ -103,8 +103,7 @@ test("Claude wake delivery hides the wake token in the bubble while the stored t
 
 // A REGISTERED PR WATCHER'S WAKE, exactly as the scheduler composes and delivers it: the news, frizz's
 // own agent-facing trailer, the clock line, the delivery token. The trailer is the one the operator saw
-// in full on 2026-09-04 — "why am I still seeing shit like this? This should just never show up" —
-// because the tab rendering it was an hour older than the state line it could not parse, so the delivery
+// in full on 2026-09-04. The tab was older than the state line it could not parse, so the delivery
 // fell through the chat's parsers to the verbatim card and printed the boilerplate.
 //
 // The chat's parsers are not the defence, because the browser is the half that is routinely behind. THIS

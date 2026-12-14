@@ -246,8 +246,8 @@ function WatchedRef({ watch }: { watch: { ref: string; url: string | null } }) {
 //
 // IT WAS THREE LINES UNTIL 2026-08-14 — a prose verdict ("All checks have passed"), the same verdict as
 // counts ("— 7 successful"), and a merge sentence under it ("This branch has no conflicts with the base
-// branch") — and four PRs then filled eleven lines with three ways of saying green (maintainer: "this
-// looks busy and shitty"). Each fact now appears exactly once, in its shortest true form:
+// branch") — and four PRs then filled eleven lines with three ways of saying green. Each fact now
+// appears exactly once, in its shortest true form:
 //   • the GLYPH carries the verdict, so the words carry only what the glyph cannot: the numbers.
 //   • the counts drop the prose headline that restated them.
 //   • the merge verdict joins the same line, and only when it is not already implied (below).
@@ -517,8 +517,7 @@ function Chevron({ expanded }: { expanded?: boolean }) {
   //
   //   BEFORE, at `-mr-0.5` and the row's shared `gap-x-2.5`:
   //     ink to the card's content edge  3.88px   — while the mark on the left sits flush at 0
-  //     status ink → chevron ink       14.88px   — wider than the 13.00px that got "fix the fucking
-  //                                                optical spacing on that chevron" (FRIZZ.md)
+  //     status ink → chevron ink       14.88px   — wider than the 13.00px measured before the spacing fix
   //   AFTER, with these two:            1.88px and  7.88px — identical in BOTH fonts, which is the point
   //                                     of setting them in px against an ink measurement rather than in
   //                                     em against a cap height that moves.
@@ -1099,9 +1098,7 @@ export function ChildThreadRow({ child, now }: { child: ThreadView; now: number 
 // follow-up the human typed while the worker was still working, or after a wake, until the worker rests
 // again. The fence card used to print the fence's machinery there instead, one muted line of
 // runtime ids ("shell b7w140a81   for 45m"), and the maintainer kept meeting it on SHELL waits precisely
-// because a shell wait is the one that resumes mid-turn — a PR fence at least carried its ref as a link
-// (2026-08-27: "for shells, I keep on seeing this fucking disgusting thing … I feel like we've had many
-// other times where I see it render a shell waiter much nicer than this").
+// because a shell wait is the one that resumes mid-turn — a PR fence at least carried its ref as a link.
 //
 // THE FENCE'S OWN `shells:` ARE ROWED HERE, off `hints`, and not only off `thread.watches`. The board
 // synthesizes a shell row from the fence only while that fence is the worker's last word
@@ -1109,8 +1106,7 @@ export function ChildThreadRow({ child, now }: { child: ThreadView; now: number 
 // bumps the thread) — so the day this table moved onto the fence card it was written believing the rows
 // survived the bump, and they did not. A registered PR and an armed timer are rows in their own
 // registries and outlived it; a shell the worker had only DECLARED vanished from the card the moment the
-// human replied, while the shell kept running (maintainer 2026-08-28, with the screenshots: "it hides
-// one of the rows, one of the three specifically. It hides the background shell for some reason"). A
+// human replied, while the shell kept running. A
 // hint is resolved against the thread's live shells exactly as the board resolves it — a name matching
 // nothing running is not a wait and gets no row — so the fence card cannot claim a shell that finished.
 // (A `notAfter` instant cut the rows to what was live at a rest the thread had run past, for the card
@@ -1334,9 +1330,7 @@ export const BG_SNOOZE_EXPLAINER = "Hides card until new activity is detected"
  *  worker that writes a good ```awaiting fence — every name still resolving to something live — is
  *  EXCUSED from the queue outright (server/board.deriveNeedsYou → hasDeclaredBackgroundPark), so the one
  *  surface carrying the control was the one surface that thread never appeared on. The better the fence,
- *  the more certainly the human lost the button, which is exactly backwards (maintainer 2026-08-31:
- *  "Why is there no fucking snooze button?!?!?! There are very few cases where an awaiting block should
- *  lock a snooze button").
+ *  the more certainly the human lost the button, which is exactly backwards.
  *
  *  So the card carries its own verb instead of waiting to be handed one, and the fence can no longer
  *  take it away. The drawer does not blank on the click, which is what the original ruling was protecting
@@ -1434,11 +1428,10 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
    *  ONE CARD, EVERY RUNTIME. An awaiting card used to render two entirely different ways depending on
    *  whether its thread was resting or running: this card at rest, and a second card in ChatView with
    *  its own heading rule, its own glyph rule, its own prose fallback and its own PR chips — so steering
-   *  a worker with a follow-up re-drew the card in a different shape (maintainer 2026-09-04: "I'll steer
-   *  an agent with a new message, and it'll re-render the awaiting card in a totally different fucking
-   *  way. This doesn't make any sense at all"). The fence a bumped thread rested on is not on the board
-   *  any more — the tailer clears `lastFence` on the very user record that bumps it — so the caller that
-   *  parsed it out of the message hands it in here instead of a second renderer growing around it. */
+   *  a worker with a follow-up re-drew the card in a different shape. The fence a bumped thread rested
+   *  on is not on the board any more — the tailer clears `lastFence` on the very user record that
+   *  bumps it — so the caller that parsed it out of the message hands it in here instead of a second
+   *  renderer growing around it. */
   fence?: { body: string; hints: readonly AwaitingHint[] }
   /** THE HANDOFF A TITLE-ONLY RE-REST STANDS ON (2026-12-02, lib/restatedFences restingCardFence): the body of
    *  the kept sign-off whose title the resting fence repeats with no words of its own. The card opens on it
@@ -1477,11 +1470,10 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // own (lib/awaitingPresentation carriesOwedSteps): the same live list, under the work this rest names.
   // Only on the card that states the rest, since a fence handed in is an earlier one.
   const carried = thread !== undefined && fence === undefined && steps.length === 0 && carriesOwedSteps(thread)
-  // A SETTLED STEPS CARD WITH NO INTERACTIVE CONTROLS LEFT stops claiming "Awaiting human" (2026-12-10,
-  // maintainer: "This is not an interactive element. I think it's already been dismissed. But if that's the
-  // case, then why does it look so fucking interactive?"). Completed steps take Check + "Completed" (as an
-  // answered question takes Check + "Answered"); retired or moved-below unchecked steps step back to the
-  // same `opacity-60` ClosedQuestionCard wears, with dashed unfilled boxes.
+  // A SETTLED STEPS CARD WITH NO INTERACTIVE CONTROLS LEFT stops claiming "Awaiting human". Completed
+  // steps take Check + "Completed" (as an answered question takes Check + "Answered"); retired or
+  // moved-below unchecked steps step back to the same `opacity-60` ClosedQuestionCard wears, with
+  // dashed unfilled boxes.
   const stepsState = steps.length === 0 || stepsLive || carried ? "live" : settledSteps.status
   const stepsDimmed = stepsState === "closed" || stepsState === "carried"
   const cardIcon = stepsState === "completed"
@@ -1514,10 +1506,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // child pushes no delta). One clock read for the whole card rather than one per row.
   const now = useNowMs()
   // A STEPS CARD LISTS NO WORK — no rows, no PR refs, no sentence counting them — so nothing stands
-  // between the reader and the checklist (maintainer 2026-10-15: "you don't need to show all the other shit that
-  // it's awaiting. It's already visible above the prompt box … All that really matters is what the human
-  // is supposed to do next. it's also weird that the to-do item is separated from the 'I have completed
-  // this' checkbox by a bunch of shit"). The line of counts over the prompt box carries every kind these
+  // between the reader and the checklist. The line of counts over the prompt box carries every kind these
   // rows did (lib/queueOpsCounts), and the full-screen rail lists them all; a question rest leaves its
   // work to the same places (awaitingDefersToQuestions).
   // Nor does the owed list drawn alone (`owedOnly`): the thread's work is wherever its rest left it.
@@ -1649,7 +1638,7 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
 
           AND IT ONLY SURVIVES WHEN THERE ARE NO ROWS AT ALL, which since 2026-08-15 means almost never:
           every kind the card can be waiting on now has a row that names it, and a sentence counting the
-          same things above them is one fact written twice ("this looks busy and shitty"). It stays as
+          same things above them is one fact written twice. It stays as
           the honest fallback for the one reachable gap — a declared wait whose rows all failed to
           resolve — because a card with a heading and nothing under it says less than a sentence. */}
       {listsWork && groups.length === 0 && hasUnrowedWork(work) && (

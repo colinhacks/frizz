@@ -807,8 +807,7 @@ test("prose that merely mentions a PR is not a state wake", () => {
 // RECOGNIZED, and the browser is the half that routinely cannot. A tab is a build behind whenever frizz
 // restarts under it, so the first delivery in a shape its bundle predates falls through to the verbatim
 // card and prints "(Registered PR watcher — STILL ARMED … drop it with `mcp__frizz__watch_pr`)" at the
-// operator. That is exactly what happened to a conflict wake an hour after the state line shipped
-// (maintainer 2026-09-04: "why am I still seeing shit like this? This should just never show up").
+// operator. That is exactly what happened to a conflict wake an hour after the state line shipped.
 //
 // So the trailer comes off in the DISPLAY PROJECTION, on the side that composed it and can never be a
 // build behind itself — which makes the leak impossible for a tab of any age, and for wake shapes not

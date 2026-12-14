@@ -1066,8 +1066,7 @@ function GithubSteerDivider({ steer, text, sourceId, at }: { steer: GithubWakeSt
   // a wake is news by definition — which leaves `Review comment #587`, the kind and the PR.
   const from = !backlog && only?.actor && title.endsWith(` from @${only.actor}`) ? ` from @${only.actor}` : ""
   const fresh = !backlog && title.startsWith("New ") ? "New " : ""
-  // ONE CASE TREATMENT ON THE LINE, and that is the whole fix (maintainer 2026-08-13: "the rendering on
-  // '2 new items …' Looks fucking insane because it's mixing small caps with regular font").
+  // ONE CASE TREATMENT ON THE LINE, and that is the whole fix.
   //
   // The label used to escape three of its own runs back to ordinary case with `WAKE_DIVIDER_IDENT` — the
   // login, the ref and the age — on the reasoning that a GitHub token is something you match by eye and

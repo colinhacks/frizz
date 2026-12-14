@@ -3,7 +3,7 @@
 // THE HOVER. Every message carries its instant as a native tooltip, `Today at 8:33 AM`, on every
 // surface that draws one (ChatView's Message). Native because a `title` is drawn by the browser above
 // the page, so it can never sit on top of the next bubble — the defect that retired the last hover
-// reading (2026-10-09: "These fucking time stamps are overlapping with the message blocks").
+// reading.
 //
 // THE ONE READING ON SCREEN. A rest the human came back to after a long wait: the "Agent rested" hairline
 // above their reply becomes `Today · 8:33 AM`, the instant they replied. That seam is the only place a
@@ -12,9 +12,7 @@
 //
 // Both replaced TIME BREAKS (2026-10-09 → 2026-10-19): a centred `Today 10:51 AM` line at the top of every
 // surface and after every 20m pause, which put two time readings at that seam — "Agent rested · 3d ago"
-// and the break under it — and one on every other pause (maintainer 2026-10-19: "i hate the date/time
-// readouts so much … if there's a big gap between an agent pause and the next steer, we should use a
-// hairline instead that says TODAY · 8:35AM … instead of the agent rested thing").
+// and the break under it — and one on every other pause.
 
 /** A wait at least this long between a rest and the human's reply dates the reply. */
 export const REST_GAP_MS = 20 * 60_000

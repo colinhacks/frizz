@@ -2,10 +2,8 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { childOpDismisser } from "./dismissChildOp.ts"
 
-// WHO GETS THE ×. The maintainer's ruling, twice over on 2026-07-30: first the × had to actually kill
-// ("The fucking X button didn't actually kill the sub-agent"), then — when a background shell's × still
-// cleared the row and admitted in a toast that the work was probably still going — it had to stop being
-// offered at all where it cannot deliver: "We shouldn't show the X if it doesn't fucking work."
+// WHO GETS THE ×. Clearing a row while the shell keeps running is not a stop. Only show the control
+// where it can perform the action.
 //
 // So these pin the ABSENCE cases as hard as the presence ones. A missing × is the feature.
 

@@ -571,8 +571,7 @@ An immutable artifact is the default. --dev is the only explicit unsafe source w
  *
  * A FOLDER FRIZZ ALREADY KNOWS OPENS ITS BOARD. ANYTHING ELSE OPENS THE DASHBOARD. One server serves
  * every project on the machine, so the command starts Frizz; it does not pick a project, and it never
- * makes one. Projects are added on the dashboard (maintainer 2026-10-10: "If the folder that you run
- * it in is not a pre-existing Frizz project, it should just bring you to the root of the dashboard").
+ * makes one. Projects are added on the dashboard.
  *
  * It was the other way round twice. Running the command ADOPTED the directory until 2026-08-06, which
  * minted a project in $HOME, inside Frizz's own `~/.frizz` state root. Then a repository was adopted
@@ -594,8 +593,7 @@ An immutable artifact is the default. --dev is the only explicit unsafe source w
  * It was the most recently opened project until 2026-10-11, and that tied a running board to a
  * folder nobody had launched it from: `npx frizz` typed in $HOME was hosted on `~/Documents/scratch`,
  * the folder was deleted a day later, and the board could no longer update or restart — the server
- * refuses to boot without its host folder (maintainer: "Why can't we just start it from wherever
- * they run the fucking command?").
+ * refuses to boot without its host folder.
  */
 export type LaunchIntent =
   | { kind: "open"; workspace: Workspace }

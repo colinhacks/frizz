@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Seed an adhoc stack with the shape the stretch fold exists for (web lib/stretchFolds; maintainer
-// 2026-11-11, of a reylo thread on 0.15.51: "There is so much shit being rendered … above the sign-off
-// message. So many rounds that weren't collapsed").
+// Seed an adhoc stack with the shape the stretch fold exists for (web lib/stretchFolds).
 //
 //   • fold-reylo     — the human's ask, a long run of narration between tool calls with a quiet park and a
 //                      background run's return in the middle, a sign-off that asks a question, then a CI wake
@@ -23,8 +21,7 @@
 //                      Expect: the first sign-off folded with the work, the second in view.
 //   • fold-afterword — a write-up, one more command, and a one-line afterword ("The test stacks are
 //                      removed."). Expect: the write-up and the afterword both in view.
-//   • fold-picture   — a ```lightbox gallery posted mid-work, between tool calls and before the sign-off
-//                      (2026-11-17: "never collapse any message containing screenshots"). Expect: the lead, a
+//   • fold-picture   — a ```lightbox gallery posted mid-work, between tool calls and before the sign-off. Expect: the lead, a
 //                      hairline, the gallery's message whole, a hairline, the sign-off.
 //
 // Every wake is the text Frizz really delivers, built by the server's own builders, so each draws the

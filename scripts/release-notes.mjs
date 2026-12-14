@@ -7,8 +7,7 @@
 //   nub scripts/release-notes.mjs frizz-server 0.15.28 > notes.md
 //   nub scripts/release-notes.mjs frizz 0.13.14 --to release > notes.md   before npm serves it
 //
-// WHY (maintainer 2026-10-16, of 0.15.28's two hand-written bullets: "Your release notes were absolutely
-// fucking terrible. They don't link to the relevant commits or PRs, do they?"). Every item links its
+// WHY. Every item links its
 // commit and, when it came through one, its pull request and author; the full commit list rides
 // collapsed under them; a compare link closes the notes. That is the shape GitHub's own generated notes
 // and Keep a Changelog share. GitHub's generator itself cannot be used: it lists merged PRs, and most

@@ -332,8 +332,7 @@ export async function handleClaim(body: unknown, deps: ClaimDeps): Promise<Claim
   // above instead, so any name gives way to a RANDOM one, and a random name gives way to a custom one.
   // There is no way to release a name from the R pane, so refusing either would strand the board for
   // the old name's 30-day lease: Off forgets the name on the machine, and picking a frizz.sh subdomain
-  // again asked for a fresh random name and was refused (maintainer, 2026-11-10: "This should not be
-  // fucking possible").
+  // again asked for a fresh random name and was refused.
   //
   // The old name is NOT released, only stepped off: its row keeps this key until its lease lapses
   // (the board no longer renews it), exactly as if the board had moved away without claiming. Freeing it

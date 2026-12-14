@@ -73,8 +73,6 @@ test("a steps card's checklist stages an answer the prompt box sends", {
     assert.deepEqual(untitled, { kind: "Awaiting human", title: false }, "the kind line already says what the card is for")
 
     // ---- a steps card lists none of the thread's live work; the counts over the prompt box do ----
-    // (maintainer 2026-10-15: "you don't need to show all the other shit that it's awaiting … it's also
-    // weird that the to-do item is separated from the 'I have completed this' checkbox by a bunch of shit")
     await page.goto(`${baseUrl}/awaiting-bg-fixture.html?steps=titled&all=1`, { waitUntil: "networkidle0" })
     await page.waitForSelector(`${CARD} [data-awaiting-steps] li`)
     const busy = await page.$eval(CARD, (el) => ({

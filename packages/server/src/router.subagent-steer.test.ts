@@ -467,12 +467,11 @@ test("subAgentStop refuses runtimes without a real provider stop path", async ()
 
 // ── THE × ON A CHILD ROW (stopBackgroundOp) ─────────────────────────────────────────────────────
 //
-// The × used to ONLY retire tracking, which is what the maintainer hit (2026-07-30): "The fucking X
-// button didn't actually kill the sub-agent. it removed it from my UI, but then I click on the title
-// and it's still running." These pin the three branches that make the control honest again — a real
-// stop where one exists, no silent retire when the stop failed, and a stated REASON when the runtime
-// has no stop at all. The reason matters as much as the kill: a row that vanishes while the work
-// keeps burning tokens is the bug, whether or not frizz could have prevented it.
+// The × used to ONLY retire tracking, which is what the maintainer hit (2026-07-30). These pin the
+// three branches that make the control honest again — a real stop where one exists, no silent retire
+// when the stop failed, and a stated REASON when the runtime has no stop at all. The reason matters as
+// much as the kill: a row that vanishes while the work keeps burning tokens is the bug, whether or not
+// frizz could have prevented it.
 
 test("the × STOPS a broker-backed child for real, then retires the row", async () => {
   const h = harness(() => RUNNING_DIRECT)

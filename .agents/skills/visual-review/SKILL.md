@@ -209,8 +209,7 @@ tell you which.
 
 Measured 2026-07-30 on the queue card's liveness dots: the bright dot is a 6px circle plus a
 `box-shadow: 0 0 0 1px` halo = **8.0px of painted ink**; the quiet "alive but idle" dot was a bare 6px
-circle = **6.0px**. Every box reading said "both 6px, identical"; the maintainer said *"I don't
-understand why the blue dot is so small."* The halo was a third of the mark's width.
+circle = **6.0px**. Every box reading said "both 6px, identical". The halo was a third of the mark's width.
 
 When marks that should match still look mismatched and geometry says they agree, measure the PIXELS:
 

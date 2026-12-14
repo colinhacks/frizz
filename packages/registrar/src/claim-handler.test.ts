@@ -489,7 +489,7 @@ test("releasing a lapsed name leaves an account's index alone once it points at 
 test("any name gives way to a new random one on the same key, and stays the key's until it lapses", async () => {
   // Off forgets the name on the machine and nothing in the R pane releases it, so picking a frizz.sh
   // subdomain again claims a fresh random name with the same key. Refusing it stranded the board for
-  // the old name's 30-day lease (maintainer, 2026-11-10: "This should not be fucking possible").
+  // the old name's 30-day lease.
   for (const relay of [false, true]) {
     const st = fakeStore()
     const d = deps({ ...(relay ? { api: undefined } : { api: fakeCloudflare().api }), store: st.store })

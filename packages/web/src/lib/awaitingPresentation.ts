@@ -152,12 +152,12 @@ const HOVER_PROSE_MAX = 240
  *
  *  Workers write it lowercase, and that is frizz's own doing — the shipped contract's example read
  *  `reason: what you are waiting for, in one line`, so a fence arrived as a fragment and rendered as one
- *  ("At rest — waiting on acme/app#391" over "the tap submission is queued…", maintainer 2026-08-19:
- *  "why is that second sentence fucking lowercase?"). The example now models a sentence, but a worker's
- *  contract is FROZEN INTO ITS SYSTEM PROMPT AT DISPATCH: every session already running keeps writing
- *  the old shape, so the presentation has to carry it and always will. (`reason:` as a KEY is retired —
- *  2026-08-24 — but the handoff it carried simply moved below the `---`, and it arrives just as lowercase
- *  from a frozen contract, so this is unchanged by the cutover.)
+ *  ("At rest — waiting on acme/app#391" over "the tap submission is queued…"). The example now models
+ *  a sentence, but a worker's contract is FROZEN INTO ITS SYSTEM PROMPT AT DISPATCH: every session
+ *  already running keeps writing the old shape, so the presentation has to carry it and always will.
+ *  (`reason:` as a KEY is retired — 2026-08-24 — but the handoff it carried simply moved below the
+ *  `---`, and it arrives just as lowercase from a frozen contract, so this is unchanged by the
+ *  cutover.)
  *
  *  It only ever touches the FIRST LETTER, and not when the first word is code — an identifier
  *  (`awaitingFragments`), a path (`packages/web`), a ref (`v2.1`, `#391`) or a lowercase-by-name tool
@@ -180,7 +180,7 @@ const LOWERCASE_BY_NAME = new Set(["npm", "npx", "pnpm", "nub", "nubx", "gh", "g
 // line the parser did NOT recognise — a worker still writing the deleted `watch:`, or a typo. (The live
 // keys are the plural YAML sequences of 2026-08-24: `shells:`/`agents:`/`timers:`/`prs:` plus `for:`.)
 // Joining that into the card's sentence printed raw fence syntax at the human: "watch: bvg44v4ij — CI on
-// #1227 is running…" (maintainer 2026-08-16: "why the fuck is the awaiting block looking like this?").
+// #1227 is running…".
 // It is not prose, it is a malformed declaration — the worker gets BUMPED for it (scheduler SOURCE 12),
 // which is where that belongs, and the card says what it can rather than showing the machinery.
 //
@@ -192,9 +192,7 @@ export function awaitingProseBlock(body: string | undefined): string | null {
   return body ? stripFenceSyntax(body) || null : null
 }
 
-/** RAW FENCE SYNTAX MUST NEVER REACH THE READER (maintainer 2026-08-16, with a screenshot of a card
- *  reading "watch: bvg44v4ij / for: 40m / reason: CI on #1227 is running…" — "why the fuck is the
- *  awaiting block looking like this?").
+/** RAW FENCE SYNTAX MUST NEVER REACH THE READER.
  *
  *  A line the parser refused lands in the BODY, which is exactly right for the WORKER — it has to see
  *  what frizz ignored — and exactly wrong for the human, who is being shown machinery. Until 2026-08-24
@@ -242,13 +240,11 @@ const COUNTED_KINDS = Object.entries(WAIT_CLAUSE_WORDS).flatMap(([kind, words]) 
 
 /** WHAT THIS THREAD IS WAITING ON, as a CLAUSE — the middle of a sentence the row's popover finishes.
  *
- *  The rail's rows carry a TITLE and nothing else (maintainer 2026-08-19: "there should never ever be
- *  any fucking thing in the sidebar except for the fucking title"), so every fence detail that used to
+ *  The rail's rows carry a TITLE and nothing else, so every fence detail that used to
  *  ride a subtitle moved into the row's popover — and it has to READ there, not merely be present. The
  *  first cut printed one fragment per hint kind, stacked ("Watching acme/app#391 — new activity wakes
  *  it" over "Waiting on a background shell" over the reason), which is a machine dumping its record
- *  rather than a sentence telling you anything (maintainer, same day: "that popover text looks fucking
- *  terrible").
+ *  rather than a sentence telling you anything.
  *
  *  So: ONE verb over ONE list. "waiting on" is what a person actually says about all of it — a PR, a
  *  shell, a child, a clock — and a single conjoined list is what makes four facts read as one thought.

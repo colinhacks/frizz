@@ -40,9 +40,9 @@ export function dismissChildOp(slug: string, id: string, kind: "AGENT" | "SHELL"
 }
 
 // WHICH rows may carry the ×, on every surface. Three independent reasons to withhold it, and the
-// governing rule is the maintainer's (2026-07-30): "We shouldn't show the X if it doesn't fucking
-// work." They hit it on a background SHELL, whose × cleared the row and then admitted in a toast that
-// the work was probably still going — a control that lies about what it did.
+// rule is simple: hide the control if it cannot do what it promises. A shell’s × once cleared the row
+// and then admitted in a toast that the work was probably still going — a control that lies about what
+// it did.
 //
 //  1. NO ID / A DESCENDANT. Retiring acts on a tracked op BY ITS DISPATCH ID, and a descendant's
 //     dispatch lives in an ANCESTOR's transcript — this thread never tracked it, so the call would be

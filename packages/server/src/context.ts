@@ -1123,8 +1123,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
           // So retire the row the instant the daemon says it threw the message away. Clicking the bubble
           // could not do it: unqueue asks the CURRENT daemon to cancel the id, and the daemon that
           // refused it is by then dead, so the answer is `false` and the operator gets "Too late — that
-          // message has already left the queue", which is exactly backwards (maintainer 2026-08-05: "If
-          // they've been dequeued and swallowed, then they shouldn't be showing up in the fucking UI").
+          // message has already left the queue", which is exactly backwards.
           //
           // …and retiring it must not make the message VANISH, which is what this did until 2026-10-01: it
           // tombstoned the row (`cancelled`), the state for an operator's deliberate unqueue, which keeps the

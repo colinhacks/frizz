@@ -452,7 +452,7 @@ test("tail-cache: an entry written before the project was renamed still hydrates
 //
 // On the live board that was `i-want-a-way-to-run`: frozen at 2026-08-19 for five days while its
 // worker kept answering into a transcript 1.36 MB further on, including a follow-up the operator sent
-// and watched go nowhere (maintainer 2026-08-24: "it fucking frozen again"). Two mechanisms each
+// and watched go nowhere. Two mechanisms each
 // correct alone — a widening that accepts the entry ON THE PROMISE that path round-trips, and a
 // restore list that guarantees it does not.
 test("tail-cache: a hydrated pre-rename entry keeps READING the bucket the file is really in", () => {

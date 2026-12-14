@@ -22,8 +22,7 @@ import { showsSnoozeCard } from "./SnoozeCard.tsx"
 // a quiet meta line for that rung and a card's STEP for every other). Six hand-mirrored copies of one
 // ladder, and the rung order repeated inside four of them.
 //
-// That is the awaiting card's own bug (2026-09-04: "it'll re-render the awaiting card in a totally
-// different fucking way") one level up: the SAME slot, drawn by more than one piece of code, so which
+// That is the awaiting card's own bug one level up: the SAME slot, drawn by more than one piece of code, so which
 // one you get depends on the thread's state rather than on anything the reader did. Nothing had drifted
 // yet — the copies still agreed, rung for rung — but every one of them had to be edited in lockstep
 // forever, and that is not a property to rely on. So the ladder is stated ONCE, here: `runtimeStatusRung`

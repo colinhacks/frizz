@@ -33,11 +33,11 @@ const execFileAsync = promisify(execFile)
 // the refresh and starts nothing, because the CLI makes this same request with this same credential
 // and fails the same way. Until 2026-10-11 all of those fell through to the CLI and nothing
 // remembered that it had failed, so a machine that was not signed in to Claude started a Claude Code
-// process on every refresh attempt, for as long as Frizz ran (maintainer: "That's fucking nuts. We
-// can't do that."). Measured that day: a real signed-out server with an empty board started one every
-// 30s off the heartbeat alone, and with a chip polling every 15s beside it the same reader started
-// 362 in a simulated hour — six a minute. Offline and a dead credential cost the same. The one start
-// that remains is bounded by a persisted backoff — see CLI_BACKOFF_BASE_MS.
+// process on every refresh attempt, for as long as Frizz ran. Measured that day: a real signed-out
+// server with an empty board started one every 30s off the heartbeat alone, and with a chip polling
+// every 15s beside it the same reader started 362 in a simulated hour — six a minute. Offline and a
+// dead credential cost the same. The one start that remains is bounded by a persisted backoff — see
+// CLI_BACKOFF_BASE_MS.
 //
 // (Spawning Claude Code was once the PRIMARY path, and under heavy machine load — worker fleets
 // pushing load-80+ — it reliably exceeded any sane exec timeout: every refresh died and the chip

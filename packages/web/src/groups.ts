@@ -596,8 +596,7 @@ export function sessionIndicatorKind(t: ThreadView): SessionIndicatorKind {
   // KILLED BY A USAGE LIMIT. Its own kind, because its tooltip and its line name the limit and when it
   // resumes, but the stall's mark: the yellow [!] and the same one-click Retry, since both are dead
   // threads (it wore the yellow hourglass from 2026-08-31 until 2026-11-30). It wore the muted Snoozed
-  // hourglass until 2026-08-31 (maintainer: killed threads "showed up and fucking snoozed … they're
-  // not showing up as yellow in the sidebar"). Below isSnoozed so the operator's own wall-clock snooze
+  // hourglass until 2026-08-31. Below isSnoozed so the operator's own wall-clock snooze
   // still parks the row; above the done fence and the background dot, both of which would be a STALE
   // story from before the kill (the fault postdates any fence, and nothing of the thread's is coming
   // back until the window resets). PRESENCE, not `autoResume`: a pause frizz will not resume by itself

@@ -54,9 +54,7 @@ test("prWatchRefs surfaces every watched PR as a link target, in fence order", (
 // is only ever a line the parser did not recognise, and printing that at a human is the bug the tests
 // above now cover.
 
-// RAW FENCE SYNTAX MUST NEVER REACH THE READER (maintainer 2026-08-16, with a screenshot of a card
-// reading "watch: bvg44v4ij / for: 40m / reason: CI on #1227 is running…" — "why the fuck is the
-// awaiting block looking like this? We had a bunch of special rendering here, did we not?").
+// RAW FENCE SYNTAX MUST NEVER REACH THE READER.
 //
 // A fence's frontmatter is structure and nothing else (the live keys are `shells:`/`agents:`/`timers:`/
 // `prs:` plus `for:`, plural YAML since 2026-08-24), so anything left in `body` above the `---` is a line
@@ -214,9 +212,8 @@ test("hintGloss is the phone's one line, and it is the PR ref", () => {
 
 // THE WORKER'S REASON, SET AS A SENTENCE. It stands alone everywhere frizz draws it — its own paragraph
 // under the rail popover's sentence, its own line on the card — and it arrives lowercase because the
-// shipped contract's example was a fragment (maintainer 2026-08-19: "why is that second sentence
-// fucking lowercase?"). The contract now models a sentence; this carries every worker dispatched before
-// it, whose prompt is frozen.
+// shipped contract's example was a fragment. The contract now models a sentence; this carries every
+// worker dispatched before it, whose prompt is frozen.
 test("a lowercase reason is presented as a sentence, and only its first letter is touched", () => {
   assert.equal(
     reasonSentence("the tap submission is queued behind their CI backlog"),

@@ -6038,11 +6038,8 @@ export function FenceCard({ fenceKind, body, hints, pastRest }: { fenceKind: Fen
   // by hand (AwaitingBackgroundCard). It rendered as its own card until 2026-09-04, with its own heading
   // rule, its own glyph rule, its own prose fallback, its own wrap rule and its own PR chips, so the SAME
   // fence drew one shape while the thread rested on it and a visibly different one the moment the human
-  // steered the worker: "I'll steer an agent with a new message, and it'll re-render the awaiting card in
-  // a totally different fucking way. This doesn't make any sense at all." The only thing that may differ
-  // is the SNOOZE, which the card drops itself once there is no rest to park (maintainer, same message:
-  // "you can remove the snooze button and stuff because the interactive elements obviously are no longer
-  // interactive").
+  // steered the worker. The only thing that may differ
+  // is the SNOOZE, which the card drops itself once there is no rest to park.
   //
   // The fence is passed in rather than read off the thread: the board holds `lastFence` only while the
   // fence is the worker's last word, and the two surfaces that reach here are exactly the ones where it
@@ -6217,9 +6214,9 @@ function ContinueNowButton({ slug }: { slug: string }) {
 // Denials only. A refusal is rare, changes what the worker can do, and is worth a card that stays put.
 // Approvals used to render here too, as one quiet line — and that was a mistake: the state behind it
 // never clears, so a single routine `git status` approval pinned itself to the bottom of the thread
-// permanently, reading as a live condition of the thread rather than a thing that happened once
-// (maintainer 2026-08-07: "it's fucking useless"). Nothing was blocked, nobody was waiting, and the
-// line outlived every reason to look at it. The server no longer retains an approval at all.
+// permanently, reading as a live condition of the thread rather than a thing that happened once.
+// Nothing was blocked, nobody was waiting, and the line outlived every reason to look at it. The
+// server no longer retains an approval at all.
 export function PermPolicyDenialCard({ policy, denies }: { policy: NonNullable<ThreadViewData["permPolicy"]>; denies?: number }) {
   const what = [policy.tool, policy.command].filter(Boolean).join(": ")
   return (

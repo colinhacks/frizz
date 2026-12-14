@@ -46,7 +46,7 @@ import { useBackClosesLayer } from "../lib/backDismiss.ts"
 //
 // NO PROVIDER COLUMN. The provider heads its group on a line of its own, and the model names sit at the
 // row's own inset: a 78px column the names aligned past pushed every name, and the levels under it, 108px
-// in (maintainer 2026-12-01: "that huge indentation on the model names … looks like shit").
+// in.
 //
 // A DROPDOWN group (OpenCode, an ACP agent) is ONE row until it is tapped, as on the desktop, where its
 // models sit in a submenu behind a trigger naming the current one (ProfileGridDropdownRow). OpenCode lists
@@ -277,9 +277,8 @@ export function MobileModelSheet({
     // One level is no choice, and none (an ACP agent) is the agent's own: either way, no levels.
     const choosable = option.efforts.length > 1
     // NO "DEFAULT" ROW. An OpenCode or Antigravity model lists "" (its own default) among its levels; here it
-    // is no level checked, which is what it means, and tapping the checked level returns to it (maintainer
-    // 2026-12-01: "why do we have a radio button for default instead of just having it be set to the
-    // fucking default"). A model with no "" keeps one level checked, as a radio group does.
+    // is no level checked, which is what it means, and tapping the checked level returns to it. A
+    // model with no "" keeps one level checked, as a radio group does.
     const levels = option.efforts.filter((level) => level !== "")
     const clears = levels.length < option.efforts.length
     const leavingHere = leaving?.key === `${group.id}\n${option.model}` && !checked ? leaving : undefined

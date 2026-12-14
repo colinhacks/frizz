@@ -145,9 +145,9 @@ export function stepsReport<T extends Pick<HumanTodo, "done" | "staged">>(todos:
 
 /** The reply a send carries: "Done 2 of 3:" over the checklist it reports, every box ticked or not, with
  *  the human's note under it. A report of everything done was the bare word until 2026-11-23, which the
- *  chat could only draw as that word in a bubble, the boxes it answered nowhere in it (maintainer: "it
- *  shows up in the fucking chat as just the word 'done'"). Now every send draws as the card of what it
- *  said (ChatView, AwaitingSteps StepsReportCard), and the worker reads which steps it covers. */
+ *  chat could only draw as that word in a bubble, the boxes it answered nowhere in it. Now every send
+ *  draws as the card of what it said (ChatView, AwaitingSteps StepsReportCard), and the worker reads
+ *  which steps it covers. */
 export function withStepsReport(report: readonly Pick<HumanTodo, "text" | "done">[], note: string): string {
   const done = report.filter((todo) => todo.done).length
   const head = report.length === 0

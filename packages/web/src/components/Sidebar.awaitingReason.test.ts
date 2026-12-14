@@ -7,13 +7,12 @@ import type { ThreadView } from "@frizz/shared"
 import { ThreadRow, awaitingReason, sessionIndicatorFor } from "./Sidebar.tsx"
 import { TooltipProvider } from "./Tooltip.tsx"
 
-// A RAIL ROW IS ITS TITLE, AND EVERYTHING ELSE IS ONE HOVER AWAY (maintainer 2026-08-19: "there should
-// never ever be any fucking thing in the sidebar except for the fucking title"). The row has no
+// A RAIL ROW IS ITS TITLE, AND EVERYTHING ELSE IS ONE HOVER AWAY. The row has no
 // subtitle line in any state — no PR ref, no snooze, no activity gloss — and the indicator's popover is
 // where what frizz knows about the wait now lives.
 //
 // That popover is ONE SENTENCE, not a stack of facts. Its first cut printed a fragment per hint kind,
-// which read as a machine dumping its record (same day: "that popover text looks fucking terrible"), so
+// which read as a machine dumping its record, so
 // the state and the fence's clause are joined the way every other tooltip on this rail already joins
 // them, and only the worker's own handoff prose gets a line of its own.
 //

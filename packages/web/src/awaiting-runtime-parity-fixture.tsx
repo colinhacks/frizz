@@ -11,10 +11,7 @@
 //
 // The two columns must be the SAME CARD, right down to the markup — same heading, same glyph, same prose,
 // same PR chips, same rows. The ONE licensed difference is the Snooze footer, which the right column has
-// no rest to park (maintainer 2026-09-04: "you can remove the snooze button and stuff because the
-// interactive elements obviously are no longer interactive, you should not be changing whether or not you
-// truncate or don't truncate, or changing the rendering of the title or the description or any of that
-// shit"). So the page also DIFFS the two subtrees itself, with the footer band stripped, and prints
+// no rest to park. So the page also DIFFS the two subtrees itself, with the footer band stripped, and prints
 // `identical` or the first divergence — a picture proves the shapes match, the diff proves the markup does.
 //
 //   nubx vite --port 5479 --strictPort      (from packages/web)

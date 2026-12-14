@@ -339,7 +339,7 @@ export function QuestionBody({
           aria-labelledby={html ? questionId : undefined}
           aria-label={html ? undefined : groupLabel}
           // ANSWERED, the picks keep the list they were picked from, marked, rather than turning into plain
-          // lines (maintainer 2026-12-02: "Why the fuck would we render it as plain text?").
+          // lines.
           className="mt-3 flex flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-bg/40 outline-none"
         >
           {parsed.options.map((opt, i) => isPick(i) && optionRow(opt, i))}

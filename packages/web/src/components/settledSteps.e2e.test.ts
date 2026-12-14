@@ -7,14 +7,12 @@ import test from "node:test"
 //   FRIZZ_SETTLED_STEPS_E2E_URL=http://127.0.0.1:5234 nub --test src/components/settledSteps.e2e.test.ts
 const baseUrl = process.env.FRIZZ_SETTLED_STEPS_E2E_URL
 
-// A STEPS CARD OUTLIVES ITS REST (2026-10-08, maintainer: "We need to continue showing the to do
-// instructions even after they are complete & the thread has moved on"). Every other settled ```awaiting
+// A STEPS CARD OUTLIVES ITS REST (2026-10-08). Every other settled ```awaiting
 // fence draws nothing; one that handed the human `steps:` keeps its card, minus the box nobody is waiting
 // on any more. Pinned in the real drawer (settled-steps-fixture.html), whose transcript also holds
 // an earlier settled shell wait — the negative control, which must stay invisible in every state.
 //
-// …AND ITS BOXES SAY WHAT THE REPLY SAID (2026-10-15, maintainer: "we should have something to indicate
-// that the awaiting human block … was, in fact, completed") — inert, as a record, from the frame the
+// …AND ITS BOXES SAY WHAT THE REPLY SAID (2026-10-15) — inert, as a record, from the frame the
 // reply's bubble is drawn. A reply in words ticks nothing.
 
 const CARD = "[data-awaiting-background]"
@@ -198,9 +196,8 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     // PART OF THE LIST reported: the record says which part, and the part still owed is still a box.
     assert.deepEqual((await read("partial")).cards, [{ ...stepsCard, ticks: [true, false], controls: 1, send: false }], "the reported step is the record, the owed one a box")
 
-    // …AND THE REPLY ITSELF draws as the list it reported, not its wire text (2026-11-17, maintainer: "it
-    // comes back looking so shitty"): the count, a box per step in the order sent, and the words typed
-    // under it in a bubble of their own.
+    // …AND THE REPLY ITSELF draws as the list it reported, not its wire text (2026-11-17): the count,
+    // a box per step in the order sent, and the words typed under it in a bubble of their own.
     const reply = async (at: string) => {
       await read(at)
       return page.evaluate(() => {
@@ -218,8 +215,7 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     assert.deepEqual(await reply("partial"), { ...report, note: false })
     assert.deepEqual(await reply("partial&note=1"), { ...report, note: true })
 
-    // …AND SO DOES A REPORT OF EVERYTHING DONE (2026-11-23, maintainer: "when I hit Enter on them, it shows
-    // up in the fucking chat as just the word 'done'"): every box it sent, ticked.
+    // …AND SO DOES A REPORT OF EVERYTHING DONE (2026-11-23): every box it sent, ticked.
     assert.deepEqual(await reply("running"), { title: "Done 2 of 2", steps: STEPS, ticks: [true, true], wire: false, note: false })
     // The word typed alone is the human's own, and stays their bubble — while the card above still reads
     // it as every step done.
@@ -284,8 +280,7 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
     assert.deepEqual(await sent(), [BOTH_DONE], "one reply, the checklist of both")
     await page.setViewport({ width: 900, height: 1000 })
 
-    // RETIRED WITHOUT TICKING (2026-12-10, maintainer: "This is not an interactive element. I think it's
-    // already been dismissed. But if that's the case, then why does it look so fucking interactive?"): the
+    // RETIRED WITHOUT TICKING (2026-12-10): the
     // card dims, stops claiming "Awaiting human", and replaces the filled live checkboxes with dashed unfilled
     // marks over muted text.
     const closed = await read("closed")
@@ -331,12 +326,11 @@ test("a steps card stays in the transcript after its rest, ticked as its reply s
   }
 })
 
-// A BOX CARRIED ONTO A LATER REST STAYS ON ITS CARD WHEN THE REPLY GOES (2026-11-11, maintainer: "I checked
-// all three boxes … It seemed to remove the first item of three from the rendered to-do list, despite the
-// fact that all of them were checked"). The resting card draws the whole list, so a box ticked at the first
-// rest and never sent rides on the second rest's card. Once sent, that card is the record of what its reply
-// said: all three rows, ticked, on the frame the send draws, and after the worker took the reply in
-// mid-turn, under a tool call it made first. The first rest's own card keeps only its own steps.
+// A BOX CARRIED ONTO A LATER REST STAYS ON ITS CARD WHEN THE REPLY GOES (2026-11-11). The resting card
+// draws the whole list, so a box ticked at the first rest and never sent rides on the second rest's
+// card. Once sent, that card is the record of what its reply said: all three rows, ticked, on the
+// frame the send draws, and after the worker took the reply in mid-turn, under a tool call it made
+// first. The first rest's own card keeps only its own steps.
 test("a box carried onto a later rest's card stays on it, ticked, once the reply is sent", {
   skip: !baseUrl,
   timeout: 120_000,

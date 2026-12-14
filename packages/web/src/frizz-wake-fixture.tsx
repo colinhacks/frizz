@@ -268,8 +268,7 @@ ${PR_WATCH_ARMED_TRAILER}`),
   // …AND ITS BODY IS STILL NOT ALLOWED TO CARRY FRIZZ'S TRAILER. This is the leak, reproduced: the
   // fallback is reached exactly when a tab is a build behind the wake it was sent, and a tab is a build
   // behind whenever frizz restarts under it — so this is the ONE branch where the agent-facing
-  // parenthetical ever reached an operator, and it did, an hour after the PR-state line shipped
-  // (maintainer 2026-09-04: "why am I still seeing shit like this? This should just never show up").
+  // parenthetical ever reached an operator, and it did, an hour after the PR-state line shipped.
   // The card below must show the sentence and NOT the trailer under it.
   wake("w15b", `⏰ Frizz has invented a wake shape this build predates.\n\n${PR_WATCH_ARMED_TRAILER}`),
 ]

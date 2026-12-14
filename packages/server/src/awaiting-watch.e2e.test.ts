@@ -317,9 +317,7 @@ test("a poll publishes a reading the BOARD can actually read, and the queue rule
 })
 
 // ---- THE REGISTERED PR WATCHER, over the real scheduler ---------------------------------------------
-// Maintainer 2026-08-14: "We should have a fucking tool for this. The agent should have a tool to
-// register a PR watcher… it should get notified when CI either succeeds or failed and on follow-up
-// reviews and comments."
+// A registered watcher sends CI results, reviews and comments back to the worker.
 //
 // The property that makes this unlike every other source here is that it reports REPEATEDLY: CI goes
 // red, the worker pushes a fix, CI goes green, a reviewer comments — four wakes from ONE registration.

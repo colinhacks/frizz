@@ -16,9 +16,6 @@ disruptive thing you can do here, and it is never necessary — `shot.mjs` does 
 requires without ever drawing a pixel. If you catch yourself about to launch a headful browser, that is
 the bug.
 
-This is not a style note. It was a real, repeated complaint (maintainer 2026-07-28: *"it keeps opening
-tabs in my actual real Chrome"*), and the cause was a skill file recommending the MCP first.
-
 ## NEVER the maintainer's real Chrome — one launcher, one browser
 
 **Every browser you start comes from `launchHeadless()` in `scripts/lib/headless-browser.mjs`.** It launches puppeteer's own `chrome-headless-shell` on a temp profile: no window, no Dock tile, dark by default, and never the installed Google Chrome. `shot.mjs`, the `verify-*` scripts and the e2e tests all go through it. So does a driver you write yourself:
@@ -137,7 +134,7 @@ Measured 2026-10-05 on this machine (Apple M1 Max, Chrome compositing on ANGLE M
 
 ## 4. Putting the shot in the handoff
 
-Show the **decisive** screenshots (not bulk) in a **```lightbox fence** — one absolute path per line, a caption after each — which Frizz draws as a gallery the maintainer opens, zooms into and pages through. It is the ONLY way a picture reaches them: Frizz folds every tool call into a collapsed row, a screenshot you took or Read included, so a shot you only looked at is on nobody's screen (maintainer 2026-10-03: *"No images or screenshots are visible unless you make them visible to the user with the light box"*). A screen recording goes in the same fence — `.mp4`, `.webm` or `.mov` — and plays in the viewer. Markdown `![](…)` still renders, but it is no longer the way to do it; and never `SendUserFile`, which a dispatched worker does not have.
+Show the **decisive** screenshots (not bulk) in a **```lightbox fence** — one absolute path per line, a caption after each — which Frizz draws as a gallery the maintainer opens, zooms into and pages through. It is the ONLY way a picture reaches them: Frizz folds every tool call into a collapsed row, a screenshot you took or Read included, so a shot you only looked at is on nobody's screen. A screen recording goes in the same fence — `.mp4`, `.webm` or `.mov` — and plays in the viewer. Markdown `![](…)` still renders, but it is no longer the way to do it; and never `SendUserFile`, which a dispatched worker does not have.
 
 **Where it goes, and what to shoot.** For a change that can be seen, a before and an after go directly under the verdict line, ahead of the prose: they ARE the explanation. Shoot the before before you edit (or from a baseline worktree on `main`), and the after with the same page, state, viewport and `--clip`, cropped to the region that changed, so the gallery lays them side by side in one row; caption each with what it shows. A full-window shot of a 40px change explains nothing at thumbnail size. Any further shot sits under the paragraph whose claim it backs, never in a pile at the end of the message.
 

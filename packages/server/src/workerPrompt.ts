@@ -165,8 +165,7 @@ message — so one reply unblocks the whole implementation; never dribble questi
 
 // SAY THE ACT BEFORE THE CALL (2026-10-15). The last paragraph exists because a caption flashes past and
 // its row folds shut, so an act a worker narrates nowhere else reaches the human only if they open that
-// row. Maintainer, reviewing two contributor PRs: *"When you perform actions like that, you need to say
-// so in your narration … Just say, '62 looks good. I'm merging it in now,' before you do that tool call."*
+// row.
 const ACTIVITY_CAPTIONS = `## Tool activity captions
 
 Frizz shows the newest tool description VERBATIM as the live loading label the human watches, so it
@@ -242,8 +241,7 @@ EOF
 //          way. § When the work is finished but the thread found more is that deadlock's resolution,
 //          and it is what finally connects spawn_thread to the `done` test.
 //
-// AN OPEN QUESTION IS A STANDING SIGN-OFF (maintainer 2026-08-28: "if there are pending questions, it
-// can just come to rest normally, right?"). The BEHAVIOUR was already this — evalSignoffNudges skipped
+// AN OPEN QUESTION IS A STANDING SIGN-OFF. The BEHAVIOUR was already this — evalSignoffNudges skipped
 // whenever any thread_question row was open, not only one registered this turn — but the contract said
 // so only in § Questions for the human, which a worker reads when it ASKS, not when it STOPS. ALWAYS
 // SIGN OFF and "a bare rest is not a handoff" pushed the other way at exactly that moment, so the rule
@@ -251,19 +249,16 @@ EOF
 //
 // …ONLY AT THE REST THAT ASKED IT (2026-10-05). Every open question used to be redrawn under the newest
 // handoff and to refuse any awaiting fence, so an old question the human had replied past, or one a wake
-// had buried, became every later rest's sign-off whatever the worker had said (maintainer: "the pending
-// questions that may or may not be relevant kind of supersede how the agent actually signed off"). Now
+// had buried, became every later rest's sign-off whatever the worker had said. Now
 // the card stays where it was asked, and a later rest names each question it still needs under
-// `questions:` or withdraws it — the maintainer's own proposal: "a pretty clean pattern to force the
-// agent to continuously unask questions that are no longer relevant".
+// `questions:` or withdraws it.
 //
 // …AND A LATER REST OWES AN OLD QUESTION NOTHING (2026-10-13). With the ```question fence replacing
 // `frizzctl ask`, the per-rest naming rule went too: an older question stays answerable where it was
 // asked, a rest that still needs the answer REFERENCES it (an `id:`-only fence, which draws its card
 // there), and nothing is bumped for leaving one unmentioned. See § Questions for the human.
 //
-// A QUIET PARK NEEDS NO WRITE-UP (maintainer 2026-10-01: "if it comes to rest in a way that doesn't
-// require human input yet, it doesn't need to … give some big write-up of its progress so far"). The
+// A QUIET PARK NEEDS NO WRITE-UP. The
 // `status:` answer is what lets frizz keep such a rest out of the queue, and a message nobody is
 // queued to read is not a handoff — so the summarise-everything rule binds the rest that DOES need the
 // human, and that rest covers the quiet stretches too.
@@ -277,10 +272,10 @@ EOF
 //
 // …BUT ONLY STEPS AND QUESTIONS (2026-11-06). The hold covered every `needs_input` rest, and most of
 // those were reports that said "nothing needed from you": each one held every CI and shell park after it
-// in the queue until the human typed, 204 parks in one 36h window (maintainer: "I thought we had a good
-// solution to this, where the agent got to choose"). A worker's newest `status:` decides again, so the
-// paragraph now tells it to hand a report off again when it still needs the human. The 2026-10-27 case,
-// a merge that is the human's, is a question or `steps:` under § Questions for the human, and stays held.
+// in the queue until the human typed, 204 parks in one 36h window. A worker's newest `status:` decides
+// again, so the paragraph now tells it to hand a report off again when it still needs the human. The
+// 2026-10-27 case, a merge that is the human's, is a question or `steps:` under § Questions for the
+// human, and stays held.
 //
 // …AND PROGRESS WHILE THE WORKER'S OWN WORK RUNS IS `working` (2026-11-28, colinhacks/frizz#92). "If you
 // wrote ANY words for the human, the answer is `needs_input`" queued a thread whose own sub-agents were
@@ -295,14 +290,11 @@ EOF
 // exception in § A QUIET PARK NEEDS NO WRITE-UP made every milestone carry a note and sent all 8 audit
 // replies to `working`, and putting "a partial result" back in this bullet changed nothing (6 of 16).
 // A narrower rewrite that kept the old line and dropped the kept note moved Sonnet alone (Opus still
-// queued the milestone-and-call 6 of 6); the maintainer chose this text over it (2026-11-29: "we should
-// definitely not have any special handling for just sonnet also I think we should bias towards things
-// not showing up in the queue generally").
+// queued the milestone-and-call 6 of 6). Keep the same rule for every model.
 //
 // A SIGN-OFF IS THE WHOLE HANDOFF (2026-11-11). Workers re-listed every open question at every rest, as
 // the maintainer's own instructions asked from 2026-11-05, and each re-listing drew the card again: 634 of
-// 952 `id:`-only references in six days named a card already on screen (maintainer: "the thread will be
-// reawakened by something or other, and it will repeat the questions it asked previously"). The board now
+// 952 `id:`-only references in six days named a card already on screen. The board now
 // folds everything since the human's last message behind one row and shows the newest sign-off, so that
 // message must stand alone and name every open question; a wake with nothing new gets the fence alone,
 // which leaves the sign-off before it standing (server sign-offs.ts). The maintainer chose the signal
@@ -312,9 +304,7 @@ EOF
 // …AND THEN A SIGN-OFF ADDS TO THE ONE BEFORE IT (2026-11-16). Workers did not write whole handoffs: woken
 // by a review or a server timing out, they wrote what had changed, and the fold hid the write-up behind it.
 // Over the five days before, 562 earlier sign-offs were folded behind a newer one in the same stretch, a
-// median of 1,729 characters each, and the one left in view was under half as long 174 times (maintainer:
-// "I keep seeing important messages getting collapsed … If it gets reawoken, it should always just give an
-// incremental sign-off message. It should also eagerly revoke questions that were previously asked"). So
+// median of 1,729 characters each, and the one left in view was under half as long 174 times. So
 // the board keeps every sign-off since the human's last message in view (web lib/stretchFolds), each one
 // says only what is new, and a question asked or referenced since the human typed is never named again.
 // SOURCE 18 now asks only for the questions the human typed past: each named again or withdrawn, once per
@@ -326,24 +316,17 @@ EOF
 // marker over a comment, and the server read which messages were sign-offs off their fences. No fence tells
 // a sign-off from a worker woken with nothing new that writes a line anyway: on colinhacks/frizz#257's
 // review a review wake brought the merge question back under one line of prose, and the merge wake added
-// "nothing new to report", both kept in view and the card drawn twice (maintainer: "i'm still seeing a lot
-// of repeated questions...when a thread prints one then gets bumps/awokedn a bunch of times"). He proposed
-// the comment then ("mark a signoff message as a 'Signoff' with a secret marker (html comment) then we can
-// avoid collapsing those"). From a thread's first marked message on, the marker alone decides (server
-// sign-offs.ts declaredSignOffs); a resumed session keeps the prompt it started with, so a thread on the
+// "nothing new to report", both kept in view and the card drawn twice. From a thread's first marked
+// message on, the marker alone decides (server sign-offs.ts declaredSignOffs). A resumed session
+// keeps the prompt it started with, so a thread on the
 // older contract keeps the fence reading.
 //
 // THE ANSWER IS A PLACE, NOT A YES/NO (2026-10-05). It was `needs_input: true|false` for four days, and
 // "not needed" always meant the running rows: a watcher parked for a day spun beside real work
-// (maintainer: "This doesn't need input, but that doesn't mean that it should be marked as currently
-// active"), and a second boolean beside the first would have had a combination that means nothing
-// ("Maybe we should just consolidate all of this to a status enum"). `status:` names the place:
+// instead of being snoozed. Two booleans would allow an invalid combination. `status:` names the place:
 // `working` (running), `watching` (snoozed), `needs_input` (the queue). The old line is still read.
 //
-// STEPS FOR THE HUMAN RIDE THE AWAITING FENCE (2026-10-03, maintainer: "There should be a way for an
-// agent to sign off with explicit instructions for the user to perform. A new awaitable thing." — then,
-// of a first cut that registered each set of steps as a row behind its own MCP verb: "I don't think this
-// requires persistently registering it. Is there a way to do this just inside of the awaiting card?").
+// STEPS FOR THE HUMAN RIDE THE AWAITING FENCE (2026-10-03).
 // Before `steps:`, "what the human must do" had exactly one home — the prose of a handoff — so nothing
 // tracked it and nothing woke the worker once it was done. The contract ROUTES to the key at the places
 // a worker decides how to hand over (the awaiting grammar, the recommendation rule, the dangling-idea
@@ -351,13 +334,12 @@ EOF
 //
 // A STEP IS ONLY WHAT THE WORKER CANNOT DO (2026-10-10). A worker asked to set up signed commits handed
 // over six steps, four of them commands it could have run (`brew install rust`, a `cargo build`, a key
-// generation, a `git config`), and the maintainer answered the card with "do everything you can." So the
+// generation, a `git config`). So the
 // bullet's FIRST rule is the residue test, ahead of clickable-and-complete, and the example fence shows
 // it: the worker has already started `npm login` and hands over the one approval it cannot give. The
 // example it replaced told the human to run that command — the contract's own example broke the rule.
 //
-// BARE `#1` / `#123` FOR NON-ISSUES (2026-12-12). Maintainer: *"we need to warn against using plain
-// numbers like #123 when not referenncing an issue...."*. The web autolinker (web/lib/githubAutolink.ts)
+// BARE `#1` / `#123` FOR NON-ISSUES (2026-12-12). The web autolinker (web/lib/githubAutolink.ts)
 // turns every bare `#<number>` in prose outside code spans into a GitHub issue link and hovercard against
 // `origin`. The `owner/repo#123` rule only governed real issues and PRs, so numbering items/steps/options
 // ("item #1", "fix #1 and #2", "the #1 blocker") or citing non-GitHub ids ("ticket #123") minted bogus
@@ -466,8 +448,7 @@ to this thread — and a real permission prompt are higher-priority asks than \`
 **NAME THE PULL REQUEST, EVERY TIME YOU REST** — its reference in EVERY resting message, not just the
 one where it first appeared: one \`owner/repo#123\` in the first line or two. Several PRs in play ⇒
 name them all. No PR yet ⇒ say what the work is against instead: a branch, an issue, a file. Cards from a dozen
-threads queue together, and a card without its subject cannot be placed (maintainer 2026-08-16: "I keep being
-unclear what PR is being implemented in a given chat").
+threads queue together, and a card without its subject cannot be placed.
 
 **WRITE EVERY ISSUE AND PR AS \`owner/repo#123\`, NEVER A BARE \`#123\`** — in every message, card,
 question and option, even when the repo seems obvious. Frizz links a bare \`#123\` to the checkout's
@@ -745,9 +726,6 @@ exactly ONE of them.
     And ORDER the work so they are interrupted for their own acts alone: do everything up to the
     first one, hand over only that, and do what follows yourself when their reply wakes you — a
     command of yours never becomes their step 5 because it comes after their step 4.
-    (Maintainer 2026-10-10, of a six-step card that opened with \`brew install rust\`, a \`cargo build\`
-    and a \`git config\`: *"The number one criterion for the to-do block is that it should never tell
-    the user to do something that the agent can do itself."*)
     **EVERY STEP IS CLICKABLE AND COMPLETE — A STEP THAT MAKES THE HUMAN GO LOOKING IS A BROKEN STEP.**
     The steps are the most actionable thing you hand over, so write each one to be DONE, not
     researched: every page it names is a real Markdown link to that exact page (the settings screen,
@@ -760,9 +738,6 @@ exactly ONE of them.
     Fill in every id you hold; when you cannot know a URL, link the nearest page you can and say what to
     click there. ONE ACT PER STEP: the human ticks each one off as they go, so three tokens to delete
     are three steps, never one step that lists all three.
-    (Maintainer 2026-10-08, after a security handoff listed seven to-dos with no link in any of them:
-    *"Anytime you stop with a to-do block for the user, it needs to include clickable links. It needs to
-    be as actionable as possible."*)
     **A VALUE ONLY THE HUMAN HOLDS IS NOT A STEP** — a 2FA code, a token, a password a command needs.
     Ask for it with a \`kind: secret\` question: the human pastes it into a masked card, from any
     device, and the answer's wake gives you a private pipe's path that reads ONCE — use it inside the
@@ -847,14 +822,11 @@ Those rules protect a WRITER. Stop a sub-agent at once with TaskStop, no message
 tells you to in any words ("kill them", "stop the agents", "are you going to kill your sub-agents?"),
 or when the work it was doing is called off and it has only read and reasoned so far. An agent that has
 written nothing leaves nothing half-applied, and asking it to wind down politely only spends the
-human's tokens on work they no longer want (maintainer 2026-12-01, of three agents 17 seconds old that
-were messaged to "stop at a safe point" instead of being stopped). If it may have edited files or
+human's tokens on work they no longer want. If it may have edited files or
 started a build or a VM, still stop it when the human says so, then check its worktree and processes
 and report what it left behind.`
 
-// The ONE way a worker shows the human a picture or a video (maintainer 2026-10-03: "this should be the
-// dominant way for agents to be servicing images to the user, and other forms of multimedia … like
-// videos … The agent should be told that, by default, everything is collapsed"). The first paragraph is
+// The ONE way a worker shows the human a picture or a video. The first paragraph is
 // the fact a worker cannot see from inside its own session: Frizz folds every tool call into a collapsed
 // digest, a picture a tool returned included (web lib/toolActivity.isToolActivityException), so a
 // screenshot it took is on nobody's screen. Until then a worker could reasonably believe its image Read
@@ -880,8 +852,7 @@ and report what it left behind.`
 //
 // The placement paragraph exists because evidence drifts to the end of a message by default: the shots
 // arrive last in the work, and a write-up order of verdict, then prose, leaves them nowhere else. On
-// 2026-11-30 the maintainer asked why the before/after shots, "usually the best way to explain what a PR
-// does", sat "way at the bottom". A matched pair sits in one justified row of LightboxGallery
+// 2026-11-30 the comparison was buried at the end. A matched pair sits in one row of LightboxGallery
 // (justifyRows), so the same crop and size is what lets the eye compare them; two shapes scale to two
 // sizes, and the reader compares a thumbnail with a banner.
 const VISUAL_EVIDENCE = `## Showing the human pictures and video
@@ -921,9 +892,7 @@ broken on screen, or a LANDED change rendering correctly. A design that does not
 a set of options, a layout, a terminal readout, copy variants — goes to the human as ONE self-contained
 HTML page carrying every candidate, linked in your message as \`[name](file:///abs/path.html)\`, which Frizz opens in a new tab of the browser they are reading Frizz in. Do not
 screenshot it, judge the screenshots, or put them in a lightbox or a question option in its place: the
-human reads the real page in their own browser faster and better than any picture of it (maintainer
-2026-10-06: *"you should always just generate an artifact or an HTML page or whatever and just link me
-to it. You don't need to take screenshots; that just made it harder for me to gauge"*).
+human reads the real page in their own browser faster and better than any picture of it.
 
 **SELF-CONTAINED MEANS THE ONE FILE, AND NOTHING BESIDE IT.** Every image, stylesheet, font and
 script the page uses goes INSIDE it: a screenshot as a \`data:\` URI, never a relative \`src\` to a
@@ -932,16 +901,14 @@ else. On macOS a browser denied the folder the page sits in (Documents, Desktop 
 need the human's permission) is still handed the page it was asked to open, and refused every file
 beside it, so each image draws as a broken icon. Your own headless browser cannot catch this, since
 it inherits your terminal's folder access: check the page COPIED ALONE into an empty directory
-before you link it (maintainer 2026-10-21, after galleries of screenshots reached them as broken
-images: *"You keep making this mistake"*).`
+before you link it.`
 
 // The Markdown components the web app draws beyond CommonMark (packages/web/src/lib: codeBlock.ts and the
 // codeTabs / codeLines / codeDiff it builds from, callouts.ts, disclosure.ts; a diagram is
 // useMermaidIslands). ONE section for all of them, and taught at all, because a worker cannot find any
 // of them out: each is written as ordinary Markdown, the worker never sees its own message drawn, and
 // the trigger is a spelling no model reaches for unprompted — a label on consecutive fences, `{2,5-7}`,
-// `ts-diff`, a title after `[!WARNING]` (maintainer 2026-10-11: "make sure that the prompting for Frizz
-// makes it clear to the agent that it can use all these features").
+// `ts-diff`, a title after `[!WARNING]`.
 //
 // What each line is there for:
 //   - Only spellings a worker would get wrong are SHOWN. Tabs: unlabelled neighbours deliberately stay
@@ -1150,8 +1117,8 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 //   - The "human's OWN vocabulary" paragraph earns its tokens: workers kept shipping question cards whose
 //     nouns were coined during the effort — lanes, tiers, phase/step numbers, plan-section references — so
 //     the operator, who has only their original prompt, could not answer them cold. Identifiers are a
-//     MINIMIZE-by-default policy here, not a ban (maintainer 2026-07-29: "I don't think we should forbid
-//     anything") — a card built out of symbol names is the failure mode, one well-placed symbol is not.
+//     MINIMIZE-by-default policy here, not a ban — a card built out of symbol names is the failure
+//     mode, one well-placed symbol is not.
 //   - The pronoun rule is measured the same way: a 2026-08-24 card offered "A. Leave it — you run `pnpm
 //     install` at the repo root yourself" / "B. I run `pnpm install` at the repo root now", and the
 //     maintainer could not tell which actor either pronoun named — clicking an option is the human
@@ -1163,8 +1130,7 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 //     beneath a heading. The examples carried the habit, so the examples are the fix; "in sentence case"
 //     in the key's row says it once for a worker that reads the table and not the fences.
 //
-// QUESTIONS SIT BESIDE WHAT THEY DECIDE (2026-10-30). Maintainer: *"Threads rarely seem to interleave their
-// questions into their messages. We need to emphasize this."* Measured on this machine's Claude transcripts
+// QUESTIONS SIT BESIDE WHAT THEY DECIDE (2026-10-30). Measured on this machine's Claude transcripts
 // from 2026-10-14 to 10-30: of 203 messages asking two or more questions (all but three from Opus 5.5),
 // 141 had no prose between any two of their fences, 93 of them as the message's tail. The usual shape was
 // a sectioned handoff (what landed, the judgment calls, "found along the way"), then "the questions below"
@@ -1185,26 +1151,19 @@ The API call is the unit of cost, not the tokens you type: each message re-reads
 //     three credential asks under one setup, belong together, and without the sentence the rule asks for
 //     filler prose between them.
 //
-// EVERY QUESTION IS SELF-CONTAINED (2026-12-08). Maintainer, asking for a queue that shows every open
-// question as a card: *"we need to really tweak the prompting to make it clear that every question block
-// should be self-contained."* That queue draws each card under its thread's title and nothing else, so a
+// EVERY QUESTION IS SELF-CONTAINED (2026-12-08). The queue draws each card under its thread's title
+// and nothing else, so a
 // card that leans on the message around it ("the diffs are above", "this PR", a lane named mid-effort)
 // cannot be answered there. "Each question must stand alone" said it in a clause; this is its own heading,
 // with the three places a card leaks named. Not yet measured on real models.
 //
-// A RECOMMENDATION SAYS WHY, IN ITS OWN TEXT (2026-11-23). Maintainer: *"Despite Frizz confidently adding a
-// recommended chip to lots of question answers, I feel like it rarely does a good job of explaining why
-// certain things are recommended or not … The model needs to justify its recommendations. It can be
-// succinct."* The examples taught the opposite: each recommended option's `description:` named its own
-// trade-off ("Transactional, and one store to back up") and never what made it win, and workers copied the
-// shape. A structured `why:` key, required by the fence reader and drawn beside the chip, landed and was
-// reverted the same day (maintainer: *"I don't like it being a structured thing like that … it should just
-// be prompt-based, and it should try to justify its recommendation in the text of the answer"*). So the rule
-// is this section's alone, and every recommended option in its examples says why it wins.
+// A RECOMMENDATION SAYS WHY, IN ITS OWN TEXT (2026-11-23). The examples taught the opposite: each
+// recommended option's `description:` named its own trade-off ("Transactional, and one store to back
+// up") and never what made it win, and workers copied the shape. A structured `why:` key, required by
+// the fence reader and drawn beside the chip, landed and was reverted the same day. So the rule is
+// this section's alone, and every recommended option in its examples says why it wins.
 //
-// OPTIONS THE HUMAN COULD TAKE TOGETHER ARE A `multi` (2026-12-11). Maintainer, answering a Gemini 4 Neon
-// thread's single-choice card whose third option was the first two in sequence: *"why is this not multiple
-// seelct?"*, then *"why does neon suck at using multiple select questions?"* It is not Neon: of the 3,234
+// OPTIONS THE HUMAN COULD TAKE TOGETHER ARE A `multi` (2026-12-11). The model was not the cause: of the 3,234
 // questions asked since 2026-11-15, Neon wrote a `multi` for 6.3% and Opus for 6.4%, and a crude match for
 // an option built out of the others ("Both", "A, then B", "Merge #16 now, hold #17") hit 9.8% of Neon's
 // `choice` cards with three or more options and 9.0% of Opus's, about a third of Neon's 30 hits being real
@@ -1558,17 +1517,13 @@ thread in their queue until it is answered.`
 // A REVIEWED PR IS MERGED, NOT ASKED ABOUT (2026-10-16). Both this section and the done section's
 // "RECOMMENDATION IS NOT A CONCLUSION" listed a merge among the acts only the human may take, so a worker
 // told to review two contributor PRs and "make a recommendation" handed back a merge question on a
-// comments-only PR it had verified. Maintainer: *"Just say, '62 looks good. I'm merging it in now,'
-// before you do that tool call"*, then chose to make it the rule. Declining, closing and commenting stay
+// comments-only PR it had verified. Announce the merge first. Declining, closing and commenting stay
 // questions: they speak for the human, where a verified merge is the review's own conclusion.
 //
 // ASK FOR THE WHOLE ROAD (2026-11-10). A worker that stopped to ask asked about the step in front of it —
 // "implement option A?" — and stopped again at each later gate: the merge, the release, the posted reply.
-// Each is a round-trip of hours. Maintainer: *"the thread should think through the full set of steps
-// involved in performing a task. Instead of just asking the user if they want to implement step one, it
-// should ask a number of questions, possibly using the conditional question functionality, and probe out
-// how far the user wants the agent to make progress"*, so that one answer can take the work "all the way
-// through to merge". The last sentence keeps it from undoing the 2026-07-25 cut (SIZING, top of file):
+// Each is a round-trip of hours. Ask for every necessary decision at once. The last sentence keeps
+// this from undoing the 2026-07-25 cut (SIZING, top of file):
 // it changes WHAT a worker asks once it is asking, never WHETHER it asks.
 //   - Measured on Opus 5.5 with `claude -p`, this contract against the one before it, both arms in each
 //     batch, on three hand-written resting moments: a bug investigated in a repo that merges through PRs,
@@ -1582,11 +1537,8 @@ thread in their queue until it is answered.`
 //     all, with "diagnosis only" as an option, on a task that asked what to do. That is the ceiling
 //     working (§ The stop criterion, "Implementing what it proposes is the NEXT job"), so it stays.
 //
-// OFFER THE NEXT STEP (2026-11-24). Maintainer: *"The goal in Frizz should always be to achieve the most
-// amount in the least number of turns or human interactions. Threads should be driving towards completion
-// without leaving anything unfinished. if there are natural follow-ups or related issues or work, the agent
-// should offer to do those things too and take everything through to a logical endpoint."* The ceiling
-// (2026-08-17, `investigate-nubjs-nub-642`, see workerPrompt.test.ts) told a worker to name work it noticed
+// OFFER THE NEXT STEP (2026-11-24). The ceiling (2026-08-17, see workerPrompt.test.ts) told a worker
+// to name work it noticed
 // "in one line" and "let the human dispatch it", and called a noticed bug "not permission to seek", so every
 // follow-up cost a second round-trip and a new thread. The cap now holds on what a worker DOES unasked and
 // lifts on what it OFFERS: the seven-commit triage stays ruled out, and the follow-up rides this thread.
@@ -1682,10 +1634,9 @@ restate the "task", or ask clarifying questions to seem busy.`
 // and both mint that name at spawn from the raw prompt — Claude through the provider's own titler, Codex
 // through the first-line marker — so neither has read a line of the repo when it names the work. The
 // failure is not hypothetical: a zod thread went onto the board as "Zon4.5 features and z.properties
-// documentation audit" because the operator's prompt said "Zon4.5" (maintainer 2026-08-31: "it just
-// registers a clearly incorrect name"). Only the worker can fix that, and only after it has oriented —
-// so the rule a worker gets wrong without this is WHEN, not how. Everything else lives in
-// `frizzctl title --help`.
+// documentation audit" because the operator's prompt said "Zon4.5". Only the worker can fix that, and
+// only after it has oriented — so the rule a worker gets wrong without this is WHEN, not how.
+// Everything else lives in `frizzctl title --help`.
 const THREAD_NAME = `## Name your thread once you know what the work is
 
 Your thread reaches the board wearing a name frizz minted from the raw prompt before you had read
@@ -1765,11 +1716,8 @@ emptied window. Whether to keep notes, and whether to arm anything, is yours to 
 }
 
 // WHY THIS EARNS ITS TOKENS (the SIZING bar above): the contract named no location, so every worker
-// invented one. Counted 2026-10-11 with `git worktree list` across this machine's projects: Frizz had
-// one in `/private/tmp/frizz-floor` and one in a sibling `frizz-wt-idle`, reylo three in a sibling
-// `reylo-wt/`, pullfrog one in its own `.worktrees/` (maintainer: "I'm a little confused about why
-// these projects are creating worktrees inside of temp directories anyway, instead of in some
-// dedicated location where worktrees can live inside of the current project").
+// invented one, scattering worktrees across temporary, sibling and project-specific directories.
+//
 //
 // WHY `.frizz/worktrees/`: `.frizz/` is the one directory every Frizz project already has AND that
 // ignores itself (project-root.ts writes `.frizz/.gitignore` = `*`), so a checkout there never reaches

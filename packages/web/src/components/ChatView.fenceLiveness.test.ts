@@ -237,10 +237,9 @@ test("every transcript surface cuts staleness at the same index", () => {
 // rather than the tail's resting card. It used to draw a SECOND card there, agreeing with the resting one
 // by hand: its own heading rule ("Awaiting", never "Background shells running"), its own glyph (a radar
 // for a PR wait), its own empty-body placeholder, its own wrap rule, and its own PR chips. So steering a
-// worker re-shaped the card under the human (maintainer 2026-09-04: "I'll steer an agent with a new
-// message, and it'll re-render the awaiting card in a totally different fucking way. This doesn't make
-// any sense at all"). Now there is one component, and the ONLY thing that may vary with the runtime is
-// the Snooze, which that component withholds itself where there is no rest to park.
+// worker re-shaped the card under the human. Now there is one component, and the ONLY thing that may
+// vary with the runtime is the Snooze, which that component withholds itself where there is no rest to
+// park.
 test("the awaiting fence renders the resting card itself, not a second card beside it", () => {
   const card = source.match(/export function FenceCard\([\s\S]*?\n}/)?.[0]
   assert.ok(card, "FenceCard must exist")

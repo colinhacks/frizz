@@ -1,6 +1,6 @@
 # Updating a LIVE worker — finishing option A
 
-Written 2026-08-08, after the singleton broke every non-launching project's frizz MCP tools and the fix could not reach a single already-running worker. Maintainer, the same day: *"The whole fucking point is that my update frizz button is supposed to just update everything. The fact that there are these stateful daemons that are blocking us from properly updating is unfortunate. Is there no more complete solution here?"*
+Written 2026-08-08, after the singleton broke every non-launching project's frizz MCP tools and the fix could not reach a single already-running worker. The update command should also update running workers.
 
 **Partly. Hooks, skills, agents and commands can be updated in a LIVE worker; the MCP servers cannot.** That split is measured, not reasoned — see §0 — and it is the single fact this plan turns on.
 

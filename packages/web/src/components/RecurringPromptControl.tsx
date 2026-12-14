@@ -536,8 +536,7 @@ export function PromptPanel({ thread, armed, close, heading = true }: {
 }) {
   // NO `busy` STATE. Under the old save-on-every-edit regime a busy flag put `disabled` on all four
   // switches for every write, and `disabled:opacity-45` is not transitioned, so each click dropped the
-  // whole panel to 45% and snapped it back tens of milliseconds later (maintainer 2026-08-12: "there is
-  // a terrible render flash everytimem you check one of these fucking toggles"). The controls are
+  // whole panel to 45% and snapped it back tens of milliseconds later. The controls are
   // local-only while the panel is open — the write happens on the way out — so there is nothing to
   // guard: overlapping writes queue, and the second sees "unchanged" and skips itself.
   // WHAT AN UNARMED PANEL OPENS WITH: the standard text, and EVERY TRIGGER OFF. The reason an operator

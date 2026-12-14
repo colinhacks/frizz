@@ -147,8 +147,7 @@ test("every awaiting shape rules its head off from its body", () => {
 // ---- ONE CARD, EVERY RUNTIME (2026-09-04) --------------------------------------------------------
 // The awaiting FENCE used to draw a second card of its own in ChatView whenever the thread was not at
 // rest on it — its own heading rule, its own glyph, its own prose fallback, its own PR chips — so
-// steering a worker re-shaped the card under the human ("I'll steer an agent with a new message, and
-// it'll re-render the awaiting card in a totally different fucking way"). That card is gone; FenceCard
+// steering a worker re-shaped the card under the human. That card is gone; FenceCard
 // renders THIS one, handing in the fence it parsed. What these pin is the two things that made that
 // possible, because both are reachable only from that caller.
 
@@ -515,8 +514,7 @@ test("the snooze renders in the shared footer band, flush with the card's bottom
 
 // THE TABLE AS A PIECE (2026-08-28). The awaiting FENCE card draws it whenever the thread is NOT at rest
 // on its fence — mid-turn on a follow-up, or woken by the shell it named — where it used to print the
-// fence's machinery as one muted line of runtime ids ("shell b7w140a81   for 45m"; maintainer 2026-08-27,
-// with a screenshot: "for shells, I keep on seeing this fucking disgusting thing"). What these pin: the
+// fence's machinery as one muted line of runtime ids ("shell b7w140a81   for 45m"). What these pin: the
 // piece renders the SAME rows off the same thread data the resting card uses, the divider follows the
 // prose flag, and a thread with nothing live draws nothing at all — never a heading over an empty grid,
 // and never the ids.

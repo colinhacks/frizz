@@ -1739,8 +1739,7 @@ export function deriveAwaitingBackground(
   // card is drawn at the bottom of the thread either way, through the transcript's fence block. All the
   // rule still withheld was the card's Snooze, on a thread the question keeps in the queue, while the
   // server already honours that event-snooze ahead of a question (deriveNeedsYou, 2026-10-19). Reported
-  // on a quiet park on a PR and a timer under a question asked one sign-off earlier (maintainer
-  // 2026-11-19: "Why am I not seeing a snooze button on this thread? … It's in my fucking queue").
+  // on a quiet park on a PR and a timer under a question asked one sign-off earlier.
   // The asks below still win: each holds the turn itself, or is a legacy worker's last-message fence.
   if (hasActionableInteraction || tele?.pendingAsk || tele?.pendingQuestion) return false
   // A signal fence — ```done OR ```awaiting — is the worker's OWN explicit statement about why it

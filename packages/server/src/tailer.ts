@@ -4197,9 +4197,8 @@ export function markerDecision(marker: Pick<PermMarker, "decision">): PermDecisi
 // The last policy DENIAL frizz observed for a thread, for display. Only denials appear here: a
 // deferred request is already fully represented by permPrompt ("Needs you"), and an approval is
 // routine — it used to render as a quiet line, which pinned itself to the bottom of the thread
-// forever after one unremarkable command and told the maintainer nothing they wanted
-// (2026-08-07: "it's fucking useless"). `command` is present for Bash only and is display text,
-// not a re-executable string.
+// forever after one unremarkable command and told the maintainer nothing they wanted. `command` is
+// present for Bash only and is display text, not a re-executable string.
 export interface PermPolicyView {
   decision: "deny"
   rule: string
@@ -5516,9 +5515,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // and writes nothing about an allow to the transcript). But this state has no clear: the note it fed
     // sat at the bottom of the thread FOREVER, long after the command it described, naming one
     // arbitrary `git status` as though it were the thread's standing condition. An approval is routine,
-    // it blocks nobody, and the line answered no question anyone was asking (maintainer 2026-08-07:
-    // "This message just showed up randomly, and now it's stuck showing up in the thread forever …
-    // it's fucking useless").
+    // it blocks nobody, and the line answered no question anyone was asking.
     // KNOWN BOUND (documented, not hidden): the hook keeps ONE marker per thread, overwritten by the
     // next request, so this is the LAST denial observed, not a full history. Denials additionally land
     // in the transcript permanently (the model reads the refusal), which is the durable half.

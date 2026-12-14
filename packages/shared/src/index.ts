@@ -421,7 +421,7 @@ export const SubAgentView = z.object({
   // TRANSPORT, which the browser has no honest way to know.
   //
   // It exists because the × that offers to stop a child must not appear on a row where stopping is
-  // impossible (maintainer 2026-07-30: "We shouldn't show the X if it doesn't fucking work"). Only a
+  // impossible. Only a
   // broker-backed Claude thread has a per-child control channel (`Query.stopTask`); a codex thread runs
   // its sub-agents inside its own app-server process, which exposes no such channel.
   // Absent/false on a pre-restart server's snapshot ⇒ the × is simply not offered on a RUNNING row,
@@ -491,7 +491,7 @@ export const BgShellView = z.object({
   //   · the BOARD contributes "this thread has a control channel at all" (broker-backed Claude).
   // Both must hold. The tailer's half is what closes the seconds-long window between a shell's row
   // appearing (at its tool_use) and its task id arriving (at its launch ack), where an × keyed only on
-  // the transport would render and then fail — "We shouldn't show the X if it doesn't fucking work".
+  // the transport would render and then fail.
   //
   // Until 2026-08-01 this field did not exist and no shell could be stopped: the server refused
   // categorically, on the belief that frizz "holds no handle on its process". That was measured wrong —
@@ -4320,11 +4320,11 @@ export const indentAnswerContinuation = (text: string): string => text.replace(/
 /** ONE PICKED OPTION PER LINE, as a checked task-list item, when an answer carries several picks or a
  *  pick and a note. They were joined onto one line until 2026-10-08 (`A, B, C — note`), which the
  *  Answers card could only print as a run-on paragraph — five long labels and the human's note fused
- *  into one wall of text, with nothing saying where a label ended (maintainer: "the answers block to a
- *  multiple selection question look like shit"). A comma cannot be split back out, since a label can
- *  hold one. The `- [x] ` line can: the card draws each as its own checked chip and the note below
- *  them (the web's `splitAnswerPicks`), and the worker reads a checked list as plainly as it read the
- *  commas. A lone pick with no note stays a bare label — a single-select's answer is exactly that. */
+ *  into one wall of text, with nothing saying where a label ended. A comma cannot be split back out,
+ *  since a label can hold one. The `- [x] ` line can: the card draws each as its own checked chip and
+ *  the note below them (the web's `splitAnswerPicks`), and the worker reads a checked list as plainly
+ *  as it read the commas. A lone pick with no note stays a bare label — a single-select's answer is
+ *  exactly that. */
 export const ANSWER_PICK_PREFIX = "- [x] "
 export function answerPicksText(chosen: readonly string[], text: string | undefined): string {
   const note = text?.trim() ?? ""
@@ -4512,8 +4512,7 @@ export function repliesStepsDone(text: string): boolean {
 /** A STEPS REPORT, the reply the to-do list's send composes (web stepsAnswer withStepsReport): "Done 2 of
  *  3:" over its checklist, with whatever the human typed under it as `note`. The bare word is one too: the
  *  human typing that every step is done, and what the send composed when every box was ticked until
- *  2026-11-23, when the chat drew it as nothing but the word (maintainer: "when I hit Enter on them, it
- *  shows up in the fucking chat as just the word 'done'"). Null for anything else. Read on the human's own
+ *  2026-11-23, when the chat drew it as nothing but the word. Null for anything else. Read on the human's own
  *  words (wordsUnderAnswers). `rows` is the checklist, in the order it was sent, and empty for the bare
  *  word; `all` says every step sent is done. */
 export function stepsReportOf(said: string): { all: boolean; rows: { text: string; done: boolean }[]; note: string } | null {
@@ -8302,10 +8301,9 @@ export function splitWakeDeliveries(text: string): string[] {
 // (2026-09-03) until 2026-10-11: the composer lived in the scheduler, where the chat cannot reach it, so
 // the envelope had no parser and fell through `FrizzWake` to the verbatim card — both wakes' agent-facing
 // bodies, in a bordered box, in the human's transcript. It is not a rare shape: a park ending and the
-// shell whose exit ended it are caused by one event, so they are queued together and merged every time
-// (maintainer 2026-10-11, on exactly that pair: "I'm so tired of these unformatted shitty Frizz blocks
-// showing up"). Same rule as every formatter above — the parser has to sit beside it, and only this
-// package is reachable from both sides.
+// shell whose exit ended it are caused by one event, so they are queued together and merged every
+// time. Same rule as every formatter above — the parser has to sit beside it, and only this package is
+// reachable from both sides.
 const MERGED_WAKE_LEAD = /^Frizz held (\d+) wakes for this thread and is delivering them together, oldest first\. Each is under its own heading; read all of them before acting on any\.(?=\n|$)/
 // A section heading, with the blank line the composer always puts on both sides of it.
 const MERGED_WAKE_HEADING = /\n\n### (\d+)\. [^\n]*?(?: — (\d+) identical events)?\n\n/g

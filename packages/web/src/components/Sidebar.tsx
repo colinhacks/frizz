@@ -981,8 +981,7 @@ export const ThreadRow = memo(function ThreadRow({
   const hoverActions = !legacy && (!foreign || canRestart)
   // The queue dot, on every queued row but the one open (see the dot below).
   const showsQueueDot = queueDot && !active
-  // A ROW IS ITS TITLE, AND NOTHING ELSE (maintainer 2026-08-19: "there should never ever be any fucking
-  // thing in the sidebar except for the fucking title"). There is no subtitle line on any row, in any
+  // A ROW IS ITS TITLE, AND NOTHING ELSE. There is no subtitle line on any row, in any
   // state: not the fence's PR ref, not a snooze, not the legacy `.frizz` activity gloss, not a sub-agent
   // count. Every one of them was a second, competing status beside the row's own — the rail is a column
   // of NAMES you scan, and each caption added there made the next one harder to find.
@@ -1000,9 +999,7 @@ export const ThreadRow = memo(function ThreadRow({
   // darker box around the buttons (maintainer 2026-09-03). `pointer-events-none`, so it never shadows a
   // click on the row or its actions; `rounded-md` because the row clips nothing.
   //
-  // THE OPEN ROW'S WASH IS SQUARE ON THE LEFT, and the pane's marker is that edge (maintainer 2026-11-18:
-  // "Why does the left line not just be the border on the kind of area with the slight background? …
-  // We should just remove the border radius in the upper left and bottom left"). Until then the marker
+  // THE OPEN ROW'S WASH IS SQUARE ON THE LEFT, and the pane's marker is that edge. Until then the marker
   // was a rounded 2px bar standing 4px inside a fully rounded wash, a mark of its own beside the row
   // rather than the row's edge. Hovering any other row keeps the rounded wash: only the open row has an
   // edge to draw.
@@ -1024,9 +1021,7 @@ export const ThreadRow = memo(function ThreadRow({
             timer park, and "10 threads are waiting on you" stood over a Queue band of 7. A pinned plain
             report is not queued and stays unmarked (2026-11-09). The accent, because on the rail it
             means "awaiting you" (styles.css).
-            THE OPEN ROW NEVER DRAWS IT (maintainer, the same day: "As soon as you click on a thread, the
-            dot goes away, which means that you should never see the dot and the sort of left yellow
-            border at the same time … it looks like shit when they're both showing").
+            THE OPEN ROW NEVER DRAWS IT.
             EVERY OTHER QUEUED ROW DRAWS IT, read or not. From 2026-11-17 to 2026-12-07 it was UNREAD,
             cleared once the human had opened the rest, so a question read and left standing still counted
             on the project's rail badge with nothing on the shelf saying which row it was (maintainer: "It's
@@ -1349,10 +1344,9 @@ function StatusChip({ status }: { status: string }) {
  *
  *  The rail's rows are TITLE-ONLY (see ThreadRow), so this is the only place the wait is legible, which
  *  means it has to READ rather than merely be complete. The first cut stacked one fragment per hint
- *  kind and the reason under that — four lines of record, no sentence anywhere in it (maintainer
- *  2026-08-19: "that popover text looks fucking terrible"). Now the state and what it is waiting on are
- *  joined into one clause, exactly the shape every other tooltip on this rail already has ("Stalled —
- *  the agent's process exited"):
+ *  kind and the reason under that — four lines of record, no sentence anywhere in it. Now the state
+ *  and what it is waiting on are joined into one clause, exactly the shape every other tooltip on this
+ *  rail already has ("Stalled — the agent's process exited"):
  *
  *      Snoozed until tomorrow at 11:11 AM — waiting on acme/app#391 and a background shell
  *
@@ -1666,7 +1660,7 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
     // KILLED BY A USAGE LIMIT — the stall's yellow [!] (stoppedMark), since both are dead threads
     // carrying the same one-click Retry (offersRetry; maintainer: every yellow row gets the hover Retry).
     // Until 2026-08-31 it wore the MUTED hourglass in the Snoozed band, which read as a calm intentional
-    // park over a whole limit-killed fleet (maintainer: "they showed up and fucking snoozed"), and until
+    // park over a whole limit-killed fleet, and until
     // 2026-11-30 the yellow hourglass. The tip mirrors the drawer's LimitPauseCard word for word, so the
     // rail and the card can never tell two stories about one thread, and it is where the two stops differ.
     const p = t.limitPause
