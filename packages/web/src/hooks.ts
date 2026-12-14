@@ -163,9 +163,7 @@ export function useQueuedThreads(): readonly ThreadView[] {
   return useSyncExternalStore(onStoreChange, queuedThreadsNow)
 }
 
-/** The threads the pane steps through on the page on screen (they drew a queue card each until
- *  2026-11-09): the queue, less a pinned thread's plain report (`boardQueuedThread`), which waits on the
- *  Pinned band on every board and on All projects alike. Stable until the queue moves. */
+/** The pane’s queue after applying the machine’s pin policy. Stable until the queue moves. */
 export function useQueueCards(): readonly ThreadView[] {
   const queuedThreads = useQueuedThreads()
   return useMemo(() => queuedThreads.filter(boardQueuedThread), [queuedThreads])

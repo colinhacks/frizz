@@ -29,7 +29,7 @@ const SETTINGS_KEY = "settings"
  * hypothetical: the first run of this change wrote `notifications: false` into the maintainer's own
  * settings, which would have quietly turned their desktop notifications off.
  */
-const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels"] as const
+const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels", "queuePinnedThreads"] as const
 type MachineSettings = Pick<Settings, (typeof MACHINE_KEYS)[number]>
 const MachineSettingsRecord = Settings.partial()
 
@@ -63,8 +63,19 @@ function pickPresent(partial: Partial<Settings>): Partial<MachineSettings> {
   return out
 }
 
+// A save from any project changes the queue of every open board on this machine.
+const queueListeners = new Set<(home: string, enabled: boolean) => void>()
+export function onQueuePinnedThreads(home: string, apply: (enabled: boolean) => void): () => void {
+  const listener = (where: string, enabled: boolean) => {
+    if (where === home) apply(enabled)
+  }
+  queueListeners.add(listener)
+  return () => { queueListeners.delete(listener) }
+}
+
 export function writeMachineSettings(next: MachineSettings, home: string): void {
   writeMachineConfig(home, SETTINGS_KEY, next)
+  for (const listener of queueListeners) listener(home, next.queuePinnedThreads === true)
 }
 
 export const defaultSettings = (): Settings => ({
@@ -106,6 +117,7 @@ export const defaultSettings = (): Settings => ({
   childThreads: false,
   // An experiment too, off until turned on — see the schema.
   threadLabels: false,
+  queuePinnedThreads: false,
 })
 
 // What a project with no stored `permissionMode` starts in on THIS machine, when that is not the shipped
@@ -139,10 +151,14 @@ export function setSettings(storage: Storage, next: Settings, home: string): Set
   // judged; see launchPrefixSettingsError for why). The schema itself stays a plain
   // string on purpose (see Settings.launchPrefix): a refinement there would also fail the READ, and a
   // read miss resets every setting to its default.
-  const prefixError = launchPrefixSettingsError(validated, getSettings(storage, home))
+  const previous = getSettings(storage, home)
+  validated.queuePinnedThreads ??= previous.queuePinnedThreads
+  const prefixError = launchPrefixSettingsError(validated, previous)
   if (prefixError) throw new Error(prefixError)
   writeMachineSettings(pickMachine(validated), home)
-  storage.setSetting(SETTINGS_KEY, validated)
+  // No legacy project value for this key: a machine reset must not revive another project's last save.
+  const { queuePinnedThreads: _, ...project } = validated
+  storage.setSetting(SETTINGS_KEY, project)
   return validated
 }
 
@@ -158,5 +174,6 @@ export function resetSettings(storage: Storage, home: string): Settings {
   } catch {
     // Nothing to reset, or unreadable — either way defaults are what the caller gets.
   }
+  for (const listener of queueListeners) listener(home, false)
   return machineDefaultSettings(home)
 }

@@ -5,7 +5,7 @@ import type { ProjectCard, ThreadView } from "@frizz/shared"
 import { useBoardThreads } from "../hooks.ts"
 import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered } from "../lib/threadLabels.ts"
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
-import { isPinned } from "../groups.ts"
+import { isPinned, shelfOnly } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
@@ -105,10 +105,9 @@ export function ConsoleSidebar() {
   const order = useMemo(() => projects.map((project) => project.slug), [projects])
   const waiting = consoleCardOrder(consoleQueue(all, direction), group, order)
   const running = consoleRunning(all)
-  // Both groupings lift pinned threads out of Queue, Running and project blocks into the Pinned band at
-  // the top. The card order already leads with pinned asks (consoleCardOrder).
+  // Both groupings share the same shelf. Opted-in pins keep their regular Queue position too.
   const pinned = useMemo(() => consolePinned(all), [all])
-  const queueRows = waiting.filter((t) => !isPinned(t))
+  const queueRows = waiting.filter((t) => !shelfOnly(t))
   const runningRows = running.filter((t) => !isPinned(t))
   // A drag in a filtered Pinned band deals the rows it shows back into their slots (dealShownOrder).
   const everyPin = useMemo(() => (filtering ? consolePinned(unfiltered) : pinned), [filtering, unfiltered, pinned])

@@ -485,6 +485,14 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.queueOrder}
           control={<SegmentedControl size={phone ? "md" : "sm"} label="Queue order" value={queueOrder} options={ORDER_OPTIONS} onChange={(v) => (prefs.queueOrder = v)} />}
         />
+        <SettingsRow
+          phone={phone}
+          setting="queue-pinned"
+          onPress={draft ? () => update({ ...draft, queuePinnedThreads: !draft.queuePinnedThreads }) : undefined}
+          label="Include pinned threads"
+          description={SETTINGS_DESCRIPTION.queuePinnedThreads}
+          control={<SettingsSwitch phone={phone} label="Include pinned threads" checked={draft?.queuePinnedThreads ?? false} disabled={!draft} onChange={(queuePinnedThreads) => draft && update({ ...draft, queuePinnedThreads })} />}
+        />
         {/* PHONE ONLY: a filter on the phone board's Queue tab (MobileBoard). The desktop cue has no tab to
             filter, and steps through every waiting thread. */}
         {phone ? (

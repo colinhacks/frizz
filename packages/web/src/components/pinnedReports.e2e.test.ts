@@ -252,6 +252,26 @@ test("a pinned thread queues only its asks, and its report waits on the row unma
     await waitQueue(consoleUrl, asks.map(k), "By project lifts pinned threads too, so a pinned plain report stays out of the queue")
     await waitDots(asks.map(k), "By project, the pinned asks wear the queue dot and the pinned plain report does not")
 
+    // Switch from the project board. A waiting pin has two rows but only one turn and one count.
+    await page.goto(boardUrl, { waitUntil: "networkidle2" })
+    await page.click('button[aria-label="Settings"]')
+    const toggle = '[data-setting="queue-pinned"] [role="switch"]:enabled'
+    await page.waitForSelector(toggle)
+    await page.click(toggle)
+    const copies = (id: string) => page.$$eval(`[data-sidebar-item="${id}"]`, (rows) => rows.length)
+    await until("the report also appears under Queue without reloading", async () => await copies(report) === 2)
+    assert.equal(await copies(question), 2)
+    assert.equal(await queued(), everyone.length)
+    await waitQueue(boardUrl, everyone, "the pane visits each waiting pin once")
+    for (const group of ["status", "project"]) {
+      await page.goto(`${consoleUrl}?group=${group}`, { waitUntil: "networkidle2" })
+      await until("the console also lists the pin in Queue: " + group, async () => await copies(k(report)) === 2)
+    }
+    await page.click('button[aria-label="Settings"]')
+    await page.waitForSelector(toggle)
+    await page.click(toggle)
+    await until("turning off from All projects removes the Queue copy", async () => await copies(k(report)) === 1)
+    assert.equal(await queued(), asks.length)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

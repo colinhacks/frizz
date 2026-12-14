@@ -36,7 +36,6 @@ import { log as frizzLog } from "./logging.ts"
 import { adoptionRuntimeBinding } from "./adoption-recovery.ts"
 import { faultResetInstant, limitFaultIsStale, textResetInstant } from "./backend/usage-limit.ts"
 import { networkBlockAutoResumes, workerRouteUnverifiable } from "./backend/network-block.ts"
-import { getSettings } from "./settings.ts"
 
 // The read model is provenance-bound to the durable session registry. A session row exists only after
 // Frizz dispatches or explicitly adopts a thread, so unrelated legacy `.frizz/*.md` files and raw
@@ -2963,6 +2962,7 @@ export type ClaudeBrokerLivenessSnapshot = ClaudeBrokerLivenessReader & {
 }
 
 export interface BoardManagerDeps {
+  queuePinnedThreads?: () => boolean
   subscribe?: typeof watcher.subscribe
   now?: () => number
   codexTurnLiveness?: CodexTurnLivenessReader
@@ -3171,6 +3171,7 @@ export function createBoard(
     const registries = lastRegistries = readThreadRegistries(storage, lastRegistries)
     const brokerAlive: ClaudeBrokerLivenessSnapshot = deps.claudeBrokerLiveness?.() ?? claudeBrokerDaemonAlive
     const catalogue = claudeModels()
+    const queuePinnedThreads = deps.queuePinnedThreads?.()
     // CHILD THREADS: every parent's children, once per build, for the `threads:` park check below.
     const children = childrenByParent(rows)
     // …and every thread's steers still waiting on a reply, which the same line may name (awaitedThreads).
@@ -3217,7 +3218,7 @@ export function createBoard(
         continue
       }
       const inputs = archivedViewInputs(row, tele, legacyTerminal, interactionPresence, brokerAlive, registries, github, issueBook, runBook, catalogue, faults)
-      const view = shippedViewOr(sessionThreadView(
+      const fresh = sessionThreadView(
         project.dir,
         storage,
         row,
@@ -3234,7 +3235,10 @@ export function createBoard(
         faults,
         awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? []),
         runBook,
-      ))
+      )
+      // No archived view depends on this setting: only a waiting session can join the queue.
+      if (queuePinnedThreads && fresh.needsYou) fresh.queuePinnedThreads = true
+      const view = shippedViewOr(fresh)
       if (inputs) archivedViews.set(row.slug, { inputs, view })
       else archivedViews.delete(row.slug)
       out.push(view)

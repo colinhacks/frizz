@@ -14,7 +14,7 @@ import { useBoard, useBoardThreads, useChildThreads } from "../hooks.ts"
 import { childThreadState } from "../lib/childThreads.ts"
 import { prefs } from "../lib/prefs.ts"
 import { BAR_PX, BAR_SLOTS_PX, HEADER_PX, HEADER_ROW_PX, UNDER_HEADER } from "../lib/phoneHeader.ts"
-import { needsAction, sectionThreads, sessionIndicatorKind } from "../groups.ts"
+import { needsAction, sectionThreads, sessionIndicatorKind, shelfOnly } from "../groups.ts"
 import { useNowMs } from "../lib/liveClock.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
@@ -960,6 +960,7 @@ export function MobileBoard() {
   // Counted with `boardAskThread` — the queue rows `needsAction` calls asks — which is also what the server
   // counts for the projects list's badges, so the shelf's badge and the Projects page's count one thing.
   const pinnedAsks = useMemo(() => lists.pinned.filter(boardAskThread).length, [lists.pinned])
+  const shelfOnlyAsks = useMemo(() => lists.pinned.filter((t) => shelfOnly(t) && boardAskThread(t)).length, [lists.pinned])
   // The registry and every project's counts, for the header's mark and an empty Queue's first paint
   // (queueKnownEmpty below). Polled while the board is up: the desktop rail polls the same key the whole time
   // (ProjectRail), so this costs a phone what it costs a desktop.
@@ -1082,11 +1083,10 @@ export function MobileBoard() {
     runningHadRows.current = onRunning && !listShownEmpty
   })
   const queueShownEmpty = onQueueTab && !!board ? listShownEmpty : queueRows.length === 0
-  // The badge is the whole Queue whatever Show lists, as the desktop rail's is (asks and handoffs alike), with
-  // the pinned asks, which queue too.
+  // Count the whole Queue regardless of Show. Only add asks not already in the list.
   const lastQueueCount = useRef(0)
   if (lists.queue.length > 0) lastQueueCount.current = lists.queue.length
-  const queueBadge = (lists.queue.length > 0 ? lists.queue.length : queueShownEmpty ? 0 : lastQueueCount.current) + pinnedAsks
+  const queueBadge = (lists.queue.length > 0 ? lists.queue.length : queueShownEmpty ? 0 : lastQueueCount.current) + shelfOnlyAsks
   // THE AURORA IS THE TAB'S EMPTY STATE ONLY WHILE THE TAB DRAWS NO SHELF. Its "Nothing needs you right now"
   // would stand under a pinned ask, and its words, centered on the screen, under the shelf's rows; with a
   // shelf, an empty Queue says so in a line under its head instead.
@@ -1309,7 +1309,7 @@ export function MobileBoard() {
             {filtering && !shelfShown && listShownEmpty ? <EmptyBand inset={listInset} label={filteredEmptyLine(labelFilter)} /> : null}
             {shelfShown && listShownEmpty ? (
               <p data-mobile-queue-empty className="m-0 py-2.5 pl-[46px] pr-4 text-[14px] leading-[19px] text-muted">
-                {phoneQueueEmptyLine(phoneQueueShow, pinnedAsks)}
+                {phoneQueueEmptyLine(phoneQueueShow, shelfOnlyAsks)}
               </p>
             ) : null}
           </>

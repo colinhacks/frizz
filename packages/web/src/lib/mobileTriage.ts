@@ -3,7 +3,7 @@ import { rpc } from "../api/rpc.ts"
 import { closeDrawersById, openThread, showToast, store } from "../store.ts"
 import { appPushedCurrentEntry, boardThreadHref, openInPlace, queueDestination, spaNavigate } from "./router.ts"
 import { standaloneThreadSlug } from "./standaloneThreadRoute.ts"
-import { displayTitle, isPinned, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
+import { displayTitle, shelfOnly, needsAction, orderQueue, partitionActive, nextAfterDone, sectionThreads, type QueueDirection, type SectionedThreads } from "../groups.ts"
 import { prefs } from "./prefs.ts"
 import { archivingAtNow, clearArchived, markArchived, optimisticallyArchived } from "./optimisticArchive.ts"
 import { completionArchivesImmediately } from "./threadLifecycle.ts"
@@ -56,13 +56,11 @@ export function phoneBands(sections: SectionedThreads, direction: QueueDirection
 /**
  * The Queue tab's rows in order: the Pinned shelf, then the Queue. Built from the SAME bands MobileBoard
  * renders (`phoneBands`): Done advancing to a row the board would not have put next would make the loop
- * feel random. Only a row holding a queue card takes a turn (`nextThreadNeedingYou`), and a pinned thread
- * queues only its asks (maintainer 2026-11-06), so the loop stops at a pinned thread's question and passes
- * over its plain report.
+ * feel random. Skip the shelf copy of any thread with a regular Queue row.
  */
 export function phoneQueue(threads: readonly ThreadView[], direction = prefs.queueOrder): ThreadView[] {
   const { pinned, queue } = phoneBands(sectionThreads(threads, direction), direction)
-  return [...pinned, ...queue]
+  return [...pinned.filter(shelfOnly), ...queue]
 }
 
 /**
@@ -70,10 +68,8 @@ export function phoneQueue(threads: readonly ThreadView[], direction = prefs.que
  * wrapping; the pin rule) is groups `nextAfterDone`, the pick the desktop pane's Done reads too. This says
  * which rows take a turn: only one holding a queue card (an ask, or a rested handoff waiting to be read),
  * and an ask alone while Settings › Queue › Show lists the asks alone, so the loop never opens a row the
- * Queue tab hid. A running row is in the Running tab, so the loop never lands on one, and neither is a
- * pinned thread's plain report a turn in it: it waits on the row, on the phone as on the desktop. A thread
- * the operator marked done a moment ago whose archive the board has not echoed yet is folded through the
- * same optimistic overlay the board uses, so the loop cannot bounce back onto it.
+ * Queue tab hid. Skip running rows and shelf-only reports. Apply the board's optimistic archive
+ * overlay so the loop cannot bounce back onto a thread just filed.
  *
  * `wasListed` says the filed thread was a row of the Queue tab when the action began (`listedInPhoneQueue`,
  * read by the caller before its round trip). A thread opened from Snoozed or Running was not, and has no
@@ -88,7 +84,7 @@ export function nextThreadNeedingYou(
   wasListed = false,
 ): ThreadView | undefined {
   const from = threads.find((t) => t.id === fromSlug)
-  const fromPinned = from !== undefined && isPinned(from)
+  const fromPinned = from !== undefined && shelfOnly(from)
   // The filed thread keeps its place in the list it is read from: it is spared its own optimistic Done, and
   // a Queue row the board has already moved out (a snooze the server confirmed before this ran) goes back
   // where the Queue's time key puts it.
@@ -96,8 +92,8 @@ export function nextThreadNeedingYou(
   const { pinned, queue } = phoneBands(sectionThreads(overlaid, direction), direction)
   const listed = [...pinned, ...queue].some((t) => t.id === fromSlug)
   const putBack = from !== undefined && !fromPinned && !listed && wasListed
-  const rows = [...pinned, ...(putBack ? orderQueue([...queue, from], direction) : queue)]
-  return nextAfterDone(rows, (t) => t.id === fromSlug, fromPinned, isPinned, (t) => boardQueuedThread(t) && (show === "all" || needsAction(t)))
+  const rows = [...pinned.filter(shelfOnly), ...(putBack ? orderQueue([...queue, from], direction) : queue)]
+  return nextAfterDone(rows, (t) => t.id === fromSlug, fromPinned, shelfOnly, (t) => boardQueuedThread(t) && (show === "all" || needsAction(t)))
 }
 
 /** Whether `slug` is a row of the phone's Queue tab (the Pinned shelf or the Queue) on the board right now. */

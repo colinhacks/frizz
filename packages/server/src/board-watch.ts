@@ -14,8 +14,7 @@ export { boardWatchExpiredWakeMessage, boardWatchWakeMessage, type BoardChange }
 // exactly what it reported before the classes existed.
 //
 // LEVEL-TRIGGERED OVER THE BOARD'S OWN VIEWS, with a cursor. Each pass reads the board snapshot (the cached
-// one every surface reads, so "in the human's queue" is the board's own `boardQueuedThread`, and a pinned
-// thread's plain report, which draws no card, is no news), compares it with what the cursor says was
+// one every surface reads, including the machine's pin policy in `boardQueuedThread`), compares it with what the cursor says was
 // reported, and reports the difference once. Pure: the scheduler hands it the views, the cursor and a clock.
 //
 // A CHANGE IS NEWS ONLY ONCE IT HAS STOOD FOR `settle`. A rest Frizz itself answers at once (a sign-off

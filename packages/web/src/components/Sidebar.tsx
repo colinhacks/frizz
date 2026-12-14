@@ -12,7 +12,7 @@ import { prefs } from "../lib/prefs.ts"
 import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
-import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
+import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
 import { ageSpan, relativeAge } from "../lib/activityTime.ts"
 import { limitPauseLabel, limitResumeWhen, networkBlockLabel, networkResumeWhen, stallReason } from "../lib/stopReason.ts"
 import { useNowMs } from "../lib/liveClock.ts"
@@ -257,16 +257,8 @@ export function Sidebar() {
               a solid pin on every row said it twice and cost the row its age). A row that is actively
               SPINNING shows no age, as in the Running band: it has not come to rest, and its spinner is the
               reading. A pinned row that holds a queue card is dated whatever it has running, as the cue
-              dates it (PinnedBand). These rows are OUT of the band system entirely — sectionThreads diverts them before any
-              band claims them, so a pinned thread stays here spinning, resting, snoozed or Done alike — and
-              the band is ordered by the pin instants, oldest first, never by activity: it is an arrangement
-              the human made, and nothing the threads do may shuffle it. The human rearranges it by dragging a
-              row (PinnedBand). A row resting on a plain report has no card and no mark beyond its own status
-              glyph and rest time (maintainer 2026-11-09, of an unread dot that lived here for three days: "if
-              something comes to rest but it doesn't have anything actionable for the human, then why bother
-              giving it a dot?"); a row with an ask or a failure is in the queue, and wears the yellow queue
-              dot for as long as it is queued (ThreadRow `queueDot`, 2026-11-17), since no Queue label stands
-              over it here.
+              dates it (PinnedBand). The shelf keeps its drag order even when the same threads also
+              appear in Queue. Its yellow dots flag queue membership, not unread status.
               LABELED since 2026-09-19, like every band below it, and NOT collapsible (maintainer: the Pinned,
               Queue and Running labels "should not be collapsible"; Running became collapsible on
               2026-11-11) — the header is the static form of SectionHeader, so it lines up with the
@@ -620,7 +612,7 @@ export function PinnedBand({ threads, railRef, activeId, leading, onReorder = re
             {/* Undated only while it SPINS: actively running and holding no queue card. A queued row with
                 live work out (an open question beside a running sub-agent) wears the queue's glyph, not a
                 spinner, and the cue would date it — so it is dated here too. */}
-            <ThreadRow t={t} active={activeId === t.id} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={boardQueuedThread(t)} />
+            <ThreadRow t={t} active={activeId === t.id && shelfOnly(t)} leading={leading?.(t)} restedAge={t.needsYou === true || !isActivelyRunning(t)} queueDot={boardQueuedThread(t) && activeId !== t.id} />
             <SubAgentRows t={t} />
           </div>
         )
@@ -1018,9 +1010,7 @@ export const ThreadRow = memo(function ThreadRow({
             is awaiting human attention. Probably just a yellow dot"). A row in the Queue band needs none:
             the band is the emphasis, which is why the "?" mark stays gray (sessionStateIndicatorFor). A
             queued row anywhere else had nothing at all, so a pinned question read exactly like a pinned
-            timer park, and "10 threads are waiting on you" stood over a Queue band of 7. A pinned plain
-            report is not queued and stays unmarked (2026-11-09). The accent, because on the rail it
-            means "awaiting you" (styles.css).
+            timer park. Plain reports get the same dot when pinned threads are included in Queue.
             THE OPEN ROW NEVER DRAWS IT.
             EVERY OTHER QUEUED ROW DRAWS IT, read or not. From 2026-11-17 to 2026-12-07 it was UNREAD,
             cleared once the human had opened the rest, so a question read and left standing still counted

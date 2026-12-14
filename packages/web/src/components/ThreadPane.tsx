@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Inbox, PanelLeftClose, PanelLeftOpen, PanelRigh
 import { useSnapshot } from "valtio"
 import type { ThreadView as ThreadRow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
-import { displayTitle, isPinned, orderQueue, queued } from "../groups.ts"
+import { displayTitle, orderQueue, queued, shelfOnly } from "../groups.ts"
 import { useBoard, useBoardThreads, useQueueCards, useThreadSnapshot, warmTranscript } from "../hooks.ts"
 import { isConsolePath } from "../lib/base-path.ts"
 import { consoleCardOrder, useConsoleGroup } from "../lib/consoleBoard.ts"
@@ -69,15 +69,14 @@ export function usePaneQueue(): readonly ThreadRow[] {
   const group = useConsoleGroup()
   const projects = useConsoleProjectList(onConsole)
   const order = useSnapshot(prefs).queueOrder
-  // What had a card, not everything queued: a pinned thread's plain report is read off its pinned row and
-  // never queues (shared boardQueuedThread), so the pane neither counts it as waiting nor steps onto it.
+  // Each thread takes one turn, at its Queue row if it has one, otherwise at its pin.
   const overlaid = useOptimisticallyPinned(useOptimisticallyArchived(useOptimisticallySteered(useQueueCards())))
   const slugs = projects.projects.map((p) => p.slug).join("\n")
   return useMemo(() => {
     const items = orderQueue(overlaid.filter(queued), order)
     if (onConsole) return consoleCardOrder(items, group, slugs ? slugs.split("\n") : [])
     // The rows' own order down the sidebar, so "next" is the row below: the pinned band sits above Queue.
-    return [...items.filter(isPinned), ...items.filter((t) => !isPinned(t))]
+    return [...items.filter(shelfOnly), ...items.filter((t) => !shelfOnly(t))]
   }, [overlaid, order, onConsole, group, slugs])
 }
 
@@ -87,7 +86,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   const wide = usePaneWide()
   const queue = usePaneQueue()
   const threadPx = THREAD_WIDTH_PX[useSnapshot(prefs).threadWidth]
-  publishPaneQueue(queue.map((t) => t.id), queue.filter(isPinned).map((t) => t.id))
+  publishPaneQueue(queue.map((t) => t.id), queue.filter(shelfOnly).map((t) => t.id))
   const slug = snap.paneSlug
   const shownSlug = slug ?? snap.routeThreadSlug
   // With nothing selected there is nothing to be full screen about. A thread whose address is still settling
@@ -186,7 +185,9 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   // The row keeps itself in view as the queue brings threads up.
   useEffect(() => {
     if (!slug) return
-    document.querySelector(`[data-sidebar-item="${CSS.escape(slug)}"]`)?.scrollIntoView({ block: "nearest" })
+    // When the shelf and Queue both show this thread, follow the Queue copy below the shelf.
+    const rows = document.querySelectorAll(`[data-sidebar-item="${CSS.escape(slug)}"]`)
+    rows[rows.length - 1]?.scrollIntoView({ block: "nearest" })
   }, [slug])
 
   return (

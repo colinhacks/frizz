@@ -8,6 +8,13 @@ const t = (id: string): ThreadView => ({ id }) as ThreadView
 const pinned = (id: string, pinnedAt: string, over: Partial<ThreadView> = {}): ThreadView =>
   ({ id, kind: "session", pinnedAt, ...over }) as ThreadView
 
+test("a pin also in Queue stays in time or project order, not at the front", () => {
+  const pin = pinned("b~pin", "2026-10-01", { queuePinnedThreads: true, needsYou: true, plainReport: true })
+  const waiting = [t("a~1"), pin, t("a~2")]
+  assert.deepEqual(consoleCardOrder(waiting, "status", ["a", "b"]), waiting)
+  assert.deepEqual(consoleCardOrder(waiting, "project", ["a", "b"]), [waiting[0], waiting[2], pin])
+})
+
 test("by project, the Queue band and its cards group into the rail's order, keeping each project's queue order", () => {
   // As the queue orders them: oldest first across every project.
   const waiting = ["b~1", "a~1", "c~1", "a~2", "b~2"].map(t)

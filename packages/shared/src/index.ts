@@ -5020,11 +5020,10 @@ export const ThreadView = z.object({
   // AUTO-bump (the scheduler resumes the agent with exactly this text) rather than a reminder, which is
   // the distinction the held row's tooltip renders. Absent ⇒ the card merely re-surfaces.
   snoozePrompt: z.string().optional(),
-  // The instant the human PINNED this thread (absent = not pinned). A pinned thread leaves the rail's
-  // band system entirely — Rested/Active/Snoozed/Done — and holds the pinned band at the very top, in
-  // this instant's order. Lifecycle metadata like the snooze: written only by the pin/unpin verb, and
-  // it outranks every derived state (a pinned thread that finishes stays pinned).
+  // Shelf order is independent of queue position and survives state changes.
   pinnedAt: z.string().optional(),
+  /** Machine setting on waiting threads, including ones the client may pin optimistically. */
+  queuePinnedThreads: z.literal(true).optional(),
   // The human answered "Leave pinned" to Mark as done's pin question once, so Done on this thread keeps
   // its pin without asking again (absent = ask).
   leavePinned: z.literal(true).optional(),
@@ -5090,12 +5089,7 @@ export const ThreadView = z.object({
   // Once every ordinary rest also queues, runtime=exited + needsYou is no longer enough for clients
   // to distinguish a failed worker from a clean completed process.
   crashed: z.boolean().optional(),
-  // SERVER-DERIVED (board.derivePlainReport): this rest queued the thread and asks the human for nothing.
-  // No question, no `steps:`, no permission prompt, no failure; the worker said what happened, or signed
-  // off. On a pinned thread it draws no card where the pinned row can show it instead (boardQueuedThread).
-  // `needsYou` stays set, because the rest is still waiting to be read: the row's band, its mark and the
-  // thread's resting card all read it as the handoff it is. Absent from an older server, which reads as
-  // every rest carding, today's behaviour on a pin before 2026-11-06.
+  // A handoff without an ask or failure. Pinning affects visibility, never the underlying needsYou.
   plainReport: z.boolean().optional(),
   // The queued reason is "resting while its OWN background work (sub-agents / shells) is still live,
   // with no human ask": the agent came to rest awaiting results it dispatched, not awaiting the human.
@@ -5206,18 +5200,9 @@ export function queuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou"
   return t.kind === "session" && t.foreign !== true && t.needsYou === true && t.state !== "archived"
 }
 
-/**
- * The queue as a project's BOARD draws it, and so as its badges count it: `queuedThread`, less a pinned
- * thread's plain report (maintainer 2026-11-06, of a pinned thread at rest: "Queue only its asks"). A pin
- * marks a standing thread the human goes back to on their own schedule, and its row is already on the
- * shelf at the top of the rail, so a report waits there, unmarked, rather than taking a turn in the queue.
- * Its asks and its failures still card (board.derivePlainReport says which is which).
- *
- * Applies on every board and on All projects alike: every view lifts pinned threads into a Pinned band or
- * tab, so a report is always shown there rather than taking a turn in the queue.
- */
-export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "plainReport" | "pinnedAt">): boolean {
-  return queuedThread(t) && !(t.plainReport === true && typeof t.pinnedAt === "string")
+/** Pins always queue asks and failures. Plain reports join them only with the machine opt-in. */
+export function boardQueuedThread(t: Pick<ThreadView, "kind" | "foreign" | "needsYou" | "state" | "plainReport" | "pinnedAt" | "queuePinnedThreads">): boolean {
+  return queuedThread(t) && (t.queuePinnedThreads || !t.plainReport || typeof t.pinnedAt !== "string")
 }
 
 // ── CHILD THREADS ──────────────────────────────────────────────────────────────────────────────────
@@ -6304,6 +6289,8 @@ export const Settings = z.object({
    * Machine-level, like `childThreads`: one switch for every browser and phone.
    */
   threadLabels: z.boolean(),
+  /** Also list waiting pins in Queue, on every project and device. */
+  queuePinnedThreads: z.boolean().optional(),
   // There is no `font` key any more. The interface rendered in one of two type families as a machine
   // setting until 2026-09-19 (maintainer: "let's drop monospace as an option"); every surface is sans
   // now, and index.html pins `data-font="sans"` on <html> directly. Settings is a non-strict object,
@@ -7145,9 +7132,7 @@ export const ThreadReading = z.object({
   project: z.object({ slug: z.string(), id: z.string(), name: z.string() }).strict(),
   /** The row `frizzctl threads` lists for it: band, runtime, title, pin, what it waits on. */
   thread: ThreadListing,
-  /** Where its rest sits for the human. `queued`: it waits on the human (the board's `needsYou`). `card`:
-   *  that wait draws a card in their queue, which a pinned thread's plain report does not (it waits on the
-   *  pinned row instead). `plainReport`: the rest asks for nothing (no question, no steps, no failure). */
+  /** A queued handoff only has a card if it passes the board’s pin policy. */
   queue: z.object({
     queued: z.boolean(),
     card: z.boolean(),

@@ -21,6 +21,7 @@ export const SETTINGS_DESCRIPTION = {
   projectRail: "Every project down the left edge",
   wrapCode: "Long lines wrap instead of scrolling sideways",
   queueOrder: "Which waiting thread comes up first",
+  queuePinnedThreads: "Show waiting threads in both Pinned and Queue",
   queueShow: "Every waiting thread, or only what needs you",
   snoozeLength: "How long a swipe snoozes a thread",
   dictation: "A microphone in the prompt box that transcribes on this device, in Chrome and Edge",

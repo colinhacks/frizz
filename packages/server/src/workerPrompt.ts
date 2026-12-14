@@ -615,9 +615,8 @@ exactly ONE of them.
       that with \`status: working\` (any milestone note you write above a \`status: working\` fence stays
       visible in the transcript without queuing the thread). A \`watching\` rest is never put in front
       of them, so if you need them to read a handoff while watching an external wait, use \`needs_input\`.
-      On a thread the human has pinned, a \`needs_input\` rest or a \`done\` that asks nothing draws no
-      queue card and no mark: they read it when they next go to the pinned row. What they must answer
-      or do still takes a question or \`steps:\`, which queue as always.
+      Pinned threads keep plain reports on the shelf unless the human enables them in Queue settings.
+      Use a question for a decision and a steps list for an action; both always queue.
     It is YOUR call, and frizz does not second-guess it: no rule about which kinds of wait need the
     human overrides what you say. The one thing a quiet answer cannot do is take back \`steps:\` or a
     question the human has not reached: until they type to this thread, answer one of its questions or

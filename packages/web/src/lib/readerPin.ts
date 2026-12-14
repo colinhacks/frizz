@@ -91,7 +91,11 @@ export function captureReaderPin(): ReaderPin | null {
     if (items.length === 0) continue
     const i = readerPinIndex(items.map(({ rect }) => rect), readingTop, readingBottom)
     if (i < 0) return null
-    return { selector: `[${attr}="${CSS.escape(items[i].el.getAttribute(attr) ?? "")}"]`, top: items[i].rect.top }
+    const { el, rect } = items[i]
+    const row = `[${attr}="${CSS.escape(el.getAttribute(attr) ?? "")}"]`
+    // A pinned thread can also be in Queue. Restore the copy the reader was actually looking at.
+    const selector = el.dataset.mobileRowList === "queue" ? `${row}[data-mobile-row-list="queue"]` : row
+    return { selector, top: rect.top }
   }
   return null
 }

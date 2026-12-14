@@ -36,6 +36,20 @@ test("the phone Queue is one time-ordered list, asks and handoffs together, in e
   assert.deepEqual(phoneQueue(threads, "lifo"), lifo.queue, "the triage loop walks the tab the board shows")
 })
 
+test("opted-in pins stay on the shelf but take one turn in queue order", () => {
+  const first = rested("first", "2026-10-18T09:00:00Z")
+  const report = row("report", { pinnedAt: "2026-10-02", queuePinnedThreads: true, plainReport: true, lastAssistantAt: "2026-10-18T10:00:00Z" })
+  const question = row("question", { pinnedAt: "2026-10-01", queuePinnedThreads: true, pendingAsk, lastAssistantAt: "2026-10-18T11:00:00Z" })
+  const threads = [question, first, report]
+  const bands = phoneBands(sectionThreads(threads), "fifo")
+  assert.deepEqual(bands.pinned, [question, report])
+  assert.deepEqual(bands.queue, [first, report, question])
+  assert.deepEqual(phoneQueue(threads, "lifo"), [question, report, first])
+  assert.equal(nextThreadNeedingYou(threads, first.id, "fifo", {}, "all"), report)
+  assert.equal(nextThreadNeedingYou(threads, report.id, "fifo", {}, "all"), question)
+  assert.equal(nextThreadNeedingYou(threads, first.id, "fifo", {}, "asks"), question)
+})
+
 test("a pinned thread is on the Pinned shelf alone, and the triage loop reaches its ask only from the shelf", () => {
   const pinnedAsk = row("project-b~pinned-ask", { pendingAsk, lastAssistantAt: "2026-11-18T10:00:00Z", pinnedAt: "2026-10-15T09:00:00Z" })
   const pinnedWorker = row("project-a~pinned-running", { runtime: "running", needsYou: false, pinnedAt: "2026-10-16T09:00:00Z" })

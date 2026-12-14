@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router"
 import { proxy, useSnapshot } from "valtio"
 import type { ThreadView } from "@frizz/shared"
 import { activeBandThread, boardQueuedThread } from "@frizz/shared"
-import { isPinned, orderByInteraction, orderDone, orderQueue, orderRunning, sectionOf } from "../groups.ts"
+import { isPinned, orderByInteraction, orderDone, orderQueue, orderRunning, sectionOf, shelfOnly } from "../groups.ts"
 import type { QueueDirection } from "../groups.ts"
 import { CONSOLE_BAND_SCOPE, readBandFolds, setBandFolded, type FoldingBand } from "./sidebarBands.ts"
 import type { PendingDispatchEntry } from "./pendingDispatch.ts"
@@ -30,13 +30,8 @@ import { withQueryParam } from "./queryParam.ts"
 // its waiting rows first and its running rows after (RUNNING_CAP of them until asked for more). It has no
 // Snoozed and no Done. The cards follow whichever the sidebar draws.
 //
-// PINS. There is ONE pin per thread (`pinnedAt`), shared across every project board, All projects and the
-// phone (maintainer 2026-12-01: "there should just be a thread to either be pinned or not pinned",
-// retiring the separate By-status shelf from 2026-10-19). On All projects, BOTH "By project" and "By
-// status" lift every pinned thread into a collapsible Pinned band at the top, in pin order, whatever its
-// state — the project board's rule — and its asks lead the pane's queue in that same order, so `j` walks
-// straight down the column. Because every view shows pinned threads on a Pinned band or tab, a pinned
-// thread's plain report never queues anywhere (`boardQueuedThread`).
+// Both groupings keep the same shelf. A waiting pin takes its turn either there or at its
+// normal Queue position, never both (consoleCardOrder).
 
 export type ConsoleGroup = "status" | "project"
 
@@ -165,7 +160,7 @@ export function showMoreOfBand(band: ConsoleFoldedBand): void {
 // project's Done history. Asking all of them was 0.9ms of every delta at 5,000 threads (CPU profile, a
 // streaming turn with its drawer open on the Console), and it grew with each project's history.
 
-/** Every project's waiting threads in the queue (pinned plain reports excluded), in the queue's order. */
+/** Every project's waiting threads, in the queue's order. */
 export function consoleQueue(threads: readonly ThreadView[], direction: QueueDirection): ThreadView[] {
   return orderQueue(partitionBoard(threads).live.filter(boardQueuedThread), direction)
 }
@@ -249,9 +244,8 @@ export function projectBlocks(
 
 /** The Queue band's rows — and so the pane's queue — in the order the sidebar draws them for `group`. */
 export function consoleCardOrder(waiting: readonly ThreadView[], group: ConsoleGroup, order: readonly string[]): ThreadView[] {
-  // Both groupings lift pinned threads into the Pinned band at the top, so pinned asks lead in pin order.
-  const pinnedWaiting = waiting.filter(isPinned).sort(byPin)
-  const rest = waiting.filter((t) => !isPinned(t))
+  const pinnedWaiting = waiting.filter(shelfOnly).sort(byPin)
+  const rest = waiting.filter((t) => !shelfOnly(t))
   if (group === "status") return [...pinnedWaiting, ...rest]
   return [...pinnedWaiting, ...projectBlocks(rest, [], order).flatMap((b) => b.waiting)]
 }

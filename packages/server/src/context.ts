@@ -25,7 +25,7 @@ import { resolveProject, permRequestDir, type Project } from "./project.ts"
 import { createStorage, isBrokerClaudeRow, isHeadlessRow, rowOwnedIds, workerTaughtMcp, type SessionRow, type Storage } from "./storage.ts"
 import { clearSecrets, rearmSecretsIn } from "./secret-files.ts"
 import type Database from "./sqlite.ts"
-import { getSettings, setSettings, resetSettings } from "./settings.ts"
+import { getSettings, onQueuePinnedThreads, setSettings, resetSettings } from "./settings.ts"
 import { getDispatchPreferences, hasSavedDispatchPreferences, setDispatchPreference } from "./dispatch-preferences.ts"
 import { readQuota } from "./quota.ts"
 import { sharedAnthropicProbe, workerRouteUnverifiable } from "./backend/network-block.ts"
@@ -1294,7 +1294,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // The bridge is the authority on whether a codex app-server TURN is actually running — a rollout
   // frozen by a dead app-server reads "in-flight" forever on its own. Without this the board spins
   // such a thread on `running` and never queues it (live stall 2026-07-22).
+  let queuePinnedThreads = getSettings(storage, home).queuePinnedThreads === true
   board = createBoard(project, storage, bus, tailer, bootId, {
+    queuePinnedThreads: () => queuePinnedThreads,
     questionFaults: (slug) => questionFaults.of(slug),
     codexTurnLiveness: (slug, sessionId) => codexAppServer?.turnLiveness(slug, sessionId),
     // Headless-stall signal for a broker row: the ownerless daemon's record. Absent bridge ⇒ default
@@ -1310,6 +1312,11 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
   // ask for it first. The board re-derives the moment it lands. Same gate as the quota warm-up: a
   // disposable test stack never spawns the runtime on its own.
   contextUnsubscribers.push(onClaudeModelsResolved(() => board.refresh()))
+  contextUnsubscribers.push(onQueuePinnedThreads(home, (enabled) => {
+    if (queuePinnedThreads === enabled) return
+    queuePinnedThreads = enabled
+    board.refresh()
+  }))
   if (process.env.FRIZZ_WAKERS_OFF !== "1") {
     void readClaudeModels({ claudeBin: opts.claudeBin, cwd: project.dir, log: (message) => frizzLog.warn("server", message) })
   }

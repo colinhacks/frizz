@@ -208,16 +208,17 @@ export function externalThreads(threads: readonly ThreadView[]): ThreadView[] {
 // Thread-derived buckets, in render order.
 export const SECTION_ORDER: readonly SectionKey[] = ["active", "snoozed", "inactive"]
 
-// PINNED — the human lifted this thread out of the band system entirely (maintainer 2026-09-02). Not a
-// SectionKey on purpose: sectionOf stays the pure state-derivation it is, and the pin is a human
-// override applied ABOVE it (sectionThreads diverts these rows before sectionOf runs), the same
-// altitude as the foreign drop. Deliberately ignores state: the pin outranks Done, Snoozed and the
-// queue alike — that is the whole feature.
+// Shelf membership never depends on whether the thread also has a Queue row.
 //
 // A CHILD THREAD's pin is not honoured while the board draws it under its parent (shared
 // drawnUnderParent): the shelf is a band like any other, and a child is a row of none of them.
 export function isPinned(t: ThreadView): boolean {
   return t.kind === "session" && t.foreign !== true && typeof t.pinnedAt === "string" && !drawnUnderParent(t)
+}
+
+/** A pin with no second row in Queue. Only these pins take their turn in shelf order. */
+export function shelfOnly(t: ThreadView): boolean {
+  return isPinned(t) && !(t.queuePinnedThreads && queued(t))
 }
 
 // WHERE DONE GOES NEXT, ONE PICK for the phone's triage loop (lib/mobileTriage `nextThreadNeedingYou`) and
@@ -723,9 +724,7 @@ export function partitionActive(active: readonly ThreadView[]): { running: Threa
 // Partition threads into the thread-derived sidebar sections. `active` is the Active+Rested section and
 // is banded by orderActive (the queue's own order, then the Running band newest entry first); Snoozed
 // is plain interaction recency and Done is newest marked done first (orderDone).
-// `pinned` rides beside the three SectionKey buckets rather than inside them (see isPinned): a pinned
-// row must be claimable by NO band, and keeping it out of the Record is what makes that true by
-// construction instead of by every band remembering to exclude it.
+// The shelf is independent of the bands. Only an opted-in waiting thread also gets a Queue row.
 export type SectionedThreads = Record<SectionKey, ThreadView[]> & { pinned: ThreadView[] }
 export function sectionThreads(threads: readonly ThreadView[], direction: QueueDirection = "fifo"): SectionedThreads {
   const out: SectionedThreads = { pinned: [], active: [], snoozed: [], inactive: [] }
@@ -736,7 +735,7 @@ export function sectionThreads(threads: readonly ThreadView[], direction: QueueD
     if (t.kind === "session" && t.foreign === true) continue // foreign sessions never row (nor strip — dropped)
     if (isPinned(t)) {
       out.pinned.push(t)
-      continue
+      if (shelfOnly(t)) continue
     }
     const k = sectionOf(t)
     if (k) out[k].push(t)
