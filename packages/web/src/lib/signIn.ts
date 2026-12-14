@@ -1,4 +1,5 @@
 import type { AccountBackend } from "@frizz/shared"
+import { isLoopbackUrl } from "./mobileThread.ts"
 
 // The exact CLI command that (re-)authenticates each provider. The sign-in card runs the sign-in itself
 // (server backend/account-login.ts) and keeps this beneath it, copyable, for anyone who would rather use
@@ -10,10 +11,10 @@ export const SIGN_IN_COMMAND: Record<AccountBackend, string> = {
 
 // What the sign-in card asks of the person, which follows from how each provider ends its sign-in.
 // Claude's page shows a code its CLI reads, so the card has a box for it. Codex takes nothing pasted: its
-// page redirects to a listener on 127.0.0.1, which finishes the sign-in by itself when the card is open on
-// the machine running Frizz, and anywhere else the card asks Codex for a device code instead, typed on
-// that page. A ChatGPT account has to turn device codes on first, which is why the machine keeps the
-// browser flow.
+// page redirects to a listener on the machine's 127.0.0.1, which finishes the sign-in by itself in a
+// browser that reaches it (codexListenerReachable), and for any other browser the card asks Codex for a
+// device code instead, typed on that page. A ChatGPT account has to turn device codes on first, which is
+// why a browser on the machine keeps the browser flow.
 export const CLAUDE_CODE_FIELD = {
   label: "Sign-in code",
   placeholder: "Paste the code",
@@ -22,6 +23,27 @@ export const CLAUDE_CODE_FIELD = {
 export const CODEX_SIGN_IN_HINT = {
   browser: "The page finishes the sign-in by itself.",
   device: "Enter this code on that page. If it's refused, turn on device code login in ChatGPT's security settings.",
+}
+
+/** Whether this browser reaches the listener Codex's browser sign-in redirects to: the `redirect_uri` in
+ *  its sign-in address, on loopback. A browser on the machine running Frizz does. One reading Frizz through
+ *  SSH port forwarding has the page on its own 127.0.0.1 too, but it is on another computer, where nothing
+ *  listens there. The knock is a GET of "/", which the real listener answers 404 to and carries on (codex
+ *  0.177.4, 2026-12-13); `no-cors`, since only whether anything answered matters. */
+export async function codexListenerReachable(authUrl: string, timeoutMs = 2000): Promise<boolean> {
+  let listener: URL
+  try {
+    listener = new URL(new URL(authUrl).searchParams.get("redirect_uri") ?? "")
+  } catch {
+    return false
+  }
+  if (listener.protocol !== "http:" || !isLoopbackUrl(listener.href)) return false
+  try {
+    await fetch(`${listener.origin}/`, { mode: "no-cors", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(timeoutMs) })
+    return true
+  } catch {
+    return false
+  }
 }
 
 // Human label for each backend, for sign-in copy ("You're signed out of Claude").

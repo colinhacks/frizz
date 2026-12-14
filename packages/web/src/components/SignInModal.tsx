@@ -7,7 +7,7 @@ import { rpc } from "../api/rpc.ts"
 import { PendingLabel } from "./ui/PendingLabel.tsx"
 import { showToast } from "../store.ts"
 import { copyTextToClipboard } from "../lib/clipboard.ts"
-import { SIGN_IN_COMMAND, CLAUDE_CODE_FIELD, CODEX_SIGN_IN_HINT, PROVIDER_LABEL } from "../lib/signIn.ts"
+import { SIGN_IN_COMMAND, CLAUDE_CODE_FIELD, CODEX_SIGN_IN_HINT, PROVIDER_LABEL, codexListenerReachable } from "../lib/signIn.ts"
 import { isLoopbackUrl } from "../lib/mobileThread.ts"
 import { Z_DIALOG_OVER_DIALOG } from "../lib/layers.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
@@ -96,11 +96,13 @@ export function SignInModal({
   const command = SIGN_IN_COMMAND[backend]
   const label = PROVIDER_LABEL[backend]
   const field = useRef<HTMLInputElement>(null)
-  // Codex's page ends on its listener on 127.0.0.1, so it finishes by itself only in a browser on the
-  // machine; anywhere else the card asks for a device code. A page on a loopback address is taken as on the
-  // machine (lib/mobileThread.ts isLoopbackUrl). A tunnel that brings another machine's Frizz to this one's
-  // loopback reads as on the machine too, and the command beneath the card is the way in there.
-  const flow: "code" | "browser" | "device" = backend === "claude" ? "code" : isLoopbackUrl(window.location.href) ? "browser" : "device"
+  // Codex's page ends on its listener on the machine's 127.0.0.1, so it finishes by itself only in a
+  // browser that reaches that listener; any other browser gets a device code. A page on an address other
+  // than loopback is on another device, so it asks for the code at once. A page on loopback usually is the
+  // machine's own browser, but SSH port forwarding puts a remote Frizz there too, so the card starts the
+  // browser flow and knocks on the listener its address names before showing the link ("knock", below).
+  const [codexFlow, setCodexFlow] = useState<"knock" | "browser" | "device">(() => (isLoopbackUrl(window.location.href) ? "knock" : "device"))
+  const flow: "code" | "browser" | "device" = backend === "claude" ? "code" : codexFlow === "device" ? "device" : "browser"
 
   async function copy(which: "command" | "code", text: string, quiet = false) {
     try {
@@ -131,7 +133,7 @@ export function SignInModal({
   })
 
   const start = useMutation({
-    mutationFn: () => rpc.accountLoginStart(flow === "device" ? { backend, deviceCode: true } : { backend }),
+    mutationFn: (deviceCode: boolean) => rpc.accountLoginStart(deviceCode ? { backend, deviceCode: true } : { backend }),
     onMutate: () => { setRefusal(null); setPasted("") },
     onSuccess: (status) => {
       queryClient.setQueryData(["accountLogin", status.attemptId], status)
@@ -139,7 +141,7 @@ export function SignInModal({
     },
   })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { start.mutate() }, [backend])
+  useEffect(() => { start.mutate(flow === "device") }, [backend])
 
   // The attempt's state, read while it is live. Every tab on the card reads the same attempt, so a
   // sign-in finished in one closes the card in all of them.
@@ -185,6 +187,26 @@ export function SignInModal({
     }
   }, [])
 
+  // The knock: once Codex's browser flow has an address, ask this browser whether it reaches the listener
+  // the address redirects to. It does: the page finishes by itself. It doesn't: let go of that sign-in and
+  // take a device code instead, with the card showing the code's slot meanwhile.
+  const knockUrl = backend === "codex" && codexFlow === "knock" && login?.phase === "waiting" ? login.url : undefined
+  useEffect(() => {
+    if (!knockUrl || !attemptId) return
+    let stale = false
+    void codexListenerReachable(knockUrl).then((reached) => {
+      if (stale) return
+      if (reached) return setCodexFlow("browser")
+      live.current.released = attemptId
+      void rpc.accountLoginCancel({ attemptId }).catch(() => {})
+      setAttemptId(null)
+      setCodexFlow("device")
+      start.mutate(true)
+    })
+    return () => { stale = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [knockUrl, attemptId])
+
   const submit = useMutation({
     mutationFn: (value: string) => rpc.accountLoginSubmit({ attemptId: attemptId!, value }),
     onMutate: () => setRefusal(null),
@@ -199,7 +221,8 @@ export function SignInModal({
     onError: (error) => setRefusal((error as Error).message),
   })
 
-  const url = login?.url && /^https:\/\//.test(login.url) ? login.url : undefined
+  // Grayed while the knock decides which page it is.
+  const url = login?.url && /^https:\/\//.test(login.url) && !(backend === "codex" && codexFlow === "knock") ? login.url : undefined
   const userCode = flow === "device" ? login?.userCode : undefined
   const busy = phase === "verifying" || submit.isPending || (phase === "succeeded" && recheck.isPending)
   const ended = phase === "failed"
@@ -302,7 +325,7 @@ export function SignInModal({
         {(ended || start.isError) && (
           <>
             {" "}
-            <button type="button" onClick={() => start.mutate()} className="text-fg underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60">
+            <button type="button" onClick={() => start.mutate(flow === "device")} className="text-fg underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60">
               Start again
             </button>
           </>
