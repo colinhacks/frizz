@@ -17,7 +17,7 @@ import { useDictation } from "../lib/dictation.ts"
 import { prefs } from "../lib/prefs.ts"
 import { DictationLevel } from "./DictationLevel.tsx"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
-import { takesBinaryUploads, uploadAttachment, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
+import { takesBinaryUploads, uploadAttachment, uploadAttachments, type AttachmentFetch, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
@@ -54,7 +54,7 @@ const LEAD_GAP = 6
 // non-image files as an openable chip. The shared extension allowlist (images, docs/text/code, office,
 // data and archive formats) is enforced server-side too — the /attach route is the trust gate. A file larger
 // than one piece goes up in pieces (lib/attachmentUpload.ts).
-async function uploadToBoard(file: File, name: string, project: string | undefined, binary: boolean): Promise<AttachmentUploadResult> {
+async function uploadToBoard(file: File, name: string, project: string | undefined, binary: boolean, send?: AttachmentFetch): Promise<AttachmentUploadResult> {
   // The project this upload is FOR, resolved before the file is read rather than after. `apiBase()`
   // answers for whatever the address bar says at the instant it is called, and reading a large file is
   // long enough for the operator to switch projects: the attachment then landed in the state directory
@@ -62,7 +62,7 @@ async function uploadToBoard(file: File, name: string, project: string | undefin
   // started from. Anything read across an await has to be captured on THIS side of it.
   // On the Console the page names no project, so the composer's own scope does (lib/projectScope.tsx).
   const base = project ? projectApiBase(project) : apiBase()
-  return uploadAttachment(file, name, base, undefined, binary)
+  return uploadAttachment(file, name, base, send, binary)
 }
 
 // A staged context reference in the prose is the literal `@guide.md:3` token the ⌘I flow splices in
@@ -275,6 +275,8 @@ export function Composer({
   const contextRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
+  // The files of the upload in flight, drawn as tiles where they will land (PendingAttachmentChip).
+  const [pending, setPending] = useState<PendingAttachment[]>([])
   // The phone's attach tray (lib/attachTray.ts), declared up here because the intake below reads it. The ref
   // is for callbacks that outlive their render: the upload's refocus, the prompt's focus handler.
   const [tray, setTray] = useState<AttachTrayState>("closed")
@@ -365,21 +367,39 @@ export function Composer({
     // draft non-empty again before the upload lands, and the path then joins that newer draft.
     const baseValue = valueRef.current
     setUploading(true)
+    // EVERY FILE IS DRAWN THE MOMENT IT IS TAKEN, where its tile will land, and each says where it is: waiting
+    // its turn, going up, or landed. Until 2026-12-14 a batch drew nothing but the spinning paperclip until its
+    // last file landed, so twenty pictures through the relay were a long wait with nothing to look at.
+    // The files themselves go up a few at a time (lib/attachmentUpload.ts uploadAttachments).
+    const batch = Date.now()
+    const keys = allowed.map((_, i) => `${batch}-${i}`)
+    setPending(allowed.map(({ file, name }, i) => ({ key: keys[i]!, file, name, stage: "waiting" })))
+    const setStage = (index: number, stage: PendingAttachment["stage"]) =>
+      setPending((now) => now.map((p) => (p.key === keys[index] ? { ...p, stage } : p)))
     const paths: string[] = []
     try {
-      for (const { file, name } of allowed) {
-        const binary = takesBinaryUploads(queryClient?.getQueryData<FrizzSupervisorStatus | null>(SUPERVISOR_STATUS_KEY))
-        const result = await uploadToBoard(file, name, project, binary)
-        // The type allowlist and the size cap already ran above, so a refusal here is the board's or the
-        // network's, and its reason is the one clue the person has: say it rather than leave them guessing.
-        if ("path" in result) {
-          // The tile draws a picture from this file, not from the board (lib/uploadedFiles.ts).
-          if (file.type.startsWith("image/")) rememberUploadedFile(result.path, file)
-          paths.push(result.path)
-        } else showToast(`Could not attach ${name}: ${result.error}`)
-      }
+      const binary = takesBinaryUploads(queryClient?.getQueryData<FrizzSupervisorStatus | null>(SUPERVISOR_STATUS_KEY))
+      const results = await uploadAttachments(allowed, ({ file, name }, send) => uploadToBoard(file, name, project, binary, send), {
+        onStart: (i) => setStage(i, "sending"),
+        onSettled: (i, result) => {
+          if ("path" in result) return setStage(i, "landed")
+          // The type allowlist and the size cap already ran above, so a refusal here is the board's or the
+          // network's, and its reason is the one clue the person has: say it rather than leave them guessing.
+          // Its tile goes with the toast, not when the batch ends.
+          showToast(`Could not attach ${allowed[i]!.name}: ${result.error}`)
+          setPending((now) => now.filter((p) => p.key !== keys[i]))
+        },
+      })
+      results.forEach((result, i) => {
+        if (!("path" in result)) return
+        // The tile draws a picture from this file, not from the board (lib/uploadedFiles.ts).
+        const { file } = allowed[i]!
+        if (file.type.startsWith("image/")) rememberUploadedFile(result.path, file)
+        paths.push(result.path)
+      })
     } finally {
       setUploading(false)
+      setPending([])
     }
     // Focus goes back to the prompt after an upload — except under the phone's attach tray, which stays up
     // after a pick: a focused prompt would hand the tray's slot back to a keyboard iOS does not raise for a
@@ -847,7 +867,7 @@ export function Composer({
     // `false` holds one) — so opening the box never remounts it and never costs the caret.
     // The tray holds the bar open as the model sheet does (`held`): the prompt has let go of the focus, and
     // the toolbar the tray hangs under must not fold away with it.
-    const expanded = !page && (focused || held || tray !== "closed" || hasContent || attachments.length > 0)
+    const expanded = !page && (focused || held || tray !== "closed" || hasContent || attachments.length > 0 || pending.length > 0)
     // Resting, the field is a 42px pill: 40px of textarea inside its 1px border, one 20px line.
     const typeClass = page
       ? "px-[18px] py-[14px] text-[17px] leading-[25px]"
@@ -944,7 +964,7 @@ export function Composer({
         />
       </div>
     )
-    const attachmentRow = attachments.length > 0 && (
+    const attachmentRow = (attachments.length > 0 || pending.length > 0) && (
       <div className={`flex flex-wrap gap-1.5 ${page ? "px-[18px] pb-3" : "px-3 pb-1"}`}>
         {attachments.map((a, i) => (
           <AttachmentChip
@@ -956,6 +976,7 @@ export function Composer({
             onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
           />
         ))}
+        {pending.map((p) => <PendingAttachmentChip key={p.key} pending={p} large={page} />)}
       </div>
     )
     // Under the bar: the strip the keyboard covers (0 without one), else the device's home-indicator
@@ -1199,7 +1220,7 @@ export function Composer({
           file-type icon), each removable. The paths still live in `value`; these tiles just render them
           instead of the raw absolute-path text. Reserve the right rail so tiles never slip under the
           paperclip/send buttons on the last row. */}
-      {attachments.length > 0 && (
+      {(attachments.length > 0 || pending.length > 0) && (
         <div className="flex flex-wrap gap-1.5 px-3 pb-2" style={{ paddingRight: rail.reserve }}>
           {attachments.map((a, i) => (
             <AttachmentChip
@@ -1210,6 +1231,7 @@ export function Composer({
               onRemove={() => setPaths(attachmentPaths.filter((_, j) => j !== i))}
             />
           ))}
+          {pending.map((p) => <PendingAttachmentChip key={p.key} pending={p} />)}
         </div>
       )}
       {/* Inline footer strip along the bottom edge — always reserved below the auto-growing text. Its
@@ -1422,6 +1444,48 @@ function AttachmentChip({
       >
         <X size={10} strokeWidth={2.5} />
       </button>
+    </div>
+  )
+}
+
+// A file of the upload in flight, drawn where its tile will land: the picture itself, from the file in hand, or
+// the document tile, faded while it waits its turn, with a spinner while it goes up, and whole once it has landed.
+// It becomes an AttachmentChip, on the same pixels, when the batch commits its paths to the draft.
+type PendingAttachment = { key: string; file: File; name: string; stage: "waiting" | "sending" | "landed" }
+
+function PendingAttachmentChip({ pending, large }: { pending: PendingAttachment; large?: boolean }) {
+  const { file, name, stage } = pending
+  const image = file.type.startsWith("image/")
+  const [src, setSrc] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (!image) return
+    const made = URL.createObjectURL(file)
+    setSrc(made)
+    return () => URL.revokeObjectURL(made)
+  }, [file, image])
+  const ext = (name.includes(".") ? name.split(".").pop()! : "").toUpperCase()
+  const tile = large ? "h-16 w-16" : "h-11 w-11"
+  return (
+    <div
+      data-attachment-pending={stage}
+      role="img"
+      aria-label={stage === "landed" ? `${name} uploaded` : `Uploading ${name}`}
+      title={name}
+      className={`relative ${tile} shrink-0 overflow-hidden rounded-md border border-border bg-panel-2 transition-opacity duration-200 ${stage === "landed" ? "opacity-100" : stage === "sending" ? "opacity-70" : "opacity-40"}`}
+    >
+      {image ? (
+        src && <img src={src} alt="" decoding="async" className={`${tile} object-cover`} />
+      ) : (
+        <div className={`flex ${tile} flex-col items-center justify-center gap-0.5 px-1`}>
+          <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />
+          {ext && <span className="-mx-1 max-w-[calc(100%+0.5rem)] truncate text-[8px] font-medium leading-none text-muted-80">{ext}</span>}
+        </div>
+      )}
+      {stage === "sending" && (
+        <span className="absolute inset-0 flex items-center justify-center bg-bg/40">
+          <Loader2 size={large ? 20 : 16} strokeWidth={2.25} className="animate-spin text-fg" aria-hidden />
+        </span>
+      )}
     </div>
   )
 }

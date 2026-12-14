@@ -90,6 +90,58 @@ export async function uploadAttachment(
 }
 
 /**
+ * Files in flight at once, when several are taken together. A phone's screenshot is one or two pieces, so a batch
+ * sent one file at a time waited a relay round trip per request: twenty pictures were forty trips end to end.
+ */
+const FILES_AT_ONCE = 3
+/** Requests in flight at once across those files, so three large files never put nine pieces on the relay. */
+const REQUESTS_AT_ONCE = 4
+
+/**
+ * Upload several files, a few at a time, through one shared cap on requests. `onStart` and `onSettled` report each
+ * file as it goes, by its index in `items`; the answers come back in that order too, whatever order they landed in.
+ */
+export async function uploadAttachments<T>(
+  items: readonly T[],
+  upload: (item: T, send: AttachmentFetch) => Promise<AttachmentUploadResult>,
+  report: { onStart?: (index: number) => void; onSettled?: (index: number, result: AttachmentUploadResult) => void } = {},
+  send: AttachmentFetch = (url, init) => fetch(url, init)
+): Promise<AttachmentUploadResult[]> {
+  const pooled = requestPool(send, REQUESTS_AT_ONCE)
+  const results: AttachmentUploadResult[] = new Array(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++
+      report.onStart?.(index)
+      const result = await upload(items[index]!, pooled).catch((): AttachmentUploadResult => ({ error: UPLOAD_UNREACHABLE }))
+      results[index] = result
+      report.onSettled?.(index, result)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(FILES_AT_ONCE, items.length) }, worker))
+  return results
+}
+
+/** `send`, with at most `max` requests in flight; the rest wait their turn in the order they asked. */
+function requestPool(send: AttachmentFetch, max: number): AttachmentFetch {
+  let active = 0
+  const waiting: (() => void)[] = []
+  return async (url, init) => {
+    if (active >= max) await new Promise<void>((resolve) => waiting.push(resolve))
+    else active++
+    try {
+      return await send(url, init)
+    } finally {
+      // The slot passes straight to the next in line, so `active` counts it without a gap another caller could take.
+      const handoff = waiting.shift()
+      if (handoff) handoff()
+      else active--
+    }
+  }
+}
+
+/**
  * May this page send an upload's bytes as they are? The launcher answers uploads itself (server
  * restart-supervisor.ts), and the shell it ships in is often several releases older than the board, so its status
  * says whether it reads them. `null` is no launcher at all (a page served by the board alone, which is the page's
