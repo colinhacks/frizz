@@ -4,6 +4,7 @@ import "./styles.css"
 import { WaitRow } from "./components/AwaitingBackgroundCard.tsx"
 import { BlockFile, BlockImage } from "./components/ChatView.tsx"
 import { DiffBlock } from "./components/DiffBlock.tsx"
+import { LightboxGallery } from "./components/Lightbox.tsx"
 import { LinkedHtml } from "./components/LinkedHtml.tsx"
 import { ThreadLinks } from "./components/ThreadLinks.tsx"
 import { installLocalFileLinkInterceptor } from "./lib/local-file-links.ts"
@@ -11,7 +12,7 @@ import { mdToHtml } from "./lib/markdown.ts"
 
 // Every kind of file handle the board draws, on one page, for localFileDrag.e2e.test.ts to drag out
 // with a real mouse: sanitized Markdown's file link, picture link, picture and inline-code path; a
-// standalone attachment chip and picture; a tool header's path; the registered-link rows in both of
+// standalone attachment chip and picture; a gallery's picture; a tool header's path; the registered-link rows in both of
 // their forms; and the /full rail's row. Each one must put its file on the drag.
 //
 // The inline-code path resolves through the server's `resolveLocalPaths`, stubbed here to confirm
@@ -49,6 +50,8 @@ createRoot(document.getElementById("root")!).render(
     <LinkedHtml className="md-body" html={prose} />
     <div data-case="block-file"><BlockFile path="/fixture/notes.txt" /></div>
     <div data-case="block-image" className="w-40"><BlockImage path="/fixture/shot.png" /></div>
+    {/* Two attached pictures are a gallery (ChatView UserBubble), whose tiles are buttons. */}
+    <div data-case="gallery" className="w-80"><LightboxGallery entries={[{ target: "/fixture/shot.png" }, { target: "/fixture/shot-2.png" }]} /></div>
     {/* A tool header's path, where it sits: inside the header that also toggles the diff. */}
     <div data-case="path-link"><DiffBlock edits={[{ file: "/fixture/src/server.ts", old: "a\n", new: "b\n" }]} /></div>
     <div data-case="thread-links"><ThreadLinks links={links} /></div>

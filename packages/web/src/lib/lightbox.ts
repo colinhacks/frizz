@@ -63,6 +63,15 @@ export function resolveLightboxPath(target: string, base: { dir: string; home: s
   return localImageUrlForTarget(local) || isProxiedVideoPath(local.filePath) ? local.filePath : null
 }
 
+/**
+ * A lightbox entry for a path that is already a file's own, such as a picture the human attached. A target
+ * is read as a link (resolveLightboxPath), which drops a `#…` or `?…` tail and decodes percent escapes, so
+ * a file named `design#2.png` or `50%.png` named nothing. Escaping those three gives the file back intact.
+ */
+export function lightboxEntryForPath(path: string): LightboxEntry {
+  return { target: path.replace(/[%#?]/g, (ch) => encodeURIComponent(ch)) }
+}
+
 /** A lightbox entry that plays rather than shows: the gallery draws its first frame, the viewer plays it. */
 export function isLightboxVideo(path: string): boolean {
   return isProxiedVideoPath(path)

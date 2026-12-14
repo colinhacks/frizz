@@ -11,6 +11,8 @@ import { isLightboxVideo, lightboxFileName, lightboxImage, lightboxLabel, parseL
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 import { HEADER_ICON_SQUARE } from "../lib/headerIcon.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
+import { localFileDragProps } from "../lib/localFileDrag.ts"
+import { usePictureWait } from "../lib/picturePending.ts"
 import { tildePath } from "../lib/paths.ts"
 import { useHomeDir } from "../hooks.ts"
 import { localImageSrcSet, localImageUrl } from "../lib/markdownTargets.ts"
@@ -22,7 +24,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { handleDialogEscape } from "../lib/selectOverlay.ts"
 import { useLocalPathBase } from "../lib/useMarkdown.ts"
 import { FIT, clampZoom, detailScale, maxScale, panBy, pinch, zoomAbout, type ZoomBounds, type ZoomState } from "../lib/viewerZoom.ts"
-import { IMAGE_FRAME_MAT, ImageFrame } from "./ImageFrame.tsx"
+import { IMAGE_FRAME_MAT, ImageFrame, PICTURE_PENDING } from "./ImageFrame.tsx"
 import { Tooltip, TooltipProvider } from "./Tooltip.tsx"
 import { Z_DIALOG } from "../lib/layers.ts"
 
@@ -38,6 +40,9 @@ import { Z_DIALOG } from "../lib/layers.ts"
 
 // = the mat's `p-1.5`.
 const GAP = 6
+// What a frame adds around its rows: the mat's padding on each side and the frame's 1px border
+// (`frizz-image-frame`, lib/diff/diff.css).
+const FRAME_CHROME = 2 * GAP + 2
 // FRAMED_IMAGE's `max-h-[420px]`: one picture alone is exactly as tall as the same picture framed bare.
 const MAX_ROW_HEIGHT = 420
 // A picture whose shape neither the page nor the server knows (a video, a path the server could not
@@ -151,8 +156,10 @@ interface Tile {
  * `.md` reader passes the document's own, the way its links resolve. `framed={false}` draws the mat
  * without the frame's border, for a card whose own border already is the frame (ImageFrame). `island`
  * marks a gallery grown inside rendered HTML (useLightboxIslands), whose width is not a message's.
+ * `fit` draws the frame only as wide as its widest row, against the right edge of the room it was given, for
+ * the human's own message (ChatView UserBubble), whose bubble and attachments hug that edge.
  */
-export function LightboxGallery({ entries, baseDir, framed = true, island = false }: { entries: LightboxEntry[]; baseDir?: string; framed?: boolean; island?: boolean }) {
+export function LightboxGallery({ entries, baseDir, framed = true, island = false, fit = false }: { entries: LightboxEntry[]; baseDir?: string; framed?: boolean; island?: boolean; fit?: boolean }) {
   const projectBase = useLocalPathBase()
   const project = useProjectScope()
   const base = useMemo(() => (baseDir ? { ...projectBase, dir: baseDir } : projectBase), [projectBase, baseDir])
@@ -167,11 +174,16 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   const [ratios, setRatios] = useState<Record<string, number>>({})
   const [broken, setBroken] = useState<Record<string, true>>({})
   const [rowsEl, setRowsEl] = useState<HTMLDivElement | null>(null)
+  // A fitted frame takes its width from the rows, so the rows cannot take theirs from inside it: a row
+  // capped at MAX_ROW_HEIGHT would narrow the frame, and the frame would never widen again. They read the
+  // room around the frame instead, less the frame's own chrome.
+  const [roomEl, setRoomEl] = useState<HTMLDivElement | null>(null)
   // The width is remembered per gallery AND per kind of place it is drawn: one fence in a message, in a done
   // card and in the `.md` reader sits in three widths, and a remount starting at another's is no better
   // than starting at 0.
-  const widthKey = [framed ? "framed" : "mat", island ? "island" : "message", baseDir ?? "", ...tiles.map((tile) => tile.path ?? tile.entry.target)].join("\n")
-  const width = useContentWidth(rowsEl, widthKey)
+  const widthKey = [framed ? "framed" : "mat", island ? "island" : fit ? "fit" : "message", baseDir ?? "", ...tiles.map((tile) => tile.path ?? tile.entry.target)].join("\n")
+  const measured = useContentWidth(fit ? roomEl : rowsEl, widthKey)
+  const width = fit ? Math.max(0, measured - FRAME_CHROME) : measured
   // The files already known as failed when this gallery mounted are asked for again, once per mount; one
   // that fails while it is mounted waits for the next. So a gallery scrolled in and out asks once per
   // return, and never twice for one failure.
@@ -187,6 +199,18 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // picture beside it.
   const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path] && !knownBroken.has(fileKey(tile.path)))
   const missing = tiles.filter((tile) => !shown.includes(tile))
+  // Each tile is keyed by its FILE, not its place: a picture that fails drops out of `shown` and the ones
+  // after it move up, and a tile keyed by place handed the next file its neighbor's element, still showing
+  // the neighbor's picture with no placeholder while the right one loaded (colinhacks/frizz#293's review).
+  // The same file twice keeps one tile per time it is listed.
+  const tileKeys = (() => {
+    const seen = new Map<string, number>()
+    return shown.map((tile) => {
+      const n = seen.get(tile.path!) ?? 0
+      seen.set(tile.path!, n + 1)
+      return `${tile.path}\n${n}`
+    })
+  })()
   // A shape the page decoded first, then the size the server read off the file's header and shipped with
   // the message (lib/imageSizes), which is what lays a gallery out right before any picture has arrived.
   const knownRatioOf = (tile: Tile): number | undefined => ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || serverRatio(tile.path!)
@@ -252,27 +276,40 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
     <div ref={setRowsEl} data-lightbox-gallery className="flex w-full min-w-0 flex-col gap-1.5">
       {strip ? (
         <GalleryStrip width={width} ratios={shown.map(ratioOf)} labelled={labelled}>
-          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index, box.width)} box={box} />}
+          {(index, box) => <GalleryPicture key={tileKeys[index]} {...pictureProps(shown[index], index, box.width)} box={box} />}
         </GalleryStrip>
       ) : rows.map((row) => (
         // A row capped at MAX_ROW_HEIGHT is narrower than the mat, and centers in it the way a lone
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
           {shown.slice(row.start, row.end).map((tile, offset) => (
-            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
+            <GalleryPicture key={tileKeys[row.start + offset]} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
           ))}
         </div>
       ))}
       {missing.map((tile, i) => <MissingPath key={i} tile={tile} />)}
     </div>
   )
-  return framed ? <ImageFrame>{gallery}</ImageFrame> : <div className={IMAGE_FRAME_MAT}>{gallery}</div>
+  const frame = framed ? <ImageFrame>{gallery}</ImageFrame> : <div className={IMAGE_FRAME_MAT}>{gallery}</div>
+  if (!fit) return frame
+  // A strip scrolls through the whole room, and before the room is measured there are no rows to fit.
+  const fitted = !strip && rows.length > 0 ? Math.max(...rows.map((row) => row.width)) + FRAME_CHROME : undefined
+  return (
+    <div ref={setRoomEl} data-lightbox-fit className="flex w-full min-w-0 justify-end">
+      <div className="min-w-0 max-w-full" style={{ width: fitted ?? "100%" }}>{frame}</div>
+    </div>
+  )
 }
 
 // The tile's share of its row is its aspect ratio (`flex-grow`), and its picture box carries the same
 // ratio, so every tile in a row comes out at one height without the row being measured twice.
+//
+// Scaled by 100, because flex hands out only that SHARE of a row's free space when its items' grow factors
+// sum below 1: two phone shots (0.46 each) filled 92% of their row, and stood 30px short of the height the
+// row was laid out at (measured 2026-12-14). At the narrowest ratio a tile is drawn at (MIN_RATIO), one
+// tile alone is 40.
 function tileStyle(ratio: number) {
-  return { flex: `${ratio} 1 0%` }
+  return { flex: `${ratio * 100} 1 0%` }
 }
 
 // In a strip each picture has its own box (`box`): its own width, drawn at its own shape and centered in a
@@ -304,6 +341,10 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
   // 52px tile asked for 640px and then 320px). Holding the width trades that for one copy a step too wide.
   const [widest, setWidest] = useState(drawnWidth)
   if (drawnWidth > widest) setWidest(drawnWidth)
+  // Its box is a placeholder until the picture, or the video's metadata, has arrived (ImageFrame
+  // PICTURE_PENDING).
+  const wait = usePictureWait(tile.path!)
+  const pending = wait.pending ? PICTURE_PENDING : ""
   // The tile's file is also the size the viewer opens it at (ViewerPicture, ViewerVideo): the server sizes
   // no video, and no picture it could not place. A tile that loaded a shrunken copy knows only its shape.
   const shape = (width: number, height: number, src: string) => {
@@ -317,6 +358,9 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
       data-lightbox-tile
       data-lightbox-video={video || undefined}
       onClick={onOpen}
+      // Drags out as its file, as a picture drawn on its own does (lib/localFileDrag.ts): the tile's
+      // picture is `draggable={false}`, so without this a gallery's pictures could not be dragged at all.
+      {...localFileDragProps(tile.path!)}
       aria-label={`${video ? "Play" : "View"} ${tile.label}`}
       className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"} ${box ? "shrink-0 snap-start" : ""}`}
       style={box ? { width: box.width } : tileStyle(ratio)}
@@ -330,6 +374,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
                 paint the frame at all — with only metadata it otherwise draws an empty box. Inert to
                 the pointer, so the click is the tile's. */}
             <video
+              ref={wait.ref}
               src={`${localImageUrl(tile.path!, { project })}#t=0.001`}
               preload="metadata"
               muted
@@ -337,9 +382,14 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
               disablePictureInPicture
               tabIndex={-1}
               aria-hidden
-              onLoadedMetadata={(e) => shape(e.currentTarget.videoWidth, e.currentTarget.videoHeight, e.currentTarget.currentSrc)}
+              // Clear at the metadata, not at `loadeddata`: a video that preloads only its metadata may
+              // never report a frame loaded (iOS Safari), and its placeholder would breathe on over it.
+              onLoadedMetadata={(e) => {
+                wait.loaded()
+                shape(e.currentTarget.videoWidth, e.currentTarget.videoHeight, e.currentTarget.currentSrc)
+              }}
               onError={onBroken}
-              className="pointer-events-none block h-full w-full object-contain transition-[filter] group-hover:brightness-110"
+              className={`pointer-events-none block h-full w-full object-contain transition-[filter] group-hover:brightness-110 ${pending}`}
             />
             <PlayBadge />
           </>
@@ -348,6 +398,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
             // A copy at the tile's size (server/local-image-renditions.ts), the browser choosing the one its
             // density needs, and nothing until the row has a width: a tile laid out at 0 would ask for the
             // smallest copy and then for the right one. The viewer still opens the original.
+            ref={wait.ref}
             src={widest > 0 ? localImageUrl(tile.path!, { project, width: devicePixels(widest) }) : undefined}
             srcSet={widest > 0 ? localImageSrcSet(tile.path!, project) : undefined}
             sizes={widest > 0 ? `${Math.ceil(widest)}px` : undefined}
@@ -357,9 +408,12 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
             // too, the tile was announced as its caption twice.
             alt={labelled ? "" : tile.label}
             draggable={false}
-            onLoad={(e) => shape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)}
+            onLoad={(e) => {
+              wait.loaded()
+              shape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)
+            }}
             onError={onBroken}
-            className="block h-full w-full object-contain transition-[filter] group-hover:brightness-110"
+            className={`block h-full w-full object-contain transition-[filter] group-hover:brightness-110 ${pending}`}
           />
         )}
       </span>

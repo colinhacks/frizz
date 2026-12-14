@@ -16,6 +16,8 @@ declare global {
     __learnImageSizes?: typeof import("../lib/imageSizes.ts").learnImageSizes
     __openLightbox?: typeof import("../store.ts").openLightbox
     __knownImageSize?: typeof import("../lib/imageSizes.ts").knownImageSize
+    __holdPictureWait?: typeof import("../lib/picturePending.ts").holdPictureWait
+    __showGallery?: (entries: { target: string }[]) => void
   }
 }
 
@@ -73,11 +75,22 @@ const VIDEO_TILES = 1
 // `served.missing` makes the deliberately missing picture load from then on, as a file the worker writes
 // after the message that names it does. A path `served.hold` names is answered only once `release()` is
 // called, as a large file on a slow link would be.
-interface Served { missing: boolean; hold?: (path: string) => boolean; held?: (() => void)[] }
+interface Served { missing: boolean; hold?: (path: string) => boolean; held?: (() => void)[]; heldPaths?: string[] }
 // Answers what is held, once something is: the page may not have asked for the file yet.
 async function release(served: Served) {
   for (let waited = 0; !served.held?.length && waited < 5000; waited += 20) await new Promise((r) => setTimeout(r, 20))
+  served.heldPaths?.splice(0)
   for (const answer of served.held?.splice(0) ?? []) answer()
+}
+
+// Answers only the held requests for `path`, once the page has asked for it.
+async function releasePath(served: Served, path: string) {
+  for (let waited = 0; !served.heldPaths?.includes(path) && waited < 5000; waited += 20) await new Promise((r) => setTimeout(r, 20))
+  for (let i = (served.heldPaths?.length ?? 0) - 1; i >= 0; i--) {
+    if (served.heldPaths![i] !== path) continue
+    served.heldPaths!.splice(i, 1)
+    served.held!.splice(i, 1)[0]()
+  }
 }
 
 async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served: Served = { missing: false }) {
@@ -94,7 +107,10 @@ async function launch(viewport: typeof DESKTOP | typeof PHONE = DESKTOP, served:
     const url = new URL(request.url())
     if (url.pathname !== "/_frizz/local-image") return void request.continue()
     const path = url.searchParams.get("path") ?? ""
-    if (served.hold?.(path)) return void (served.held ??= []).push(() => answer(request, path))
+    if (served.hold?.(path)) {
+      ;(served.heldPaths ??= []).push(path)
+      return void (served.held ??= []).push(() => answer(request, path))
+    }
     answer(request, path)
   })
   const answer = (request: { headers(): Record<string, string>; respond(response: { status: number; contentType?: string; headers?: Record<string, string>; body: string | Buffer }): Promise<void> }, path: string) => {
@@ -1113,6 +1129,115 @@ test("on a phone, a swipe that starts on a video is the player's, and one from t
     await swipe(stage.x + stage.width / 2, stage.y + (video.y - stage.y) / 2, 160)
     await page.waitForSelector("[data-lightbox] img")
     assert.equal((await viewer(page))?.counter, "1 / 2")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// A picture's placeholder runs on one clock per file (lib/picturePending.ts): a remount in the middle of a
+// wait (a gallery going from rows to a strip) keeps the bone it had, every bone breathes in one phase, and
+// a fresh wait still holds clear for its first 250ms so a fast load shows nothing. Real elements under the
+// real stylesheet, so this reads the opacity the browser would paint.
+test("a picture's placeholder carries on through a remount, breathes in phase, and a fresh wait starts clear", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors } = await launch(DESKTOP)
+  try {
+    const opacity = (key: string, mark: string) => page.evaluate((key, mark) => {
+      const img = document.createElement("img")
+      img.className = "picture-pending block h-10 w-10"
+      img.dataset.mark = mark
+      document.body.append(img)
+      window.__holdPictureWait!(img, key)
+      return Number(getComputedStyle(img).opacity)
+    }, key, mark)
+    const drop = (mark: string) => page.evaluate((mark) => document.querySelector(`[data-mark="${mark}"]`)!.remove(), mark)
+    assert.equal(await opacity("/shots/waiting.png", "first"), 0, "a fresh wait is clear")
+    await new Promise((r) => setTimeout(r, 900))
+    await drop("first")
+    const remounted = await opacity("/shots/waiting.png", "second")
+    assert.ok(remounted >= 0.5, `a remount 900ms into its wait drew its bone at ${remounted}`)
+    assert.equal(await opacity("/shots/other.png", "other"), 0, "another file's fresh wait is clear")
+    // Two files that began waiting at different moments, both past their fade: one breath.
+    await new Promise((r) => setTimeout(r, 900))
+    const phases = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-mark]")].map((img) => Number(getComputedStyle(img).opacity)))
+    assert.equal(phases.length, 2)
+    assert.ok(Math.abs(phases[0] - phases[1]) < 0.02, `two bones breathed out of phase: ${phases}`)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// The same through a real gallery and every listener the page installs: its files held back, the window
+// narrowed and made 2× while the placeholders fade in, so the rows become a strip whose tiles remount
+// asking for other copies of the same files. Each placeholder carries on from where it was.
+test("a gallery whose layout changes mid-load keeps its placeholders where they were", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const served: Served = { missing: false }
+  const { browser, page, errors } = await launch(DESKTOP, served)
+  try {
+    served.hold = (path) => path.startsWith("/shots/held-gallery-")
+    await page.evaluate(() => window.__showGallery!(["a", "b", "c", "d"].map((n) => ({ target: `/shots/held-gallery-${n}-390x844.png` }))))
+    const read = () => page.$$eval("[data-fixture-on-demand] [data-lightbox-tile] img", (imgs) => ({
+      strip: !!document.querySelector("[data-fixture-on-demand] [data-lightbox-strip]"),
+      opacity: imgs.map((img) => Number(getComputedStyle(img).opacity)),
+    }))
+    await page.waitForSelector("[data-fixture-on-demand] [data-lightbox-tile] img")
+    // Halfway through the fade: 250ms clear, then 400ms in.
+    await new Promise((r) => setTimeout(r, 500))
+    const before = await read()
+    assert.equal(before.strip, false)
+    assert.ok(before.opacity.every((o) => o > 0.2), `the bones had not faded in: ${before.opacity}`)
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 })
+    for (let frame = 0; frame < 3; frame++) {
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)))
+      const after = await read()
+      assert.equal(after.strip, true, "the narrowed gallery did not become a strip")
+      // Visible, not equal: a slow resize can cross from the fade into the breath, whose low is 0.5. A
+      // placeholder that started over is clear (0) for its first 250ms.
+      assert.ok(after.opacity.every((o) => o >= 0.3), `frame ${frame}: the bones went from ${before.opacity} to ${after.opacity}`)
+    }
+    await release(served)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// A picture that fails drops out of its gallery and the ones after it move up. Each tile is its file's, so
+// the file that moves into a loaded neighbor's place draws its own placeholder, not the neighbor's picture.
+test("when a gallery's picture fails, the next file's tile is its own and waits under its placeholder", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const served: Served = { missing: false }
+  const { browser, page, errors } = await launch(DESKTOP, served)
+  try {
+    // The first file fails only once the second has loaded, so the second moves up into a tile that had
+    // already drawn a picture; the third stays on the way throughout.
+    const failing = "/shots/missing-moves-390x844.png"
+    served.hold = (path) => path === failing || path.startsWith("/shots/held-moves-")
+    await page.evaluate((failing) => window.__showGallery!([
+      { target: failing },
+      { target: "/shots/loads-moves-390x844.png" },
+      { target: "/shots/held-moves-390x844.png" },
+    ]), failing)
+    await page.waitForFunction(() => {
+      const img = document.querySelectorAll<HTMLImageElement>("[data-fixture-on-demand] [data-lightbox-tile] img")[1]
+      return img?.complete && img.naturalWidth > 0
+    }, { timeout: 10_000 })
+    // Held no longer, then answered: a tile that re-laid out as its neighbor loaded may already have asked for
+    // a second copy of the failing file, and a hold still naming it kept that one waiting forever.
+    served.hold = (path) => path.startsWith("/shots/held-moves-")
+    await releasePath(served, failing)
+    await page.waitForFunction(() => document.querySelector("[data-fixture-on-demand] [data-lightbox-missing]"), { timeout: 10_000 })
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    const tiles = await page.$$eval("[data-fixture-on-demand] [data-lightbox-tile] img", (imgs) => imgs.map((img) => ({
+      file: new URL((img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src, location.href).searchParams.get("path"),
+      pending: img.classList.contains("picture-pending"),
+    })))
+    assert.deepEqual(tiles, [
+      { file: "/shots/loads-moves-390x844.png", pending: false },
+      { file: "/shots/held-moves-390x844.png", pending: true },
+    ])
+    await release(served)
+    // The deliberately missing picture's 404 is filtered by launch().
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

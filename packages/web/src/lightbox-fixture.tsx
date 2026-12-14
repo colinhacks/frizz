@@ -10,6 +10,8 @@ import type { RegisteredQuestionView } from "@frizz/shared"
 import { BlockImage, FenceCard } from "./components/ChatView.tsx"
 import { LightboxGallery, LightboxHost } from "./components/Lightbox.tsx"
 import { knownImageSize, learnImageSizes } from "./lib/imageSizes.ts"
+import { holdPictureWait } from "./lib/picturePending.ts"
+import type { LightboxEntry } from "./lib/lightbox.ts"
 import { openLightbox } from "./store.ts"
 import { QuestionBlockCard } from "./components/QuestionBlockCard.tsx"
 import { RegisteredAnswerSheet } from "./components/RegisteredAnswerSheet.tsx"
@@ -44,6 +46,8 @@ declare global {
     __learnImageSizes?: typeof learnImageSizes
     __openLightbox?: typeof openLightbox
     __knownImageSize?: typeof knownImageSize
+    __holdPictureWait?: typeof holdPictureWait
+    __showGallery?: (entries: LightboxEntry[]) => void
   }
 }
 window.__pageKeys = []
@@ -52,6 +56,8 @@ window.__pageKeys = []
 window.__learnImageSizes = learnImageSizes
 window.__openLightbox = openLightbox
 window.__knownImageSize = knownImageSize
+// The shared clock a waiting picture's placeholder runs on (lib/picturePending.ts).
+window.__holdPictureWait = holdPictureWait
 window.__chips = []
 window.__sheetPicks = []
 window.addEventListener("keydown", (e) => { window.__pageKeys!.push(e.key) })
@@ -183,9 +189,20 @@ function Messages() {
   ))
 }
 
+// A gallery drawn on demand, for a test that holds its files back and changes the layout while their
+// placeholders are fading in (lightbox.e2e.test.ts).
+function GalleryOnDemand() {
+  const [entries, setEntries] = useState<LightboxEntry[] | null>(null)
+  useLayoutEffect(() => {
+    window.__showGallery = setEntries
+  }, [])
+  return entries ? <section data-fixture-on-demand className="mb-8"><LightboxGallery entries={entries} /></section> : null
+}
+
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient()}>
     <main className="mx-auto max-w-[700px] p-8">
+      <GalleryOnDemand />
       <Messages />
       {/* One transcript message's loose pictures: `data-frizz-msg` is the root ChatView stamps on it. */}
       <section data-fixture-loose data-frizz-msg="loose" className="mb-8 flex flex-col gap-3 text-[13px]">
