@@ -1,6 +1,6 @@
 # Worker norms for this repo
 
-**Read [`AGENTS.local.md`](AGENTS.local.md) before anything else.** It holds how work lands on this machine and how to work here: local `main` and never a pull request, worktrees, fanning out, deciding instead of asking. [`AGENTS.md`](AGENTS.md) holds the repo's engineering rules, verification included. This file carries only what tunes the Frizz worker contract itself.
+**Read `AGENTS.local.md` before anything else.** It is gitignored, so from a worktree under `.frizz/worktrees/` read the main checkout's copy. It holds how work lands on this machine and how to work here: local `main` and never a pull request, worktrees, fanning out, deciding instead of asking. [`AGENTS.md`](AGENTS.md) holds the repo's engineering rules, verification included. This file carries only what tunes the Frizz worker contract itself.
 
 ## Land on local `main`, never a pull request
 

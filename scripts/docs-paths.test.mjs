@@ -10,7 +10,12 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const DOCS = ["AGENTS.md", "AGENTS.local.md", "FRIZZ.md", "ARCHITECTURE.md", "README.md"]
+const DOCS = ["AGENTS.md", "FRIZZ.md", "ARCHITECTURE.md", "README.md"]
+
+// The maintainer's machine-only rules and private notes. It holds what a public repository must not
+// carry, such as who a contributor is, so it stays gitignored (AGENTS.md § Fixtures and comments use
+// placeholders, never real details), and the docs above name it without a link.
+const LOCAL_ONLY = "AGENTS.local.md"
 
 // Named in a document and not in the tree, each on purpose. An entry that no document names any
 // more, or whose file now exists, fails: the list cannot outlive its reasons.
@@ -25,7 +30,7 @@ const NOT_IN_THE_TREE = new Map([
   ["core/src/permission.ts", "a file in OpenCode's repository"],
   ["core/src/session/environment.ts", "a file in OpenCode's repository"],
   ["session/execution/restart.ts", "a file in OpenCode's repository"],
-  ["AGENTS.private.md", "gitignored: the maintainer's machine-only agent notes"],
+  [LOCAL_ONLY, "gitignored: the maintainer's machine-only rules and private notes"],
 ])
 
 const FILE = /^[\w@.\-/]+\.(?:ts|tsx|mts|mjs|cjs|js|json|md|yml|yaml|sh|css|html|toml)$/u
@@ -109,6 +114,12 @@ test("every file a document names in backticks is in the tree", { skip: tracked 
   assert.deepEqual(stale, [], "NOT_IN_THE_TREE excuses a name that no document uses any more, or that now exists")
 })
 
+test("AGENTS.local.md is never committed", { skip: tracked ? false : "not a git checkout" }, () => {
+  // `tracked` holds what is committed or would be added: a force-added copy and a dropped .gitignore
+  // line both put the file back in it.
+  assert.ok(!tracked.includes(LOCAL_ONLY), `${LOCAL_ONLY} is in the tree: it holds private notes, so keep it gitignored and git rm --cached it`)
+})
+
 test("the reading table in ARCHITECTURE.md names sections that exist", () => {
   const markdown = readFileSync(join(root, "ARCHITECTURE.md"), "utf8")
   const headings = [...markdown.matchAll(/^#{2,3} (.+)$/gmu)].map(([, heading]) => heading)
@@ -122,7 +133,6 @@ test("every skill a repo prompt tells agents to load exists in the repo", { skip
   const shipped = repoSkills(tracked)
   const promptDocs = [
     "AGENTS.md",
-    "AGENTS.local.md",
     "FRIZZ.md",
     ...tracked.filter((file) => /^(?:\.agents|cc-worker)\/skills\/[^/]+\/SKILL\.md$/u.test(file)),
   ]

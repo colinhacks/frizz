@@ -19,7 +19,7 @@ This file is long. § Invariants applies to every change. Beyond it, read what y
 | Running Frizz from source, its logs | § Developing frizz |
 
 `scripts/docs-paths.test.mjs` holds this table to the headings below, and every file that this
-document, `AGENTS.md`, `AGENTS.local.md`, `FRIZZ.md` and `README.md` name in backticks to the tree.
+document, `AGENTS.md`, `FRIZZ.md` and `README.md` name in backticks to the tree.
 
 ## Repo layout
 
