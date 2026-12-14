@@ -5,7 +5,7 @@ import { awaitingSteps, STEPS_DONE, stepsReportOf, wordsUnderAnswers } from "@fr
 import { rpc } from "../api/rpc.ts"
 import type { ChatMessage } from "../hooks.ts"
 import { showToast } from "../store.ts"
-import { restingCardCarriesSteps } from "./awaitingPresentation.ts"
+import { carriesOwedSteps } from "./awaitingPresentation.ts"
 import { splitFenceBlocks } from "./fenceBlocks.ts"
 import { isHumanTurn } from "./messagePresentation.ts"
 
@@ -45,14 +45,14 @@ export function restingOnSteps(thread: Omit<StepsThread, "id"> | undefined, step
  *  (board heldHandoff). What the phone bar's Done reads, since a check beside a list of boxes would mean
  *  "archive the thread" (2026-11-11).
  *
- *  …AND SO IS A TICK NOT YET SENT, WHILE THE RESTING CARD CARRIES THE LIST (2026-12-02, lib/awaitingPresentation
- *  restingCardCarriesSteps): the card draws its Send for it, and counting only the unticked boxes put the bar's
- *  Done and Snooze beside that Send the moment the last box was ticked. Only there: a tick left unsent on
- *  a thread that has since signed off has no card to send it, and must not cost the thread its Done. */
-export function owesSteps(thread: Pick<ThreadView, "lastFence" | "humanTodos" | "runtime" | "awaitingBackground" | "bgSnoozed"> | undefined): boolean {
+ *  …AND SO IS A TICK NOT YET SENT, WHILE THE TAIL CARRIES THE LIST (2026-12-02, lib/awaitingPresentation
+ *  carriesOwedSteps): the card there draws its Send for it, and counting only the unticked boxes put the
+ *  bar's Done and Snooze beside that Send the moment the last box was ticked. Since 2026-12-14 the tail
+ *  carries the list at every rest, so a list withholding the Done is always one the thread page shows. */
+export function owesSteps(thread: Pick<ThreadView, "lastFence" | "humanTodos" | "runtime"> | undefined): boolean {
   if (thread?.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) return true
   if ((thread?.humanTodos ?? []).some((todo) => !todo.done)) return true
-  return restingCardCarriesSteps(thread)
+  return carriesOwedSteps(thread)
 }
 
 /** Are these the same step? A step is its own text, compared as the server keys it (human-todos.ts

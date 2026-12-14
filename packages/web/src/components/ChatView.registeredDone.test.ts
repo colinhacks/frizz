@@ -49,7 +49,11 @@ test("the card is the last rung of the one ladder, after the resting card", () =
 
 test("every gate is the ladder's own answer, so the slot opens exactly when a rung renders", () => {
   assert.match(chat, /const rung = runtimeStatusRung\(state\)\n/, "the model asks the ladder once")
-  assert.match(chat, /shown: rung !== null \|\| Boolean\(thread\?\.permPolicy\)/, "the slot draws for a rung, or for the denial beside it")
+  assert.match(chat, /shown: rung !== null \|\| owedSteps \|\| Boolean\(thread\?\.permPolicy\)/, "the slot draws for a rung, or for the owed list or the denial beside it")
+  // The owed to-do list rides the slot at every rest, on the resting card when that card wins and on a card
+  // of its own otherwise, so a list that withholds the phone's Done is always on the page (2026-12-14).
+  assert.match(chat, /const owedSteps = rung !== "resting" && carriesOwedSteps\(thread\)/)
+  assert.match(chat, /\{tail\.owedSteps && thread \? \(\n\s*<div[^>]*>\n\s*<AwaitingBackgroundCard thread=\{thread\} owedOnly /)
   assert.match(chat, /const hasRuntimeRow = runtimeTail\.shown/, "the virtualized row exists exactly when the slot draws")
   // The spacing is the same answer again: only the Working… rung is a meta line rather than a card.
   assert.match(chat, /runtimeStatusRung\(state\) === "working" \? workingIndicatorGap\(messages\) : STEP/)

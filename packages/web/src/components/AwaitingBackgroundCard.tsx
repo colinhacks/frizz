@@ -1415,7 +1415,7 @@ function AwaitingParkedReadout() {
   )
 }
 
-export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone }: {
+export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSnoozeFailed, onReplied, onReplyFailed, stepsDone, owedOnly = false }: {
   // `id` joins the Pick because the rows OPEN things now: a shell's output drawer and a sub-agent's
   // transcript are both addressed by the parent thread's slug. `lastFence` joined on 2026-08-24: the
   // fence's prose is this card's opening stratum, so the card reads it directly off the thread.
@@ -1455,11 +1455,15 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   /** A SETTLED steps card whose rest the human answered with a report (lib/stepsAnswer
    *  stepsDoneReplies): what that reply said was done, drawn ticked and inert as the record of it. */
   stepsDone?: StepsReply | null
+  /** THE OWED TO-DO LIST ALONE (2026-12-14, ChatView RuntimeStatusSlot): drawn at a rest the resting card
+   *  does not state (a sign-off in words or on ```done, a snooze), so it states no fence, lists no work and
+   *  offers no snooze: the live list and its Send, and nothing else. */
+  owedOnly?: boolean
 }) {
   // The thread's live work, as the rows and the heading read it. A card with no owning thread has none
   // of it — no rows, no shell-only heading — rather than a branch at every use below.
   const work = thread ?? NO_LIVE_WORK
-  const stated = fence ?? (thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined)
+  const stated = owedOnly ? undefined : fence ?? (thread?.lastFence?.kind === "awaiting" ? thread.lastFence : undefined)
   const hints = stated?.hints ?? NO_HINTS
   // `steps:` — the fence is waiting on the HUMAN to perform these (2026-10-03). Drawn under the prose on
   // every surface; the whole list and its verbs while the thread rests on them (restingOnSteps), and after
@@ -1516,7 +1520,8 @@ export function AwaitingBackgroundCard({ thread, fence, handoff, onSnooze, onSno
   // this' checkbox by a bunch of shit"). The line of counts over the prompt box carries every kind these
   // rows did (lib/queueOpsCounts), and the full-screen rail lists them all; a question rest leaves its
   // work to the same places (awaitingDefersToQuestions).
-  const listsWork = steps.length === 0
+  // Nor does the owed list drawn alone (`owedOnly`): the thread's work is wherever its rest left it.
+  const listsWork = steps.length === 0 && !owedOnly
   // THE PHONE'S BOTTOM BAR, when it carries the Snooze instead (footer below). The bar says so itself
   // (RestSnoozeInBarContext), so every page whose bar does not — a desktop, /full at a phone's width, a
   // read-and-answer session, a bar answering questions — keeps the card's.

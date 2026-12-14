@@ -357,8 +357,13 @@ export function showsRestingCard(
   return thread?.awaitingBackground === true && thread.runtime === "turn-idle" && thread.bgSnoozed !== true
 }
 
-/** Does the resting card carry the to-do list forward from an earlier rest? Its own fence names no
- *  `steps:`, and the list still owes the human something: a step left unticked, or a tick not yet sent.
+/** Does the transcript's tail carry the to-do list forward from an earlier rest? The thread is at rest, its
+ *  newest rest names no `steps:` of its own, and the list still owes the human something: a step left
+ *  unticked, or a tick not yet sent. Then the slot at the transcript's end draws the live list: on the
+ *  resting card when that card holds the slot, and on a steps card of its own under whatever else does
+ *  (ChatView RuntimeStatusSlot). The one reading for everything that gives way to that list, the to-do count
+ *  over the prompt box (queueOpsCounts), the earlier steps card's boxes (AwaitingSteps StepsList) and the
+ *  phone bar's Done (stepsAnswer owesSteps), so none of them can disagree with the tail about where it is.
  *
  *  A QUIET PARK AFTER A STEPS REST IS THE USUAL SHAPE. The contract tells the worker to rest on the fence
  *  alone when a wake brings nothing new, and a rest with no `steps:` says nothing about the list
@@ -367,20 +372,21 @@ export function showsRestingCard(
  *  and the bottom bar are all the thread page shows, and the bar's Done is withheld while steps are owed,
  *  so the human had a queued thread with nothing on it to act on (2026-12-02: "How come this thread is
  *  in Queue yet I have no action to do anything about it?"). The list was a day up the transcript, on the
- *  card of the rest that listed it, and behind ⋯ → To-do. */
+ *  card of the rest that listed it, and behind ⋯ → To-do.
+ *
+ *  ANY REST, NOT ONLY AN `awaiting` ONE (2026-12-14). The fix above carried the list on the resting card,
+ *  so it reached only a rest that drew one. A worker that handed over a step, changed plan, and signed off in
+ *  plain words (or on a ```done fence, or under a snooze) left the step owed and the thread queued on it, the
+ *  Done withheld for it, and the list folded away above the human's last message: the same thread with
+ *  nothing to act on. */
 export function carriesOwedSteps(
   thread: { readonly runtime?: ThreadView["runtime"]; readonly lastFence?: { readonly kind: string; readonly hints: readonly AwaitingHint[] }; readonly humanTodos?: readonly HumanTodo[] } | undefined,
 ): boolean {
-  if (thread?.runtime !== "turn-idle" || thread.lastFence?.kind !== "awaiting" || awaitingSteps(thread.lastFence.hints).length > 0) return false
+  if (thread?.runtime !== "turn-idle") return false
+  // A DONE SIGN-OFF OWES NOTHING, fenced or registered: the server drops what was never ticked and keeps a
+  // tick as the record, still `staged` if it was never sent (server human-todos.ts humanTodoView), and a
+  // record is no reason to hide the phone's Done behind a Send (pullfrog on colinhacks/frizz#294).
+  if (thread.lastFence?.kind === "done") return false
+  if (thread.lastFence?.kind === "awaiting" && awaitingSteps(thread.lastFence.hints).length > 0) return false
   return (thread.humanTodos ?? []).some((todo) => !todo.done || todo.staged)
-}
-
-/** Is the to-do list on the RESTING CARD right now: the card is drawn (showsRestingCard) and carries the
- *  owed list (carriesOwedSteps)? The one reading for everything that gives way to that card, the to-do
- *  count over the prompt box (queueOpsCounts) and the earlier steps card's boxes (AwaitingSteps StepsList),
- *  so neither can disagree with the card about where the live list is. */
-export function restingCardCarriesSteps(
-  thread: Pick<ThreadView, "awaitingBackground" | "runtime" | "bgSnoozed" | "lastFence" | "humanTodos"> | undefined,
-): boolean {
-  return showsRestingCard(thread) && carriesOwedSteps(thread)
 }

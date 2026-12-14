@@ -118,7 +118,7 @@ import { CHILD_OPEN_TITLE, CHILD_RESTED_DOT_CLASS, CHILD_RESTED_TITLE, CHILD_STA
 import { childOpDismisser } from "../lib/dismissChildOp.ts"
 import { agentCompletionCall, subAgentCompletionOutcome } from "../lib/subAgentCompletion.ts"
 import { agentReading } from "../lib/agentReading.ts"
-import { awaitingBareWithoutThread, awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing } from "../lib/awaitingPresentation.ts"
+import { awaitingBareWithoutThread, awaitingDefersToQuestions, awaitingProseBlock, awaitingStatesNothing, carriesOwedSteps } from "../lib/awaitingPresentation.ts"
 import { ChildOpRow } from "./ChildOpRow.tsx"
 import { ThreadLinks } from "./ThreadLinks.tsx"
 import { TRANSCRIPT_META_LABEL_CLASS, transcriptMetaChevronClass } from "../lib/transcriptMetaLabels.ts"
@@ -953,8 +953,12 @@ function RegisteredDoneCard({ thread }: { thread: ThreadViewData }) {
 export interface RuntimeTail {
   state: RuntimeStatusState
   rung: RuntimeStatusRung | null
-  /** A rung won, or the policy-denial card stands without one. A surface whose slot is a row of its own
-   *  (the virtualized transcript) adds that row on this. */
+  /** The owed to-do list draws on a steps card of its own, under whatever rung won (or alone): the thread
+   *  is at rest owing steps its newest rest does not list (lib/awaitingPresentation carriesOwedSteps), and
+   *  the resting card, which carries the list itself, is not the rung that won. */
+  owedSteps: boolean
+  /** A rung won, or the owed list or the policy-denial card stands without one. A surface whose slot is a
+   *  row of its own (the virtualized transcript) adds that row on this. */
   shown: boolean
   /** The space above the slot (runtimeStatusGapFor). */
   gap: number
@@ -992,6 +996,7 @@ export function useRuntimeTail(
       restingHandoff,
     }
     const rung = runtimeStatusRung(state)
+    const owedSteps = rung !== "resting" && carriesOwedSteps(thread)
     // The run the shimmer stands for, and its newest call (the one it NAMES): the run is what expanding
     // the shimmer opens — the same calls history is withholding. The clock counts this stretch of work,
     // not the turn (liveRuntimeStartedAt).
@@ -999,7 +1004,8 @@ export function useRuntimeTail(
     return {
       state,
       rung,
-      shown: rung !== null || Boolean(thread?.permPolicy),
+      owedSteps,
+      shown: rung !== null || owedSteps || Boolean(thread?.permPolicy),
       gap: runtimeStatusGapFor(state, drawn.map((entry) => entry.message)),
       liveRuntimeStart: running ? laterInstant(liveRuntimeStartedAt(coalesced), steerSince) : undefined,
       liveActivityLabel: liveToolActivity ? toolActivityLabel(liveToolActivity, projectDir) : undefined,
@@ -1032,8 +1038,17 @@ export function RuntimeStatusSlot({ tail }: { tail: RuntimeTail }) {
         onRestingExitFailed={exit?.cancel}
         onRestingReplied={exit?.sent}
       />
-      {thread?.permPolicy ? (
+      {/* THE OWED LIST, at any rest the resting card does not state (lib/awaitingPresentation carriesOwedSteps):
+          the same card with no fence of its own, so it draws the live list, its Send and nothing else. Under
+          the rung that won, as the denial is: a done card or a snooze says how the thread stands, and the list
+          is still the human's to do. */}
+      {tail.owedSteps && thread ? (
         <div className={tail.rung !== null ? "mt-3" : ""}>
+          <AwaitingBackgroundCard thread={thread} owedOnly onReplied={exit?.sent ?? exit?.dismiss} onReplyFailed={exit?.cancel} />
+        </div>
+      ) : null}
+      {thread?.permPolicy ? (
+        <div className={tail.rung !== null || tail.owedSteps ? "mt-3" : ""}>
           <PermPolicyDenialCard policy={thread.permPolicy} denies={thread.permDenies} />
         </div>
       ) : null}
