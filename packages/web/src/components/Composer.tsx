@@ -5,7 +5,7 @@ import { ArrowUp, FileText, Keyboard, Loader2, Mic, Paperclip, Plus, X } from "l
 import { ATTACHMENT_ACCEPT, ATTACHMENT_MAX_BYTES, isAllowedAttachmentName, type ThreadSkill } from "@frizz/shared"
 import { openLightbox, showToast } from "../store.ts"
 import { leavePromptBox } from "../lib/arrowNav.ts"
-import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
+import { composerAttachmentKind, joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { splitProseByTokens } from "../lib/composerContext.ts"
 import { boxKey, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
 import { composerRail, MIC_GLYPH, PAPERCLIP_GLYPH, PROMPT_BOX_CORNER, PROMPT_FOOTER_ROW, PROMPT_ROW_INSET, PROMPT_ROW_INSET_SINGLE_LINE, RAIL_MARK_SQUARE, SEND_SOLO_WIDTH, sendSplitWidth } from "../lib/iconRhythm.ts"
@@ -17,7 +17,7 @@ import { useDictation } from "../lib/dictation.ts"
 import { prefs } from "../lib/prefs.ts"
 import { DictationLevel } from "./DictationLevel.tsx"
 import { apiBase, projectApiBase } from "../lib/base-path.ts"
-import { takesBinaryUploads, uploadAttachment, uploadAttachments, type AttachmentFetch, type AttachmentUploadResult } from "../lib/attachmentUpload.ts"
+import { takesBinaryUploads, uploadAttachment, uploadAttachments } from "../lib/attachmentUpload.ts"
 import { useProjectScope } from "../lib/projectScope.tsx"
 import { SUPERVISOR_STATUS_KEY } from "../api/supervisorStatus.ts"
 import type { FrizzSupervisorStatus } from "../api/restart.ts"
@@ -54,15 +54,15 @@ const LEAD_GAP = 6
 // non-image files as an openable chip. The shared extension allowlist (images, docs/text/code, office,
 // data and archive formats) is enforced server-side too — the /attach route is the trust gate. A file larger
 // than one piece goes up in pieces (lib/attachmentUpload.ts).
-async function uploadToBoard(file: File, name: string, project: string | undefined, binary: boolean, send?: AttachmentFetch): Promise<AttachmentUploadResult> {
-  // The project this upload is FOR, resolved before the file is read rather than after. `apiBase()`
-  // answers for whatever the address bar says at the instant it is called, and reading a large file is
-  // long enough for the operator to switch projects: the attachment then landed in the state directory
-  // of a project the message was never going to, while the message itself went to the thread they
-  // started from. Anything read across an await has to be captured on THIS side of it.
-  // On the Console the page names no project, so the composer's own scope does (lib/projectScope.tsx).
-  const base = project ? projectApiBase(project) : apiBase()
-  return uploadAttachment(file, name, base, send, binary)
+//
+// The project an upload is FOR, resolved once when the files are taken, before any is read. `apiBase()`
+// answers for whatever the address bar says at the instant it is called, and a batch takes long enough for
+// the operator to switch projects: the files after the switch then landed in the state directory of a project
+// the message was never going to, while the message itself went to the thread they started from. Anything
+// read across an await has to be captured on THIS side of it. On the Console the page names no project, so the
+// composer's own scope does (lib/projectScope.tsx).
+function uploadBase(project: string | undefined): string {
+  return project ? projectApiBase(project) : apiBase()
 }
 
 // A staged context reference in the prose is the literal `@guide.md:3` token the ⌘I flow splices in
@@ -378,23 +378,28 @@ export function Composer({
       setPending((now) => now.map((p) => (p.key === keys[index] ? { ...p, stage } : p)))
     const paths: string[] = []
     try {
+      const base = uploadBase(project)
       const binary = takesBinaryUploads(queryClient?.getQueryData<FrizzSupervisorStatus | null>(SUPERVISOR_STATUS_KEY))
-      const results = await uploadAttachments(allowed, ({ file, name }, send) => uploadToBoard(file, name, project, binary, send), {
+      const failed: { name: string; error: string }[] = []
+      const results = await uploadAttachments(allowed, ({ file, name }, send) => uploadAttachment(file, name, base, send, binary), {
         onStart: (i) => setStage(i, "sending"),
         onSettled: (i, result) => {
           if ("path" in result) return setStage(i, "landed")
           // The type allowlist and the size cap already ran above, so a refusal here is the board's or the
           // network's, and its reason is the one clue the person has: say it rather than leave them guessing.
-          // Its tile goes with the toast, not when the batch ends.
-          showToast(`Could not attach ${allowed[i]!.name}: ${result.error}`)
+          // Its tile goes with the toast, not when the batch ends, and the toast names every file of the batch
+          // that failed so far: one toast replaces the last, so three failing together named only the third.
+          failed.push({ name: allowed[i]!.name, error: result.error })
+          showToast(attachFailure(failed))
           setPending((now) => now.filter((p) => p.key !== keys[i]))
         },
       })
       results.forEach((result, i) => {
         if (!("path" in result)) return
-        // The tile draws a picture from this file, not from the board (lib/uploadedFiles.ts).
-        const { file } = allowed[i]!
-        if (file.type.startsWith("image/")) rememberUploadedFile(result.path, file)
+        // The tile draws a picture from this file, not from the board (lib/uploadedFiles.ts), whenever the draft
+        // will draw it as one.
+        const { file, name } = allowed[i]!
+        if (composerAttachmentKind(name) === "image") rememberUploadedFile(result.path, file)
         paths.push(result.path)
       })
     } finally {
@@ -1386,15 +1391,12 @@ function AttachmentChip({
   onOpen: () => void
   onRemove: () => void
 }) {
-  const [broken, setBroken] = useState(false)
   const project = useProjectScope()
   const base = basename(attachment.path)
-  const ext = (base.includes(".") ? base.split(".").pop()! : "").toUpperCase()
-  const asImage = attachment.kind === "image" && !broken
   // A picture this tab just sent is drawn from the file still in hand, not downloaded back (lib/uploadedFiles.ts).
   const sent = uploadedFile(attachment.path) !== undefined
   const src = useUploadedFileUrl(attachment.path, localImageUrl(attachment.path, { project, width: devicePixels(large ? 64 : 44) }))
-  const tile = large ? "h-16 w-16" : "h-11 w-11"
+  const tile = tileSize(large)
   return (
     // The tile drags out as its file (lib/localFileDrag.ts): the attachment is a real file on this
     // machine, and the tile is the only handle on it until the message is sent.
@@ -1405,34 +1407,20 @@ function AttachmentChip({
         aria-label={`Preview ${base}`}
         className={`block ${tile} rounded-md outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 [-webkit-tap-highlight-color:transparent]`}
       >
-        {asImage ? (
-          <img
-            // A picture this tab sent is its own file (`src`, an object URL). Any other is the smallest copy that
-            // fills the chip at this density (server/local-image-renditions.ts): a phone photo drawn at 44px was
-            // downloaded whole. A `srcset` would outrank the object URL, so a sent file takes none.
-            src={src ?? undefined}
-            srcSet={sent ? undefined : localImageSrcSet(attachment.path, project)}
-            sizes={sent ? undefined : large ? "64px" : "44px"}
-            decoding="async"
-            alt={base}
-            // The viewer opens the attachment at this size (Lightbox viewerBox): the server never sized a
-            // file just picked or pasted.
-            onLoad={(e) => learnLoadedImageSize(attachment.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)}
-            onError={() => setBroken(true)}
-            className={`${tile} rounded-md border border-border object-cover`}
-          />
-        ) : (
-          <div className={`flex ${tile} flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel-2 px-1`}>
-            <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />
-            {/* `-mx-1` cancels the tile's px-1 for the LABEL only: the inset is there to give the icon
-                air, and spending it on the badge too left 34px of the tile's 44 for text. At 8px caps
-                that is ~5.5px a character, so a seven-letter extension clipped to "PARQ…" — measured
-                39px needed against 34px available, once .parquet/.sqlite3 became attachable. The icon
-                keeps its inset; the label now gets the full 42px and every extension up to seven
-                characters fits. */}
-            {ext && <span className="-mx-1 max-w-[calc(100%+0.5rem)] truncate text-[8px] font-medium leading-none text-muted-80">{ext}</span>}
-          </div>
-        )}
+        <AttachmentTile
+          name={base}
+          kind={attachment.kind}
+          large={large}
+          // A picture this tab sent is its own file (`src`, an object URL). Any other is the smallest copy that
+          // fills the chip at this density (server/local-image-renditions.ts): a phone photo drawn at 44px was
+          // downloaded whole. A `srcset` would outrank the object URL, so a sent file takes none.
+          src={src}
+          srcSet={sent ? undefined : localImageSrcSet(attachment.path, project)}
+          sizes={sent ? undefined : large ? "64px" : "44px"}
+          // The viewer opens the attachment at this size (Lightbox viewerBox): the server never sized a
+          // file just picked or pasted.
+          onLoad={(img) => learnLoadedImageSize(attachment.path, img.naturalWidth, img.naturalHeight, img.currentSrc)}
+        />
       </button>
       <button
         type="button"
@@ -1448,41 +1436,88 @@ function AttachmentChip({
   )
 }
 
-// A file of the upload in flight, drawn where its tile will land: the picture itself, from the file in hand, or
-// the document tile, faded while it waits its turn, with a spinner while it goes up, and whole once it has landed.
-// It becomes an AttachmentChip, on the same pixels, when the batch commits its paths to the draft.
+const tileSize = (large?: boolean) => (large ? "h-16 w-16" : "h-11 w-11")
+
+/** What a batch's failed uploads say: the one file and its reason, or every file and the reason they share. */
+function attachFailure(failed: readonly { name: string; error: string }[]): string {
+  if (failed.length === 1) return `Could not attach ${failed[0]!.name}: ${failed[0]!.error}`
+  const reasons = new Set(failed.map((f) => f.error))
+  const reason = reasons.size === 1 ? ` (${failed[0]!.error})` : ""
+  return `Could not attach ${failed.length} files${reason}: ${failed.map((f) => f.name).join(", ")}`
+}
+
+// WHAT AN ATTACHMENT TILE SHOWS, drawn the same way while its file uploads (PendingAttachmentChip) and once it
+// is in the draft (AttachmentChip), so the hand-over between them changes nothing on the screen. Whether it is a
+// picture is the draft's call, by extension (lib/imagePaths.ts composerAttachmentKind): an SVG is a document, and
+// a PNG the browser gave no MIME type is still a picture. A picture that cannot be decoded (a stale path, a
+// route's 404, bytes that are not an image) falls back to the document tile, so it is never a blank square.
+function AttachmentTile({ name, kind, large, src, srcSet, sizes, onLoad }: {
+  name: string
+  kind: "image" | "file"
+  large?: boolean
+  src: string | null
+  srcSet?: string
+  sizes?: string
+  onLoad?: (img: HTMLImageElement) => void
+}) {
+  const [broken, setBroken] = useState(false)
+  const tile = tileSize(large)
+  if (kind === "image" && !broken) {
+    return (
+      <img
+        src={src ?? undefined}
+        srcSet={srcSet}
+        sizes={sizes}
+        decoding="async"
+        alt={name}
+        onLoad={(e) => onLoad?.(e.currentTarget)}
+        onError={() => setBroken(true)}
+        className={`${tile} rounded-md border border-border object-cover`}
+      />
+    )
+  }
+  const ext = (name.includes(".") ? name.split(".").pop()! : "").toUpperCase()
+  return (
+    <div className={`flex ${tile} flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel-2 px-1`}>
+      <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />
+      {/* `-mx-1` cancels the tile's px-1 for the LABEL only: the inset is there to give the icon
+          air, and spending it on the badge too left 34px of the tile's 44 for text. At 8px caps
+          that is ~5.5px a character, so a seven-letter extension clipped to "PARQ…" — measured
+          39px needed against 34px available, once .parquet/.sqlite3 became attachable. The icon
+          keeps its inset; the label now gets the full 42px and every extension up to seven
+          characters fits. */}
+      {ext && <span className="-mx-1 max-w-[calc(100%+0.5rem)] truncate text-[8px] font-medium leading-none text-muted-80">{ext}</span>}
+    </div>
+  )
+}
+
+// A file of the upload in flight, drawn where its chip will land, as the chip will draw it (AttachmentTile):
+// faded while it waits its turn, with a spinner while it goes up, and whole once it has landed. It becomes an
+// AttachmentChip, on the same pixels, when the batch commits its paths to the draft.
 type PendingAttachment = { key: string; file: File; name: string; stage: "waiting" | "sending" | "landed" }
 
 function PendingAttachmentChip({ pending, large }: { pending: PendingAttachment; large?: boolean }) {
   const { file, name, stage } = pending
-  const image = file.type.startsWith("image/")
+  const kind = composerAttachmentKind(name)
   const [src, setSrc] = useState<string | null>(null)
   useLayoutEffect(() => {
-    if (!image) return
+    if (kind !== "image") return
     const made = URL.createObjectURL(file)
     setSrc(made)
     return () => URL.revokeObjectURL(made)
-  }, [file, image])
-  const ext = (name.includes(".") ? name.split(".").pop()! : "").toUpperCase()
-  const tile = large ? "h-16 w-16" : "h-11 w-11"
+  }, [file, kind])
+  const tile = tileSize(large)
   return (
     <div
       data-attachment-pending={stage}
       role="img"
       aria-label={stage === "landed" ? `${name} uploaded` : `Uploading ${name}`}
       title={name}
-      className={`relative ${tile} shrink-0 overflow-hidden rounded-md border border-border bg-panel-2 transition-opacity duration-200 ${stage === "landed" ? "opacity-100" : stage === "sending" ? "opacity-70" : "opacity-40"}`}
+      className={`relative ${tile} shrink-0 transition-opacity duration-200 ${stage === "landed" ? "opacity-100" : stage === "sending" ? "opacity-70" : "opacity-40"}`}
     >
-      {image ? (
-        src && <img src={src} alt="" decoding="async" className={`${tile} object-cover`} />
-      ) : (
-        <div className={`flex ${tile} flex-col items-center justify-center gap-0.5 px-1`}>
-          <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />
-          {ext && <span className="-mx-1 max-w-[calc(100%+0.5rem)] truncate text-[8px] font-medium leading-none text-muted-80">{ext}</span>}
-        </div>
-      )}
+      <AttachmentTile name={name} kind={kind} large={large} src={src} />
       {stage === "sending" && (
-        <span className="absolute inset-0 flex items-center justify-center bg-bg/40">
+        <span className="absolute inset-0 flex items-center justify-center rounded-md bg-bg/40">
           <Loader2 size={large ? 20 : 16} strokeWidth={2.25} className="animate-spin text-fg" aria-hidden />
         </span>
       )}
