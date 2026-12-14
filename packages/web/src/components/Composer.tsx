@@ -1451,10 +1451,12 @@ function attachFailure(failed: readonly { name: string; error: string }[]): stri
 // picture is the draft's call, by extension (lib/imagePaths.ts composerAttachmentKind): an SVG is a document, and
 // a PNG the browser gave no MIME type is still a picture. A picture that cannot be decoded (a stale path, a
 // route's 404, bytes that are not an image) falls back to the document tile, so it is never a blank square.
-function AttachmentTile({ name, kind, large, src, srcSet, sizes, onLoad }: {
+function AttachmentTile({ name, kind, large, sending, src, srcSet, sizes, onLoad }: {
   name: string
   kind: "image" | "file"
   large?: boolean
+  /** A document going up spins in its icon's place; drawn over the icon, the spinner tangled with it. */
+  sending?: boolean
   src: string | null
   srcSet?: string
   sizes?: string
@@ -1479,7 +1481,9 @@ function AttachmentTile({ name, kind, large, src, srcSet, sizes, onLoad }: {
   const ext = (name.includes(".") ? name.split(".").pop()! : "").toUpperCase()
   return (
     <div className={`flex ${tile} flex-col items-center justify-center gap-0.5 rounded-md border border-border bg-panel-2 px-1`}>
-      <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />
+      {sending
+        ? <Loader2 size={large ? 20 : 15} strokeWidth={2} className="shrink-0 animate-spin text-muted" aria-hidden />
+        : <FileText size={large ? 20 : 15} strokeWidth={2} className="shrink-0 text-muted" />}
       {/* `-mx-1` cancels the tile's px-1 for the LABEL only: the inset is there to give the icon
           air, and spending it on the badge too left 34px of the tile's 44 for text. At 8px caps
           that is ~5.5px a character, so a seven-letter extension clipped to "PARQ…" — measured
@@ -1515,8 +1519,8 @@ function PendingAttachmentChip({ pending, large }: { pending: PendingAttachment;
       title={name}
       className={`relative ${tile} shrink-0 transition-opacity duration-200 ${stage === "landed" ? "opacity-100" : stage === "sending" ? "opacity-70" : "opacity-40"}`}
     >
-      <AttachmentTile name={name} kind={kind} large={large} src={src} />
-      {stage === "sending" && (
+      <AttachmentTile name={name} kind={kind} large={large} src={src} sending={stage === "sending"} />
+      {stage === "sending" && kind === "image" && (
         <span className="absolute inset-0 flex items-center justify-center rounded-md bg-bg/40">
           <Loader2 size={large ? 20 : 16} strokeWidth={2.25} className="animate-spin text-fg" aria-hidden />
         </span>
