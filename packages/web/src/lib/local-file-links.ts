@@ -8,6 +8,7 @@ import { localFileQuery } from "./localFileQuery.ts"
 import { browserShowsPdf, isLightboxPath, isLocalHtmlFile, isLocalMarkdownFile, isLocalPdfFile, localImageUrl } from "./markdownTargets.ts"
 import { basename } from "./paths.ts"
 import { PICTURE_PENDING } from "../components/ImageFrame.tsx"
+import { endPictureWait, holdPictureWait } from "./picturePending.ts"
 import { isMobileViewport } from "./mobile.ts"
 
 // One delegated listener covers every sanitized markdown surface (chat, the doc drawer, and
@@ -45,6 +46,8 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
   document.addEventListener("error", failed, true)
   // Nor does `load`: a Markdown picture that has arrived stops drawing its placeholder.
   document.addEventListener("load", pictureLoaded, true)
+  // `animationstart` does bubble: a Markdown picture's placeholder goes onto the shared clock as it starts.
+  document.addEventListener("animationstart", pictureWaiting)
   // The same elements drag out as their files, into Finder, Mail, Notes (lib/localFileDrag.ts).
   const removeDragOut = installLocalFileDragOut()
   return () => {
@@ -52,6 +55,7 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
     document.removeEventListener("keydown", keys)
     document.removeEventListener("error", failed, true)
     document.removeEventListener("load", pictureLoaded, true)
+    document.removeEventListener("animationstart", pictureWaiting)
     removeDragOut()
   }
 }
@@ -96,8 +100,20 @@ function imageFailureHandler(): (event: Event) => void {
 // and a Markdown picture on a surface nobody listed never breathes on after it has landed.
 function pictureLoaded(event: Event): void {
   const img = event.target
-  if (img instanceof HTMLImageElement) img.classList.remove(PICTURE_PENDING)
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains(PICTURE_PENDING)) return
+  img.classList.remove(PICTURE_PENDING)
+  endPictureWait(pictureKey(img))
 }
+
+// A Markdown picture's placeholder, on the same clock as every other picture's (lib/picturePending.ts).
+// React's own pictures already went onto it as they mounted; for them this is a no-op.
+function pictureWaiting(event: Event): void {
+  const img = event.target
+  if (img instanceof HTMLImageElement && img.classList.contains(PICTURE_PENDING)) holdPictureWait(img, pictureKey(img))
+}
+
+// The file a picture waits for, named as React's pictures name it: by its path.
+const pictureKey = (img: HTMLImageElement) => img.dataset.localPath ?? img.src
 
 // A picture opens in Frizz's own viewer (components/Lightbox.tsx) — a screenshot a worker drew as a
 // bare path line (BlockImage) or as Markdown, on any surface — with every other picture of the same

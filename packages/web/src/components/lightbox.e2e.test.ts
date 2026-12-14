@@ -16,6 +16,7 @@ declare global {
     __learnImageSizes?: typeof import("../lib/imageSizes.ts").learnImageSizes
     __openLightbox?: typeof import("../store.ts").openLightbox
     __knownImageSize?: typeof import("../lib/imageSizes.ts").knownImageSize
+    __holdPictureWait?: typeof import("../lib/picturePending.ts").holdPictureWait
   }
 }
 
@@ -1113,6 +1114,39 @@ test("on a phone, a swipe that starts on a video is the player's, and one from t
     await swipe(stage.x + stage.width / 2, stage.y + (video.y - stage.y) / 2, 160)
     await page.waitForSelector("[data-lightbox] img")
     assert.equal((await viewer(page))?.counter, "1 / 2")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+// A picture's placeholder runs on one clock per file (lib/picturePending.ts): a remount in the middle of a
+// wait (a gallery going from rows to a strip) keeps the bone it had, every bone breathes in one phase, and
+// a fresh wait still holds clear for its first 250ms so a fast load shows nothing. Real elements under the
+// real stylesheet, so this reads the opacity the browser would paint.
+test("a picture's placeholder carries on through a remount, breathes in phase, and a fresh wait starts clear", { skip: !baseUrl, timeout: 120_000 }, async () => {
+  const { browser, page, errors } = await launch(DESKTOP)
+  try {
+    const opacity = (key: string, mark: string) => page.evaluate((key, mark) => {
+      const img = document.createElement("img")
+      img.className = "picture-pending block h-10 w-10"
+      img.dataset.mark = mark
+      document.body.append(img)
+      window.__holdPictureWait!(img, key)
+      return Number(getComputedStyle(img).opacity)
+    }, key, mark)
+    const drop = (mark: string) => page.evaluate((mark) => document.querySelector(`[data-mark="${mark}"]`)!.remove(), mark)
+    assert.equal(await opacity("/shots/waiting.png", "first"), 0, "a fresh wait is clear")
+    await new Promise((r) => setTimeout(r, 900))
+    await drop("first")
+    const remounted = await opacity("/shots/waiting.png", "second")
+    assert.ok(remounted >= 0.5, `a remount 900ms into its wait drew its bone at ${remounted}`)
+    assert.equal(await opacity("/shots/other.png", "other"), 0, "another file's fresh wait is clear")
+    // Two files that began waiting at different moments, both past their fade: one breath.
+    await new Promise((r) => setTimeout(r, 900))
+    const phases = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-mark]")].map((img) => Number(getComputedStyle(img).opacity)))
+    assert.equal(phases.length, 2)
+    assert.ok(Math.abs(phases[0] - phases[1]) < 0.02, `two bones breathed out of phase: ${phases}`)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -136,6 +136,7 @@ import { settledAskView } from "../lib/interactionQuestion.ts"
 // header for why it spans the message width rather than shrink-wrapping each picture.
 import { FRAMED_IMAGE, IMAGE_FRAME_MAT, ImageFrame, PICTURE_PENDING } from "./ImageFrame.tsx"
 import { framedImageProps, knownImageSize, learnLoadedImageSize } from "../lib/imageSizes.ts"
+import { usePictureWait } from "../lib/picturePending.ts"
 // The resting card (see its module header for the actions each surface hands it).
 import { AwaitingBackgroundCard, AwaitingWaitTable, issueStatusLine, watchStatusLine } from "./AwaitingBackgroundCard.tsx"
 import { SnoozeCard } from "./SnoozeCard.tsx"
@@ -165,6 +166,7 @@ import { answerSteps } from "../lib/answerSheet.ts"
 import { coalesceToolActivityMessages, editedFileCount, historicalToolActivityMessages, isPictureTool, isSettledAsk, isToolActivityException, liveRuntimeStartedAt, liveToolActivityRun, liveToolActivityTail, settledToolActivityLabel, thinkingToolActivityLabel, toolActivityLabel, type ListedLive, type ToolActivityMessage } from "../lib/toolActivity.ts"
 import { CodexDirectiveCard, MermaidDiagram } from "./CodexRichOutput.tsx"
 import { LightboxGallery } from "./Lightbox.tsx"
+import { lightboxEntryForPath } from "../lib/lightbox.ts"
 import { TranscriptSkeleton } from "./ThreadSkeleton.tsx"
 import { HUMAN_RUN_STEP, META_CARD_STEP, PICTURE_STEP, STEP, USER_TAIL_EXTRA, VSpace } from "./rhythm.tsx"
 
@@ -4138,9 +4140,13 @@ function ToolCard({ name, detail, count, status, backgroundState, liveBackground
 function ToolImageCard({ name, detail, outputImage, output, status, durationMs }: { name: string; detail?: string; outputImage: string; output?: string; status?: ToolStatus; durationMs?: number }) {
   const [open, setOpen] = useState(false)
   const [broken, setBroken] = useState(false)
-  const [loaded, setLoaded] = useState(false)
+  const wait = usePictureWait(outputImage)
   const project = useProjectScope()
   const [frameRef, width] = useFramedPictureWidth()
+  const pictureRef = useCallback((img: HTMLImageElement | null) => {
+    frameRef(img)
+    wait.ref(img)
+  }, [frameRef, wait.ref])
   const onLoad = useLoadedImageSize(outputImage)
   const bodyId = useId()
   const label = prettyToolName(name)
@@ -4169,7 +4175,7 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                     would read "9f2c…c1.png". The alt names the real target instead, and the lightbox
                     viewer titles the picture from it (lib/lightbox.lightboxImageFor). */}
                 <img
-                  ref={frameRef}
+                  ref={pictureRef}
                   src={width === undefined ? undefined : localImageUrl(outputImage, { project, width })}
                   decoding="async"
                   alt={short ? `${label}: ${short}` : label}
@@ -4178,11 +4184,11 @@ function ToolImageCard({ name, detail, outputImage, output, status, durationMs }
                   data-local-image="true"
                   {...framedImageProps(outputImage)}
                   onLoad={(e) => {
-                    setLoaded(true)
+                    wait.loaded()
                     onLoad(e)
                   }}
                   onError={() => setBroken(true)}
-                  className={`cursor-zoom-in ${FRAMED_IMAGE} ${loaded ? "" : PICTURE_PENDING}`}
+                  className={`cursor-zoom-in ${FRAMED_IMAGE} ${wait.pending ? PICTURE_PENDING : ""}`}
                 />
               </div>
             )}
@@ -5017,7 +5023,7 @@ function UserBubble({ text, rawText, queued, held, deliveryUnconfirmed, delivery
   // `text` itself stays whole for the unqueue payload below — restoreDraft must hand the paths back.
   const { prose, attachments } = useMemo(() => splitComposerValue(text), [text])
   const pictures = useMemo(() => attachments.filter((a) => a.kind === "image"), [attachments])
-  const pictureEntries = useMemo(() => pictures.map((a) => ({ target: a.path })), [pictures])
+  const pictureEntries = useMemo(() => pictures.map((a) => lightboxEntryForPath(a.path)), [pictures])
   // ⌘I selected context, recovered from the serialization the composer sent. Null for everything
   // else — including pre-footnote-era sends, which keep their plain-text rendering.
   const sentContext = useMemo(() => parseSentContext(prose), [prose])
@@ -5708,9 +5714,13 @@ function ProseHtml({ md, wrap }: { md: string; wrap?: boolean }) {
 // the file already); `altText` overrides the a11y alt (else the basename).
 export function BlockImage({ path, hideCaption, altText }: { path: string; hideCaption?: boolean; altText?: string }) {
   const [broken, setBroken] = useState(false)
-  const [loaded, setLoaded] = useState(false)
+  const wait = usePictureWait(path)
   const project = useProjectScope()
   const [frameRef, width] = useFramedPictureWidth()
+  const pictureRef = useCallback((img: HTMLImageElement | null) => {
+    frameRef(img)
+    wait.ref(img)
+  }, [frameRef, wait.ref])
   const onLoad = useLoadedImageSize(path)
   if (broken) return <div className="font-mono-keep text-[12px] text-muted-70 break-all">{path}</div>
   const base = basename(path)
@@ -5719,7 +5729,7 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
       caption={hideCaption ? undefined : <figcaption className="bg-panel-2 px-2 pb-1.5 font-mono-keep text-[11px] text-muted-60 break-all">{base}</figcaption>}
     >
       <img
-        ref={frameRef}
+        ref={pictureRef}
         // At the frame's width (lib/pictureWidth.ts), and not before it is known. Its box, and whether it
         // waits until it is scrolled to, come from lib/imageSizes framedImageProps.
         src={width === undefined ? undefined : localImageUrl(path, { project, width })}
@@ -5730,11 +5740,11 @@ export function BlockImage({ path, hideCaption, altText }: { path: string; hideC
         data-local-image="true"
         {...framedImageProps(path)}
         onLoad={(e) => {
-          setLoaded(true)
+          wait.loaded()
           onLoad(e)
         }}
         onError={() => setBroken(true)}
-        className={`cursor-zoom-in ${FRAMED_IMAGE} ${loaded ? "" : PICTURE_PENDING}`}
+        className={`cursor-zoom-in ${FRAMED_IMAGE} ${wait.pending ? PICTURE_PENDING : ""}`}
       />
     </ImageFrame>
   )

@@ -44,8 +44,9 @@ export const FRAMED_IMAGE = "block max-h-[420px] max-w-full w-auto rounded-md ob
 
 // A picture still on its way: its box, which is reserved before it loads (lib/imageSizes), drawn as a
 // placeholder bone that fades in after the placeholders' 250ms and breathes until the picture lands
-// (styles.css `.picture-pending`). Every framed picture wears it until its `load`: the ones React draws
-// drop it from their own state, and the Markdown ones (lib/markdown.ts frameImage), which are HTML
+// (styles.css `.picture-pending`), on one clock per file (lib/picturePending.ts), so a remount mid-wait
+// carries on rather than starting over. Every framed picture wears it until its `load`: the ones React
+// draws drop it from their own state, and the Markdown ones (lib/markdown.ts frameImage), which are HTML
 // strings, drop it in the delegated listener beside their failure fallback (lib/local-file-links.ts).
 // A picture that fails drops it with its whole `<img>`, which falls back to its plain path.
 export const PICTURE_PENDING = "picture-pending"

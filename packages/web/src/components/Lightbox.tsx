@@ -11,6 +11,8 @@ import { isLightboxVideo, lightboxFileName, lightboxImage, lightboxLabel, parseL
 import { useBackClosesLayer } from "../lib/backDismiss.ts"
 import { HEADER_ICON_SQUARE } from "../lib/headerIcon.ts"
 import { openLocalPath } from "../lib/local-file-links.ts"
+import { localFileDragProps } from "../lib/localFileDrag.ts"
+import { usePictureWait } from "../lib/picturePending.ts"
 import { tildePath } from "../lib/paths.ts"
 import { useHomeDir } from "../hooks.ts"
 import { localImageSrcSet, localImageUrl } from "../lib/markdownTargets.ts"
@@ -329,8 +331,8 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
   if (drawnWidth > widest) setWidest(drawnWidth)
   // Its box is a placeholder until the picture, or the video's metadata, has arrived (ImageFrame
   // PICTURE_PENDING).
-  const [loaded, setLoaded] = useState(false)
-  const pending = loaded ? "" : PICTURE_PENDING
+  const wait = usePictureWait(tile.path!)
+  const pending = wait.pending ? PICTURE_PENDING : ""
   // The tile's file is also the size the viewer opens it at (ViewerPicture, ViewerVideo): the server sizes
   // no video, and no picture it could not place. A tile that loaded a shrunken copy knows only its shape.
   const shape = (width: number, height: number, src: string) => {
@@ -344,6 +346,9 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
       data-lightbox-tile
       data-lightbox-video={video || undefined}
       onClick={onOpen}
+      // Drags out as its file, as a picture drawn on its own does (lib/localFileDrag.ts): the tile's
+      // picture is `draggable={false}`, so without this a gallery's pictures could not be dragged at all.
+      {...localFileDragProps(tile.path!)}
       aria-label={`${video ? "Play" : "View"} ${tile.label}`}
       className={`group flex min-w-0 flex-col gap-1 rounded-md text-left outline-none focus-visible:ring-1 focus-visible:ring-focus-ink-60 focus-visible:ring-offset-2 focus-visible:ring-offset-panel-2 ${video ? "cursor-pointer" : "cursor-zoom-in"} ${box ? "shrink-0 snap-start" : ""}`}
       style={box ? { width: box.width } : tileStyle(ratio)}
@@ -357,6 +362,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
                 paint the frame at all — with only metadata it otherwise draws an empty box. Inert to
                 the pointer, so the click is the tile's. */}
             <video
+              ref={wait.ref}
               src={`${localImageUrl(tile.path!, { project })}#t=0.001`}
               preload="metadata"
               muted
@@ -367,7 +373,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
               // Clear at the metadata, not at `loadeddata`: a video that preloads only its metadata may
               // never report a frame loaded (iOS Safari), and its placeholder would breathe on over it.
               onLoadedMetadata={(e) => {
-                setLoaded(true)
+                wait.loaded()
                 shape(e.currentTarget.videoWidth, e.currentTarget.videoHeight, e.currentTarget.currentSrc)
               }}
               onError={onBroken}
@@ -380,6 +386,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
             // A copy at the tile's size (server/local-image-renditions.ts), the browser choosing the one its
             // density needs, and nothing until the row has a width: a tile laid out at 0 would ask for the
             // smallest copy and then for the right one. The viewer still opens the original.
+            ref={wait.ref}
             src={widest > 0 ? localImageUrl(tile.path!, { project, width: devicePixels(widest) }) : undefined}
             srcSet={widest > 0 ? localImageSrcSet(tile.path!, project) : undefined}
             sizes={widest > 0 ? `${Math.ceil(widest)}px` : undefined}
@@ -390,7 +397,7 @@ function GalleryPicture({ tile, project, lazy, drawnWidth, ratio, labelled, onOp
             alt={labelled ? "" : tile.label}
             draggable={false}
             onLoad={(e) => {
-              setLoaded(true)
+              wait.loaded()
               shape(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight, e.currentTarget.currentSrc)
             }}
             onError={onBroken}

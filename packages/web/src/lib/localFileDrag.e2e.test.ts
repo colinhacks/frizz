@@ -31,7 +31,7 @@ test("every local file handle drags out as its path and its file", { skip: !base
     await page.setViewport({ width: 900, height: 1400 })
     await page.setRequestInterception(true)
     page.on("request", (request) => {
-      if (request.url().includes("/_frizz/local-image?path=%2Ffixture%2Fshot.png")) void request.respond({ status: 200, contentType: "image/png", body: PIXEL_PNG })
+      if (/\/_frizz\/local-image\?path=%2Ffixture%2Fshot(-2)?\.png/.test(request.url())) void request.respond({ status: 200, contentType: "image/png", body: PIXEL_PNG })
       else void request.continue()
     })
     // Every write the page makes to a drag, whichever listener makes it: a React row stops the event's
@@ -61,6 +61,7 @@ test("every local file handle drags out as its path and its file", { skip: !base
     // Last to appear: the inline-code path waits on the resolver's round trip.
     await page.waitForSelector('code[data-local-path="/fixture/src/app.ts"]', { timeout: 20_000 })
     await page.waitForSelector('[data-case="block-image"] img')
+    await page.waitForSelector('[data-case="gallery"] [data-lightbox-tile]')
 
     const origin = new URL(baseUrl!).origin
     const fileUrl = (path: string) => `${origin}/_frizz/local-file?path=${encodeURIComponent(path)}`
@@ -72,6 +73,7 @@ test("every local file handle drags out as its path and its file", { skip: !base
       { name: "an inline-code path", selector: 'code[data-local-path="/fixture/src/app.ts"]', path: "/fixture/src/app.ts", downloadUrl: `application/octet-stream:app.ts:${fileUrl("/fixture/src/app.ts")}` },
       { name: "an attachment chip", selector: '[data-case="block-file"] button', path: "/fixture/notes.txt", downloadUrl: `text/plain:notes.txt:${fileUrl("/fixture/notes.txt")}` },
       { name: "an attached picture", selector: '[data-case="block-image"] img', path: "/fixture/shot.png", downloadUrl: `image/png:shot.png:${imageUrl("/fixture/shot.png")}` },
+      { name: "a gallery's picture", selector: '[data-case="gallery"] button[aria-label="View shot-2.png"]', path: "/fixture/shot-2.png", downloadUrl: `image/png:shot-2.png:${imageUrl("/fixture/shot-2.png")}` },
       { name: "a tool header's path", selector: '[data-case="path-link"] button[title="/fixture/src/server.ts"]', path: "/fixture/src/server.ts", downloadUrl: `application/octet-stream:server.ts:${fileUrl("/fixture/src/server.ts")}` },
       { name: "a saved file link", selector: '[data-case="thread-links"] button[data-thread-link]', path: "/fixture/audit.pdf", downloadUrl: `application/pdf:audit.pdf:${fileUrl("/fixture/audit.pdf")}` },
       { name: "a saved file link in the panel", selector: '[data-case="thread-links-panel"] button[data-thread-link]', path: "/fixture/audit.pdf", downloadUrl: `application/pdf:audit.pdf:${fileUrl("/fixture/audit.pdf")}` },
