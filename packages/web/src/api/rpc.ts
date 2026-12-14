@@ -283,6 +283,7 @@ async function call(name: string, type: ProcType, rawInput?: unknown, opts?: Rpc
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input ?? {}),
     signal: opts?.signal,
+    ...(opts?.keepalive ? { keepalive: true } : {}),
   }).catch(unanswered(type, opts))
   noteServerBootId(res.headers.get("x-frizz-boot"))
   // The answer can be cut off after its headers too, and the body read then fails the same way.

@@ -172,6 +172,11 @@ export const REMOTE_ACCESS = {
   mcpSignInFinish: "full",
   mcpSignInCancel: "full",
   accountLogout: "full",
+  // The sign-in card's login runs the provider's CLI and replaces this machine's credential.
+  accountLoginStart: "full",
+  accountLoginStatus: "full",
+  accountLoginSubmit: "full",
+  accountLoginCancel: "full",
   githubPromptDefaults: "full",
   githubStatus: "full",
   githubAccount: "full",
