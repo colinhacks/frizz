@@ -2,6 +2,7 @@ import { Battery, BatteryCharging, Clock, Cpu, HardDrive, type LucideIcon } from
 import { useMachineStatus } from "../api/machineStatus.ts"
 import { formatRuntimeElapsed } from "../lib/durationLabels.ts"
 import { batteryLine, batteryTone, busyTone, coresLine, diskLine, diskTone, usedFraction } from "../lib/machineReadings.ts"
+import { LEVEL_TEXT, type LevelTone } from "../lib/levelTone.ts"
 import { SettingsRow } from "./SettingsParts.tsx"
 
 // THE ROWS ABOUT THE MACHINE RUNNING FRIZZ (2026-12-03). Storage sits in the desktop's Status group; on the
@@ -9,7 +10,7 @@ import { SettingsRow } from "./SettingsParts.tsx"
 // the connection and the rings under it. Each reads useMachineStatus, which asks only while one of them is
 // mounted, so they cost nothing while nobody looks.
 
-type Tone = "danger" | "accent" | undefined
+type Tone = LevelTone | undefined
 
 // With no reading (before the first answer, disconnected, or a disk that reports no size) a row shows a dash
 // under its name, not a sentence: the Connected row already says when the computer is out of reach, and the
@@ -88,8 +89,6 @@ export function BatteryRow({ phone }: { phone: boolean }) {
   )
 }
 
-const TONE_STROKE = { danger: "text-danger", accent: "text-accent" } as const
-
 /**
  * A share as a battery widget draws its charge: the percent inside a ring that fills clockwise from the top,
  * in the usage card's tones. It takes the row's right edge, as Open does on the Changelog row, so the line
@@ -116,7 +115,7 @@ function Ring({ share, tone, phone, label, data }: { share: number; tone: Tone; 
           // A share of 0 draws nothing rather than the round cap's dot.
           strokeDasharray={`${(length * pct) / 100} ${length}`}
           strokeOpacity={pct === 0 ? 0 : 1}
-          className={`transition-[stroke-dasharray] duration-300 motion-reduce:transition-none ${tone ? TONE_STROKE[tone] : "text-fg/75"}`}
+          className={`transition-[stroke-dasharray] duration-300 motion-reduce:transition-none ${tone ? LEVEL_TEXT[tone] : "text-fg/75"}`}
         />
       </svg>
       <span aria-hidden className={`relative font-medium tabular-nums tracking-[-0.02em] text-fg ${phone ? "text-[11px]" : "text-[10px]"}`}>{pct}%</span>

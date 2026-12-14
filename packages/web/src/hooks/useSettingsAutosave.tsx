@@ -252,10 +252,11 @@ export function useSettingsDraft() {
 
 // The whole account of persistence, now that no button carries it. Quiet by design: the form writes
 // itself, so the only states worth a word are the write in flight, the moment it lands, and the one
-// that matters — a write that did NOT land, in the accent that means "this wants you".
+// that matters — a write that did NOT land, in the danger ink every other failed action wears (it was the accent until
+// 2026-12-14, which light draws as its link blue).
 export function SaveStatus({ state }: { state: SaveState }) {
   if (state === "idle") return null
-  if (state === "error") return <span className="text-[11px] font-normal text-accent">Couldn't save</span>
+  if (state === "error") return <span className="text-[11px] font-normal text-danger">Couldn't save</span>
   return (
     <span className={`text-[11px] font-normal ${state === "saved" ? "text-muted-70" : "text-muted"}`}>
       {state === "saving" ? "Saving…" : "Saved"}

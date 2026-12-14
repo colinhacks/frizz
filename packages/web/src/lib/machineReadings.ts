@@ -1,5 +1,6 @@
 import type { Battery, DiskUsage } from "@frizz/shared"
 import { formatElapsedMinutes } from "./durationLabels.ts"
+import type { LevelTone } from "./levelTone.ts"
 
 // THE MACHINE'S READINGS (components/MachineRows.tsx): how full the Frizz machine's disk is and how fast that
 // is changing, and how busy its processor is. The server answers each ask from the kernel's counters and
@@ -31,9 +32,9 @@ export function usedFraction(d: DiskUsage): number {
 }
 
 /** The bar's color, by what is left, in the usage card's tones: amber with 15% left, red with 5%. */
-export function diskTone(d: DiskUsage): "danger" | "accent" | undefined {
+export function diskTone(d: DiskUsage): LevelTone | undefined {
   const free = d.totalBytes > 0 ? d.freeBytes / d.totalBytes : 1
-  return free <= 0.05 ? "danger" : free <= 0.15 ? "accent" : undefined
+  return free <= 0.05 ? "danger" : free <= 0.15 ? "attention" : undefined
 }
 
 /** Keep the readings the rate needs: the newest, and those within the window before it. */
@@ -71,8 +72,8 @@ export function diskLine(d: DiskUsage, rate: number | undefined): string {
 }
 
 /** The processor ring's color: amber from three quarters busy, red from nine tenths. */
-export function busyTone(share: number): "danger" | "accent" | undefined {
-  return share >= 0.9 ? "danger" : share >= 0.75 ? "accent" : undefined
+export function busyTone(share: number): LevelTone | undefined {
+  return share >= 0.9 ? "danger" : share >= 0.75 ? "attention" : undefined
 }
 
 /** "10 cores": what the processor ring's share is of. */
@@ -96,7 +97,7 @@ export function batteryLine(b: Battery): string {
 }
 
 /** The battery ring's color, only while it drains: amber from a fifth left, red from a tenth. On power it is fine. */
-export function batteryTone(b: Battery): "danger" | "accent" | undefined {
+export function batteryTone(b: Battery): LevelTone | undefined {
   if (b.state !== "discharging") return undefined
-  return b.share <= 0.1 ? "danger" : b.share <= 0.2 ? "accent" : undefined
+  return b.share <= 0.1 ? "danger" : b.share <= 0.2 ? "attention" : undefined
 }

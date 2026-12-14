@@ -8,7 +8,8 @@ import { PROVIDER_LABEL } from "../lib/signIn.ts"
 import { CLAUDE_MODELS } from "../lib/options.ts"
 import { RAIL_FOOT_ACTION, RAIL_HIT_USAGE, RAIL_ICON, SIDEBAR_HIT_USAGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { GAUGE, HEALTHY_MIN, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
+import { GAUGE, gaugeAngle, gaugeArc, gaugeNeedle, gaugeWindow, modelFamily, quotaTone, remainingPercent, windowsMetering } from "../lib/quotaGauge.ts"
+import { LEVEL_TEXT } from "../lib/levelTone.ts"
 import { useGlide } from "../lib/glide.ts"
 import { antigravityQuery, authQuery, deadline, keepAntigravity, keepOpencode, keepQuota, opencodeQuery, quotaQuery } from "../lib/usage.ts"
 
@@ -190,7 +191,8 @@ export function QuotaGauge({ placement = "row" }: { placement?: GaugePlacement }
     : spend
       ? `${providerLabel} spend today: ${spend}`
       : "Usage"
-  const tone = remaining === undefined ? undefined : remaining <= 8 ? "text-danger" : remaining <= HEALTHY_MIN ? "text-accent" : undefined
+  const level = remaining === undefined ? undefined : quotaTone(remaining)
+  const tone = level && LEVEL_TEXT[level]
 
   const openNow = () => {
     clearTimeout(closeTimer.current)

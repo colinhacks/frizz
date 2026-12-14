@@ -4,7 +4,8 @@ import { Check, ChevronRight, Loader2 } from "lucide-react"
 import { antigravityModelId, type AccountList, type HelperAccount, type OpencodeUsage, type ProviderAuth, type ProviderQuota, type QuotaWindow } from "@frizz/shared"
 import { rpc } from "../api/rpc.ts"
 import { useBoardThreads } from "../hooks.ts"
-import { HEALTHY_MIN, gaugeWindow, modelFamily, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
+import { gaugeWindow, modelFamily, quotaTone, scopedElsewhere, windowsMetering } from "../lib/quotaGauge.ts"
+import { LEVEL_FILL, LEVEL_TEXT } from "../lib/levelTone.ts"
 import { relativeAge } from "../lib/activityTime.ts"
 import { useGlide } from "../lib/glide.ts"
 import { formatFixedDuration } from "../lib/durationLabels.ts"
@@ -407,7 +408,8 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
                   if (!w || pct === undefined) return <span key={c.span} data-helper-cell={c.span} className="justify-self-end pl-1.5 text-muted" title={`No ${c.label.toLowerCase()} reading for this account`}>—</span>
                   // The binding window in FULL foreground: at fg/80 it sat 12 levels from the muted one in light
                   // (rgb 84 against 96, 2026-12-07), so the emphasis that carries the gauge's rule did not read.
-                  const tone = pct <= 8 ? "text-danger" : pct <= HEALTHY_MIN ? "text-accent" : w === binding ? "text-fg" : "text-muted"
+                  const level = quotaTone(pct)
+                  const tone = level ? LEVEL_TEXT[level] : w === binding ? "text-fg" : "text-muted"
                   const reset = resetText(w)
                   return (
                     <span key={c.span} data-helper-cell={c.span} data-binding={w === binding || undefined} className={`justify-self-end whitespace-nowrap pl-1.5 tabular-nums ${tone}`} title={`${w.label}: ${pct}% left${reset ? `, resets ${reset}` : ""}`}>
@@ -467,7 +469,7 @@ function WindowRow({ window: w, account, current, emphasized, inactive, scale }:
   const shownPct = Math.round(shown)
   const until = resetIn(w, useNowMs())
   const reset = until ? resetText(w) : null
-  const tone = shownPct <= 8 ? "danger" : shownPct <= HEALTHY_MIN ? "accent" : undefined
+  const tone = quotaTone(shownPct)
   return (
     <li data-quota-window-row={w.key} className={`col-span-4 grid grid-cols-subgrid items-center ${scale.row}`}>
       <span className={`max-w-[96px] truncate ${current ? (emphasized ? "font-medium text-fg" : "text-fg") : "text-muted"}`}>{w.label}</span>
@@ -484,18 +486,16 @@ function WindowRow({ window: w, account, current, emphasized, inactive, scale }:
         />
         <span
           className={`relative block h-full rounded-full transition-colors duration-200 motion-reduce:transition-none ${
-            tone === "danger" ? "bg-danger" : tone === "accent" ? "bg-accent" : inactive ? "bg-fg/35" : "bg-fg/75"
+            tone ? LEVEL_FILL[tone] : inactive ? "bg-fg/35" : "bg-fg/75"
           }`}
           style={{ width: `${shown}%` }}
         />
       </span>
       <span
         className={`text-right tabular-nums transition-colors duration-200 motion-reduce:transition-none ${
-          tone === "danger"
-            ? "font-medium text-danger"
-            : tone === "accent"
-              ? "font-medium text-accent"
-              : inactive
+          tone
+            ? `font-medium ${LEVEL_TEXT[tone]}`
+            : inactive
                 ? "text-muted"
                 : "font-medium text-fg/85"
         }`}

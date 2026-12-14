@@ -1,4 +1,5 @@
 import type { QuotaWindow } from "@frizz/shared"
+import type { LevelTone } from "./levelTone.ts"
 
 // THE FUEL GAUGE's arithmetic (components/QuotaBar.tsx QuotaGauge): which of a provider's quota windows
 // it reads for the model new threads start on, and where on its dial that reading lands. Pure, so
@@ -23,6 +24,14 @@ export function modelFamily(backend: string, model: string | undefined): string 
 // where the gauge's tone drops the calm neutral for the amber alarm — and where a longer cap than the 5h
 // window starts to earn the gauge (gaugeWindow).
 export const HEALTHY_MIN = 25
+
+// The remaining % at/below which a window is nearly spent, and the warn tone turns to red.
+export const CRITICAL_MAX = 8
+
+/** A window's tone by what is left: red when nearly spent, amber in the warn zone, none while healthy. */
+export function quotaTone(left: number): LevelTone | undefined {
+  return left <= CRITICAL_MAX ? "danger" : left <= HEALTHY_MIN ? "attention" : undefined
+}
 
 /**
  * A weekly cap scoped to a model OTHER than `family` (`weekly-opus` while Sonnet is selected, or any scoped

@@ -15,7 +15,7 @@ test("formatBytes counts in decimal units, three significant figures", () => {
 
 test("the bar turns amber with 15% left and red with 5%", () => {
   assert.equal(diskTone(reading(100, 0, 400)), undefined)
-  assert.equal(diskTone(reading(54, 0)), "accent")
+  assert.equal(diskTone(reading(54, 0)), "attention")
   assert.equal(diskTone(reading(20, 0, 400)), "danger")
   assert.equal(Math.round(usedFraction(reading(54.4, 0)) * 100), 89)
 })
@@ -46,7 +46,7 @@ test("the line names a trend only past 10 MB a minute, in the total's place", ()
 
 test("the processor ring turns amber from three quarters busy and red from nine tenths", () => {
   assert.equal(busyTone(0.49), undefined)
-  assert.equal(busyTone(0.8), "accent")
+  assert.equal(busyTone(0.8), "attention")
   assert.equal(busyTone(0.95), "danger")
 })
 
@@ -60,7 +60,7 @@ test("the battery line says whether it drains or fills, and how long until it is
 
 test("the battery ring turns amber with a fifth left and red with a tenth, only while it drains", () => {
   assert.equal(batteryTone({ share: 0.5, state: "discharging" }), undefined)
-  assert.equal(batteryTone({ share: 0.2, state: "discharging" }), "accent")
+  assert.equal(batteryTone({ share: 0.2, state: "discharging" }), "attention")
   assert.equal(batteryTone({ share: 0.08, state: "discharging" }), "danger")
   assert.equal(batteryTone({ share: 0.08, state: "charging" }), undefined)
 })
