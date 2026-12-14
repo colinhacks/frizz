@@ -1,12 +1,27 @@
 import type { AccountBackend } from "@frizz/shared"
 
-// The exact CLI command that (re-)authenticates each provider, surfaced in the sign-in modal for the
-// user to run in their own terminal. frizz is browser-attached and can't host the interactive
-// browser-OAuth flow itself, so the honest affordance is the copyable command plus a re-check — not a
-// button that pretends to log in. Verified against `claude auth --help` / `codex login --help`.
+// The exact CLI command that (re-)authenticates each provider. The sign-in card runs the sign-in itself
+// (server backend/account-login.ts) and keeps this beneath it, copyable, for anyone who would rather use
+// their own terminal. Verified against `claude auth --help` / `codex login --help`.
 export const SIGN_IN_COMMAND: Record<AccountBackend, string> = {
   claude: "claude auth login",
   codex: "codex login",
+}
+
+// What the sign-in card asks of the person, which follows from how each provider ends its sign-in.
+// Claude's page shows a code its CLI reads, so the card has a box for it. Codex takes nothing pasted: its
+// page redirects to a listener on 127.0.0.1, which finishes the sign-in by itself when the card is open on
+// the machine running Frizz, and anywhere else the card asks Codex for a device code instead, typed on
+// that page. A ChatGPT account has to turn device codes on first, which is why the machine keeps the
+// browser flow.
+export const CLAUDE_CODE_FIELD = {
+  label: "Sign-in code",
+  placeholder: "Paste the code",
+  hint: "Paste the code the page shows once you approve.",
+}
+export const CODEX_SIGN_IN_HINT = {
+  browser: "The page finishes the sign-in by itself.",
+  device: "Enter this code on that page. If it's refused, turn on device code login in ChatGPT's security settings.",
 }
 
 // Human label for each backend, for sign-in copy ("You're signed out of Claude").
