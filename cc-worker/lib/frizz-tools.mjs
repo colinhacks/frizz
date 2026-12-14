@@ -65,9 +65,9 @@ const SPAWN_THREAD = {
     "runtime, an effort that must outlive yours. Never spawn merely to clear your own `done` fence. " +
     "The new thread lands on YOUR project's board unless you pass `project`: then it starts on that " +
     "project's board, in that project's checkout — the way to hand work to another repo this Frizz serves. " +
-    "You MUST deliberately choose `model` and `effort` to match the NEW thread's task complexity — they are " +
-    "required, there is NO default. Do not reflexively pick the cheapest; a hard task on a weak model/effort " +
-    "wastes the whole thread.",
+    "You MUST deliberately choose `model` to match the NEW thread's task complexity — it is required, there is " +
+    "NO default. Do not reflexively pick the cheapest; a hard task on a weak model wastes the whole thread. " +
+    "`effort` is optional: leave it out and the harness uses its own default.",
   inputSchema: {
     type: "object",
     properties: {
@@ -96,11 +96,11 @@ const SPAWN_THREAD = {
       effort: {
         type: "string",
         description:
-          "Reasoning effort / thinking level, pick by complexity. REQUIRED for `claude` and `codex` (no " +
-          "default): `low`, `medium`, `high`, `xhigh`, `max` (Claude also accepts `ultracode`; Codex also " +
-          "accepts `ultra`). Optional for `antigravity` (per-model thinking level, e.g. `low`/`medium`/`high`/" +
-          "`xhigh`; omit for orchestrators or default), `opencode` (folded into `#<variant>` on the model " +
-          "slug), and `acp` (unused).",
+          "Optional reasoning effort / thinking level. Leave it out and the harness uses its own default (what " +
+          "Claude Code or Codex is configured with, else the model's). `claude` and `codex`: `low`, `medium`, " +
+          "`high`, `xhigh`, `max` (Claude also accepts `ultracode`; Codex also accepts `ultra`). `antigravity`: " +
+          "the model's thinking level, e.g. `low`/`medium`/`high`/`xhigh` (orchestrators take none). " +
+          "`opencode`: folded into `#<variant>` on the model slug. `acp`: unused.",
       },
       backend: {
         type: "string",
@@ -143,7 +143,7 @@ const SPAWN_CHILD = {
     "REST and be woken (a pull request it opened and must shepherd through CI and review rounds), work on another " +
     "harness (Codex, Antigravity, OpenCode, or an ACP agent), or work that must survive your process. Rest on a " +
     "running child with `threads: [<slug>]` in your ```awaiting fence. A child cannot start children of its own. " +
-    "Choose `model` (and `effort` where applicable) by the child's task, as for `spawn-thread`.",
+    "Choose `model` by the child's task, as for `spawn-thread`; leave out `effort` for the harness's own default.",
   inputSchema: {
     type: "object",
     properties: {
@@ -2857,10 +2857,12 @@ function prefixedBackendOf(model) {
 function parseSpawnArgs(args, role) {
   const prompt = typeof args.prompt === "string" ? args.prompt.trim() : ""
   if (!prompt) throw new Error("`prompt` is required and must be a non-empty string")
-  // model + effort are REQUIRED (no default) for Claude/Codex so the caller must choose by task
-  // complexity — a defaulted model (e.g. the project's cheap default) is exactly the bug this guards.
-  // For Antigravity, OpenCode and ACP, `model` is required (run `frizzctl models` to list ids) and
-  // `effort` is optional (thinking levels / variants are per-model and ACP has none).
+  // `model` is REQUIRED (no default) on every backend so the caller must choose by task complexity — a
+  // defaulted model (e.g. the project's cheap default) is exactly the bug this guards. `effort` is
+  // optional everywhere: left out, Frizz passes none and the harness applies its own default (Claude
+  // Code's or Codex's configured effort, else the model's). Frizz picks no effort for the caller
+  // (maintainer 2026-12-13, after agents copied `--effort high` from these examples onto half the board:
+  // "Should probably just let the harness handle the defaults to the extent possible").
   const rawModel = typeof args.model === "string" ? args.model.trim() : ""
   if (!rawModel) {
     const scope = role === "child" ? "the child's task" : "the new task's complexity"
@@ -2908,8 +2910,6 @@ function parseSpawnArgs(args, role) {
       throw new Error("`model` must name an ACP agent (`acp:<agent>` or `acp:<agent>@<model>` — run `frizzctl models acp` to list installed agents)")
     }
     wireEffort = ""
-  } else if (!effort) {
-    throw new Error("`effort` is required — choose one by complexity (low/medium/high/xhigh/max). There is no default.")
   }
 
   /** @type {Record<string, unknown>} */
@@ -4795,9 +4795,9 @@ const CLI = {
     group: "Other threads",
     summary: "Dispatch a new, separate top-level thread (the last resort)",
     examples: [
-      'frizzctl spawn-thread --model opus --effort high --title "Port the relay to Bun" --prompt-file prompt.md',
-      'frizzctl spawn-thread --project nub --model opus --effort high --title "Bump the SDK pin" --prompt-file prompt.md',
-      'frizzctl spawn-thread --backend antigravity --model gemini-4-neon --effort high --title "Audit with Gemini" --prompt-file prompt.md',
+      'frizzctl spawn-thread --model opus --title "Port the relay to Bun" --prompt-file prompt.md',
+      'frizzctl spawn-thread --project nub --model opus --title "Bump the SDK pin" --prompt-file prompt.md',
+      'frizzctl spawn-thread --backend antigravity --model gemini-4-neon --title "Audit with Gemini" --prompt-file prompt.md',
       'frizzctl spawn-thread --backend acp --model cursor --title "Review with Cursor" --prompt-file prompt.md',
       'frizzctl spawn-thread --backend opencode --model opencode: --title "Run on OpenCode" --prompt-file prompt.md',
     ],
@@ -4806,9 +4806,9 @@ const CLI = {
     group: "Other threads",
     summary: "Start a child thread that reports to this one (an experiment, off by default)",
     examples: [
-      'frizzctl spawn-child --model opus --effort high --title "Fix the resolver and shepherd its PR" --prompt-file prompt.md',
-      'frizzctl spawn-child --backend codex --model gpt-5.6-sol --effort high --prompt-file prompt.md',
-      'frizzctl spawn-child --backend antigravity --model gemini-4-neon --effort high --prompt-file prompt.md',
+      'frizzctl spawn-child --model opus --title "Fix the resolver and shepherd its PR" --prompt-file prompt.md',
+      'frizzctl spawn-child --backend codex --model gpt-5.6-sol --prompt-file prompt.md',
+      'frizzctl spawn-child --backend antigravity --model gemini-4-neon --prompt-file prompt.md',
       'frizzctl spawn-child --backend acp --model gemini --prompt-file prompt.md',
     ],
   },

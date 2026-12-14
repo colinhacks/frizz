@@ -230,9 +230,9 @@ test("`spawn_thread` POSTs the real dispatch RPC and returns the thread's drawer
     assert.match(call.result.content[0].text, /\[Child\]\(\/thread\/spawned-child\)/)
     assert.deepEqual(seen, [{ url: "/_frizz/rpc/dispatch", body: { prompt: "do the thing", model: "opus", effort: "high", title: "Child" } }])
 
-    // model/effort stay REQUIRED server-side for Claude/Codex, not only in the schema — a lenient client
-    // must not be able to skip the deliberate choice. Antigravity allows omitting `effort` (orchestrators
-    // take no thinking level) and normalizes the model id to `antigravity:<id>`.
+    // `model` stays REQUIRED in the shim, not only in the schema — a lenient client must not be able to
+    // skip the deliberate choice. `effort` is optional on every backend: left out, the body carries none
+    // and the harness applies its own default. Antigravity normalizes the model id to `antigravity:<id>`.
     rpc.send({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "spawn_thread", arguments: { prompt: "x" } } })
     const bad = await rpc.next(3)
     assert.equal(bad.result.isError, true)
@@ -240,8 +240,8 @@ test("`spawn_thread` POSTs the real dispatch RPC and returns the thread's drawer
 
     rpc.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "spawn_thread", arguments: { prompt: "x", model: "opus" } } })
     const noEffort = await rpc.next(4)
-    assert.equal(noEffort.result.isError, true)
-    assert.match(noEffort.result.content[0].text, /`effort` is required/)
+    assert.equal(noEffort.result.isError, undefined)
+    assert.deepEqual(seen.at(-1), { url: "/_frizz/rpc/dispatch", body: { prompt: "x", model: "opus" } })
 
     rpc.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "spawn_thread", arguments: { prompt: "audit it", backend: "antigravity", model: "gemini-4-neon" } } })
     const agy = await rpc.next(5)

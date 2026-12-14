@@ -2268,8 +2268,8 @@ work is an in-session SUB-AGENT (above). Spawning that as a separate thread STRA
 lands on another card and never reaches you. Use \`spawn-thread\` ONLY for a distinct, self-contained
 effort that deserves its own card and whose output you do not need.
 
-Give it a self-contained prompt (\`--prompt-file\`) and choose \`--model\` + \`--effort\` by the new task's complexity (both
-required for Claude and Codex; \`--effort\` is optional for Antigravity, OpenCode and ACP agents). Pass
+Give it a self-contained prompt (\`--prompt-file\`) and choose \`--model\` by the new task's complexity. \`--effort\` is
+optional: leave it out and the harness uses its own default. Pass
 \`--backend claude|codex|antigravity|opencode|acp\` to choose the harness (default \`claude\`; run \`frizzctl models\`
 to list available backends, ACP agents, models and efforts). It starts on YOUR project's board; \`--project <slug>\` (the slug that project's board URL
 shows) starts it on another project's board instead, in that repo's checkout. It prints a
