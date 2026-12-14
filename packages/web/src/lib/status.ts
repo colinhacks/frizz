@@ -29,13 +29,15 @@ export const STATUS_ORDER: readonly FrizzStatus[] = FrizzStatus.options
 // (settled, nothing to see); dismissed reads as "rejected" (rose); YELLOW is reserved for exactly
 // `needs-human` — the awaiting-you state — since that is the app's focus/attention motif. `blocked`
 // (now a pure machine-wait) keeps its warm orange, adjacent but distinct from the needs-human yellow.
+// The grays are the theme's muted and faint inks (Tailwind's zinc-400 and slate-500 until 2026-12-14, which
+// light drew at about 2.6:1 on its white panel).
 export const STATUS_DOT: Record<string, string> = {
   planning: "bg-planning",
   planned: "bg-planned",
   active: "bg-active-status",
   "needs-human": "bg-needs-human",
   blocked: "bg-blocked",
-  done: "bg-zinc-400",
+  done: "bg-muted",
   dismissed: "bg-dismissed",
 }
 
@@ -47,7 +49,7 @@ export const STATUS_CHIP: Record<string, string> = {
   active: "text-active-status border-active-status/40",
   "needs-human": "text-needs-human border-needs-human/40",
   blocked: "text-blocked border-blocked/40",
-  done: "text-zinc-400 border-zinc-400/40",
+  done: "text-muted border-muted/40",
   dismissed: "text-dismissed border-dismissed/40",
-  archived: "text-slate-500 border-slate-500/40",
+  archived: "text-faint border-faint/40",
 }
