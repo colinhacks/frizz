@@ -905,12 +905,8 @@ function restMessageIsSignedOff(
  *  IT USED TO FIRE OVER THESE, on the reasoning that the stop hook is the one thing that rescues a
  *  thread parked behind something that will never report. That rescue is real, and it is kept below —
  *  but it never applied to these two shapes, and firing over them was a self-feeding loop rather than a
- *  rescue. Measured on the maintainer's own board 2026-08-12 (project zod): a worker parked on
- *  `pr-watch: colinhacks/zod#6382` was bumped 7 times in 46 minutes, each bump costing a turn whose only
- *  product was the SAME fence reworded, because "keep going" has no answer while a PR sits unreviewed. A
- *  second thread added `human: Colin to merge — the task barred me from merging` and was bumped anyway,
- *  until it escaped the loop the only way left to it: a ```done fence on a PR nobody had merged. The
- *  trigger corrupted the signal it exists to produce.
+ *  rescue. A thread waiting on a review can only restate its fence. Repeated bumps can even
+ *  turn that wait into a premature done signal without the PR ever merging.
  *
  *  WHAT STILL GETS THE RESCUE: an `awaiting` fence with no items at all, an unparseable PR ref, a timer
  *  id matching no armed row — every park frizz has no way to fire. Those are the threads that genuinely

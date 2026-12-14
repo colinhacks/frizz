@@ -32,7 +32,7 @@ const NOW = 1_800_000_000_000
 async function claim(overrides: { name?: string; port?: number; issuedAt?: number } = {}) {
   const identity = await generateClaimIdentity()
   const request = await signClaim(
-    { name: overrides.name ?? "colin", port: overrides.port ?? 9393, issuedAt: overrides.issuedAt ?? NOW },
+    { name: overrides.name ?? "maple", port: overrides.port ?? 9393, issuedAt: overrides.issuedAt ?? NOW },
     identity
   )
   return { identity, request }
@@ -42,7 +42,7 @@ test("a signed claim verifies, and the payload survives the round trip", async (
   const { request } = await claim()
   const verdict = await verifyClaim(request, NOW)
   assert.ok(verdict.ok)
-  assert.equal(verdict.payload.name, "colin")
+  assert.equal(verdict.payload.name, "maple")
   assert.equal(verdict.payload.port, 9393)
   assert.equal(verdict.payload.issuedAt, NOW)
 })
@@ -86,21 +86,21 @@ test("a claim expires, and one from the future is refused too", async () => {
 })
 
 test("a name must arrive already normalized, so one hostname has one spelling", async () => {
-  // `Colin` and `colin` are the same DNS label. If both verified, two signed requests would describe
+  // `Maple` and `maple` are the same DNS label. If both verified, two signed requests would describe
   // one hostname and the registry could not say which key owns it.
   const { identity } = await claim()
-  const request = await signClaim({ name: "colin", port: 9393, issuedAt: NOW }, identity)
-  const shouted = { ...request, name: "Colin" }
+  const request = await signClaim({ name: "maple", port: 9393, issuedAt: NOW }, identity)
+  const shouted = { ...request, name: "Maple" }
   assert.deepEqual(await verifyClaim(shouted, NOW), { ok: false, reason: "bad-name" })
 
   // Signing normalizes on the way in, so the CLI cannot accidentally send an unnormalized one.
-  const messy = await signClaim({ name: "  COLIN.  ", port: 9393, issuedAt: NOW }, identity)
-  assert.equal(messy.name, "colin")
+  const messy = await signClaim({ name: "  MAPLE.  ", port: 9393, issuedAt: NOW }, identity)
+  assert.equal(messy.name, "maple")
   assert.equal((await verifyClaim(messy, NOW)).ok, true)
 })
 
 test("names are DNS labels, and the reserved ones are refused", async () => {
-  for (const good of ["colin", "a-b", "abc", "x".repeat(63), "9lives"]) {
+  for (const good of ["maple", "a-b", "abc", "x".repeat(63), "9lives"]) {
     assert.equal(normalizeClaimName(good), good, good)
   }
   for (const bad of [
@@ -143,18 +143,18 @@ test("a malformed or hostile request is rejected without throwing", async () => 
 })
 
 test("the signing input is stable and separator-safe", async () => {
-  const payload = { name: "colin", port: 9393, pubkey: "abc", issuedAt: NOW }
+  const payload = { name: "maple", port: 9393, pubkey: "abc", issuedAt: NOW }
   const once = new TextDecoder().decode(claimSigningInput(payload))
-  assert.equal(once, `frizz-claim:v${CLAIM_PROTOCOL_VERSION}:colin:9393:abc:${NOW}:`)
+  assert.equal(once, `frizz-claim:v${CLAIM_PROTOCOL_VERSION}:maple:9393:abc:${NOW}:`)
   // Field order is fixed rather than derived from object key order, so a second call with the keys
   // written differently produces identical bytes.
-  const reordered = { issuedAt: NOW, pubkey: "abc", port: 9393, name: "colin" }
+  const reordered = { issuedAt: NOW, pubkey: "abc", port: 9393, name: "maple" }
   assert.deepEqual(claimSigningInput(reordered), claimSigningInput(payload))
 
   // The GitHub field is always in the string, empty when absent, so a claim carrying one can never
   // produce the same bytes as a claim without.
   const withToken = new TextDecoder().decode(claimSigningInput({ ...payload, github: "gho_abc" }))
-  assert.equal(withToken, `frizz-claim:v${CLAIM_PROTOCOL_VERSION}:colin:9393:abc:${NOW}:gho_abc`)
+  assert.equal(withToken, `frizz-claim:v${CLAIM_PROTOCOL_VERSION}:maple:9393:abc:${NOW}:gho_abc`)
   assert.notEqual(withToken, once)
 })
 
@@ -162,7 +162,7 @@ test("a GitHub token cannot be swapped after signing", async () => {
   // It is the one field an intermediary could change to attribute someone else's name to their own
   // account, so it is inside the signature.
   const identity = await generateClaimIdentity()
-  const request = await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_mine" }, identity)
+  const request = await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_mine" }, identity)
   assert.equal((await verifyClaim(request, NOW)).ok, true)
   const swapped = { ...request, github: "gho_theirs" }
   assert.deepEqual(await verifyClaim(swapped, NOW), { ok: false, reason: "bad-signature" })
@@ -181,7 +181,7 @@ test("a keypair survives being written to disk and read back", async () => {
 
   const restored = await importClaimPrivateKey(pkcs8)
   assert.ok(restored)
-  const request = await signClaim({ name: "colin", port: 9393, issuedAt: NOW }, {
+  const request = await signClaim({ name: "maple", port: 9393, issuedAt: NOW }, {
     privateKey: restored,
     publicKey: identity.publicKey,
     ...(identity.pq ? { pq: identity.pq } : {}),
@@ -197,8 +197,8 @@ test("a corrupt key file is reported, not thrown", async () => {
 })
 
 test("a tunnel name is namespaced, so a user cannot collide with one of ours", () => {
-  assert.equal(tunnelNameForClaim("colin"), "u-colin")
-  assert.equal(tunnelNameForClaim("  COLIN  "), "u-colin")
+  assert.equal(tunnelNameForClaim("maple"), "u-maple")
+  assert.equal(tunnelNameForClaim("  MAPLE  "), "u-maple")
 })
 
 test("a lease lapses exactly at its horizon", () => {
@@ -261,13 +261,13 @@ test("a new random name must be one of the claiming key's own, so nobody can cho
   // One past the last index, another key's name, and a word in the random shape are not this key's.
   assert.equal(await isKeysOwnAnonymousName(pubkey, await deriveAnonymousClaimName(pubkey, ANONYMOUS_NAMES_PER_KEY)), false)
   assert.equal(await isKeysOwnAnonymousName(pubkey, await deriveAnonymousClaimName(other, 0)), false)
-  assert.equal(await isKeysOwnAnonymousName(pubkey, "colinhacksfrizzboard"), false)
-  assert.equal(await isKeysOwnAnonymousName(pubkey, "colin"), false)
+  assert.equal(await isKeysOwnAnonymousName(pubkey, "mapleworksfrizzboard"), false)
+  assert.equal(await isKeysOwnAnonymousName(pubkey, "maple"), false)
 })
 
 test("the anonymous shape excludes near misses", () => {
   for (const name of [
-    "colin",
+    "maple",
     "abcdefghjkmnpqrstuv", // 19
     "abcdefghjkmnpqrstuvwx", // 21
     "Abcdefghjkmnpqrstuvw", // uppercase
@@ -357,12 +357,12 @@ test("a hybrid claim's fields cannot be swapped or dropped to make it Ed25519-on
 
 test("an Ed25519-only claim is taken until the cutoff and refused, by name, from it", async () => {
   const legacy = await generateClaimIdentity({ postQuantum: false })
-  const before = await signClaim({ name: "colin", port: 9393, issuedAt: BEFORE_CUTOFF }, legacy)
+  const before = await signClaim({ name: "maple", port: 9393, issuedAt: BEFORE_CUTOFF }, legacy)
   assert.equal(before.pq, undefined)
   const verdict = await verifyClaim(before, BEFORE_CUTOFF)
   assert.ok(verdict.ok)
   assert.equal(verdict.payload.pq, undefined)
-  const at = await signClaim({ name: "colin", port: 9393, issuedAt: ED25519_ONLY_CUTOFF_MS }, legacy)
+  const at = await signClaim({ name: "maple", port: 9393, issuedAt: ED25519_ONLY_CUTOFF_MS }, legacy)
   assert.deepEqual(await verifyClaim(at, ED25519_ONLY_CUTOFF_MS), { ok: false, reason: "post-quantum-required" })
 })
 

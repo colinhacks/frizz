@@ -12,7 +12,7 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8")
 const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][1]?.[1]
 assert.ok(script?.includes("window.frizzNavigate") && script.includes("frizz-boot-retry"), "the second inline script is the gate and the watchdog")
 
-const ORIGIN = "https://colinhacks.frizz.sh"
+const ORIGIN = "https://mapleworks.frizz.sh"
 type Move = { kind: "reload" | "replace" | "assign"; to?: string }
 
 /** A stand-in element: just enough DOM for the panel the script builds. */
@@ -185,7 +185,7 @@ test("the stopped-page panel sits on LAYER.pageStopped", () => {
 })
 
 test("Cloudflare's analytics beacon, refused by the page's script policy, is not a failed boot", () => {
-  // The tag Cloudflare injected into colinhacks.frizz.sh on 2026-11-18.
+  // The tag Cloudflare injected into a board page.
   const beacon = { tagName: "SCRIPT", type: "module", src: "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" }
   for (const booted of [true, false]) {
     const page = tab().load({ booted })

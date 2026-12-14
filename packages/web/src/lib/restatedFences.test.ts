@@ -53,9 +53,9 @@ test("a message keeps its fences unless the resting card restates every one", ()
   assert.deepEqual([...restatedByRestingCard([human("Go."), say(two), say(fence(STEPS))], 2, parsed(STEPS))], [])
 })
 
-// The colinhacks/frizz#160 shape (2026-12-02): a needs_input sign-off with a title and a body, a PR-watch wake
+// Regression: a needs_input sign-off with a title and a body, a PR-watch wake
 // with nothing new, and a re-rest on the same fence with no body.
-const SIGN_OFF = "prs: [colinhacks/frizz#160]\nstatus: needs_input\nfor: 180d\ntitle: Phone approval bar PR colinhacks/frizz#160 waits on Colin's merge\n---\nGreen, mergeable and clean on review after Colin's own follow-ups; only his merge is left."
+const SIGN_OFF = "prs: [acme/atlas#160]\nstatus: needs_input\nfor: 180d\ntitle: Map filter drawer PR acme/atlas#160 waits on a maintainer's merge\n---\nThe review and checks passed after the last update. Only the merge is left."
 const RE_REST = SIGN_OFF.slice(0, SIGN_OFF.indexOf("\n---"))
 const kept = (text: string) => ({ role: "assistant", text, keptSignOff: "newest" as const })
 
@@ -66,7 +66,7 @@ const card = (messages: Parameters<typeof restingCardFence>[0], cut: number, res
 }
 
 test("a re-rest on the title alone carries the sign-off's body into the resting card, and the sign-off draws nothing", () => {
-  const messages = [human("Ship the phone approval bar."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
+  const messages = [human("Ship the map filter drawer."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
   assert.deepEqual(card(messages, 3, parsed(RE_REST)), { carried: parsed(SIGN_OFF).body, restated: [1] })
   assert.deepEqual(card(messages, 3, undefined), { carried: undefined, restated: [] })
 })
@@ -86,7 +86,7 @@ test("nothing is carried unless the two are one wait with nothing new", () => {
     card([human("Go."), { role: "assistant", text: fence(earlier), keptSignOff: mark ?? undefined }, wake("CI passed"), say(fence(resting))], 3, parsed(resting))
   const none = { carried: undefined, restated: [] }
   // A different title is a new wait, and keeps its own card.
-  assert.deepEqual(at(SIGN_OFF, RE_REST.replace("waits on Colin's merge", "needs a rebase")), none)
+  assert.deepEqual(at(SIGN_OFF, RE_REST.replace("waits on a maintainer's merge", "needs a rebase")), none)
   // A re-rest with a body of its own says something new: both keep their words.
   assert.deepEqual(at(SIGN_OFF, `${RE_REST}\n---\nRebased onto main; still only the merge left.`), none)
   // No title on the resting fence: nothing names it as the same wait.
@@ -123,7 +123,7 @@ const hides = (messages: Parameters<typeof restingStatement>[0], thread: ThreadV
 }
 
 test("the handoff is carried only while the resting card takes the slot", () => {
-  const messages = [human("Ship the phone approval bar."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
+  const messages = [human("Ship the map filter drawer."), kept(`Opened #160.\n\n${fence(SIGN_OFF)}`), wake("CI passed"), say(fence(RE_REST))]
   assert.deepEqual(restOf(restingOn(RE_REST), false).cardWins, true)
   assert.deepEqual(hides(messages, restingOn(RE_REST)), { restated: new Set([1]), handoff: parsed(SIGN_OFF).body })
   // A snooze in the slot instead (components/runtimeStatusRung restingCardWins): no resting card draws, so
@@ -132,7 +132,7 @@ test("the handoff is carried only while the resting card takes the slot", () => 
   assert.deepEqual(restOf(restingOn(RE_REST, snoozed), false).cardWins, false)
   assert.deepEqual(hides(messages, restingOn(RE_REST, snoozed)), { restated: new Set([3]), handoff: undefined })
   // A re-rest with a different title is a new wait: it draws in place, beside the sign-off's card.
-  const other = RE_REST.replace("waits on Colin's merge", "needs a rebase")
+  const other = RE_REST.replace("waits on a maintainer's merge", "needs a rebase")
   assert.deepEqual(hides([...messages.slice(0, 3), say(fence(other))], restingOn(other, snoozed)), { restated: new Set(), handoff: undefined })
 })
 

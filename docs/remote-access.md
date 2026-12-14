@@ -95,9 +95,9 @@ Your board stays on localhost and opens one outbound connection to a relay Frizz
 **Custom subdomain** claims `<username>.frizz.sh` for the GitHub account Frizz is signed in to (**Settings → GitHub** in the board). It takes only that account's own username, and the menu names it before anything is claimed.
 
 ```
-  Claim colinhacks.frizz.sh?
+  Claim mapleworks.frizz.sh?
 
-  It is your GitHub username, and tied to colinhacks, the account Frizz is signed in to …
+  It is your GitHub username, and tied to mapleworks, the account Frizz is signed in to …
 ```
 
 - **What the registrar keeps.** It asks GitHub which account the sign-in belongs to, keeps the account's id, and drops the token. Renewals are signed by this machine's key and never go back to GitHub.

@@ -128,7 +128,7 @@ async function serving(t: TestContext, status: number) {
     req.resume();
     res.statusCode = status;
     res.setHeader("content-type", "application/json");
-    res.end(JSON.stringify(status === 200 ? { hostname: "colin.invalid", leaseExpiresAt: Date.now(), renewed: true } : { error: "name-taken" }));
+    res.end(JSON.stringify(status === 200 ? { hostname: "maple.invalid", leaseExpiresAt: Date.now(), renewed: true } : { error: "name-taken" }));
   });
   registrar.listen(0, "127.0.0.1");
   await once(registrar, "listening");
@@ -149,7 +149,7 @@ async function serving(t: TestContext, status: number) {
     else process.env.FRIZZ_REGISTRAR = saved;
     rmSync(home, { recursive: true, force: true });
   });
-  await controller.apply({ hostname: "colin.invalid", claim: "colin", serve: "relay" }, { justClaimed: true });
+  await controller.apply({ hostname: "maple.invalid", claim: "maple", serve: "relay" }, { justClaimed: true });
   return { controller, claims, said };
 }
 
@@ -179,7 +179,7 @@ test("a served name renews its lease while the board runs, and stops when it sto
 test("a refused renewal tells the operator, because the name lapses if it goes on", async (t) => {
   const { said } = await serving(t, 409);
   await until(() => said.length > 0);
-  assert.match(said[0]!, /could not renew colin\.invalid.*now belongs to another machine: a sign-in to the GitHub account colin claimed it there/);
+  assert.match(said[0]!, /could not renew maple\.invalid.*now belongs to another machine: a sign-in to the GitHub account maple claimed it there/);
 });
 
 test("a saved name the registrar had to create again signs out what was signed in under it, and a renewal does not", async () => {

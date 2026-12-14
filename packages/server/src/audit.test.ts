@@ -76,7 +76,7 @@ test("a read-and-answer dispatch never runs: the refusal names the procedure, th
   const sink = capture()
   let dispatched = 0
   const app = auditApp(sink, async () => { dispatched++; return { slug: "deploy-it", sessionId: "sess-1" } })
-  const stamp = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", clientIp: "203.0.113.9", session: "Ab3dE9xY", access: "read-and-answer" })
+  const stamp = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", clientIp: "203.0.113.9", session: "Ab3dE9xY", access: "read-and-answer" })
   const response = await rpc(app, "dispatch", { prompt: PROMPT }, { [CALLER_HEADER]: stamp, "user-agent": IPHONE })
   assert.equal(response.status, 403)
   assert.equal(dispatched, 0)
@@ -91,7 +91,7 @@ test("a read-and-answer dispatch never runs: the refusal names the procedure, th
   assert.deepEqual(record!.origin, {
     via: "public",
     remote: "127.0.0.1",
-    host: "colin.frizz.sh",
+    host: "maple.frizz.sh",
     clientIp: "203.0.113.9",
     session: "Ab3dE9xY",
     access: "read-and-answer",
@@ -104,13 +104,13 @@ test("a dispatch from a device with full control runs, and the record says which
   const sink = capture()
   let dispatched = 0
   const app = auditApp(sink, async () => { dispatched++; return { slug: "deploy-it", sessionId: "sess-1" } })
-  const stamp = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", clientIp: "203.0.113.9", session: "Ab3dE9xY", access: "full" })
+  const stamp = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", clientIp: "203.0.113.9", session: "Ab3dE9xY", access: "full" })
   const response = await rpc(app, "dispatch", { prompt: PROMPT }, { [CALLER_HEADER]: stamp, "user-agent": IPHONE })
   assert.equal(response.status, 200)
   assert.equal(dispatched, 1)
   const record = sink.records.find((one) => one.action === "dispatch")!
   assert.equal(record.outcome, "ok")
-  assert.deepEqual(record.origin, { via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", clientIp: "203.0.113.9", session: "Ab3dE9xY", access: "full", device: "Safari on iPhone" })
+  assert.deepEqual(record.origin, { via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", clientIp: "203.0.113.9", session: "Ab3dE9xY", access: "full", device: "Safari on iPhone" })
   assert.ok(!JSON.stringify(record).includes("sk-live"), JSON.stringify(record))
 })
 

@@ -102,7 +102,7 @@ test("the poll runs gently at rest and promptly across a handoff", () => {
 
 test("a page offers less only on a session limited to read and answer", () => {
   const status = (fields: object) => ({ protocol: 1, state: "ready", updateRestart: false, ...fields }) as Parameters<typeof readAndAnswerHost>[0]
-  const onPhone = "https://colin.frizz.sh/"
+  const onPhone = "https://maple.frizz.sh/"
   const limited = status({ remoteSession: true, remoteHost: "the Mac", remoteAccess: "read-and-answer" })
   assert.equal(readAndAnswerHost(limited, onPhone), "the Mac")
   assert.equal(readAndAnswerHost(status({ remoteSession: true, remoteHost: "the Mac", remoteAccess: "full" }), onPhone), null, "full control offers everything")

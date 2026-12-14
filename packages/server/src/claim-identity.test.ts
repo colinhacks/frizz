@@ -55,7 +55,7 @@ test("a machine from before keeps its Ed25519 key and gains the ML-DSA half besi
   assert.equal(await exportClaimPublicKey(loaded.publicKey), await exportClaimPublicKey(old.publicKey))
   assert.deepEqual(new Uint8Array(readFileSync(claimIdentityPath(home))), pkcs8, "identity.key was rewritten")
   assert.ok(existsSync(postQuantumSeedPath(home)))
-  const verdict = await verifyClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW }, loaded), NOW)
+  const verdict = await verifyClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW }, loaded), NOW)
   assert.ok(verdict.ok, JSON.stringify(verdict))
   assert.equal(verdict.payload.pq, loaded.pq!.publicKey)
 }))

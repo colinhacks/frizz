@@ -187,7 +187,7 @@ Open exactly as the to-do describes, with one addition.
 
 ### 7. A "random" name is whatever the client sends (medium, RUN)
 
-M4, open as described: `colinhacksfrizzboard`, `frizzloginsupportweb` and `githubsecurityalerts` each claimed with 0 GitHub lookups (`shared/src/claim.ts:97-102`, `claim-handler.ts:194-197`, `:225-228`).
+M4, open as described: three sample names (including `frizzloginsupportweb` and `githubsecurityalerts`) each claimed with 0 GitHub lookups (`shared/src/claim.ts:97-102`, `claim-handler.ts:194-197`, `:225-228`).
 
 **New detail.** A GitHub username that is itself 20 characters of `a-z2-7` takes the random path, so anyone claims it with no account, and its owner cannot claim it as a custom name at all (`github-claim-identity.ts:68-72` returns null for it).
 
@@ -276,7 +276,7 @@ A renewal never asks GitHub (`:210-218`). An account that is renamed, deleted or
 
 ### 18. Hardening (low, CODE)
 
-- **Reserved names** (`shared/src/claim.ts:44-75`). GitHub usernames that read as infrastructure are claimable by their accounts: `auth`, `account`, `accounts`, `signin`, `sso`, `oauth`, `secure`, `security`, `verify`, `download`, `install`, `get`, `cdn-cgi`, `mta-sts`, `autodiscover`, `autoconfig`, `wpad`, `webmail`, `postmaster`, `abuse`. `colin` passes to GitHub user id 950 after 2026-12-07, as the to-do notes.
+- **Reserved names** (`shared/src/claim.ts:44-75`). GitHub usernames that read as infrastructure are claimable by their accounts: `auth`, `account`, `accounts`, `signin`, `sso`, `oauth`, `secure`, `security`, `verify`, `download`, `install`, `get`, `cdn-cgi`, `mta-sts`, `autodiscover`, `autoconfig`, `wpad`, `webmail`, `postmaster`, `abuse`.
 - **The relay's `wrangler.toml` has no `[observability] enabled = false`.** The registrar's has. The relay's URLs carry sign-in codes and handshakes. `workers-drift` does alarm on it for both.
 - **A replaced board says nothing** (finding 4).
 - **The device list shows when a device signed in, never when it was last used or from where**, so a copied cookie in use looks like the phone it was copied from.

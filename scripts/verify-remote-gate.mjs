@@ -63,7 +63,7 @@ const CHILD = 47_961
 const VITE_CHILD = 47_962
 const PROXY = 47_963
 const WORKERD = 47_971
-const HOST = "colin.frizz.test"
+const HOST = "maple.frizz.test"
 const ORIGIN = `https://${HOST}`
 const EVIL = "evil.frizz.test"
 const UA_PHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
@@ -830,7 +830,7 @@ try {
   part("2. Full control, on the same session through the same listener")
   // One thing to prove first, at the level it is hardest: no remote session can move this setting. It lives in
   // the launcher's saved setup, and here is a real one to watch.
-  writeCloudConfig({ hostname: HOST, claim: "colin", serve: "relay", relayAccess: "read-and-answer" }, home)
+  writeCloudConfig({ hostname: HOST, claim: "maple", serve: "relay", relayAccess: "read-and-answer" }, home)
   const savedSetup = cloudConfigPath(home)
   const levelOf = async () => jsonOf(await pub.get("/_frizz/control/status"))?.remoteAccess
   const cannotMoveTheSetting = async (level) => {

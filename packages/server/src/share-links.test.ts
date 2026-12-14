@@ -233,11 +233,11 @@ test("the list is one file for the machine, and a new link points where the laun
   assert.equal(sharesPathForStateDir(join("/data", "projects", "p1")), join("/data", "shares.json"))
   try {
     assert.equal(launcherPublicOrigin(), undefined, "nothing said yet")
-    receiveLauncherMessage({ type: PUBLIC_ORIGIN_MESSAGE, origin: "https://colin.frizz.sh" })
-    assert.equal(launcherPublicOrigin(), "https://colin.frizz.sh")
+    receiveLauncherMessage({ type: PUBLIC_ORIGIN_MESSAGE, origin: "https://maple.frizz.sh" })
+    assert.equal(launcherPublicOrigin(), "https://maple.frizz.sh")
     receiveLauncherMessage({ type: "something-else", origin: "https://elsewhere.example" })
     receiveLauncherMessage(null)
-    assert.equal(launcherPublicOrigin(), "https://colin.frizz.sh", "only its own message")
+    assert.equal(launcherPublicOrigin(), "https://maple.frizz.sh", "only its own message")
     receiveLauncherMessage({ type: PUBLIC_ORIGIN_MESSAGE, origin: null })
     assert.equal(launcherPublicOrigin(), null, "remote access turned off, or a name that never came up")
   } finally {
@@ -326,7 +326,7 @@ test("only this machine's server mints a link, on the board's public address, be
   const before = process.env[LAUNCHER_SHARES_ENV]
   try {
     delete process.env[LAUNCHER_SHARES_ENV]
-    setLauncherPublicOrigin("https://colin.frizz.sh")
+    setLauncherPublicOrigin("https://maple.frizz.sh")
     await assert.rejects(mint(page), RpcRefusal, "a launcher from before share links would never let a visitor through")
 
     process.env[LAUNCHER_SHARES_ENV] = "1"
@@ -338,9 +338,9 @@ test("only this machine's server mints a link, on the board's public address, be
     await assert.rejects(mint(page), RpcRefusal, "no public address, so a link would open nothing")
     assert.deepEqual((await router.listShares.handler({ input: {} })).shares, [], "a refused mint saves nothing")
 
-    setLauncherPublicOrigin("https://colin.frizz.sh")
+    setLauncherPublicOrigin("https://maple.frizz.sh")
     const minted = await mint(page)
-    assert.match(minted.url, /^https:\/\/colin\.frizz\.sh\/s\/[A-Za-z0-9_-]{43}$/)
+    assert.match(minted.url, /^https:\/\/maple\.frizz\.sh\/s\/[A-Za-z0-9_-]{43}$/)
     assert.equal(minted.path, page)
     const token = shareTokenOf(new URL(minted.url).pathname)!
     assert.equal(fileShareDirectory(join(root, "data", "shares.json")).resolve(token)?.id, minted.id, "kept in the machine's one list")

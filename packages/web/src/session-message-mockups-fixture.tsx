@@ -1,11 +1,10 @@
 // MOCKUP SHEET — a MESSAGE FROM ANOTHER THREAD (SessionMessageLine), redesigned five ways.
 //
-// Not a test and not shipped UI: a design surface. The maintainer, 2026-11-07, over a screenshot of the
-// expanded line (a reylo thread told to stop building on a branch): "redesign this. give options."
+// Not a test and not shipped UI: a design surface with a fictional conversation.
 //
-// What that screenshot shows going wrong, which every option below answers in its own way:
+// Problems the options address:
 //   - the label spends its width on chrome. "Message from «…» · Click to collapse · just now" truncated
-//     the one thing the line is for — the sender's title — to "ONE-FILE MIGRATI…", while "Click to
+//     the one thing the line is for — the sender's title — to "OFFLINE TRAIL MA…", while "Click to
 //     collapse" survived whole;
 //   - the title is petite caps, underlined AND quoted: three marks on one name;
 //   - the label is centred and the body is flush left under a faint rule, so the body hangs off nothing;
@@ -36,15 +35,15 @@ import "./styles.css"
 document.documentElement.dataset.font = "sans"
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark"
 
-// ---- the message, verbatim from the screenshot ---------------------------------------------------
-const TITLE = "One-file migration history"
+// ---- the message, sample conversation ---------------------------------------------------
+const TITLE = "Offline trail map proposal"
 const AGE = "4m ago"
 const BODY = [
-  "STOP: don't build the one-file design on `reylo-migrate` or [colinhacks/reylo#179](https://github.com/colinhacks/reylo/pull/179). Colin, just now in [One-file migration history](#): \"DO NOT REBUILD against the existing reylo migrate branch! this is a different proposal\".",
+  "STOP: don’t add offline maps to `map-colors` or [acme/atlas#179](https://github.com/acme/atlas/pull/179). The [offline trail map proposal](#) needs a separate branch. Keep the color changes independent so the team can review them today.",
   "",
-  "So Colin's three answers from this thread (`create` from the development database, one plain `migrations.sql`, transactions owned by the migration) are decisions inside a separate proposal. They are not changes to [colinhacks/reylo#179](https://github.com/colinhacks/reylo/pull/179). If you've started building any of them on the branch, stop, and don't push. Tell Colin on your thread what you'd already changed, so he can say what happens to it.",
+  "The three decisions in this thread (download a region at a time, show the size before saving, keep the last sync date) only apply to the new proposal. If any work on that feature has started on the color branch, stop before pushing and list the changes here.",
   "",
-  "The design notes you asked for are at /Users/me/Documents/reylo/.frizz/threads/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/one-file-design.md. I've marked them as a separate proposal, not a build spec for the branch.",
+  "The notes are at /Users/me/Documents/atlas/.frizz/threads/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee/offline-maps.md. They describe the proposal, not the work on the current branch.",
 ].join("\n")
 const BODY_HTML = mdToHtml(BODY)
 // The first paragraph alone, for the options that preview the message while it is collapsed. Shipped,
@@ -60,7 +59,7 @@ const before: ChatMessage = {
   role: "assistant",
   text: "",
   tools: [],
-  parts: [{ kind: "tools", tools: [call({ command: "git -C ~/Documents/reylo status --short", desc: "Checking the reylo branch" })] }],
+  parts: [{ kind: "tools", tools: [call({ command: "git -C ~/Documents/atlas status --short", desc: "Checking the atlas branch" })] }],
 } as unknown as ChatMessage
 const peer: ChatMessage = {
   sourceId: "peer",
@@ -69,7 +68,7 @@ const peer: ChatMessage = {
   tools: [],
   parts: [],
   at: AT,
-  sessionPeer: { name: "frizz-11", thread: { project: "reylo", slug: "one-file-migration-history", title: TITLE } },
+  sessionPeer: { name: "sample-peer", thread: { project: "atlas", slug: "offline-trail-map-proposal", title: TITLE } },
 } as unknown as ChatMessage
 const after: ChatMessage = {
   sourceId: "after",
@@ -77,8 +76,8 @@ const after: ChatMessage = {
   text: "",
   tools: [],
   parts: [
-    { kind: "text", text: "Stopping. Nothing from the one-file proposal is on `reylo-migrate` yet, and nothing was pushed. I'll tell Colin what the branch holds so he can decide what happens to it." },
-    { kind: "tools", tools: [call({ command: "git -C ~/Documents/reylo log --oneline -3", desc: "Listing the branch's last commits" })] },
+    { kind: "text", text: "Stopping. The color branch has no offline map changes and nothing has been pushed. I’ll check the last few commits and post the list here." },
+    { kind: "tools", tools: [call({ command: "git -C ~/Documents/atlas log --oneline -3", desc: "Listing the branch's last commits" })] },
   ],
 } as unknown as ChatMessage
 
@@ -350,7 +349,7 @@ function Sheet() {
         <header className="flex flex-col gap-2">
           <h1 className="text-[22px] font-semibold">A message from another thread: five redesigns</h1>
           <p className="max-w-[760px] text-[14px] leading-6 text-muted">
-            The line a thread’s transcript draws when another thread sends it a message, here a reylo thread told to stop building on a branch. Each option is shown collapsed and expanded, between the real tool rows and agent prose, at thread-column and phone width.
+            The line a thread’s transcript draws when another thread sends it a message, here a sample thread told to stop building on a branch. Each option is shown collapsed and expanded, between the sample tool rows and agent prose, at thread-column and phone width.
           </p>
           <nav className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
             {OPTIONS.map((o) => (

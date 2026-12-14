@@ -16,7 +16,7 @@ import { createRouter, pickerOnAnotherScreen } from "./router.ts"
 import Database from "./sqlite.ts"
 
 const PORT = 49_411
-const SESSION = { via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", session: "Ab3dE9xY" } as const
+const SESSION = { via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", session: "Ab3dE9xY" } as const
 const READ_AND_ANSWER = encodeCallerStamp({ ...SESSION, access: "read-and-answer" })
 const FULL_CONTROL = encodeCallerStamp({ ...SESSION, access: "full" })
 /** A launcher from before the owner had a choice, whose sessions are therefore unset. */

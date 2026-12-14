@@ -507,7 +507,7 @@ async function fetchLogin(token: string, deps: TokenDeps): Promise<string | null
 
 // ── `gh`, in a worker's shell ──────────────────────────────────────────────────────────────────
 //
-// Colin's decision of 2026-11-04: a worker's GitHub READS use this same read-only credential, with no
+// A worker's GitHub READS use this same read-only credential, with no
 // Touch ID and through a locked screen, and anything that WRITES goes through Keyward
 // (`keyward --reason "…" -- gh …`). Nothing wraps `gh` to do that. The worker's GH_CONFIG_DIR names a
 // folder Frizz owns, whose hosts.yml holds the token, so plain `gh` simply reads and a write simply
@@ -521,7 +521,7 @@ async function fetchLogin(token: string, deps: TokenDeps): Promise<string | null
 // WHERE IT COSTS NO WRITE. Keyward installed is the first case: the writes still have a way out. No
 // Keyward and a `gh` sign-in of the operator's own is the case it would cost one, because that sign-in
 // may well be able to write and this folder would hide it, so that machine keeps exactly the environment
-// it had. No Keyward and no sign-in is the second case (Colin, 2026-11-06): there is no write to lose,
+// it had. No Keyward and no sign-in is the second case: there is no write to lose,
 // and without this the worker has no GitHub at all while Frizz itself is signed in.
 
 /** A worker's GH_CONFIG_DIR: Frizz-owned, holding hosts.yml with the read-only token. */

@@ -219,7 +219,7 @@ test("the R menu's route answers the launcher holding an owner token, and nobody
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability", origin: `http://localhost:${port}` })).status, 403)
   // Through the relay, even with full control and the token, the route is not there: it answers the
   // terminal the board runs in and nothing else.
-  const away = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", session: "s1", access: "full" })
+  const away = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", session: "s1", access: "full" })
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability", [CALLER_HEADER]: away })).status, 403)
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability" }, { protocol: 2, event: { type: "open" }, context })).status, 400)
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability" }, { protocol: 1, session: "gone", event: { type: "key", key: "q" }, context })).status, 404)
@@ -257,7 +257,7 @@ test("the machine checks answer the launcher holding an owner token, and nobody 
   assert.equal((await ask({})).status, 403)
   assert.equal((await ask({ "x-frizz-launch-token": "forged" })).status, 403)
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability", origin: `http://localhost:${port}` })).status, 403)
-  const away = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", session: "s1", access: "full" })
+  const away = encodeCallerStamp({ via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", session: "s1", access: "full" })
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability", [CALLER_HEADER]: away })).status, 403)
   assert.equal((await ask({ "x-frizz-launch-token": "machine-capability" }, { protocol: 2 })).status, 400)
   assert.equal(asked.length, 3, "a refused request reads nothing")

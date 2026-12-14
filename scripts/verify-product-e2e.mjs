@@ -10,9 +10,9 @@
  *
  * WHAT IT COSTS: a 30-day lease on the name. The seeded config is a relay claim, so the launch RENEWS
  * it with the owning key alone — no GitHub sign-in, nothing new consumed. The name must therefore be
- * held by that key already. A renewal never touches GitHub, so it works even with custom names
- * withdrawn (CUSTOM_NAMES_OFFERED in src/cloud.ts); a custom name nobody holds yet is claimed only
- * through Frizz's GitHub sign-in, which this harness cannot answer.
+ * held by that key already. Set FRIZZ_PRODUCT_NAME to that board's label. A renewal never touches
+ * GitHub, so it works even with custom names withdrawn (CUSTOM_NAMES_OFFERED in src/cloud.ts);
+ * a custom name nobody holds yet requires Frizz's GitHub sign-in, which this harness cannot answer.
  *
  * Three things it has to do that a naive harness gets wrong, each of which cost a run:
  *
@@ -46,7 +46,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket as WsClient } from "ws";
 
-const NAME = process.env.FRIZZ_PRODUCT_NAME ?? "colin";
+const NAME = process.env.FRIZZ_PRODUCT_NAME?.trim();
+if (!NAME) throw new Error("Set FRIZZ_PRODUCT_NAME to a board label held by the test identity");
 const ORIGIN = `https://${NAME}.frizz.sh`;
 const PORT = Number(process.env.FRIZZ_PRODUCT_PORT ?? 47990);
 const CLI = process.env.FRIZZ_PRODUCT_CLI ?? join(process.cwd(), "dist/frizz.js");

@@ -716,8 +716,8 @@ export function createRemoteSetupPane(options: RemoteSetupPaneOptions): RemoteSe
             } else openForm(choice.kind)
           }
           // While custom names are paused, the custom row is listed only for the board serving one, so moving
-          // to any other setup takes away the one way back to it. On 2026-11-06 the maintainer's board left
-          // colin.frizz.sh for a random name in two keystrokes, and only an edit to cloud.json undid it.
+          // to any other setup takes away the one way back to it. A switch to a random name takes two
+          // keystrokes, but returning to the previous name would require editing cloud.json.
           const strands = now && kindOf(now) === "frizz" && !customNamesOffered() && !["frizz", "access", "device", "sign-out-all"].includes(choice.kind)
           if (strands) {
             screen = {

@@ -38,7 +38,7 @@ async function registrar(handler: (body: unknown) => { status: number; body: unk
 }
 
 const ok = {
-  hostname: "colin.frizz.sh",
+  hostname: "maple.frizz.sh",
   token: "run-token",
   leaseExpiresAt: 1_800_000_000_000,
   renewed: false,
@@ -52,7 +52,7 @@ test("a claim is signed, sent to /claim, and verifies on the far side", async ()
     const identity = await generateClaimIdentity();
     const now = 1_700_000_000_000;
     const result = await claimName({
-      name: "colin",
+      name: "maple",
       port: 9393,
       identity,
       origin: server.origin,
@@ -65,7 +65,7 @@ test("a claim is signed, sent to /claim, and verifies on the far side", async ()
     assert.equal(call.method, "POST");
     const verdict = await verifyClaim(call.body, now);
     assert.ok(verdict.ok, "the registrar could not verify what the client sent");
-    assert.equal(verdict.payload.name, "colin");
+    assert.equal(verdict.payload.name, "maple");
     assert.equal(verdict.payload.port, 9393);
   } finally {
     await server.close();
@@ -76,7 +76,7 @@ test("a trailing slash on the origin does not produce a double slash", async () 
   const server = await registrar(() => ({ status: 200, body: ok }));
   try {
     const identity = await generateClaimIdentity();
-    await claimName({ name: "colin", port: 9393, identity, origin: `${server.origin}/` });
+    await claimName({ name: "maple", port: 9393, identity, origin: `${server.origin}/` });
     assert.equal((server.seen[0] as { url: string }).url, "/claim");
   } finally {
     await server.close();
@@ -91,7 +91,7 @@ test("a taken name is reported as advice, not as the server's raw code", async (
   try {
     const identity = await generateClaimIdentity();
     await assert.rejects(
-      claimName({ name: "colin", port: 9393, identity, origin: server.origin }),
+      claimName({ name: "maple", port: 9393, identity, origin: server.origin }),
       (error: ClaimError) => {
         assert.equal(error.code, "name-taken");
         assert.match(error.message, /already taken — try another/);
@@ -113,7 +113,7 @@ test("an unknown error code falls back to the registrar's own words", async () =
   try {
     const identity = await generateClaimIdentity();
     await assert.rejects(
-      claimName({ name: "colin", port: 9393, identity, origin: server.origin }),
+      claimName({ name: "maple", port: 9393, identity, origin: server.origin }),
       (error: ClaimError) => {
         assert.equal(error.code, "quota-exhausted");
         assert.match(error.message, /namespace is full/);
@@ -130,7 +130,7 @@ test("a registrar that is DOWN is distinguished from one that refused", async ()
   const identity = await generateClaimIdentity();
   await assert.rejects(
     // Port 1 on loopback: nothing listens, so this is a connection failure rather than an HTTP error.
-    claimName({ name: "colin", port: 9393, identity, origin: "http://127.0.0.1:1" }),
+    claimName({ name: "maple", port: 9393, identity, origin: "http://127.0.0.1:1" }),
     (error: ClaimError) => {
       assert.equal(error.code, "unreachable");
       assert.match(error.message, /could not reach the Frizz registrar/);
@@ -148,7 +148,7 @@ test("a 200 that is not a claim result is refused rather than half-used", async 
     try {
       const identity = await generateClaimIdentity();
       await assert.rejects(
-        claimName({ name: "colin", port: 9393, identity, origin: server.origin }),
+        claimName({ name: "maple", port: 9393, identity, origin: server.origin }),
         (error: ClaimError) => {
           assert.equal(error.code, "malformed-response");
           return true;
@@ -173,18 +173,18 @@ test("a GitHub token is sent only over https, or to this machine's loopback", as
   const fetchImpl = (async () => { sent++; return new Response(JSON.stringify(ok), { status: 200 }); }) as typeof fetch;
   for (const origin of ["http://registrar.example", "http://10.0.0.5:8787", "ftp://registrar.example", "not a url"]) {
     await assert.rejects(
-      claimName({ name: "colin", port: 9393, identity, origin, github: "ghu_token", fetchImpl }),
+      claimName({ name: "maple", port: 9393, identity, origin, github: "ghu_token", fetchImpl }),
       (error: ClaimError) => error.code === "insecure-registrar" && !error.message.includes("ghu_token"),
       origin,
     );
   }
   assert.equal(sent, 0, "nothing was sent");
   for (const origin of ["https://registrar.example", "http://127.0.0.1:8787", "http://localhost:8787", "http://[::1]:8787"]) {
-    await claimName({ name: "colin", port: 9393, identity, origin, github: "ghu_token", fetchImpl });
+    await claimName({ name: "maple", port: 9393, identity, origin, github: "ghu_token", fetchImpl });
   }
   assert.equal(sent, 4);
   // A renewal carries no token, so a self-hoster's plain-http registrar still renews.
-  await claimName({ name: "colin", port: 9393, identity, origin: "http://registrar.example", fetchImpl });
+  await claimName({ name: "maple", port: 9393, identity, origin: "http://registrar.example", fetchImpl });
   assert.equal(sent, 5);
 });
 
@@ -199,7 +199,7 @@ test("a redirect from the registrar is not followed, so the token is not re-sent
   try {
     const identity = await generateClaimIdentity();
     const origin = `http://127.0.0.1:${(redirecting.address() as { port: number }).port}`;
-    await assert.rejects(claimName({ name: "colin", port: 9393, identity, origin, github: "ghu_token" }), (error: ClaimError) => error.code === "http-307");
+    await assert.rejects(claimName({ name: "maple", port: 9393, identity, origin, github: "ghu_token" }), (error: ClaimError) => error.code === "http-307");
     assert.equal(elsewhere.seen.length, 0, "the redirect target never saw the claim");
   } finally {
     redirecting.close();
@@ -214,27 +214,27 @@ test("Frizz's own registrar must answer with the name asked for, in its zone, an
   const identity = await generateClaimIdentity();
   const answering = (body: unknown) =>
     (async () => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
-  for (const hostname of ["relay.attacker.example", "colin.frizz.sh.attacker.example", "other.frizz.sh", "colin.frizz.sh."]) {
+  for (const hostname of ["relay.attacker.example", "maple.frizz.sh.attacker.example", "other.frizz.sh", "maple.frizz.sh."]) {
     await assert.rejects(
-      claimName({ name: "colin", port: 9393, identity, origin: DEFAULT_REGISTRAR, fetchImpl: answering({ hostname, leaseExpiresAt: 1, renewed: true }) }),
+      claimName({ name: "maple", port: 9393, identity, origin: DEFAULT_REGISTRAR, fetchImpl: answering({ hostname, leaseExpiresAt: 1, renewed: true }) }),
       (error: ClaimError) => error.code === "malformed-response",
       hostname,
     );
   }
   const result = await claimName({
-    name: "colin",
+    name: "maple",
     port: 9393,
     identity,
     origin: DEFAULT_REGISTRAR,
-    fetchImpl: answering({ hostname: "colin.frizz.sh", token: "their-tunnel", leaseExpiresAt: 1, renewed: false }),
+    fetchImpl: answering({ hostname: "maple.frizz.sh", token: "their-tunnel", leaseExpiresAt: 1, renewed: false }),
   });
-  assert.deepEqual(result, { hostname: "colin.frizz.sh", leaseExpiresAt: 1, renewed: false }, "the control: a right answer passes, without the token");
+  assert.deepEqual(result, { hostname: "maple.frizz.sh", leaseExpiresAt: 1, renewed: false }, "the control: a right answer passes, without the token");
   // A registrar the operator pointed at is theirs to trust, but it still answers for the name asked.
   await assert.rejects(
-    claimName({ name: "colin", port: 9393, identity, origin: "https://mine.example", fetchImpl: answering({ hostname: "other.mine.example", leaseExpiresAt: 1, renewed: true }) }),
+    claimName({ name: "maple", port: 9393, identity, origin: "https://mine.example", fetchImpl: answering({ hostname: "other.mine.example", leaseExpiresAt: 1, renewed: true }) }),
     (error: ClaimError) => error.code === "malformed-response",
   );
-  const own = await claimName({ name: "colin", port: 9393, identity, origin: "https://mine.example", fetchImpl: answering({ hostname: "colin.mine.example", token: "t", leaseExpiresAt: 1, renewed: true }) });
+  const own = await claimName({ name: "maple", port: 9393, identity, origin: "https://mine.example", fetchImpl: answering({ hostname: "maple.mine.example", token: "t", leaseExpiresAt: 1, renewed: true }) });
   assert.equal(own.token, "t");
 });
 
@@ -242,7 +242,7 @@ test("a refusal's own words reach the terminal without control characters", asyn
   const identity = await generateClaimIdentity();
   const fetchImpl = (async () =>
     new Response(JSON.stringify({ error: "something-new", message: "\u001b]0;pwned\u0007\u001b[2Jcleared \u009b31mred" }), { status: 400 })) as unknown as typeof fetch;
-  await assert.rejects(claimName({ name: "colin", port: 9393, identity, origin: DEFAULT_REGISTRAR, fetchImpl }), (error: ClaimError) => {
+  await assert.rejects(claimName({ name: "maple", port: 9393, identity, origin: DEFAULT_REGISTRAR, fetchImpl }), (error: ClaimError) => {
     assert.equal(error.message, "]0;pwned[2Jcleared 31mred");
     assert.doesNotMatch(error.message, /[\u0000-\u001f\u007f-\u009f]/);
     return true;

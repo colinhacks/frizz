@@ -100,7 +100,7 @@ in-memory store that has 5 ms of latency. Tests pass on this tree: registrar wor
 ### M4 (medium, CONFIRMED): a readable 20-character name bypasses the GitHub gate entirely
 - **Where:** `shared/src/claim.ts:95` treats any 20-character `[a-z2-7]` string as anonymous;
   `claim-handler.ts:203` and `cloud.ts:370` take that path.
-- **Exploit:** `colinhacksfrizzboard`, `githubsupportteamxyz` and `vercelsupportdesk234` all claim with
+- **Exploit:** `mapleworksfrizzboard`, `githubsupportteamxyz` and `vercelsupportdesk234` all claim with
   no token, no GitHub lookup and no account limit (`poc2.ts`: 3×200, 0 lookups). The cost is only the
   anonymous budget, so cheap squatting and phishing of readable names stays open.
 - **Fix:** make anonymous names unchoosable. For example, require
@@ -111,7 +111,7 @@ in-memory store that has 5 ms of latency. Tests pass on this tree: registrar wor
 ### M5 (medium, PLAUSIBLE, a policy issue): a login name is first-come, while the pane implies it is yours
 - **Where:** `remote-pane.ts:104-110` and `:366` offer `<login>.frizz.sh`. The registrar doesn't check
   that a custom name relates to the claimant.
-- **Exploit:** any GitHub account older than 30 days claims `colinhacks.frizz.sh`, or a teammate's
+- **Exploit:** any GitHub account older than 30 days claims `mapleworks.frizz.sh`, or a teammate's
   login. Visitors reasonably read it as that person's board. The real owner's suggested name answers
   `name-taken`. Combined with M1, one account can take many logins in a single burst.
 - **Fix:** a custom name that equals an existing GitHub login is claimable only by that account. Either

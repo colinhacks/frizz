@@ -5,7 +5,7 @@ import qrcode from "qrcode-generator"
 import { drawsBlockElements, qrAreaOf, qrErrorCorrectionFor, qrSize, qrStyleFor, qrWidth, renderQr, renderQrLines } from "./qr.ts"
 
 const QUIET_ZONE = 4
-const SAMPLE = "https://colin.frizz.sh/?frizz_code=pW58RJTeG4IMkc6ojgC"
+const SAMPLE = "https://maple.frizz.sh/?frizz_code=example-code-123456"
 const DARK_BG = "\x1b[48;5;232m"
 const LIGHT_BG = "\x1b[48;5;231m"
 const DARK_FG = "\x1b[38;5;232m"

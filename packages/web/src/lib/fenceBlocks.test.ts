@@ -137,7 +137,7 @@ test("a done ledger followed by an awaiting fence draws one card, the awaiting o
     "```",
     "",
     "```awaiting",
-    "title: Claim colinhacks.frizz.sh from the R menu",
+    "title: Claim mapleworks.frizz.sh from the R menu",
     "steps:",
     "  - Restart Frizz with custom names on",
     "```",

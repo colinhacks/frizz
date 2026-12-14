@@ -65,7 +65,7 @@ test("the switch is the environment's, and a word is refused before a key is min
     server.close()
   })
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
-  await assert.rejects(claimFrizzName("colin", 9393, { home, origin }), (error: Error) => error.message === CUSTOM_NAMES_PAUSED)
+  await assert.rejects(claimFrizzName("maple", 9393, { home, origin }), (error: Error) => error.message === CUSTOM_NAMES_PAUSED)
   assert.equal(heard, 0)
   assert.equal(existsSync(claimIdentityPath(home)), false, "no claim key was minted")
 })
@@ -94,13 +94,13 @@ test("while custom names are paused, the R menu does not offer one, and every nu
 test("while custom names are paused, a board already on a custom name shows it, and choosing it renews without a claim", async () => {
   // The claim fake throws, so reaching it would fail the test: serving the saved name again goes
   // through apply, whose renewal is the keypair-only call every launch makes.
-  const saved: CloudConfig = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" }
+  const saved: CloudConfig = { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" }
   const { pane, out, applied } = buildPane(saved)
   pane.open()
   const rows = menuRows(out.text())
   assert.equal(rows.length, 7, "the custom row stays while it is the current setup, and what a device may do is the last")
   assert.match(rows[6]!, /^ {6}Signed-in devices\s+Full control/)
-  assert.match(rows[2]!, /^ {2}❯ ✓ Custom subdomain\s+colin\.frizz\.sh — kept and renewed;/)
+  assert.match(rows[2]!, /^ {2}❯ ✓ Custom subdomain\s+maple\.frizz\.sh — kept and renewed;/)
   // The blurb wraps at 80 columns, its continuation hanging under the blurb column.
   const screen = out.text().split("\x1b[2J\x1b[H").pop()!.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "")
   assert.match(screen, /kept and renewed; new custom\n {26}subdomains are paused\n/)
@@ -109,27 +109,27 @@ test("while custom names are paused, a board already on a custom name shows it, 
   await settle()
   assert.deepEqual(applied, [saved], "the saved claim is applied as it is")
   assert.doesNotMatch(out.text(), /Custom frizz\.sh subdomain|github\.com\/login\/device/, "no claim form, no sign-in")
-  assert.match(out.text(), /Serving https:\/\/colin\.frizz\.sh \(frizz\.sh\)/)
+  assert.match(out.text(), /Serving https:\/\/maple\.frizz\.sh \(frizz\.sh\)/)
   assert.match(out.text(), /frizz_code=c0de/)
 })
 
 test("while custom names are paused, leaving a custom name says the menu cannot bring it back, and asks first", async () => {
-  const saved: CloudConfig = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" }
+  const saved: CloudConfig = { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" }
   const { pane, out, applied } = buildPane(saved)
   pane.open()
   pane.key("2")
   pane.key("\r")
   await settle()
   assert.deepEqual(applied, [], "a random name was claimed before anyone was asked")
-  assert.match(out.text(), /Leave colin\.frizz\.sh\?/)
-  assert.match(out.text(), /cannot bring\s+colin\.frizz\.sh\s+back/)
+  assert.match(out.text(), /Leave maple\.frizz\.sh\?/)
+  assert.match(out.text(), /cannot bring\s+maple\.frizz\.sh\s+back/)
   pane.key("\x1b")
   assert.equal(menuRows(out.text()).length, 7, "escape goes back to the menu")
   assert.match(menuRows(out.text())[1]!, /^ {2}❯ {3}frizz\.sh subdomain/)
 
   pane.key("1")
   pane.key("\r")
-  assert.match(out.text(), /Leave colin\.frizz\.sh\?/)
+  assert.match(out.text(), /Leave maple\.frizz\.sh\?/)
   assert.deepEqual(applied, [])
   pane.key("\r")
   await settle()

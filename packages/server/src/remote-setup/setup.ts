@@ -39,7 +39,7 @@ export function describeCloudConfig(config: CloudConfig): string {
 }
 
 /**
- * Are custom names (`colinhacks.frizz.sh`, bound to a GitHub account) offered? Yes since 2026-11-12;
+ * Are custom names (`mapleworks.frizz.sh`, bound to a GitHub account) offered? Yes since 2026-11-12;
  * src/cloud.ts's CUSTOM_NAMES_OFFERED has the history. `FRIZZ_CUSTOM_NAMES=0` withdraws them for one
  * process and `FRIZZ_CUSTOM_NAMES=1` offers them.
  */
@@ -65,7 +65,7 @@ export function normalizeHostname(raw: string): string {
     trimmed.includes(".") &&
     trimmed.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
   if (!valid) {
-    throw new Error(`invalid hostname: ${safe} (expected something like colin.frizz.sh)`)
+    throw new Error(`invalid hostname: ${safe} (expected something like maple.frizz.sh)`)
   }
   return trimmed.toLowerCase()
 }

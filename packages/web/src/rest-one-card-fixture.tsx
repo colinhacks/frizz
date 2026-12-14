@@ -23,12 +23,12 @@ const REST = PARAMS.get("rest") ?? "alone"
 document.documentElement.dataset.font = "sans"
 
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString()
-const PR = "colinhacks/frizz#160"
-const TITLE = "Phone approval bar PR colinhacks/frizz#160 waits on Colin's merge"
-const BODY = "Green, mergeable and clean on review after Colin's own follow-ups; only his merge is left."
+const PR = "acme/atlas#160"
+const TITLE = "Map filter drawer PR acme/atlas#160 waits on a maintainer's merge"
+const BODY = "The review and checks passed after the last update. Only the merge is left."
 const head = (title: string) => ["```awaiting", `prs: [${PR}]`, "status: needs_input", "for: 180d", `title: ${title}`]
 const SIGN_OFF = [...head(TITLE), "---", BODY, "```"].join("\n")
-const RE_TITLE = REST === "title" ? "Phone approval bar PR colinhacks/frizz#160 needs a rebase" : TITLE
+const RE_TITLE = REST === "title" ? "Map filter drawer PR acme/atlas#160 needs a rebase" : TITLE
 const RE_BODY = REST === "body" ? "Rebased onto main after #158 landed; still only the merge left." : ""
 const RE_REST = [...head(RE_TITLE), ...(RE_BODY ? ["---", RE_BODY] : []), "```"].join("\n")
 const hints: AwaitingHint[] = [{ kind: "pr", value: PR }, { kind: "status", value: "needs_input" }, { kind: "for", value: "180d" }, { kind: "title", value: RE_TITLE }] as AwaitingHint[]
@@ -37,8 +37,8 @@ const msg = (m: Record<string, unknown>) => ({ tools: [], parts: [], ...m }) as 
 const say = (sourceId: string, text: string, min: number, signOff = false) => msg({ sourceId, role: "assistant", text, parts: [{ kind: "text", text }], at: ago(min), ...(signOff ? { signOff: true } : {}) })
 
 const messages: TranscriptMessage[] = [
-  msg({ sourceId: "u1", role: "user", text: "Ship the phone approval bar.", at: ago(90) }),
-  say("a1", `Opened ${PR} with the approval bar and its sheet.\n\n${SIGN_OFF}`, 60, true),
+  msg({ sourceId: "u1", role: "user", text: "Ship the map filter drawer.", at: ago(90) }),
+  say("a1", `Opened ${PR} with the new filters and map legend.\n\n${SIGN_OFF}`, 60, true),
   msg({ sourceId: "w1", role: "user", wake: true, text: prWatchWakeMessage({ target: PR, checks: { verdict: "passing", passed: 7, failed: 0, failing: [] } }), at: ago(20) }),
   // The server stamps a fence-alone rest as no sign-off (server sign-offs.ts); one with words of its own is.
   say("a2", RE_REST, 19, REST === "body"),
@@ -46,7 +46,7 @@ const messages: TranscriptMessage[] = [
 
 const thread = {
   id: SLUG,
-  title: "Ship the phone approval bar",
+  title: "Ship the map filter drawer",
   status: "active",
   mechanism: null,
   humanBlocked: false,

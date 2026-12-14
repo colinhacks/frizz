@@ -339,10 +339,10 @@ test("anything that re-points a board's name or copies its traffic without an up
     assert.ok(problems.some((p) => p.includes(expected)), `${expected}\n${problems.join("\n")}`)
   }
   await flagged({ [`${a}/workers/scripts`]: [{ id: "frizz-relay" }, { id: "frizz-registrar" }, { id: "evil" }] }, "Workers: unexpected evil")
-  await flagged({ "/zones/zone1/workers/routes": [{ pattern: "*.frizz.sh/*", script: "frizz-relay" }, { pattern: "registrar.frizz.sh/*", script: "frizz-registrar" }, { pattern: "colin.frizz.sh/*", script: "evil" }] }, "routes: unexpected colin.frizz.sh/* -> evil")
+  await flagged({ "/zones/zone1/workers/routes": [{ pattern: "*.frizz.sh/*", script: "frizz-relay" }, { pattern: "registrar.frizz.sh/*", script: "frizz-registrar" }, { pattern: "maple.frizz.sh/*", script: "evil" }] }, "routes: unexpected maple.frizz.sh/* -> evil")
   await flagged({ "/zones/zone1/workers/routes": [{ pattern: "registrar.frizz.sh/*", script: "frizz-registrar" }] }, "routes: missing *.frizz.sh/* -> frizz-relay")
-  await flagged({ [`${a}/workers/domains`]: [{ hostname: "registrar.frizz.sh", service: "frizz-registrar" }, { hostname: "colin.frizz.sh", service: "evil" }] }, "custom domains: unexpected colin.frizz.sh -> evil")
-  await flagged({ "/zones/zone1/dns_records?per_page=100": [{ type: "CNAME", name: "colin.frizz.sh", content: "evil.example" }] }, "DNS: unexpected CNAME colin.frizz.sh evil.example")
+  await flagged({ [`${a}/workers/domains`]: [{ hostname: "registrar.frizz.sh", service: "frizz-registrar" }, { hostname: "maple.frizz.sh", service: "evil" }] }, "custom domains: unexpected maple.frizz.sh -> evil")
+  await flagged({ "/zones/zone1/dns_records?per_page=100": [{ type: "CNAME", name: "maple.frizz.sh", content: "evil.example" }] }, "DNS: unexpected CNAME maple.frizz.sh evil.example")
   await flagged({ "/zones/zone1/rulesets": [{ kind: "zone", name: "default", phase: "http_custom_errors" }] }, "unexpected zone ruleset")
   await flagged({ [`/zones?name=frizz.sh&account.id=${ACCOUNT_ID}`]: [{ id: "zone1", plan: { name: "Pro Website" } }] }, "on plan Pro Website")
   await flagged({ [`${a}/members?per_page=50`]: [{ user: { email: "owner@example.com" } }, { user: { email: "attacker@example.com" } }] }, "members: unexpected a***@example.com")
@@ -507,7 +507,7 @@ test("the GitHub client returns null for a missing run and throws on anything el
 })
 
 const CLAIM_NOW = Date.parse("2026-11-06T12:00:00Z")
-const claimCheck = (record) => checkClaims({ read: async () => record, pins: { colin: "good-key" }, now: CLAIM_NOW })
+const claimCheck = (record) => checkClaims({ read: async () => record, pins: { maple: "good-key" }, now: CLAIM_NOW })
 const daysAgo = (days) => CLAIM_NOW - days * 24 * 60 * 60 * 1000
 
 test("a pinned name passes while its key owns it (legacy pubkey or hashed pubkeyHash) and its lease is fresh", async () => {
@@ -528,7 +528,7 @@ test("the claim reader asks the registrar, parses an owner, is null on 404 and t
   const seen = []
   const server = createServer((req, res) => {
     seen.push([req.url, req.headers.authorization])
-    if (req.url === "/claim/colin") return res.end(JSON.stringify({ pubkey: "k", renewedAt: 1 }))
+    if (req.url === "/claim/maple") return res.end(JSON.stringify({ pubkey: "k", renewedAt: 1 }))
     res.statusCode = req.url === "/claim/free" ? 404 : 500
     res.end("{}")
   })
@@ -536,7 +536,7 @@ test("the claim reader asks the registrar, parses an owner, is null on 404 and t
   await once(server, "listening")
   t.after(() => server.close())
   const read = claimReader({ base: `http://127.0.0.1:${server.address().port}` })
-  assert.deepEqual(await read("colin"), { pubkey: "k", renewedAt: 1 })
+  assert.deepEqual(await read("maple"), { pubkey: "k", renewedAt: 1 })
   assert.equal(await read("free"), null)
   await assert.rejects(read("broken"), /HTTP 500/)
   assert.equal(seen[0][1], undefined, "it sends no credential")

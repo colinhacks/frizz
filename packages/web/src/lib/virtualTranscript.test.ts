@@ -162,7 +162,7 @@ test("a reader who scrolled DOWN and stopped just short of the bottom is attache
 })
 
 test("a reader who scrolled UP keeps the epsilon, however close they still are", () => {
-  // Colin's case: a nudge up to re-read must never be dragged back by what lands next (the 346px drag).
+  // A nudge up to re-read must never be dragged back by what lands next (the 346px drag).
   for (const nudge of [TAIL_FOLLOW_PX + 1, 10, TAIL_FOLLOW_DOWN_PX]) {
     assert.deepEqual(
       nextTailFollow(view(2000, nudge, { readerMoved: true, lastReaderDirection: "up" })),

@@ -169,7 +169,7 @@ export const ANONYMOUS_NAMES_PER_KEY = 64
  * A key's `index`th random name: 20 characters of [a-z2-7], 100 bits of a SHA-256 over the key.
  *
  * DERIVED, NOT CHOSEN (2026-11-12). The registrar waives GitHub for this shape, so when a launcher drew it
- * from `crypto.getRandomValues` anyone could send a name of their choosing in it — `colinhacksfrizzboard`,
+ * from `crypto.getRandomValues` anyone could send a name of their choosing in it — `mapleworksfrizzboard`,
  * `githubsupportfrizz22` — and have it with no account. A NEW random name is now taken only if it is one of
  * the claiming key's own ANONYMOUS_NAMES_PER_KEY, which nobody can steer: grinding keys buys a few
  * characters of prefix, never a word. Names claimed before keep renewing by their key.

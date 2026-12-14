@@ -50,7 +50,7 @@ test("an empty machine still gets the add row, alone", () => {
 })
 
 test("a read-and-answer session draws no add row: the server refuses it projectPick and projectAdd", () => {
-  const html = render([project("zod")], { remoteAccess: "read-and-answer", remoteHost: "colin's Mac" })
+  const html = render([project("zod")], { remoteAccess: "read-and-answer", remoteHost: "Sample Mac" })
   assert.doesNotMatch(html, /data-mobile-add-project/)
   assert.match(html, /data-mobile-project-row="zod"/)
   // Control: the same list under full control draws it, so the absence above is the access and not the render.

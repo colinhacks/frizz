@@ -77,13 +77,13 @@ test("only POST /claim is routed", async () => {
 test("GET /claim/<name> says who owns a name via pubkeyHash without leaking the raw pubkey", async () => {
   const { createHash } = await import("node:crypto")
   const row = { pubkey: "owner-key", tunnelId: "", port: 9393, claimedAt: 1, renewedAt: 7_200_123, githubId: 77 }
-  const kv = fakeKv({ "claim:colin": JSON.stringify(row) })
-  const owned = await worker.fetch(new Request("https://r.frizz.sh/claim/colin"), env(kv))
+  const kv = fakeKv({ "claim:maple": JSON.stringify(row) })
+  const owned = await worker.fetch(new Request("https://r.frizz.sh/claim/maple"), env(kv))
   assert.equal(owned.status, 200)
   const expectedHash = createHash("sha256").update("owner-key").digest("hex")
   assert.deepEqual(await owned.json(), { pubkeyHash: expectedHash, postQuantum: false, renewedAt: 7_200_000 })
-  const bound = fakeKv({ "claim:colin": JSON.stringify({ ...row, pq: "PQ-KEY" }) })
-  assert.equal(((await (await worker.fetch(new Request("https://r.frizz.sh/claim/colin"), env(bound))).json()) as { postQuantum: boolean }).postQuantum, true)
+  const bound = fakeKv({ "claim:maple": JSON.stringify({ ...row, pq: "PQ-KEY" }) })
+  assert.equal(((await (await worker.fetch(new Request("https://r.frizz.sh/claim/maple"), env(bound))).json()) as { postQuantum: boolean }).postQuantum, true)
 
   const free = await worker.fetch(new Request("https://r.frizz.sh/claim/free"), env(kv))
   assert.equal(free.status, 404)
@@ -91,7 +91,7 @@ test("GET /claim/<name> says who owns a name via pubkeyHash without leaking the 
   const tooLong = await worker.fetch(new Request(`https://r.frizz.sh/claim/${"a".repeat(64)}`), env(kv))
   assert.equal(tooLong.status, 404)
 
-  const writing = await worker.fetch(new Request("https://r.frizz.sh/claim/colin", { method: "POST" }), env(kv))
+  const writing = await worker.fetch(new Request("https://r.frizz.sh/claim/maple", { method: "POST" }), env(kv))
   assert.equal(writing.status, 405)
   assert.equal(writing.headers.get("allow"), "GET")
 
@@ -116,7 +116,7 @@ test("an unsigned claim is refused without a Cloudflare token ever being used", 
   // rather than pass. That is the point: rejection has to happen first.
   const kv = fakeKv()
   const identity = await generateClaimIdentity()
-  const valid = await signClaim({ name: "colin", port: 9393, issuedAt: Date.now() }, identity)
+  const valid = await signClaim({ name: "maple", port: 9393, issuedAt: Date.now() }, identity)
   const response = await worker.fetch(
     new Request("https://r.frizz.sh/claim", {
       method: "POST",
@@ -133,22 +133,22 @@ test("the KV store round-trips a record", async () => {
   const kv = fakeKv()
   const store = kvClaimStore(kv)
   const record = { pubkey: "k", tunnelId: "t", port: 9393, claimedAt: 1, renewedAt: 2 }
-  await store.write("colin", record)
-  assert.deepEqual(await store.read("colin"), record)
-  await store.remove("colin")
-  assert.equal(await store.read("colin"), null)
+  await store.write("maple", record)
+  assert.deepEqual(await store.read("maple"), record)
+  await store.remove("maple")
+  assert.equal(await store.read("maple"), null)
 })
 
 test("an unparseable KV row reads as absent, so one bad row cannot strand a name forever", async () => {
-  const store = kvClaimStore(fakeKv({ "claim:colin": "{{{" }))
-  assert.equal(await store.read("colin"), null)
+  const store = kvClaimStore(fakeKv({ "claim:maple": "{{{" }))
+  assert.equal(await store.read("maple"), null)
 })
 
 test("the owner index round-trips under its own prefix", async () => {
   const kv = fakeKv()
   const store = kvClaimStore(kv)
-  await store.writeOwner("pubkey-a", "colin")
-  assert.equal(await store.readOwner("pubkey-a"), "colin")
+  await store.writeOwner("pubkey-a", "maple")
+  assert.equal(await store.readOwner("pubkey-a"), "maple")
   // It must not show up as a claimed NAME, or the sweeper would try to release a public key.
   assert.deepEqual(await store.list(), [])
   await store.removeOwner("pubkey-a")
@@ -157,9 +157,9 @@ test("the owner index round-trips under its own prefix", async () => {
 
 test("listing strips the key prefix and ignores anything that is not a claim", async () => {
   // The sweeper works from this list, so a prefix left on a name would build a hostname like
-  // `claim:colin.frizz.sh` and delete nothing that exists.
-  const store = kvClaimStore(fakeKv({ "claim:colin": "{}", "claim:ada": "{}", "other:thing": "{}" }))
-  assert.deepEqual((await store.list()).sort(), ["ada", "colin"])
+  // `claim:maple.frizz.sh` and delete nothing that exists.
+  const store = kvClaimStore(fakeKv({ "claim:maple": "{}", "claim:ada": "{}", "other:thing": "{}" }))
+  assert.deepEqual((await store.list()).sort(), ["ada", "maple"])
 })
 
 test("an anonymous claim goes through the worker with no GitHub anywhere near it", async () => {
@@ -217,7 +217,7 @@ test("custom claims from one address spend a GitHub-lookup budget, and past it G
         new Request("https://r.frizz.sh/claim", {
           method: "POST",
           headers: { ...JSON_TYPE, "cf-connecting-ip": address },
-          body: JSON.stringify(await signClaim({ name: "colin", port: 9393, issuedAt: Date.now(), github: "ghu_madeup" }, identity)),
+          body: JSON.stringify(await signClaim({ name: "maple", port: 9393, issuedAt: Date.now(), github: "ghu_madeup" }, identity)),
         }),
         env(kv, db)
       )
@@ -516,18 +516,18 @@ test("the registry KV held is copied into D1 once, and the relay's rows stay whe
   const owner = await generateClaimIdentity()
   const pubkey = await exportClaimPublicKey(owner.publicKey)
   const row = JSON.stringify({ pubkey, tunnelId: "", port: 9393, claimedAt: 1, renewedAt: Date.now(), githubId: 7 })
-  const kv = fakeKv({ "claim:colin": row, [`owner:${pubkey}`]: "colin", "gh:7": "colin", "retired:abcdefghijklmnopqrst": "someone" })
+  const kv = fakeKv({ "claim:maple": row, [`owner:${pubkey}`]: "maple", "gh:7": "maple", "retired:abcdefghijklmnopqrst": "someone" })
   const db = fakeD1()
   // A renewal by the name's key through the worker: the import runs first, and the renewal finds the row.
   const renewed = await worker.fetch(
-    new Request("https://r.frizz.sh/claim", { method: "POST", headers: JSON_TYPE, body: JSON.stringify(await signClaim({ name: "colin", port: 9494, issuedAt: Date.now() }, owner)) }),
+    new Request("https://r.frizz.sh/claim", { method: "POST", headers: JSON_TYPE, body: JSON.stringify(await signClaim({ name: "maple", port: 9494, issuedAt: Date.now() }, owner)) }),
     env(kv, db)
   )
   assert.equal(renewed.status, 200)
   assert.equal(((await renewed.json()) as { renewed: boolean }).renewed, true)
-  assert.equal((db.sqlite.prepare("SELECT name FROM accounts WHERE github_id = 7").get() as { name: string }).name, "colin")
+  assert.equal((db.sqlite.prepare("SELECT name FROM accounts WHERE github_id = 7").get() as { name: string }).name, "maple")
   assert.equal((db.sqlite.prepare("SELECT pubkey FROM retired WHERE name = 'abcdefghijklmnopqrst'").get() as { pubkey: string }).pubkey, "someone")
-  assert.equal(JSON.parse(kv.rows.get("claim:colin")!).port, 9494, "the relay's copy follows the renewal")
+  assert.equal(JSON.parse(kv.rows.get("claim:maple")!).port, 9494, "the relay's copy follows the renewal")
   // Once imported, never again: a KV row added later is not the registry.
   kv.rows.set("claim:late", row)
   assert.equal(await importFromKv(db, kv), 0)

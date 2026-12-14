@@ -130,7 +130,7 @@ async function ownRandom(identity: CryptoKeyPair, index = 0) {
   return deriveAnonymousClaimName(await exportClaimPublicKey(identity.publicKey), index)
 }
 
-async function claimFor(identity: ClaimIdentity, name = "colin", port = 9393, issuedAt = NOW) {
+async function claimFor(identity: ClaimIdentity, name = "maple", port = 9393, issuedAt = NOW) {
   return signClaim({ name, port, issuedAt }, identity)
 }
 
@@ -142,18 +142,18 @@ test("a first claim provisions the tunnel, the ingress and the DNS record, and r
 
   assert.equal(result.status, 200)
   assert.ok("token" in result.body)
-  assert.equal(result.body.hostname, "colin.frizz.sh")
+  assert.equal(result.body.hostname, "maple.frizz.sh")
   assert.equal(result.body.renewed, false)
   assert.equal(result.body.leaseExpiresAt, NOW + CLAIM_LEASE_MS)
 
   assert.deepEqual(cf.calls, [
-    "findTunnel:u-colin",
-    "createTunnel:u-colin",
-    "setTunnelIngress:tunnel-1:colin.frizz.sh:http://localhost:9393",
-    "upsertDnsRecord:colin.frizz.sh:tunnel-1.cfargotunnel.com",
+    "findTunnel:u-maple",
+    "createTunnel:u-maple",
+    "setTunnelIngress:tunnel-1:maple.frizz.sh:http://localhost:9393",
+    "upsertDnsRecord:maple.frizz.sh:tunnel-1.cfargotunnel.com",
   ])
-  assert.equal(cf.dns.get("colin.frizz.sh"), "tunnel-1.cfargotunnel.com")
-  assert.equal(st.rows.get("colin")?.tunnelId, "tunnel-1")
+  assert.equal(cf.dns.get("maple.frizz.sh"), "tunnel-1.cfargotunnel.com")
+  assert.equal(st.rows.get("maple")?.tunnelId, "tunnel-1")
 })
 
 test("the same key claiming again RENEWS rather than provisioning a second tunnel", async () => {
@@ -166,7 +166,7 @@ test("the same key claiming again RENEWS rather than provisioning a second tunne
 
   await handleClaim(await claimFor(identity), d)
   const before = cf.tunnels.size
-  const again = await handleClaim(await claimFor(identity, "colin", 9393, NOW + 1000), {
+  const again = await handleClaim(await claimFor(identity, "maple", 9393, NOW + 1000), {
     ...d,
     now: () => NOW + 1000,
   })
@@ -174,8 +174,8 @@ test("the same key claiming again RENEWS rather than provisioning a second tunne
   assert.equal(again.status, 200)
   assert.ok("renewed" in again.body && again.body.renewed)
   assert.equal(cf.tunnels.size, before, "no second tunnel")
-  assert.equal(st.rows.get("colin")?.renewedAt, NOW + 1000, "the lease moved forward")
-  assert.equal(st.rows.get("colin")?.claimedAt, NOW, "but the original claim date did not")
+  assert.equal(st.rows.get("maple")?.renewedAt, NOW + 1000, "the lease moved forward")
+  assert.equal(st.rows.get("maple")?.claimedAt, NOW, "but the original claim date did not")
 })
 
 test("a renewal on a new port re-points the ingress", async () => {
@@ -186,13 +186,13 @@ test("a renewal on a new port re-points the ingress", async () => {
 
   await handleClaim(await claimFor(identity), d)
   cf.calls.length = 0
-  await handleClaim(await claimFor(identity, "colin", 4321), d)
+  await handleClaim(await claimFor(identity, "maple", 4321), d)
 
   assert.ok(
-    cf.calls.includes("setTunnelIngress:tunnel-1:colin.frizz.sh:http://localhost:4321"),
+    cf.calls.includes("setTunnelIngress:tunnel-1:maple.frizz.sh:http://localhost:4321"),
     `ingress was not re-pointed: ${cf.calls.join(", ")}`
   )
-  assert.equal(st.rows.get("colin")?.port, 4321)
+  assert.equal(st.rows.get("maple")?.port, 4321)
 })
 
 test("a different key cannot take a name whose lease is still live", async () => {
@@ -209,7 +209,7 @@ test("a different key cannot take a name whose lease is still live", async () =>
     error: "name-taken",
     message: "that name belongs to someone else",
   })
-  assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(owner)).pubkey, "the owner is unchanged")
+  assert.equal(st.rows.get("maple")?.pubkey, (await claimFor(owner)).pubkey, "the owner is unchanged")
 })
 
 test("a lapsed lease returns the name to the pool, tearing the old one down first", async () => {
@@ -222,16 +222,16 @@ test("a lapsed lease returns the name to the pool, tearing the old one down firs
   const newcomer = await generateClaimIdentity()
   cf.calls.length = 0
   const taken = await handleClaim(
-    await claimFor(newcomer, "colin", 9393, later),
+    await claimFor(newcomer, "maple", 9393, later),
     deps({ api: cf.api, store: st.store, now: () => later })
   )
 
   assert.equal(taken.status, 200)
   // The old tunnel and record must go BEFORE the new ones, or the account leaks a tunnel per handover.
   assert.ok(cf.calls.includes("deleteTunnel:tunnel-1"), `old tunnel not removed: ${cf.calls.join(", ")}`)
-  assert.ok(cf.calls.includes("deleteDnsRecord:colin.frizz.sh"))
+  assert.ok(cf.calls.includes("deleteDnsRecord:maple.frizz.sh"))
   assert.equal(cf.tunnels.has("tunnel-1"), false)
-  assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(newcomer)).pubkey)
+  assert.equal(st.rows.get("maple")?.pubkey, (await claimFor(newcomer)).pubkey)
 })
 
 test("a failure midway through provisioning leaves NOTHING behind", async () => {
@@ -288,17 +288,17 @@ test("an unsigned, tampered or malformed body never reaches Cloudflare", async (
 
 test("a renewal whose token cannot be re-read fails without disturbing the record", async () => {
   const st = fakeStore({
-    colin: { pubkey: "", tunnelId: "tunnel-9", port: 9393, claimedAt: NOW, renewedAt: NOW },
+    maple: { pubkey: "", tunnelId: "tunnel-9", port: 9393, claimedAt: NOW, renewedAt: NOW },
   })
   const identity = await generateClaimIdentity()
   const request = await claimFor(identity)
-  st.rows.set("colin", { ...st.rows.get("colin")!, pubkey: request.pubkey, pq: request.pq! })
+  st.rows.set("maple", { ...st.rows.get("maple")!, pubkey: request.pubkey, pq: request.pq! })
 
   const cf = fakeCloudflare("tunnelToken")
   const result = await handleClaim(request, deps({ api: cf.api, store: st.store }))
 
   assert.equal(result.status, 502)
-  assert.equal(st.rows.get("colin")?.renewedAt, NOW, "the lease was not advanced by a failed renewal")
+  assert.equal(st.rows.get("maple")?.renewedAt, NOW, "the lease was not advanced by a failed renewal")
 })
 
 
@@ -396,13 +396,13 @@ test("a name is NOT forgotten while its tunnel refuses to die", async () => {
   const later = NOW + CLAIM_LEASE_MS + 1
   const newcomer = await generateClaimIdentity()
   const result = await handleClaim(
-    await claimFor(newcomer, "colin", 9393, later),
+    await claimFor(newcomer, "maple", 9393, later),
     deps({ api: stubborn, store: st.store, now: () => later })
   )
 
   assert.equal(result.status, 502, "the takeover must fail rather than strand the name")
-  assert.equal(st.rows.has("colin"), true, "the registry still knows who to blame")
-  assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(owner)).pubkey)
+  assert.equal(st.rows.has("maple"), true, "the registry still knows who to blame")
+  assert.equal(st.rows.get("maple")?.pubkey, (await claimFor(owner)).pubkey)
 })
 
 
@@ -440,10 +440,10 @@ test("a random name gives way to a custom one on the same key, and stays the key
     const random = await ownRandom(identity)
     assert.equal((await handleClaim(await claimFor(identity, random), d)).status, 200)
 
-    const moved = await handleClaim(await claimFor(identity, "colin"), d)
+    const moved = await handleClaim(await claimFor(identity, "maple"), d)
     assert.equal(moved.status, 200, relay ? "relay" : "tunnel")
-    assert.equal(st.rows.get("colin")?.pubkey, pubkey)
-    assert.equal(await st.store.readOwner(pubkey), "colin", "the key's one name is the new one")
+    assert.equal(st.rows.get("maple")?.pubkey, pubkey)
+    assert.equal(await st.store.readOwner(pubkey), "maple", "the key's one name is the new one")
     // NOT released: phones still bookmarked on it would hand whoever claimed it next their sessions.
     assert.equal(st.rows.get(random)?.pubkey, pubkey, "the random name stays the key's")
     const stranger = await generateClaimIdentity()
@@ -453,10 +453,10 @@ test("a random name gives way to a custom one on the same key, and stays the key
 
     // Unrenewed, it lapses like any name, and the sweep leaves the key's index on the custom one.
     const later = NOW + CLAIM_LEASE_MS + 1
-    await handleClaim(await claimFor(identity, "colin", 9393, later), deps({ ...(relay ? { api: undefined } : { api: cf.api }), store: st.store, now: () => later }))
+    await handleClaim(await claimFor(identity, "maple", 9393, later), deps({ ...(relay ? { api: undefined } : { api: cf.api }), store: st.store, now: () => later }))
     const swept = await sweepExpiredClaims(deps({ ...(relay ? { api: undefined } : { api: cf.api }), store: st.store, now: () => later }))
     assert.deepEqual(swept.released, [random])
-    assert.equal(await st.store.readOwner(pubkey), "colin", "releasing the random name kept the key's index")
+    assert.equal(await st.store.readOwner(pubkey), "maple", "releasing the random name kept the key's index")
     if (!relay) assert.equal(cf.dns.has(`${random}.frizz.sh`), false, "its DNS record went with it")
   }
 })
@@ -499,22 +499,22 @@ test("any name gives way to a new random one on the same key, and stays the key'
     const first = await ownRandom(identity, 0)
     const second = await ownRandom(identity, 1)
 
-    assert.equal((await handleClaim(await claimFor(identity, "colin"), d)).status, 200)
+    assert.equal((await handleClaim(await claimFor(identity, "maple"), d)).status, 200)
     assert.equal((await handleClaim(await claimFor(identity, first), d)).status, 200, "a custom name gives way")
     assert.equal((await handleClaim(await claimFor(identity, second), d)).status, 200, "and so does a random one")
     assert.equal(await st.store.readOwner(pubkey), second, "the key's one name is the newest")
     // Neither old name is released: phones bookmarked on them would hand a stranger their sessions.
-    assert.equal(st.rows.get("colin")?.pubkey, pubkey)
+    assert.equal(st.rows.get("maple")?.pubkey, pubkey)
     assert.equal(st.rows.get(first)?.pubkey, pubkey)
-    assert.equal((await handleClaim(await claimFor(stranger, "colin"), d)).status, 409)
+    assert.equal((await handleClaim(await claimFor(stranger, "maple"), d)).status, 409)
     assert.equal((await handleClaim(await claimFor(stranger, first), d)).status, 409)
 
     // Coming back to the custom name within its lease is a renewal, and makes it the key's name again,
     // so a second custom name is still refused.
-    const back = await handleClaim(await claimFor(identity, "colin"), d)
+    const back = await handleClaim(await claimFor(identity, "maple"), d)
     assert.equal(back.status, 200, relay ? "relay" : "tunnel")
     assert.equal("renewed" in back.body && back.body.renewed, true)
-    assert.equal(await st.store.readOwner(pubkey), "colin")
+    assert.equal(await st.store.readOwner(pubkey), "maple")
     assert.equal((await handleClaim(await claimFor(identity, "another"), d)).status, 409)
   }
 })
@@ -548,9 +548,9 @@ test("a custom name, unlike a random one, returns to the pool when it lapses", a
   const st = fakeStore()
   const owner = await generateClaimIdentity()
   const newcomer = await generateClaimIdentity()
-  assert.equal((await handleClaim(await claimFor(owner, "colin"), deps({ api: undefined, store: st.store }))).status, 200)
+  assert.equal((await handleClaim(await claimFor(owner, "maple"), deps({ api: undefined, store: st.store }))).status, 200)
   const later = NOW + CLAIM_LEASE_MS + 1
-  assert.equal((await handleClaim(await claimFor(newcomer, "colin", 9393, later), deps({ api: undefined, store: st.store, now: () => later }))).status, 200)
+  assert.equal((await handleClaim(await claimFor(newcomer, "maple", 9393, later), deps({ api: undefined, store: st.store, now: () => later }))).status, 200)
   assert.equal(st.retired.size, 0)
 })
 
@@ -559,7 +559,7 @@ test("a custom claim that fails leaves the board on its random name", async () =
   const identity = await generateClaimIdentity()
   const random = await ownRandom(identity)
   assert.equal((await handleClaim(await claimFor(identity, random), deps({ api: fakeCloudflare().api, store: st.store }))).status, 200)
-  const failed = await handleClaim(await claimFor(identity, "colin"), deps({ api: fakeCloudflare("createTunnel").api, store: st.store }))
+  const failed = await handleClaim(await claimFor(identity, "maple"), deps({ api: fakeCloudflare("createTunnel").api, store: st.store }))
   assert.equal(failed.status, 502)
   assert.equal(st.rows.has(random), true, "the name it had is still its own")
   assert.equal(await st.store.readOwner((await claimFor(identity)).pubkey), random)
@@ -588,7 +588,7 @@ function fakeGithub(accounts: Record<string, { id: number; login: string; create
   return async (token: string) => accounts[token] ?? null
 }
 
-const ACCOUNT = { id: 4242, login: "colin", createdAt: NOW - 365 * 24 * 60 * 60_000 }
+const ACCOUNT = { id: 4242, login: "maple", createdAt: NOW - 365 * 24 * 60 * 60_000 }
 
 test("a `gh` CLI token is refused, and nothing is recorded", async () => {
   // 2026-10-08: a compromised registrar collected the `gh` tokens old clients sent. The verifier now
@@ -599,7 +599,7 @@ test("a `gh` CLI token is refused, and nothing is recorded", async () => {
   const identity = await generateClaimIdentity()
   const d = deps({ api: cf.api, store: st.store, github: async (token) => (token === "gho_ghcli" ? "foreign" : ACCOUNT) })
   const result = await handleClaim(
-    await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_ghcli" }, identity),
+    await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_ghcli" }, identity),
     d
   )
   assert.equal(result.status, 400)
@@ -623,17 +623,17 @@ test("with the gate on, a claim without a GitHub token is refused before provisi
   assert.deepEqual(cf.calls, [], "nothing was provisioned")
 
   const wrong = await handleClaim(
-    await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_nope" }, identity),
+    await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_nope" }, identity),
     d
   )
   assert.equal("error" in wrong.body && wrong.body.error, "github-rejected")
 
   const good = await handleClaim(
-    await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_ok" }, identity),
+    await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_ok" }, identity),
     d
   )
   assert.equal(good.status, 200)
-  assert.equal(st.rows.get("colin")?.githubId, 4242)
+  assert.equal(st.rows.get("maple")?.githubId, 4242)
 })
 
 test("one name per GITHUB ACCOUNT — the limit a fresh keypair cannot walk around", async () => {
@@ -642,19 +642,19 @@ test("one name per GITHUB ACCOUNT — the limit a fresh keypair cannot walk arou
   const cf = fakeCloudflare()
   const st = fakeStore()
   // A name is the account's own username, so a second name for one account takes a rename on GitHub.
-  const renamed = { ...ACCOUNT, login: "colin2" }
+  const renamed = { ...ACCOUNT, login: "maple2" }
   const d = deps({ api: cf.api, store: st.store, github: fakeGithub({ "gho_ok": ACCOUNT, "gho_renamed": renamed }) })
 
   const first = await generateClaimIdentity()
   assert.equal(
-    (await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_ok" }, first), d)).status,
+    (await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_ok" }, first), d)).status,
     200
   )
 
   // A BRAND NEW keypair, same GitHub account: the per-key check cannot see it, the per-account one can.
   const second = await generateClaimIdentity()
   const blocked = await handleClaim(
-    await signClaim({ name: "colin2", port: 9393, issuedAt: NOW, github: "gho_renamed" }, second),
+    await signClaim({ name: "maple2", port: 9393, issuedAt: NOW, github: "gho_renamed" }, second),
     d
   )
   assert.equal(blocked.status, 409)
@@ -667,7 +667,7 @@ test("a custom name is the claiming account's own GitHub username, whatever its 
   const github = fakeGithub({ "ghu_ada": { id: 7, login: "Ada-Lovelace", createdAt: NOW - 365 * 86_400_000 } })
   const d = deps({ api: undefined, store: st.store, github })
   const identity = await generateClaimIdentity()
-  const other = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_ada" }, identity), d)
+  const other = await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "ghu_ada" }, identity), d)
   assert.equal(other.status, 400)
   assert.equal("error" in other.body && other.body.error, "not-your-github-username")
   assert.equal(st.rows.size, 0, "nothing was recorded")
@@ -699,7 +699,7 @@ test("a RENEWAL needs no GitHub token, so a live name never depends on GitHub", 
   const st = fakeStore()
   const identity = await generateClaimIdentity()
   const d = deps({ api: cf.api, store: st.store, github: fakeGithub({ "gho_ok": ACCOUNT }) })
-  await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_ok" }, identity), d)
+  await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_ok" }, identity), d)
 
   // GitHub is now unreachable — every token is refused.
   const offline = deps({ api: cf.api, store: st.store, github: async () => null })
@@ -756,36 +756,36 @@ test("RELAY MODE records the name and touches no Cloudflare at all", async () =>
 
   const claimed = await handleClaim(await claimFor(identity), relay)
   assert.equal(claimed.status, 200)
-  assert.ok("hostname" in claimed.body && claimed.body.hostname === "colin.frizz.sh")
+  assert.ok("hostname" in claimed.body && claimed.body.hostname === "maple.frizz.sh")
   assert.equal((claimed.body as { token?: string }).token, undefined, "a relay board needs no run token")
   assert.deepEqual(cf.calls, [], "relay mode must not call Cloudflare")
-  assert.equal(st.rows.get("colin")?.tunnelId, "", "there is no tunnel to record")
+  assert.equal(st.rows.get("maple")?.tunnelId, "", "there is no tunnel to record")
 
   // Renewal is the lease and nothing else.
-  const again = await handleClaim(await claimFor(identity, "colin", 9393, NOW + 1000), {
+  const again = await handleClaim(await claimFor(identity, "maple", 9393, NOW + 1000), {
     ...relay,
     now: () => NOW + 1000,
   })
   assert.ok("renewed" in again.body && again.body.renewed)
-  assert.equal(st.rows.get("colin")?.renewedAt, NOW + 1000)
+  assert.equal(st.rows.get("maple")?.renewedAt, NOW + 1000)
 })
 
 test("releasing a relay name is only forgetting it", async () => {
   const cf = fakeCloudflare()
   const owner = await generateClaimIdentity()
-  const request = await claimFor(owner, "colin")
+  const request = await claimFor(owner, "maple")
   const st = fakeStore({
-    colin: { pubkey: request.pubkey, tunnelId: "", port: 1, claimedAt: NOW, renewedAt: NOW },
+    maple: { pubkey: request.pubkey, tunnelId: "", port: 1, claimedAt: NOW, renewedAt: NOW },
   })
   const later = NOW + CLAIM_LEASE_MS + 1
   const newcomer = await generateClaimIdentity()
-  const taken = await handleClaim(await claimFor(newcomer, "colin", 9393, later), {
+  const taken = await handleClaim(await claimFor(newcomer, "maple", 9393, later), {
     store: st.store, zone: ZONE, now: () => later,
   } as ClaimDeps)
 
   assert.equal(taken.status, 200, "a lapsed relay name must still be reclaimable")
   assert.deepEqual(cf.calls, [], "nothing to tear down in Cloudflare")
-  assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(newcomer)).pubkey)
+  assert.equal(st.rows.get("maple")?.pubkey, (await claimFor(newcomer)).pubkey)
 })
 
 test("an ANONYMOUS name claims through the gate with no GitHub identity at all", async () => {
@@ -856,7 +856,7 @@ test("a VANITY claim never consults the anonymous budget — GitHub is that path
     anonymousBudget: async () => (consulted++, false),
   }
   const result = await handleClaim(
-    await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "gho_ok" }, identity),
+    await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "gho_ok" }, identity),
     d
   )
   assert.equal(result.status, 200)
@@ -871,7 +871,7 @@ test("a NEW random name must be one of the key's own; a chosen one is told to up
   const other = await generateClaimIdentity()
   const d = deps({ api: undefined, store: st.store })
 
-  for (const chosen of ["colinhacksfrizzboard", "githubsupportfrizz22", await ownRandom(other)]) {
+  for (const chosen of ["mapleworksfrizzboard", "githubsupportfrizz22", await ownRandom(other)]) {
     const refused = await handleClaim(await claimFor(identity, chosen), d)
     assert.equal(refused.status, 400, chosen)
     assert.equal("error" in refused.body && refused.body.error, "bad-version", "an old launcher is told to update")
@@ -901,41 +901,41 @@ test("a GitHub account takes its own username back from another key, and nobody 
   const other = await generateClaimIdentity()
   const year = NOW - 365 * 86_400_000
   const github = fakeGithub({
-    "ghu_thief_holds_colins": { id: 4242, login: "colin", createdAt: year },
-    "ghu_colin": { id: 4242, login: "colin", createdAt: year },
+    "ghu_thief_holds_maples": { id: 4242, login: "maple", createdAt: year },
+    "ghu_maple": { id: 4242, login: "maple", createdAt: year },
     // Someone who has since taken the login on GitHub is a different account, and is not the name's.
-    "ghu_new_colin": { id: 9999, login: "colin", createdAt: year },
+    "ghu_new_maple": { id: 9999, login: "maple", createdAt: year },
   })
   const d = deps({ api: undefined, store: st.store, github })
   const custom = (identity: CryptoKeyPair, token?: string) =>
-    signClaim({ name: "colin", port: 9393, issuedAt: NOW, ...(token ? { github: token } : {}) }, identity)
+    signClaim({ name: "maple", port: 9393, issuedAt: NOW, ...(token ? { github: token } : {}) }, identity)
 
-  assert.equal((await handleClaim(await custom(thief, "ghu_thief_holds_colins"), d)).status, 200)
+  assert.equal((await handleClaim(await custom(thief, "ghu_thief_holds_maples"), d)).status, 200)
   const thiefKey = (await claimFor(thief)).pubkey
-  assert.equal(st.rows.get("colin")?.pubkey, thiefKey)
+  assert.equal(st.rows.get("maple")?.pubkey, thiefKey)
 
   // Without a token the owner is asked for one, rather than told the name is someone else's.
   const asked = await handleClaim(await custom(owner), d)
   assert.equal("error" in asked.body && asked.body.error, "github-required")
-  assert.equal(st.rows.get("colin")?.pubkey, thiefKey, "asking moved nothing")
+  assert.equal(st.rows.get("maple")?.pubkey, thiefKey, "asking moved nothing")
 
   // Another account with the same login today is not the account the name is bound to.
-  const stranger = await handleClaim(await custom(other, "ghu_new_colin"), d)
+  const stranger = await handleClaim(await custom(other, "ghu_new_maple"), d)
   assert.equal(stranger.status, 409)
   assert.equal("error" in stranger.body && stranger.body.error, "name-taken")
 
-  const back = await handleClaim(await custom(owner, "ghu_colin"), d)
+  const back = await handleClaim(await custom(owner, "ghu_maple"), d)
   assert.equal(back.status, 200)
   assert.equal("renewed" in back.body && back.body.renewed, false, "a fresh claim, so the board drops sessions issued under the name before")
   const ownerKey = (await claimFor(owner)).pubkey
-  assert.equal(st.rows.get("colin")?.pubkey, ownerKey)
-  assert.equal(st.rows.get("colin")?.githubId, 4242)
-  assert.equal(await st.store.readOwner(ownerKey), "colin")
+  assert.equal(st.rows.get("maple")?.pubkey, ownerKey)
+  assert.equal(st.rows.get("maple")?.githubId, 4242)
+  assert.equal(await st.store.readOwner(ownerKey), "maple")
   assert.equal(await st.store.readOwner(thiefKey), null, "the thief's key holds nothing now")
-  assert.equal(st.githubOwners.get(4242), "colin")
+  assert.equal(st.githubOwners.get(4242), "maple")
   // The thief's key renewing is now refused like any stranger's.
   assert.equal((await handleClaim(await custom(thief), d)).status, 400, "and is asked for an account it cannot prove")
-  assert.equal(st.rows.get("colin")?.pubkey, ownerKey)
+  assert.equal(st.rows.get("maple")?.pubkey, ownerKey)
 })
 
 test("a random name is never taken back through GitHub, since no account stands behind it", async () => {
@@ -943,9 +943,9 @@ test("a random name is never taken back through GitHub, since no account stands 
   const owner = await generateClaimIdentity()
   const stranger = await generateClaimIdentity()
   const random = await ownRandom(owner)
-  const d = deps({ api: undefined, store: st.store, github: fakeGithub({ "ghu_colin": ACCOUNT }) })
+  const d = deps({ api: undefined, store: st.store, github: fakeGithub({ "ghu_maple": ACCOUNT }) })
   assert.equal((await handleClaim(await claimFor(owner, random), d)).status, 200)
-  const refused = await handleClaim(await signClaim({ name: random, port: 9393, issuedAt: NOW, github: "ghu_colin" }, stranger), d)
+  const refused = await handleClaim(await signClaim({ name: random, port: 9393, issuedAt: NOW, github: "ghu_maple" }, stranger), d)
   assert.equal(refused.status, 409)
 })
 
@@ -954,7 +954,7 @@ test("the hourly ceiling refuses a new random name, and never a custom name or a
   const identity = await generateClaimIdentity()
   let allow = true
   let spent = 0
-  const d = deps({ api: undefined, store: st.store, github: fakeGithub({ "ghu_colin": ACCOUNT }), newNameBudget: async () => (allow ? (spent++, true) : false) })
+  const d = deps({ api: undefined, store: st.store, github: fakeGithub({ "ghu_maple": ACCOUNT }), newNameBudget: async () => (allow ? (spent++, true) : false) })
   const random = await ownRandom(identity)
   assert.equal((await handleClaim(await claimFor(identity, random), d)).status, 200)
   assert.equal(spent, 1)
@@ -968,7 +968,7 @@ test("the hourly ceiling refuses a new random name, and never a custom name or a
   assert.equal(fresh.status, 400, "a chosen name is refused before any budget is asked")
 
   // Someone holding the ceiling down from many networks must not shut out a person claiming their username.
-  const custom = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, await generateClaimIdentity()), d)
+  const custom = await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "ghu_maple" }, await generateClaimIdentity()), d)
   assert.equal(custom.status, 200)
   assert.equal(spent, 1, "a custom name spends none of the hour's names")
 
@@ -983,27 +983,27 @@ test("a claim refused late releases nothing: a lapsed name stays with its last h
   const second = await generateClaimIdentity()
   const year = NOW - 365 * 86_400_000
   const github = fakeGithub({
-    "ghu_a": { id: 1, login: "colin", createdAt: year },
-    "ghu_b": { id: 2, login: "colin", createdAt: year },
+    "ghu_a": { id: 1, login: "maple", createdAt: year },
+    "ghu_b": { id: 2, login: "maple", createdAt: year },
     "ghu_c": { id: 3, login: "ada", createdAt: year },
   })
-  assert.equal((await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_a" }, first), deps({ api: undefined, store: st.store, github }))).status, 200)
+  assert.equal((await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "ghu_a" }, first), deps({ api: undefined, store: st.store, github }))).status, 200)
   const later = NOW + CLAIM_LEASE_MS + 1
   const after = deps({ api: undefined, store: st.store, github, now: () => later })
-  // The second key already serves a custom name of its own, so its claim on colin fails a gate that comes
+  // The second key already serves a custom name of its own, so its claim on maple fails a gate that comes
   // after the account is proved: one live custom name per key.
   assert.equal((await handleClaim(await signClaim({ name: "ada", port: 9393, issuedAt: later, github: "ghu_c" }, second), after)).status, 200)
-  const refused = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: later, github: "ghu_b" }, second), after)
+  const refused = await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: later, github: "ghu_b" }, second), after)
   assert.equal(refused.status, 409)
   assert.equal("error" in refused.body && refused.body.error, "one-name-per-key")
-  assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(first)).pubkey, "the lapsed row is still there")
-  assert.equal(st.githubOwners.get(1), "colin")
+  assert.equal(st.rows.get("maple")?.pubkey, (await claimFor(first)).pubkey, "the lapsed row is still there")
+  assert.equal(st.githubOwners.get(1), "maple")
 
   // A stranger with no GitHub sign-in at all is refused before anything is touched.
-  const anyone = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: later }, await generateClaimIdentity()), after)
+  const anyone = await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: later }, await generateClaimIdentity()), after)
   assert.equal("error" in anyone.body && anyone.body.error, "github-required")
-  assert.equal(st.rows.get("colin")?.pubkey, (await claimFor(first)).pubkey)
-  assert.equal(st.githubOwners.get(1), "colin")
+  assert.equal(st.rows.get("maple")?.pubkey, (await claimFor(first)).pubkey)
+  assert.equal(st.githubOwners.get(1), "maple")
 })
 
 // ── Post-quantum binding (claim-handler.ts, handleClaim) ───────────────────────────────────────────
@@ -1068,44 +1068,44 @@ test("another ML-DSA key under a bound name's Ed25519 key takes nothing from a r
 test("past the cutoff a name never bound cannot be bound by its Ed25519 key alone, only taken back by its GitHub account", async () => {
   const st = fakeStore()
   const year = NOW - 365 * 86_400_000
-  const github = fakeGithub({ ghu_colin: { id: 4242, login: "colin", createdAt: year } })
+  const github = fakeGithub({ ghu_maple: { id: 4242, login: "maple", createdAt: year } })
   const d = deps({ api: undefined, store: st.store, github, now: () => NOW })
   const identity = await generateClaimIdentity()
   const random = await ownRandom(identity)
   const pubkey = (await claimFor(identity)).pubkey
   // Both claimed by a board from before, which never updated in time.
   st.rows.set(random, { pubkey, tunnelId: "", port: 9393, claimedAt: WINDOW, renewedAt: NOW - 1000 })
-  st.rows.set("colin", { pubkey, tunnelId: "", port: 9393, claimedAt: WINDOW, renewedAt: NOW - 1000, githubId: 4242 })
-  await st.store.writeGithubOwner(4242, "colin")
+  st.rows.set("maple", { pubkey, tunnelId: "", port: 9393, claimedAt: WINDOW, renewedAt: NOW - 1000, githubId: 4242 })
+  await st.store.writeGithubOwner(4242, "maple")
 
   const tooLate = await handleClaim(await claimFor(identity, random), d)
   assert.equal(errorOf(tooLate), "post-quantum-too-late")
   assert.equal(st.rows.get(random)?.pq, undefined)
 
-  const asked = await handleClaim(await claimFor(identity, "colin"), d)
+  const asked = await handleClaim(await claimFor(identity, "maple"), d)
   assert.equal(errorOf(asked), "github-required", "a custom name is asked for its account, not refused")
-  const proved = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, identity), d)
+  const proved = await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "ghu_maple" }, identity), d)
   assert.equal(proved.status, 200)
-  assert.equal(st.rows.get("colin")?.pq, identity.pq!.publicKey)
-  assert.equal(st.rows.get("colin")?.githubId, 4242)
+  assert.equal(st.rows.get("maple")?.pq, identity.pq!.publicKey)
+  assert.equal(st.rows.get("maple")?.githubId, 4242)
 })
 
 test("a GitHub take-back moves a bound custom name onto the ML-DSA key that proves the account", async () => {
   const st = fakeStore()
   const year = NOW - 365 * 86_400_000
-  const github = fakeGithub({ ghu_colin: { id: 4242, login: "colin", createdAt: year } })
+  const github = fakeGithub({ ghu_maple: { id: 4242, login: "maple", createdAt: year } })
   const d = deps({ api: undefined, store: st.store, github, now: () => NOW })
   const identity = await generateClaimIdentity()
-  assert.equal((await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, identity), d)).status, 200)
+  assert.equal((await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "ghu_maple" }, identity), d)).status, 200)
   // identity-pq.key lost: the machine has a new ML-DSA key under the same Ed25519 key.
   const restored = await withOtherPostQuantum(identity)
-  assert.equal(errorOf(await handleClaim(await claimFor(restored, "colin"), d)), "github-required")
-  const back = await handleClaim(await signClaim({ name: "colin", port: 9393, issuedAt: NOW, github: "ghu_colin" }, restored), d)
+  assert.equal(errorOf(await handleClaim(await claimFor(restored, "maple"), d)), "github-required")
+  const back = await handleClaim(await signClaim({ name: "maple", port: 9393, issuedAt: NOW, github: "ghu_maple" }, restored), d)
   assert.equal(back.status, 200)
   assert.equal("renewed" in back.body && back.body.renewed, false, "a fresh claim: the board signs out sessions issued under the old key")
-  assert.equal(st.rows.get("colin")?.pq, restored.pq!.publicKey)
+  assert.equal(st.rows.get("maple")?.pq, restored.pq!.publicKey)
   // The ML-DSA key it replaced is refused from then on.
-  assert.equal(errorOf(await handleClaim(await claimFor(identity, "colin"), d)), "github-required")
+  assert.equal(errorOf(await handleClaim(await claimFor(identity, "maple"), d)), "github-required")
 })
 
 test("inside the window a board from before still claims a new name, with no ML-DSA key", async () => {

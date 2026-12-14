@@ -1080,13 +1080,13 @@ test("--public-origin without a session is not a reachable state: the gate cover
   const port = await freePort()
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     childPort: () => current.port,
     restart: async () => ({ state: "ready" }),
   })
   try {
     await proxy.listen()
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
 
     // No session at all: refused, and the page must not advertise what lives here.
     const bare = await proxied(port, "/", publicHeaders)
@@ -1142,7 +1142,7 @@ test("the proxy tells the child who called: loopback or public, and which sessio
   const port = await freePort()
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     childPort: () => current.port,
     restart: async () => ({ state: "ready" }),
   })
@@ -1155,7 +1155,7 @@ test("the proxy tells the child who called: loopback or public, and which sessio
     assert.equal((await proxied(port, "/", { ...loopback, [CALLER_HEADER]: forged })).status, 200)
     assert.deepEqual(decodeCallerStamp(seen.at(-1)), { via: "loopback", remote: "127.0.0.1", session: null })
 
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
     const cookie = String(exchange.headers?.["set-cookie"]).split(";")[0]!
     const sessions = JSON.parse((await proxied(port, SUPERVISOR_SESSIONS_PATH, loopback)).body) as { sessions: { id: string }[] }
@@ -1166,7 +1166,7 @@ test("the proxy tells the child who called: loopback or public, and which sessio
     const relayed = { ...publicHeaders, cookie, "cf-connecting-ip": "203.0.113.9", [CALLER_HEADER]: forged }
     assert.equal((await proxied(port, "/_frizz/rpc/projectsList", relayed)).status, 200)
     const stamp = decodeCallerStamp(seen.at(-1))
-    assert.deepEqual(stamp, { via: "public", remote: "127.0.0.1", host: "colin.frizz.sh", clientIp: "203.0.113.9", session: id, access: "full" })
+    assert.deepEqual(stamp, { via: "public", remote: "127.0.0.1", host: "maple.frizz.sh", clientIp: "203.0.113.9", session: id, access: "full" })
     const raw = Buffer.from(seen.at(-1)!, "base64url").toString("utf8")
     assert.ok(!raw.includes(cookie.slice("__Host-frizz_session=".length)), "the session value never leaves the proxy")
   } finally {
@@ -1184,17 +1184,17 @@ test("an access code is spent once over HTTP: it mints a session, then stops wor
   let consumed = 0
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     onCodeConsumed: () => { consumed++ },
     childPort: () => current.port,
     restart: async () => ({ state: "ready" }),
   })
   try {
     await proxy.listen()
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const code = proxy.issueAccessCode()
     assert.ok(code, "a declared public origin can mint codes")
-    assert.equal(proxy.accessUrl(code.code), `https://colin.frizz.sh/?frizz_code=${code.code}`)
+    assert.equal(proxy.accessUrl(code.code), `https://maple.frizz.sh/?frizz_code=${code.code}`)
 
     // No credential at all.
     assert.equal((await proxied(port, "/", publicHeaders)).status, 401)
@@ -1241,7 +1241,7 @@ test("--link mints from loopback only: a tunnelled session cannot hand out furth
   const port = await freePort()
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     childPort: () => current.port,
     restart: async () => ({ state: "ready" }),
   })
@@ -1252,15 +1252,15 @@ test("--link mints from loopback only: a tunnelled session cannot hand out furth
     const minted = await proxied(port, SUPERVISOR_ACCESS_CODE_PATH, loopback, "POST")
     assert.equal(minted.status, 200)
     const { url } = JSON.parse(minted.body) as { url: string }
-    assert.match(url, /^https:\/\/colin\.frizz\.sh\/\?frizz_code=/)
+    assert.match(url, /^https:\/\/maple\.frizz\.sh\/\?frizz_code=/)
 
     // And the link it hands back actually works, which is the only thing that makes --link useful.
     const code = new URL(url).searchParams.get("frizz_code")!
-    const redeemed = await proxied(port, `/?frizz_code=${code}`, { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" })
+    const redeemed = await proxied(port, `/?frizz_code=${code}`, { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" })
     assert.equal(redeemed.status, 302)
 
     // From the tunnel: refused outright, session or no session.
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const session = /__Host-frizz_session=([^;]+)/.exec(String(redeemed.headers?.["set-cookie"]))![1]!
     // With no session the control plane's session gate answers first (see the control-plane gate test).
     assert.equal((await proxied(port, SUPERVISOR_ACCESS_CODE_PATH, publicHeaders, "POST")).status, 401)
@@ -1302,12 +1302,12 @@ test("setPublicOrigin flips the gate on a running board, and clearing it flips i
   const proxy = new RestartSupervisorProxy({ port, childPort: () => current.port, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const loopback = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }
     assert.equal(proxy.issueAccessCode(), null)
     assert.equal((await proxied(port, "/", publicHeaders)).status, 403)
 
-    proxy.setPublicOrigin("https://colin.frizz.sh")
+    proxy.setPublicOrigin("https://maple.frizz.sh")
     assert.equal((await proxied(port, "/", publicHeaders)).status, 401)
     const minted = proxy.issueAccessCode()
     assert.ok(minted)
@@ -1328,22 +1328,22 @@ test("setPublicOrigin flips the gate on a running board, and clearing it flips i
 })
 
 test("a cookie collected under a name the board left opens nothing on its new name, and a fresh claim ends it", async () => {
-  // The board moves from ada to colin. Whoever claims ada next collects the cookies phones bookmarked
-  // there still send, and replays one to the board on colin. Before 2026-11-12 it signed them in.
+  // The board moves from ada to maple. Whoever claims ada next collects the cookies phones bookmarked
+  // there still send, and replays one to the board on maple. Before 2026-11-12 it signed them in.
   const current = await child("only")
   const port = await freePort()
   const proxy = new RestartSupervisorProxy({ port, childPort: () => current.port, restart: async () => ({ state: "ready" }) })
   try {
     await proxy.listen()
     const ada = { host: "ada.frizz.sh", origin: "https://ada.frizz.sh" }
-    const colin = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const maple = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     proxy.setPublicOrigin("https://ada.frizz.sh")
     const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, ada)
     const session = String(exchange.headers?.["set-cookie"]).split(";")[0]!
     assert.equal((await proxied(port, "/", { ...ada, cookie: session })).status, 200)
 
-    proxy.setPublicOrigin("https://colin.frizz.sh")
-    assert.equal((await proxied(port, "/", { ...colin, cookie: session })).status, 401, "replayed on the new name, it is refused")
+    proxy.setPublicOrigin("https://maple.frizz.sh")
+    assert.equal((await proxied(port, "/", { ...maple, cookie: session })).status, 401, "replayed on the new name, it is refused")
 
     // Back on ada by a renewal, the phone's own cookie works again; claimed afresh, it is signed out.
     proxy.setPublicOrigin("https://ada.frizz.sh")
@@ -1367,14 +1367,14 @@ test("sign out this device: a tunnelled session ends ITSELF, persisted, and can 
   const dir = mkdtempSync(join(tmpdir(), "frizz-sign-out-"))
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     sessionDirectory: fileSessionDirectory(dir),
     childPort: () => current.port,
     restart: async () => ({ state: "ready" }),
   })
   try {
     await proxy.listen()
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const loopback = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }
     const redeem = async () => {
       const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
@@ -1399,7 +1399,7 @@ test("sign out this device: a tunnelled session ends ITSELF, persisted, and can 
     // CSRF: a cross-site page cannot drive it. A foreign Origin fails the authority gate before any
     // session is looked at, and so does a POST with no Origin at all.
     assert.equal((await proxied(port, SUPERVISOR_SIGN_OUT_PATH, { ...publicHeaders, origin: "https://evil.example", cookie: phone }, "POST")).status, 403)
-    assert.equal((await proxied(port, SUPERVISOR_SIGN_OUT_PATH, { host: "colin.frizz.sh", cookie: phone }, "POST")).status, 403)
+    assert.equal((await proxied(port, SUPERVISOR_SIGN_OUT_PATH, { host: "maple.frizz.sh", cookie: phone }, "POST")).status, 403)
     assert.equal((await proxied(port, "/", { ...publicHeaders, cookie: phone })).status, 200, "a refused attempt signed nothing out")
 
     // THE FEATURE. A body naming the LAPTOP's id is ignored — the id comes from the cookie, never the body.
@@ -1465,14 +1465,14 @@ test("the control plane is behind the session gate: no session through the tunne
   let updates = 0
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     childPort: () => current.port,
     restart: async () => { restarts++; return { state: "ready" } },
     updateRestart: async () => { updates++; return { state: "ready" } },
   })
   try {
     await proxy.listen()
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const loopback = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }
     const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
     const session = String(exchange.headers?.["set-cookie"]).split(";")[0]!
@@ -1492,7 +1492,7 @@ test("the control plane is behind the session gate: no session through the tunne
     const unauthenticated: Array<Record<string, string>> = [
       publicHeaders,
       { ...publicHeaders, cookie: forged },
-      { host: "colin.frizz.sh", "sec-fetch-site": "same-origin" },
+      { host: "maple.frizz.sh", "sec-fetch-site": "same-origin" },
     ]
     for (const headers of unauthenticated) {
       for (const [path, method] of routes) {
@@ -1559,7 +1559,7 @@ test("an epoch bump reaches a RUNNING launcher: the server child signs every old
   const key = loadOrCreateSessionKey(dir)
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     sessionKey: key,
     rotateSessionKey: () => rotateSessionKey(dir),
     sessionDirectory: fileSessionDirectory(dir),
@@ -1568,7 +1568,7 @@ test("an epoch bump reaches a RUNNING launcher: the server child signs every old
   })
   try {
     await proxy.listen()
-    const publicHeaders = { host: "colin.frizz.sh", origin: "https://colin.frizz.sh" }
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
     const redeem = async () => {
       const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
       return String(exchange.headers?.["set-cookie"])
@@ -1598,7 +1598,7 @@ test("an epoch bump reaches a RUNNING launcher: the server child signs every old
     const restartedPort = await freePort()
     const restarted = new RestartSupervisorProxy({
       port: restartedPort,
-      publicOrigin: "https://colin.frizz.sh",
+      publicOrigin: "https://maple.frizz.sh",
       sessionKey: loadOrCreateSessionKey(dir),
       sessionDirectory: fileSessionDirectory(dir),
       childPort: () => current.port,
@@ -1702,8 +1702,8 @@ const within = (ms: number, what: Promise<unknown>, label: string) =>
 const stillOpen = async (what: Promise<unknown>) =>
   Promise.race([what.then(() => false), new Promise((resolve) => setTimeout(() => resolve(true), 100))])
 
-const PUBLIC = "https://colin.frizz.sh"
-const publicVisitor = { host: "colin.frizz.sh", origin: PUBLIC }
+const PUBLIC = "https://maple.frizz.sh"
+const publicVisitor = { host: "maple.frizz.sh", origin: PUBLIC }
 
 async function redeemed(port: number, proxy: RestartSupervisorProxy) {
   const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicVisitor)
@@ -1723,7 +1723,7 @@ test("the relay listener is public by construction: no header can read as loopba
     const claims: Array<Record<string, string> & { host: string }> = [
       { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, "sec-fetch-site": "same-origin" },
       { host: "localhost", origin: `http://localhost:${port}` },
-      { host: "colin.frizz.sh", origin: PUBLIC },
+      { host: "maple.frizz.sh", origin: PUBLIC },
     ]
     for (const headers of claims) {
       assert.equal((await proxied(relay, "/", headers)).status, 401, headers.host)
@@ -1745,7 +1745,7 @@ test("the relay listener is public by construction: no header can read as loopba
     const lying = { host: `127.0.0.1:${port}`, origin: PUBLIC, cookie }
     assert.equal((await proxied(relay, "/", lying)).status, 200)
     assert.equal(current.stamps.at(-1)?.via, "public")
-    assert.equal(current.stamps.at(-1)?.host, "colin.frizz.sh")
+    assert.equal(current.stamps.at(-1)?.host, "maple.frizz.sh")
     assert.equal(await upgradeStatus(relay, lying), "101")
     assert.equal(current.stamps.at(-1)?.via, "public")
     assert.equal((await proxied(relay, SUPERVISOR_ACCESS_CODE_PATH, lying, "POST")).status, 403)
@@ -2276,8 +2276,8 @@ test("every answer either listener gives says no-transform, so no CDN in front o
     // The board's own answer keeps every directive it gave.
     assert.equal(await cacheControl(port, "/", loopback), "200 public, max-age=31536000, immutable, no-transform")
     // The proxy's own pages, the ones a visitor without a session sees through the relay.
-    assert.equal(await cacheControl(relay, "/", { host: "colin.frizz.sh", origin: PUBLIC }), "401 no-store, no-transform")
-    assert.equal(await cacheControl(port, "/", { host: "colin.frizz.sh", origin: PUBLIC }), "401 no-store, no-transform")
+    assert.equal(await cacheControl(relay, "/", { host: "maple.frizz.sh", origin: PUBLIC }), "401 no-store, no-transform")
+    assert.equal(await cacheControl(port, "/", { host: "maple.frizz.sh", origin: PUBLIC }), "401 no-store, no-transform")
     // A recovery page, while the board itself is down.
     await current.close()
     assert.equal(await cacheControl(port, "/", loopback), "503 no-store, no-transform")
@@ -2298,16 +2298,16 @@ test("a share link reaches a server that answers it with no session, and nothing
   const port = await freePort()
   const proxy = new RestartSupervisorProxy({
     port,
-    publicOrigin: "https://colin.frizz.sh",
+    publicOrigin: "https://maple.frizz.sh",
     childPort: () => current.port,
     childServesShares: () => serves,
     restart: async () => ({ state: "ready" }),
   })
   const link = `/s/${"a".repeat(43)}`
-  const visitor = { host: "colin.frizz.sh" }
+  const visitor = { host: "maple.frizz.sh" }
   try {
     await proxy.listen()
-    const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, { ...visitor, origin: "https://colin.frizz.sh" })
+    const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, { ...visitor, origin: "https://maple.frizz.sh" })
     const session = String(exchange.headers?.["set-cookie"]).split(";")[0]!
 
     // The server judges the token, so the request reaches it, carrying no credential of the visitor's.

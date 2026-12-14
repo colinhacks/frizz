@@ -29,7 +29,7 @@ import { connectRelay, defaultBackoff, SETTLED_MS } from "./relay-connection.ts"
  * Three ways to have a hostname, told apart by the shape of the answer:
  *
  *   (empty)            -> CLAIM a private unguessable name on frizz.sh — no account, no sign-in
- *   colinhacks         -> CLAIM `colinhacks.frizz.sh`, your own GitHub username, bound to that account
+ *   mapleworks         -> CLAIM `mapleworks.frizz.sh`, your own GitHub username, bound to that account
  *                         through Frizz's own GitHub sign-in (github-claim-identity.ts). Refused up front
  *                         while custom names are withdrawn (customNamesOffered).
  *   board.example.com  -> a tunnel you made yourself, which Frizz only runs
@@ -40,7 +40,7 @@ import { connectRelay, defaultBackoff, SETTLED_MS } from "./relay-connection.ts"
  */
 
 export interface CloudConfig {
-  /** The public hostname, e.g. `colin.frizz.sh`. Stored without a scheme; it is always https. */
+  /** The public hostname, e.g. `maple.frizz.sh`. Stored without a scheme; it is always https. */
   hostname: string;
   /**
    * The cloudflared tunnel name to run, for a tunnel the operator made themselves.
@@ -51,7 +51,7 @@ export interface CloudConfig {
   tunnel?: string;
   /** Optional explicit cloudflared config path; defaults beside the others in ~/.cloudflared. */
   config?: string;
-  /** The claimed label, e.g. `colin`. Its presence is what marks this as a registrar-issued name. */
+  /** The claimed label, e.g. `maple`. Its presence is what marks this as a registrar-issued name. */
   claim?: string;
   /**
    * How the name is served.
@@ -105,12 +105,11 @@ export function describeCloudConfig(config: CloudConfig): string {
 export const REGISTRAR_IS_LIVE = true;
 
 /**
- * Are CUSTOM names (`colinhacks.frizz.sh`, bound to a GitHub account) offered?
+ * Are CUSTOM names (`mapleworks.frizz.sh`, bound to a GitHub account) offered?
  *
  * Yes, since 2026-11-12. A claim proves its GitHub account through Frizz's own GitHub sign-in
  * (github-claim-identity.ts), and the name is that account's own username. They were withdrawn from
- * 2026-10-08 until the registrar and relay were hardened and deployed (plans/frizz-sh-claim-review-2026-11-11.md),
- * and the maintainer ran `colinhacks.frizz.sh` on his own board in between.
+ * 2026-10-08 until the registrar and relay were hardened and deployed (plans/frizz-sh-claim-review-2026-11-11.md).
  *
  * Setting it back to `false` withdraws them again without removing anything: the R pane stops listing
  * "Custom subdomain", the prompt stops mentioning it, and a word answer refuses before GitHub or the
@@ -155,7 +154,7 @@ export function isRelayConfig(config: CloudConfig): boolean {
 export { CLAIM_ZONE };
 
 /**
- * The claim label a hostname inside the zone stands for: `colin.frizz.sh` → `colin`. Null for a
+ * The claim label a hostname inside the zone stands for: `maple.frizz.sh` → `maple`. Null for a
  * hostname outside the zone, the zone apex, or a deeper name the registrar never hands out.
  */
 export function zoneClaimLabel(hostname: string): string | null {
@@ -323,7 +322,7 @@ export function normalizeHostname(raw: string): string {
   const safe = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim();
   const trimmed = safe.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").replace(/\.$/, "");
   if (!isValidHostname(trimmed)) {
-    throw new Error(`invalid hostname: ${safe} (expected something like colin.frizz.sh)`);
+    throw new Error(`invalid hostname: ${safe} (expected something like maple.frizz.sh)`);
   }
   return trimmed.toLowerCase();
 }

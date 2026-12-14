@@ -40,7 +40,7 @@ delete process.env.FRIZZ_CUSTOM_NAMES;
 // Claiming a NAME binds it to a GitHub account, which establishCloudConfig confirms through Frizz's
 // own GitHub sign-in. The claim tests hand in this stand-in for it, so no test reads a real one
 // (github-credential.test.ts covers githubClaimToken itself).
-const fakeGithub = { authorize: async () => ({ token: "ghu_testtoken", login: "colin" }) };
+const fakeGithub = { authorize: async () => ({ token: "ghu_testtoken", login: "maple" }) };
 
 /**
  * A registrar that answers every claim, so the CLI side can be driven without one deployed. Like the real
@@ -48,7 +48,7 @@ const fakeGithub = { authorize: async () => ({ token: "ghu_testtoken", login: "c
  * and renews a name its key already holds without one. `status` makes every answer that error instead.
  */
 async function claimServer(
-  reply: unknown = { hostname: "colin.frizz.sh", token: "run-token", leaseExpiresAt: 0, renewed: false },
+  reply: unknown = { hostname: "maple.frizz.sh", token: "run-token", leaseExpiresAt: 0, renewed: false },
   status?: number,
 ) {
   const claims: Array<Record<string, unknown>> = [];
@@ -100,10 +100,10 @@ function tempHome() {
 
 test("a pasted URL, a trailing slash or a stray dot all resolve to the same hostname", () => {
   // People paste the address bar. Refusing that would be a pointless second question.
-  for (const raw of ["colin.frizz.sh", "https://colin.frizz.sh", "https://colin.frizz.sh/", "COLIN.Frizz.SH", "colin.frizz.sh."]) {
-    assert.equal(normalizeHostname(raw), "colin.frizz.sh", raw);
+  for (const raw of ["maple.frizz.sh", "https://maple.frizz.sh", "https://maple.frizz.sh/", "MAPLE.Frizz.SH", "maple.frizz.sh."]) {
+    assert.equal(normalizeHostname(raw), "maple.frizz.sh", raw);
   }
-  assert.equal(normalizeHostname("  https://colin.frizz.sh/board  "), "colin.frizz.sh");
+  assert.equal(normalizeHostname("  https://maple.frizz.sh/board  "), "maple.frizz.sh");
 });
 
 test("something that is not a hostname is refused at the prompt, not at the 403", () => {
@@ -117,8 +117,8 @@ test("the config round-trips, so the second run of --cloud asks nothing", () => 
   const home = tempHome();
   try {
     assert.equal(readCloudConfig(home), null, "no config means first run");
-    writeCloudConfig({ hostname: "colin.frizz.sh", tunnel: "colin" }, home);
-    assert.deepEqual(readCloudConfig(home), { hostname: "colin.frizz.sh", tunnel: "colin" });
+    writeCloudConfig({ hostname: "maple.frizz.sh", tunnel: "maple" }, home);
+    assert.deepEqual(readCloudConfig(home), { hostname: "maple.frizz.sh", tunnel: "maple" });
     assert.ok(readFileSync(cloudConfigPath(home), "utf8").endsWith("\n"), "written as a normal text file");
   } finally {
     rmSync(home, { recursive: true, force: true });
@@ -135,12 +135,12 @@ test("saving the setup on a machine with no ~/.frizz does not create one", () =>
   try {
     const paths = frizzPaths({ home });
     assert.equal(paths.legacy, false, "a temp home starts out as a fresh install");
-    writeCloudConfig({ hostname: "colin.frizz.sh", tunnel: "colin" }, home);
+    writeCloudConfig({ hostname: "maple.frizz.sh", tunnel: "maple" }, home);
     assert.equal(existsSync(join(home, ".frizz")), false, "the literal directory must not appear");
     assert.equal(cloudConfigPath(home), join(paths.data, "cloud.json"));
     assert.equal(tunnelTokenPath(home), join(paths.state, "tunnel-token"));
     assert.equal(frizzPaths({ home }).legacy, false, "the install is still resolved the same way");
-    assert.deepEqual(readCloudConfig(home), { hostname: "colin.frizz.sh", tunnel: "colin" });
+    assert.deepEqual(readCloudConfig(home), { hostname: "maple.frizz.sh", tunnel: "maple" });
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -175,11 +175,11 @@ test("a corrupt or half-written config reads as absent rather than throwing", ()
 test("an explicit cloudflared config wins; otherwise it is found or reported missing", () => {
   const home = tempHome();
   try {
-    const base = { hostname: "colin.frizz.sh", tunnel: "colin" };
+    const base = { hostname: "maple.frizz.sh", tunnel: "maple" };
     assert.equal(resolveTunnelConfigPath(base, home), null, "absent means let cloudflared use its own default");
 
     mkdirSync(join(home, ".cloudflared"), { recursive: true });
-    writeFileSync(join(home, ".cloudflared", "frizz.yml"), "tunnel: colin\n");
+    writeFileSync(join(home, ".cloudflared", "frizz.yml"), "tunnel: maple\n");
     assert.equal(resolveTunnelConfigPath(base, home), join(home, ".cloudflared", "frizz.yml"));
 
     assert.equal(resolveTunnelConfigPath({ ...base, config: "/somewhere/else.yml" }, home), "/somewhere/else.yml");
@@ -231,8 +231,8 @@ test("a claimed name stores the token at 0600, apart from the world-readable con
   const home = tempHome();
   const server = await claimServer();
   try {
-    const config = await establishCloudConfig("colin", 9393, home, server.origin, fakeGithub);
-    assert.deepEqual(config, { hostname: "colin.frizz.sh", claim: "colin", serve: "tunnel" });
+    const config = await establishCloudConfig("maple", 9393, home, server.origin, fakeGithub);
+    assert.deepEqual(config, { hostname: "maple.frizz.sh", claim: "maple", serve: "tunnel" });
     assert.equal(readTunnelToken(home), "run-token");
     // A first try carries no token; the registrar asks for GitHub, and the second carries Frizz's sign-in.
     assert.equal("github" in server.claims[0]!, false, "the first try carries no token");
@@ -259,8 +259,8 @@ test("a launch renews the lease, and falls back to the cached token when the reg
   const home = tempHome();
   const server = await claimServer();
   try {
-    await establishCloudConfig("colin", 9393, home, server.origin, fakeGithub);
-    const config = { hostname: "colin.frizz.sh", claim: "colin" };
+    await establishCloudConfig("maple", 9393, home, server.origin, fakeGithub);
+    const config = { hostname: "maple.frizz.sh", claim: "maple" };
 
     const renewed = await resolveRunToken(config, 9393, home, undefined, server.origin);
     assert.equal(renewed, "run-token");
@@ -288,11 +288,11 @@ test("a busy registrar is one that could not answer: a relay name serves on its 
   await once(busy, "listening");
   try {
     const warnings: string[] = [];
-    const config = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+    const config = { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" as const };
     const origin = `http://127.0.0.1:${(busy.address() as { port: number }).port}`;
     assert.equal(await resolveRunToken(config, 9393, home, (m) => warnings.push(m), origin), null);
     assert.equal(warnings.length, 1);
-    assert.match(warnings[0]!, /could not renew colin\.frizz\.sh with the Frizz registrar \(registrar-busy\); serving it on its current lease/);
+    assert.match(warnings[0]!, /could not renew maple\.frizz\.sh with the Frizz registrar \(registrar-busy\); serving it on its current lease/);
   } finally {
     busy.close();
     await once(busy, "close");
@@ -313,7 +313,7 @@ test("an abandoned renewal stops reading a registrar that never finishes its ans
   try {
     const warnings: string[] = [];
     let fresh = 0;
-    const config = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+    const config = { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" as const };
     const origin = `http://127.0.0.1:${(stalled.address() as { port: number }).port}`;
     const abandoned = resolveRunToken(config, 9393, home, (m) => warnings.push(m), origin, () => fresh++, AbortSignal.timeout(100));
     assert.equal(await abandoned, null);
@@ -328,14 +328,14 @@ test("an abandoned renewal stops reading a registrar that never finishes its ans
 
 test("a name the key already holds is claimed again without a GitHub token, and GitHub is not asked", async () => {
   const home = tempHome();
-  const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });
+  const server = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: false });
   let asked = 0;
-  const counting = { authorize: async () => { asked++; return { token: "ghu_testtoken", login: "colin" }; } };
+  const counting = { authorize: async () => { asked++; return { token: "ghu_testtoken", login: "maple" }; } };
   try {
-    await establishCloudConfig("colin", 9393, home, server.origin, counting);
+    await establishCloudConfig("maple", 9393, home, server.origin, counting);
     assert.equal(asked, 1);
     server.claims.length = 0;
-    await establishCloudConfig("colin", 9393, home, server.origin, counting);
+    await establishCloudConfig("maple", 9393, home, server.origin, counting);
     assert.equal(asked, 1, "re-entering it did not touch the sign-in");
     assert.deepEqual(server.claims.map((claim) => "github" in claim), [false], "and sent no token");
   } finally {
@@ -346,11 +346,11 @@ test("a name the key already holds is claimed again without a GitHub token, and 
 
 test("a custom name that is not the sign-in's own username is refused before the token is sent", async () => {
   const home = tempHome();
-  const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });
+  const server = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: false });
   try {
     const someoneElse = { authorize: async () => ({ token: "ghu_testtoken", login: "Ada-Lovelace" }) };
     await assert.rejects(
-      establishCloudConfig("colin", 9393, home, server.origin, someoneElse),
+      establishCloudConfig("maple", 9393, home, server.origin, someoneElse),
       (error: unknown) =>
         error instanceof ClaimError && error.code === "not-your-github-username" && /claim ada-lovelace instead/.test(error.message),
     );
@@ -364,7 +364,7 @@ test("a custom name that is not the sign-in's own username is refused before the
 
 test("a registrar failing on its own side does not stop a relay board's launch, and a refusal does", async () => {
   const home = tempHome();
-  const relay = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+  const relay = { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" as const };
   for (const status of [500, 503]) {
     const server = await claimServer(undefined, status);
     try {
@@ -379,9 +379,9 @@ test("a registrar failing on its own side does not stop a relay board's launch, 
   assert.equal(await resolveRunToken(relay, 9393, home, (m) => warnings.push(m), "http://127.0.0.1:1"), null, "unreachable too");
   // An answer that refuses (here, asking for GitHub, as it does for a name this key does not hold) is
   // not a failure, and the launch must hear it.
-  const taken = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: true });
+  const taken = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: true });
   try {
-    await assert.rejects(resolveRunToken({ ...relay, claim: "colin" }, 9393, home, undefined, taken.origin), /needs GitHub|github/i);
+    await assert.rejects(resolveRunToken({ ...relay, claim: "maple" }, 9393, home, undefined, taken.origin), /needs GitHub|github/i);
   } finally {
     await taken.close();
     rmSync(home, { recursive: true, force: true });
@@ -401,7 +401,7 @@ test("a claimed tunnel runs from its token via env (not argv); a hand-made one r
   // cloudflared takes an entirely different command line for the two, and passing the run token via
   // TUNNEL_TOKEN avoids exposing the credential in process argv; `--` stops a leading-dash tunnel
   // name from being parsed as a cloudflared flag.
-  const claimed = startTunnel({ hostname: "colin.frizz.sh", claim: "colin" }, () => {}, () => {}, "/nowhere", "tok");
+  const claimed = startTunnel({ hostname: "maple.frizz.sh", claim: "maple" }, () => {}, () => {}, "/nowhere", "tok");
   const spawnArgs = claimed.child.spawnargs;
   claimed.stop();
   assert.deepEqual(spawnArgs.slice(1), ["tunnel", "--no-autoupdate", "run"]);
@@ -423,10 +423,10 @@ test("a config naming neither a tunnel nor a claim reads as absent", () => {
   const home = tempHome();
   try {
     mkdirSync(join(home, ".frizz"), { recursive: true });
-    writeFileSync(cloudConfigPath(home), JSON.stringify({ hostname: "colin.frizz.sh" }));
+    writeFileSync(cloudConfigPath(home), JSON.stringify({ hostname: "maple.frizz.sh" }));
     assert.equal(readCloudConfig(home), null);
-    writeFileSync(cloudConfigPath(home), JSON.stringify({ hostname: "colin.frizz.sh", claim: "colin" }));
-    assert.deepEqual(readCloudConfig(home), { hostname: "colin.frizz.sh", claim: "colin" });
+    writeFileSync(cloudConfigPath(home), JSON.stringify({ hostname: "maple.frizz.sh", claim: "maple" }));
+    assert.deepEqual(readCloudConfig(home), { hostname: "maple.frizz.sh", claim: "maple" });
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -438,7 +438,7 @@ test("a first claim that cannot reach the registrar points at the path that work
   const home = tempHome();
   try {
     await assert.rejects(
-      establishCloudConfig("colin", 9393, home, "http://127.0.0.1:1", fakeGithub),
+      establishCloudConfig("maple", 9393, home, "http://127.0.0.1:1", fakeGithub),
       /could not reach the Frizz registrar[\s\S]*tunnel of your own/,
     );
   } finally {
@@ -457,11 +457,11 @@ test("a claim's progress lines go where the caller says, and the R pane's unreac
   console.log = (...args: unknown[]) => { printed.push(args); };
   try {
     const said: string[] = [];
-    await establishCloudConfig("colin", 9393, home, server.origin, fakeGithub, { say: (line) => said.push(line) });
-    assert.deepEqual(said, ["  claiming colin.frizz.sh for GitHub user colin"]);
+    await establishCloudConfig("maple", 9393, home, server.origin, fakeGithub, { say: (line) => said.push(line) });
+    assert.deepEqual(said, ["  claiming maple.frizz.sh for GitHub user maple"]);
     assert.deepEqual(printed, [], "nothing reaches console.log");
     await assert.rejects(
-      establishCloudConfig("colin", 9393, home, "http://127.0.0.1:1", fakeGithub, { say: () => {}, promptHint: false }),
+      establishCloudConfig("maple", 9393, home, "http://127.0.0.1:1", fakeGithub, { say: () => {}, promptHint: false }),
       (error: Error) => /could not reach the Frizz registrar/.test(error.message) && !/tunnel of your own|\n/.test(error.message),
     );
   } finally {
@@ -491,8 +491,8 @@ test("naming a registrar explicitly bypasses the gate, which is how the deploy g
   const home = tempHome();
   const server = await claimServer();
   try {
-    const config = await establishCloudConfig("colin", 9393, home, server.origin, fakeGithub);
-    assert.deepEqual(config, { hostname: "colin.frizz.sh", claim: "colin", serve: "tunnel" });
+    const config = await establishCloudConfig("maple", 9393, home, server.origin, fakeGithub);
+    assert.deepEqual(config, { hostname: "maple.frizz.sh", claim: "maple", serve: "tunnel" });
   } finally {
     await server.close();
     rmSync(home, { recursive: true, force: true });
@@ -504,10 +504,10 @@ test("a registrar that returns NO token means the name is served by the relay", 
   // Relay mode is the default now: the board opens a socket to the relay and proves itself with its
   // keypair, so there is no tunnel to run and nothing to cache.
   const home = tempHome();
-  const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });
+  const server = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: false });
   try {
-    const config = await establishCloudConfig("colin", 9393, home, server.origin, fakeGithub);
-    assert.deepEqual(config, { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" });
+    const config = await establishCloudConfig("maple", 9393, home, server.origin, fakeGithub);
+    assert.deepEqual(config, { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" });
     assert.equal(readTunnelToken(home), null, "a relay board must cache no run token");
     assert.equal(isRelayConfig(config), true);
   } finally {
@@ -518,33 +518,33 @@ test("a registrar that returns NO token means the name is served by the relay", 
 
 test("isRelayConfig reads the file and nothing else; the older shapes are not relay configs", async () => {
   // Reconciling them is reconcileCloudConfig's job (below); the predicate must not guess.
-  assert.equal(isRelayConfig({ hostname: "colin.frizz.sh", claim: "colin" }), false);
-  assert.equal(isRelayConfig({ hostname: "colin.frizz.sh", claim: "colin", serve: "tunnel" }), false);
+  assert.equal(isRelayConfig({ hostname: "maple.frizz.sh", claim: "maple" }), false);
+  assert.equal(isRelayConfig({ hostname: "maple.frizz.sh", claim: "maple", serve: "tunnel" }), false);
   assert.equal(isRelayConfig({ hostname: "b.example.com", tunnel: "b" }), false, "a hand-made tunnel is not relayed");
 });
 
 test("a hostname inside the zone stands for exactly one claim label", () => {
-  assert.equal(zoneClaimLabel("colin.frizz.sh"), "colin");
+  assert.equal(zoneClaimLabel("maple.frizz.sh"), "maple");
   assert.equal(zoneClaimLabel("frizz.sh"), null, "the apex is not a name");
   assert.equal(zoneClaimLabel("a.b.frizz.sh"), null, "the registrar never hands out a deeper name");
   assert.equal(zoneClaimLabel("board.example.com"), null);
   assert.equal(zoneClaimLabel("notfrizz.sh"), null);
 });
 
-// 2026-08-25: `frizz up` ran the hand-made tunnel for colin.frizz.sh faithfully, and the phone that
+// 2026-08-25: `frizz up` ran the hand-made tunnel for maple.frizz.sh faithfully, and the phone that
 // scanned the QR read "No Frizz board has claimed this name." — the relay's wildcard route had taken
 // the zone, and nothing in `up` would ever have claimed the name. Claiming is part of `up`.
 test("up claims a zone hostname that was saved as a hand-made tunnel, and serves it by relay", async () => {
   const home = tempHome();
-  const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });
+  const server = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: false });
   const notices: string[] = [];
   try {
-    const stale = { hostname: "colin.frizz.sh", tunnel: "colin", config: "/x/frizz.yml" };
+    const stale = { hostname: "maple.frizz.sh", tunnel: "maple", config: "/x/frizz.yml" };
     const config = await reconcileCloudConfig(stale, 9393, home, (m) => notices.push(m), server.origin, fakeGithub);
-    assert.deepEqual(config, { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" });
+    assert.deepEqual(config, { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" });
     assert.equal(server.accepted.length, 1, "the label is claimed through the same call a first launch makes");
-    assert.equal(server.accepted[0]!.name, "colin");
-    assert.ok(notices.some((m) => m.includes("claiming colin")), notices.join("\n"));
+    assert.equal(server.accepted[0]!.name, "maple");
+    assert.ok(notices.some((m) => m.includes("claiming maple")), notices.join("\n"));
   } finally {
     await server.close();
     rmSync(home, { recursive: true, force: true });
@@ -553,11 +553,11 @@ test("up claims a zone hostname that was saved as a hand-made tunnel, and serves
 
 test("up moves a claim issued in the tunnel era onto the relay", async () => {
   const home = tempHome();
-  const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: true });
+  const server = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: true });
   try {
-    const config = await reconcileCloudConfig({ hostname: "colin.frizz.sh", claim: "colin", serve: "tunnel" }, 9393, home, undefined, server.origin, fakeGithub);
-    assert.deepEqual(config, { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" });
-    assert.equal(server.claims[0]!.name, "colin");
+    const config = await reconcileCloudConfig({ hostname: "maple.frizz.sh", claim: "maple", serve: "tunnel" }, 9393, home, undefined, server.origin, fakeGithub);
+    assert.deepEqual(config, { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" });
+    assert.equal(server.claims[0]!.name, "maple");
   } finally {
     await server.close();
     rmSync(home, { recursive: true, force: true });
@@ -568,7 +568,7 @@ test("reconciling leaves a relay claim and an operator's own hostname exactly as
   const home = tempHome();
   const server = await claimServer();
   try {
-    const relay = { hostname: "colin.frizz.sh", claim: "colin", serve: "relay" as const };
+    const relay = { hostname: "maple.frizz.sh", claim: "maple", serve: "relay" as const };
     assert.equal(await reconcileCloudConfig(relay, 9393, home, undefined, server.origin, fakeGithub), relay);
     const own = { hostname: "board.example.com", tunnel: "my-board" };
     assert.equal(await reconcileCloudConfig(own, 9393, home, undefined, server.origin, fakeGithub), own);
@@ -630,14 +630,14 @@ test("a named claim never runs `gh` and never sends its token", { skip: process.
   writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${ran}"\necho gho_SECRET_FROM_GH_CLI\n`, { mode: 0o755 });
   const path = process.env.PATH;
   process.env.PATH = `${bin}:${path}`;
-  const server = await claimServer({ hostname: "colin.frizz.sh", leaseExpiresAt: 0, renewed: false });
+  const server = await claimServer({ hostname: "maple.frizz.sh", leaseExpiresAt: 0, renewed: false });
   try {
     // The fake `gh` is live: a control proving the test could see it if the claim path used it.
     assert.equal(execFileSync("gh", ["auth", "token"], { encoding: "utf8" }).trim(), "gho_SECRET_FROM_GH_CLI");
     rmSync(ran, { force: true });
 
-    await establishCloudConfig("colin", 9393, home, server.origin, {
-      authorize: async () => ({ token: "ghu_frizzSignInToken", login: "colin" }),
+    await establishCloudConfig("maple", 9393, home, server.origin, {
+      authorize: async () => ({ token: "ghu_frizzSignInToken", login: "maple" }),
     });
     const sent = JSON.stringify(server.claims);
     assert.equal(server.accepted[0]?.github, "ghu_frizzSignInToken", "the claim carries Frizz's sign-in");
