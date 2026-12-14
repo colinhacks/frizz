@@ -310,6 +310,25 @@ test("Codex's browser flow and device flow are separate attempts, each joined by
   assert.equal((await until(() => f.login.status(browser.attemptId), (s) => s?.phase === "waiting", "the address"))?.userCode, undefined)
 })
 
+test("a Codex sign-in that lands in one flow ends the other, in either order", async (t) => {
+  for (const first of ["device", "browser"] as const) {
+    const f = fixture(t)
+    const browser = f.login.start("codex", { codexBin: f.codexBin })
+    const browserWaiting = await until(() => f.login.status(browser.attemptId), (s) => s?.phase === "waiting", "the address")
+    const browserPid = f.readLog().pid
+    const device = f.login.start("codex", { codexBin: f.codexBin }, { deviceCode: true })
+    await until(() => f.login.status(device.attemptId), (s) => s?.phase === "waiting", "the code")
+    const devicePid = f.readLog().pid
+    if (first === "device") f.device("approve")
+    else await finishInBrowser(browserWaiting)
+    const [landed, other] = first === "device" ? [device, browser] : [browser, device]
+    await until(() => f.login.status(landed.attemptId), (s) => s?.phase === "succeeded", `the ${first} sign-in`)
+    assert.equal(f.login.status(other.attemptId)?.phase, "succeeded", `${first} first: the other flow's card reads the machine's sign-in`)
+    for (const pid of [browserPid, devicePid]) await until(() => (alive(pid) ? null : ({} as AccountLoginStatus)), (s) => s !== null, `${first} first: app-server ${pid} to exit`)
+    f.login.stop()
+  }
+})
+
 test("Codex: success waits for the credential Frizz reads, with the app-server still running", async (t) => {
   const f = fixture(t, { FAKE_AUTH_DELAY_MS: "1500" })
   const { attemptId } = f.login.start("codex", { codexBin: f.codexBin })

@@ -183,6 +183,12 @@ export function createAccountLogin(deps: AccountLoginDeps = {}): AccountLogin {
     clearTimeout(attempt.timer)
     attempt.timer = setTimeout(() => drop(attempt), retentionMs)
     attempt.timer.unref?.()
+    // The machine is signed in: a sign-in still open for the same provider in its other flow (Codex's
+    // browser one on the machine, its device code on a phone) ends too, so a later approval there cannot
+    // replace the account just saved. Its card reads the machine's sign-in and closes.
+    if (phase === "succeeded") {
+      for (const other of byId.values()) if (other.status.backend === attempt.status.backend) settle(other, "succeeded")
+    }
   }
 
   function startError(backend: AccountBackend, cause: unknown): string {
