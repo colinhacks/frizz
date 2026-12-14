@@ -130,6 +130,7 @@ export function UsageCard({ phone, lead, activeModel, reading, rechecking }: {
         email={p === "antigravity" ? undefined : auth.data?.emails?.[p]}
         inactive={inactive}
         activeModel={p === lead ? activeModel : undefined}
+        defaultModel={p === "claude" || p === "codex" ? prefs?.[p]?.model : undefined}
         reading={p === lead ? reading : undefined}
         highlightReading={lead !== undefined}
         fetching={fetching}
@@ -214,7 +215,7 @@ function BlockHead({ provider, plan, subtitle, email, inactive, fetching, scale 
   )
 }
 
-function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inactive, activeModel, reading, highlightReading, fetching, scale }: {
+function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inactive, activeModel, defaultModel, reading, highlightReading, fetching, scale }: {
   provider: UsageProvider
   phone: boolean
   quota: ProviderQuota | undefined
@@ -224,6 +225,8 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   email: string | undefined
   inactive: boolean
   activeModel: string | undefined
+  /** The model new threads start on, which scopes the account list's Weekly column where no prompt box does. */
+  defaultModel: string | undefined
   reading: string | undefined
   /** Desktop mode: only the single active gauge window takes full foreground. Phone highlights all equally. */
   highlightReading: boolean
@@ -235,9 +238,28 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
   const scoped = quota?.status === "ok" && quota.windows.length > 0
     ? visibleWindows(provider, quota.windows, { phone, active: !inactive, activeModel })
     : undefined
+  // ONE LIST WHEN A HELPER LISTS ACCOUNTS (2026-12-13): the account in use is a row like the others, marked
+  // with the tick, rather than the gauge's bars above a list of the rest (maintainer: "have a standard way of
+  // displaying all of the available accounts, and then indicating separately what the active account is").
+  // The Weekly column takes the cap binding the model in the prompt box, or the one new threads start on.
+  const accounts = signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? quota.helperAccounts : undefined
   let body
   if (signedIn === "signed-out") body = <p className={`m-0 text-muted ${scale.note}`}>Signed out</p>
   else if (!quota) body = <Placeholder rows={2} note={scale.reserveNote} scale={scale} />
+  else if (accounts) {
+    body = (
+      <>
+        <AccountsBlock list={accounts} family={modelFamily(provider, activeModel ?? defaultModel)} scale={scale} />
+        {(quota.detail || scale.reserveNote) && (
+          <ul className={`m-0 mt-1.5 grid list-none p-0 ${scale.grid}`}>
+            {quota.detail
+              ? <li data-quota-detail="" className={`col-span-4 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail}</li>
+              : <CheckedLine at={checkedAt} scale={scale} />}
+          </ul>
+        )}
+      </>
+    )
+  }
   else if (!scoped || scoped.windows.length === 0) body = <p className={`m-0 truncate text-muted ${scale.note}`} title={quota.detail}>{quota.detail ?? "No reading yet"}</p>
   else {
     body = (
@@ -271,14 +293,9 @@ function LimitsBlock({ provider, phone, quota, checkedAt, signedIn, email, inact
     <div data-usage-provider={provider} data-usage-active={inactive ? undefined : ""} className={inactive ? scale.inactiveBlock : scale.block}>
       <BlockHead provider={provider} plan={plan} subtitle={scoped?.subtitle} email={signedIn !== "signed-out" ? email : undefined} inactive={inactive} fetching={fetching} scale={scale} />
       {/* Phone Settings has no hover tooltip, so the signed-in account stays visible there; desktop carries
-          it on the header's title to keep the hover popover scannable. */}
-      {phone && email && signedIn !== "signed-out" && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
+          it on the header's title to keep the hover popover scannable. An account list says it with its tick. */}
+      {phone && email && signedIn !== "signed-out" && !accounts && <div data-quota-account="" className={`truncate text-muted select-text ${scale.note}`} title={email}>{email}</div>}
       <div className="mt-2">{body}</div>
-      {/* Not gated on the gauge: after a switch to an account with no reading yet the gauge is empty, and the
-          list is still where the in-use mark and the other accounts' states and readings are read. */}
-      {signedIn !== "signed-out" && quota?.helperAccounts && quota.helperAccounts.accounts.length > 0 ? (
-        <AccountsBlock list={quota.helperAccounts} family={modelFamily(provider, activeModel)} scale={scale} />
-      ) : null}
     </div>
   )
 }
@@ -298,8 +315,8 @@ type AccountSpan = (typeof ACCOUNT_COLUMNS)[number]["span"]
 /**
  * One account's reading in each column: the tightest window of that span. Weekly takes the general cap and
  * a per-model weekly cap only when it binds `family`, the model new threads start on (`weekly-opus` while that
- * is Opus), by the gauge's own test (lib/quotaGauge.ts scopedElsewhere). With no model, as in the phone's
- * Settings, it is the general cap alone; the per-model caps keep their own rows above the list.
+ * is Opus), by the gauge's own test (lib/quotaGauge.ts scopedElsewhere). Where no prompt box names one, as in
+ * the phone's Settings, the model new threads start on stands in; with neither, it is the general cap alone.
  */
 export function accountCells(windows: readonly QuotaWindow[], family: string | undefined): Partial<Record<AccountSpan, QuotaWindow>> {
   const cells: Partial<Record<AccountSpan, QuotaWindow>> = {}
@@ -336,6 +353,9 @@ export function accountCells(windows: readonly QuotaWindow[], family: string | u
  * grammar, not a clock time or a weekday (maintainer: "Don't say resets weekly Friday. Just say resets in
  * 2d 5h"); the clock time rides the cell's title. One column, not a reset under every number: those drafts
  * read as too busy, and the popover widens to make room instead.
+ *
+ * It is the provider's whole body since the same day: the gauge's bars for the account in use no longer sit
+ * above it (LimitsBlock).
  */
 function AccountsBlock({ list, family, scale }: { list: AccountList; family: string | undefined; scale: Scale }) {
   const now = useNowMs()
@@ -353,7 +373,7 @@ function AccountsBlock({ list, family, scale }: { list: AccountList; family: str
   const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${columns.length + 1}, max-content) 0.75em` }
   const all = { gridColumn: `span ${span}` }
   return (
-    <div data-helper-accounts={list.helper} className={`mt-2.5 grid gap-x-1.5 border-t border-border pt-2 ${scale.row}`} style={grid}>
+    <div data-helper-accounts={list.helper} className={`grid gap-x-1.5 ${scale.row}`} style={grid}>
       {/* The tick has a column of its own at the far right (2026-12-04) rather than trailing each address at a
           different place, or indenting every address past the heading. The container carries the row's type
           size so `em` here is the row's. */}

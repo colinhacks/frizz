@@ -145,12 +145,16 @@ test("the account list shows every account's 5h and weekly side by side, the win
           // Weekly at 18% and below the 5h: the weekly binds this one.
           { id: "c", label: "c@example.com", state: "ok", windows: win(8, 82) },
           { id: "d", label: "d@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
+          // An Opus cap tighter than the general weekly, with Opus the model new threads start on.
+          { id: "e", label: "e@example.com", state: "ok", windows: [...win(10, 20), { key: "weekly-opus", label: "Weekly (Opus)", usedPercent: 90 }] },
         ],
       },
     },
     codex: { status: "unavailable", windows: [] },
   })
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(UsageCard, { phone: true })))
+  assert.doesNotMatch(html, /data-quota-window-row=/, "the list replaces the gauge's rows for the account in use")
+  assert.doesNotMatch(html, /data-quota-account=/, "and its tick replaces the address line")
   const row = (id: string) => html.slice(html.indexOf(`data-helper-account="${id}"`), html.indexOf("</li>", html.indexOf(`data-helper-account="${id}"`)))
   const cell = (id: string, span: string) => {
     const r = row(id)
@@ -167,6 +171,7 @@ test("the account list shows every account's 5h and weekly side by side, the win
   assert.match(cell("c", "5h"), /class="[^"]*text-muted[^"]*"[^>]*>92%/, "the 5h it outlasts is muted")
   assert.match(cell("d", "5h"), /data-binding="true"[^>]*text-fg[ "][^>]*>60%/)
   assert.match(cell("d", "weekly"), />—$/, "a window the account does not report is a dash")
+  assert.match(cell("e", "weekly"), />10%$/, "with no prompt box, the default model's cap scopes Weekly")
 })
 
 test("an empty gauge after a switch still lists the helper's accounts, each on its own readings", () => {
