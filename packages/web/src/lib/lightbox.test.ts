@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { isLightboxVideo, lightboxFileName, lightboxImage, lightboxImageFor, lightboxLabel, parseLightboxBody, resolveLightboxPath } from "./lightbox.ts"
+import { isLightboxVideo, lightboxEntryForPath, lightboxFileName, lightboxImage, lightboxImageFor, lightboxLabel, parseLightboxBody, resolveLightboxPath } from "./lightbox.ts"
 
 test("a lightbox body is one picture per non-blank line, in order", () => {
   assert.deepEqual(parseLightboxBody("/tmp/a.png\n\n  /tmp/b.jpg  \n/tmp/c.webp\n"), [
@@ -133,4 +133,13 @@ test("a download saves under the file's own name, never a title", () => {
   assert.equal(lightboxFileName(lightboxImage({ target: "/tmp/a.png", caption: "Before" }, "/tmp/a.png")), "a.png")
   assert.equal(lightboxFileName(lightboxImage({ target: "/c/465ab1.png", title: "The two pages" }, "/c/465ab1.png")), "465ab1.png")
   assert.equal(lightboxFileName(lightboxImageFor("/tmp/frizz-tool-images-ab/9f2c.png", "Read: shots/board.png")), "board.png")
+})
+
+test("a file's own path comes back from the resolver intact, # ? and % included", () => {
+  const base = { dir: "/repo", home: "/Users/me" }
+  for (const path of ["/Users/me/shots/design#2.png", "/Users/me/shots/what?.png", "/Users/me/shots/50%25 done.png", "/Users/me/shots/plain.png"]) {
+    assert.equal(resolveLightboxPath(lightboxEntryForPath(path).target, base), path)
+  }
+  // An authored link still reads `#` as a place in the file.
+  assert.equal(resolveLightboxPath("/Users/me/shots/plain.png#top", base), "/Users/me/shots/plain.png")
 })

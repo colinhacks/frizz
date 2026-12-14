@@ -13,7 +13,7 @@ import { restoreWindowsPathEscapes } from "./windowsPathEscapes.ts"
 import { CALLOUT_CLASS, CALLOUT_TITLE_CLASS, calloutExtension, promoteCallouts } from "./callouts.ts"
 import { restoreDisclosure } from "./disclosure.ts"
 import { mintQuoteCopy, quoteSourceFor, renderBlockquote, withQuoteSources, type QuoteSources } from "./quoteCopy.ts"
-import { FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT } from "../components/ImageFrame.tsx"
+import { FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT, PICTURE_PENDING } from "../components/ImageFrame.tsx"
 import { framedImageProps } from "./imageSizes.ts"
 
 // marked's GFM strikethrough opener is `~~?` — ONE tilde is enough. That misreads the tilde agents
@@ -675,7 +675,8 @@ function frameImage(img: Element) {
   img.replaceWith(frame)
   frame.append(mat)
   mat.append(img)
-  img.setAttribute("class", FRAMED_IMAGE)
+  // Drawn as a placeholder until it loads; the delegated `load` listener takes that off (lib/local-file-links.ts).
+  img.setAttribute("class", `${FRAMED_IMAGE} ${PICTURE_PENDING}`)
   // The box the picture settles into, held before it loads, and lazy only while it is (lib/imageSizes
   // framedImageProps), as BlockImage takes them.
   const { style, loading } = framedImageProps(img.getAttribute("data-local-path"))

@@ -59,10 +59,11 @@ test("a Markdown image is framed from the same constants, in spans, only in bloc
   const frameImage = markdown.match(/function frameImage[\s\S]*?\n}\n/)?.[0]
 
   assert.ok(frameImage, "frameImage source should remain discoverable")
-  assert.match(markdown, /import \{ FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT \} from "\.\.\/components\/ImageFrame\.tsx"/)
+  assert.match(markdown, /import \{ FRAMED_IMAGE, IMAGE_FRAME, IMAGE_FRAME_MAT, PICTURE_PENDING \} from "\.\.\/components\/ImageFrame\.tsx"/)
   assert.match(frameImage, /IMAGE_FRAME\b/, "the outer box comes from the component, not a copy")
   assert.match(frameImage, /IMAGE_FRAME_MAT\b/, "the mat comes from the component, not a copy")
   assert.match(frameImage, /FRAMED_IMAGE\b/, "the picture is sized by the component's own class")
+  assert.match(frameImage, /PICTURE_PENDING\b/, "the picture waits under the component's own placeholder")
 
   // SPANS. marked wraps every image in a `<p>`, and this HTML is re-parsed when a surface injects it —
   // a `<figure>` there is not phrasing content, so the parser would close the paragraph and split the

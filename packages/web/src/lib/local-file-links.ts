@@ -7,6 +7,8 @@ import { installLocalFileDragOut } from "./localFileDrag.ts"
 import { localFileQuery } from "./localFileQuery.ts"
 import { browserShowsPdf, isLightboxPath, isLocalHtmlFile, isLocalMarkdownFile, isLocalPdfFile, localImageUrl } from "./markdownTargets.ts"
 import { basename } from "./paths.ts"
+import { PICTURE_PENDING } from "../components/ImageFrame.tsx"
+import { endPictureWait, holdPictureWait } from "./picturePending.ts"
 import { isMobileViewport } from "./mobile.ts"
 
 // One delegated listener covers every sanitized markdown surface (chat, the doc drawer, and
@@ -42,12 +44,20 @@ export function installLocalFileLinkInterceptor(client?: QueryClient): () => voi
   const failed = imageFailureHandler()
   // `error` does NOT bubble, so the delegated listener has to run in the CAPTURE phase.
   document.addEventListener("error", failed, true)
+  // Nor does `load`: a Markdown picture that has arrived, or failed, stops drawing its placeholder.
+  document.addEventListener("load", pictureSettled, true)
+  document.addEventListener("error", pictureSettled, true)
+  // `animationstart` does bubble: a Markdown picture's placeholder goes onto the shared clock as it starts.
+  document.addEventListener("animationstart", pictureWaiting)
   // The same elements drag out as their files, into Finder, Mail, Notes (lib/localFileDrag.ts).
   const removeDragOut = installLocalFileDragOut()
   return () => {
     document.removeEventListener("click", handler)
     document.removeEventListener("keydown", keys)
     document.removeEventListener("error", failed, true)
+    document.removeEventListener("load", pictureSettled, true)
+    document.removeEventListener("error", pictureSettled, true)
+    document.removeEventListener("animationstart", pictureWaiting)
     removeDragOut()
   }
 }
@@ -83,6 +93,31 @@ function imageFailureHandler(): (event: Event) => void {
     // advertising a picture that isn't there. BlockImage drops its frame on the same failure.
     ;(img.closest(".md-image-frame") ?? img).replaceWith(missing)
   }
+}
+
+// A Markdown picture is an HTML string (lib/markdown.ts frameImage), with no React element to hold whether
+// it has loaded, so it carries its placeholder class until this takes it off (ImageFrame PICTURE_PENDING).
+// Not scoped to the Markdown surfaces, unlike the failure handler: a picture React draws drops the class
+// from its own state in the same event, so taking it off here first changes nothing React then writes,
+// and a Markdown picture on a surface nobody listed never breathes on after it has landed. A failure clears
+// it too: the failure handler above swaps out only pictures on the Markdown surfaces it names, and a dead
+// picture anywhere else (or one from outside the project) would otherwise breathe forever.
+function pictureSettled(event: Event): void {
+  const img = event.target
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains(PICTURE_PENDING)) return
+  img.classList.remove(PICTURE_PENDING)
+  if (img.dataset.localPath) endPictureWait(img.dataset.localPath)
+}
+
+// A Markdown picture's placeholder, on the same clock as every other picture's (lib/picturePending.ts),
+// keyed by its path as React's pictures key theirs. Only a picture named by `data-local-path`: a gallery
+// tile's picture carries none, and keyed by its URL instead, a remount that asked for another size of the
+// same file started a second wait and rewound the fade the tile's own ref had just put back (a gallery
+// narrowed from rows to a strip on a 2× screen, colinhacks/frizz#293's review). A tile's wait is its own.
+function pictureWaiting(event: Event): void {
+  const img = event.target
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains(PICTURE_PENDING) || !img.dataset.localPath) return
+  holdPictureWait(img, img.dataset.localPath)
 }
 
 // A picture opens in Frizz's own viewer (components/Lightbox.tsx) — a screenshot a worker drew as a

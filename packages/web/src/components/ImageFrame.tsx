@@ -41,3 +41,12 @@ export const IMAGE_FRAME_MAT = "flex justify-center bg-panel-2 p-1.5"
 // The picture inside the frame: never wider than the mat, never taller than a screenful, always keeping
 // its intrinsic aspect. Shared so the frame's contents are as consistent as the frame itself.
 export const FRAMED_IMAGE = "block max-h-[420px] max-w-full w-auto rounded-md object-contain"
+
+// A picture still on its way: its box, which is reserved before it loads (lib/imageSizes), drawn as a
+// placeholder bone that fades in after the placeholders' 250ms and breathes until the picture lands
+// (styles.css `.picture-pending`), on one clock per file (lib/picturePending.ts), so a remount mid-wait
+// carries on rather than starting over. Every framed picture wears it until its `load`: the ones React
+// draws drop it from their own state, and the Markdown ones (lib/markdown.ts frameImage), which are HTML
+// strings, drop it in the delegated listener beside their failure fallback (lib/local-file-links.ts).
+// A picture that fails drops it with its whole `<img>`, which falls back to its plain path.
+export const PICTURE_PENDING = "picture-pending"
