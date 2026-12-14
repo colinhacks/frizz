@@ -1,6 +1,6 @@
 {
   "name": "frizz-server",
-  "version": "0.15.97",
+  "version": "0.15.98",
   "private": false,
   "description": "Replaceable Frizz server runtime",
   "license": "MIT",
