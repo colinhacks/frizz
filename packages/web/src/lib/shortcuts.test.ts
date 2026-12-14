@@ -99,7 +99,8 @@ test("a tooltip names a chord only where it works", () => {
 
 test("the sheet lists only what works in this window, in the groups' order", () => {
   const ids = (context: Parameters<typeof shortcutsByGroup>[0]) => shortcutsByGroup(context).flatMap((group) => group.shortcuts.map((entry) => entry.id))
-  assert.deepEqual(shortcutsByGroup(TAB_MAC).map((group) => group.group), ["General", "Queue", "Thread", "Composer"], "in a tab without the rail, Navigation has nothing in it")
+  assert.deepEqual(shortcutsByGroup(TAB_MAC).map((group) => group.group), ["General", "Navigation", "Queue", "Thread", "Composer"])
+  assert.ok(ids(TAB_MAC).includes("arrowMove"), "the arrows walk the board in a tab too")
   assert.ok(!ids(TAB_MAC).includes("settings") && !ids(TAB_MAC).includes("project"))
   assert.ok(ids(APP_MAC).includes("settings") && ids(APP_MAC).includes("project"))
   assert.ok(!ids(APP_MAC).includes("moveProject"), "moving a rail square needs the rail")
@@ -129,7 +130,7 @@ test("every shortcut but Escape is pressed by its own chords, and the browser's 
     for (const chord of entry.chords as readonly (readonly string[])[]) {
       const key = chord.find((part) => !["mod", "shift", "alt"].includes(part))!
       const event = press(key === "1-9" ? "4" : key, { meta: chord.includes("mod"), alt: chord.includes("alt"), shift: chord.includes("shift") || key === "?" })
-      const expected = entry.id !== "close"
+      const expected = !chord.includes("Escape")
       assert.equal(pressesShortcut(event, { appWindow: true }), expected, `${entry.id} in an app window`)
       assert.equal(pressesShortcut(event, { appWindow: false }), expected && entry.availability !== "app-window", `${entry.id} in a tab`)
     }

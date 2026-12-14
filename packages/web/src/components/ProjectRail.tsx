@@ -510,6 +510,7 @@ function RailAllProjects({ projects, counts, current, labeled }: {
         aria-label={CONSOLE_LABEL}
         aria-current={current ? "page" : undefined}
         data-rail-console=""
+        data-arrow-nav="projects"
         onDragStart={(event: DragEvent_<HTMLAnchorElement>) => event.preventDefault()}
         className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_BAND} ${current ? "bg-elevated text-fg" : SIDEBAR_NAME_INK}` : `group relative flex h-10 w-full shrink-0 items-center justify-center outline-none ${RAIL_HIT_SQUARE}`}
       >
@@ -607,6 +608,8 @@ export function RailLink({
         // most a native anchor can say about it; the keyboard path below is what makes it true.
         aria-grabbed={held || undefined}
         data-rail-reorderable={!pinned ? "" : undefined}
+        // A project the arrow keys walk (lib/arrowNav.ts); the projects column is the whole rail.
+        data-arrow-nav="projects"
         onPointerDown={pinned ? undefined : (event: PointerEvent_<HTMLAnchorElement>) => onPointerDown(event, index)}
         // A pinned square never moves, but still takes the chord (index -1), so the pane does not step under it.
         onKeyDown={(event: KeyboardEvent_<HTMLAnchorElement>) => onKeyDown(event, pinned ? -1 : index)}
@@ -1029,6 +1032,7 @@ export function ProjectRail() {
     <nav
       aria-label="Projects"
       data-project-rail
+      data-arrow-column="projects"
       data-rail-style={labeled ? "labeled" : "icons"}
       className={`fixed inset-y-0 left-0 ${Z_CHROME} flex flex-col border-r border-border bg-panel/60 py-3 max-columns:hidden phone:hidden ${
         labeled ? LABELED_RAIL_WIDTH_CLASS : `items-center ${RAIL_WIDTH_CLASS}`
@@ -1059,6 +1063,7 @@ export function ProjectRail() {
             aria-label="Projects"
             aria-current={onGrid ? "page" : undefined}
             data-rail-home
+            data-arrow-nav="projects"
             className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_HEAD} ${onGrid ? "bg-elevated text-fg" : "text-muted-80"}` : `${RAIL_ACTION} ${RAIL_HIT_HEAD}`}
           >
             {labeled ? (

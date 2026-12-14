@@ -20,8 +20,9 @@ import { resolveThreadRoute } from "../lib/threadRouteState.ts"
 import { useThreadLookup } from "../lib/doneHistory.ts"
 import {
   advanceFrom, nextQueuedAfter, openFirstQueued, PANE_SIDEBAR_MAX_PX, PANE_THREAD_PX, paneAfterSend, paneProto, paneRailWanted, PaneSidebarContext, publishPaneQueue, reinstate,
-  setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, focusPaneComposer, usePaneSplit, usePaneWide,
+  paneKeyboardPeek, setPaneFolded, setPaneRailShown, stepPane, takeComposerFocus, focusPaneComposer, usePaneSplit, usePaneWide,
 } from "../lib/threadPane.ts"
+import { followOpenRow, focusOnThreadRow, landInThreads, onArrowNavKey, onArrowNavKeyUp } from "../lib/arrowNav.ts"
 import { store } from "../store.ts"
 import { ErrorBoundary } from "./ErrorBoundary.tsx"
 import { MissingThread } from "./MissingThread.tsx"
@@ -108,8 +109,14 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
   const sidebarFlex = fileBeside
     ? `0 0 clamp(${WIDE_SIDEBAR_PX}px, calc(100% - ${2 * threadPx}px), ${PANE_SIDEBAR_MAX_PX}px)`
     : `0 0 clamp(${sidebarMin}px, calc(100% - ${threadFloor} - ${railPx}px), ${PANE_SIDEBAR_MAX_PX}px)`
-  const [peek, setPeek] = useState(false)
-  if (!folded && peek) setPeek(false)
+  const [pointerPeek, setPeek] = useState(false)
+  if (!folded && pointerPeek) setPeek(false)
+  // The keyboard brings it in too (lib/arrowNav.ts toThreads), and it stays while it holds the focus.
+  const keyboardPeek = useSnapshot(paneKeyboardPeek).open
+  useEffect(() => {
+    if (!folded) paneKeyboardPeek.open = false
+  }, [folded])
+  const peek = pointerPeek || (folded && keyboardPeek)
   // The peek's slide is for the pointer at the edge, not for the fold: the sidebar is one element across
   // full screen, so with the slide on from the start, folding played it as the docked column left, a second
   // exit beside the fold's own view transition. It comes on once the folded sidebar has painted hidden.
@@ -152,14 +159,29 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
       if (store.drawers.length > 0 || store.showPalette || store.showSettings || store.showNewThread || store.showShortcuts) return
+      // The arrows walk the board's columns (lib/arrowNav.ts), which reads the text boxes' own cases first.
+      if (onArrowNavKey(e)) return
       const target = e.target
       if (targetOwnsKeys(target)) return
-      if (step !== 0) move(step)
-      else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !questionsInPane() && !(target instanceof HTMLButtonElement)) openFirstQueued()
+      if (step !== 0) {
+        // A focused row goes with the pane, so the arrows go on from the thread j or k opened.
+        const following = focusOnThreadRow()
+        move(step)
+        if (following) followOpenRow()
+      }
+      // Not on a focused row or button: Enter there is that control's own, and a row's opens its thread.
+      else if (matchesShortcut(e, "openFirst") && !store.paneSlug && !questionsInPane() && !(target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement)) openFirstQueued()
     }
     window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    window.addEventListener("keyup", onArrowNavKeyUp)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keyup", onArrowNavKeyUp)
+    }
   }, [])
+
+  // A project opened from the rail by keyboard lands the focus in this board's sidebar (lib/arrowNav.ts).
+  useEffect(() => landInThreads(), [])
 
   // The row keeps itself in view as the queue brings threads up.
   useEffect(() => {
@@ -201,6 +223,10 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
         data-pane-sidebar-peek={folded && peek ? "" : undefined}
         inert={folded && !peek ? true : undefined}
         onMouseLeave={folded ? () => setPeek(false) : undefined}
+        onBlur={(e) => {
+          if (paneKeyboardPeek.open && !e.currentTarget.contains(e.relatedTarget as Node | null)) paneKeyboardPeek.open = false
+        }}
+        data-arrow-column="threads"
         className={
           folded
             ? `fixed left-[var(--rail-inset,0px)] top-0 z-20 h-dvh w-[clamp(272px,34vw,680px)] max-w-[calc(100vw-var(--rail-inset,0px))] overflow-clip border-r border-border bg-bg px-4 shadow-2xl ${peekSlides ? "transition-[translate,opacity] duration-150 ease-out" : ""} ${CENTRED_SIDEBAR} ${boardTop} ${peek ? "translate-x-0 opacity-100" : "-translate-x-full opacity-0"}`
@@ -214,6 +240,7 @@ export function PaneLayout({ sidebar }: { sidebar: ReactNode }) {
       </div>
       <main
         id="workpane"
+        data-arrow-column="thread"
         className="h-full min-w-0"
         // Everything the sidebar leaves, up to the thread's cap and the rail beside it; past that the row's
         // `justify-center` puts the rest at the far left and right. Below the sidebar's minimum the thread is

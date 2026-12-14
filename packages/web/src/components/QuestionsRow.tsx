@@ -8,6 +8,7 @@ import { questionsHref, spaNavigate } from "../lib/router.ts"
 import { openQuestionCount } from "../lib/questionsFeed.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { AppLink } from "./AppLink.tsx"
+import { FOCUSED_ROW } from "../lib/railControls.ts"
 import { onCapBand } from "./ui/CheckRow.tsx"
 
 // THE WAY INTO THE QUESTIONS VIEW (maintainer 2026-12-08, of six mockups: "A. A Questions row at the top of
@@ -41,14 +42,15 @@ export function QuestionsRow({ followed }: { /** Something is drawn below, so a 
           so it reads as the first entry of the list rather than a control above it. */}
       <div
         data-questions-row
-        className={`group relative flex min-w-0 items-start rounded-md after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-opacity hover:after:opacity-100 ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"}`}
+        className={`group relative flex min-w-0 items-start rounded-md after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-opacity hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"}`}
       >
         {active && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-[2px] bg-accent" />}
         <AppLink
           href={questionsHref()}
           onNavigate={() => spaNavigate(questionsHref())}
           aria-current={active ? "page" : undefined}
-          className="flex min-w-0 flex-1 items-baseline gap-2 pb-1 pl-5 pr-1.5 pt-1 text-left"
+          data-arrow-nav="threads"
+          className="flex min-w-0 flex-1 items-baseline gap-2 pb-1 pl-5 pr-1.5 pt-1 text-left outline-none"
         >
           {/* On the label's cap band by the browser's arithmetic (onCapBand), not a fitted nudge: centered in
               a 19px box like a thread row's status mark, it rode 0.88px high. MessagesSquare's ink is

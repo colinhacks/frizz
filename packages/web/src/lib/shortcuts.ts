@@ -53,6 +53,10 @@ export const SHORTCUTS = [
   { id: "close", group: "General", label: "Close", chords: [["Escape"]], availability: "always" },
   // NAVIGATION
   { id: "project", group: "Navigation", label: "Go to a project", chords: [["mod", "1-9"]], availability: "app-window" },
+  // The board's three columns, projects · threads · thread (lib/arrowNav.ts, which the pane's handler asks).
+  { id: "arrowMove", group: "Navigation", label: "Move up and down", chords: [["ArrowUp"], ["ArrowDown"]], availability: "always" },
+  { id: "arrowOpen", group: "Navigation", label: "Open, then into the prompt box", chords: [["ArrowRight"]], availability: "always" },
+  { id: "arrowBack", group: "Navigation", label: "Back to the sidebar, then the projects", chords: [["ArrowLeft"]], availability: "always" },
   // A focused rail square moves on it (ProjectRail.tsx), and so does a focused pinned row (Sidebar.tsx).
   { id: "moveProject", group: "Navigation", label: "Move the focused project", chords: [["alt", "ArrowUp"], ["alt", "ArrowDown"]], availability: "rail" },
   // QUEUE — the one-thread pane's (ThreadPane.tsx): they step it through the queue.
@@ -69,6 +73,8 @@ export const SHORTCUTS = [
   { id: "newline", group: "Composer", label: "New line", chords: [["shift", "Enter"]], availability: "always" },
   { id: "sendNow", group: "Composer", label: "Send now", chords: [["mod", "Enter"]], availability: "always" },
   { id: "sendAndNext", group: "Composer", label: "Send and go to the next thread", chords: [["shift", "mod", "Enter"]], availability: "always" },
+  // Composer.tsx's own Escape, which lands on the thread's row (lib/arrowNav.ts leavePromptBox).
+  { id: "leaveBox", group: "Composer", label: "Back to the sidebar", chords: [["Escape"]], availability: "always" },
 ] as const satisfies readonly Shortcut[]
 
 export type ShortcutId = (typeof SHORTCUTS)[number]["id"]
@@ -190,7 +196,7 @@ export function projectIndexOf(event: KeyEventLike): number | null {
  */
 export function pressesShortcut(event: KeyEventLike, context: Pick<ShortcutContext, "appWindow">): boolean {
   // The rail's own chord counts whether or not the rail shows: swallowing it costs nothing while blocked.
-  return SHORTCUTS.some((entry) => entry.id !== "close" && isAvailable(entry, { ...context, rail: true }) && entry.chords.some((chord) => matchesChord(event, chord)))
+  return SHORTCUTS.some((entry) => isAvailable(entry, { ...context, rail: true }) && entry.chords.some((chord: Chord) => !chord.includes("Escape") && matchesChord(event, chord)))
 }
 
 /**

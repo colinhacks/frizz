@@ -12,8 +12,9 @@ test("the blocking overlay swallows every chord Frizz answers in this window, an
     ({ key, metaKey: !!mods.meta, ctrlKey: false, altKey: !!mods.alt, shiftKey: !!mods.shift }) as KeyboardEvent
   // Walk the whole list, so a chord added to lib/shortcuts.ts is held to this without a second list here.
   for (const entry of SHORTCUTS) {
-    if (entry.id === "close") continue
     for (const chord of entry.chords as readonly (readonly string[])[]) {
+      // Escape unwinds from listeners of its own (lib/shortcuts.ts pressesShortcut).
+      if (chord.includes("Escape")) continue
       const key = chord.find((part) => !["mod", "shift", "alt"].includes(part))!
       const event = press(key === "1-9" ? "2" : key, { meta: chord.includes("mod"), alt: chord.includes("alt"), shift: chord.includes("shift") || key === "?" })
       assert.equal(swallowsInteractionKey(event, true), true, `${entry.id} in an app window`)

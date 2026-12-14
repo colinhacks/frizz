@@ -153,8 +153,8 @@ export function App() {
     if (github.data?.inRepo && !github.data.authed) maybeShowSignInHint()
   }, [github.data?.inRepo, github.data?.authed])
 
-  // THE KEYBOARD MODEL (post-machine): the sidebar is mouse-driven and text surfaces own their own
-  // keys, so the app-level keyboard reduces to global chords + Esc unwinding. Every chord is listed, with
+  // THE KEYBOARD MODEL (post-machine): text surfaces own their own keys, so the app-level keyboard reduces
+  // to global chords + Esc unwinding, and the board's arrow keys are the pane's (lib/arrowNav.ts). Every chord is listed, with
   // what it does, in lib/shortcuts.ts, which this handler matches against and the "?" sheet
   // (components/ShortcutSheet.tsx) and the tooltips' key hints read, so what is shown is what is bound:
   //   ⌘K palette (its "New thread" item opens the modal; its Projects group goes anywhere the rail does)
@@ -175,8 +175,9 @@ export function App() {
   //   chords are handled here. The shortcut sheet is the shared Dialog, which answers its own Escape.
   //   ⌘/Ctrl-Enter submits in a composer; every other Enter newlines (Composer's own handler)
   // (The xstate focus machine — nav selection, arrow-walk, chevron, step-in/out, focus registry — was
-  // DELETED when the sidebar went mouse-only: the queue is always visible, clicking a row opens its
-  // drawer, and a composer's Esc simply blurs it. No virtual focus, no zombie states.)
+  // DELETED when the sidebar went mouse-only. The arrows came back on 2026-12-13 (lib/arrowNav.ts) WITHOUT
+  // it: they move the browser's real focus between rows that are links, so there is still no virtual focus
+  // to fall out of step with the page, and no state of their own to go stale.)
   // The project list the rail draws, for ⌘1–⌘9: the same query, so the Nth square and ⌘N are one project.
   const projects = useProjectsList()
   const projectsRef = useRef(projects.data)

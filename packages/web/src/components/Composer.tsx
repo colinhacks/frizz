@@ -4,6 +4,7 @@ import { QueryClientContext } from "@tanstack/react-query"
 import { ArrowUp, FileText, Keyboard, Loader2, Mic, Paperclip, Plus, X } from "lucide-react"
 import { ATTACHMENT_ACCEPT, ATTACHMENT_MAX_BYTES, isAllowedAttachmentName, type ThreadSkill } from "@frizz/shared"
 import { openLightbox, showToast } from "../store.ts"
+import { leavePromptBox } from "../lib/arrowNav.ts"
 import { joinComposerValue, splitComposerValue } from "../lib/imagePaths.ts"
 import { splitProseByTokens } from "../lib/composerContext.ts"
 import { boxKey, isForcedSendChord, shouldInterruptSubmitComposerEnter, shouldRestoreOptionEnterNewline, shouldSubmitComposerEnter } from "../lib/composerKeyboard.ts"
@@ -713,9 +714,11 @@ export function Composer({
       // Climb out: blur the textarea and STOP the event — the same physical keypress must not also
       // reach App's window handler and pop a drawer. The NEXT Esc, at rest, unwinds normally.
       // Mid-IME-composition Esc is the IME's own cancel — leave it to the editor, don't blur.
+      // The pane's box climbs out onto its thread's row in the sidebar, where the arrows go on from
+      // (lib/arrowNav.ts); every other box lets go of the focus.
       e.preventDefault()
       e.stopPropagation()
-      el.blur()
+      if (!leavePromptBox(el)) el.blur()
     }
     // Arrow keys just move the caret — no boundary semantics (the nav walk they used to drive is gone).
   }

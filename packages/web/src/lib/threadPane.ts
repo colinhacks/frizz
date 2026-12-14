@@ -40,6 +40,9 @@ export type PaneArtifacts = "default" | "shown" | "hidden"
 
 export const paneProto = proxy({ folded: false, artifacts: "default" as PaneArtifacts })
 
+/** Full screen, the sidebar slid in by the keyboard (lib/arrowNav.ts), until the focus leaves it. */
+export const paneKeyboardPeek = proxy({ open: false })
+
 /** The query parameter that says the reader chose to show or hide the artifact rail. */
 export const ARTIFACTS_PARAM = "artifacts"
 

@@ -119,3 +119,9 @@ export const SIDEBAR_HIT_BAND = "before:absolute before:-inset-x-2 before:-inset
 export const SIDEBAR_HIT_USAGE = "before:absolute before:-inset-x-2 before:-top-[17px] before:-bottom-px"
 export const SIDEBAR_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-inset-y-px"
 export const SIDEBAR_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-px before:-bottom-3"
+
+// A ROW THE KEYBOARD IS ON (lib/arrowNav.ts walks them) draws the hover's wash with the rail's focus ring on it
+// (SIDEBAR_ROW above), both on the wash's own layer: the wash is painted ABOVE the row (Sidebar.tsx ThreadRow),
+// so a ring on the link under it was all but hidden, and the browser's blue outline matched nothing else here.
+export const FOCUSED_ROW =
+  "has-[[data-arrow-nav]:focus-visible]:after:opacity-100 has-[[data-arrow-nav]:focus-visible]:after:inset-ring has-[[data-arrow-nav]:focus-visible]:after:inset-ring-focus-ink-60"
