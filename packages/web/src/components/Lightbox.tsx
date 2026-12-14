@@ -199,6 +199,18 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
   // picture beside it.
   const shown = tiles.filter((tile) => tile.path !== null && !broken[tile.path] && !knownBroken.has(fileKey(tile.path)))
   const missing = tiles.filter((tile) => !shown.includes(tile))
+  // Each tile is keyed by its FILE, not its place: a picture that fails drops out of `shown` and the ones
+  // after it move up, and a tile keyed by place handed the next file its neighbor's element, still showing
+  // the neighbor's picture with no placeholder while the right one loaded (colinhacks/frizz#293's review).
+  // The same file twice keeps one tile per time it is listed.
+  const tileKeys = (() => {
+    const seen = new Map<string, number>()
+    return shown.map((tile) => {
+      const n = seen.get(tile.path!) ?? 0
+      seen.set(tile.path!, n + 1)
+      return `${tile.path}\n${n}`
+    })
+  })()
   // A shape the page decoded first, then the size the server read off the file's header and shipped with
   // the message (lib/imageSizes), which is what lays a gallery out right before any picture has arrived.
   const knownRatioOf = (tile: Tile): number | undefined => ratios[tile.path!] || knownShapes.get(fileKey(tile.path!)) || serverRatio(tile.path!)
@@ -264,14 +276,14 @@ export function LightboxGallery({ entries, baseDir, framed = true, island = fals
     <div ref={setRowsEl} data-lightbox-gallery className="flex w-full min-w-0 flex-col gap-1.5">
       {strip ? (
         <GalleryStrip width={width} ratios={shown.map(ratioOf)} labelled={labelled}>
-          {(index, box) => <GalleryPicture key={index} {...pictureProps(shown[index], index, box.width)} box={box} />}
+          {(index, box) => <GalleryPicture key={tileKeys[index]} {...pictureProps(shown[index], index, box.width)} box={box} />}
         </GalleryStrip>
       ) : rows.map((row) => (
         // A row capped at MAX_ROW_HEIGHT is narrower than the mat, and centers in it the way a lone
         // framed picture does.
         <div key={row.start} data-lightbox-row className="mx-auto flex max-w-full gap-1.5" style={{ width: row.width }}>
           {shown.slice(row.start, row.end).map((tile, offset) => (
-            <GalleryPicture key={row.start + offset} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
+            <GalleryPicture key={tileKeys[row.start + offset]} {...pictureProps(tile, row.start + offset, row.height * ratioOf(tile))} />
           ))}
         </div>
       ))}
