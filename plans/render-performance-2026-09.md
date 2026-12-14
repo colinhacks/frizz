@@ -86,7 +86,7 @@ One thing found on the way and left alone: `appendQueuedMessage` smooth-scrolls 
 
 ## The instruments, if this is picked up again
 
-All under `.frizz/threads/c633d7a0-0826-4791-8cc2-ec3c9682f077/` at the time of writing — scratch, not tracked, and reproducible from this description if they are gone.
+These artifacts were generated locally. The measurements can be reproduced from the procedure above.
 
 - `seed-big-board.mjs` — 600 simulated threads at the real archived/queued ratio, with realistic `lastAssistant` lengths (short strings flatter every comparator measurement).
 - `churn.mjs` — appends a tool call to N threads on a timer, which is what a real worker does and what makes the server push deltas.

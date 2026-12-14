@@ -17,7 +17,7 @@ Implementation: [`src/production.ts`](../src/production.ts), [`src/server-releas
 
 The reproducible harness is [`scripts/verify-server-updates.mjs`](../scripts/verify-server-updates.mjs). It packs the built launcher and instrumented copies of real server bundles, serves them through a private local npm registry, then uses real npm execution, real child processes and headless Chrome. Fault injection adds process observations or a specified failure; it does not replace the production installer, supervisor, storage, HTTP or browser code. These fixture tarballs are **not release artifacts**.
 
-Evidence lives under `.frizz/threads/83fb409a-c418-422d-8173-c7fb7823d626/` in the maintainer checkout. Each run's `evidence.json` includes process generations, status outcomes and cleanup.
+The evidence is local. Each run's `evidence.json` includes process generations, status outcomes and cleanup.
 
 | Case | Observed result | Evidence directory |
 | --- | --- | --- |

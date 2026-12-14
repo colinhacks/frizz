@@ -1,6 +1,6 @@
 # A generic ACP backend — any Agent Client Protocol agent as a Frizz worker
 
-**Status:** design, 2026-09-15, written before the first line of code. Owner effort: the frizz thread "Assess a refactor onto Herdr" (scratch `.frizz/threads/85dcf153-9443-45be-9c43-759d9ac819d6/`). Branch `acp-backend`, lands on local `main`.
+**Status:** initial design, 2026-09-15. Branch `acp-backend`, targeting local `main`.
 
 **Scope (2026-09-15):** A third `BackendKind`, deliberately shallower than the two first-class ones, that runs whatever the operator has installed — OpenCode, Gemini CLI, Copilot CLI, Cursor, Kilo, Qwen, goose, Kimi — through one protocol client. No quota reader, no sub-agent tree, no provisioning, no daemon. Claude and Codex are untouched.
 

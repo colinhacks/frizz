@@ -29,18 +29,18 @@ const tuiSingleTurn = readFileSync(join(FIX_DIR, "tui-single-turn.jsonl"), "utf8
 const execWrapperCommonTools = readFileSync(join(FIX_DIR, "exec-wrapper-common-tools.jsonl"), "utf8")
 const execLines = execTwoTurn.split("\n").filter((l) => l.trim())
 
-// ---- REAL captured rollout fixtures (codex-cli 0.153.2, 2026-09-04) ----
+// ---- Synthetic messages in captured envelopes (codex-cli 0.153.2, 2026-09-04) ----
 // The schema codex moved to: every semantic event now rides ONE `event_msg/item_completed` envelope
 // carrying a typed `item`, and the flat `agent_message` / `user_message` / `sub_agent_activity`
 // payloads the fixtures above are built on are no longer written at all. Frizz read only the flat
 // spelling, so on this rollout it folded ZERO assistant text, ZERO user turns and ZERO sub-agents —
 // the thread went in-flight and came to rest (the turn brackets did NOT move) while the board showed
 // no title, no preview, no fences and no children.
-// multi-agent-0153: a slice of the orchestrator's own rollout — its opening prompt, the title-carrying
+// multi-agent-0153: a sample orchestrator rollout — its opening prompt, the title-carrying
 // commentary, one child's whole life (spawn → started → completed), a roster, and two item/response_item
 // TWINS (Reasoning, CommandExecution) that must not be counted twice. child-turn-0153: one child's
 // bracketed turn, which is where a `final_answer` phase and a `task_complete` live.
-// Redacted: the fernet dispatch blobs, `encrypted_content`, the home dir, and prose over 240 chars.
+// The examples keep the recorded event order, phases and matching IDs, not the original text.
 const multiAgent0153 = readFileSync(join(FIX_DIR, "multi-agent-0153.jsonl"), "utf8")
 const childTurn0153 = readFileSync(join(FIX_DIR, "child-turn-0153.jsonl"), "utf8")
 // The first fixture line of a given rollout record type, over an arbitrary fixture.
@@ -302,7 +302,7 @@ test("parseCodexLine: item_completed/AgentMessage commentary → assistant-text{
   assert.equal(evs[0].kind, "assistant-text")
   assert.equal((evs[0] as any).final, false)
   // The whole point: the title signal reaches the extractor, which only ever sees assistant-text.
-  assert.match((evs[0] as any).text, /^<!-- frizz title="Investigate compiled JavaScript routing" -->/)
+  assert.match((evs[0] as any).text, /^<!-- frizz title="Compare sample routes" -->/)
 })
 
 test("parseCodexLine: item_completed/AgentMessage final_answer → assistant-text{final:true} (the fence-bearing one)", () => {
@@ -310,7 +310,7 @@ test("parseCodexLine: item_completed/AgentMessage final_answer → assistant-tex
   const evs = parseCodexLine(line)
   assert.equal(evs.length, 1)
   assert.deepEqual({ kind: evs[0].kind, final: (evs[0] as any).final }, { kind: "assistant-text", final: true })
-  assert.match((evs[0] as any).text, /^Completed \[buildtime-extraction/)
+  assert.match((evs[0] as any).text, /^Completed \[route-summary/)
 })
 
 test("parseCodexLine: item_completed/UserMessage → a genuine (non-synthetic) user-message", () => {
@@ -319,7 +319,7 @@ test("parseCodexLine: item_completed/UserMessage → a genuine (non-synthetic) u
   assert.equal(evs.length, 1)
   assert.equal(evs[0].kind, "user-message")
   assert.equal((evs[0] as any).synthetic, false)
-  assert.match((evs[0] as any).text, /^Your scratch directory is/)
+  assert.match((evs[0] as any).text, /^Use the sample project/)
 })
 
 test("parseCodexLine: every OTHER item type stays dropped — an item and its response_item twin are one event", () => {
@@ -342,11 +342,11 @@ test("parseCodexLine: every OTHER item type stays dropped — an item and its re
 
 test("foldLine: a 0.153 rollout yields the frizz title, the human's opening turn and the visible text without the marker", () => {
   const state = foldAll(multiAgent0153)
-  assert.equal(state.aiTitle, "Investigate compiled JavaScript routing")
+  assert.equal(state.aiTitle, "Compare sample routes")
   assert.equal(state.autoTitleSource, "frizz")
-  assert.match(state.firstUserText ?? "", /^Your scratch directory is/)
+  assert.match(state.firstUserText ?? "", /^Use the sample project/)
   // The transport comment is metadata, never chat: the preview starts at the agent's own first word.
-  assert.match(state.lastAssistant ?? "", /^I’m mapping the existing router/)
+  assert.match(state.lastAssistant ?? "", /^Checking the route manifest/)
 })
 
 test("parseCodexLine: response_item/function_call → tool-call with call_id + JSON-parsed arguments", () => {

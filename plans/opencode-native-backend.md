@@ -8,7 +8,7 @@ ACP stays as Frizz's generic path for every other agent and for OpenCode below t
 
 ## What was measured
 
-All against real servers, in sandboxed XDG directories, on free models. Scripts are in `~/Documents/scratch/opencode-probe/scripts/`; results and a raw event stream are in `.frizz/threads/8ae2e0b3-89da-4b8e-aa86-aaaa1670148d/` of the main checkout (`probe-results.json`, `probe-events.jsonl`, `v2027/`).
+The tests ran against live servers with isolated XDG directories and free models. The probe scripts, results and raw event stream are local.
 
 | Behavior | Result on 2.2.5 (and 2.0.27 unless noted) |
 | --- | --- |

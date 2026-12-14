@@ -28,7 +28,7 @@
 
 Read-only review of `main` at `cb458e215`, 2026-11-11. Line numbers are for that tree. Nothing in the repository was changed, and nothing was sent to `registrar.frizz.sh` or any `*.frizz.sh` name.
 
-Every proof of concept is in `~/Documents/scratch/claim-review-2/` and runs locally: the real `handleClaim` and registrar Worker entry over an in-memory KV, the real relay Worker and Durable Object on local workerd (`wrangler dev`), the real `RestartSupervisorProxy` and relay agent, and puppeteer's headless shell through `launchHeadless()`. Baseline on this tree: `verify-claim-e2e.mjs` 23/23, claim-handler 37/37, registrar worker 21/21, relay worker 6/6, board-socket 28/28.
+The proofs of concept ran locally: the real `handleClaim` and registrar Worker entry over an in-memory KV, the real relay Worker and Durable Object on local workerd (`wrangler dev`), the real `RestartSupervisorProxy` and relay agent, and puppeteer's headless shell through `launchHeadless()`. Baseline on this tree: `verify-claim-e2e.mjs` 23/23, claim-handler 37/37, registrar worker 21/21, relay worker 6/6, board-socket 28/28.
 
 Status words: **RUN** means the exploit was run (CONFIRMED-by-running), **CODE** means confirmed by reading (CONFIRMED-by-code), **PLAUSIBLE** means it depends on something not run here, usually a platform limit or a browser other than the headless shell.
 

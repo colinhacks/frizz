@@ -4,7 +4,7 @@
 > M2 (the random name is now stepped off and kept by its key until it lapses, never released at once), L1 (a release clears only the indexes that still point at it), L2 (moot with M2), L3 (no readable creation date is no account), L5 (the launcher never renews the token), L6 (the token is sent only after `github-required`), the streamed body cap in (c), IPv6 budgets by /64 from M3, a renewal 5xx no longer stopping a relay board's launch, and `[observability] enabled = false` in the registrar's `wrangler.toml`. Later the same day the maintainer made a custom name the account's own username only, and random names are never handed to another key, which leaves M5 for custom names alone. M1, the rest of M3, M4, M5 and L4 stayed open until 2026-11-12, when the registrar moved to D1 and the second review's fixes landed: [`frizz-sh-claim-review-2026-11-11.md`](frizz-sh-claim-review-2026-11-11.md). L7 and L8 were left as they are.
 
 Read-only review against the tree at 1e5f64b3. Line numbers are for that tree. PoCs are in
-`~/Documents/scratch/claim-review/poc.ts` and `poc2.ts`. They drive the real `handleClaim` with an
+`poc.ts` and `poc2.ts`. They drive the real `handleClaim` with an
 in-memory store that has 5 ms of latency. Tests pass on this tree: registrar worker 18/18, claim-handler
 33/33, github-credential 27/27, registrar-client 9/9, and `verify-claim-e2e.mjs` 23/23.
 

@@ -29,7 +29,7 @@ Launcher SHA-256: `d01208f1b6907f7be01f3cf62b19357a33cdd70bccedbd33173cb7350ea7b
 
 Tarball SHA-256: `256295fc2227ff637047300650c99ffa6cd7586fd8d30f9f7c71ffeecea26de6`.
 
-Evidence and replay harness are preserved in `.frizz/threads/83fb409a-c418-422d-8173-c7fb7823d626/`: `browser-evidence.json`, `verify-upgrade.mjs`, `fixture/`, launcher/registry logs, and before/after screenshots. The harness uses ports `47114` and `47873`; `VERDACCIO_BIN` overrides its cached local Verdaccio executable. Run from the repository with `nub .frizz/threads/83fb409a-c418-422d-8173-c7fb7823d626/verify-upgrade.mjs`.
+Local evidence: `browser-evidence.json`, `verify-upgrade.mjs`, `fixture/`, launcher/registry logs, and before/after screenshots. The harness uses ports `47114` and `47873`; `VERDACCIO_BIN` overrides its cached local Verdaccio executable.
 
 The initial browser fixture pointed at the server root instead of its registered project URL; another attempt did not tolerate responsive remounting and the navigation during recovery. Those harness faults were corrected before the two successful runs. The old worker's first local-registry result reused another cached package with the same version; it is excluded from the evidence. The final test required a private cache and byte-for-byte artifact verification.
 
@@ -48,7 +48,7 @@ The inherited `upd-pack-test` worktree and local branch were removed after verif
 
 ## macOS error report
 
-The reported sequence was a directory change into `~/Documents/code`, followed by a Rust panic at `src/commands/use.rs:42:59` with `EPERM` (`Operation not permitted`). The accompanying worker screenshot also reports repository access failure, desktop screenshot failure, and an absent `FRIZZ_THREAD_SLUG`.
+The reported sequence was a directory change into the project directory, followed by a Rust panic at `src/commands/use.rs:42:59` with `EPERM` (`Operation not permitted`). The accompanying worker screenshot also reports repository access failure, desktop screenshot failure, and an absent `FRIZZ_THREAD_SLUG`.
 
 ### Confirmed source match
 

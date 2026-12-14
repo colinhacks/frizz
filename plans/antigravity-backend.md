@@ -8,7 +8,7 @@ Antigravity's CLI speaks the Agent Client Protocol with its own additions, and t
 
 ## What was measured
 
-Every row is a frame read off the real CLI's stdio with a scratch JSON-RPC driver (`~/Documents/scratch/agy-probe/scripts/`), on Gemini 3.8 Flash at the low thinking level.
+Every row is a frame read off the real CLI's stdio with a scratch JSON-RPC driver, on Gemini 3.8 Flash at the low thinking level.
 
 | Behavior | Result |
 | --- | --- |

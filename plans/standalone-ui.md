@@ -12,7 +12,7 @@ A workspace-scoped UI layer over frizz: a sidebar of agent threads on the left, 
 - The worker contract ("here's your thread file, edit it in place, statuses mean X") is already written down in `cc/skills/frizz/SKILL.md`. The UI reuses it verbatim as the dispatch preamble.
 - Threads live in `<repo>/.frizz/*.md` → workspace scoping is free: one server instance per repo, watching that repo's `.frizz/` only.
 
-**GENT side** (`~/Documents/projects/gent`): the app-shell and transport layer already exist.
+**GENT side**: the app-shell and transport layer already exist.
 
 - Hono server + hand-rolled typed RPC (`packages/rpc/` — query=GET, mutation=POST, stream=SSE, Proxy-typed client + React Query hooks). Reusable as-is.
 - One global SSE channel (`/events`) fed by an in-process EventBus, with heartbeat + client reconnect. Reusable as-is.

@@ -11,7 +11,7 @@ Published `frizz-server@0.13.2` from `4fdc8d69fd350002a19fe27ff37839ecad1045ab` 
 - The actual published popover, desktop and narrow screenshots were inspected; no launcher label, stale fixture version, unexpected browser error or horizontal overflow. The same component's prior both-font optical pass measured a `10.33px` horizontal ink gap and `0.50px` vertical residual. Expected absent-icon 404 and explicit-handoff RPC 503/WebSocket reconnect events are separately recorded.
 - All owned browsers, npm/launcher/server/worker processes were cleaned up. Production was not restarted or modified. This published runtime check ran on macOS, not Windows.
 
-Evidence: `.frizz/threads/83fb409a-c418-422d-8173-c7fb7823d626/popover-release/`, particularly `published-server.json`, `published-shell.json`, `public-smoke/result.json`, `public-smoke/updated-popover.png`, `public-smoke/worker-transcript.json`, and `public-smoke/cleanup.json`.
+Local evidence: `popover-release/`, particularly `published-server.json`, `published-shell.json`, `public-smoke/result.json`, `public-smoke/updated-popover.png`, `public-smoke/worker-transcript.json`, and `public-smoke/cleanup.json`.
 
 ## Initial split release
 
@@ -51,7 +51,7 @@ The harness used a new HOME, XDG directories, npm cache, git project and loopbac
 
 The same clean-artifact update/restart/relaunch path passed before publication using the locally packed candidate and the already-published bootstrap server. That run retained launcher PID `48056` and completed 57 successful listener probes.
 
-Evidence is under `.frizz/threads/83fb409a-c418-422d-8173-c7fb7823d626/patch-release/`: `public-smoke/result.json`, `public-smoke/worker-transcript.json`, `public-smoke/updated-desktop.png`, `public-smoke/updated-narrow.png`, `public-smoke/cleanup.json`, registry metadata files, and workflow logs. The reusable harness is `scripts/verify-server-package.mjs`; its public mode takes `--shell`, `--server`, `--update`, `--public=1`, `--worker=codex`, and `--out`.
+Local evidence: `patch-release/`: `public-smoke/result.json`, `public-smoke/worker-transcript.json`, `public-smoke/updated-desktop.png`, `public-smoke/updated-narrow.png`, `public-smoke/cleanup.json`, registry metadata files, and workflow logs. The reusable harness is `scripts/verify-server-package.mjs`; its public mode takes `--shell`, `--server`, `--update`, `--public=1`, `--worker=codex`, and `--out`.
 
 ## Release failures found and resolved
 
