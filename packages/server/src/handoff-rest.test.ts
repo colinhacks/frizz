@@ -58,6 +58,7 @@ function world(backend: "claude" | "codex") {
     lastUserAt: s.lastUserAt, restFromAt: s.restFromAt, handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, lastUserText: s.lastUserText, lastFence: s.lastFence,
     // At rest, as `turn` above says: Claude's fold settles its turn on a backstop this harness skips.
     humanSteps: humanStepsOf({ ...s, turn: "idle" }),
+    authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError,
   } as SessionTelemetry)
   const tailer = {
     get: (x: string) => (x === slug ? tele() : undefined), foreignIds: () => [], subAgent: () => undefined,
@@ -89,8 +90,17 @@ function world(backend: "claude" | "codex") {
   // Claude's record shapes for a fence written mid-turn: the text before a tool call, and the call's result.
   const midTurn = (minute: number, text: string) => applyRecord(s, { type: "assistant", timestamp: at(minute), message: { role: "assistant", content: [{ type: "text", text }], stop_reason: "tool_use" } } as never)
   const toolResult = (minute: number) => applyRecord(s, { type: "user", timestamp: at(minute), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] } } as never)
+  // Each backend's own record of a turn the provider failed: Claude's synthetic record for a sign-in it
+  // could not renew, and Codex's provider error.
+  const failed = backend === "claude"
+    ? (minute: number) => applyRecord(s, {
+        type: "assistant", timestamp: at(minute), isApiErrorMessage: true, error: "authentication_failed",
+        message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "Failed to authenticate: OAuth session expired and could not be refreshed" }] },
+      } as never)
+    : (minute: number) => applyEvent(s, { kind: "provider-error", at: at(minute), error: { message: "unexpected status 401 Unauthorized", retrying: false } })
+  const fail = (minute: number) => { failed(minute); storage.setRestedAt(slug, at(minute)) }
   return {
-    say, user, snooze, ask, midTurn, toolResult,
+    say, user, snooze, ask, midTurn, toolResult, fail,
     pin: () => storage.setPinnedAt(slug, at(-1)),
     answer: (id: string, minute: number) => assert.ok(storage.answerThreadQuestion(id, JSON.stringify({ [id]: "Yes" }), Date.parse(at(minute)))),
     dismiss: (id: string, minute: number) => assert.ok(storage.dismissThreadQuestion(id, Date.parse(at(minute)))),
@@ -417,5 +427,27 @@ for (const backend of ["claude", "codex"] as const) {
         assert.equal(needsAction(v), shape.ask, `${shape.name}: the board's reading`)
       } finally { w.close() }
     }
+  })
+}
+
+// A PIN QUIETENS REPORTS, NEVER FAILURES (2026-12-14). A pinned watcher's scheduled turn failed when its
+// Claude sign-in expired. Claude records that failure as a synthetic record, which sets the fold's
+// `apiFault` and no `providerError`, and the board read only `providerError`, so the failure was filed as a
+// plain report and the pin kept it out of the queue for 31 hours. Every backend's failed turn queues.
+for (const backend of ["claude", "codex"] as const) {
+  test(`${backend}: a turn the provider failed on a pinned thread stays in the queue`, () => {
+    const w = world(backend)
+    try {
+      w.pin()
+      w.user(0, "run the next watch pass")
+      w.say(1, READY)
+      assert.equal(boardQueuedThread(w.view()), false, "negative control: the pin quietens a plain report")
+      w.user(5, "run the next watch pass")
+      w.fail(5)
+      const v = w.view()
+      assert.equal(v.needsYou, true, "the failed turn queues")
+      assert.notEqual(v.plainReport, true, "a failure is not a report")
+      assert.equal(boardQueuedThread(v), true, "the pinned row draws its queue card")
+    } finally { w.close() }
   })
 }

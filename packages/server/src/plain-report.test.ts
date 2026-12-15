@@ -14,7 +14,7 @@ const report = {
   humanSteps: false,
   crashed: false,
   faultStop: false,
-  providerError: false,
+  failedTurn: false,
 }
 
 test("a rest that asks nothing and did not fail is a plain report", () => {
@@ -35,7 +35,7 @@ for (const [name, over] of Object.entries({
   "a steps list": { humanSteps: true },
   "a crash": { runtime: "exited" as const, crashed: true },
   "a usage-limit stop": { faultStop: true },
-  "a provider error it is not retrying": { providerError: true },
+  "a turn the provider failed": { failedTurn: true },
 })) {
   test(`${name} still takes a turn in the queue`, () => {
     assert.equal(derivePlainReport({ ...report, ...over }), false)

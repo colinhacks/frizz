@@ -1246,9 +1246,14 @@ export function deriveChildHandoff(input: {
  *
  *   asks      a typed interaction, a permission prompt, a native ask, a fenced or registered question that
  *             still stands, a `steps:` list
- *   failures  a crash, a usage-limit stop, a provider error it is not retrying
+ *   failures  a crash, a usage-limit stop, a turn the provider failed (a refused sign-in included)
  *
  * What is left is a bare rest, a `status: needs_input` handoff, a resting shell or a `done`.
+ *
+ * `failedTurn` is the fold's `apiFault`, which every backend sets on a failed turn. It was Codex's
+ * `providerError` until 2026-12-14, which a Claude thread never carries: Claude writes its failure as a
+ * synthetic record that sets `apiFault` (and `authFault` for a refused sign-in) alone, so a pinned Claude
+ * watcher whose login expired read as a plain report, drew no queue card, and sat stopped for 31 hours.
  */
 export function derivePlainReport(input: {
   needsYou: boolean
@@ -1260,12 +1265,12 @@ export function derivePlainReport(input: {
   humanSteps: boolean
   crashed: boolean
   faultStop: boolean // a usage-limit stop or a network block: see faultStopped
-  providerError: boolean
+  failedTurn: boolean
 }): boolean {
   if (!input.needsYou) return false
   if (input.actionableInteraction || input.runtime === "perm-prompt" || input.pendingAsk) return false
   if (input.pendingQuestion || input.standingQuestions > 0 || input.humanSteps) return false
-  if (input.crashed || input.faultStop || input.providerError) return false
+  if (input.crashed || input.faultStop || input.failedTurn) return false
   return true
 }
 
@@ -2486,7 +2491,7 @@ function sessionThreadView(
     humanSteps: restsOnOwedSteps({ lastFence: tele?.lastFence, heldHandoff: queuedBy.heldHandoff, humanTodos }),
     crashed,
     faultStop: faultStopped(limitPause, tele),
-    providerError: Boolean(tele?.providerError && !tele.providerError.retrying),
+    failedTurn: tele?.apiFault === true,
   })
   const snoozedUntil = futureSnooze(row, nowMs)
   const profile = resolveSessionProfile(row, tele)
