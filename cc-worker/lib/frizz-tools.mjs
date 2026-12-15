@@ -938,7 +938,7 @@ const LINK = {
     "(`1 link`, `2 files`) that lists it on hover, the side rail in full screen, and Files and links under ⋯ on a phone. " +
     "Use for dev servers, working documents, reports, and downloads the human will need again. " +
     "The same label updates its existing row without duplicating or reordering it. " +
-    "HTTP(S) destinations render as Link; local files render as File and use Frizz's existing file reader/opener. " +
+    "HTTP(S), mailto: and x-apple.systempreferences: destinations render as Link; local files render as File and use Frizz's existing file reader/opener. " +
     "Files must exist. Relative paths resolve from the project root; use absolute paths for worktrees. " +
     "Registration survives rests and restarts, but does not start, monitor, or verify a server. " +
     "It never blocks done or parks the thread. Read registrations with `frizzctl activity`; remove one with `frizzctl unlink <id>`.",
@@ -946,7 +946,7 @@ const LINK = {
     type: "object",
     properties: {
       label: { type: "string", description: "Short destination label, such as Open dev server or Working plan. Reuse it to update that row." },
-      target: { type: "string", description: "An HTTP(S) URL, file:// URL, or existing local file path. No credentials in URLs." },
+      target: { type: "string", description: "An HTTP(S) URL, a mailto: or x-apple.systempreferences: link, a file:// URL, or an existing local file path. No credentials in URLs." },
     },
     required: ["label", "target"],
     additionalProperties: false,

@@ -69,10 +69,16 @@ test("local files resolve from the project and keep the existing opener's trust 
   } finally { h.close() }
 })
 
+test("a link takes every scheme Frizz draws as one, as it was written", () => {
+  for (const target of ["https://example.com/a", "mailto:dev@example.com", "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"]) {
+    assert.deepEqual(resolveThreadLink(target, "/nowhere", []), { kind: "link", target })
+  }
+})
+
 test("unsafe URLs and malformed registrations are refused without changing saved rows", async () => {
   const h = harness()
   try {
-    for (const target of ["javascript:alert(1)", "data:text/html,x", "ftp://example.com/a", "http://", "http://user:secret@example.com", "file:///tmp/a.md#heading"]) {
+    for (const target of ["javascript:alert(1)", "data:text/html,x", "vbscript:x", "ftp://example.com/a", "x-apple.other:anything", "http://", "http://user:secret@example.com", "file:///tmp/a.md#heading"]) {
       await assert.rejects(h.router.upsertOwnLink.handler({ input: { slug: "own", label: "Bad", target } }))
     }
     for (const fields of [{ label: "", target: "https://example.com" }, { label: "Line\nbreak", target: "https://example.com" }, { label: "URL", target: "https://example.com/\u0000" }]) {

@@ -1,5 +1,6 @@
 import { Marked } from "marked"
 import type { Token, Tokens, TokenizerAndRendererExtension } from "marked"
+import { isLinkDestination } from "@frizz/shared"
 import { CODE_BLOCK_CLASS, CODE_COPY_CLASS } from "./syntaxHighlight.ts"
 import { CODE_PANEL_CLASS, CODE_TAB_ACTIVE_CLASS, CODE_TAB_CLASS, CODE_TABLIST_CLASS, CODE_TABS_CLASS, CODE_TITLE_CLASS, groupCodeTabs, isClosedFence } from "./codeTabs.ts"
 import { CODE_CLAMPED_CLASS, CODE_DIFF_CLASS, CODE_EXPAND_CLASS, CODE_FRAME_CLASS, CODE_LINED_CLASS, CODE_LONG_CLASS, codeTabsExtension, renderCodeBlock, withLongBlocksOpen } from "./codeBlock.ts"
@@ -410,20 +411,6 @@ function keptClass(tag: string, value: string, quotes: QuoteSources | undefined)
     || (tag === "blockquote" && quoteSourceFor(name, quotes) !== undefined)).join(" ")
 }
 
-// A link is a web address, a mail address, or a path on this origin (an in-app route, the image
-// route, an anchor). Judged on the protocol the URL parser resolves, which is what a click follows:
-// the parser skips a tab or a newline inside a scheme and a control character in front of one, so
-// `java&#9;script:` is `javascript:` to the browser and was nothing to the `/^\s*javascript:/` this
-// replaces. A local file never reaches here as a link; the walk has already made it a button.
-const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"])
-function isLinkDestination(href: string): boolean {
-  try {
-    return LINK_PROTOCOLS.has(new URL(href, "http://frizz.invalid/").protocol)
-  } catch {
-    return false
-  }
-}
-
 // Attributes admitted only on the tag that gives them meaning, and only with a well-formed value.
 // Both carry information the author wrote and the flat allowlist above was silently discarding:
 // `start` is how a list that doesn't begin at 1 keeps its numbers (stripping it renumbered a worker's
@@ -601,7 +588,15 @@ function walk(node: ParentNode, ctx: WalkContext) {
         el.removeAttribute(attr.name)
         continue
       }
+      // Which schemes stay is the shared rule (@frizz/shared link-schemes.ts). A local file never reaches
+      // here as a link: the branch above has already made it a button.
       if (name === "href" && !isLinkDestination(attr.value)) el.removeAttribute(attr.name)
+    }
+    // A refused link is its label and nothing else. An anchor kept without its href still drew underlined
+    // in the link color, and did nothing when clicked (2026-12-15).
+    if (tag === "a" && !el.hasAttribute("href")) {
+      unwrap(el, ctx)
+      continue
     }
     // Minted, so set LAST: the loop above is what strips a `data-local-path` an author hand-wrote, and
     // these always describe the file the element really opens. Only two things carry a path outside

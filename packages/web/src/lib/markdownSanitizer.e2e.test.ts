@@ -66,7 +66,11 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
           proxied: (n.getAttribute("src") ?? "").includes("/local-image?path="),
           framed: n.parentElement?.parentElement?.classList.contains("md-image-frame") ?? false,
         })),
-        safeLinks: Array.from(document.querySelectorAll("[data-case=safe-links] a")).map((n) => n.getAttribute("href")),
+        // Each link case, through the block renderer and the one-line one.
+        links: Object.fromEntries(["safe-links", "x-scheme", "x-unlisted"].flatMap((id) => [id, `inline-${id}`]).map((id) => [id, {
+          hrefs: Array.from(document.querySelectorAll(`[data-case=${id}] a`)).map((n) => n.getAttribute("href")),
+          text: document.querySelector(`[data-case=${id}]`)?.textContent?.trim(),
+        }])),
         // Every link left in the page, by the protocol the browser resolved for it.
         linkProtocols: Array.from(new Set(Array.from(document.querySelectorAll("a[href]")).map((n) => (n as HTMLAnchorElement).protocol))).sort(),
         // Every picture that would load from anywhere but the server's own image route.
@@ -113,15 +117,19 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
       "x-local-link-remote-img SPAN /tmp/frizz-fixture.txt",
       "x-local-link-nested SPAN /tmp/frizz-fixture.txt",
       "x-class-overlay IMG /tmp/frizz-fixture.png",
+      "x-unlisted SPAN /tmp/frizz-fixture.txt",
     ], "data-local-path is minted from the destination, never taken from the author")
     assert.deepEqual(seen.escapeImageFlags, ["IMG"], "data-local-image is minted on a local picture only")
     for (const classes of seen.overlayClasses)
       assert.doesNotMatch(classes, /(?:^|\s)(?:fixed|absolute|inset-0|z-50|opacity-0)(?:\s|$)/, "an author-written class must not survive")
     assert.deepEqual(seen.overlayPositions, [], "nothing an author wrote may leave the flow")
     assert.equal(seen.xss["x-class-overlay"].text, "xparalink", "the overlay's elements stay, as plain content")
-    // only web and mail links are links
-    assert.deepEqual(seen.linkProtocols, ["http:", "https:", "mailto:"], "every surviving link is http(s) or mailto")
-    assert.equal(seen.xss["x-scheme"].text, "abcde f g", "a refused link keeps its label")
+    // only a listed scheme is a link (@frizz/shared link-schemes.ts)
+    assert.deepEqual(seen.linkProtocols, ["http:", "https:", "mailto:", "x-apple.systempreferences:"], "every surviving link's scheme is a listed one")
+    for (const renderer of ["", "inline-"]) {
+      assert.deepEqual(seen.links[`${renderer}x-scheme`], { hrefs: [], text: "abcde f g" }, "a refused link is its label, and no anchor")
+      assert.deepEqual(seen.links[`${renderer}x-unlisted`], { hrefs: [], text: "a b c d e" }, "an unlisted scheme is refused the same way")
+    }
 
     // --- authored meaning survives ---
     assert.deepEqual(seen.taskBoxes, ["md-task md-task-checked", "md-task"], "checked state must be visible")
@@ -157,8 +165,11 @@ test("the markdown sanitizer keeps authored meaning and blocks every scripted es
       "a local link is the button the click handler opens")
     assert.deepEqual(seen.localImage, [{ path: "/tmp/frizz-fixture.png", image: "true", proxied: true, framed: true }],
       "a local picture keeps its path, its proxy URL and its frame")
-    assert.deepEqual(seen.safeLinks, ["https://example.invalid/a", "mailto:a@example.invalid", "#top", "/thread/some-slug"],
-      "web, mail, anchor and in-app links are untouched")
+    for (const id of ["safe-links", "inline-safe-links"])
+      assert.deepEqual(seen.links[id].hrefs, [
+        "https://example.invalid/a", "mailto:a@example.invalid", "#top", "/thread/some-slug",
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+      ], `${id}: web, mail, anchor, in-app and System Settings links are untouched`)
 
     assert.deepEqual(pageErrors, [])
   } finally {

@@ -242,11 +242,12 @@ function SavedLinkRow({ link }: { link: ThreadLinkView }) {
   )
 }
 
-function urlHost(target: string): string {
+// None for a link with no host (`mailto:`, a System Settings pane): the row's title has the whole of it.
+function urlHost(target: string): string | undefined {
   try {
-    return new URL(target).host || target
+    return new URL(target).host || undefined
   } catch {
-    return target
+    return undefined
   }
 }
 

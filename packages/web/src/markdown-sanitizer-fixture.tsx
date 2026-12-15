@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client"
 import "./styles.css"
-import { mdToHtml } from "./lib/markdown.ts"
+import { mdInlineToHtml, mdToHtml } from "./lib/markdown.ts"
 
 // The sanitizer in lib/markdown.ts only exists in a DOM, so this is where it gets tested. Two halves:
 // SHAPE cases pin what agent-written markdown must still communicate after sanitizing (task-list
@@ -25,7 +25,7 @@ export const SHAPE: [string, string][] = [
   // button a local link becomes, the frame and proxy URL of a local picture, and an ordinary link.
   ["local-link", "[the notes](/tmp/frizz-fixture.txt)"],
   ["local-image", "![shot](/tmp/frizz-fixture.png)"],
-  ["safe-links", "[site](https://example.invalid/a) [mail](mailto:a@example.invalid) [anchor](#top) [thread](/thread/some-slug)"],
+  ["safe-links", "[site](https://example.invalid/a) [mail](mailto:a@example.invalid) [anchor](#top) [thread](/thread/some-slug) [settings](x-apple.systempreferences:com.apple.preference.security?Privacy_Automation)"],
 ]
 
 export const XSS: [string, string][] = [
@@ -58,13 +58,25 @@ export const XSS: [string, string][] = [
   // A scheme is judged as the browser parses it. The URL parser skips a tab or a newline inside
   // "javascript:" and a control character in front of it, and a pattern over the raw text missed each.
   ["x-scheme", '<a href="java&#9;script:window.__pwned=\'tab\'">a</a><a href="java&#10;script:window.__pwned=\'nl\'">b</a><a href="&#1;javascript:window.__pwned=\'ctl\'">c</a><a href="data:text/html,x">d</a><a href="vbscript:x">e</a> [f](java&#9;script:window.__pwned=1) [g](<java&Tab;script:window.__pwned=2>)'],
+  // System Settings' scheme is allowed by its whole name, so neither its family nor a name built on it
+  // passes. A `file:` link is never an anchor: it opens as a local file, or not at all.
+  ["x-unlisted", "[a](x-apple.other:anything) [b](x-apple.systempreferences.other:anything) [c](ftp://example.invalid/a) [d](file:///tmp/frizz-fixture.txt) [e](file://example.invalid/a)"],
 ]
+
+// The links again through the one-line renderer, which draws a question's options and captions.
+export const INLINE: [string, string][] = ["safe-links", "x-scheme", "x-unlisted"].map((id) => [
+  `inline-${id}`,
+  [...SHAPE, ...XSS].find(([name]) => name === id)![1],
+])
 
 createRoot(document.getElementById("root")!).render(
   <main className="p-6">
     <div className="md-body max-w-2xl">
       {[...SHAPE, ...XSS].map(([id, md]) => (
         <section key={id} data-case={id} dangerouslySetInnerHTML={{ __html: mdToHtml(md) }} />
+      ))}
+      {INLINE.map(([id, md]) => (
+        <section key={id} data-case={id} dangerouslySetInnerHTML={{ __html: mdInlineToHtml(md) }} />
       ))}
     </div>
   </main>,
