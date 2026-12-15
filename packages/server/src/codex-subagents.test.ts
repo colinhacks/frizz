@@ -236,8 +236,9 @@ test("a rotated/truncated child rollout re-reads from the top instead of skippin
 // board. The item form also adds a `completed` kind the flat one never had.
 const MA0153 = readFileSync(join(import.meta.dirname, "backend/codex.fixtures/multi-agent-0153.jsonl"), "utf8")
 const MA0153_LINES = MA0153.split("\n").filter((l) => l.trim())
-const BUN = "/root/bun_mechanics"
-const BUN_CALL = "call_0m1yOvy72xu8aOT9iq5Uxy3I"
+const ROUTES = "/root/routes"
+const ROUTES_CALL = "call_00000000-0000-0000-0000-000000000392"
+const ROUTES_THREAD = "00000000-0000-0000-0000-000000000393"
 
 test("0.153: an item_completed/SubAgentActivity `started` surfaces the child under its spawn call_id", () => {
   const h = harness()
@@ -248,10 +249,10 @@ test("0.153: an item_completed/SubAgentActivity `started` surfaces the child und
   }
 
   assert.equal(h.tracker.liveCount(), 1)
-  const bun = h.live.get(BUN_CALL)
-  assert.ok(bun, "the child is keyed by the spawn's call_id, which the item carries as its own `id`")
-  assert.equal(bun.label, "bun_mechanics")
-  assert.equal(bun.subagentType, "gpt-6-astra/high")
+  const routes = h.live.get(ROUTES_CALL)
+  assert.ok(routes, "the child is keyed by the spawn's call_id, which the item carries as its own `id`")
+  assert.equal(routes.label, "routes")
+  assert.equal(routes.subagentType, "gpt-6-astra/high")
 })
 
 test("0.153: a `completed` kind retires the child directly, without waiting on its rollout", () => {
@@ -260,19 +261,19 @@ test("0.153: a `completed` kind retires the child directly, without waiting on i
   h.tracker.poll(Date.parse("2026-09-04T18:52:00.000Z"))
 
   assert.equal(h.tracker.liveCount(), 0)
-  assert.deepEqual(h.retired.map((r) => ({ id: r.id, status: r.status })), [{ id: BUN_CALL, status: "completed" }])
+  assert.deepEqual(h.retired.map((r) => ({ id: r.id, status: r.status })), [{ id: ROUTES_CALL, status: "completed" }])
   // Retired at codex's own instant, not at the poll's.
   assert.equal(h.retired[0].at, JSON.parse(MA0153_LINES.find((l) => l.includes('"kind":"completed"'))!).timestamp)
 })
 
 test("0.153: an `interacted` for a child we never saw start is ignored, not invented", () => {
-  // The fixture's `interacted` names /root/generated_dispatch, whose `started` is not in this slice.
+  // The fixture's `interacted` names /root/links, whose `started` is not in this slice.
   // Inventing a slot from a path alone would give a child with no rollout to observe — unretirable,
   // and it would pin the parent out of the queue forever.
   const h = harness()
   for (const line of MA0153_LINES) h.tracker.onLine(line)
-  assert.ok(![...h.live.keys(), ...h.retired.map((r) => r.id)].some((id) => id.includes("xCccg87")))
-  assert.equal(BUN, "/root/bun_mechanics") // the one child this slice does follow end to end
+  assert.ok(![...h.live.keys(), ...h.retired.map((r) => r.id)].some((id) => id.includes("000000000395")))
+  assert.equal(ROUTES, "/root/routes") // the one child this slice does follow end to end
 })
 
 test("0.153: a re-tasked child stays live — the previous turn's unread closing bracket cannot retire it", () => {
@@ -287,19 +288,19 @@ test("0.153: a re-tasked child stays live — the previous turn's unread closing
 
   // The child's rollout, first turn bracketed closed a hair before the parent's `completed` landed,
   // and never folded: the slot was already retired when its cursor could have advanced.
-  const child = `/rollouts/01a06dc1-0eb0-7bb1-86c6-bbeeb64c24af.jsonl`
+  const child = `/rollouts/${ROUTES_THREAD}.jsonl`
   files.set(child, childRollout({ start: "2026-09-04T18:49:24.400Z", end: "2026-09-04T18:54:52.100Z" }))
 
   // The parent re-tasks it, in the item spelling the fixture uses.
   const interacted = JSON.stringify({
     timestamp: "2026-09-04T18:56:00.000Z",
     type: "event_msg",
-    payload: { type: "item_completed", item: { type: "SubAgentActivity", id: "call_reTask", kind: "interacted", agent_thread_id: "01a06dc1-0eb0-7bb1-86c6-bbeeb64c24af", agent_path: BUN } },
+    payload: { type: "item_completed", item: { type: "SubAgentActivity", id: "call_reTask", kind: "interacted", agent_thread_id: ROUTES_THREAD, agent_path: ROUTES } },
   })
   h.tracker.onLine(interacted)
   h.tracker.poll(Date.parse("2026-09-04T18:56:00.050Z"))
   assert.equal(h.tracker.liveCount(), 1, "the stale 18:54:52 bracket predates the 18:56:00 resurrection and must not close it")
-  assert.ok(h.live.has(BUN_CALL))
+  assert.ok(h.live.has(ROUTES_CALL))
   assert.equal(h.retired.length, 1)
 
   // Its NEW turn closing is what retires it, at that bracket's own instant.
