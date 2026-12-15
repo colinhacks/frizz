@@ -38,7 +38,7 @@ import { ProjectMenuItems, useMayChangeProjects, useProjectActions } from "./Pro
 import { Menu, MenuContent, MenuTrigger } from "./ui/Menu.tsx"
 import { Tooltip } from "./Tooltip.tsx"
 import { Z_CHROME } from "../lib/layers.ts"
-import { RAIL_ACTION, RAIL_FOOT_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_ADD, RAIL_HIT_GEAR, RAIL_HIT_HEAD, RAIL_HIT_SQUARE, RAIL_ICON, SIDEBAR_HIT_BAND, SIDEBAR_HIT_GEAR, SIDEBAR_HIT_HEAD, SIDEBAR_HOUSE_NUDGE, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_NAME_INK, SIDEBAR_ROW, SIDEBAR_STEP_PX } from "../lib/railControls.ts"
 import { useProjectRailCanStand, useProjectRailLabeled, useProjectRailShowing, useSetProjectRailShown, type ProjectRailStyle } from "../lib/projectRail.ts"
 import { EdgeKnob } from "./EdgeKnob.tsx"
 import { matchesShortcut, projectHint, shortcutHint } from "../lib/shortcuts.ts"
@@ -907,31 +907,6 @@ export function ProjectRail() {
   /** A labeled sidebar or a column of squares: Settings' "Project sidebar", and the window's width (lib/projectRail.ts). */
   const labeled = useProjectRailLabeled()
 
-  /**
-   * Fade the band's bottom edge ONLY while something is actually below it.
-   *
-   * An unconditional mask dims the LAST square once you have scrolled to the end — which is the same
-   * artifact, at the other end, as the top fade that was mistaken for a shadow falling on the first
-   * icon. A fade means "there is more"; against the true end of the list it is just a dimmed square.
-   */
-  const [overflowing, setOverflowing] = useState(false)
-  useEffect(() => {
-    const band = bandRef.current
-    if (!band) return
-    const sync = () => setOverflowing(band.scrollTop + band.clientHeight < band.scrollHeight - 1)
-    sync()
-    band.addEventListener("scroll", sync, { passive: true })
-    // The list itself changes height as projects arrive, and the band changes with the window.
-    const observer = new ResizeObserver(sync)
-    observer.observe(band)
-    window.addEventListener("resize", sync)
-    return () => {
-      band.removeEventListener("scroll", sync)
-      observer.disconnect()
-      window.removeEventListener("resize", sync)
-    }
-  }, [projects.length])
-
   const startDrag = useCallback((event: PointerEvent_<HTMLAnchorElement>, index: number) => {
     // Left button only, and never on a modified click — ⌘/ctrl-click opens a new tab and must not be
     // hijacked into a reorder.
@@ -1039,9 +1014,6 @@ export function ProjectRail() {
           in — which the rail's own presence already says. And `favicon.svg` carries an feDropShadow
           inside a 512 viewBox with 16px of bleed around a 480 tile, so at 26px it cast a soft shadow
           DOWN onto the first project square. A stroke glyph paints only its own strokes.
-          The hover fill is the project squares' own shape — 40px at `rounded-[30%]`, like the add slot
-          at the bottom. It was 36px with an 8px corner (22%) until 2026-10-11, a visibly different
-          rounded rect at the head of a column of identical ones.
           ALWAYS THE GRID, through PROJECTS_HREF rather than `/`, which with the rail on forwards to the
           board this browser last showed (routes.tsx GridRoute), and with it off to a kept Console. It
           followed the kept home until 2026-10-27, and wore the Console's queue count while that was the
@@ -1075,25 +1047,11 @@ export function ProjectRail() {
       </div>
       <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "mx-2 mt-2" : "mt-2.5 w-6"}`} />
 
-      {/* The scrolling band. `min-h-0` is what lets it actually scroll inside a flex column, and the
-          hidden scrollbar keeps a 57px column from spending 8px of itself on a track (the bottom fade
-          in styles.css says "there is more" in its place). 8px between squares mirrors what Discord
-          runs at 48px and Slack at 36px; 6 read tight at 40.
-          `overflow-x` stays visible-ish via the mask rather than a clip so the held square's shadow
-          and the current-page pill are not shaved off at the column's edge. */}
+      {/* Keep both insets inside the scroller so rows clip at the rules, not short of them. */}
       <div
         data-scroll-view="one"
         ref={bandRef}
-        data-overflowing={overflowing || undefined}
-        // `pb-1.5` absorbs the last square's queue badge (5px below its square) when no add slot follows it:
-        // without it the badge extends the scroll height, which the bottom fade reads as "there is more" and
-        // dims the square.
-        // The band begins AT the hairline and clips there, so a scrolled square slides under the rule
-        // itself rather than vanishing 10px short of it, into a gap (maintainer 2026-12-03). The 10px
-        // that seats the first square under the rule at rest is the band's own `pt-2.5`, which scrolls.
-        // Labeled, the rows sit 2px apart (SIDEBAR_STEP_PX) with no badge hanging below the last one. In either
-        // style the add button is the list's last row.
-        className={`frizz-rail-scroll flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 px-2 pt-2 pb-1.5" : "items-center gap-2 pt-2.5 pb-1.5"}`}
+        className={`frizz-rail-scroll z-[1] flex w-full min-h-0 flex-1 flex-col overflow-y-auto ${labeled ? "gap-0.5 px-2 py-2" : "items-center gap-2 py-2.5"}`}
       >
         {allCounts ? <RailAllProjects projects={projects} counts={allCounts} current={isConsolePath(here.pathname)} labeled={labeled} /> : null}
         {pinned.map((project, index) => (
@@ -1153,7 +1111,7 @@ export function ProjectRail() {
               // four long strokes that read as a frame, where dots read as "nothing here yet". It is the band's
               // last square, and scrolls with the list, since 2026-12-10; it stood fixed under the band until
               // then, 52px of the column's height that a long list could never use.
-              className={`${RAIL_HIT_ADD} relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border-[1.5px] border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
+              className={`${RAIL_HIT_ADD} relative flex h-10 w-10 shrink-0 items-center justify-center rounded-[30%] border border-dotted border-border-strong text-muted-80 outline-none transition-colors hover:border-accent hover:text-fg focus-visible:ring-1 focus-visible:ring-focus-ink-60 disabled:opacity-50`}
             >
               <Plus size={16} />
             </button>
@@ -1262,7 +1220,7 @@ export function ProjectRailEdgeToggle({ shown = false }: { shown?: boolean }) {
 
 /**
  * THE RAIL'S FOOT: usage, reload, then Settings, pinned under the scrolling band as the house is pinned over it.
- * As squares, each is 32px tall with no gap between them (lib/railControls.ts RAIL_FOOT_ACTION), and the add
+ * As squares, each is 32px tall with no gap between them (lib/railControls.ts RAIL_ACTION), and the add
  * slot is the band's last square rather than the foot's first (maintainer 2026-12-10, of a foot that took 221px
  * of the column).
  *
@@ -1291,8 +1249,9 @@ function RailFoot({ labeled }: { labeled: boolean }) {
     // The hairline's 10px each side is the head's (the house's `mt-2.5` over it, the band's `pt-2.5` under
     // it). Labeled, the rows sit 2px apart as the list's own do.
     <div data-rail-foot className={`flex w-full shrink-0 flex-col ${labeled ? "px-2" : "items-center"}`}>
-      <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "my-2 w-full" : "my-2.5 w-6"}`} />
-      <div className={labeled ? "flex w-full flex-col gap-0.5" : "flex flex-col items-center"}>
+      <hr className={`shrink-0 border-0 border-t border-border ${labeled ? "mb-2 w-full" : "mb-2.5 w-6"}`} />
+      {/* The three 17px marks round half a pixel low in a 32px row. */}
+      <div className={labeled ? "flex w-full flex-col gap-0.5" : "flex flex-col items-center [&_button>svg]:-translate-y-[0.5px]"}>
         <QuotaGauge placement={labeled ? "sidebar" : "rail"} />
         <RestartFrizzButton placement={labeled ? "sidebar" : "rail"} />
         {/* Labeled, the tooltip is for the shortcut: the row already says "Settings". */}
@@ -1302,7 +1261,7 @@ function RailFoot({ labeled }: { labeled: boolean }) {
             aria-label="Settings"
             data-rail-settings
             onClick={() => (store.showSettings = true)}
-            className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_GEAR} text-muted-80` : `${RAIL_FOOT_ACTION} ${RAIL_HIT_GEAR}`}
+            className={labeled ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_GEAR} text-muted-80` : `${RAIL_ACTION} ${RAIL_HIT_GEAR}`}
           >
             {labeled ? (
               <>

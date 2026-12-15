@@ -27,7 +27,7 @@ import { rpc } from "../api/rpc.ts"
 import { changelogQueryKey, pendingSummaries } from "../lib/changelog.ts"
 import { PACKAGE_LABEL } from "../lib/changelogNav.ts"
 import { STATUS_ROW_ACTION, STATUS_ROW_ICON } from "../lib/statusRow.ts"
-import { RAIL_FOOT_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_HIT_RELOAD, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
+import { RAIL_ACTION, RAIL_HIT_RELOAD, RAIL_ICON, SIDEBAR_HIT_RELOAD, SIDEBAR_ICON, SIDEBAR_ICON_SLOT, SIDEBAR_ROW } from "../lib/railControls.ts"
 import { AnchoredLayer, type AnchorRect, type LayerSize, type Viewport } from "./ui/AnchoredLayer.tsx"
 import { BootSteps, bootViewFraction, useTickingSteps } from "./BootProgress.tsx"
 import { navigate } from "../lib/navigation.ts"
@@ -483,7 +483,7 @@ export function RestartActionButton({
   // UP TO DATE IS NOT A DEAD END (2026-12-01): where the launcher can look on request, the button that
   // greyed out says nothing is newer and checks again on a click. A launcher that cannot keeps it greyed.
   const checks = current && onCheck !== undefined
-  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_RELOAD} text-muted-80` : rail ? `${RAIL_FOOT_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
+  const square = sidebar ? `${SIDEBAR_ROW} ${SIDEBAR_HIT_RELOAD} text-muted-80` : rail ? `${RAIL_ACTION} ${RAIL_HIT_RELOAD}` : STATUS_ROW_ACTION
   if (preparing) {
     return (
       <button
@@ -538,7 +538,7 @@ export function RestartActionButton({
           control's right edge, its top 4.5px above the glyph's box. Measured 2026-11-30 in a 40px square, at 7px from
           its top, against the arrowhead's round cap (13.6px from the square's right edge and 2.1px below the
           glyph box's top, radius 0.7): 2.6px of clearance, the row's 1.9 scaled up; at 8px in it was 1.2 and
-          read as touching. The control is 32px tall since 2026-12-10 (lib/railControls.ts RAIL_FOOT_ACTION), so
+          read as touching. The control is 32px tall since 2026-12-10 (lib/railControls.ts RAIL_ACTION), so
           the glyph box starts 7.5px down rather than 11.5px and the dot sits 3px from the top, the same spot on
           the glyph. Its far edge stays 6px from the 9px corner arc's center, inside the focus ring. */}
       {!busy && updateNews({ update, version, updateVersion }) === "releaseLine" && (

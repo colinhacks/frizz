@@ -112,7 +112,7 @@ test("the gear stands in one spot at the rail's foot on every surface, in either
               assert.equal(seen.railStyle, labeled ? "labeled" : "icons", `${where}: the rail draws ${labeled ? "labeled" : "as squares"}`)
               // The rail's foot, 12px up from the bottom (the rail's own py-3), whatever the page beside it is
               // doing, and 32px tall in either style. As squares, 8px in from the left (the 40px control centered
-              // in the 56px column), reload right over it with no gap (lib/railControls.ts RAIL_FOOT_ACTION).
+              // in the 56px column), reload right over it with no gap (lib/railControls.ts RAIL_ACTION).
               // Labeled, a row inside the column's 8px padding (207px: the 224px column less its border and that
               // padding), reload one row and the 2px gap over it.
               assert.deepEqual(seen.railGear, labeled ? { x: 8, y: height - 44, w: 207 } : { x: 8, y: height - 44, w: 40 }, `${where}: the gear is in the window's bottom-left corner`)
@@ -242,7 +242,9 @@ test("a failure card opened at the rail does not follow the operator onto the / 
 function scanColumn() {
   const nav = document.querySelector('nav[aria-label="Projects"]')!
   const column = nav.getBoundingClientRect()
-  const band = nav.querySelector(".frizz-rail-scroll")!.getBoundingClientRect()
+  const scroller = nav.querySelector(".frizz-rail-scroll")!
+  const band = scroller.getBoundingClientRect()
+  const padding = parseFloat(getComputedStyle(scroller).paddingBottom)
   const targets = [...nav.querySelectorAll<HTMLElement>("a, button")]
   const squares = targets.filter((el) => el.closest(".frizz-rail-scroll"))
   const lastSquare = squares[squares.length - 1]!.getBoundingClientRect()
@@ -253,10 +255,8 @@ function scanColumn() {
       .map((x) => document.elementFromPoint(x, y)?.closest("a, button") ?? null)
     const center = hits[2]
     if (!center) {
-      // The band's empty space: below its last control's reach (the band's 6px of bottom padding) and above
-      // its own bottom edge, where the foot's reach begins. In either style "Add project" is the band's last
-      // row, so its reach runs to that edge and this is empty.
-      if (!(y >= lastSquare.bottom + 6 && y < band.bottom)) misses.push(`y=${y}`)
+      // A short list leaves empty space after the last control's reach.
+      if (!(y >= lastSquare.bottom + padding && y < band.bottom)) misses.push(`y=${y}`)
     } else if (hits.some((hit) => hit !== center)) narrow.push(`y=${y}`)
   }
   // Each control still owns its own square: the hit at its center is itself.
@@ -338,6 +338,20 @@ test("a click just under the head's hairline goes to the row drawn there, howeve
         const band = document.querySelector(".frizz-rail-scroll")!
         return band.scrollHeight - band.clientHeight >= 60
       }, { timeout: 5_000 })
+      const edges = await page.evaluate(() => {
+        const nav = document.querySelector("[data-project-rail]")!
+        const band = nav.querySelector(".frizz-rail-scroll")!
+        const foot = nav.querySelector("[data-rail-foot]")!
+        return {
+          home: nav.querySelector("[data-rail-home]")!.getBoundingClientRect().height,
+          controls: [...foot.querySelectorAll("button")].map((button) => button.getBoundingClientRect().height),
+          gap: foot.querySelector("hr")!.getBoundingClientRect().top - band.getBoundingClientRect().bottom,
+          mask: getComputedStyle(band).maskImage,
+        }
+      })
+      assert.deepEqual(edges.controls, [edges.home, edges.home, edges.home], `${style}: all four controls share a height`)
+      assert.equal(edges.gap, 0, `${style}: the band ends at the lower rule`)
+      assert.equal(edges.mask, "none", `${style}: overflowing rows clip without fading`)
       // At the top; with the first row half under the strip; and with it all but gone. Every reading is
       // kept and compared at the end, so a failure shows all three.
       const strips: Record<number, string[]> = {}
@@ -392,6 +406,18 @@ test("a click just under the head's hairline goes to the row drawn there, howeve
         scans[scroll] = await page.evaluate(scanColumn)
       }
       assert.deepEqual(strips, { 0: [], 30: [], 40: [] }, `${style}: at every scroll, the strip under the hairline goes to the row drawn there`)
+      const end = await page.evaluate(() => {
+        const band = document.querySelector(".frizz-rail-scroll")!
+        band.scrollTop = band.scrollHeight
+        const box = band.getBoundingClientRect()
+        const last = [...band.querySelectorAll("a, button")].at(-1)!
+        return {
+          inset: box.bottom - last.getBoundingClientRect().bottom,
+          hitsLast: document.elementFromPoint(box.left + box.width / 2, box.bottom - 0.5)?.closest("a, button") === last,
+        }
+      })
+      assert.deepEqual(end, { inset: STRIP[style].first, hitsLast: true }, `${style}: the last row mirrors the first up to the rule`)
+      scans[await overflow()] = await page.evaluate(scanColumn)
       for (const [scroll, scan] of Object.entries(scans)) {
         assert.deepEqual(scan.misses, [], `${style}, scrolled to ${scroll}: no dead rows between the rail's controls`)
         assert.deepEqual(scan.narrow, [], `${style}, scrolled to ${scroll}: each control spans the column's full width`)
