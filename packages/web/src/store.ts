@@ -355,6 +355,15 @@ export function showInPane(slug: string): void {
   store.paneQuestions = false
 }
 
+/** Show the questions view in the pane through the store, so rapid arrow-key walks never race the router. */
+export function showQuestionsInPane(): void {
+  const open = store.drawers.filter((d) => !d.closing).map((d) => d.id)
+  if (open.length) closeDrawersById(open)
+  store.routeThreadSlug = null
+  store.paneSlug = null
+  store.paneQuestions = true
+}
+
 // Open a sub-agent's transcript as a new drawer layer OVER whatever's on top (typically the thread it
 // was dispatched from). `slug` is the PARENT thread; `subId` is the dispatch tool_use id (the RPC
 // handle). Deduped on subId so a double-click / re-click doesn't stack duplicates.

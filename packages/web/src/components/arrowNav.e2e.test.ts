@@ -62,7 +62,7 @@ test("the arrows walk the projects, the sidebar and the thread", { skip: !boardU
     assert.equal(await page.evaluate(() => history.length), history0 + 1, "the walk is one history entry, not one a row")
     // Past the open bands' rows, a folded band's header is the stop; → unfolds it and ↓ goes on into its rows.
     let fold: string | null = null
-    for (let i = 0; i < 12 && fold === null; i++) {
+    for (let i = 0; i < 30 && fold === null; i++) {
       await page.keyboard.press("ArrowDown")
       fold = await page.evaluate(() => document.activeElement?.closest("[data-arrow-fold]")?.getAttribute("data-band-header") ?? null)
     }
@@ -76,10 +76,20 @@ test("the arrows walk the projects, the sidebar and the thread", { skip: !boardU
     await press("ArrowUp", (w) => w.column === "threads" && w.tag === "TEXTAREA", "↑ to the new-thread box")
     await press("ArrowDown", (w) => w.row === first, "↓ out of the empty box")
 
-    // → puts the caret in the thread's box, Escape lands back on its row, ↑ in the empty box is the transcript.
+    // → puts the caret in the thread's box, ← at index 0 and Escape land back on its row, ↑ in the empty box is the transcript.
     await press("ArrowRight", (w) => w.column === "thread" && w.tag === "TEXTAREA", "→ into the thread")
-    await press("Escape", (w) => w.row === first, "Esc back to the row")
+    await press("ArrowLeft", (w) => w.row === first, "← from the empty box returns to the row")
+    await press("ArrowRight", (w) => w.column === "thread" && w.tag === "TEXTAREA", "→ back into the box")
+    await page.keyboard.type("ab")
+    await press("ArrowLeft", (w) => w.column === "thread" && w.tag === "TEXTAREA", "← inside a draft moves the caret")
+    await page.keyboard.press("ArrowLeft")
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLTextAreaElement).selectionStart), 0)
+    await press("ArrowLeft", (w) => w.row === first, "← at index 0 of a draft returns to the row")
     await press("ArrowRight", (w) => w.column === "thread" && w.tag === "TEXTAREA", "→ again")
+    await page.keyboard.press("Delete")
+    await page.keyboard.press("Delete")
+    await press("Escape", (w) => w.row === first, "Esc back to the row")
+    await press("ArrowRight", (w) => w.column === "thread" && w.tag === "TEXTAREA", "→ again for transcript")
     await press("ArrowUp", (w) => w.column === "thread" && w.tag === "DIV", "↑ from the empty box to the transcript")
     await press("ArrowLeft", (w) => w.row === first, "← from the transcript")
 
@@ -103,7 +113,52 @@ test("the arrows walk the projects, the sidebar and the thread", { skip: !boardU
     await press("ArrowLeft", (w) => w.peek && w.row === first, "← slides the sidebar in")
     await press("ArrowRight", (w) => !w.peek && w.tag === "TEXTAREA", "→ back in, the sidebar away")
 
+    // With the Questions row enabled:
+    // 1) Rapidly tapping ↓ past Questions must land on the thread, never letting /questions overwrite it late.
+    // 2) Clicking the transcript body of a non-first thread (or one whose band is folded) and hitting ←
+    //    highlights THAT thread instead of jumping to Questions at the top.
+    await page.evaluate(() => localStorage.setItem("frizz.prefs.v1", JSON.stringify({ questionsRow: true })))
+    await page.goto(boardUrl!, { waitUntil: "networkidle2" })
+    await page.waitForSelector("[data-questions-row]", { timeout: 15_000 })
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.press("ArrowDown")
+    await page.keyboard.press("ArrowDown")
+    await new Promise((r) => setTimeout(r, 300))
+    const afterRapid = await where()
+    assert.equal(afterRapid.row, second, `rapid ↓ past Questions focuses second row: ${JSON.stringify(afterRapid)}`)
+    assert.equal(afterRapid.pane, second, `rapid ↓ past Questions keeps second thread open: ${JSON.stringify(afterRapid)}`)
+    await page.waitForSelector("[data-drawer-transcript-scroll]", { timeout: 15_000 })
+    const pt = await page.$eval("[data-drawer-transcript-scroll]", (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x + 60, y: r.y + 60 }
+    })
+    await page.mouse.click(pt.x, pt.y)
+    await press("ArrowLeft", (w) => w.row === second && w.pane === second, "← from clicked transcript lands on its own row")
+    // Fold a band that holds an open thread, click the transcript, and hit ←: the band unfolds onto that thread.
+    const hiddenSlug = await page.evaluate(() => {
+      const btn = document.querySelector<HTMLButtonElement>('[data-band-header="snoozed"], [data-band-header="done"]')
+      if (!btn) return null
+      if (btn.getAttribute("aria-expanded") === "false") btn.click()
+      return btn.getAttribute("data-band-header")
+    })
+    if (hiddenSlug) {
+      await page.waitForSelector(`[data-band-header="${hiddenSlug}"][aria-expanded="true"]`, { timeout: 5_000 })
+      const foldedThread = await page.evaluate((band) => {
+        const header = document.querySelector(`[data-band-header="${band}"]`)!
+        const row = header.parentElement?.querySelector("[data-sidebar-item]")?.getAttribute("data-sidebar-item") ?? null
+        ;(header as HTMLButtonElement).click()
+        return row
+      }, hiddenSlug)
+      if (foldedThread) {
+        await page.goto(`${boardUrl}?thread=${encodeURIComponent(foldedThread)}`, { waitUntil: "networkidle2" })
+        await page.waitForSelector("[data-drawer-transcript-scroll]", { timeout: 15_000 })
+        await page.mouse.click(pt.x, pt.y)
+        await press("ArrowLeft", (w) => w.row === foldedThread && w.pane === foldedThread, "← from a folded band's thread unfolds it and lands on its row")
+      }
+    }
+
     // With the rail hidden, ← from the sidebar opens the project menu instead.
+    await page.evaluate(() => localStorage.removeItem("frizz.prefs.v1"))
     await page.goto(`${boardUrl}?thread=${encodeURIComponent(first)}&projects=hidden`, { waitUntil: "networkidle2" })
     await page.waitForSelector('[data-arrow-nav="threads"]', { timeout: 15_000 })
     await press("ArrowLeft", (w) => w.row === first, "← from rest")

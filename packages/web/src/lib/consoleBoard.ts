@@ -138,6 +138,13 @@ export function setRunningExpanded(project: string, expanded: boolean): void {
   state.expanded[project] = expanded
 }
 
+/** Expand a project's running rows past RUNNING_CAP when not already expanded. */
+export function revealProjectRunning(project: string): boolean {
+  if (state.expanded[project] === true) return false
+  state.expanded[project] = true
+  return true
+}
+
 /** How many of a folded band's rows are drawn: 0 while it is collapsed. */
 export function useBandShown(band: ConsoleFoldedBand): number {
   return useSnapshot(state).shown[band]
@@ -152,6 +159,15 @@ export function toggleBand(band: ConsoleFoldedBand): void {
 /** "Show more": the band's next page. */
 export function showMoreOfBand(band: ConsoleFoldedBand): void {
   state.shown[band] += BAND_PAGE
+}
+
+/** Open a folded Console band far enough to mount `index`, remembering it as open. */
+export function revealConsoleBand(band: ConsoleFoldedBand, index: number): boolean {
+  const need = Math.ceil((index + 1) / BAND_PAGE) * BAND_PAGE
+  if (state.shown[band] >= need) return false
+  state.shown[band] = need
+  setBandFolded(REMEMBERED_AS[band], false, CONSOLE_BAND_SCOPE)
+  return true
 }
 
 // All bands are asked of the LIVE threads only (lib/boardPartition.ts): a settled thread is archived,

@@ -9,7 +9,7 @@ import { rpc } from "../api/rpc.ts"
 import { useBoardThreads, useChildThreads, warmTranscript } from "../hooks.ts"
 import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered } from "../lib/threadLabels.ts"
 import { prefs } from "../lib/prefs.ts"
-import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
+import { setBandFolded, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { subAgentProfileCell } from "../lib/subAgentProfile.ts"
 import { useThreadRename, type ThreadRename } from "../hooks/useThreadRename.ts"
 import { sectionThreads, externalThreads, orderByInteraction, partitionActive, needsAction, titleIsProvisional, SPINNING_UP_TITLE, isPinned, shelfOnly, isSnoozed, parkedAwaitingHint, sessionIndicatorKind, offersRetry, futureSnoozedUntil, lastActiveLabelAt, waitNamesPr, awaitingMonitor, prChecksRunning, restingOnSubAgents, restIsWorking, workingWithOpenQuestion, isActivelyRunning } from "../groups.ts"
@@ -50,6 +50,7 @@ import { QuestionsRow } from "./QuestionsRow.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
 import { FOCUSED_ROW } from "../lib/railControls.ts"
+import { registerSidebarRevealer } from "../lib/arrowNav.ts"
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
 // THE LEFT SIDEBAR — the thread list as a FLOATING column (no border, no fill: it floats in the
@@ -170,6 +171,35 @@ export function Sidebar() {
   const { running, rested } = useMemo(() => partitionActive(activeThreads), [activeThreads])
   // THE PANE: the marked row is the thread on screen.
   const { railRef, activeId } = usePaneMarker()
+  const doneRevealRef = useRef<((slug: string) => boolean) | null>(null)
+  const revealStateRef = useRef({ running, heldThreads, externalSessions, doneRows: done.rows, collapsed })
+  revealStateRef.current = { running, heldThreads, externalSessions, doneRows: done.rows, collapsed }
+  useEffect(() => registerSidebarRevealer((slug) => {
+    const s = revealStateRef.current
+    if (s.running.some((t) => t.id === slug)) {
+      if (!s.collapsed.running) return false
+      setBandFolded("running", false)
+      return true
+    }
+    if (s.heldThreads.some((t) => t.id === slug)) {
+      if (!s.collapsed.snoozed) return false
+      setBandFolded("snoozed", false)
+      return true
+    }
+    if (s.externalSessions.some((t) => t.id === slug)) {
+      if (!s.collapsed.external) return false
+      setBandFolded("external", false)
+      return true
+    }
+    if (s.doneRows.some((t) => t.id === slug)) {
+      if (s.collapsed.inactive) {
+        setBandFolded("inactive", false)
+        return true
+      }
+      return doneRevealRef.current?.(slug) ?? false
+    }
+    return false
+  }), [])
   // The rail's height, for the placeholder the next load draws before the board (BoardSkeleton.tsx
   // SidebarSkeleton), so the column it centers is as tall as this one. Stored only when it changed.
   useEffect(() => {
@@ -363,7 +393,7 @@ export function Sidebar() {
                 onToggle={() => toggleBandFold("inactive")}
               />
               {!collapsed.inactive && (
-                <DoneBand list={done} total={doneTotal} railRef={railRef} activeId={activeId} />
+                <DoneBand list={done} total={doneTotal} railRef={railRef} activeId={activeId} revealRef={doneRevealRef} />
               )}
             </div>
           )}
@@ -742,11 +772,13 @@ function DoneBand({
   total,
   railRef,
   activeId,
+  revealRef,
 }: {
   list: DoneList
   total: number
   railRef: RefObject<HTMLDivElement | null>
   activeId: string | null
+  revealRef?: RefObject<((slug: string) => boolean) | null>
 }) {
   const threads = list.rows
   const listRef = useRef<HTMLDivElement>(null)
@@ -762,6 +794,18 @@ function DoneBand({
     overscan: DONE_OVERSCAN,
     scrollMargin,
   })
+  const revealDataRef = useRef({ threads, virtualizer })
+  revealDataRef.current = { threads, virtualizer }
+  useEffect(() => {
+    if (!revealRef) return
+    revealRef.current = (slug: string) => {
+      const idx = revealDataRef.current.threads.findIndex((t) => t.id === slug)
+      if (idx === -1) return false
+      revealDataRef.current.virtualizer.scrollToIndex(idx, { align: "auto" })
+      return true
+    }
+    return () => { revealRef.current = null }
+  }, [revealRef])
 
   // NO DEPENDENCY ARRAY, deliberately: this has to run after every commit, because a commit is exactly
   // when the bands above may have changed height. It reads two rects and settles immediately — a state

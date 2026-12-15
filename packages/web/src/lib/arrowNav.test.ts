@@ -7,7 +7,7 @@ import { arrowAction, type ArrowState } from "./arrowNav.ts"
 // by components/arrowNav.e2e.test.ts.
 
 const at = (over: Partial<ArrowState>): ArrowState => ({
-  key: "ArrowDown", column: "threads", on: "item", empty: false, atBottom: false, folded: false, repeat: false, ...over,
+  key: "ArrowDown", column: "threads", on: "item", empty: false, atStart: false, atBottom: false, folded: false, repeat: false, ...over,
 })
 
 test("the sidebar's rows: ↑ and ↓ step, → opens, ← goes to the projects, and Enter stays the link's", () => {
@@ -42,7 +42,12 @@ test("the thread: a box and a scroller keep their keys, and only the ones that w
   const thread = (over: Partial<ArrowState>) => arrowAction(at({ column: "thread", ...over }))
   assert.deepEqual(thread({ on: "prompt-box", key: "ArrowUp", empty: true }), { kind: "to-transcript", scroll: 0 })
   assert.deepEqual(thread({ on: "prompt-box", key: "ArrowUp", empty: false }), { kind: "none" }, "a line up in the draft")
-  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowLeft", empty: true }), { kind: "none" })
+  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowLeft", empty: true, atStart: true }), { kind: "to-threads" })
+  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowLeft", empty: false, atStart: true }), { kind: "to-threads" }, "upper-left corner of a draft returns to the sidebar")
+  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowLeft", empty: false, atStart: false }), { kind: "none" }, "caret inside the draft moves left")
+  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowLeft", empty: false, atStart: true, repeat: true }), { kind: "none" }, "a held ← stops at the start of the draft")
+  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowRight", empty: true, atStart: true }), { kind: "none" })
+  assert.deepEqual(thread({ on: "prompt-box", key: "ArrowDown", empty: true, atStart: true }), { kind: "none" })
   assert.deepEqual(thread({ on: "transcript", key: "ArrowLeft" }), { kind: "to-threads" })
   assert.deepEqual(thread({ on: "transcript", key: "ArrowDown" }), { kind: "none" }, "it scrolls")
   assert.deepEqual(thread({ on: "transcript", key: "ArrowUp", atBottom: true }), { kind: "none" })

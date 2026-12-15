@@ -7,7 +7,7 @@ import { dealShownOrder, useLabelFilter, useLabelFilterControl, useLabelFiltered
 import { loadMoreDone, useDoneList, useDoneTotal, type DoneList } from "../lib/doneHistory.ts"
 import { isPinned, shelfOnly } from "../groups.ts"
 import { prefs } from "../lib/prefs.ts"
-import { toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
+import { CONSOLE_BAND_SCOPE, setBandFolded, toggleBandFold, useBandFolds } from "../lib/sidebarBands.ts"
 import { useOptimisticallySteered } from "../lib/steering.ts"
 import { useOptimisticallyArchived } from "../lib/optimisticArchive.ts"
 import { useOptimisticallyPinned } from "../lib/optimisticPin.ts"
@@ -23,6 +23,8 @@ import {
   consoleRunning,
   consoleSnoozed,
   projectBlocks,
+  revealConsoleBand,
+  revealProjectRunning,
   setRunningExpanded,
   showMoreOfBand,
   toggleBand,
@@ -38,6 +40,7 @@ import { ProjectScope } from "../lib/projectScope.tsx"
 import { STACKED_RAIL_ANCHOR_CLASS, stackedRailAnchor } from "../lib/stackedRailAnchor.ts"
 import { SIDEBAR_WIDTH_CLASS } from "../lib/boardColumns.ts"
 import { useInPaneSidebar } from "../lib/threadPane.ts"
+import { registerSidebarRevealer } from "../lib/arrowNav.ts"
 import { DispatchForm } from "./NewThreadModal.tsx"
 import { useConsoleDispatchTarget } from "./ConsoleProjectChip.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
@@ -140,6 +143,33 @@ export function ConsoleSidebar() {
   const doneTotalUnfiltered = useDoneTotal(doneBand.length, boardThreads)
   const doneTotal = filtering ? done.rows.length : doneTotalUnfiltered
   const { railRef, activeId } = usePaneMarker()
+  const revealStateRef = useRef({ pinned, runningRows, snoozed, doneRows: done.rows, blocks, group, folds })
+  revealStateRef.current = { pinned, runningRows, snoozed, doneRows: done.rows, blocks, group, folds }
+  useEffect(() => registerSidebarRevealer((slug) => {
+    const s = revealStateRef.current
+    if (s.pinned.some((t) => t.id === slug)) {
+      if (!s.folds.pinned) return false
+      setBandFolded("pinned", false, CONSOLE_BAND_SCOPE)
+      return true
+    }
+    if (s.group === "status") {
+      if (s.runningRows.some((t) => t.id === slug)) {
+        if (!s.folds.running) return false
+        setBandFolded("running", false, CONSOLE_BAND_SCOPE)
+        return true
+      }
+      const snoozedAt = s.snoozed.findIndex((t) => t.id === slug)
+      if (snoozedAt !== -1) return revealConsoleBand("snoozed", snoozedAt)
+      const doneAt = s.doneRows.findIndex((t) => t.id === slug)
+      if (doneAt !== -1) return revealConsoleBand("done", doneAt)
+      return false
+    }
+    for (const block of s.blocks) {
+      const at = block.running.findIndex((t) => t.id === slug)
+      if (at !== -1 && block.starting.length + at >= RUNNING_CAP) return revealProjectRunning(block.project)
+    }
+    return false
+  }), [])
   // The rail's height, for the placeholder the next load draws before the board (BoardSkeleton.tsx), as
   // Sidebar.tsx keeps its project's.
   useEffect(() => {

@@ -1,5 +1,7 @@
-import { consoleThreadKey, openThread, store } from "../store.ts"
+import { drawnUnderParent } from "@frizz/shared"
+import { consoleThreadKey, openThread, showQuestionsInPane, store } from "../store.ts"
 import { openInPlace } from "./router.ts"
+import { keyProject, threadKey } from "./threadKey.ts"
 import { paneKeyboardPeek } from "./threadPane.ts"
 
 // THE ARROW KEYS WALK A DESKTOP BOARD AS THREE COLUMNS (maintainer 2026-12-13). Left to right:
@@ -19,9 +21,10 @@ import { paneKeyboardPeek } from "./threadPane.ts"
 //
 // THE KEYS STAY WITH WHATEVER ALREADY OWNS THEM. A text box keeps its caret keys, a menu, a radio group or a
 // diff its own, and a focused transcript scrolls with ↑ and ↓ as any scroller does. Only the keys that would
-// do nothing there are taken: ↑ in an EMPTY prompt box climbs into the transcript, ↓ at the transcript's
-// bottom drops into the box, ↓ in an empty new-thread box drops onto the first row, and ← in the transcript
-// goes back to the sidebar. Escape in a thread's prompt box lands on its row (Composer.tsx).
+// do nothing there are taken: ↑ in an EMPTY prompt box climbs into the transcript, ← at index 0 of a thread's
+// prompt box (a fresh press, never a held key) returns to the sidebar, ↓ at the transcript's bottom drops into
+// the box, ↓ in an empty new-thread box drops onto the first row, and ← in the transcript goes back to the
+// sidebar. Escape in a thread's prompt box lands on its row (Composer.tsx).
 //
 // DESKTOP ONLY: PaneLayout (ThreadPane.tsx) calls it, and a phone has no pane, no rail and, nearly always,
 // no arrow keys.
@@ -41,6 +44,8 @@ export type ArrowState = {
   on: ArrowFocus
   /** The focused box holds no text. */
   empty: boolean
+  /** The caret in the focused box is at index 0 with no selection (its upper-left corner). */
+  atStart: boolean
   /** The transcript is scrolled to its end. */
   atBottom: boolean
   /** The pane is full screen, its sidebar put away. */
@@ -89,7 +94,12 @@ export function arrowAction(s: ArrowState): ArrowAction {
       if (s.key === "ArrowRight" && s.on === "item") return { kind: "open" }
       return NONE
     case "thread":
-      if (s.on === "prompt-box") return s.key === "ArrowUp" && s.empty ? { kind: "to-transcript", scroll: 0 } : NONE
+      if (s.on === "prompt-box") {
+        if (s.key === "ArrowUp" && s.empty) return { kind: "to-transcript", scroll: 0 }
+        // A held ← back through a draft stops at index 0; a fresh press at the start returns to the sidebar.
+        if (s.key === "ArrowLeft" && s.atStart && !s.repeat) return { kind: "to-threads" }
+        return NONE
+      }
       if (s.on === "field") return NONE
       if (s.key === "ArrowLeft") return { kind: "to-threads" }
       // A held ↓ reading to the end stops there; a fresh press goes on into the box.
@@ -141,6 +151,7 @@ function describe(active: Element | null, folded: boolean, key: ArrowKey, repeat
   const column = active && active !== document.body ? columnOf(active) : null
   let on: ArrowFocus = "other"
   let empty = false
+  let atStart = false
   let atBottom = false
   if (active instanceof HTMLElement && column) {
     if (active.hasAttribute(ITEM)) on = "item"
@@ -148,11 +159,14 @@ function describe(active: Element | null, folded: boolean, key: ArrowKey, repeat
     else if (active instanceof HTMLTextAreaElement && active.matches(PROMPT_BOX)) on = "prompt-box"
     else if (active.closest(ARROW_OWNERS)) on = "field"
     else if (active.closest(TRANSCRIPT)) on = "transcript"
-    if (active instanceof HTMLTextAreaElement) empty = active.value === ""
+    if (active instanceof HTMLTextAreaElement) {
+      empty = active.value === ""
+      atStart = active.selectionStart === 0 && active.selectionEnd === 0
+    }
     const scroller = active.closest<HTMLElement>(TRANSCRIPT)
     if (scroller) atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
   }
-  return { key, column, on, empty, atBottom, folded, repeat }
+  return { key, column, on, empty, atStart, atBottom, folded, repeat }
 }
 
 function isFolded(): boolean {
@@ -189,6 +203,7 @@ export function onArrowNavKeyUp(event: KeyboardEvent): void {
 }
 
 function run(action: ArrowAction, repeat: boolean): boolean {
+  if (action.kind !== "to-threads") cancelLanding()
   switch (action.kind) {
     case "none":
       return false
@@ -254,7 +269,12 @@ function preview(row: HTMLElement): void {
   if (row.hasAttribute(FOLD)) return
   const slug = row.closest("[data-sidebar-item]")?.getAttribute("data-sidebar-item")
   if (!slug) {
-    // A view of its own (the questions row): its link, which opens in place.
+    // A view of its own (the questions row): switch through the store so rapid ↓ taps past it never let
+    // an async router navigation to /questions arrive late and overwrite the thread the next tap opened.
+    if (row.closest("[data-questions-row]")) {
+      if (!store.paneQuestions || store.paneSlug !== null) showQuestionsInPane()
+      return
+    }
     if (!row.hasAttribute("aria-current")) row.click()
     return
   }
@@ -264,7 +284,7 @@ function preview(row: HTMLElement): void {
   if (store.board?.threads.find((t) => t.id === key)?.runtime === "none") return
   // WALKING THE ROWS IS BROWSING, NOT OPENING: each step takes over the history entry of the one before, so
   // Back leaves the walk in one step rather than retracing every row it passed.
-  if (store.paneSlug !== null) openInPlace(key)
+  if (store.paneSlug !== null || store.paneQuestions) openInPlace(key)
   openThread(key)
 }
 
@@ -316,6 +336,55 @@ function toTranscript(scroll: 0 | 1 | -1): boolean {
   return true
 }
 
+type RowRevealer = (slug: string) => boolean
+let revealer: RowRevealer | null = null
+let landingFrame = 0
+
+/**
+ * Registered by the mounted sidebar (`Sidebar.tsx` / `ConsoleSidebar.tsx`) so returning from a thread whose
+ * band is folded, paged, or virtualized off-screen can unfold or scroll its row into the DOM before focus
+ * lands on it. Returns true when it changed state or scrolled toward mounting the row.
+ */
+export function registerSidebarRevealer(fn: RowRevealer): () => void {
+  revealer = fn
+  return () => {
+    if (revealer === fn) revealer = null
+  }
+}
+
+function cancelLanding(): void {
+  if (landingFrame) {
+    cancelAnimationFrame(landingFrame)
+    landingFrame = 0
+  }
+}
+
+/** The sidebar row id representing `slug`: `slug` itself, or its parent when drawn under it as a child. */
+function sidebarSlugFor(slug: string): string {
+  const t = store.board?.threads.find((x) => x.id === slug)
+  if (!t?.parentSlug || !drawnUnderParent(t)) return slug
+  const project = keyProject(slug)
+  return project ? threadKey(project, t.parentSlug) : t.parentSlug
+}
+
+/** The mounted sidebar item for what the pane shows right now (thread row or Questions row). */
+function openSidebarRow(list: readonly HTMLElement[]): HTMLElement | undefined {
+  const current = currentItem(list)
+  if (current) return current
+  const slug = store.paneSlug
+  if (!slug) return undefined
+  const target = sidebarSlugFor(slug)
+  return list.find((el) => el.closest("[data-sidebar-item]")?.getAttribute("data-sidebar-item") === target)
+}
+
+/** Focus a row without navigating away when an open thread has no row in this sidebar view. */
+function focusFallbackRow(list: readonly HTMLElement[]): boolean {
+  const row = list.find((el) => el.closest("[data-sidebar-item]") !== null) ?? list[0]
+  if (!row) return false
+  focusOnly(row)
+  return true
+}
+
 /**
  * Put the focus on the sidebar's open row, or its first where none is open. Full screen the sidebar slides in
  * over the thread first, as the pointer at the window's edge brings it (ThreadPane.tsx), and stays while it
@@ -324,22 +393,60 @@ function toTranscript(scroll: 0 | 1 | -1): boolean {
 export function toThreads(): boolean {
   const column = columnEl("threads")
   if (!column) return false
+  cancelLanding()
   if (column.closest("[inert]")) {
     paneKeyboardPeek.open = true
     let frames = 30
-    requestAnimationFrame(function land() {
+    landingFrame = requestAnimationFrame(function land() {
+      landingFrame = 0
       if (!column.closest("[inert]")) landOnRow()
-      else if (--frames > 0) requestAnimationFrame(land)
+      else if (--frames > 0) landingFrame = requestAnimationFrame(land)
     })
     return true
   }
   return landOnRow()
 }
 
-/** Arrive in the sidebar: on the open row, or on the first, which then opens, as any row the arrows reach does. */
+/**
+ * Arrive in the sidebar: on the open row (unfolding or scrolling its band first when hidden), or on the first
+ * row when nothing is open in the pane, which then opens as any row the arrows reach does. Leaving an open
+ * thread never calls `preview` on a fallback row, so it can never navigate away to Questions or another thread.
+ */
 function landOnRow(): boolean {
+  cancelLanding()
   const list = items("threads")
-  const row = currentItem(list) ?? list[0]
+  const open = openSidebarRow(list)
+  if (open) {
+    focusOnly(open)
+    return true
+  }
+  const slug = store.paneSlug
+  if (slug) {
+    const target = sidebarSlugFor(slug)
+    if (revealer?.(target)) {
+      let frames = 20
+      landingFrame = requestAnimationFrame(function wait() {
+        landingFrame = 0
+        if (store.paneSlug !== slug) return
+        const fresh = items("threads")
+        const hit = openSidebarRow(fresh)
+        if (hit) {
+          focusOnly(hit)
+          return
+        }
+        // A folded Done band mounts DoneBand on the first frame and scrolls its virtualizer on the next.
+        if (--frames > 0) {
+          revealer?.(target)
+          landingFrame = requestAnimationFrame(wait)
+          return
+        }
+        focusFallbackRow(fresh)
+      })
+      return true
+    }
+    return focusFallbackRow(list)
+  }
+  const row = list[0]
   if (!row) return false
   focusOnly(row)
   preview(row)
