@@ -12,7 +12,7 @@ import { adoptSessionState, liveSessions, loadSessionState, remoteDevicesLine, s
 import { qrAreaOf, renderQrLines } from "@frizz/server/qr";
 import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
-import { createAccessPane, type AccessPane } from "./access-pane.ts";
+import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
 import { registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
@@ -891,7 +891,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
 
   // "Press L for a fresh link" — the only way to reissue without restarting. Null when stdout is not
   // a terminal, which leaves the plain records path untouched.
-  accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink() });
+  accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink(), onUnavailable: () => activityReadout?.notice("failed", "Link", NO_LINK_NOTICE) });
   // R: the server's menu, or this launcher's own for a server that does not draw one (remote-menu.ts).
   const remotePane = createRemoteMenu({
     port,

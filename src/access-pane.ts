@@ -20,11 +20,16 @@ export interface AccessLink {
 }
 
 export interface AccessPaneOptions {
-  /** Mint a fresh single-use link. Null when the board has no public origin, which disables the pane. */
+  /** Mint a fresh single-use link. Null when the board has no address to link to: none was set up, or the relay gave it to another key. */
   issue: () => AccessLink | null;
+  /** L was pressed and there was no link to show. Without an answer the key looks broken. */
+  onUnavailable?: () => void;
   output?: NodeJS.WriteStream;
   now?: () => number;
 }
+
+/** What L answers with when there is no link: true of a board never set up and of one whose name was lost. */
+export const NO_LINK_NOTICE = "a phone has no address to reach this board at · press R to set one up";
 
 export const ALT_SCREEN_ON = "\x1b[?1049h";
 export const ALT_SCREEN_OFF = "\x1b[?1049l";
@@ -115,8 +120,11 @@ export function createAccessPane(options: AccessPaneOptions): AccessPane {
   return {
     open() {
       const link = options.issue();
-      // No public origin means nothing to show. Say so rather than flashing an empty pane.
-      if (!link) return false;
+      // No address means nothing to show. Say so rather than flashing an empty pane.
+      if (!link) {
+        options.onUnavailable?.();
+        return false;
+      }
       shown = link;
       consumed = false;
       open = true;
@@ -136,7 +144,10 @@ export function createAccessPane(options: AccessPaneOptions): AccessPane {
         const link = options.issue();
         // The origin can drop while the pane is up (the R pane clearing the remote setup); with
         // nothing left to mint, close rather than keep showing a link that no longer works.
-        if (!link) return "close";
+        if (!link) {
+          options.onUnavailable?.();
+          return "close";
+        }
         shown = link;
         consumed = false;
         paint();

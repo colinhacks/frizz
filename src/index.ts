@@ -5,7 +5,7 @@ import { claudeRetentionWarning, claudeTranscriptRetention, claudeUserSettingsFi
 import { qrAreaOf, renderQrLines } from "@frizz/server/qr";
 import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
-import { createAccessPane, type AccessPane } from "./access-pane.ts";
+import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { describeReopened, readRemoteLink } from "./reopened.ts";
@@ -585,7 +585,7 @@ async function runSupervisor(
       console.error(`frizz: the saved remote setup could not start: ${message}`);
     }
     {
-      accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink() });
+      accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink(), onUnavailable: () => activityReadout?.notice("failed", "Link", NO_LINK_NOTICE) });
       // R: the server's menu, or this launcher's own for a server that does not draw one (remote-menu.ts).
       const remotePane = createRemoteMenu({
         port,
