@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseCliArgs } from "./launcher.ts";
 import {
   carriedEnvironment,
   installService,
   launchAgentPlist,
   registryServiceProgram,
+  sourceServiceProgram,
   stableNodePath,
   stablePath,
   systemdUnit,
@@ -275,6 +277,47 @@ test("the shell the service runs execs the launcher npx resolved, with the servi
     const broken = join(dir, "npx");
     writeFileSync(broken, "#!/bin/sh\nexit 7\n");
     assert.throws(() => execFileSync(program[0]!, [...program.slice(1), "--no-app"], { stdio: "ignore" }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a source checkout's service on macOS is node running the shim, so macOS asks for folders in node's name", { skip: process.platform === "win32" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-service-shim-"));
+  try {
+    writeFileSync(join(dir, "frizz-dev"), "#!/bin/sh\n", { mode: 0o755 });
+    const env = { PATH: dir };
+    const [envBin, node, host, shim, ...rest] = sourceServiceProgram(env, "darwin");
+    assert.deepEqual([envBin, node, shim, rest], ["/usr/bin/env", "node", join(dir, "frizz-dev"), []]);
+    assert.equal(host, fileURLToPath(new URL("./service-host.mjs", import.meta.url)));
+    // The prompts are macOS's alone: elsewhere the service runs the shim itself, with no process between.
+    assert.deepEqual(sourceServiceProgram(env, "linux"), [join(dir, "frizz-dev")]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the service host stays the main process, passes a stop on to the launcher, and exits as the launcher did", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-service-host-"));
+  const host = fileURLToPath(new URL("./service-host.mjs", import.meta.url));
+  const run = (script: string, signal?: NodeJS.Signals) => new Promise<{ code: number | null; signal: NodeJS.Signals | null; out: string }>((resolve) => {
+    const launcher = join(dir, "launcher");
+    writeFileSync(launcher, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const child = spawn(process.execPath, [host, launcher, "--no-app"], { stdio: ["ignore", "pipe", "inherit"] });
+    let out = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      out += chunk;
+      if (signal && out.includes("ready")) child.kill(signal);
+    });
+    child.on("exit", (code, exitSignal) => resolve({ code, signal: exitSignal, out }));
+  });
+  try {
+    // A stop reaches the launcher, which drains and exits 0: a clean stop launchd leaves alone.
+    const stopped = await run(`trap 'echo drained; exit 0' TERM; echo "ready $1"; while :; do sleep 0.05; done`, "SIGTERM");
+    assert.deepEqual(stopped, { code: 0, signal: null, out: "ready --no-app\ndrained\n" });
+    // A crash keeps its code, and a launcher killed by a signal ends the host by that signal, so both restart.
+    assert.equal((await run("exit 3")).code, 3);
+    assert.equal((await run("kill -KILL $$")).signal, "SIGKILL");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
@@ -141,12 +142,17 @@ function shellQuote(value: string): string {
   return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replace(/'/gu, `'\\''`)}'`;
 }
 
-/** What the service runs for a source checkout: the `frizz-dev` shim that started this launcher. */
-export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env): string[] {
+/**
+ * What the service runs for a source checkout: the `frizz-dev` shim that started this launcher. On macOS
+ * node runs it, through `service-host.mjs`, so the folder prompts an agent causes name a signed program
+ * rather than nub (the file says why). The node is the one on the service's PATH, which nub needs anyway.
+ */
+export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
   const command = env.FRIZZ_SOURCE_COMMAND ?? "frizz-dev";
   const shim = findOnPath(command, env);
   if (!shim) throw new Error(`could not find ${command} on PATH to run as a service`);
-  return [shim];
+  if (platform !== "darwin") return [shim];
+  return ["/usr/bin/env", "node", fileURLToPath(new URL("./service-host.mjs", import.meta.url)), shim];
 }
 
 /** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. A `--port`
