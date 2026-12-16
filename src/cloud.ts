@@ -592,8 +592,6 @@ export async function startRelay(
   const origin = `https://${config.hostname}`;
   // `since` moves only when the answer does, so an outage of a thousand failed retries keeps its start.
   let link = { connected: false, since: Date.now() };
-  // `displaced` is the last word only when the connection stopped for good; otherwise a retry follows it.
-  let gaveUp: true | undefined;
   const moved = (connected: boolean) => {
     if (link.connected !== connected) link = { connected, since: Date.now() };
   };
@@ -608,13 +606,12 @@ export async function startRelay(
     onStatus: (status, detail) => {
       // `displaced` says why; the `disconnected` beside it is what says the connection is down.
       if (status !== "displaced") moved(status === "connected");
-      gaveUp = status === "displaced" || undefined;
       if (status === "connected") onStatus?.(`connected to the Frizz relay for ${config.hostname}`);
       else if (status === "retrying") onStatus?.(`relay: ${detail ?? "reconnecting"}`);
       else if (status === "displaced") (onWarning ?? onStatus)?.(`${config.hostname}: ${detail}`);
     },
   });
-  return { stop: () => connection.stop(), link: () => ({ ...link, ...(gaveUp && !link.connected ? { gaveUp } : {}) }) };
+  return { stop: () => connection.stop(), link: () => ({ ...link, ...(connection.gaveUp ? { gaveUp: true as const } : {}) }) };
 }
 
 /**

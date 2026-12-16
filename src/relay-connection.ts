@@ -151,6 +151,8 @@ export async function signRelayHandshake(name: string, identity: ClaimIdentity, 
 export interface RelayConnection {
   stop(): void;
   readonly connected: boolean;
+  /** The name belongs to another key, so nothing is dialing any more. `displaced` alone does not say this: a retry can follow it. */
+  readonly gaveUp: boolean;
 }
 
 export function connectRelay(options: RelayConnectionOptions): RelayConnection {
@@ -190,6 +192,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
   const requests = new Map<string, RelayedRequest>();
   let attempt = 0;
   let stopped = false;
+  let gaveUp = false;
   let retryHandle: unknown;
   let keepaliveHandle: unknown;
   /** The deadline for the ping in flight. See RELAY_PONG_DEADLINE_MS. */
@@ -453,6 +456,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       }
       const stop = () => {
         stopped = true;
+        gaveUp = true;
         options.onStatus?.("displaced", message);
         try {
           socket?.close();
@@ -540,6 +544,9 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       nested.clear();
       cancelRequests();
       socket = null;
+    },
+    get gaveUp() {
+      return gaveUp;
     },
     get connected() {
       return socket !== null;

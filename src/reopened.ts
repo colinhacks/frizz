@@ -49,7 +49,7 @@ export function describeReopened(remote: RemoteLink | undefined, command: string
   return {
     address: `https://${remote.hostname}/`,
     ...(remote.gaveUp
-      ? { warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Press R in the terminal running Frizz to set up an address again.` }
+      ? { warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Run ${command} stop, start it again in this terminal and press R to set up an address.` }
       : down >= OFFLINE_WORTH_SAYING_MS
       ? { warning: `A phone cannot reach this board: its connection to ${remote.hostname} has been down for ${downFor(down)}. Frizz keeps retrying, so check this machine's internet connection or VPN.` }
       : {}),
