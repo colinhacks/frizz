@@ -15,7 +15,12 @@
 import { spawn } from "node:child_process";
 
 const [command, ...args] = process.argv.slice(2);
-const child = spawn(command, args, { stdio: "inherit" });
+// The launcher is held at a `read` until the guard below exists, so it never runs unguarded. A host killed
+// before letting it go closes the pipe, and the held shell exits instead of starting it.
+const child = spawn("/bin/sh", ["-c", 'read -r _ || exit 0; exec "$@"', "frizz-service-host", command, ...args], {
+  stdio: ["pipe", "inherit", "inherit"],
+});
+child.stdin.on("error", () => undefined);
 
 // launchd signals only this process (the agent abandons its process group), so a stop reaches the launcher
 // through here.
@@ -32,6 +37,7 @@ const guard = child.pid === undefined ? undefined : spawn(
   ["-c", 'trap "" HUP INT TERM; read -r _; kill -TERM "$0" 2>/dev/null', String(child.pid)],
   { stdio: ["pipe", "ignore", "ignore"] },
 );
+child.stdin.end("\n");
 
 child.on("error", (error) => {
   console.error(`frizz: could not start ${command}: ${error.message}`);

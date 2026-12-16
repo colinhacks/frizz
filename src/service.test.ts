@@ -309,7 +309,7 @@ test("the service host stays the main process, passes a stop on to the launcher,
   const host = fileURLToPath(new URL("./service-host.mjs", import.meta.url));
   const run = (script: string, signal?: NodeJS.Signals) => new Promise<{ code: number | null; signal: NodeJS.Signals | null; out: string }>((resolve) => {
     const launcher = join(dir, "launcher");
-    writeFileSync(launcher, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    writeFileSync(launcher, `#!/bin/sh\necho $$ >> "${join(dir, "pids")}"\n${script}\n`, { mode: 0o755 });
     const child = spawn(process.execPath, [host, launcher, "--no-app"], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";
     child.stdout.on("data", (chunk: Buffer) => {
@@ -332,6 +332,9 @@ test("the service host stays the main process, passes a stop on to the launcher,
     for (let tries = 0; tries < 60 && !existsSync(left); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
     assert.equal(readFileSync(left, "utf8"), "drained\n");
   } finally {
+    // A launcher the host failed to stop would hold the runner's stdout open, so the suite could never end.
+    const pids = existsSync(join(dir, "pids")) ? readFileSync(join(dir, "pids"), "utf8").split("\n").filter(Boolean) : [];
+    for (const pid of pids) try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
     rmSync(dir, { recursive: true, force: true });
   }
 });
