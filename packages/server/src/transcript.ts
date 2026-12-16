@@ -34,6 +34,8 @@ import {
   type ThreadFiles,
   type TranscriptTodo,
   type TranscriptToolCall,
+  COMPACT_COMMAND,
+  LOCAL_COMMAND_RECEIPT,
 } from "@frizz/shared"
 import { projectTranscriptSessionPeers, type SessionPeerThread } from "./session-peer.ts"
 import type { Project } from "./project.ts"
@@ -469,8 +471,6 @@ export function coalescedQueuedKeys(deliveredText: string, pendingKeys: Iterable
 // exactly. 83 such deliveries in the corpus.
 const COMMAND_NAME_RE = /<command-name>([\s\S]*?)<\/command-name>/
 const COMMAND_ARGS_RE = /<command-args>([\s\S]*?)<\/command-args>/
-// A local command's output record, anchored at both ends like the fold's own copy in tailer.ts.
-const LOCAL_COMMAND_RECEIPT = /^<local-command-(stdout|stderr)>[\s\S]*<\/local-command-\1>$/
 export function commandEnvelopeQueuedKey(deliveredText: string): string | undefined {
   const name = COMMAND_NAME_RE.exec(deliveredText)?.[1]?.trim()
   if (!name) return undefined
@@ -922,9 +922,9 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
     if (rec.type === "queue-operation") {
       const op = typeof rec.operation === "string" ? rec.operation : ""
       const content = typeof rec.content === "string" ? normalizeNewlines(rec.content) : ""
-      if (op === "enqueue" && content.trim() && isSubagentHandback(content)) {
+      if (op === "enqueue" && (isSubagentHandback(content) || content.trim() === COMPACT_COMMAND)) {
         // Registered for matching, never drawn (see `unseenQueued`): the <task-notification> beside it
-        // draws the child's finish.
+        // draws the child's finish, and the compact_boundary divider draws a compaction.
         const m: TranscriptMessage = { sourceId, role: "user", text: content, tools: [], parts: [], at: thisTs, queued: true }
         unseenQueued.add(m)
         queuedPending.push({ key: content, message: m })
@@ -1205,7 +1205,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
         // raw `<command-name>` markup underneath a permanently-gray "/effort".
         const commandKey = commandEnvelopeQueuedKey(text)
         if (commandKey !== undefined && resolveQueued(commandKey)) {
-          compactCommandOpen = commandKey === "/compact"
+          compactCommandOpen = commandKey === COMPACT_COMMAND
           lastAssistantId = null
           return
         }
@@ -1225,7 +1225,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
         // bracket, so both drew a raw-markup bubble attributed to the human for nothing. The receipt is
         // dropped only straight after a `/compact` envelope: another local command's output is its own
         // answer and not this projection's to hide.
-        if (commandEnvelopeQueuedKey(text) === "/compact") {
+        if (commandEnvelopeQueuedKey(text) === COMPACT_COMMAND) {
           compactCommandOpen = true
           lastAssistantId = null
           return

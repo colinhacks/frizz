@@ -6337,9 +6337,9 @@ export const Settings = z.object({
   autoCompactWindow: z.number().int().positive().optional(),
   // The prompt-cache tier a NEW Claude worker writes to. "auto" leaves the CLI's own choice (1h on a
   // subscription); "5m" and "1h" reach the worker as CLAUDE_CODE_PROMPT_CACHE_TTL (and the sub-agent
-  // twin). The 1h tier bills a cache write at 2x input against 1.25x for 5m; on 2026-09-03 cache
-  // writes were 51% of a day's spend while the entries were invalidated every 15–30 minutes anyway
-  // (see claudePromptCacheEnv). Optional so an old blob parses; defaultSettings pins "auto".
+  // twin). The 1h tier bills a cache write at 2x input against 1.25x for 5m and is still the cheaper one
+  // for a thread that rests between turns (measured: see claudePromptCacheEnv). Optional so an old blob
+  // parses; defaultSettings pins "auto".
   promptCacheTtl: z.enum(["auto", "5m", "1h"]).optional(),
   // The context window a NEW Codex thread runs with, in tokens. Codex's own default is the model's
   // stock window (272K on GPT-5.6), but the catalogue also carries a larger `max_context_window` (872K
@@ -8782,12 +8782,25 @@ export function parseThreadMessage(text: string): (ThreadMessageSender & { body:
 // the list still owing it, and a tick sent with nothing typed retired the questions asked beside the
 // steps. It is typing when something is typed under it. A report of every step done still settles the
 // handoff it answers, as settling a question does (board handoffStands, FoldState.stepsDoneAt).
+//
+// A COMPACTION is the fourth (2026-12-16). Claude Code takes `/compact` as a message: it queues the bare
+// command, and records its envelope and its output as user turns. It says nothing to the worker, and while
+// it counted as typing, "Compact now" faded every open question on the thread.
 /** What Retry and "Continue now" send (web lib/retrySession.ts and ChatView's LimitPauseCard post this constant). */
 export const RETRY_FOLLOW_UP = "Continue exactly where you left off."
 
+/** The command that makes Claude Code summarize a conversation in place. */
+export const COMPACT_COMMAND = "/compact"
+/** A local command's own output, anchored at both ends. */
+export const LOCAL_COMMAND_RECEIPT = /^<local-command-(stdout|stderr)>[\s\S]*<\/local-command-\1>$/
+const isCompactionRecord = (text: string) =>
+  text === COMPACT_COMMAND ||
+  LOCAL_COMMAND_RECEIPT.test(text) ||
+  (/^<command-(name|message)>/.test(text) && text.includes(`<command-name>${COMPACT_COMMAND}</command-name>`) && /<command-args>\s*<\/command-args>$/.test(text))
+
 /** Is this ONE message — a single delivery, as it was queued or sent — the human's own typed words? */
 export function isHumanTypedMessage(text: string): boolean {
-  if (!text.trim()) return false
+  if (!text.trim() || isCompactionRecord(text.trim())) return false
   if (isInjectedNoise(text) || isInterruptMarker(text) || isWakeDelivery(text)) return false
   if (parseThreadMessage(text) || parseCrossSessionMessage(text) || parseAgentMessage(text)) return false
   const own = stripHumanGapNote(text).trim()

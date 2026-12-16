@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
 import { carriesNetworkResumeWake } from "@frizz/shared"
-import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker } from "@frizz/shared"
+import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -1873,7 +1873,6 @@ export function isRealUserMessage(content: unknown): boolean {
 // tag is still a prompt. The CLI also writes some local-command output as a `system`/`local_command`
 // record instead — on 2.1.283 a `/compact` with nothing to summarize answers "Not enough messages to
 // compact." that way — and applyRecord treats that receipt as ending the command too.
-const LOCAL_COMMAND_RECEIPT = /^<local-command-(stdout|stderr)>[\s\S]*<\/local-command-\1>$/
 function isLocalCommandReceipt(content: unknown): boolean {
   return LOCAL_COMMAND_RECEIPT.test(userMessageText(content).trim())
 }
@@ -1898,6 +1897,21 @@ function noteQueuedMessage(state: FoldState, rec: Record): void {
   state.restFromAt = rec.timestamp
   state.restFromRecord = undefined
   state.queuedHumanTexts = [...(state.queuedHumanTexts ?? []), rec.content].slice(-QUEUED_HUMAN_TEXTS_MAX)
+}
+
+// A `/compact` taken at rest is work, and the queue's record is the only one Claude Code writes until the
+// summary is back: 80s at the median over 999 compactions (2026-12-16). Read as rest, that minute kept the
+// thread in the queue and let the hibernation sweep, which looks for exactly this thread, retire the worker
+// under it. So the command opens a turn as any prompt does, and its receipt ends it (isLocalCommandReceipt;
+// a compaction that fails leaves one too). One sent mid-turn opens nothing: that turn is already running.
+function noteCompactionStart(state: TailState, rec: Record): void {
+  if ((rec as { operation?: unknown }).operation !== "enqueue" || typeof rec.content !== "string" || rec.content.trim() !== COMPACT_COMMAND || typeof rec.timestamp !== "string") return
+  if (computeTurn(state, Date.parse(rec.timestamp)) !== "idle") return
+  state.lastKind = "user"
+  state.lastStopReason = undefined
+  state.interrupted = undefined
+  state.localCommandDone = undefined
+  state.lastActivityAt = rec.timestamp
 }
 
 /** Was this human-typed message already counted when it was queued? True for one queued message, or for
@@ -3420,7 +3434,10 @@ export function applyRecord(state: TailState, rec: Record): void {
   // all other types (attachment, queue-operation, last-prompt, mode,
   // bridge-session, file-history-snapshot, system) are sidecar metadata — ignored for turn state.
   // …but a message QUEUED behind a running turn is the human typing, at the instant they typed it.
-  if (type === "queue-operation") noteQueuedMessage(state, rec)
+  if (type === "queue-operation") {
+    noteQueuedMessage(state, rec)
+    noteCompactionStart(state, rec)
+  }
   // …and a message that left the queue MID-TURN reaches the model as this attachment and nothing else:
   // no user record follows it, so `lastUserAt` stays where it was (FoldState.lastMidTurnDeliveryAt).
   if (type === "attachment" && typeof rec.timestamp === "string" && isPromptDeliveryAttachment(rec.attachment)) {

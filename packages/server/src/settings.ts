@@ -101,8 +101,8 @@ export const defaultSettings = (): Settings => ({
   // 500K tokens: half the 1M window every Claude worker is dispatched with. See the schema for why a
   // worker left to compact at 1M is the biggest single reason a Frizz thread out-spends the TUI.
   autoCompactWindow: 500_000,
-  // "auto" = the CLI's own tier (1h on a subscription). See the schema and claudePromptCacheEnv for
-  // when "5m" is the cheaper choice.
+  // "auto" = the CLI's own tier (1h on a subscription), the cheaper one for a thread: see
+  // claudePromptCacheEnv for the measurement.
   promptCacheTtl: "auto",
   // Unset = codex's own window for the model (272K on GPT-5.6). The schema and codexContextWindowConfig
   // explain the 872K ceiling a larger value is clamped to.

@@ -170,7 +170,9 @@ test("computeTurn: a manual /compact comes to rest once its local-command receip
     { type: "ai-title", aiTitle: "Acknowledge system setup", sessionId: "sid" },
     { type: "atis-latch", atis: "", sessionId: "sid" },
   ]
-  for (const rec of records) applyRecord(s, rec as Parameters<typeof applyRecord>[1])
+  for (const rec of records.slice(0, 3)) applyRecord(s, rec as Parameters<typeof applyRecord>[1])
+  assert.equal(computeTurn(s, Date.parse("2026-09-25T20:16:00.000Z")), "in-flight", "the summary takes a minute or more, and the queue's record is all there is until it lands")
+  for (const rec of records.slice(3)) applyRecord(s, rec as Parameters<typeof applyRecord>[1])
   const receiptAt = Date.parse("2026-09-25T20:14:55.057Z")
   assert.equal(s.lastCompactionAt, "2026-09-25T20:14:54.580Z", "the compaction clock still starts")
   // The same 5s silence an interrupt receipt gets, for the same reason: a message queued behind the
@@ -209,6 +211,22 @@ test("computeTurn: a /compact answered by a system local_command record comes to
   const receiptAt = Date.parse("2026-09-26T20:49:47.200Z")
   assert.equal(computeTurn(s, receiptAt + 1_000), "in-flight", "the same 5s silence a user-shaped receipt gets")
   assert.equal(computeTurn(s, receiptAt + 6_000), "idle")
+})
+
+// The CONTROL: any other message queued at rest opens its turn with its own user record, and a `/compact`
+// queued behind a running turn leaves that turn's end to the turn.
+test("computeTurn: only a /compact taken at rest opens a turn from the queue", () => {
+  const queue = (content: string) => ({ type: "queue-operation", operation: "enqueue", timestamp: "2026-12-16T12:00:00.000Z", content }) as Parameters<typeof applyRecord>[1]
+  const later = Date.parse("2026-12-16T12:01:00.000Z")
+  const rested = newTailState("t", "sid", "/x")
+  applyRecord(rested, { type: "assistant", timestamp: "2026-12-16T10:00:00.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: "READY" }] } })
+  applyRecord(rested, queue("carry on"))
+  assert.equal(computeTurn(rested, later), "idle")
+  const working = newTailState("t", "sid", "/x")
+  applyRecord(working, { type: "assistant", timestamp: "2026-12-16T11:59:00.000Z", message: { stop_reason: "tool_use", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] } })
+  applyRecord(working, queue("/compact"))
+  applyRecord(working, { type: "assistant", timestamp: "2026-12-16T12:00:30.000Z", message: { stop_reason: "end_turn", content: [{ type: "text", text: "READY" }] } })
+  assert.equal(computeTurn(working, later), "idle")
 })
 
 // The CONTROL: an AUTOMATIC compaction runs inside a live turn — the model resumes from the summary and

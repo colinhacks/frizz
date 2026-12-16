@@ -2719,6 +2719,28 @@ test("a manual /compact renders only its divider — no envelope bubble, no stdo
   ])
 })
 
+// Claude Code 2.1.350 also queues the command before it runs it, and a message sent behind one waits in the
+// same queue. The command was drawn as a bubble of the human's, which folded away every sign-off above it.
+test("a queued /compact is never drawn, and the message waiting behind it is", () => {
+  const raw = [
+    JSON.stringify({ type: "assistant", timestamp: "2026-12-16T10:00:00.000Z", message: { id: "m1", content: [{ type: "text", text: "READY" }] } }),
+    JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: "2026-12-16T12:00:00.000Z", content: "/compact" }),
+    JSON.stringify({ type: "queue-operation", operation: "dequeue", timestamp: "2026-12-16T12:00:00.000Z" }),
+    JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: "2026-12-16T12:00:00.001Z", content: "the release went out" }),
+  ]
+  const draw = (lines: string[]) => projectClaudeTranscript(lines.join("\n")).map((m) => `${m.role}${m.queued ? "/queued" : ""}:${m.text}`)
+  assert.deepEqual(draw(raw), ["assistant:READY", "user/queued:the release went out"], "while it runs")
+  assert.deepEqual(draw([
+    ...raw,
+    JSON.stringify({ type: "system", subtype: "compact_boundary", content: "Conversation compacted", compactMetadata: { trigger: "manual", preTokens: 400573, postTokens: 4390 }, timestamp: "2026-12-16T12:01:00.000Z" }),
+    JSON.stringify({ type: "user", isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: "2026-12-16T12:01:00.000Z", message: { role: "user", content: "This session is being continued from a previous conversation that ran out of context.\n\nSummary: …" } }),
+    JSON.stringify({ type: "user", timestamp: "2026-12-16T12:00:00.010Z", message: { role: "user", content: "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>" } }),
+    JSON.stringify({ type: "user", timestamp: "2026-12-16T12:01:00.100Z", message: { role: "user", content: "<local-command-stdout>Compacted </local-command-stdout>" } }),
+    JSON.stringify({ type: "queue-operation", operation: "dequeue", timestamp: "2026-12-16T12:01:00.200Z" }),
+    JSON.stringify({ type: "user", timestamp: "2026-12-16T12:01:00.210Z", message: { role: "user", content: "the release went out" } }),
+  ]), ["assistant:READY", "assistant:Context compacted", "user:the release went out"])
+})
+
 // A `/compact` with nothing to summarize is answered by a system record and leaves no boundary, so its
 // answer is the one trace of the click — a meta line, never a human bubble.
 test("a declined /compact renders Claude's answer as a meta line", () => {
