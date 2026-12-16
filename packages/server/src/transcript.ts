@@ -1171,8 +1171,8 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
       // Harness/orchestrator injections that arrive as ordinary user records (task-notifications,
       // system reminders, frizz pulses) are ALSO not the human's words — drop them from the chat.
       if (text && isAllInjectedNoise(text)) {
-        // A hand-back delivered as a plain record still resolves its enqueue, which is never drawn.
-        if (isSubagentHandback(text)) resolveQueued(text)
+        // Hand-backs delivered as a plain record, one or a run, still resolve their enqueues (never drawn).
+        if (isSubagentHandback(text)) for (const key of coalescedQueuedKeys(text, unresolvedQueuedKeys())) resolveQueued(key)
         return
       }
       // …and so is the runtime's own interrupt receipt (see isInterruptMarker). Dropped BEFORE the

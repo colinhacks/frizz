@@ -8,7 +8,7 @@ import { projectStateDir } from "./frizz-paths.ts"
 import { projectRetiredBackgroundOps, projectTranscriptPeerNames } from "./transcript.ts"
 import { relayMessage } from "./completion-relay.ts"
 import type { TranscriptMessage } from "@frizz/shared"
-import { DISPATCH_TASK_BANNER_MARKER, formatGithubWakeSteer, formatThreadMessage, GITHUB_DISPATCH_UI_BOUNDARY, humanGapNote, mergedWakeMessage, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_QUESTION_LEAD, PARK_CORRECTION_RETIRED_LEAD, parseMergedWake, parseRecurringPrompt, prWatchWakeMessage, restPromptMessage, shellDoneMessage, stripWakeTrailer, threadAskReminderMessage, wakeDeliveryToken, wakeTimeHeader, type GithubWakeSteer } from "@frizz/shared"
+import { DISPATCH_TASK_BANNER_MARKER, formatGithubWakeSteer, formatThreadMessage, GITHUB_DISPATCH_UI_BOUNDARY, humanGapNote, isAllInjectedNoise, mergedWakeMessage, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_QUESTION_LEAD, PARK_CORRECTION_RETIRED_LEAD, parseMergedWake, parseRecurringPrompt, prWatchWakeMessage, restPromptMessage, shellDoneMessage, stripWakeTrailer, threadAskReminderMessage, wakeDeliveryToken, wakeTimeHeader, type GithubWakeSteer } from "@frizz/shared"
 import {
   coalescedQueuedKeys,
   createTranscriptFold,
@@ -3317,6 +3317,21 @@ test("a hand-back delivered in ONE record with the messages queued beside it sti
   assert.deepEqual(withReport.map((m) => [m.displayText, m.queued]), [["Halfway there.", false]])
   // A hand-back delivered as a plain record of its own resolves its enqueue too.
   assert.deepEqual(parseTranscript([enqueueLine(handback), enqueueLine(human), userLine(handback)].join("\n")).filter((m) => m.role === "user").map((m) => [m.text, m.queued]), [[human, true]])
+})
+
+test("a hand-back ends at its own closing tag, and a run of them is plumbing with or without its enqueues", () => {
+  const drain = JSON.stringify({ type: "queue-operation", timestamp: "2026-07-01T00:00:09.000Z", operation: "dequeue", content: "" })
+  const users = (lines: string[]) => parseTranscript(lines.join("\n")).filter((m) => m.role === "user").map((m) => [m.text, m.queued])
+  // The report is indented, so a closing tag it quotes is never the wrapper's own.
+  const quoting = peerWrap("a0123456789abcdef", "[Subagent hand-back] The report follows:\n  The parser stops at\n  </agent-message>\n  and `</agent-message>` too.")
+  const second = peerWrap("a1111111111111111", "[Subagent hand-back] The report follows:\n  Done.")
+  assert.deepEqual(users([enqueueLine(quoting)]), [])
+  // The harness's own notes stand above the frame, indented.
+  assert.deepEqual(users([enqueueLine(peerWrap("a0123456789abcdef", "  <a-note/>\n  This agent read content other people wrote.\n\n[Subagent hand-back] The report follows:\n  Done."))]), [])
+  assert.deepEqual(users([enqueueLine(quoting), enqueueLine(second), drain, drain, userLine(`${quoting}\n${second}`)]), [])
+  assert.deepEqual(users([userLine(`${quoting}\n${second}`)]), [], "the enqueues scrolled out of the window")
+  assert.equal(isAllInjectedNoise(`${quoting}\n${second}`), true, "…and the tailer's fold hears no human in it")
+  assert.equal(isAllInjectedNoise(`${second}\nand rerun the suite`), false, "a human's words beside one still count")
 })
 
 test("a QUEUED report named by its sender's agentId wears the dispatch description before it lands", () => {

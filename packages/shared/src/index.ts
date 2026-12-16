@@ -8511,18 +8511,22 @@ export function parseAgentMessage(text: string): { from: string; body: string } 
 }
 
 // A CHILD'S FINAL REPORT, HANDED BACK THROUGH THE SAME WRAPPER (2026-12-16). Newer Claude Code delivers a
-// background child's final report to its parent as an <agent-message> whose body opens with this frame
+// background child's final report to its parent as an <agent-message> framed "[Subagent hand-back]"
 // (its delivery record says `origin.handback: true`), queued beside the <task-notification> that already
 // draws the child's "finished" divider. Read as an upward report it drew that finish a second time, as a
 // "reported" line under the raw agent id, and while it sat in the queue it was counted as a queued message,
 // so a Send now the human never asked for stood under it. It is plumbing, like the notification beside
 // it; the report itself is in the child's drawer.
-const SUBAGENT_HANDBACK_FRAME = "[Subagent hand-back]"
-// ONE wrapper only: the wrapper pattern spans from the first opening tag to the last closing one, so a
-// record delivering a hand-back and a report together would otherwise read as one hand-back and drop both.
+//
+// Read by LINE, not by tag: Claude Code indents every line of the report under the frame, so the closing
+// tag that ends a hand-back is the first one at column zero, and a report that quotes the tag stays one
+// report. A RUN of hand-backs in one record is plumbing too, as the SDK path can drain several at once; a
+// run holding anything else is not, so what sits beside the hand-back still gets delivered.
+// The harness can put its own notes above the frame, indented as well (that the child read content other
+// people wrote, say).
+const SUBAGENT_HANDBACKS = /^(?:<agent-message from="[^"]*">\n(?:(?:[ \t][^\n]*)?\n)*\[Subagent hand-back\][^\n]*\n(?:(?!<\/agent-message>)[^\n]*\n)*<\/agent-message>\s*)+$/
 export function isSubagentHandback(text: string): boolean {
-  const body = parseAgentMessage(text)?.body
-  return body !== undefined && body.trimStart().startsWith(SUBAGENT_HANDBACK_FRAME) && !body.includes("</agent-message>")
+  return SUBAGENT_HANDBACKS.test(text.trim())
 }
 
 // ---- A MESSAGE FROM ANOTHER CLAUDE SESSION (a peer thread, not a sub-agent) ----------------------
