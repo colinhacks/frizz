@@ -1527,6 +1527,20 @@ test("claude quota: a session's report dates only the windows it names", () => w
   assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "5h")?.usedPercent, 35)
 })))
 
+test("an account its helper could not read takes Frizz's own reading; every other verdict of the helper's stands", () => {
+  const now = Date.parse("2026-07-20T00:00:00Z")
+  const row = (state: "error" | "needs-login", resetsAt: number) => oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "5h", label: "5h", usedPercent: 40, resetsAt }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state, detail: "fetch failed", windows: [] }] },
+    undefined,
+    now,
+  ).helperAccounts?.accounts[0]
+  const ahead = now / 1000 + 3600
+  assert.deepEqual(row("error", ahead), { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40, resetsAt: ahead }] })
+  assert.equal(row("needs-login", ahead)?.state, "needs-login")
+  assert.equal(row("error", now / 1000 - 60)?.state, "error", "a window that has since reset reads nothing")
+})
+
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
   const signInAs = (accountId: string, email: string) => writeFile(join(home, "auth.json"), JSON.stringify({
     tokens: { access_token: "tok", account_id: accountId, id_token: `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.y` },
