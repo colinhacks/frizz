@@ -28,7 +28,8 @@ import {
 import type { SessionDirectory, SessionRecord } from "./access-codes.ts"
 import type { RelayAccess } from "@frizz/shared/relay-protocol"
 import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
-import { RestartSupervisorProxy, type RestartResult } from "./restart-supervisor.ts"
+import { RestartSupervisorProxy, type RemoteLink, type RestartResult } from "./restart-supervisor.ts"
+import { CHILD_KILL_GRACE_MS, CHILD_STOP_TIMEOUT_MS, SUPERVISOR_DRAIN_DEADLINE_MS } from "./stop-budget.ts"
 import { LAUNCHER_SHARES_ENV, PUBLIC_ORIGIN_MESSAGE } from "./share-route.ts"
 import { log as frizzLog } from "./logging.ts"
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress, requestBootOpenNow, type BootRuntime } from "./boot-progress.ts"
@@ -38,9 +39,6 @@ export const DEV_RESTART_DEBOUNCE_MS = 180
 export const DEV_CRASH_STABLE_MS = 5000
 export const DEV_CRASH_RETRY_BASE_MS = 500
 export const DEV_CRASH_RETRY_MAX_MS = 10_000
-// A server's public shutdown deadline is diagnostic, not proof that its ownership fence is safe to
-// abandon. Leave enough room for the child to finish that late drain before escalating to a signal.
-const CHILD_STOP_TIMEOUT_MS = 15_000
 /** A candidate's advancing boot progress renews this stall window, just like an ordinary launch. */
 export const STABLE_UPDATE_READY_TIMEOUT_MS = BOOT_STALL_TIMEOUT_MS
 /** Reject a ready-then-immediately-dead candidate before making its artifact durable. */
@@ -54,10 +52,6 @@ export const STABLE_UPDATE_STABILIZE_MS = 1_000
 export const UPDATE_PROBATION_MS = 10 * 60_000
 /** Stops inside the probation that undo the update. A release that cannot start again undoes it at the first. */
 export const UPDATE_PROBATION_EXITS = 3
-// POSIX only: how long a child that ignored the IPC ask gets to answer SIGTERM before SIGKILL. A
-// child whose event loop is wedged answers neither, so this is the bound on a wedged child's life,
-// not a second drain budget (its own force timer already fired at CHILD_STOP_TIMEOUT_MS).
-const CHILD_KILL_GRACE_MS = 5_000
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"])
 const CONFIG_NAMES = new Set(["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"])
 const CHILD_RUNTIME_PACKAGES = new Set(["server", "shared", "rpc", "claude-agent-sdk-runtime"])
@@ -286,6 +280,8 @@ export interface DevSupervisor {
   issueAccessLink(): { code: string; url: string; expiresAt: number } | null
   /** Declare (or clear) the public origin on the running board; the gate follows at once. */
   setPublicOrigin(origin: string | undefined): void
+  /** Who answers how this board is reached from outside: the launcher's remote controller. */
+  describeRemote(read: () => RemoteLink | undefined): void
   /** What a session through the relay may do. See RestartSupervisorProxy.setRelayAccess. */
   setRelayAccess(access: RelayAccess | undefined): void
   /** How many devices hold a live session. */
@@ -343,13 +339,6 @@ export interface SupervisorShutdownHandlerOptions {
 
 /** A human cannot withdraw their patience in under half a second; a forwarded signal always does. */
 export const SUPERVISOR_ESCALATE_GRACE_MS = 500
-
-/**
- * The drain's own bound: the child's whole stop budget (the ask, then SIGTERM, then SIGKILL) plus
- * room for the proxy to close. A drain still running past this has wedged somewhere no per-step
- * bound covers, and the operator gets the terminal back without having to find the second Ctrl-C.
- */
-export const SUPERVISOR_DRAIN_DEADLINE_MS = CHILD_STOP_TIMEOUT_MS + CHILD_KILL_GRACE_MS + 5_000
 
 /**
  * Idempotent, permanently-installed signal/control handler for the durable supervisor owner.
@@ -598,6 +587,7 @@ export const subscribeWithWatcher: NonNullable<DevSupervisorOptions["watchSubscr
 
 class Supervisor implements DevSupervisor {
   readonly port: number
+  private readRemote: (() => RemoteLink | undefined) | undefined
   readonly firstBoot: Promise<DevBoot>
   readonly stopRequested: Promise<void>
   private resolveFirstBoot!: (boot: DevBoot) => void
@@ -821,6 +811,7 @@ class Supervisor implements DevSupervisor {
           : { state: "ready" as const, ...(artifactDigest ? { artifactDigest } : {}), ...(preparing ? { progress: preparing } : {}) }
       },
       openNow: () => this.openNow(),
+      remote: () => this.readRemote?.(),
     })
     this.firstBoot = new Promise<DevBoot>((resolveFirstBoot) => {
       this.resolveFirstBoot = resolveFirstBoot
@@ -901,6 +892,10 @@ class Supervisor implements DevSupervisor {
     this.publicOrigin = origin
     this.publicProxy.setPublicOrigin(origin)
     this.tellPublicOrigin(this.child)
+  }
+
+  describeRemote(read: () => RemoteLink | undefined): void {
+    this.readRemote = read
   }
 
   setRelayAccess(access: RelayAccess | undefined): void {

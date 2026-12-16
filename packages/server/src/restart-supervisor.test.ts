@@ -17,6 +17,7 @@ import {
   SUPERVISOR_SESSIONS_PATH,
   SUPERVISOR_SIGN_OUT_PATH,
   SUPERVISOR_OPEN_NOW_PATH,
+  type RemoteLink,
   type RestartResult,
 } from "./restart-supervisor.ts"
 import { fileSessionDirectory, loadOrCreateSessionKey, readSessionEpoch, rotateSessionKey, SESSION_EPOCH } from "./access-codes.ts"
@@ -1293,6 +1294,32 @@ test("--link on a board with no public origin says so instead of minting a usele
   }
 })
 
+test("a board whose name the relay gave to another key issues no link to it, and one only reconnecting still does", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  let remote: RemoteLink = { hostname: "ada.frizz.sh", connected: false, since: 5 }
+  const proxy = new RestartSupervisorProxy({
+    port,
+    publicOrigin: "https://ada.frizz.sh",
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    remote: () => remote,
+  })
+  try {
+    await proxy.listen()
+    const mint = () => proxied(port, SUPERVISOR_ACCESS_CODE_PATH, { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }, "POST")
+    assert.equal((await mint()).status, 200)
+    remote = { ...remote, gaveUp: true }
+    const refused = await mint()
+    assert.equal(refused.status, 409)
+    assert.equal((JSON.parse(refused.body) as { url?: string }).url, undefined)
+    assert.equal(proxy.issueAccessCode(), null, "the L key and the setup screen mint here too")
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
 test("setPublicOrigin flips the gate on a running board, and clearing it flips it back", async () => {
   // The R pane changes how a board is reached WITHOUT restarting it, so the proxy has to re-judge
   // every later request by the new origin: a name that was refused as a stranger becomes the gated
@@ -1353,6 +1380,44 @@ test("a cookie collected under a name the board left opens nothing on its new na
   } finally {
     await proxy.close().catch(() => undefined)
     await current.close()
+  }
+})
+
+test("the board's public address and its connection are told to this machine only", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  const dir = mkdtempSync(join(tmpdir(), "frizz-remote-link-"))
+  const proxy = new RestartSupervisorProxy({
+    port,
+    host: "0.0.0.0",
+    publicOrigin: "https://maple.frizz.sh",
+    sessionDirectory: fileSessionDirectory(dir),
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    allowedHosts: ["frizz-box.local"],
+    remote: () => ({ hostname: "maple.frizz.sh", connected: false, since: 5 }),
+  })
+  try {
+    await proxy.listen()
+    const read = async (headers: Record<string, string>) => {
+      const answer = await proxied(port, SUPERVISOR_STATUS_PATH, headers)
+      return { status: answer.status, remote: answer.status === 200 ? (JSON.parse(answer.body) as { remote?: unknown }).remote : undefined }
+    }
+    assert.deepEqual(await read({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }), {
+      status: 200,
+      remote: { hostname: "maple.frizz.sh", connected: false, since: 5 },
+    })
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
+    const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
+    const phone = String(exchange.headers?.["set-cookie"]).split(";")[0]!
+    assert.deepEqual(await read({ ...publicHeaders, cookie: phone }), { status: 200, remote: undefined }, "a signed-in phone")
+    // A loopback socket naming a host that is not loopback is how another machine on an exposed bind looks.
+    const lan = { host: `frizz-box.local:${port}`, origin: `http://frizz-box.local:${port}` }
+    assert.deepEqual(await read(lan), { status: 200, remote: undefined }, "another machine")
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

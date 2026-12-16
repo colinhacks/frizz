@@ -9,6 +9,7 @@
  * switch from one setup to another leave no tunnel behind.
  */
 import { homedir } from "node:os";
+import type { RemoteLink } from "@frizz/server/restart-supervisor";
 import type { RelayAccess } from "@frizz/shared/relay-protocol";
 import {
   type CloudConfig,
@@ -36,6 +37,8 @@ export interface RemoteHost {
   relayListener(): Promise<number>;
   /** Sign out the devices a name signed in, when the board claims it afresh (cloud.ts, onFreshClaim). */
   forgetSessionsFor?(hostname: string): number;
+  /** Takes the reader of this controller's setup and its connection, for a launch in another terminal. */
+  describeRemote?(read: () => RemoteLink | undefined): void;
 }
 
 export interface RemoteLog {
@@ -175,6 +178,8 @@ export function createRemoteController(options: RemoteControllerOptions): Remote
     if (isClaimedConfig(next)) keepLease(next);
     options.log.info("tunnel", `running cloudflared for ${next.hostname}`);
   };
+
+  options.host.describeRemote?.(() => (config ? { hostname: config.hostname, ...transport?.link?.() } : undefined));
 
   const originOf = (next: CloudConfig | null) => (next ? `https://${next.hostname}` : undefined);
 

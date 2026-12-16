@@ -12,10 +12,11 @@ import { adoptSessionState, liveSessions, loadSessionState, remoteDevicesLine, s
 import { qrAreaOf, renderQrLines } from "@frizz/server/qr";
 import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
-import { createAccessPane, type AccessPane } from "./access-pane.ts";
+import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
 import { registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
+import { describeReopened, readRemoteLink } from "./reopened.ts";
 import { remoteReachedLine } from "./remote-pane.ts";
 import { createRemoteMenu } from "./remote-menu.ts";
 import { LOOPBACK_BIND_HOST } from "@frizz/server/local-origin";
@@ -47,6 +48,7 @@ import {
   resolveLaunchIntent,
   resolveLaunchControlTarget,
   runningFrizzStatus,
+  STOP_SLOW_MESSAGE,
   stopProjectLaunch,
   waitForWorkspace,
   workspaceFromLaunchTarget,
@@ -272,7 +274,7 @@ if (options.stop) {
     // not choose it. Its record is under Frizz's own folder — or, for a board an older launcher is
     // still running, under the project that launcher started it on, which its ports name.
     const control = await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
-    const result = await stopProjectLaunch({ stateDir: control.stateDir, target: control.target });
+    const result = await stopProjectLaunch({ stateDir: control.stateDir, target: control.target, onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`) });
     console.log(
       result.kind !== "stopped"
         ? "Frizz is not running"
@@ -487,9 +489,10 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute):
   } else {
     readout?.settle("browser", "done", url);
   }
-  // A reuse did not choose this server's bind address or its proxy origin, so it must not claim either.
-  const publicOrigin = reused ? undefined : remote?.origin();
-  const warnings: string[] = [];
+  // A reuse did not choose how this server is reached, so it asks the server rather than claim anything.
+  const joined = reused ? describeReopened(await readRemoteLink(port), launcherCommand) : undefined;
+  const publicAddress = joined ? joined.address : remote?.origin() && `${remote.origin()}/`;
+  const warnings: string[] = joined?.warning ? [joined.warning] : [];
   if (sandbox) warnings.push(`Sandbox: everything here is throwaway (${sandbox.home}) and is deleted when this terminal closes.`);
   if (sessionNotice && !reused) warnings.push(sessionNotice);
   if (landing.notice) warnings.push(landing.notice);
@@ -499,7 +502,7 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute):
   if (!readout) {
     console.log(`${reused ? "reusing" : "started"} Frizz${landing.project ? ` for ${landing.project.dir}` : ""}`);
     console.log(url);
-    if (publicOrigin) console.log(`${publicOrigin}/`);
+    if (publicAddress) console.log(publicAddress);
     for (const warning of warnings) console.log(warning);
     return;
   }
@@ -507,18 +510,18 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute):
   readout.ready(
     [
       { label: "Local", value: boardAddress(url), accent: true },
-      ...(publicOrigin ? [{ label: "Public", value: `${publicOrigin}/`, accent: true }] : []),
+      ...(publicAddress ? [{ label: "Public", value: publicAddress, accent: true }] : []),
       // Only a launch that OPENED a project names one: the dashboard and an offer are about no
       // project, and the folder the server runs on is Frizz's own.
       ...(landing.project ? [{ label: "Project", value: `${landing.project.name} — ${tildePath(landing.project.dir, home)}` }] : []),
       ...(logger.file ? [{ label: "Logs", value: tildePath(logger.file, home) }] : []),
     ],
-    reused
-      ? // This launch owns nothing and exits immediately, so ctrl-c would not stop what it reopened.
-        "reopened the Frizz already running on this machine · stop it from the terminal that started it"
+    joined
+      ? // This launch owns nothing and exits immediately, so ctrl-c, L and R would do nothing here.
+        joined.hint
       : options.debug
         ? undefined
-        : publicOrigin
+        : publicAddress
           ? "press L for a sign-in link · R to change how this board is reached · ctrl-c to stop"
           : "press R to reach this board from a phone or another machine · ctrl-c to stop",
     {
@@ -888,7 +891,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
 
   // "Press L for a fresh link" — the only way to reissue without restarting. Null when stdout is not
   // a terminal, which leaves the plain records path untouched.
-  accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink() });
+  accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink(), onUnavailable: () => activityReadout?.notice("failed", "Link", NO_LINK_NOTICE) });
   // R: the server's menu, or this launcher's own for a server that does not draw one (remote-menu.ts).
   const remotePane = createRemoteMenu({
     port,
