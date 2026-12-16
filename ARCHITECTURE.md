@@ -376,7 +376,8 @@ Two entry points, deliberately distinct:
   or builds and promotes one. **The running server never watches the checkout and never runs HMR** —
   edits do nothing until you stop frizz and relaunch.
   A launch with no terminal, which is what the login service is, starts the build the workspace last
-  selected, supervisor included, when the source does not build, and logs why; one at a terminal still fails and shows the error.
+  selected when the source does not build (its own supervisor too, where Node has `process.execve`, so not on
+  Windows), and logs why; one at a terminal still fails and shows the error.
 
 ### What a launch is about, and who decides
 
