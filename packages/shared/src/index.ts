@@ -8518,8 +8518,11 @@ export function parseAgentMessage(text: string): { from: string; body: string } 
 // so a Send now the human never asked for stood under it. It is plumbing, like the notification beside
 // it; the report itself is in the child's drawer.
 const SUBAGENT_HANDBACK_FRAME = "[Subagent hand-back]"
+// ONE wrapper only: the wrapper pattern spans from the first opening tag to the last closing one, so a
+// record delivering a hand-back and a report together would otherwise read as one hand-back and drop both.
 export function isSubagentHandback(text: string): boolean {
-  return parseAgentMessage(text)?.body.trimStart().startsWith(SUBAGENT_HANDBACK_FRAME) === true
+  const body = parseAgentMessage(text)?.body
+  return body !== undefined && body.trimStart().startsWith(SUBAGENT_HANDBACK_FRAME) && !body.includes("</agent-message>")
 }
 
 // ---- A MESSAGE FROM ANOTHER CLAUDE SESSION (a peer thread, not a sub-agent) ----------------------

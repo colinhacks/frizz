@@ -11,6 +11,7 @@ import {
   attachmentExtension,
   isAllInjectedNoise,
   isInjectedNoise,
+  isSubagentHandback,
   isInterruptMarker,
   isParkCorrection,
   isWorkerOnlyWake,
@@ -706,10 +707,15 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
   // was handed over at for a mid-turn pickup. Placed once, never moved again: the attachment that follows
   // a content-bearing removal re-resolves the SAME object (see the removal arm).
   const placed = new Set<TranscriptMessage>()
+  // Queued messages that are matched like any other and never drawn: a child's final report handed back
+  // (isSubagentHandback). It stays REGISTERED because the SDK path can deliver it in one record with the
+  // messages queued beside it (SHAPE 1), and coalescedQueuedKeys must consume its text to resolve them.
+  const unseenQueued = new Set<TranscriptMessage>()
   function place(m: TranscriptMessage): void {
     m.queued = false
     if (placed.has(m)) return
     placed.add(m)
+    if (unseenQueued.has(m)) return
     out.push(m)
     lastAssistantId = null // a delivered human message breaks the assistant-record merge chain
   }
@@ -916,7 +922,13 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
     if (rec.type === "queue-operation") {
       const op = typeof rec.operation === "string" ? rec.operation : ""
       const content = typeof rec.content === "string" ? normalizeNewlines(rec.content) : ""
-      if (op === "enqueue" && content.trim() && !isInjectedNoise(content) && !dropCorrection(content)) {
+      if (op === "enqueue" && content.trim() && isSubagentHandback(content)) {
+        // Registered for matching, never drawn (see `unseenQueued`): the <task-notification> beside it
+        // draws the child's finish.
+        const m: TranscriptMessage = { sourceId, role: "user", text: content, tools: [], parts: [], at: thisTs, queued: true }
+        unseenQueued.add(m)
+        queuedPending.push({ key: content, message: m })
+      } else if (op === "enqueue" && content.trim() && !isInjectedNoise(content) && !dropCorrection(content)) {
         // Undelivered → a grayed "queued" user bubble (queued:true reuses the client's optimistic-send
         // styling), held OUTSIDE `out` until its delivery places it (see `placed`). Do NOT reset
         // lastAssistantId: the bubble is not in the flow yet, so an assistant message split across
@@ -1005,9 +1017,12 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
       // enqueue arm has already placed and un-grayed the bubble, so the work here is to STAMP that id
       // onto it — plus the same attachment-only fallback the human path keeps, because a child's report
       // must not vanish when its enqueue scrolled out of the window.
-      // A child's FINAL report handed back (isSubagentHandback) is not a report line: its enqueue was
-      // dropped as plumbing, and the <task-notification> beside it draws the child's finish.
-      const peerOrigin = att.origin?.kind === "peer" && att.origin.handback !== true && !isInjectedNoise(prompt) ? att.origin : undefined
+      // A child's FINAL report handed back (isSubagentHandback) is not a report line: its delivery resolves
+      // its enqueue, which is never drawn (see `unseenQueued`), and the <task-notification> beside it
+      // draws the child's finish.
+      const handback = att.origin?.kind === "peer" && (att.origin.handback === true || isSubagentHandback(prompt))
+      if (handback && prompt.trim()) resolveQueued(prompt)
+      const peerOrigin = att.origin?.kind === "peer" && !handback ? att.origin : undefined
       if (peerOrigin && att.commandMode === "prompt") {
         const str = (v: unknown) => (typeof v === "string" ? v.trim() : "")
         const senderTaskId = str(peerOrigin.senderTaskId)
@@ -1155,7 +1170,11 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
       let text = userText(rec)
       // Harness/orchestrator injections that arrive as ordinary user records (task-notifications,
       // system reminders, frizz pulses) are ALSO not the human's words — drop them from the chat.
-      if (text && isAllInjectedNoise(text)) return
+      if (text && isAllInjectedNoise(text)) {
+        // A hand-back delivered as a plain record still resolves its enqueue, which is never drawn.
+        if (isSubagentHandback(text)) resolveQueued(text)
+        return
+      }
       // …and so is the runtime's own interrupt receipt (see isInterruptMarker). Dropped BEFORE the
       // queued-bubble matching below: it resolves nothing, and every shape there keys on the human's
       // words, which this record does not carry.
@@ -1413,7 +1432,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
   // …and the still-queued bubbles after both, in send order: they are not in `out` until delivered (see
   // `placed`). A bubble the isMeta arm resolved away was de-registered, so it is gone from here too.
   function projected(): TranscriptMessage[] {
-    const waiting = queuedPending.filter((e) => e.message.queued && !placed.has(e.message)).map((e) => e.message)
+    const waiting = queuedPending.filter((e) => e.message.queued && !placed.has(e.message) && !unseenQueued.has(e.message)).map((e) => e.message)
     if (!pendingRest && waiting.length === 0) return out
     return [...out, ...(pendingRest ? [restMessage(pendingRest.sourceId, pendingRest.at)] : []), ...waiting]
   }

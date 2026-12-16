@@ -3301,6 +3301,24 @@ test("a child's final report HANDED BACK through the wrapper draws nothing, queu
   assert.deepEqual(parseTranscript([...dispatchLines("toolu_HB", agentId), handback("2026-07-01T00:00:10.000Z")].join("\n")).filter((m) => m.role === "user"), [])
 })
 
+test("a hand-back delivered in ONE record with the messages queued beside it still resolves them", () => {
+  // The SDK path drains the queue into one user record (SHAPE 1). The hand-back's text has to stay
+  // matchable for that record to resolve, or the record drew raw and the follow-up stayed gray.
+  const agentId = "a0123456789abcdef"
+  const handback = peerWrap(agentId, "[Subagent hand-back] The report follows:\n  Done.")
+  const drain = JSON.stringify({ type: "queue-operation", timestamp: "2026-07-01T00:00:09.000Z", operation: "dequeue", content: "" })
+  const human = "and then rerun the suite"
+  const withHuman = parseTranscript([enqueueLine(handback), enqueueLine(human), drain, drain, userLine(`${handback}\n${human}`)].join("\n")).filter((m) => m.role === "user")
+  assert.deepEqual(withHuman.map((m) => [m.text, m.queued]), [[human, false]], "the follow-up lands once, and the hand-back draws nothing")
+  // …and beside a mid-flight report, the pair must not read as one hand-back (the wrapper pattern spans
+  // from the first opening tag to the last closing one).
+  const report = peerWrap("a1111111111111111", "Halfway there.")
+  const withReport = parseTranscript([enqueueLine(handback), enqueueLine(report), drain, drain, userLine(`${handback}\n${report}`)].join("\n")).filter((m) => m.role === "user")
+  assert.deepEqual(withReport.map((m) => [m.displayText, m.queued]), [["Halfway there.", false]])
+  // A hand-back delivered as a plain record of its own resolves its enqueue too.
+  assert.deepEqual(parseTranscript([enqueueLine(handback), enqueueLine(human), userLine(handback)].join("\n")).filter((m) => m.role === "user").map((m) => [m.text, m.queued]), [[human, true]])
+})
+
 test("a QUEUED report named by its sender's agentId wears the dispatch description before it lands", () => {
   // Newer Claude Code names the sender by agentId in the wrapper, so the queued line read «a0123…»
   // until the delivery record resolved it.
