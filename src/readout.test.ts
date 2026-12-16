@@ -269,7 +269,9 @@ test("--debug holds a notice while a pane has the screen too", () => {
   readout.notice("failed", "Link", "no address");
   assert.equal(out.raw, "");
   readout.release();
-  assert.equal(out.raw, "frizz: link — no address\n");
+  const unheld = new Capture(true);
+  new Readout({ output: unheld, color: false, debug: true }).notice("failed", "Link", "no address");
+  assert.equal(out.raw, unheld.raw, "the same line, only later");
 });
 
 test("a notice while a pane has the screen waits for it to close, and keeps the time it was noticed", () => {
