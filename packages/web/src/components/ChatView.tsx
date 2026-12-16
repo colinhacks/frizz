@@ -69,7 +69,7 @@ import { PresenceFrame } from "./ui/PresenceFrame.tsx"
 import { usePresence } from "../lib/presence.ts"
 import { ContinuationLine } from "./ContinuationLine.tsx"
 import { SessionMessageLine } from "./SessionMessageLine.tsx"
-import { lastHumanTurnIndex, messagePresentationText } from "../lib/messagePresentation.ts"
+import { lastHumanTurnIndex, messagePresentationText, sentByAnotherAgent } from "../lib/messagePresentation.ts"
 import { foldCounts, stretchFoldRanges, type FoldRange } from "../lib/stretchFolds.ts"
 import { leadOffset, turnChanges, turnFileCards, type TurnChanges } from "../lib/turnChanges.ts"
 import { DIFF_COPY_ATTR } from "../lib/transcriptComments.ts"
@@ -3260,7 +3260,7 @@ export function messageGap(previous: ChatMessage, next: ChatMessage): number {
 // because Message draws it as the human's answers card.
 function humanSend(m: ChatMessage): boolean {
   if (m.role !== "user" || m.kind === "event" || m.kind === "reasoning" || m.providerError) return false
-  if (m.sessionPeer || m.peerFrom || m.agentInstruction) return false
+  if (sentByAnotherAgent(m)) return false
   return !m.wake || isAnswersMessage(m)
 }
 // Matches exactly when Message returns null (an empty/thinking-only assistant turn) — such a message

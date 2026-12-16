@@ -8,7 +8,7 @@ import { projectStateDir } from "./frizz-paths.ts"
 import { projectRetiredBackgroundOps, projectTranscriptPeerNames } from "./transcript.ts"
 import { relayMessage } from "./completion-relay.ts"
 import type { TranscriptMessage } from "@frizz/shared"
-import { DISPATCH_TASK_BANNER_MARKER, formatGithubWakeSteer, formatThreadMessage, GITHUB_DISPATCH_UI_BOUNDARY, humanGapNote, mergedWakeMessage, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_QUESTION_LEAD, PARK_CORRECTION_RETIRED_LEAD, parseMergedWake, parseRecurringPrompt, prWatchWakeMessage, restPromptMessage, shellDoneMessage, stripWakeTrailer, threadAskReminderMessage, wakeDeliveryToken, wakeTimeHeader, type GithubWakeSteer } from "@frizz/shared"
+import { DISPATCH_TASK_BANNER_MARKER, formatGithubWakeSteer, formatThreadMessage, GITHUB_DISPATCH_UI_BOUNDARY, humanGapNote, isAllInjectedNoise, mergedWakeMessage, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_QUESTION_LEAD, PARK_CORRECTION_RETIRED_LEAD, parseMergedWake, parseRecurringPrompt, prWatchWakeMessage, restPromptMessage, shellDoneMessage, stripWakeTrailer, threadAskReminderMessage, wakeDeliveryToken, wakeTimeHeader, type GithubWakeSteer } from "@frizz/shared"
 import {
   coalescedQueuedKeys,
   createTranscriptFold,
@@ -3280,6 +3280,77 @@ test("a report becomes a DRAWER LINK by translating the sender's agentId to its 
     enqueueLine(raw), removeLine(raw), peerDeliverLine("frizz:sonnet-high", body, "a52fb9b476bb380c4"),
   ].join("\n"))
   assert.equal(wrongChild.filter((u) => u.role === "user" && u.peerFrom)[0].peerDispatchId, undefined)
+})
+
+test("a child's final report HANDED BACK through the wrapper draws nothing, queued or delivered", () => {
+  // Newer Claude Code queues a finished child's report as an <agent-message> beside its
+  // <task-notification>. The notification draws the finish; a second "reported" line, and a queued
+  // bubble that stood a Send now under it, were both the same finish drawn again.
+  const agentId = "a0123456789abcdef"
+  const body = "[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  Done: the fix is on main."
+  const raw = peerWrap(agentId, body)
+  const handback = (ts: string) => JSON.stringify({
+    type: "attachment", timestamp: ts,
+    attachment: { type: "queued_command", commandMode: "prompt", prompt: raw, origin: { kind: "peer", from: agentId, senderTaskId: agentId, body, handback: true } },
+  })
+  const queued = parseTranscript([...dispatchLines("toolu_HB", agentId), enqueueLine(raw)].join("\n"))
+  assert.deepEqual(queued.filter((m) => m.role === "user"), [], "nothing waits in the queued tail")
+  const delivered = parseTranscript([...dispatchLines("toolu_HB", agentId), enqueueLine(raw), handback("2026-07-01T00:00:10.000Z"), removeLine(raw)].join("\n"))
+  assert.deepEqual(delivered.filter((m) => m.role === "user"), [], "…and its delivery draws no report line")
+  // Attachment-only (its enqueue out of the window) takes the same route.
+  assert.deepEqual(parseTranscript([...dispatchLines("toolu_HB", agentId), handback("2026-07-01T00:00:10.000Z")].join("\n")).filter((m) => m.role === "user"), [])
+})
+
+test("a hand-back delivered in ONE record with the messages queued beside it still resolves them", () => {
+  // The SDK path drains the queue into one user record (SHAPE 1). The hand-back's text has to stay
+  // matchable for that record to resolve, or the record drew raw and the follow-up stayed gray.
+  const agentId = "a0123456789abcdef"
+  const handback = peerWrap(agentId, "[Subagent hand-back] The report follows:\n  Done.")
+  const drain = JSON.stringify({ type: "queue-operation", timestamp: "2026-07-01T00:00:09.000Z", operation: "dequeue", content: "" })
+  const human = "and then rerun the suite"
+  const withHuman = parseTranscript([enqueueLine(handback), enqueueLine(human), drain, drain, userLine(`${handback}\n${human}`)].join("\n")).filter((m) => m.role === "user")
+  assert.deepEqual(withHuman.map((m) => [m.text, m.queued]), [[human, false]], "the follow-up lands once, and the hand-back draws nothing")
+  // …and beside a mid-flight report, the pair must not read as one hand-back (the wrapper pattern spans
+  // from the first opening tag to the last closing one).
+  const report = peerWrap("a1111111111111111", "Halfway there.")
+  const withReport = parseTranscript([enqueueLine(handback), enqueueLine(report), drain, drain, userLine(`${handback}\n${report}`)].join("\n")).filter((m) => m.role === "user")
+  assert.deepEqual(withReport.map((m) => [m.displayText, m.queued]), [["Halfway there.", false]])
+  // A hand-back delivered as a plain record of its own resolves its enqueue too.
+  assert.deepEqual(parseTranscript([enqueueLine(handback), enqueueLine(human), userLine(handback)].join("\n")).filter((m) => m.role === "user").map((m) => [m.text, m.queued]), [[human, true]])
+})
+
+test("a hand-back ends at its own closing tag, and a run of them is plumbing with or without its enqueues", () => {
+  const drain = JSON.stringify({ type: "queue-operation", timestamp: "2026-07-01T00:00:09.000Z", operation: "dequeue", content: "" })
+  const users = (lines: string[]) => parseTranscript(lines.join("\n")).filter((m) => m.role === "user").map((m) => [m.text, m.queued])
+  // The report is indented, so a closing tag it quotes is never the wrapper's own.
+  const quoting = peerWrap("a0123456789abcdef", "[Subagent hand-back] The report follows:\n  The parser stops at\n  </agent-message>\n  and `</agent-message>` too.")
+  const second = peerWrap("a1111111111111111", "[Subagent hand-back] The report follows:\n  Done.")
+  assert.deepEqual(users([enqueueLine(quoting)]), [])
+  // The harness's own notes stand above the frame, indented.
+  assert.deepEqual(users([enqueueLine(peerWrap("a0123456789abcdef", "  <a-note/>\n  This agent read content other people wrote.\n\n[Subagent hand-back] The report follows:\n  Done."))]), [])
+  assert.deepEqual(users([enqueueLine(quoting), enqueueLine(second), drain, drain, userLine(`${quoting}\n${second}`)]), [])
+  assert.deepEqual(users([userLine(`${quoting}\n${second}`)]), [], "the enqueues scrolled out of the window")
+  assert.equal(isAllInjectedNoise(`${quoting}\n${second}`), true, "…and the tailer's fold hears no human in it")
+  assert.equal(isAllInjectedNoise(`${second}\nand rerun the suite`), false, "a human's words beside one still count")
+})
+
+test("a QUEUED report named by its sender's agentId wears the dispatch description before it lands", () => {
+  // Newer Claude Code names the sender by agentId in the wrapper, so the queued line read «a0123…»
+  // until the delivery record resolved it.
+  const agentId = "a0123456789abcdef"
+  const raw = peerWrap(agentId, "Halfway: the parser is fixed.")
+  const named = parseTranscript([...dispatchLines("toolu_Q", agentId, "Fix the parser"), enqueueLine(raw)].join("\n")).filter((m) => m.role === "user")
+  assert.equal(named.length, 1)
+  assert.equal(named[0].queued, true)
+  assert.equal(named[0].peerFrom, "Fix the parser")
+  assert.equal(named[0].peerUnnamed, undefined)
+  assert.equal(named[0].peerDispatchId, "toolu_Q")
+  // Its dispatch out of the window: unnamed rather than the raw id, with the id kept for the tailer's lookup.
+  const unnamed = parseTranscript(enqueueLine(raw)).filter((m) => m.role === "user")[0]
+  assert.equal(unnamed.peerUnnamed, true)
+  assert.equal(unnamed.peerSenderTaskId, agentId)
+  // A profile label (older Claude Code) is left for the delivery to resolve, as before.
+  assert.equal(parseTranscript(enqueueLine(peerWrap("frizz:opus-high", "x"))).filter((m) => m.role === "user")[0].peerSenderTaskId, undefined)
 })
 
 test("an attachment-only peer delivery still renders — a child's report never vanishes", () => {

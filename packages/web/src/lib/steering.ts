@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { proxy, useSnapshot } from "valtio"
 import type { ThreadView, TranscriptMessage } from "@frizz/shared"
 import { partitionBoard } from "./boardPartition.ts"
+import { sentByOthers } from "./messagePresentation.ts"
 
 // OPTIMISTIC STEER STATE — "your message is in, this thread is working again", rendered the instant
 // the operator commits rather than when the server can prove it.
@@ -173,7 +174,7 @@ export function steeredSinceRest(
   let ghostAt: string | undefined
   for (let i = restIndex + 1; i < messages.length; i++) {
     const m = messages[i]
-    if (m.role !== "user" || m.wake || m.peerFrom || m.agentInstruction || m.sessionPeer) continue
+    if (m.role !== "user" || sentByOthers(m)) continue
     if (m.deliveryState === "failed" || m.deliveryState === "unconfirmed" || m.deliveryState === "held") continue
     human = true
     if (m.queued) {

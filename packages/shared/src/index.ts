@@ -8471,7 +8471,7 @@ export function parseMergedWake(text: string): MergedWakePart[] | null {
 const NOISE_PREFIXES = ["<task-notification>", "[SYSTEM NOTIFICATION", "<system-reminder>", "<frizz-", "[frizz]"]
 export function isInjectedNoise(text: string): boolean {
   const t = text.trimStart()
-  return NOISE_PREFIXES.some((p) => t.startsWith(p))
+  return NOISE_PREFIXES.some((p) => t.startsWith(p)) || isSubagentHandback(t)
 }
 
 /** Is this whole record plumbing? The prefix check above answers that for ONE message, and a record may
@@ -8489,10 +8489,10 @@ export function isAllInjectedNoise(text: string): boolean {
 // rendering as the operator's own bubble with raw XML showing (the `wake` defect, one channel over).
 //
 // Anchored to the START of the text and required to close, so prose that merely QUOTES a wrapper — this
-// repo's own tests and docs do — is left alone. `from` is the sender label; today that is the child's
-// `subagent_type` (the worker dispatch hook strips `name`), so it is NOT unique across siblings — the
-// delivery record's `origin.senderTaskId` is the unambiguous id, and the parser deliberately does not
-// invent one here.
+// repo's own tests and docs do — is left alone. `from` is the sender label: the child's `subagent_type`
+// on older Claude Code (the worker dispatch hook strips `name`), so NOT unique across siblings, and the
+// child's own agentId on newer releases (every one on this machine by 2026-12-16). The delivery record's
+// `origin.senderTaskId` is the id either way, and the parser deliberately does not invent one here.
 const AGENT_MESSAGE_WRAPPER = /^<agent-message from="([^"]*)">\n?([\s\S]*?)\n?<\/agent-message>\s*$/
 
 // Parse an upward agent-to-agent message into its sender label and body, or undefined when `text` is
@@ -8508,6 +8508,25 @@ export function parseAgentMessage(text: string): { from: string; body: string } 
   // the label is the whole point of the card, so inventing one would be worse than not drawing it.
   if (!body.trim() || !from) return undefined
   return { from, body }
+}
+
+// A CHILD'S FINAL REPORT, HANDED BACK THROUGH THE SAME WRAPPER (2026-12-16). Newer Claude Code delivers a
+// background child's final report to its parent as an <agent-message> framed "[Subagent hand-back]"
+// (its delivery record says `origin.handback: true`), queued beside the <task-notification> that already
+// draws the child's "finished" divider. Read as an upward report it drew that finish a second time, as a
+// "reported" line under the raw agent id, and while it sat in the queue it was counted as a queued message,
+// so a Send now the human never asked for stood under it. It is plumbing, like the notification beside
+// it; the report itself is in the child's drawer.
+//
+// Read by LINE, not by tag: Claude Code indents every line of the report under the frame, so the closing
+// tag that ends a hand-back is the first one at column zero, and a report that quotes the tag stays one
+// report. A RUN of hand-backs in one record is plumbing too, as the SDK path can drain several at once; a
+// run holding anything else is not, so what sits beside the hand-back still gets delivered.
+// The harness can put its own notes above the frame, indented as well (that the child read content other
+// people wrote, say).
+const SUBAGENT_HANDBACKS = /^(?:<agent-message from="[^"]*">\n(?:(?:[ \t][^\n]*)?\n)*\[Subagent hand-back\][^\n]*\n(?:(?!<\/agent-message>)[^\n]*\n)*<\/agent-message>\s*)+$/
+export function isSubagentHandback(text: string): boolean {
+  return SUBAGENT_HANDBACKS.test(text.trim())
 }
 
 // ---- A MESSAGE FROM ANOTHER CLAUDE SESSION (a peer thread, not a sub-agent) ----------------------
