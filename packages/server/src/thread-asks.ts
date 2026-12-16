@@ -27,19 +27,46 @@ export function newThreadAskId(): string {
 
 /**
  * Whether the thread on one end of a question is still there for it: `done` once the human marked it so,
- * `gone` once it was deleted.
+ * `gone` once it was deleted, and `ending` while a done one may still be on its way back (ASK_END_GRACE_MS),
+ * when nothing is sent to it and nothing is settled.
  *
- * A slug is freed by a delete and can be taken again, so a row YOUNGER than the question is a different
- * thread: the one that asked, or was asked, is gone. (A takeover restamps what it moves, so the thread taking
- * over never reads as younger than what it took.) Archived BEFORE the question was asked means the delivery
- * is still reopening it, or never arrived, so that one counts as done only after a minute.
+ * A slug is freed by a delete and can be taken again, so a row YOUNGER than `sinceMs`, when these two threads
+ * came to stand on the question (ThreadAskRow.held_since), is a different thread: the one it was is gone.
+ * Archived BEFORE that means the question's own delivery is still reopening it.
  */
-export function threadAskEnd(row: Pick<SessionRow, "state" | "archived" | "archived_at" | "spawned_at"> | undefined, askedAtMs: number, nowMs: number): "live" | "done" | "gone" {
-  if (!row || Date.parse(row.spawned_at) > askedAtMs) return "gone"
+export function threadAskEnd(row: Pick<SessionRow, "state" | "archived" | "archived_at" | "spawned_at"> | undefined, sinceMs: number, nowMs: number): "live" | "ending" | "done" | "gone" {
+  if (!row || Date.parse(row.spawned_at) > sinceMs) return "gone"
   if (row.state !== "archived" && row.archived !== 1) return "live"
   const archivedAtMs = Date.parse(row.archived_at ?? "")
-  const since = Number.isFinite(archivedAtMs) && archivedAtMs >= askedAtMs ? archivedAtMs : askedAtMs + ASK_END_GRACE_MS
-  return nowMs - since >= ASK_END_GRACE_MS ? "done" : "live"
+  const from = Number.isFinite(archivedAtMs) && archivedAtMs >= sinceMs ? archivedAtMs : sinceMs + ASK_END_GRACE_MS
+  return nowMs - from >= ASK_END_GRACE_MS ? "done" : "ending"
+}
+
+/**
+ * ONE MESSAGE AT A TIME ABOUT ONE QUESTION. Handing a message to a thread can take as long as starting its
+ * process, and the row says nothing about it meanwhile: it is `open` until the answer has arrived, so that a
+ * crash repeats a message rather than losing it. So whoever is about to send one claims it first:
+ *
+ *   - `asking`: the question itself. An open row with no `delivered_at` that nobody claims is one whose
+ *     server stopped in between; its thread may never have seen it.
+ *   - `ending`: an answer, a `--later` note, or Frizz's word that none is coming. A worker whose `reply` ran
+ *     past its timeout runs it again, and the scheduler gives up on a question somebody is just answering.
+ *
+ * In memory on purpose: one server holds every project, and a claim must not outlive it. Returns the release,
+ * or undefined when it is taken.
+ */
+const claims = new Set<string>()
+export function claimThreadAsk(step: "asking" | "ending", id: string): (() => void) | undefined {
+  const key = `${step} ${id}`
+  if (claims.has(key)) return undefined
+  claims.add(key)
+  return () => void claims.delete(key)
+}
+
+/** Did this question's server stop before it was handed over? Nobody owes it an answer then, and the thread
+ *  that asked was told the call failed. */
+export function neverDelivered(ask: ThreadAskRow): boolean {
+  return ask.delivered_at === null && !claims.has(`asking ${ask.id}`)
 }
 
 /** One project's threads as a question reaches them: its rows, and the inbox that delivers there. */
@@ -55,21 +82,20 @@ export interface ThreadAskProject {
  *  Frizz does not have open just now: nothing can reach the thread, and nothing says it is gone, so its
  *  question neither holds anyone nor settles. Only a `live` one is owed its answer. */
 export type ThreadAsker =
-  | { state: "live" | "done"; project: ThreadAskProject; row: SessionRow }
+  | { state: "live" | "ending" | "done"; project: ThreadAskProject; row: SessionRow }
   | { state: "gone"; project: ThreadAskProject }
   | { state: "closed" }
 
 export function threadAskerOf(project: ThreadAskProject | undefined, ask: ThreadAskRow, nowMs: number): ThreadAsker {
   if (!project) return { state: "closed" }
   const row = project.storage.getSession(ask.from_slug)
-  const end = threadAskEnd(row, ask.asked_at, nowMs)
+  const end = threadAskEnd(row, ask.held_since, nowMs)
   return !row || end === "gone" ? { state: "gone", project } : { state: end, project, row }
 }
 
 /** The fence facts the rest rule reads (tailer telemetry `lastFence`). */
 export interface AskRestFence {
   kind: string
-  awaitingStatus?: string
   /** What its `threads:` line names, by fence key. */
   threads?: readonly string[]
 }
@@ -79,8 +105,10 @@ export interface AskRestFence {
  * SOURCE 21). `owed` is the thread's open questions with a live asker; a question asked after the agent last
  * spoke is not this rest's, since its message is the next turn.
  *
- *   - A rest on work of its own that is still running (`status: working`) is a pause, not an end: the work
- *     wakes it, and the question is asked of the rest after that.
+ * What its rest is ON makes no difference, its own running work included: a thread that parks on one build
+ * after another would hold the question for as long as it has builds. When the answer is in that work, saying
+ * so is one command:
+ *
  *   - One it has said it cannot answer yet (`reply --later`) lets it rest, but not sign off done.
  *   - A park on a question of its OWN holds only for what it was asked BEFORE that: that is a clarification,
  *     or the next link of a chain. An older question says nothing about this one, and letting it count would
@@ -92,11 +120,10 @@ export function unansweredAtRest(
   fence: AskRestFence | undefined,
   spokeAtMs: number,
 ): ThreadAskRow[] {
-  if (fence?.kind === "awaiting" && fence.awaitingStatus === "working") return []
   const named = new Set(fence?.kind === "awaiting" ? fence.threads ?? [] : [])
   const waitingSince = Math.max(...out.filter((a) => named.has(a.id) || named.has(a.thread_slug)).map((a) => a.asked_at), -Infinity)
   return owed.filter((ask) =>
-    ask.asked_at < spokeAtMs
+    ask.delivered_at !== null && ask.asked_at < spokeAtMs
     && !(ask.deferred_at !== null && fence?.kind !== "done")
     && !(waitingSince > ask.asked_at),
   )

@@ -850,7 +850,7 @@ A message wrapped in `<thread-message>` came from another thread, which it names
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.
 **ONE THAT SAYS IT IS A QUESTION (`ask="ask_…"`) YOU OWE AN ANSWER BEFORE YOU COME TO REST:**
 `frizzctl reply <ask id> --answer-file -`, or `--later` with what the answer is waiting on. Until then
-`frizzctl done` is refused and Frizz sends you back when you rest on anything but your own running work.
+`frizzctl done` is refused and Frizz sends you back when you rest, on your own running work too.
 
 **Waiting on another thread's answer is a park.** When you cannot go on without it, ask with `frizzctl
 ask-thread <slug-or-link> --question-file -`: that thread may not come to rest until it answers, and Frizz

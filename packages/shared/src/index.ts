@@ -2544,6 +2544,10 @@ function owedThreadAskLines(asks: readonly OwedThreadAsk[]): string {
     return `- \`${a.id}\` from «${a.from.title}» (\`${a.from.slug}\`): ${question.length > 400 ? `${question.slice(0, 399)}…` : question}`
   }).join("\n")
 }
+/** The questions a reminder names, read back off its own lines. */
+export function threadAskReminderIds(text: string): string[] {
+  return [...text.matchAll(/^- `(ask_[0-9a-f]{12})` from /gm)].map((m) => m[1])
+}
 export function threadAskReminderMessage(asks: readonly OwedThreadAsk[]): string {
   const one = asks.length === 1
   return [
@@ -8610,9 +8614,8 @@ function threadAskGuidance(ask: ThreadMessageAsk, reply: string): string {
     return (
       `IT IS A QUESTION, AND YOU OWE IT AN ANSWER BEFORE YOU COME TO REST: that thread is waiting on it. Answer with ` +
       `\`frizzctl reply ${ask.id} --answer-file <file|->\`, then carry on with your own work. Until you have, \`frizzctl done\` ` +
-      "is refused and Frizz sends you back when you rest; only a rest on work of yours that is still running " +
-      "(`status: working`) is let through. If you cannot know yet, `--later` says what you are waiting on, keeps the " +
-      "question open and lets you rest, and you reply again when you know. That you do not know, or should not say, is " +
+      "is refused and Frizz sends you back when you rest, on running work of your own too. If you cannot know yet, " +
+      "`--later` says what you are waiting on, keeps the question open and lets you rest, and you reply again when you know. That you do not know, or should not say, is " +
       `an answer too. To ask that thread what it means, run \`${reply}\`, which does not answer it.`
     )
   }

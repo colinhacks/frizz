@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { RpcRefusal } from "@frizz/rpc/server"
-import { isHumanTypedMessage, isThreadAskReminder, isWorkerOnlyWake, parseThreadMessage, type AwaitingHint, type BoardSnapshot } from "@frizz/shared"
+import { isHumanTypedMessage, isThreadAskReminder, isWorkerOnlyWake, parseThreadMessage, threadAskReminderIds, threadAskReminderMessage, type AwaitingHint, type BoardSnapshot } from "@frizz/shared"
 import type { BoardManager } from "./board.ts"
 import { Bus, Emitter } from "./bus.ts"
 import type { AppContext } from "./context.ts"
@@ -61,12 +61,13 @@ function harness(t: { after: (fn: () => void) => void }) {
     const board = { refresh: () => snapshot, snapshot: async () => snapshot } as unknown as BoardManager
     const sent: { slug: string; text: string }[] = []
     const woken: { slug: string; text: string }[] = []
-    const fault: { deliver?: Error } = {}
+    const fault: { deliver?: Error; slow?: Promise<void> } = {}
     const ctx = {
       project, storage, board, tailer, transcriptChange: new Emitter<string[]>(), bus: new Bus(),
       codexAppServer: {
         binding: () => ({ state: "active", currentTurnId: null }), turnLiveness: () => undefined, resumeOwnedSession: async () => {},
         followUp: async (input: { threadSlug: string; text: string }) => {
+          await fault.slow
           if (fault.deliver) throw fault.deliver
           sent.push({ slug: input.threadSlug, text: input.text })
         },
@@ -156,7 +157,7 @@ test("a thread asked a question is sent back when it rests without answering, an
   assert.equal(h.app.sent.length, 1)
 })
 
-test("only a rest on work of its own still running is let through, and nothing is asked of a rest from before the question", async (t) => {
+test("whatever a rest is on, its own running work included, it owes the answer; a rest from before the question does not", async (t) => {
   const h = harness(t)
   for (const slug of ["asker", "runs", "watches", "failed"]) h.app.thread(slug)
   const before = new Date(Date.now() - 5_000).toISOString()
@@ -170,7 +171,7 @@ test("only a rest on work of its own still running is let through, and nothing i
   h.app.rest("watches", { hints: park(undefined, "watching") })
   h.app.rest("failed", { telemetry: { apiFault: { message: "overloaded" } as never } })
   await h.tick()
-  assert.equal(h.app.reminders("runs").length, 0)
+  assert.equal(h.app.reminders("runs").length, 1)
   assert.equal(h.app.reminders("watches").length, 1)
   assert.equal(h.app.reminders("failed").length, 0, "a failed turn is not a rest")
 })
@@ -311,6 +312,57 @@ test("asking again what is still open sends nothing, and a question that never a
   assert.deepEqual(h.lib.storage.listOwedAsks("owner").map((a) => a.id), [id])
 })
 
+test("a question whose server stopped before handing it over is asked again, or dropped, never waited on", async (t) => {
+  const h = harness(t)
+  h.app.thread("asker")
+  h.lib.thread("owner")
+  const stranded = (id: string, question: string) =>
+    h.lib.storage.openThreadAsk({ id, slug: "owner", fromProject: APP, fromSlug: "asker", fromTitle: "asker", toTitle: "owner", question, askedAtMs: Date.now() })
+  stranded("ask_00000000000a", "Which one?")
+  stranded("ask_00000000000b", "And that one?")
+  const id = await h.ask(h.app, "asker", "owner", "Which one?")
+  assert.notEqual(id, "ask_00000000000a")
+  assert.equal(h.lib.sent.length, 1, "the same question again is delivered this time")
+  h.advance(ASK_END_GRACE_MS + 1_000)
+  h.lib.rest("owner", { done: true })
+  await h.tick()
+  assert.deepEqual(h.lib.storage.listOwedAsks("owner").map((a) => a.id), [id])
+  assert.equal(h.app.sent.length, 0, "its own command told the asker it failed")
+  const reminder = h.lib.reminders("owner")[0].text
+  assert.ok(reminder.includes(id) && !reminder.includes("ask_00000000000b"), "nobody is asked for an answer to a question it never saw")
+})
+
+test("one answer reaches the asker once, however slowly it is delivered", async (t) => {
+  const h = harness(t)
+  h.app.thread("asker")
+  h.lib.thread("owner")
+  const id = await h.ask(h.app, "asker", "owner")
+  for (let i = 0; i < ASK_REMINDER_MAX; i++) { h.lib.rest("owner", { done: true }); await h.tick() }
+  let arrive = () => {}
+  h.app.fault.slow = new Promise((r) => { arrive = r })
+  const reply = () => Promise.resolve(h.lib.router.replyThreadAsk.handler({ input: { from: "owner", id, answer: "Normalized." } }))
+  const first = reply()
+  await assert.rejects(reply(), (err) => err instanceof RpcRefusal && /on its way/.test(err.message), "a retry of a command that timed out")
+  h.lib.rest("owner", { done: true })
+  await h.tick()
+  arrive()
+  assert.equal((await first).outcome, "answered")
+  await h.tick()
+  assert.deepEqual(h.app.sent.map((s) => parseThreadMessage(s.text)?.ask?.kind), ["answer"], "and Frizz does not give up on it meanwhile")
+  await assert.rejects(reply(), /already answered/)
+})
+
+test("an answer does not reopen a thread the human just marked done", async (t) => {
+  const h = harness(t)
+  h.app.thread("asker")
+  h.lib.thread("owner")
+  const id = await h.ask(h.app, "asker", "owner")
+  h.app.storage.setState("asker", "archived")
+  const result = await h.lib.router.replyThreadAsk.handler({ input: { from: "owner", id, answer: "Normalized." } })
+  assert.deepEqual([result.outcome, result.stillOwed, h.app.sent.length], ["lapsed", [], 0])
+  assert.equal(h.lib.storage.getThreadAsk(id)?.state, "open", "a takeover may be what closed it, and moves the question")
+})
+
 test("only the two threads of a question can touch it, and withdrawing it frees the other", async (t) => {
   const h = harness(t)
   for (const slug of ["asker", "bystander"]) h.app.thread(slug)
@@ -358,25 +410,27 @@ test("a takeover moves what the old thread owed and asked, and drops what stood 
   h.app.storage.setState("old", "archived")
   const moves = h.app.storage.takeOverThread({ from: "old", to: "new", atMs: 50 })
   assert.deepEqual([moves.asksOwed, moves.asksOut], [["ask_owed"], ["ask_out"]])
-  assert.deepEqual(h.app.storage.listOwedAsks("new").map((a) => [a.id, a.asked_at]), [["ask_owed", 50]])
+  assert.deepEqual(h.app.storage.listOwedAsks("new").map((a) => [a.id, a.asked_at, a.held_since]), [["ask_owed", 1, 50]], "the order they were asked in survives")
   assert.deepEqual(h.app.storage.listAsksOut("new").map((a) => a.id), ["ask_out"])
   assert.equal(h.app.storage.getThreadAsk("ask_between")?.state, "withdrawn")
 })
 
 test("the reminder is the worker's alone, and unlike a fence correction it refuses nothing", () => {
-  const reminder = "⚠️ You came to rest owing another thread an answer."
+  const ids = ["ask_00000000000a", "ask_00000000000b"]
+  const reminder = threadAskReminderMessage(ids.map((id) => ({ id, from: { slug: "asker", title: "Asker" }, question: "See `ask_00000000000c`?" })))
   assert.equal(isWorkerOnlyWake(reminder), true)
+  assert.deepEqual(threadAskReminderIds(`${reminder}\n\nYou last spoke 3m ago.`), ids)
   assert.equal(isThreadAskReminder("The build came to rest owing nothing."), false)
 })
 
 test("the rest rule reads a park by the question or the thread it names, and ties go to answering", () => {
   const ask = (over: Partial<Parameters<typeof unansweredAtRest>[0][number]>) => ({
     id: "ask_1", project_id: APP, thread_slug: "me", from_project: LIB, from_slug: "them", from_title: "", to_title: "", question: "?",
-    state: "open" as const, reminders: 0, reminded_rest: null, deferred_at: null, asked_at: 10, settled_at: null, ...over,
+    state: "open" as const, reminders: 0, reminded_rest: null, deferred_at: null, asked_at: 10, delivered_at: 10, held_since: 10, settled_at: null, ...over,
   })
   const owed = [ask({})]
   const out = (asked_at: number) => [ask({ id: "ask_2", thread_slug: "them", from_slug: "me", asked_at })]
-  const on = (threads: string[]) => ({ kind: "awaiting", awaitingStatus: "watching", threads })
+  const on = (threads: string[]) => ({ kind: "awaiting", threads })
   assert.equal(unansweredAtRest(owed, out(11), on(["them"]), 20).length, 0)
   assert.equal(unansweredAtRest(owed, out(11), on(["ask_2"]), 20).length, 0)
   assert.equal(unansweredAtRest(owed, out(10), on(["ask_2"]), 20).length, 1)

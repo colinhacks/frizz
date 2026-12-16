@@ -16,7 +16,7 @@
 //   C. `--later` lets it rest: no reminder, the asker told, the question still open; then the answer settles it.
 //   D. The human marks the thread asked done: the asker is told within the grace and a tick.
 //   E. `frizzctl unask` before it rests: it owes nothing and no reminder comes; a late `reply` is refused.
-//   F. A rest on work of its own (`status: working`) is let through; the rest after it is not.
+//   F. A rest on work of its own (`status: working`) owes the answer like any other, and the work runs on.
 //
 // Boot a stack with two projects, the scripted worker and the scheduler armed, from a shell with no Frizz
 // worker variables in it, then:
@@ -285,13 +285,11 @@ const CASES = {
       asks(t, target, "Does it keep the scope?"),
       { name: "reads the answer", on: 'ask-kind="answer"', text: DONE_REST },
     ])
-    const asked = await target.start(QUESTION)
-    const working = await target.restAfter(asked)
-    await sleep(2 * TICK_MS)
-    t.check("a rest on running work is let through", target.count(REMINDER) === 0, readFileSync(t.file("work.md"), "utf8").split("\n")[1])
-    const back = await until("the sub-agent's return", () => target.rests().find((r) => r.index > working.index), WAKE_MS)
-    const reminder = await target.start(REMINDER, { after: back.index })
-    t.check("the rest after it is sent back", reminder !== undefined, `${secs(reminder.at - back.at)} after it`)
+    const working = await target.restAfter(await target.start(QUESTION))
+    const reminder = await target.start(REMINDER, { after: working.index })
+    t.check("a rest on running work is sent back too", true, `${secs(reminder.at - working.at)} after it, resting on ${readFileSync(t.file("work.md"), "utf8").split("\n")[1]}`)
+    t.check("…with the sub-agent still running", !target.starts().some((s) => s.text.includes("<task-notification>")))
+    await target.start("<task-notification>")
     await asker.start('ask-kind="answer"')
   },
 }

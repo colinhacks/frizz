@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, awaitingStatus, threadAskReminderMessage, type QuotaSnapshot } from "@frizz/shared"
+import { AWAITING_FENCE_KEY_OF, awaitingNeedsInput, needsInputRequired, DONE_FENCE_CORRECTION_LEAD, doneOverOpenQuestionsBody, signOffCorrection, type DoneBlockingQuestion, questionFencesLive, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_NEEDS_INPUT_LEAD, PARK_CORRECTION_RETIRED_LEAD, interruptEndedSubAgentsMessage, type InterruptEndedSubAgent, parkExpiredWakeMessage, parkFinishedWakeMessage, prWatchExpiredWakeMessage, ownWatchExpiredWakeMessage, commandWatchPassedWakeMessage, commandWatchExpiredWakeMessage, commandWatchCancelledWakeMessage, monitorEventWakeMessage, monitorExitedWakeMessage, monitorExpiredWakeMessage, monitorCancelledWakeMessage, monitorLabel, MONITOR_FLOOD_MAX_EVENTS, MONITOR_FLOOD_REASON, MONITOR_FLOOD_WINDOW_MS, MONITOR_STOPPED_BY_HUMAN_REASON, MONITOR_REGISTRATION_WINDOW_MS, type CommandWatchRun, questionAnswerMessage, questionsCancelledWakeMessage, type QuestionAnswer, type QuestionDismissal, RETIRED_AWAITING_REPLACEMENT, retiredAwaitingKindsIn, compactionPromptMessage, limitResumeSteer, networkResumeSteer, restartResumeSteer, limitModelSwitchSteer, limitAccountSwitchSteer, formatGithubWakeSteer, GithubWakeItem, GithubWatchStatus, shortCommit, type GithubIssueStatus, prWatchWakeMessage, prWatchGoneWakeMessage, issueWatchWakeMessage, runWatchWakeMessage, runConclusionGreen, RUN_WATCH_NO_RUN_MS, type GithubRunStatus, type RunWakeHold, type RunWakeJob, shellDoneMessage, restPromptMessage, schedulePromptMessage, timerPromptMessage, signoffNudgeMessage, type SignoffLiveOps, liveOpsLines, mergedWakeMessage, type OffMergePath, wakeDeliveryToken, wakeTimeHeader, stripWakeTimeHeader, threadAskReminderMessage, threadAskReminderIds, type QuotaSnapshot } from "@frizz/shared"
 import { takeLoopTurn } from "./loop-turns.ts"
 import { boardWatchExpiredWakeMessage, boardWatchWakeMessage, boardWatchedViews, diffThreads, parseBoardWatchCursor, type WatchEntry } from "./board-watch.ts"
 import { readSignOffFaults } from "./signoff-completeness.ts"
@@ -20,7 +20,7 @@ import { createWakeDeliveryStore, WAKE_QUIET_WINDOW_MS, type WakeDelivery } from
 import { awaitedThreads, childrenByParent, liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
 // The board owns the registered-done lifetime rule, and the waker must read it by exactly the same rule
 // or the two disagree about whether a thread is finished.
-import { ASK_REMINDER_MAX, askThreadTitle, owedThreadAsk, threadAskEnd, threadAskerOf, unansweredAtRest, unansweredReason, type ThreadAskProject } from "./thread-asks.ts"
+import { ASK_END_GRACE_MS, ASK_REMINDER_MAX, askThreadTitle, claimThreadAsk, neverDelivered, owedThreadAsk, threadAskEnd, threadAskerOf, unansweredAtRest, unansweredReason, type ThreadAskProject } from "./thread-asks.ts"
 import { parseDeliveryLedger } from "./delivery-ledger.ts"
 import { DELIVERY_IN_FLIGHT_SPIN_MS, answersInFlight, answersReceivedAt, doneEndsAt, registeredDoneFence, safeQuestionSpec, wakeQuestionAnswer, wakeQuestionName } from "./board.ts"
 import { ProducerStoppedError } from "./shutdown.ts"
@@ -2070,8 +2070,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // would be woken to withdraw something that is no longer there. Re-reading the rows cannot race the
       // worker's own fix, which takes a turn and so a new rest, caught by the line above.
       if (item.fenceId === parkFenceId(DONE_OVER_QUESTION_CAUSE, tele.lastAssistantAt ?? "") && !deps.storage.listThreadQuestions(item.slug).some((q) => q.state === "open")) return "superseded"
-      // …and SOURCE 21's: the thread that asked can withdraw its question, or be marked done, meanwhile.
-      if (item.fenceId === parkFenceId(ASK_UNANSWERED_CAUSE, tele.lastAssistantAt ?? "") && deps.storage.listOwedAsks(item.slug).length === 0) return "superseded"
+      // …and SOURCE 21's, once every question it names has ended: withdrawn, or its asker marked done.
+      if (item.fenceId === parkFenceId(ASK_UNANSWERED_CAUSE, tele.lastAssistantAt ?? "") && threadAskReminderIds(item.message).every((id) => deps.storage.getThreadAsk(id)?.state !== "open")) return "superseded"
       return tele.turn === "idle" ? "current-idle" : "current-busy"
     }
     // NOTHING ROUTES TO THE TAIL ANY MORE, so everything that reaches it supersedes. Every live source
@@ -3332,8 +3332,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   // IT ENDS. Each question is sent back ASK_REMINDER_MAX times; at the next rest still without its answer,
   // evalAskSettlements tells the thread waiting that none is coming. That pass also ends a question whose
   // thread was marked done or deleted, on either end, so nobody is left parked on an answer no one can give.
+  function askReminderOf(row: SessionRow, spokeAt: string) {
+    return outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(ASK_UNANSWERED_CAUSE, spokeAt)))
+  }
+  /** …and it took the rest, unless it never went: called off with the question, or out of tries. */
   function askReminderTook(row: SessionRow, spokeAt: string): boolean {
-    return outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(ASK_UNANSWERED_CAUSE, spokeAt))) !== undefined
+    const state = askReminderOf(row, spokeAt)?.state
+    return state !== undefined && state !== "superseded" && state !== "exhausted"
   }
 
   /** This project's open questions by the thread that owes the answer, each with who is waiting on it. */
@@ -3370,7 +3375,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       fence && {
         kind: fence.kind,
         ...(fence.kind === "awaiting" ? {
-          awaitingStatus: awaitingStatus(fence.hints) ?? undefined,
           threads: readAwaitingPark(fence.hints).items.filter((i) => i.kind === "thread").map((i) => threadFenceKey(i.value)),
         } : {}),
       },
@@ -3388,7 +3392,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (!rest) continue
       const { spokeAt } = rest
       const due = rest.asks.filter((ask) => ask.reminders < ASK_REMINDER_MAX)
-      if (due.length === 0 || askReminderTook(row, spokeAt)) continue
+      if (due.length === 0 || askReminderOf(row, spokeAt)) continue
       const tookRest = (cause: string) => outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(cause, spokeAt)))
       if (tookRest(QUESTION_FENCE_CAUSE) || tookRest(DONE_OVER_QUESTION_CAUSE) || tookRest(SIGNOFF_INCOMPLETE_CAUSE)) continue
       const fenceId = parkFenceId(ASK_UNANSWERED_CAUSE, spokeAt)
@@ -3415,17 +3419,28 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const row = deps.storage.getSession(slug)
       const rest = threadIsLive(row) ? asksLeftAtRest(row, owed, nowMs) : undefined
       for (const { ask, asker } of owed) {
-        if (asker.state === "closed") continue
+        if (asker.state === "closed" || asker.state === "ending") continue
         if (asker.state !== "live") {
           if (deps.storage.settleThreadAsk(ask.id, "lapsed", nowMs)) log(`waker: ${ask.id} lapsed — the thread that asked it is ${asker.state}`)
           continue
         }
-        const end = threadAskEnd(row, ask.asked_at, nowMs)
+        // Its server stopped before the thread asked was handed it: that thread may never have seen it, and
+        // the one that asked was told its command failed.
+        if (ask.delivered_at === null) {
+          if (neverDelivered(ask) && nowMs - ask.asked_at >= ASK_END_GRACE_MS && deps.storage.settleThreadAsk(ask.id, "withdrawn", nowMs)) log(`waker: ${ask.id} withdrawn — it never reached ${slug}`)
+          continue
+        }
+        const end = threadAskEnd(row, ask.held_since, nowMs)
         const spent = rest !== undefined && ask.reminders >= ASK_REMINDER_MAX && ask.reminded_rest !== Date.parse(rest.spokeAt) && rest.asks.some((a) => a.id === ask.id)
         // The reminder itself can fail for good, on a runtime that will not start: then there is no next rest.
-        const unreachable = rest !== undefined && ask.reminded_rest === Date.parse(rest.spokeAt) && outbox.get(wakeDeliveryId(slug, row!.session_id, parkFenceId(ASK_UNANSWERED_CAUSE, rest.spokeAt)))?.state === "exhausted"
-        if (end === "live" && !spent && !unreachable) continue
-        const why = end !== "live" ? end : unreachable ? "unreachable" : "reminded"
+        const unreachable = rest !== undefined && ask.reminded_rest === Date.parse(rest.spokeAt) && askReminderOf(row!, rest.spokeAt)?.state === "exhausted"
+        const ended = end === "done" || end === "gone"
+        if (!ended && !spent && !unreachable) continue
+        // The sends above took time, so ask the row again; and an answer may be on its way out right now.
+        if (deps.storage.getThreadAsk(ask.id)?.state !== "open") continue
+        const release = claimThreadAsk("ending", ask.id)
+        if (!release) continue
+        const why = ended ? end : unreachable ? "unreachable" : "reminded"
         const here = deps.threadAskProject(deps.storage.projectId)
         const title = askThreadTitle(end === "gone" ? undefined : row, ask.to_title)
         try {
@@ -3435,11 +3450,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
             message: unansweredReason(why, title, ask.reminders),
             ask: { kind: "unanswered", id: ask.id, question: ask.question },
           })
+          deps.storage.settleThreadAsk(ask.id, "unanswered", nowMs)
         } catch (err) {
           log(`waker: telling ${ask.from_slug} that ${ask.id} goes unanswered failed, retrying next tick: ${err instanceof Error ? err.message : String(err)}`)
           continue
+        } finally {
+          release()
         }
-        deps.storage.settleThreadAsk(ask.id, "unanswered", nowMs)
         log(`waker: ${ask.id} closed unanswered (${why}) and ${ask.from_slug} told`)
       }
     }
@@ -6024,8 +6041,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const doneCorrection = outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(DONE_OVER_QUESTION_CAUSE, restedAt)))
       if (doneCorrection && doneCorrection.state !== "superseded" && doneCorrection.state !== "exhausted") continue
       // …AND A REST SENT BACK FOR ANOTHER THREAD'S ANSWER (SOURCE 21): the Goal speaks at the one after.
-      const askReminder = outbox.get(wakeDeliveryId(row.slug, row.session_id, parkFenceId(ASK_UNANSWERED_CAUSE, restedAt)))
-      if (askReminder && askReminder.state !== "superseded" && askReminder.state !== "exhausted") continue
+      if (askReminderTook(row, restedAt)) continue
       const fenceId = stopHookFenceId(armed.armedAt, restedAt)
       const deliveryId = wakeDeliveryId(row.slug, row.session_id, fenceId)
       // Terminal rows stay in the store, so this alone is what makes a rest bump EXACTLY once: the same

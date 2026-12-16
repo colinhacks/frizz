@@ -375,7 +375,7 @@ import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, 
 import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAskRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
-import { newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
+import { claimThreadAsk, neverDelivered, newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { claudeLastTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
@@ -4369,18 +4369,26 @@ export function createRouter(ctx: AppContext) {
         // THE SAME QUESTION TWICE IS ONE QUESTION. A worker whose call timed out cannot know whether it
         // landed, and asks again; a second row would have the other thread answer it twice.
         const open = ctx.storage.listAsksOut(to.sender.slug).find((ask) => ask.project_id === to.project.id && ask.thread_slug === row.slug && ask.question === input.question)
-        if (open) return { id: open.id, slug: row.slug, title: threadTitleOf(row), ...where, alreadyOpen: true }
+        if (open && !neverDelivered(open)) return { id: open.id, slug: row.slug, title: threadTitleOf(row), ...where, alreadyOpen: true }
+        if (open) ctx.storage.settleThreadAsk(open.id, "withdrawn", Date.now())
         // Recorded BEFORE the delivery, as a steer's wait is: a quick answer has to find the row.
         const id = newThreadAskId()
+        const release = claimThreadAsk("asking", id)
         storage.openThreadAsk({
           id, slug: row.slug, fromProject: ctx.project.id, fromSlug: to.sender.slug,
           fromTitle: threadTitleOf(to.sender), toTitle: threadTitleOf(row), question: input.question, askedAtMs: Date.now(),
         })
-        const receipt = await to.inbox({ from: to.from, to: row.slug, message: input.question, sender: threadPermissionOf(to.sender), ask: { kind: "question", id } }).catch((err: unknown) => {
+        let receipt: SteerThreadResult
+        try {
+          receipt = await to.inbox({ from: to.from, to: row.slug, message: input.question, sender: threadPermissionOf(to.sender), ask: { kind: "question", id } })
+          storage.deliverThreadAsk(id, Date.now())
+        } catch (err) {
           // It never arrived, so nobody owes an answer to it.
           storage.settleThreadAsk(id, "withdrawn", Date.now())
           throw err
-        })
+        } finally {
+          release?.()
+        }
         // A question trumps a done, as one for the human does (see `ask`).
         ctx.storage.clearThreadDone(to.sender.slug)
         ctx.board.refresh()
@@ -4426,21 +4434,28 @@ export function createRouter(ctx: AppContext) {
           stillOwed: owedAskViews(input.from).filter((a) => a.id !== ask.id || outcome === "deferred").map((a) => a.id),
         })
         // NOBODY IS WAITING: the asker was marked done or deleted. An answer would reopen a thread the human
-        // closed, so the question ends here and the caller is told its answer went nowhere.
+        // closed, so the question ends here and the caller is told its answer went nowhere. One marked done
+        // only just now keeps its row: if a takeover is what closed it, the question moves to the new thread.
         if (asker.state !== "live") {
-          ctx.storage.settleThreadAsk(ask.id, "lapsed", nowMs)
-          return result("lapsed", asker.state === "done" ? threadTitleOf(asker.row) : ask.from_title)
+          if (asker.state !== "ending") ctx.storage.settleThreadAsk(ask.id, "lapsed", nowMs)
+          return result("lapsed", asker.state === "gone" ? ask.from_title : threadTitleOf(asker.row))
         }
-        const receipt = await asker.project.inbox({
-          from: { slug: replier.slug, title: threadTitleOf(replier), ...(ask.from_project === ctx.project.id ? {} : { project: projectSlugOf(ctx.project.id) }) },
-          to: ask.from_slug, message: input.answer, sender: threadPermissionOf(replier),
-          ask: { kind: input.later ? "later" : "answer", id: ask.id, question: ask.question },
-        })
-        // Settled only once the answer has been handed over: a send that failed leaves the debt standing.
-        if (input.later) ctx.storage.deferThreadAsk(ask.id, Date.now())
-        else ctx.storage.settleThreadAsk(ask.id, "answered", Date.now())
-        ctx.board.refresh()
-        return result(input.later ? "deferred" : "answered", receipt.title)
+        const release = claimThreadAsk("ending", ask.id)
+        if (!release) throw new RpcRefusal(`a message about \`${ask.id}\` is on its way to that thread already, so nothing was sent again. Run \`frizzctl activity\` in a moment: while it lists the question, you still owe the answer`)
+        try {
+          const receipt = await asker.project.inbox({
+            from: { slug: replier.slug, title: threadTitleOf(replier), ...(ask.from_project === ctx.project.id ? {} : { project: projectSlugOf(ctx.project.id) }) },
+            to: ask.from_slug, message: input.answer, sender: threadPermissionOf(replier),
+            ask: { kind: input.later ? "later" : "answer", id: ask.id, question: ask.question },
+          })
+          // Settled only once the answer has been handed over: a send that failed leaves the debt standing.
+          if (input.later) ctx.storage.deferThreadAsk(ask.id, Date.now())
+          else ctx.storage.settleThreadAsk(ask.id, "answered", Date.now())
+          ctx.board.refresh()
+          return result(input.later ? "deferred" : "answered", receipt.title)
+        } finally {
+          release()
+        }
       }),
     }),
 

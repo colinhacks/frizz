@@ -703,7 +703,13 @@ export interface ThreadAskRow {
   reminded_rest: number | null
   /** When the thread asked said it cannot answer yet (`frizzctl reply --later`): it may rest, not sign off done. */
   deferred_at: number | null
+  /** When it was asked. Never restamped: the order questions were asked in is what keeps two threads from
+   *  waiting on each other for good (unansweredAtRest). */
   asked_at: number
+  /** When it was handed to the thread asked; null until then (thread-asks.ts neverDelivered). */
+  delivered_at: number | null
+  /** Since when it stands between THESE two threads: when it was asked, or a takeover moved it. */
+  held_since: number
   settled_at: number | null
 }
 
@@ -1342,6 +1348,8 @@ export interface Storage {
   listSettledAsksOut(slug: string): ThreadAskRow[]
   /** Every thread's unanswered questions to others in one read, for the board's build. */
   asksOutBySlug(): ReadonlyMap<string, readonly ThreadAskRow[]>
+  /** The thread asked has been handed it. */
+  deliverThreadAsk(id: string, atMs: number): void
   /** End one that is open. False when it was not, so two endings racing settle it once. */
   settleThreadAsk(id: string, state: Exclude<ThreadAskState, "open">, settledAtMs: number): boolean
   /** The thread asked cannot answer yet, and said so. */
@@ -2030,6 +2038,8 @@ export const STORAGE_SCHEMA = `
       reminded_rest INTEGER,
       deferred_at   INTEGER,
       asked_at      INTEGER NOT NULL,
+      delivered_at  INTEGER,
+      held_since    INTEGER NOT NULL,
       settled_at    INTEGER
     );
     CREATE INDEX IF NOT EXISTS thread_ask_owed ON thread_ask(project_id, state, thread_slug);
@@ -3058,8 +3068,8 @@ export function createStorage(source: string | Database, projectId: string): Sto
   // QUESTIONS BETWEEN THREADS (ThreadAskRow). A row belongs to the project of the thread ASKED; the asker's
   // reads and its takeover go by `from_project`, which is this project's id seen from the other end.
   const openThreadAskStmt = scope.prepare(`
-    INSERT INTO thread_ask (id, project_id, thread_slug, from_project, from_slug, from_title, to_title, question, asked_at)
-    VALUES (@id, @project_id, @slug, @fromProject, @fromSlug, @fromTitle, @toTitle, @question, @askedAtMs)
+    INSERT INTO thread_ask (id, project_id, thread_slug, from_project, from_slug, from_title, to_title, question, asked_at, held_since)
+    VALUES (@id, @project_id, @slug, @fromProject, @fromSlug, @fromTitle, @toTitle, @question, @askedAtMs, @askedAtMs)
   `)
   const getThreadAskStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE (project_id = @project_id OR from_project = @project_id) AND id = ?")
   const owedAsksStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE project_id = @project_id AND state = 'open' AND thread_slug = ? ORDER BY asked_at, rowid")
@@ -3070,10 +3080,11 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const settleThreadAskStmt = scope.prepare("UPDATE thread_ask SET state = ?, settled_at = ? WHERE (project_id = @project_id OR from_project = @project_id) AND id = ? AND state = 'open'")
   const deferThreadAskStmt = scope.prepare("UPDATE thread_ask SET deferred_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
   const noteAskReminderStmt = scope.prepare("UPDATE thread_ask SET reminders = reminders + 1, reminded_rest = @restMs WHERE project_id = @project_id AND id = @id AND state = 'open' AND reminded_rest IS NOT @restMs")
-  // A takeover restamps what it moves as asked NOW: a question older than its thread's row reads as that
+  const deliverThreadAskStmt = scope.prepare("UPDATE thread_ask SET delivered_at = ? WHERE (project_id = @project_id OR from_project = @project_id) AND id = ?")
+  // A takeover stamps what it moves as held from NOW: a question older than its thread's row reads as that
   // thread being gone (thread-asks.ts threadAskEnd), and the thread taking over can be the younger one.
-  const moveOwedAskStmt = scope.prepare("UPDATE thread_ask SET thread_slug = ?, asked_at = ?, reminders = 0, reminded_rest = NULL, deferred_at = NULL WHERE project_id = @project_id AND id = ? AND state = 'open'")
-  const moveAskOutStmt = scope.prepare("UPDATE thread_ask SET from_slug = ?, asked_at = ? WHERE from_project = @project_id AND id = ? AND state = 'open'")
+  const moveOwedAskStmt = scope.prepare("UPDATE thread_ask SET thread_slug = ?, held_since = ?, reminders = 0, reminded_rest = NULL, deferred_at = NULL WHERE project_id = @project_id AND id = ? AND state = 'open'")
+  const moveAskOutStmt = scope.prepare("UPDATE thread_ask SET from_slug = ?, held_since = ? WHERE from_project = @project_id AND id = ? AND state = 'open'")
   // A forgotten thread's OPEN questions stay for the scheduler, which tells whoever is waiting before it
   // settles them (evalAskSettlements); only the settled ones go with the row. The slug can be taken again
   // meanwhile, so the scheduler reads a question older than its thread's row as that thread being gone.
@@ -4296,6 +4307,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       }
       return out
     },
+    deliverThreadAsk: (id, atMs) => void deliverThreadAskStmt.run(atMs, id),
     settleThreadAsk: (id, state, settledAtMs) => settleThreadAskStmt.run(state, settledAtMs, id).changes === 1,
     deferThreadAsk: (id, atMs) => deferThreadAskStmt.run(atMs, id).changes === 1,
     noteAskReminder: (id, restMs) => noteAskReminderStmt.run({ id, restMs }).changes === 1,
