@@ -25,11 +25,12 @@ for (const signal of forwarded) process.on(signal, () => child.kill(signal));
 // A SIGKILL runs none of this: launchd sends one when a stop outlasts its ExitTimeOut, and the agent leaves
 // the process group alone, so the launcher would outlive the job and a later start would join it, with
 // nothing left to restart its crash. nub stops its child when it is killed outright, and this keeps that:
-// a shell that outlives this process and asks the launcher to stop once it is gone.
+// a shell that outlives this process and asks the launcher to stop once it is gone. It waits on a pipe only
+// this process holds open, which the kernel closes however this process ends, so it never polls.
 const guard = child.pid === undefined ? undefined : spawn(
   "/bin/sh",
-  ["-c", 'trap "" HUP INT TERM; while kill -0 "$0" 2>/dev/null; do sleep 1; done; kill -TERM "$1" 2>/dev/null', String(process.pid), String(child.pid)],
-  { stdio: "ignore" },
+  ["-c", 'trap "" HUP INT TERM; read -r _; kill -TERM "$0" 2>/dev/null', String(child.pid)],
+  { stdio: ["pipe", "ignore", "ignore"] },
 );
 
 child.on("error", (error) => {
