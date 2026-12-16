@@ -1239,6 +1239,8 @@ export interface TailState extends FoldState {
   // The same kind of receipt from a LOCAL slash command — one the CLI runs itself, without the model
   // (a manual `/compact`). See isLocalCommandReceipt.
   localCommandDone?: boolean
+  // A `/compact` taken at rest whose records have not landed yet (noteCompactionStart).
+  compacting?: boolean
   // ---- provider event stream vs its own disk write (broker Claude rows only) ----
   // `runtimeEventsSeen` is the provider event count this session's fold has already caught up with;
   // `runtimeChase` counts consecutive nudge-driven ticks spent waiting for it to. Both live here
@@ -1902,16 +1904,11 @@ function noteQueuedMessage(state: FoldState, rec: Record): void {
 // A `/compact` taken at rest is work, and the queue's record is the only one Claude Code writes until the
 // summary is back: 80s at the median over 999 compactions (2026-12-16). Read as rest, that minute kept the
 // thread in the queue and let the hibernation sweep, which looks for exactly this thread, retire the worker
-// under it. So the command opens a turn as any prompt does, and its receipt ends it (isLocalCommandReceipt;
-// a compaction that fails leaves one too). One sent mid-turn opens nothing: that turn is already running.
+// under it. The compaction's own records, or the receipt of one that failed, take over from the mark. One
+// sent mid-turn needs none: that turn is already running.
 function noteCompactionStart(state: TailState, rec: Record): void {
   if ((rec as { operation?: unknown }).operation !== "enqueue" || typeof rec.content !== "string" || rec.content.trim() !== COMPACT_COMMAND || typeof rec.timestamp !== "string") return
-  if (computeTurn(state, Date.parse(rec.timestamp)) !== "idle") return
-  state.lastKind = "user"
-  state.lastStopReason = undefined
-  state.interrupted = undefined
-  state.localCommandDone = undefined
-  state.lastActivityAt = rec.timestamp
+  if (computeTurn(state, Date.parse(rec.timestamp)) === "idle") state.compacting = true
 }
 
 /** Was this human-typed message already counted when it was queued? True for one queued message, or for
@@ -3218,6 +3215,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     // substantive record, exactly like lastKind.
     state.interrupted = undefined
     state.localCommandDone = undefined
+    state.compacting = undefined
     // The agent's OWN output timestamp = the rest-time key. For an at-rest thread the last assistant
     // record IS its final resting message; unlike lastActivityAt this never moves from a sub-agent's
     // completion notification (a promptSource:system USER record), so the queue never reshuffles on
@@ -3359,6 +3357,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     state.interrupted = isInterruptMarker(userText) || undefined
     // …and the second one: a local command's output receipt, which follows a command the model never saw.
     state.localCommandDone = isLocalCommandReceipt(rec.message?.content) || undefined
+    state.compacting = undefined
     // A newer user record supersedes any pending chat question / excusal fence (they only signal as the
     // FINAL message); the NEXT assistant record recomputes them.
     //
@@ -3764,6 +3763,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
 // still running out. Only the backstop case is a guess, and it is the only case a runtime turn signal
 // is permitted to short-circuit (see resolveRuntimeTurn in backend/claude-runtime-ingest.ts).
 export function computeTurnDetailed(state: TailState, nowMs: number): { turn: TurnState; backstopped: boolean } {
+  if (state.compacting) return { turn: "in-flight", backstopped: false }
   if (state.lastKind === "assistant") {
     if (state.lastStopReason === "end_turn") return { turn: "idle", backstopped: false }
     if (state.lastStopReason === "tool_use") return { turn: "in-flight", backstopped: false }
@@ -3776,6 +3776,7 @@ export function computeTurnDetailed(state: TailState, nowMs: number): { turn: Tu
 }
 
 export function computeTurn(state: TailState, nowMs: number): TurnState {
+  if (state.compacting) return "in-flight"
   if (state.lastKind === "assistant") {
     if (state.lastStopReason === "end_turn") return "idle"
     if (state.lastStopReason === "tool_use") return "in-flight"
@@ -4428,6 +4429,9 @@ export function createTailer(deps: TailerDeps): Tailer {
   // without a runtime signal — every codex row, every non-broker claude row, every test fixture —
   // this is exactly `computeTurn(state, nowMs)`.
   function turnFor(row: SessionRow, state: TailState, nowMs: number): TurnState {
+    // A worker that died summarizing had no turn to cut off: the thread is at rest, as it was, and a wake
+    // that was waiting behind the summary goes round again (scheduler reconcileOutbox).
+    if (state.compacting && isBrokerClaudeRow(row) && !brokerDaemonAlive(row.session_id)) return computeTurn({ ...state, compacting: undefined }, nowMs)
     const detailed = computeTurnDetailed(state, nowMs)
     if (!deps.runtimeLiveness || !isBrokerClaudeRow(row)) return detailed.turn
     const live = deps.runtimeLiveness(row.session_id)

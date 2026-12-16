@@ -2043,6 +2043,37 @@ test("tailer: a broker daemon that dies UNSTOPPED clears its shells — `exited`
   assert.ok(h.changes.n > before, "the shell vanishing marks the board dirty")
 })
 
+// A crash mid-turn leaves a turn cut off; a crash while summarizing leaves the thread at rest, as it was. Read
+// as busy instead, the scheduler never re-sent the wake that was waiting behind the summary.
+test("tailer: a broker daemon that dies compacting leaves its thread at rest", () => {
+  const h = harness()
+  h.storage.upsertSession(row())
+  h.storage.setBackend("t", "claude")
+  h.storage.setClaudeRuntime("t", "broker")
+  fixture(h.logDir, "sid", [
+    JSON.stringify({ type: "assistant", timestamp: "2026-07-01T00:00:00.000Z", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: "READY" }] } }),
+    JSON.stringify({ type: "queue-operation", operation: "enqueue", timestamp: "2026-07-01T02:00:00.000Z", content: "/compact" }),
+  ])
+  const daemon = { alive: true }
+  const t = createTailer({
+    project: { cwdSlug: "x" } as Project,
+    storage: h.storage,
+    bus: h.bus,
+    onChange: () => h.changes.n++,
+    now: () => h.clock.ms,
+    paneDead: () => false,
+    sessionLogDir: h.logDir,
+    brokerDaemonAlive: () => daemon.alive,
+  })
+  h.clock.ms = Date.parse("2026-07-01T02:01:00.000Z")
+  t.tick()
+  assert.equal(t.get("t")?.turn, "in-flight", "summarizing is work")
+  daemon.alive = false
+  h.clock.ms += 10_000
+  t.tick()
+  assert.equal(t.get("t")?.turn, "idle")
+})
+
 // The DELIVERY twin of the test above, and the same reading answers both. An outstanding send is a claim
 // that a live process is holding the operator's message; a daemon that has died holds nothing, and the
 // row otherwise survives UNCONFIRMED_DROP_MS — an hour of a gray "queued" bubble for a message nobody
