@@ -202,12 +202,20 @@ test("without a TTY the pane does not install at all", () => {
   assert.equal(issued, 0);
 });
 
-test("a board with no public origin has nothing to show and opens nothing", () => {
+test("L with no link to show opens nothing and says why, at first press and when the link went away meanwhile", () => {
   const tty = fakeTty();
-  const pane = installAccessPane({ issue: () => null, input: tty.input, output: tty.output, now: () => 0 });
+  const links: (AccessLink | null)[] = [null, link(), null];
+  let told = 0;
+  const pane = installAccessPane({ issue: () => links.shift() ?? null, onUnavailable: () => { told++; }, input: tty.input, output: tty.output, now: () => 0 });
   assert.ok(pane, "the listener still installs; only the pane content is unavailable");
   tty.input.emit("data", "l");
   assert.doesNotMatch(tty.all(), /\x1b\[\?1049h/, "no empty pane flashes up");
+  assert.equal(told, 1);
+  tty.input.emit("data", "l");
+  assert.equal(told, 1, "a link was shown");
+  tty.input.emit("data", "l");
+  assert.match(tty.all(), /\x1b\[\?1049l/, "the pane closes rather than keep a dead link up");
+  assert.equal(told, 2);
   pane.dispose();
 });
 

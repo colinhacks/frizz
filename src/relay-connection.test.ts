@@ -488,6 +488,27 @@ test("the relay closing a current board for a reason is said once, 4003 halts re
   } finally { conn.stop(); }
 });
 
+test("only a connection that stopped dialing has given up, not one replaced while its retry is armed", async () => {
+  const identity = await generateClaimIdentity();
+  const replaced = harness();
+  const retrying = await replaced.start(identity);
+  try {
+    replaced.sockets[0]!.fire("open");
+    replaced.sockets[0]!.fire("error");
+    replaced.sockets[0]!.fire("close", { code: 1000, reason: "replaced by a newer connection" });
+    assert.match(replaced.status.at(-1)!, /^displaced:/, "the reason arrives after the retry was armed");
+    assert.equal(retrying.gaveUp, false);
+  } finally { retrying.stop(); }
+
+  const lost = harness();
+  const conn = await lost.start(identity);
+  try {
+    lost.sockets[0]!.fire("open");
+    lost.sockets[0]!.fire("close", { code: 4003, reason: "this name now belongs to another key" });
+    assert.equal(conn.gaveUp, true);
+  } finally { conn.stop(); }
+});
+
 test("a 4003 the registrar contradicts reconnects; one it confirms stops for good", async () => {
   // 2026-12-08: the first launch that bound a machine's ML-DSA key was closed with 4003 twenty seconds after
   // connecting, and the board stayed off its name until the launcher was restarted by hand.

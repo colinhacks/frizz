@@ -12,6 +12,7 @@
     "./tenants": "./src/tenants.ts",
     "./project-registry": "./src/project-registry.ts",
     "./project-launch": "./src/project-launch.ts",
+    "./stop-budget": "./src/stop-budget.ts",
     "./launch-routing": "./src/launch-routing.ts",
     "./remote-setup-protocol": "./src/remote-setup-protocol.ts",
     "./project-serving": "./src/project-serving.ts",

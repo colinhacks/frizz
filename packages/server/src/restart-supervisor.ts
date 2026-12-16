@@ -250,6 +250,19 @@ export interface RestartSupervisorProxyOptions {
    * that cannot ask its child, which then answers 409.
    */
   openNow?: () => { ok: boolean; message?: string }
+  /** How this board is reached from outside, for a launch that joins it from another terminal. */
+  remote?: () => RemoteLink | undefined
+}
+
+/** The public address a board is served at, and whether the connection that serves it is up. */
+export interface RemoteLink {
+  hostname: string
+  /** Absent when this launcher does not hold the connection (a tunnel or a proxy of the operator's own). */
+  connected?: boolean
+  /** When `connected` last changed, in epoch milliseconds. */
+  since?: number
+  /** The relay gave the name to another key, so nothing retries. Absent while the connection is up or retrying. */
+  gaveUp?: true
 }
 
 function responseJson(res: ServerResponse, status: number, value: unknown): void {
@@ -410,6 +423,8 @@ async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Re
   }
 }
 
+const remoteField = (remote: RemoteLink | undefined): { remote?: RemoteLink } => (remote ? { remote } : {})
+
 export class RestartSupervisorProxy {
   private server: Server | null = null
   private restartInFlight: Promise<RestartResult> | null = null
@@ -546,13 +561,14 @@ export class RestartSupervisorProxy {
   }
 
   /**
-   * Mint a single-use code for this board, or null when no public origin is declared.
+   * Mint a single-use code for this board, or null when no public origin is declared, or when the
+   * relay gave the declared one to another key: a link there would open somebody else's board.
    *
    * Issuing does NOT invalidate codes already outstanding — pressing the key twice, or two people
    * asking at once, must not silently break the first QR somebody is still walking towards.
    */
   issueAccessCode(): AccessCode | null {
-    return this.publicOrigin ? this.access.issue() : null
+    return this.publicOrigin && !this.options.remote?.()?.gaveUp ? this.access.issue() : null
   }
 
   /** The full URL to show as a link or a QR. */
@@ -836,7 +852,12 @@ export class RestartSupervisorProxy {
       const link = this.issueAccessCode()
       const url = link && this.accessUrl(link.code)
       if (!link || !url) {
-        responseJson(res, 409, { error: "this board has no public origin, so there is nothing to link to" })
+        const remote = this.options.remote?.()
+        responseJson(res, 409, {
+          error: remote?.gaveUp
+            ? `the Frizz relay says ${remote.hostname} now belongs to another key, so there is nothing to link to. Stop Frizz, start it again in a terminal and press R to set up an address`
+            : "this board has no public origin, so there is nothing to link to",
+        })
         return
       }
       this.auditSupervisorEvent(req, "accessCodeIssue", "ok", { expiresAt: link.expiresAt })
@@ -908,6 +929,9 @@ export class RestartSupervisorProxy {
         // app cannot tell on its own: the session cookie is HttpOnly, and the page is the same bundle
         // whichever way it was reached. It is a fact about THIS request, never about the board.
         ...(this.carriesRemoteSession(req) ? { remoteSession: true, remoteHost: remoteHostLabel(), remoteAccess: this.remoteAccess(req) } : {}),
+        // For this machine only, as a launcher in another terminal reads it: not the public address, and
+        // not another machine on an exposed bind either, which arrivedPublicly alone would let through.
+        ...(this.callerVia(req) === "loopback" ? remoteField(this.options.remote?.()) : {}),
       })
       // Every open page asks this every 8s at rest, and at rest the answer does not change. It was `no-store`
       // on both ends, so each ask was a full answer: about 10 KB a minute through the relay on a phone (audit

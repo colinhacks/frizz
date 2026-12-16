@@ -5,9 +5,10 @@ import { claudeRetentionWarning, claudeTranscriptRetention, claudeUserSettingsFi
 import { qrAreaOf, renderQrLines } from "@frizz/server/qr";
 import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
-import { createAccessPane, type AccessPane } from "./access-pane.ts";
+import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
+import { describeReopened, readRemoteLink } from "./reopened.ts";
 import { remoteReachedLine } from "./remote-pane.ts";
 import { createRemoteMenu } from "./remote-menu.ts";
 import { LOOPBACK_BIND_HOST } from "@frizz/server/local-origin";
@@ -66,7 +67,10 @@ import {
   JOIN_PROBE_TIMEOUT_MS,
   prepareBeforeGlobalLaunchLock,
   readPreferredPort,
-  requestFrizzStop,
+  STOP_SLOW_MESSAGE,
+  stopProjectLaunch,
+  resolveLaunchControlTarget,
+  type LaunchControlTarget,
   resolveWorkspace,
   sourceLabel,
   sourceWorkspaceDir,
@@ -595,7 +599,7 @@ async function runSupervisor(
       console.error(`frizz: the saved remote setup could not start: ${message}`);
     }
     {
-      accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink() });
+      accessPane = createAccessPane({ issue: () => supervisor.issueAccessLink(), onUnavailable: () => activityReadout?.notice("failed", "Link", NO_LINK_NOTICE) });
       // R: the server's menu, or this launcher's own for a server that does not draw one (remote-menu.ts).
       const remotePane = createRemoteMenu({
         port,
@@ -966,9 +970,10 @@ async function openOrPrint(
     readout?.settle("browser", "done", url);
   }
 
-  // A reuse did not choose this server's bind address or its proxy origin, so it must not claim either.
-  const publicOrigin = reused ? undefined : remote?.origin();
-  const warnings: string[] = [];
+  // A reuse did not choose how this server is reached, so it asks the server rather than claim anything.
+  const joined = reused ? describeReopened(await readRemoteLink(port), sourceCommand) : undefined;
+  const publicAddress = joined ? joined.address : remote?.origin() && `${remote.origin()}/`;
+  const warnings: string[] = joined?.warning ? [joined.warning] : [];
   if (sandbox) warnings.push(`Sandbox: everything here is throwaway (${sandbox.home}) and is deleted when this terminal closes.`);
   if (sessionNotice && !reused) warnings.push(sessionNotice);
   // Claude Code deletes an idle session's file after `cleanupPeriodDays`, and with it the thread's whole
@@ -983,27 +988,26 @@ async function openOrPrint(
     console.log(`${reused ? "reusing" : "started"} Frizz for ${workspace.root}`);
     console.log(`source: ${sourceLabel()}`);
     console.log(url);
-    if (publicOrigin) console.log(`${publicOrigin}/`);
+    if (publicAddress) console.log(publicAddress);
     for (const warning of warnings) console.log(warning);
     return;
   }
   readout.ready(
     [
       { label: "Local", value: boardAddress(url), accent: true },
-      ...(publicOrigin ? [{ label: "Public", value: `${publicOrigin}/`, accent: true }] : []),
+      ...(publicAddress ? [{ label: "Public", value: publicAddress, accent: true }] : []),
       ...(launchIntent && launchIntent.kind !== "open"
         ? []
         : [{ label: "Project", value: `${workspace.name} — ${tildePath(workspace.root, home)}` }]),
       { label: "Source", value: tildePath(sourceLabel(), home) },
       ...(logger.file ? [{ label: "Logs", value: tildePath(logger.file, home) }] : []),
     ],
-    reused
-      ? // Ctrl-C is the WRONG instruction here: this launch owns nothing and exits immediately, so
-        // the server it just reopened would keep running either way.
-        `reopened the server already running for this project · run ${sourceCommand} stop to stop it`
+    joined
+      ? // This launch owns nothing and exits immediately, so ctrl-c, L and R would do nothing here.
+        joined.hint
       : options.debug
         ? undefined
-        : publicOrigin
+        : publicAddress
           ? `press L for a sign-in link · R to change how this board is reached · ctrl-c to stop`
           : `press R to reach this board from a phone or another machine · ctrl-c to stop`,
     {
@@ -1018,73 +1022,28 @@ async function openOrPrint(
 // own process group, so stopping the board never signals them and a turn in flight keeps running.
 // This line used to claim tmux preserved them, which has been false since the runtime moved and had
 // operators reaching for a pane that does not exist.
-function stoppedMessage(): string {
-  return `stopped Frizz for ${workspace.root}; detached agent daemons were preserved`;
+function stoppedMessage(projectDir: string): string {
+  return `stopped Frizz for ${projectDir}; detached agent daemons were preserved`;
+}
+
+/**
+ * The board `stop`, `link`, `sessions` and `sign-out` act on: the one a launch typed here would join. One
+ * server serves every project, so the folder does not choose it, and its record is usually under another
+ * project's state, where these commands used not to look.
+ */
+async function controlTarget(): Promise<LaunchControlTarget> {
+  return await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: launchTarget, ports: joinCandidatePorts() });
 }
 
 async function stopWorkspace(): Promise<void> {
-  const target = launchTarget;
-  const owner = readProjectLaunchOwner(workspace.stateDir);
-  if (!owner) {
-    console.log(`Frizz is not running for ${workspace.root}`);
-    return;
-  }
-  const status = liveWorkspaceOwner(workspace.stateDir, target);
-  const healthy = status ? null : await existingHealth();
-  const controlPort = status?.port ?? healthy?.port;
-  const controlled = controlPort
-    ? await requestFrizzStop(
-        controlPort,
-        expectedOwnerHealth(target, owner),
-        owner.token
-      )
-    : false;
-  // Never turn a process-generation observation into a later PID signal: the PID can be recycled in
-  // that gap. Live shutdown requires the owner token over HTTP/IPC. Proven-stale owners are recovered
-  // below while registered children self-exit on supervisor IPC disconnect.
-  if (!controlled && !processGenerationIsStale(owner)) {
-    throw new Error(
-      "Frizz refused to stop a live owner without authenticated token-bound control; the owner was left untouched"
-    );
-  }
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    if (!readProjectLaunchOwner(workspace.stateDir)) {
-      console.log(stoppedMessage());
-      return;
-    }
-    // A process can exit after accepting authenticated control but before its finally block removes
-    // ownership. Reap through the same delegate-fencing protocol; never unlink the record directly.
-    const reaped = tryAcquireProjectLaunchOwner(target, "launcher", {
-      delegateDrainTimeoutMs: 250,
-    });
-    if (reaped.kind === "acquired") {
-      reaped.lease.release();
-      console.log(stoppedMessage());
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  // The last poll can race a supervisor's finally block by a few milliseconds. Make one final
-  // generation-safe observation before calling this a timeout: never signal a PID or unlink an
-  // ownership record directly, and only reclaim through the same token/delegate protocol.
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  const lateOwner = readProjectLaunchOwner(workspace.stateDir);
-  if (!lateOwner) {
-    console.log(stoppedMessage());
-    return;
-  }
-  if (processGenerationIsStale(lateOwner)) {
-    const reaped = tryAcquireProjectLaunchOwner(target, "launcher", {
-      delegateDrainTimeoutMs: 250,
-    });
-    if (reaped.kind === "acquired") {
-      reaped.lease.release();
-      console.log(stoppedMessage());
-      return;
-    }
-  }
-  throw new Error(`supervisor pid ${owner.pid} did not stop within 10s`);
+  const control = await controlTarget();
+  const result = await stopProjectLaunch({
+    stateDir: control.stateDir,
+    target: control.target,
+    fallbackPort: async () => (control.host ? (await existingHealth()).port : undefined),
+    onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`),
+  });
+  console.log(result.kind === "not-running" ? `Frizz is not running for ${workspace.root}` : stoppedMessage(control.target.projectDir));
 }
 
 try {
@@ -1096,9 +1055,10 @@ try {
   if (options.sessions || options.signOut !== undefined) {
   // Reads and writes the RUNNING board's session directory, so there is nothing useful to say when
   // no board is up — starting one here would create an empty directory and answer a different question.
-  const running = liveWorkspaceOwner(workspace.stateDir, workspaceLaunchTarget(workspace));
+  const control = await controlTarget();
+  const running = liveWorkspaceOwner(control.stateDir, control.target);
   if (!running?.port) {
-    console.error("frizz: no board is running for this workspace");
+    console.error("frizz: no board is running");
     process.exit(1);
   }
   if (options.signOut !== undefined) await signOutSession(running.port, options.signOut);
@@ -1108,9 +1068,10 @@ if (options.link) {
     // Mint from the RUNNING board rather than starting one. This is the answer for a board running
     // detached or in someone else's terminal, where the interactive QR pane cannot install — without
     // it, "I need another code" means restarting the server, which is absurd.
-    const running = liveWorkspaceOwner(workspace.stateDir, launchTarget);
+    const control = await controlTarget();
+    const running = liveWorkspaceOwner(control.stateDir, control.target);
     if (!running?.port) {
-      console.error("frizz: no board is running for this workspace");
+      console.error("frizz: no board is running");
       process.exit(1);
     }
     const response = await fetch(`http://127.0.0.1:${running.port}${SUPERVISOR_ACCESS_CODE_PATH}`, {
