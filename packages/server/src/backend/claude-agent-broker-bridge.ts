@@ -5,6 +5,7 @@
 // auto-allow, honoring the thread's permission mode — matching the retired argv path's
 // `--permission-mode auto`), and sends follow-up turns.
 import { frizzGithubWorkerEnv } from "../github-credential.ts"
+import { COMPACT_COMMAND } from "@frizz/shared"
 import { runAt } from "@frizz/shared/run-at"
 import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
@@ -206,8 +207,12 @@ export interface ClaudeAgentBrokerBridge {
    * `human` says a PERSON typed the text, and reaches the runtime as the message's origin. It is what
    * lets `sendNow` move a running call aside for this message instead of aborting the turn
    * (ClaudeInputMessage.human), so it is set on the operator's own sends and on nothing Frizz writes.
+   *
+   * `compactFirst` sends `/compact` on the same session ahead of the text, so the message is read on the
+   * summary (cold-wake-compaction.ts decides when). Claude Code runs the two in order, and a compaction
+   * that fails leaves the message to be read on the full context, as it would have been.
    */
-  followUp(input: { threadSlug: string; sessionId: string; cwd: string; text: string; deliveryId?: string; permissionMode?: ClaudeBrokerConfig["permissionMode"]; appendSystemPrompt?: string; model?: string; effort?: string; freshProcess?: boolean; keepOpenCards?: boolean; human?: boolean }): Promise<void>
+  followUp(input: { threadSlug: string; sessionId: string; cwd: string; text: string; deliveryId?: string; permissionMode?: ClaudeBrokerConfig["permissionMode"]; appendSystemPrompt?: string; model?: string; effort?: string; freshProcess?: boolean; keepOpenCards?: boolean; human?: boolean; compactFirst?: boolean }): Promise<void>
   /**
    * Steer ONE running Agent-tool sub-agent: deliver `text` into the child's own conversation rather
    * than the thread's main turn. `subAgentId` is the dispatch tool_use id — the same id the board's
@@ -842,6 +847,7 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
       const handedBefore = inputHandedAt.get(input.sessionId)
       const handedAt = Date.now()
       inputHandedAt.set(input.sessionId, handedAt)
+      let tookInput = false
       try {
         // A resume another caller already started for this session is the one this message rides — see
         // attachOnce. Waited out BEFORE reading `current`, so the checks below see the daemon it produced
@@ -884,10 +890,15 @@ export function createClaudeAgentBrokerBridge(deps: ClaudeBrokerBridgeDeps): Cla
         // buffers the frame while the socket is down and returns — so a follow-up bound to a socket that
         // never came back resolved, the router recorded "GO!!" as delivered, and the client dropped the
         // frame on its 30s give-up. Now the RPC answers success only for a message the daemon took.
+        if (input.compactFirst) {
+          await deliver(session, validatedInput({ id: randomUUID(), text: COMPACT_COMMAND }))
+          tookInput = true
+        }
         await deliver(session, message)
       } catch (error) {
-        // Only our own stamp: a later input that got through keeps the one it set.
-        if (inputHandedAt.get(input.sessionId) === handedAt) {
+        // Only our own stamp: a later input that got through keeps the one it set. And only when the daemon
+        // took nothing: a `/compact` it did take is running, and a retry must not send a second.
+        if (!tookInput && inputHandedAt.get(input.sessionId) === handedAt) {
           if (handedBefore === undefined) inputHandedAt.delete(input.sessionId)
           else inputHandedAt.set(input.sessionId, handedBefore)
         }

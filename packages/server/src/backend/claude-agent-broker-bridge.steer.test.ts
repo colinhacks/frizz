@@ -90,6 +90,37 @@ test("a steer and a real task stop reach the CLI, while a follow-up stays a main
   }
 })
 
+test("compactFirst puts /compact on the wire ahead of the message", { timeout: 25_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cbrk-compact-"))
+  const exe = join(dir, "fake-claude--hold-inputs.mjs")
+  copyFileSync(fakeCli, exe); chmodSync(exe, 0o700)
+  const capturePath = join(dir, "capture.jsonl")
+  const bridge = createClaudeAgentBrokerBridge({
+    stateDir: dir,
+    executablePath: exe,
+    env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", FRIZZ_FAKE_CLAUDE_CAPTURE: capturePath },
+  })
+  const sessionId = randomUUID()
+  const slug = "cold-thread"
+  const inputs = () => capture(capturePath).filter((row) => row.kind === "user-input").map((row) => row.text)
+  const waitFor = async (n: number, ms = 12_000) => {
+    const deadline = Date.now() + ms
+    while (inputs().length < n) { if (Date.now() > deadline) throw new Error("timeout"); await sleep(100) }
+  }
+  try {
+    await bridge.spawnDispatch({ threadSlug: slug, sessionId, cwd: dir, prompt: "start", permissionMode: "default" })
+    await bridge.followUp({ threadSlug: slug, sessionId, cwd: dir, text: "the timer fired", compactFirst: true })
+    await bridge.followUp({ threadSlug: slug, sessionId, cwd: dir, text: "an ordinary follow-up" })
+    await waitFor(4)
+    assert.deepEqual(inputs(), ["start", "/compact", "the timer fired", "an ordinary follow-up"])
+  } finally {
+    bridge.releaseSession(slug, sessionId, "session-deleted")
+    bridge.close()
+    try { const r = readBrokerRecord(claudeBrokerRecordPath(dir, sessionId)); if (r) process.kill(r.daemonPid, "SIGKILL") } catch { /* already gone */ }
+    await rmEventually(dir)
+  }
+})
+
 test("a steer refuses a daemon from a build that predates addressing, instead of misdelivering to the parent", { timeout: 25_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "cbrk-steer-legacy-"))
   const exe = join(dir, "fake-claude--hold-inputs.mjs")

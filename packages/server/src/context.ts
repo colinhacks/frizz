@@ -60,6 +60,7 @@ import { frizzCliEnv, withFrizzCliOnPath, type AgentBackend, type BackendKind } 
 import { sanitizeProviderChildEnvironment } from "./backend/claude-agent-sdk.ts"
 import { commandWatchEnvironment, createCommandWatchService, type CommandWatchService } from "./command-watch.ts"
 import { needsFreshProcessForLimit } from "./backend/usage-limit.ts"
+import { compactBeforeWake } from "./cold-wake-compaction.ts"
 import { onClaudeModelsResolved, peekClaudeModels, readClaudeModels } from "./backend/claude-models.ts"
 import { claudeModelUpgradeDue, claudeUpgradeCandidate, SERVER_STARTED_AT_MS } from "./backend/claude-model-upgrade.ts"
 import { detectGithub, type GithubDetection } from "./github.ts"
@@ -648,8 +649,10 @@ export function deliverClaudeBrokerWake(deps: {
   deliveryMessage: string
   /** Retire the live daemon first — see the bridge's followUp contract and needsFreshProcessForLimit. */
   freshProcess?: boolean
+  /** Summarize the conversation first (cold-wake-compaction.ts). */
+  compactFirst?: boolean
 }): Promise<void> {
-  const { bridge, slug, cwd, row, settings, deliveryMessage, freshProcess } = deps
+  const { bridge, slug, cwd, row, settings, deliveryMessage, freshProcess, compactFirst } = deps
   const appendSystemPrompt = claudeWorkerSystemPrompt(cwd, claudeContractOptions(coldResumePermission(row, settings), settings))
   return bridge.followUp({
     threadSlug: slug,
@@ -661,6 +664,7 @@ export function deliverClaudeBrokerWake(deps: {
     model: row.model ?? undefined,
     effort: row.effort ?? undefined,
     freshProcess,
+    ...(compactFirst ? { compactFirst } : {}),
     // A wake is not the operator answering: an approval or question card open on this thread stays open,
     // and the wake is read once they have answered it. Without this a timer coming due, a schedule beat
     // or a report held past the mid-turn ceiling DENIED the open approval on the operator's behalf.
@@ -1463,7 +1467,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       const bootedAtMs = machineBootedAtMs()
       return liveBrokerRecords(project.stateDir).some((r) => r.sessionId === sessionId && !(Date.parse(r.createdAt ?? "") < bootedAtMs)) ? "alive" : "dead"
     },
-    resume: (slug, message, deliveryId) => {
+    resume: (slug, message, deliveryId, wake) => {
       // An answer wake carrying a secret's path: its 15 minutes run from here (rearmSecretsIn).
       rearmSecretsIn(message)
       const deliveryMessage = `${message}\n\n${wakeDeliveryToken(deliveryId)}`
@@ -1520,13 +1524,19 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
           ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${slug}: compacted on ${upgrade.from}; this wake starts a fresh worker on ${upgrade.to}`)
+        const settings = getSettings(storage, home)
+        const compactFirst = !wake.answers && compactBeforeWake({
+          telemetry: tailer.get(slug), settings, lastInputAt: claudeBroker.lastInputAt(row.session_id), cacheLeftBehind: wake.cacheLeftBehind, nowMs: Date.now(),
+        })
+        if (compactFirst) frizzLog.info("server", `${slug}: cache gone and ${Math.round((tailer.get(slug)?.contextTokens ?? 0) / 1000)}K tokens of context; this wake compacts first`)
         return deliverClaudeBrokerWake({
           bridge: claudeBroker,
           slug,
           cwd: project.dir,
           row,
-          settings: getSettings(storage, home),
+          settings,
           deliveryMessage,
+          compactFirst,
           // Recomputed here rather than carried on the delivery: the outbox stores a message, not a
           // runtime decision, and the tail is the live answer to "is this thread still behind a wall
           // its own process is enforcing".

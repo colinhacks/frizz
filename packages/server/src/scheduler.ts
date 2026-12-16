@@ -487,6 +487,8 @@ function wakeDeliveryId(slug: string, sessionId: string, fenceId: string): strin
 // a limit wake and a fence wake for the same session from ever colliding on a delivery id.
 const LIMIT_FENCE_PREFIX = "limit"
 const LIMIT_HINT_PREFIX = "limit:"
+const LIMIT_ACCOUNT_SWITCH_HINT = `${LIMIT_HINT_PREFIX}account-switch`
+const LIMIT_MODEL_SWITCH_HINT = `${LIMIT_HINT_PREFIX}model-switch`
 // Deliberate slack past the provider's stated reset. Their clock and ours are not the same clock, and
 // resuming a whole fleet one second early just re-hits the wall and burns every thread's wake.
 const LIMIT_RESUME_GRACE_MS = 60_000
@@ -1567,6 +1569,13 @@ export function childHandoffMessage(input: { slug: string; title: string; outcom
   )
 }
 
+export interface WakeFacts {
+  /** A person's answer rides in it. */
+  answers: boolean
+  /** A limit resume on another account, or on another model. */
+  cacheLeftBehind: boolean
+}
+
 export interface SchedulerDeps {
   storage: Storage
   tailer: Tailer
@@ -1578,7 +1587,8 @@ export interface SchedulerDeps {
   // idempotency key for the exact session + awaiting-fence generation. Implementations must carry it
   // through durable downstream queues and append wakeDeliveryToken(id) to terminal input so transcript
   // recovery can prove a crash-window delivery before retrying (the production composition does both).
-  resume: (slug: string, message: string, deliveryId: string) => void | Promise<void>
+  // `wake` is what the frame carries that the text does not say (cold-wake-compaction.ts reads it).
+  resume: (slug: string, message: string, deliveryId: string, wake: WakeFacts) => void | Promise<void>
   now?: () => number
   /** SOURCE 18 corrects no rest written before this instant. Default: when this scheduler was created, so a
    *  rest written under the old contract is never woken to be told about the new one when the server that
@@ -2579,7 +2589,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         slug: c.slug,
         sessionId: c.sessionId,
         fenceId,
-        hintKey: switched ? `${LIMIT_HINT_PREFIX}account-switch` : fallback ? `${LIMIT_HINT_PREFIX}model-switch` : `${LIMIT_HINT_PREFIX}${c.fault.window}`,
+        hintKey: switched ? LIMIT_ACCOUNT_SWITCH_HINT : fallback ? LIMIT_MODEL_SWITCH_HINT : `${LIMIT_HINT_PREFIX}${c.fault.window}`,
         message: switched
           ? limitAccountSwitchSteer(c.fault.window)
           : fallback ? limitModelSwitchSteer(fallback.capped, fallback.label) : limitResumeSteer(c.fault.window),
@@ -6354,7 +6364,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const row = deps.storage.getSession(item.slug)
       // An account switch is its own evidence of capacity: the reading this rechecks belongs to whichever
       // account the last quota read saw, which can still be the one the helper just left.
-      if (isLimitFenceId(item.fenceId) && row?.backend === "codex" && item.hintKey !== `${LIMIT_HINT_PREFIX}account-switch`) {
+      if (isLimitFenceId(item.fenceId) && row?.backend === "codex" && item.hintKey !== LIMIT_ACCOUNT_SWITCH_HINT) {
         const fault = limitTelemetry(row)?.limitFault
         try {
           const recovery = fault && codexLimitRecovery(fault, (await deps.readQuota?.())?.codex, now())
@@ -6439,7 +6449,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         // by its runtime (measured: zero date injections across a whole session), so it has no way to
         // judge how long its own parks actually last — which is why `for:` values are guesses. This is
         // the one place every frizz wake passes through, so one line here reaches all of them.
-        await deps.resume(item.slug, message, item.id)
+        await deps.resume(item.slug, message, item.id, {
+          answers: frame.some((d) => isQuestionAnswerFenceId(d.fenceId)),
+          cacheLeftBehind: frame.some((d) => d.hintKey === LIMIT_ACCOUNT_SWITCH_HINT || d.hintKey === LIMIT_MODEL_SWITCH_HINT),
+        })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         const failedAt = now()

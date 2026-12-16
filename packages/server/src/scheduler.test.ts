@@ -2272,6 +2272,32 @@ test("account helper: a walled-off thread asks for a handover, and resumes on th
   h.storage.close()
 })
 
+// What decides whether a wake may compact a long thread first (cold-wake-compaction.ts).
+test("a wake says whether it carries a person's answer, and whether it leaves its cache on another account", async () => {
+  const h = limitHarness()
+  const facts: Record<string, object> = {}
+  h.storage.upsertSession(row("switched"))
+  h.tele.set("switched", limitTele(weeklyFault(iso(h.clock.ms - 1000))))
+  h.storage.upsertSession(row("answered"))
+  h.tele.set("answered", tele())
+  askQ(h, "answered", "qst_1", "Which store?")
+  h.storage.answerThreadQuestion("qst_1", JSON.stringify({ questionId: "qst_1", question: "Which store?", chosen: ["SQLite"] }), h.clock.ms)
+  h.storage.upsertSession(row("timer"))
+  h.tele.set("timer", tele())
+  armTimer(h, "timer", h.clock.ms - 1)
+  const { helper } = helperFor(h, SWITCHED)
+  const s = h.make({ accountHandover: helper, resume: (slug, _message, _id, wake) => void (facts[slug] = wake) })
+  await s.tick()
+  await helper.idle()
+  await s.tick()
+  assert.deepEqual(facts, {
+    switched: { answers: false, cacheLeftBehind: true },
+    answered: { answers: true, cacheLeftBehind: false },
+    timer: { answers: false, cacheLeftBehind: false },
+  })
+  h.storage.close()
+})
+
 test("account helper: one switch frees every thread that hit the wall before it", async () => {
   const h = limitHarness()
   for (const slug of ["a", "b", "c"]) {

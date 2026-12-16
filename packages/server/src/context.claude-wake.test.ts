@@ -94,3 +94,11 @@ test("a scheduled wake carries a persisted permission mode over the dispatch flo
   await deliverClaudeBrokerWake({ bridge: b, slug: "s", cwd: process.cwd(), row, settings, deliveryMessage: "m" })
   assert.equal(b.calls[0].permissionMode, "bypassPermissions")
 })
+
+test("compactFirst reaches the bridge only when it was asked for", async () => {
+  const b = bridge()
+  await deliverClaudeBrokerWake({ bridge: b, slug: "s", cwd: process.cwd(), row, settings, deliveryMessage: "m" })
+  assert.equal(b.calls[0].compactFirst, undefined)
+  await deliverClaudeBrokerWake({ bridge: b, slug: "s", cwd: process.cwd(), row, settings, deliveryMessage: "m", compactFirst: true })
+  assert.equal(b.calls[1].compactFirst, true)
+})

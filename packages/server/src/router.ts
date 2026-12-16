@@ -309,6 +309,7 @@ import { isRuntimeDeferred, runtimeDownloads, runtimeDownloadStates } from "./ru
 import { runtimeDownloadChips } from "./boot-view.ts"
 import { sessionTitleLocked } from "./storage.ts"
 import { mayHaveLiveBackgroundWork, needsFreshProcessForLimit } from "./backend/usage-limit.ts"
+import { compactBeforeWake } from "./cold-wake-compaction.ts"
 import { appServerTurnStalled, doneEndsAt, parseLabels, registeredDoneFence, resolveLiveWatchTarget, resolveRecurringPrompt, resolveSessionTitle, wakeQuestionName } from "./board.ts"
 import { runThreadUpdate } from "./frizz.ts"
 import { repairThreadFile } from "./repair.ts"
@@ -2234,6 +2235,13 @@ export function createRouter(ctx: AppContext) {
           ? claudeModelUpgradeDue(upgradeCandidate, { catalogue: peekClaudeModels(), nowMs: Date.now(), serverStartedAtMs: SERVER_STARTED_AT_MS })
           : undefined
         if (upgrade?.due) frizzLog.info("server", `${input.slug}: compacted on ${upgrade.from}; this follow-up starts a fresh worker on ${upgrade.to}`)
+        // Another thread's message wakes a sleeping one as a timer does, so it compacts first on the same
+        // terms (cold-wake-compaction.ts). A person's never does.
+        const fromThread = parseThreadMessage(input.message) !== undefined
+        const compactFirst = fromThread && compactBeforeWake({
+          telemetry, settings: ctx.getSettings(), lastInputAt: inputAheadAt, nowMs: Date.now(),
+        })
+        if (compactFirst) frizzLog.info("server", `${input.slug}: cache gone and ${Math.round((telemetry?.contextTokens ?? 0) / 1000)}K tokens of context; this message compacts first`)
         await bridge.followUp({
           threadSlug: input.slug,
           sessionId: row.session_id,
@@ -2243,7 +2251,8 @@ export function createRouter(ctx: AppContext) {
           // aside for it instead of aborting the turn (see the interrupt below). Everything this route
           // carries is the operator's own typing except a peer thread's message — the same line the gap
           // note above is drawn on.
-          human: !parseThreadMessage(input.message),
+          human: !fromThread,
+          ...(compactFirst ? { compactFirst } : {}),
           // Rides through to the SDK as this input's uuid, which the SDK echoes back on the record
           // that delivers it — the ledger then correlates by identity rather than by text.
           deliveryId: input.deliveryId,

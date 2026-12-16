@@ -1375,16 +1375,16 @@ test("dismissing a Codex thread stops its turn through the bridge", async () => 
 // asks; these pin the two refusals, because a restart that quietly degrades to an ordinary follow-up is
 // worse than an error — the operator would believe their worker came back on the new build when it is
 // still the old process.
-function restartHarness(subAgents: { state: string }[] = []) {
-  const tailer = { ...noopTailer, get: () => ({ turn: "idle", subAgents }) as never }
+function restartHarness(subAgents: { state: string }[] = [], telemetry: object = {}) {
+  const tailer = { ...noopTailer, get: () => ({ turn: "idle", subAgents, ...telemetry }) as never }
   const h = harness(tailer)
   const slug = "restart-me"
   h.storage.upsertSession(row(slug))
   h.storage.setBackend(slug, "claude")
   h.storage.setClaudeRuntime(slug, "broker")
-  const calls: { text: string; freshProcess?: boolean; permissionMode?: string }[] = []
+  const calls: { text: string; freshProcess?: boolean; permissionMode?: string; human?: boolean; compactFirst?: boolean }[] = []
   ;(h.ctx as { claudeBroker?: unknown }).claudeBroker = {
-    followUp: async (input: { text: string; freshProcess?: boolean; permissionMode?: string }) => void calls.push(input),
+    followUp: async (input: (typeof calls)[number]) => void calls.push(input),
   }
   return { h, slug, calls }
 }
@@ -1411,6 +1411,17 @@ test("a follow-up on a row with a persisted permission mode carries that mode", 
   h.storage.setPermissionMode(slug, "bypassPermissions")
   await h.router.followUp.handler({ input: { slug, sessionId: `sid-${slug}`, message: "carry on" } })
   assert.equal(calls[0]?.permissionMode, "bypassPermissions")
+  h.storage.close()
+})
+
+// A peer thread's message wakes a sleeping worker as a timer does; the human's own never compacts ahead of
+// itself, because they are back in the conversation and waiting on the reply.
+test("another thread's message to a long, cold thread compacts first, and the human's does not", async () => {
+  const { h, slug, calls } = restartHarness([], { contextTokens: 400_000, lastAssistantAt: "2026-10-01T00:00:00.000Z", permPrompt: false, pendingQuestion: false })
+  const send = (message: string) => h.router.followUp.handler({ input: { slug, sessionId: `sid-${slug}`, message } })
+  await send("carry on")
+  await send(formatThreadMessage({ slug: "release-train", title: "Release train" }, "The release went out."))
+  assert.deepEqual(calls.map((c) => [c.human, c.compactFirst]), [[true, undefined], [false, true]])
   h.storage.close()
 })
 
