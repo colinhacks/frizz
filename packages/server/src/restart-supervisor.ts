@@ -210,6 +210,12 @@ export interface RestartSupervisorProxyOptions {
    */
   launcherGlobalInstall?: boolean
   /**
+   * The commands that replace this launcher with `launcherUpdate`, in order, as its own terminal names
+   * them. The launcher says so because the page cannot know: it comes from the server, which updates
+   * separately, so it may be newer than a launcher with no `restart`. Sent only beside `launcherUpdate`.
+   */
+  launcherUpdateCommands?: readonly string[]
+  /**
    * Look for a newer version NOW: ask the registry (or read the checkout) instead of waiting for the
    * launcher's own schedule, which is half-hourly on the registry. Resolves once the cached answers that
    * `updateAvailable` and `updateVersion` read are refreshed. Must coalesce repeat requests itself. A
@@ -705,7 +711,7 @@ export class RestartSupervisorProxy {
     await Promise.all(closed)
   }
 
-  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean; attachBinary: true } {
+  private status(): { state: RestartControlState; message?: string; artifactDigest?: string; progress?: BootView; preparing?: boolean; prepareProgress?: boolean; updateRestart: boolean; updateAvailable?: boolean; version?: string; launcherVersion?: string; updateVersion?: string; rejectedUpdate?: string; launcherUpdate?: string; launcherGlobalInstall?: boolean; launcherUpdateCommands?: readonly string[]; checkUpdate?: boolean; updateCheckedAt?: number; dev?: boolean; attachBinary: true } {
     const delegated = this.options.status?.()
     const updateVersion = this.options.updateVersion?.()
     const rejectedUpdate = this.options.rejectedUpdate?.()
@@ -748,6 +754,7 @@ export class RestartSupervisorProxy {
       ...(rejectedUpdate ? { rejectedUpdate } : {}),
       ...(launcherUpdate ? { launcherUpdate } : {}),
       ...(this.options.launcherGlobalInstall ? { launcherGlobalInstall: true } : {}),
+      ...(launcherUpdate && this.options.launcherUpdateCommands ? { launcherUpdateCommands: this.options.launcherUpdateCommands } : {}),
       // Both sent only by a launcher that can look on request, so an older payload is unchanged.
       ...(this.options.checkForUpdate ? { checkUpdate: true } : {}),
       ...(updateCheckedAt ? { updateCheckedAt } : {}),

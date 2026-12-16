@@ -538,6 +538,8 @@ export async function installService(
 export interface InstalledService {
   /** What runs the board, as the service manager names it. */
   name: string;
+  /** Ask the manager something that changes nothing. It rejects when this shell cannot reach the manager. */
+  reach: () => Promise<void>;
   /** Start its board, which must be stopped already: a start beside a live one joins it and exits. */
   start: () => Promise<void>;
   /** Ask once more, harmlessly, for a manager that can drop a start without saying so. */
@@ -567,6 +569,8 @@ export function findInstalledService(launches: readonly string[], deps: ServiceD
     const domain = `gui/${deps.uid ?? userInfo().uid}`;
     return {
       name: `launchd agent ${SERVICE_LABEL}`,
+      // The session itself, not the agent: one that is installed and not loaded can still be started.
+      reach: async () => { await exec("launchctl", ["print-disabled", domain]); },
       // -k because the old launcher may still be on its way out, and a plain kickstart leaves a job that is
       // still running alone. A job that was never loaded (installed, then booted out) is loaded, which runs it.
       start: async () => {
@@ -579,6 +583,7 @@ export function findInstalledService(launches: readonly string[], deps: ServiceD
     if (!ours(systemdUnitPath(home, env))) return undefined;
     return {
       name: `systemd user unit ${SYSTEMD_UNIT}`,
+      reach: async () => { await exec("systemctl", ["--user", "show", "--property=LoadState", SYSTEMD_UNIT]); },
       start: async () => { await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]); },
     };
   }
@@ -589,12 +594,18 @@ export function findInstalledService(launches: readonly string[], deps: ServiceD
       // before then is dropped with a success (MultipleInstancesPolicy IgnoreNew). The same policy makes
       // asking again safe once the new board is starting.
       const start = async (): Promise<void> => { await exec("schtasks", ["/Run", "/TN", task]); };
-      return { name: `scheduled task "${task}"`, start, again: start };
+      return {
+        name: `scheduled task "${task}"`,
+        reach: async () => { await exec("schtasks", ["/Query", "/TN", task]); },
+        start,
+        again: start,
+      };
     }
     const startup = windowsStartupPath(env, home);
     if (!ours(startup)) return undefined;
     return {
       name: "Startup folder entry",
+      reach: async () => {},
       start: async () => (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]),
     };
   }

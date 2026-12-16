@@ -400,6 +400,17 @@ test("a restart starts the installed service through its own manager, and only a
   await findInstalledService([shim], unloaded.deps)?.start();
   assert.match(unloaded.calls.at(-1) ?? "", /^launchctl bootstrap gui\/501 /u);
 
+  // A restart asks each manager whether it can be reached before it stops the board, so the asking starts nothing.
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    let lost = false;
+    const service = await install(platform, [shim], { fail: () => lost });
+    const found = findInstalledService([shim], service.deps);
+    await found?.reach();
+    assert.doesNotMatch(service.calls.join("\n"), /kickstart|bootstrap|restart|\/Run/u, platform);
+    lost = true;
+    await assert.rejects(async () => found?.reach(), platform);
+  }
+
   const linux = await install("linux", [shim]);
   await findInstalledService([shim], linux.deps)?.start();
   assert.deepEqual(linux.calls, ["systemctl --user restart frizz.service"]);

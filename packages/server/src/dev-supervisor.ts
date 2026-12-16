@@ -229,6 +229,8 @@ export interface DevSupervisorOptions {
   launcherUpdate?: () => string | undefined
   /** The launcher runs from a global install; see RestartSupervisorProxy. */
   launcherGlobalInstall?: boolean
+  /** What to run to replace the launcher; see RestartSupervisorProxy. */
+  launcherUpdateCommands?: readonly string[]
   /** Look for a newer version now; see RestartSupervisorProxy. */
   checkForUpdate?: () => Promise<void>
   /** When the launcher last finished looking; see RestartSupervisorProxy. */
@@ -792,6 +794,7 @@ class Supervisor implements DevSupervisor {
       rejectedUpdate: opts.rejectedUpdate,
       launcherUpdate: opts.launcherUpdate,
       launcherGlobalInstall: opts.launcherGlobalInstall,
+      launcherUpdateCommands: opts.launcherUpdateCommands,
       checkForUpdate: opts.checkForUpdate,
       updateCheckedAt: opts.updateCheckedAt,
       dev: opts.dev,

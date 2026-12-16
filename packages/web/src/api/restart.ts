@@ -59,8 +59,8 @@ export interface FrizzSupervisorStatus {
   rejectedUpdate?: string
   /**
    * A newer version of the launcher (the `npx frizz` command, `launcherVersion` above) that npm has.
-   * No button can install it: a running launcher is replaced only by stopping Frizz and starting it
-   * again, which is what the popover says. Sent only when the launcher has seen one.
+   * No button can install it: a running launcher is replaced only from a shell, and the popover says
+   * how. Sent only when the launcher has seen one.
    */
   launcherUpdate?: string
   /**
@@ -68,6 +68,11 @@ export interface FrizzSupervisorStatus {
    * `frizz` bin: the popover says to reinstall it instead. Sent only when true.
    */
   launcherGlobalInstall?: boolean
+  /**
+   * The commands that install `launcherUpdate`, in order, as the launcher's own terminal names them. A
+   * launcher from before `npx frizz restart` sends none, and the popover tells it to stop and start again.
+   */
+  launcherUpdateCommands?: readonly string[]
   /**
    * An UPDATE's prepare phase — frizz-dev's source build, the registry launcher's npm install — during
    * which the supervisor deliberately keeps reporting "ready" (the old child is untouched and serving)

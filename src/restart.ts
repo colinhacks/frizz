@@ -36,12 +36,17 @@ export type Restarted<Board> =
  */
 export async function restartFrizz<Board>(options: RestartOptions<Board>): Promise<Restarted<Board>> {
   const service = options.here ? undefined : findInstalledService(options.launches, options.service);
-  // An agent asked to restart Frizz runs this in a shell of its own. The board would leave the terminal it
-  // was in for that shell, and go down with it.
-  if (!service && !options.terminal && !options.foreground)
-    throw new Error(
-      `there is no terminal here, so a board this shell started would stop when the shell does. Run ${options.command} restart in a terminal, or let a login service run it: ${options.command} install-service, then ${options.command} restart with no other options (--foreground starts it here anyway)`
-    );
+  // An agent asked to restart Frizz runs this in a shell of its own. The board would leave the terminal or
+  // the service it was in for that shell, and go down with it.
+  if (!options.terminal && !options.foreground) {
+    const refuse = (why: string, how: string): Error =>
+      new Error(`${why}, and there is no terminal here, so a board this shell started would stop when the shell does. Run ${options.command} restart in a terminal${how} (--foreground starts it here anyway)`);
+    if (!service)
+      throw refuse("no login service would run the board", `, or let a login service run it: ${options.command} install-service, then ${options.command} restart with no other options`);
+    await service.reach().catch((error: unknown) => {
+      throw refuse(`the login service cannot be reached from here (${errorText(error)})`, "");
+    });
+  }
   await options.stop();
   if (!service) return { by: "terminal" };
   options.onServiceStart?.();

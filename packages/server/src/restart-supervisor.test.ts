@@ -478,6 +478,7 @@ test("status names the running and newer versions only when the launcher supplie
     updateVersion: () => observed,
     launcherUpdate: () => newerLauncher,
     launcherGlobalInstall: true,
+    launcherUpdateCommands: ["npm i -g frizz@latest", "frizz restart"],
   })
   const barePort = await freePort()
   const bare = new RestartSupervisorProxy({
@@ -493,15 +494,17 @@ test("status names the running and newer versions only when the launcher supplie
     assert.match(before, /"launcherVersion":"0\.4\.0"/)
     assert.match(before, /"launcherGlobalInstall":true/)
     assert.doesNotMatch(before, /"updateVersion"/, "no observed newer version yet")
-    assert.doesNotMatch(before, /"launcherUpdate"/, "and no newer launcher seen")
+    assert.doesNotMatch(before, /"launcherUpdate/, "and no newer launcher seen, nor how to get one")
     newerLauncher = "0.4.1"
-    assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"launcherUpdate":"0\.4\.1"/, "a newer launcher is named once the launcher has seen one")
+    const behind = JSON.parse((await get(port, SUPERVISOR_STATUS_PATH)).body)
+    assert.equal(behind.launcherUpdate, "0.4.1", "a newer launcher is named once the launcher has seen one")
+    assert.deepEqual(behind.launcherUpdateCommands, ["npm i -g frizz@latest", "frizz restart"])
     observed = "0.5.0"
     assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"updateVersion":"0\.5\.0"/)
     running = "0.4.3"
     assert.match((await get(port, SUPERVISOR_STATUS_PATH)).body, /"version":"0\.4\.3"/, "a child-only commit can update the running version without replacing the listener")
     const versionless = (await get(barePort, SUPERVISOR_STATUS_PATH)).body
-    assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate"|"launcherGlobalInstall"/, "a legacy supervisor stays byte-identical")
+    assert.doesNotMatch(versionless, /"version"|"launcherVersion"|"updateVersion"|"launcherUpdate|"launcherGlobalInstall"/, "a legacy supervisor stays byte-identical")
   } finally {
     await proxy.close().catch(() => undefined)
     await bare.close().catch(() => undefined)

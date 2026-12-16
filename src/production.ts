@@ -698,10 +698,11 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   let launcherAnnounced: string | undefined;
   let launcherNoticeReady = false;
   const shellPackage = typeof (manifest as { name?: unknown }).name === "string" ? (manifest as { name: string }).name : "frizz";
-  // A global bin is not replaced by `npx frizz`: the next plain `frizz` is this version again, so it is
-  // told to reinstall first. `restart` rather than stopping and starting it, which takes a board off the
-  // login service that runs it.
-  const launcherHow = globalInstall ? `run npm i -g ${shellPackage}@latest, then ${launcherCommand} restart` : `run ${launcherCommand} restart`;
+  // What gets it, for the terminal and the page both. A global bin is not replaced by `npx frizz`: the
+  // next plain `frizz` is this version again, so it is reinstalled first. `restart` rather than stopping
+  // and starting it, which takes a board off the login service that runs it.
+  const launcherUpdateCommands = [...(globalInstall ? [`npm i -g ${shellPackage}@latest`] : []), `${launcherCommand} restart`];
+  const launcherHow = `run ${launcherUpdateCommands.join(", then ")}`;
   const announceLauncherUpdate = (): void => {
     if (!launcherNoticeReady || !launcherUpdate || launcherUpdate === launcherAnnounced) return;
     launcherAnnounced = launcherUpdate;
@@ -815,6 +816,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     version: () => active.version,
     launcherVersion: PACKAGE_VERSION,
     launcherGlobalInstall: globalInstall,
+    launcherUpdateCommands,
     updateVersion: () => updateVersion,
     checkForUpdate,
     updateCheckedAt: () => updateCheckedAt,

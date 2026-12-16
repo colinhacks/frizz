@@ -1,4 +1,4 @@
-import React, { useState, type CSSProperties, type ReactNode } from "react"
+import React, { Fragment, useState, type CSSProperties, type ReactNode } from "react"
 import { proxy, useSnapshot } from "valtio"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, Check, Download, RefreshCw, Undo2, X } from "lucide-react"
@@ -101,14 +101,19 @@ export const UPDATE_UNDONE = "Update undone"
 // under its heading and then "a newer version, 0.13.28" in a sentence left an operator unable to tell
 // which number was which (colinhacks/frizz#203, 2026-12-02).
 //
-// A global install (FrizzSupervisorStatus.launcherGlobalInstall) gets its own sentence: there `npx frizz`
-// would run the new launcher once, and the `frizz` the operator types next would still be the old one.
+// The launcher names the commands (FrizzSupervisorStatus.launcherUpdateCommands), the same ones its own
+// terminal prints. One from before `npx frizz restart` names none and is told to stop and start again;
+// there a global install (launcherGlobalInstall) gets its own sentence, since `npx frizz` would run the
+// new launcher once and the `frizz` the operator types next would still be the old one.
 // A source checkout never names a launcher update, so it never shows this section. Each command is held
 // on one line (a browser breaks `npm i -g` after its hyphen), and the wrap leaves no word on its own.
-const launcherCopy = (global: boolean) =>
-  global
-    ? <>Can't be updated from here. Stop Frizz, run <span className="whitespace-nowrap">npm i -g frizz@latest</span>, then start it again.</>
-    : <>Can't be updated from here. Stop Frizz and run <span className="whitespace-nowrap">npx frizz</span> again.</>
+const launcherCopy = (commands: readonly string[] | undefined, global: boolean) => {
+  const line = (command: string) => <span className="whitespace-nowrap">{command}</span>
+  if (commands?.length) return <>Can't be updated from here. Run {commands.map((command, index) => <Fragment key={command}>{index > 0 ? ", then " : null}{line(command)}</Fragment>)}.</>
+  return global
+    ? <>Can't be updated from here. Stop Frizz, run {line("npm i -g frizz@latest")}, then start it again.</>
+    : <>Can't be updated from here. Stop Frizz and run {line("npx frizz")} again.</>
+}
 // While an update downloads ahead of its restart (FrizzSupervisorStatus.progress, kind "prepare").
 export const PREPARING_COPY = "Frizz keeps running while the update gets ready. The restart afterwards takes a few seconds."
 const undoneCopy = (rejected: string, version: string | undefined) =>
@@ -237,6 +242,7 @@ export function UpdateRestartPopover({
   launcherVersion,
   launcherUpdate,
   launcherGlobalInstall = false,
+  launcherUpdateCommands,
   preparing,
   side = "below",
   check,
@@ -258,6 +264,8 @@ export function UpdateRestartPopover({
   launcherUpdate?: string
   /** The launcher is a global install, which `npx frizz` does not replace: the section says to reinstall it. */
   launcherGlobalInstall?: boolean
+  /** What to run to get `launcherUpdate`, in order. Absent from a launcher too old to name it. */
+  launcherUpdateCommands?: readonly string[]
   /** The update is downloading ahead of its restart: the launcher's checklist instead of the verb. */
   preparing?: BootView
   /** Which way the panel hangs off the button, and so which way its arrow points. */
@@ -332,7 +340,7 @@ export function UpdateRestartPopover({
             <span className="text-[12px] font-semibold text-fg">{PACKAGE_LABEL.shell}</span>
             <span data-launcher-versions className="font-mono text-[11px] text-muted">{launcherVersion ? `${launcherVersion} → ${launcherUpdate}` : `${launcherUpdate} available`}</span>
           </p>
-          <p className="mt-1 text-pretty text-[12px] leading-relaxed text-muted">{launcherCopy(launcherGlobalInstall)}</p>
+          <p className="mt-1 text-pretty text-[12px] leading-relaxed text-muted">{launcherCopy(launcherUpdateCommands, launcherGlobalInstall)}</p>
         </div>
       )}
     </div>
@@ -787,6 +795,7 @@ export function useUpdateRestart() {
     launcherVersion: status?.launcherVersion,
     launcherUpdate: status?.launcherUpdate,
     launcherGlobalInstall: status?.launcherGlobalInstall === true,
+    launcherUpdateCommands: status?.launcherUpdateCommands,
     /** The update downloading ahead of its restart, as the launcher reports it. */
     preparing,
     /** A click here updates without raising the overlay: the launcher reports the download first. */
@@ -989,7 +998,7 @@ export function RestartFrizzButton({ placement = "row" }: { placement?: "row" | 
         </AnchoredPanel>
       ) : open ? (
         <AnchoredPanel side={side}>
-          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherVersion={control.launcherVersion} launcherUpdate={control.launcherUpdate} launcherGlobalInstall={control.launcherGlobalInstall} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
+          <UpdateRestartPopover open update={control.update} current={control.current} version={control.version} updateVersion={control.updateVersion} rejected={control.rejected} launcherVersion={control.launcherVersion} launcherUpdate={control.launcherUpdate} launcherGlobalInstall={control.launcherGlobalInstall} launcherUpdateCommands={control.launcherUpdateCommands} preparing={control.preparing} side={side} check={check.available ? { checking: check.checking, checked: check.checked, error: check.error } : undefined} news={news} />
         </AnchoredPanel>
       ) : null}
     </div>

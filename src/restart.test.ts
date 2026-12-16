@@ -6,7 +6,7 @@ import { installService, type ServiceDeps } from "./service.ts";
 const SHIM = "/home/a/bin/frizz-dev";
 
 /** A machine whose login service, when installed, runs SHIM, recording what restart does in order. */
-async function machine(options: { installed: boolean; refuses?: boolean }) {
+async function machine(options: { installed: boolean; refuses?: boolean; unreachable?: boolean }) {
   const did: string[] = [];
   const files = new Map<string, string>();
   let installing = true;
@@ -17,8 +17,9 @@ async function machine(options: { installed: boolean; refuses?: boolean }) {
     stateDir: "/home/a/state",
     run: async (file, args) => {
       if (!installing) {
-        did.push([file, ...args].join(" "));
-        if (options.refuses) throw Object.assign(new Error("failed"), { stderr: "Failed to connect to bus" });
+        const start = args.includes("restart");
+        if (start) did.push([file, ...args].join(" "));
+        if (start ? options.refuses : options.unreachable) throw Object.assign(new Error("failed"), { stderr: "Failed to connect to bus" });
       }
       return { stdout: "", stderr: "" };
     },
@@ -66,6 +67,12 @@ test("a restart that would move the board into a shell with no terminal is refus
   await assert.rejects(agent.restart({ terminal: false, here: true }));
   assert.deepEqual(agent.did, []);
   assert.deepEqual(await agent.restart({ terminal: false, here: true, foreground: true }), { by: "terminal" });
+});
+
+test("a login service this shell cannot reach is found out while the board still runs, where nothing else could run it", async () => {
+  const agent = await machine({ installed: true, unreachable: true });
+  await assert.rejects(agent.restart({ terminal: false }), /Failed to connect to bus/u);
+  assert.deepEqual(agent.did, []);
 });
 
 test("a service that will not start leaves the board to this terminal, with the reason", async () => {
