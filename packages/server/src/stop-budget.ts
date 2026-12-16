@@ -32,6 +32,10 @@ export const STOP_WAIT_MS = SUPERVISOR_DRAIN_DEADLINE_MS + 2_000
  */
 export function exitNow(code: number): void {
   process.exitCode = code
-  process.emit("exit", code)
-  process.kill(process.pid, "SIGKILL")
+  // An exit handler that throws must not leave the process running past its drain.
+  try {
+    process.emit("exit", code)
+  } finally {
+    process.kill(process.pid, "SIGKILL")
+  }
 }

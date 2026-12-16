@@ -1356,6 +1356,44 @@ test("a cookie collected under a name the board left opens nothing on its new na
   }
 })
 
+test("the board's public address and its connection are told to this machine only", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  const dir = mkdtempSync(join(tmpdir(), "frizz-remote-link-"))
+  const proxy = new RestartSupervisorProxy({
+    port,
+    host: "0.0.0.0",
+    publicOrigin: "https://maple.frizz.sh",
+    sessionDirectory: fileSessionDirectory(dir),
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    allowedHosts: ["frizz-box.local"],
+    remote: () => ({ hostname: "maple.frizz.sh", connected: false, since: 5 }),
+  })
+  try {
+    await proxy.listen()
+    const read = async (headers: Record<string, string>) => {
+      const answer = await proxied(port, SUPERVISOR_STATUS_PATH, headers)
+      return { status: answer.status, remote: answer.status === 200 ? (JSON.parse(answer.body) as { remote?: unknown }).remote : undefined }
+    }
+    assert.deepEqual(await read({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }), {
+      status: 200,
+      remote: { hostname: "maple.frizz.sh", connected: false, since: 5 },
+    })
+    const publicHeaders = { host: "maple.frizz.sh", origin: "https://maple.frizz.sh" }
+    const exchange = await proxied(port, `/?frizz_code=${proxy.issueAccessCode()!.code}`, publicHeaders)
+    const phone = String(exchange.headers?.["set-cookie"]).split(";")[0]!
+    assert.deepEqual(await read({ ...publicHeaders, cookie: phone }), { status: 200, remote: undefined }, "a signed-in phone")
+    // A loopback socket naming a host that is not loopback is how another machine on an exposed bind looks.
+    const lan = { host: `frizz-box.local:${port}`, origin: `http://frizz-box.local:${port}` }
+    assert.deepEqual(await read(lan), { status: 200, remote: undefined }, "another machine")
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("sign out this device: a tunnelled session ends ITSELF, persisted, and can reach no other device", async () => {
   // The phone's Settings row. It is the one session-ending verb the tunnel may reach, and only because
   // it can end nothing but the credential on the request making it. What must hold: the caller's own id

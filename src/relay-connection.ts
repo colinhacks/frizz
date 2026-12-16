@@ -195,6 +195,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
   let gaveUp = false;
   let retryHandle: unknown;
   let keepaliveHandle: unknown;
+  /** Resets the backoff once a connection has held for SETTLED_MS. One socket at a time, so one timer. */
+  let settled: unknown;
   /** The deadline for the ping in flight. See RELAY_PONG_DEADLINE_MS. */
   let pongHandle: unknown;
   let awaitingPong = false;
@@ -331,7 +333,6 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     const next = makeSocket(url);
     socket = next;
 
-    let settled: unknown;
     /**
      * The TCP under this socket is dead even though nobody sent a FIN. Treat it as dropped now rather
      * than serving nobody while every visitor times out.
@@ -399,6 +400,7 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
       // must back off like one that cannot connect at all.
       awaitingPong = false;
       keepaliveHandle = setTimer(beat, RELAY_KEEPALIVE_INTERVAL_MS);
+      if (settled !== undefined) clearTimer(settled);
       settled = setTimer(() => { attempt = 0; }, SETTLED_MS);
       options.onStatus?.("connected");
     });
@@ -534,6 +536,8 @@ export function connectRelay(options: RelayConnectionOptions): RelayConnection {
     stop() {
       stopped = true;
       if (retryHandle !== undefined) clearTimer(retryHandle);
+      // The close a stopped socket reports is no longer this connection's, so it clears nothing.
+      if (settled !== undefined) { clearTimer(settled); settled = undefined; }
       clearKeepalive();
       try {
         socket?.close();

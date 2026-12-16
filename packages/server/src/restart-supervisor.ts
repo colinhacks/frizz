@@ -923,8 +923,9 @@ export class RestartSupervisorProxy {
         // app cannot tell on its own: the session cookie is HttpOnly, and the page is the same bundle
         // whichever way it was reached. It is a fact about THIS request, never about the board.
         ...(this.carriesRemoteSession(req) ? { remoteSession: true, remoteHost: remoteHostLabel(), remoteAccess: this.remoteAccess(req) } : {}),
-        // For this machine only: a visitor reading this plainly reached the board.
-        ...(this.arrivedPublicly(req) ? {} : remoteField(this.options.remote?.())),
+        // For this machine only, as a launcher in another terminal reads it: not the public address, and
+        // not another machine on an exposed bind either, which arrivedPublicly alone would let through.
+        ...(this.callerVia(req) === "loopback" ? remoteField(this.options.remote?.()) : {}),
       })
       // Every open page asks this every 8s at rest, and at rest the answer does not change. It was `no-store`
       // on both ends, so each ask was a full answer: about 10 KB a minute through the relay on a phone (audit
