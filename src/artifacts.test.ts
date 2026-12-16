@@ -1150,6 +1150,35 @@ test("a stale source pointer reports an actual immutable rebuild before promotio
   ]);
 });
 
+test("a launch nobody watches starts the last build when the current source does not build", async () => {
+  const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-last-build-"));
+  const state = join(root, "project-state");
+  const source = sourceFixture(root);
+  const last = markReusableArtifact(root, fixture(root, "last"), source);
+  promoteFrizzArtifact(state, last, root);
+  writeFileSync(join(source, "packages", "server", "src", "entry.ts"), "<<<<<<< HEAD\n");
+  const build = () => {
+    throw new Error("build failed");
+  };
+
+  // Someone at a terminal still gets the failure.
+  await assert.rejects(() => ensureStableFrizzArtifact(state, source, root, { build }), /build failed/);
+
+  const served: string[] = [];
+  const onServingLastBuild = (error: unknown, artifact: { digest: string }) =>
+    served.push(`${(error as Error).message}: ${artifact.digest}`);
+  const selected = await ensureStableFrizzArtifact(state, source, root, { build, onServingLastBuild });
+  assert.equal(selected.digest, last);
+  assert.deepEqual(served, [`build failed: ${last}`]);
+  assert.equal(readStableArtifact(state, root)?.digest, last);
+
+  // With nothing that ever ran here, there is nothing to start.
+  await assert.rejects(
+    () => ensureStableFrizzArtifact(join(root, "fresh"), source, root, { build, onServingLastBuild }),
+    /build failed/
+  );
+});
+
 test("a failed first-launch build never writes a partial candidate to workspace selection", async () => {
   const root = mkdtempSync(join(tmpdir(), "frizz-artifacts-build-rollback-"));
   const state = join(root, "project-state");
