@@ -279,7 +279,7 @@ export class Readout {
   notice(tone: NoticeTone, label: string, detail?: string): void {
     const glyph = tone === "done" ? this.c(ANSI.green, "✓") : tone === "failed" ? this.c(ANSI.red, "✗") : this.c(ANSI.cyan, "↻")
     if (!this.tty || this.debug) {
-      this.out.write(`frizz: ${label.toLowerCase()}${detail ? ` — ${detail}` : ""}\n`)
+      this.write(`frizz: ${label.toLowerCase()}${detail ? ` — ${detail}` : ""}`)
       return
     }
     // One blank line separates the first beat from the ready block's hint; later beats stack against

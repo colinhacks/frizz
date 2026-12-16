@@ -262,6 +262,16 @@ test("a lifecycle notice prints under the ready block without disturbing it", ()
   ]);
 });
 
+test("--debug holds a notice while a pane has the screen too", () => {
+  const out = new Capture(true);
+  const readout = new Readout({ output: out, color: false, debug: true });
+  readout.hold();
+  readout.notice("failed", "Link", "no address");
+  assert.equal(out.raw, "");
+  readout.release();
+  assert.equal(out.raw, "frizz: link — no address\n");
+});
+
 test("a notice while a pane has the screen waits for it to close, and keeps the time it was noticed", () => {
   const out = new Capture(true);
   const start = Date.UTC(2026, 0, 2, 3, 4, 5) + new Date(Date.UTC(2026, 0, 2)).getTimezoneOffset() * 60_000;
