@@ -68,7 +68,7 @@ Return the active account id, status, and usage windows:
 }
 ```
 
-Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. Labels render as written, and `detail` appears on hover. Window keys match the gauge (`5h`, `weekly`, and so on); an account missing the gauge's window shows no percentage.
+Valid `state` values are `ok`, `spent`, `reserved`, `needs-login`, and `error`. Labels render as written, and `detail` appears on hover. An `error` account that Frizz has read itself shows Frizz's numbers. Window keys match the gauge (`5h`, `weekly`, and so on); an account missing the gauge's window shows no percentage.
 
 An account whose plan has no cap on a window can say so with the optional `unlimited` field, a list of window spans (`5h`, `weekly`), and leave that window out of `windows`: `"unlimited": ["5h"]` for a Claude plan with no five-hour limit. Without it, a missing window reads as one the helper could not read.
 

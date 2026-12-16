@@ -145,10 +145,24 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   const owner = quota.status === "ok" && quota.account ? find(quota.account) : undefined
   if (!owner) return { ...quota, helperAccounts: { ...list, active } }
 
-  const merged = newestOf(owner.windows, list.readAt, quota.windows, quota.readAt, now)
-  const accounts = list.accounts.map((a) => (a.id === owner.id ? { ...a, windows: merged } : a))
+  const current = (w: QuotaWindow) => w.resetsAt === undefined || w.resetsAt * 1000 > now
+  // Numbers on an account the helper says it could not read are left from some earlier time it does not give, so
+  // they only fill in for a window Frizz has no current reading of, and only while that window is still running.
+  const rows = owner.state === "error"
+    ? owner.windows.filter((w) => current(w) && !quota.windows.some((read) => read.key === w.key && current(read)))
+    : owner.windows
+  const merged = newestOf(rows, list.readAt, quota.windows, quota.readAt, now)
+  // `error` is the helper saying it could not read this account. Frizz's own reading just did, so the row
+  // draws that rather than "Unreadable" beside a gauge showing the number, as on a machine back online before
+  // the helper has read again. The helper's other verdicts are not about reading, and stand. Only Frizz's own
+  // windows count, and only those yet to reset: an `ok` row draws every window it carries, so one that has
+  // since reset would draw its old number (a spent 5h as a red 0%) beside the live weekly.
+  const readable = owner.state === "error" && quota.windows.some(current)
+  const { detail: _unread, ...known } = owner
+  const row: HelperAccount = readable ? { ...known, state: "ok", windows: merged.filter(current) } : { ...owner, windows: merged }
+  const accounts = list.accounts.map((a) => (a.id === owner.id ? row : a))
   const helperAccounts = { ...list, active, accounts }
-  if (owner.id === active) return { ...quota, windows: quota.windows.map((w) => taking(w, merged.find((m) => m.key === w.key))), helperAccounts }
+  if (owner.id === active) return { ...quota, windows: quota.windows.map((w) => showing(w, merged.find((m) => m.key === w.key) ?? w)), helperAccounts }
 
   // The gauge's reading is another account's: it was taken before a switch the cache has not caught up
   // with. It has its own row now, and the gauge shows the account in use, from that account's own row
@@ -161,11 +175,10 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   return { ...rest, windows: inUse.windows, helperAccounts }
 }
 
-/** `dest` carrying `source`'s number and reset, under its own key and label. */
-function taking(dest: QuotaWindow, source: QuotaWindow | undefined): QuotaWindow {
-  if (!source || source === dest) return dest
-  const resetsAt = source.resetsAt ?? dest.resetsAt
-  return { ...dest, usedPercent: source.usedPercent, ...(resetsAt === undefined ? {} : { resetsAt }) }
+/** `w`, under its own key and label, showing this number and this reset, or no reset when there is none. */
+function showing(w: QuotaWindow, { usedPercent, resetsAt }: Pick<QuotaWindow, "usedPercent" | "resetsAt">): QuotaWindow {
+  const { resetsAt: _own, ...rest } = w
+  return { ...rest, usedPercent, ...(resetsAt === undefined ? {} : { resetsAt }) }
 }
 
 /** One account's windows from two readings: each window's newer reading, and every window either has. */
@@ -183,7 +196,12 @@ function newestOf(rows: QuotaWindow[], rowsAt: number | undefined, gauge: QuotaW
   const byKey = new Map(gauge.map((w) => [w.key, w]))
   const out = rows.map((row) => {
     const read = byKey.get(row.key)
-    return read ? taking(row, pick(row, read)) : row
+    if (!read) return row
+    const won = pick(row, read)
+    const lost = won === row ? read : row
+    // A reading that names no reset borrows the other's only while that reset is still ahead: a lapsed one would
+    // date the fresh number to a window that has ended, so the row dropped it and the gauge counted down to the past.
+    return showing(row, { usedPercent: won.usedPercent, resetsAt: won.resetsAt ?? (over(lost) ? undefined : lost.resetsAt) })
   })
   return [...out, ...gauge.filter((w) => !rows.some((row) => row.key === w.key))]
 }

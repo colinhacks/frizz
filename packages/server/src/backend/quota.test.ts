@@ -1527,6 +1527,78 @@ test("claude quota: a session's report dates only the windows it names", () => w
   assert.equal(card.helperAccounts?.accounts[0]?.windows.find((w) => w.key === "5h")?.usedPercent, 35)
 })))
 
+test("an account its helper could not read takes Frizz's own reading; every other verdict of the helper's stands", () => {
+  const now = Date.parse("2026-07-20T00:00:00Z")
+  const row = (state: "error" | "needs-login", resetsAt: number) => oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "5h", label: "5h", usedPercent: 40, resetsAt }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state, detail: "fetch failed", windows: [] }] },
+    undefined,
+    now,
+  ).helperAccounts?.accounts[0]
+  const ahead = now / 1000 + 3600
+  assert.deepEqual(row("error", ahead), { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40, resetsAt: ahead }] })
+  assert.equal(row("needs-login", ahead)?.state, "needs-login")
+  assert.equal(row("error", now / 1000 - 60)?.state, "error", "a window that has since reset reads nothing")
+  const stale = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "weekly", label: "Weekly", usedPercent: 40, resetsAt: now / 1000 - 60 }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ key: "5h", label: "5h", usedPercent: 10, resetsAt: ahead }] }] },
+    undefined,
+    now,
+  ).helperAccounts?.accounts[0]
+  assert.equal(stale?.state, "error", "the helper's own leftover numbers are not Frizz's reading")
+  const lapsed = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [
+      { key: "5h", label: "5h", usedPercent: 100, resetsAt: now / 1000 - 60 },
+      { key: "weekly", label: "Weekly", usedPercent: 37, resetsAt: ahead },
+    ] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [] }] },
+    undefined,
+    now,
+  ).helperAccounts?.accounts[0]
+  assert.deepEqual(lapsed?.windows.map((w) => w.key), ["weekly"], "a window that has since reset is not drawn as the row's number")
+  const undated = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ key: "5h", label: "5h", usedPercent: 10, resetsAt: now / 1000 - 60 }] }] },
+    undefined,
+    now,
+  ).helperAccounts?.accounts[0]
+  assert.deepEqual(undated, { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40 }] }, "a reading with no reset does not take the helper's past one")
+  const gauge = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
+    { helper: "h", active: "a", readAt: now - 60_000, accounts: [{ id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 90, resetsAt: now / 1000 - 60 }] }] },
+    undefined,
+    now,
+  )
+  assert.deepEqual(gauge.windows, [{ key: "5h", label: "5h", usedPercent: 40 }], "nor does the gauge, whatever the helper's verdict")
+  const own = { key: "5h", label: "5h", usedPercent: 40, resetsAt: ahead }
+  const kept = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now - 60_000, windows: [own] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ ...own, usedPercent: 90, resetsAt: ahead + 301 }] }] },
+    undefined,
+    now,
+  )
+  assert.deepEqual([kept.windows, kept.helperAccounts?.accounts[0]?.windows], [[own], [own]], "numbers kept from before a failed read never win, by the answer's time or a later reset")
+  const lapsedBoth = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ ...own, resetsAt: now / 1000 - 3600 }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ ...own, usedPercent: 90, resetsAt: now / 1000 - 60 }] }] },
+    undefined,
+    now,
+  )
+  assert.equal(lapsedBoth.windows[0]?.usedPercent, 40, "nor by a later reset, once that has lapsed too")
+  const undatedRow = (readResetsAt: number) => {
+    const card = oneReadingPerAccount(
+      { status: "ok", account: "a@example.com", readAt: now - 60_000, windows: [{ ...own, resetsAt: readResetsAt }] },
+      { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 10 }] }] },
+      undefined,
+      now,
+    )
+    assert.deepEqual(card.windows, card.helperAccounts?.accounts[0]?.windows, "the gauge and the row draw one reading")
+    return card.windows
+  }
+  assert.deepEqual(undatedRow(now / 1000 - 60), [{ key: "5h", label: "5h", usedPercent: 10 }], "a helper's undated reading takes no lapsed reset of Frizz's")
+  assert.deepEqual(undatedRow(ahead), [{ key: "5h", label: "5h", usedPercent: 10, resetsAt: ahead }], "and keeps one still ahead")
+})
+
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
   const signInAs = (accountId: string, email: string) => writeFile(join(home, "auth.json"), JSON.stringify({
     tokens: { access_token: "tok", account_id: accountId, id_token: `x.${Buffer.from(JSON.stringify({ email })).toString("base64url")}.y` },
