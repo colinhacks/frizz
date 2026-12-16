@@ -1573,11 +1573,11 @@ test("an account its helper could not read takes Frizz's own reading; every othe
   const own = { key: "5h", label: "5h", usedPercent: 40, resetsAt: ahead }
   const kept = oneReadingPerAccount(
     { status: "ok", account: "a@example.com", readAt: now - 60_000, windows: [own] },
-    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ ...own, usedPercent: 90 }] }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ ...own, usedPercent: 90, resetsAt: ahead + 301 }] }] },
     undefined,
     now,
   )
-  assert.deepEqual([kept.windows, kept.helperAccounts?.accounts[0]?.windows], [[own], [own]], "numbers kept from before a failed read never win by the answer's time")
+  assert.deepEqual([kept.windows, kept.helperAccounts?.accounts[0]?.windows], [[own], [own]], "numbers kept from before a failed read never win, by the answer's time or a later reset")
   const lapsedBoth = oneReadingPerAccount(
     { status: "ok", account: "a@example.com", readAt: now, windows: [{ ...own, resetsAt: now / 1000 - 3600 }] },
     { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ ...own, usedPercent: 90, resetsAt: now / 1000 - 60 }] }] },
