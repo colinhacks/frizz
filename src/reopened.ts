@@ -45,12 +45,16 @@ export async function readRemoteLink(port: number, fetcher: typeof fetch = fetch
 export function describeReopened(remote: RemoteLink | undefined, command: string, now = Date.now()): ReopenedRemote {
   const stop = `${command} stop to stop it`;
   if (!remote) return { hint: `reopened the Frizz already running · to reach it from a phone, press R in the terminal running it, or run ${command} stop and start it here` };
+  // The address is another key's now: no Public line and no sign-in link for it, only how to get one back.
+  if (remote.gaveUp)
+    return {
+      warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Run ${command} stop, start it again in this terminal and press R to set up an address.`,
+      hint: `reopened the Frizz already running · ${stop}`,
+    };
   const down = remote.connected === false && remote.since !== undefined ? now - remote.since : 0;
   return {
     address: `https://${remote.hostname}/`,
-    ...(remote.gaveUp
-      ? { warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Run ${command} stop, start it again in this terminal and press R to set up an address.` }
-      : down >= OFFLINE_WORTH_SAYING_MS
+    ...(down >= OFFLINE_WORTH_SAYING_MS
       ? { warning: `A phone cannot reach this board: its connection to ${remote.hostname} has been down for ${downFor(down)}. Frizz keeps retrying, so check this machine's internet connection or VPN.` }
       : {}),
     hint: `reopened the Frizz already running · ${command} link signs in a phone · ${stop}`,

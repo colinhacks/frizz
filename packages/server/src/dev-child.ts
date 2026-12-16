@@ -13,7 +13,7 @@ import {
   verifyProjectLaunchDelegate,
 } from "./project-launch.ts"
 import { ShutdownTimeoutError } from "./shutdown.ts"
-import { exitNow } from "./stop-budget.ts"
+import { CHILD_STOP_TIMEOUT_MS, exitNow } from "./stop-budget.ts"
 import { log as frizzLog } from "./logging.ts"
 import { sessionEpochLogLine } from "./access-codes.ts"
 import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
@@ -154,7 +154,8 @@ try {
   const stop = async () => {
     if (shuttingDown) return
     shuttingDown = true
-    const force = setTimeout(() => exitNow(1), 15_000)
+    // The supervisor escalates on the same budget, so this is the last moment the child is its own.
+    const force = setTimeout(() => exitNow(1), CHILD_STOP_TIMEOUT_MS)
     force.unref()
     try {
       await server.close()

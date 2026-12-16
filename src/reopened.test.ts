@@ -18,11 +18,14 @@ test("a joined board's address is shown whatever its connection is doing, and an
     assert.match(down(ms).warning ?? "", new RegExp(`\\b${reading}\\b`));
 });
 
-test("a relay that gave the name away is not said to be retrying", async () => {
+test("a relay that gave the name away warns at once, and offers no address it can no longer serve", async () => {
   const remote = await readRemoteLink(1, (async () => new Response(JSON.stringify({ remote: { hostname: "ada.frizz.sh", connected: false, since: NOW, gaveUp: true } }))) as typeof fetch);
-  const { warning } = describeReopened(remote, "frizz-dev", NOW);
-  assert.ok(warning);
-  assert.doesNotMatch(warning, /retrying|VPN/u);
+  assert.equal(remote?.gaveUp, true);
+  const lost = describeReopened(remote, "frizz-dev", NOW);
+  assert.ok(lost.warning);
+  assert.equal(lost.address, undefined);
+  // The same moment of an ordinary drop is a blip, not yet worth a warning.
+  assert.equal(down(0).warning, undefined);
 });
 
 test("a board that says nothing about its address is joined without one", async () => {
