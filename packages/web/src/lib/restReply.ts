@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../hooks.ts"
+import { sentByOthers } from "./messagePresentation.ts"
 
 // THE SEND THAT ENDS A REST IS DRAWN WHERE IT IS GOING TO LAND.
 //
@@ -44,7 +45,7 @@ export function restReplyIndex(messages: readonly Evidence[]): number {
   const anchor = after >= 0 ? after : rest
   const first = rest >= 0 ? messages[anchor + 1] : undefined
   if (!first?.queued || first.role !== "user") return -1
-  if (first.wake || first.peerFrom || first.agentInstruction || first.sessionPeer) return -1
+  if (sentByOthers(first)) return -1
   if (first.deliveryState === "failed" || first.deliveryState === "unconfirmed" || first.deliveryState === "held") return -1
   return anchor + 1
 }
@@ -67,17 +68,19 @@ export function inQueuedTail(message: Pick<ChatMessage, "queued" | "restReply">)
 
 /** THE QUEUED TAIL as the one Send now under it reads it (ChatView QueuedSendNow): how many of its
  *  messages Frizz is holding for the agent's rest, and how many are waiting on its next step. A failed or
- *  unconfirmed send is neither — it carries its own row, and nothing is waiting on it. */
+ *  unconfirmed send is neither — it carries its own row, and nothing is waiting on it. Nor is a message
+ *  someone else queued (sentByOthers): a sub-agent's report waiting for its parent's next step stood a
+ *  Send now under it that would cut the parent's turn short for a message the human never sent. */
 export interface QueuedRun {
   held: number
   steered: number
 }
 
-export function queuedRunOf(messages: readonly Pick<ChatMessage, "queued" | "restReply" | "deliveryState">[]): QueuedRun {
+export function queuedRunOf(messages: readonly Pick<ChatMessage, "queued" | "restReply" | "deliveryState" | "wake" | "peerFrom" | "agentInstruction" | "sessionPeer">[]): QueuedRun {
   let held = 0
   let steered = 0
   for (const m of messages) {
-    if (!inQueuedTail(m) || m.deliveryState === "failed" || m.deliveryState === "unconfirmed") continue
+    if (!inQueuedTail(m) || sentByOthers(m) || m.deliveryState === "failed" || m.deliveryState === "unconfirmed") continue
     if (m.deliveryState === "held") held++
     else steered++
   }
