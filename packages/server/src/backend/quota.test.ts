@@ -1556,6 +1556,13 @@ test("an account its helper could not read takes Frizz's own reading; every othe
     now,
   ).helperAccounts?.accounts[0]
   assert.deepEqual(lapsed?.windows.map((w) => w.key), ["weekly"], "a window that has since reset is not drawn as the row's number")
+  const undated = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ key: "5h", label: "5h", usedPercent: 10, resetsAt: now / 1000 - 60 }] }] },
+    undefined,
+    now,
+  ).helperAccounts?.accounts[0]
+  assert.deepEqual(undated, { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40 }] }, "a reading with no reset does not take the helper's past one")
 })
 
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
