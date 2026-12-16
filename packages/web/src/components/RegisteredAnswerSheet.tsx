@@ -84,7 +84,7 @@ export function RegisteredAnswerSheet({ questions, startAt, onClose }: {
         step ? (
           <StepFooter a={a} step={step} first={index === 0} writing={writing} onBack={() => go(steps[index - 1]?.key ?? step.key)} onNext={() => go(stepAfter(steps, step.key))} />
         ) : (
-          <ReviewFooter a={a} onSent={() => dismiss()} />
+          <ReviewFooter a={a} slug={a.slug} onSent={() => dismiss()} />
         )
       }
     >
@@ -440,8 +440,13 @@ function ReviewNote({ slug }: { slug: string }) {
   )
 }
 
-function ReviewFooter({ a, onSent }: { a: RegisteredAnswering; onSent: () => void }) {
+function ReviewFooter({ a, slug, onSent }: { a: RegisteredAnswering; slug: string; onSent: () => void }) {
   const reply = usePromptBoxReply()
+  // A NOTE GOES ON ITS OWN. Every question left at No answer and a note written under them used to leave
+  // Send disabled, so the note could only go by closing the sheet and sending it from the bar (2026-12-16).
+  // It leaves as the bar would send it: a message, with the questions still open behind it.
+  const [draft] = useDraft(draftKey.followUp(useProjectDir(), slug, useThreadSessionId(slug)))
+  const noteOnly = a.staged === 0 && reply !== null && draft.trim() !== ""
   const send = () => {
     // THE PROMPT BOX'S SEND, as on the desktop: the staged answers and the box's words (the note above)
     // leave as ONE turn, the server settling the answers and composing them above the note
@@ -455,8 +460,8 @@ function ReviewFooter({ a, onSent }: { a: RegisteredAnswering; onSent: () => voi
   }
   return (
     <SheetFooter>
-      <button type="button" data-answer-send disabled={a.staged === 0 || a.sending} onClick={send} className={`${BTN} ${SOLID} flex-1 disabled:opacity-35`}>
-        {a.sending ? "Sending…" : a.staged === 1 ? "Send answer" : "Send answers"}
+      <button type="button" data-answer-send disabled={(a.staged === 0 && !noteOnly) || a.sending} onClick={send} className={`${BTN} ${SOLID} flex-1 disabled:opacity-35`}>
+        {a.sending ? "Sending…" : noteOnly ? "Send note" : a.staged === 1 ? "Send answer" : "Send answers"}
       </button>
     </SheetFooter>
   )

@@ -98,6 +98,30 @@ test("No answer on a prefilled step leaves the question unanswered and the start
   }
 })
 
+test("a note under questions all left at No answer sends on its own, as the bar would send it", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(true)
+  try {
+    await openSheet(page)
+    await page.tap("[data-answer-skip]")
+    await page.waitForSelector("[data-answer-review]")
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("Ask me again after the deploy.")
+    await page.tap("[data-answer-send]:not([disabled])")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].rpc, "followUp")
+    assert.equal(rpcs[0].body.message, "Ask me again after the deploy.")
+    // The question rides nothing: it stays open behind the note.
+    assert.equal(rpcs[0].body.answers?.length ?? 0, 0)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
 test("the desktop prompt box sends an unedited prefill the human clicked into, with the note typed there", {
   skip: !baseUrl,
   timeout: 60_000,
