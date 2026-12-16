@@ -145,7 +145,10 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   const owner = quota.status === "ok" && quota.account ? find(quota.account) : undefined
   if (!owner) return { ...quota, helperAccounts: { ...list, active } }
 
-  const merged = newestOf(owner.windows, list.readAt, quota.windows, quota.readAt, now)
+  // `readAt` dates the helper's answer. Numbers on an account it says it could not read are from some earlier
+  // time it does not give, so they count as older than any reading of Frizz's.
+  const rowsAt = owner.state === "error" ? undefined : list.readAt
+  const merged = newestOf(owner.windows, rowsAt, quota.windows, quota.readAt, now)
   // `error` is the helper saying it could not read this account. Frizz's own reading just did, so the row
   // draws that rather than "Unreadable" beside a gauge showing the number, as on a machine back online before
   // the helper has read again. The helper's other verdicts are not about reading, and stand. Only Frizz's own
