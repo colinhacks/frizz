@@ -17,6 +17,7 @@ import {
   SUPERVISOR_SESSIONS_PATH,
   SUPERVISOR_SIGN_OUT_PATH,
   SUPERVISOR_OPEN_NOW_PATH,
+  type RemoteLink,
   type RestartResult,
 } from "./restart-supervisor.ts"
 import { fileSessionDirectory, loadOrCreateSessionKey, readSessionEpoch, rotateSessionKey, SESSION_EPOCH } from "./access-codes.ts"
@@ -1287,6 +1288,32 @@ test("--link on a board with no public origin says so instead of minting a usele
     const res = await proxied(port, SUPERVISOR_ACCESS_CODE_PATH, { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }, "POST")
     assert.equal(res.status, 409)
     assert.match(res.body, /no public origin/)
+  } finally {
+    await proxy.close().catch(() => undefined)
+    await current.close().catch(() => undefined)
+  }
+})
+
+test("a board whose name the relay gave to another key issues no link to it, and one only reconnecting still does", async () => {
+  const current = await child("only")
+  const port = await freePort()
+  let remote: RemoteLink = { hostname: "ada.frizz.sh", connected: false, since: 5 }
+  const proxy = new RestartSupervisorProxy({
+    port,
+    publicOrigin: "https://ada.frizz.sh",
+    childPort: () => current.port,
+    restart: async () => ({ state: "ready" }),
+    remote: () => remote,
+  })
+  try {
+    await proxy.listen()
+    const mint = () => proxied(port, SUPERVISOR_ACCESS_CODE_PATH, { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` }, "POST")
+    assert.equal((await mint()).status, 200)
+    remote = { ...remote, gaveUp: true }
+    const refused = await mint()
+    assert.equal(refused.status, 409)
+    assert.equal((JSON.parse(refused.body) as { url?: string }).url, undefined)
+    assert.equal(proxy.issueAccessCode(), null, "the L key and the setup screen mint here too")
   } finally {
     await proxy.close().catch(() => undefined)
     await current.close().catch(() => undefined)

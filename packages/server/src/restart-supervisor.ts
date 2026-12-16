@@ -561,13 +561,14 @@ export class RestartSupervisorProxy {
   }
 
   /**
-   * Mint a single-use code for this board, or null when no public origin is declared.
+   * Mint a single-use code for this board, or null when no public origin is declared, or when the
+   * relay gave the declared one to another key: a link there would open somebody else's board.
    *
    * Issuing does NOT invalidate codes already outstanding — pressing the key twice, or two people
    * asking at once, must not silently break the first QR somebody is still walking towards.
    */
   issueAccessCode(): AccessCode | null {
-    return this.publicOrigin ? this.access.issue() : null
+    return this.publicOrigin && !this.options.remote?.()?.gaveUp ? this.access.issue() : null
   }
 
   /** The full URL to show as a link or a QR. */
@@ -851,7 +852,12 @@ export class RestartSupervisorProxy {
       const link = this.issueAccessCode()
       const url = link && this.accessUrl(link.code)
       if (!link || !url) {
-        responseJson(res, 409, { error: "this board has no public origin, so there is nothing to link to" })
+        const remote = this.options.remote?.()
+        responseJson(res, 409, {
+          error: remote?.gaveUp
+            ? `the Frizz relay says ${remote.hostname} now belongs to another key, so there is nothing to link to. Stop Frizz, start it again in a terminal and press R to set up an address`
+            : "this board has no public origin, so there is nothing to link to",
+        })
         return
       }
       this.auditSupervisorEvent(req, "accessCodeIssue", "ok", { expiresAt: link.expiresAt })
