@@ -185,6 +185,9 @@ Commands:
   status                 report the running board (address, pid, version) and whether this
                          machine stays reachable from a phone once you leave it
   stop                   stop the running board (running agents keep going)
+  restart                stop and start all of Frizz, phone connection included; runs it from the
+                         login service when one is installed, or in this terminal (--foreground
+                         always does)
   link                   print a fresh single-use access link for the running board
   sessions               list the devices signed in to the running board
   sign-out <id|all>      sign one device out, or every one of them

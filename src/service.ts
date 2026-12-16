@@ -358,7 +358,8 @@ export function windowsTaskXml(scriptPath: string, userId: string): string {
 }
 
 function readText(path: string): string | undefined {
-  try { return readFileSync(path, "utf8"); } catch { return undefined; }
+  // What writeFile wrote: UTF-16LE with a byte-order mark for Windows' own formats, UTF-8 for the rest.
+  try { return readFileSync(path, /\.(?:vbs|xml)$/u.test(path) ? "utf16le" : "utf8"); } catch { return undefined; }
 }
 
 /** Start a program and leave it running, for the first launch of a Startup-folder entry. */
@@ -503,6 +504,68 @@ export async function installService(
   }
 
   throw new Error(`install-service does not support ${platform}; it knows launchd (macOS), systemd (Linux) and Task Scheduler (Windows)`);
+}
+
+/**
+ * Start the installed login service's board, for `restart`: every service manager leaves a board that was
+ * stopped on purpose down until the next login. Answers what runs it, or undefined when no service is
+ * installed, or the one installed runs a different Frizz (`launches` is what this launcher's own names).
+ * The board must be stopped already: a start beside a live one joins it and exits.
+ */
+export async function startInstalledService(launches: string, deps: ServiceDeps): Promise<string | undefined> {
+  const platform = deps.platform ?? process.platform;
+  const home = deps.home ?? homedir();
+  const env = deps.env ?? process.env;
+  const exec = deps.run ?? run;
+  const exists = deps.exists ?? existsSync;
+  const read = deps.read ?? readText;
+  const ours = (path: string) => exists(path) && (read(path) ?? "").includes(platform === "darwin" ? xml(launches) : launches);
+
+  if (platform === "darwin") {
+    const path = launchAgentPath(home);
+    if (!ours(path)) return undefined;
+    const domain = `gui/${deps.uid ?? userInfo().uid}`;
+    // -k because the old launcher may still be on its way out, and a plain kickstart leaves a job that is
+    // still running alone. A job that was never loaded (installed, then booted out) is loaded, which runs it.
+    await exec("launchctl", ["kickstart", "-k", `${domain}/${SERVICE_LABEL}`])
+      .catch(() => exec("launchctl", ["bootstrap", domain, path]));
+    return `launchd agent ${SERVICE_LABEL}`;
+  }
+  if (platform === "linux") {
+    if (!ours(systemdUnitPath(home, env))) return undefined;
+    await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]);
+    return `systemd user unit ${SYSTEMD_UNIT}`;
+  }
+  if (platform === "win32") {
+    const startup = windowsStartupPath(env, home);
+    if (ours(join(deps.stateDir, "service", "frizz-service.vbs"))) {
+      const task = read(windowsTaskNamePath(deps.stateDir))?.trim();
+      if (task) {
+        await exec("schtasks", ["/Run", "/TN", task]);
+        return `scheduled task "${task}"`;
+      }
+    }
+    if (!ours(startup)) return undefined;
+    (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]);
+    return "Startup folder entry";
+  }
+  return undefined;
+}
+
+/** A cold start may download a server first (npx) or build one, and each keeps its own shorter limits. */
+const SERVICE_START_TIMEOUT_MS = 5 * 60_000;
+
+/** Wait for the board the login service was just told to start. `check` is the command to look with. */
+export async function waitForService<T>(find: () => Promise<T | undefined> | T | undefined, check: string, options: { timeoutMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number } = {}): Promise<T> {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + (options.timeoutMs ?? SERVICE_START_TIMEOUT_MS);
+  for (;;) {
+    const found = await find();
+    if (found !== undefined) return found;
+    if (now() >= deadline) throw new Error(`the login service did not bring Frizz back within ${Math.round((options.timeoutMs ?? SERVICE_START_TIMEOUT_MS) / 60_000)}m; run ${check} to see where it is`);
+    await sleep(500);
+  }
 }
 
 export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport> {

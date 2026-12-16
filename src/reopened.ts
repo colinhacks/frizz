@@ -42,14 +42,26 @@ export async function readRemoteLink(port: number, fetcher: typeof fetch = fetch
   }
 }
 
-export function describeReopened(remote: RemoteLink | undefined, command: string, now = Date.now()): ReopenedRemote {
-  const stop = `${command} stop to stop it`;
-  if (!remote) return { hint: `reopened the Frizz already running · to reach it from a phone, press R in the terminal running it, or run ${command} stop and start it here` };
+/** The same, for a board that was just restarted: it answers a moment before it has set up its saved address. */
+export async function awaitRemoteLink(port: number, options: { fetcher?: typeof fetch; attempts?: number; sleep?: (ms: number) => Promise<void> } = {}): Promise<RemoteLink | undefined> {
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  for (let left = options.attempts ?? 20; ; left--) {
+    const link = await readRemoteLink(port, options.fetcher);
+    if ((link && (link.gaveUp || link.connected !== false)) || left <= 1) return link;
+    await sleep(500);
+  }
+}
+
+/** `restarted` names what runs a board this command just restarted, in place of one it found running. */
+export function describeReopened(remote: RemoteLink | undefined, command: string, options: { restarted?: string; now?: number } = {}): ReopenedRemote {
+  const now = options.now ?? Date.now();
+  const lead = options.restarted ? `restarted from the login service (${options.restarted})` : "reopened the Frizz already running";
+  if (!remote) return { hint: `${lead} · to reach it from a phone, run ${command} restart --foreground and press R · ${command} stop ends it` };
   // The address is another key's now: no Public line and no sign-in link for it, only how to get one back.
   if (remote.gaveUp)
     return {
-      warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Run ${command} stop, start it again in this terminal and press R to set up an address.`,
-      hint: `reopened the Frizz already running · ${stop}`,
+      warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Run ${command} restart --foreground and press R to set up an address again.`,
+      hint: `${lead} · ${command} stop ends it`,
     };
   const down = remote.connected === false && remote.since !== undefined ? now - remote.since : 0;
   return {
@@ -57,7 +69,7 @@ export function describeReopened(remote: RemoteLink | undefined, command: string
     ...(down >= OFFLINE_WORTH_SAYING_MS
       ? { warning: `A phone cannot reach this board: its connection to ${remote.hostname} has been down for ${downFor(down)}. Frizz keeps retrying, so check this machine's internet connection or VPN.` }
       : {}),
-    hint: `reopened the Frizz already running · ${command} link signs in a phone · ${stop}`,
+    hint: `${lead} · ${command} link signs in a phone · restart --foreground takes it over here · stop ends it`,
   };
 }
 

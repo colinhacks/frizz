@@ -12,6 +12,8 @@ import {
   launchAgentPlist,
   registryServiceProgram,
   sourceServiceProgram,
+  startInstalledService,
+  waitForService,
   stableNodePath,
   stablePath,
   systemdUnit,
@@ -364,4 +366,50 @@ test("the service runs node through a PATH link to the same binary, which surviv
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a restart starts the installed service through its own manager, and only a service that runs this launcher", async () => {
+  const shim = "/home/a/bin/frizz-dev";
+  const install = async (platform: NodeJS.Platform, program: string[], options: Parameters<typeof fake>[1] = {}) => {
+    const service = fake(platform, options);
+    const launched: string[] = [];
+    service.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
+    assert.equal(await startInstalledService(shim, service.deps), undefined, "nothing is installed yet");
+    await installService(program, service.deps);
+    service.calls.length = 0;
+    launched.length = 0;
+    return { ...service, launched };
+  };
+
+  const mac = await install("darwin", [shim]);
+  assert.match(await startInstalledService(shim, mac.deps) ?? "", /launchd/u);
+  assert.deepEqual(mac.calls, ["launchctl kickstart -k gui/501/sh.frizz.board"]);
+  // Installed but not loaded: loading it runs it.
+  const unloaded = await install("darwin", [shim], { fail: (_file, args) => args[0] === "kickstart" });
+  await startInstalledService(shim, unloaded.deps);
+  assert.match(unloaded.calls.at(-1) ?? "", /^launchctl bootstrap gui\/501 /u);
+
+  const linux = await install("linux", [shim]);
+  assert.match(await startInstalledService(shim, linux.deps) ?? "", /systemd/u);
+  assert.deepEqual(linux.calls, ["systemctl --user restart frizz.service"]);
+
+  const windows = await install("win32", [shim]);
+  assert.match(await startInstalledService(shim, windows.deps) ?? "", /scheduled task/u);
+  assert.match(windows.calls.join("\n"), /^schtasks \/Run \/TN /mu);
+  const startup = await install("win32", [shim], { fail: (_file, args) => args[0] === "/Create" });
+  assert.match(await startInstalledService(shim, startup.deps) ?? "", /Startup/u);
+  assert.equal(startup.launched.length, 1);
+
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    const other = await install(platform, ["/usr/bin/npx", "--yes", "frizz"]);
+    assert.equal(await startInstalledService(shim, other.deps), undefined, platform);
+    assert.deepEqual(other.calls, [], platform);
+  }
+});
+
+test("waiting for the service's board ends when it answers, and gives up with the command to look with", async () => {
+  let now = 0;
+  const clock = { now: () => now, sleep: async (ms: number) => { now += ms; } };
+  assert.equal(await waitForService(() => (now >= 2_000 ? "up" : undefined), "frizz status", clock), "up");
+  await assert.rejects(waitForService(() => undefined, "frizz status", { ...clock, timeoutMs: 60_000 }), /frizz status/u);
 });

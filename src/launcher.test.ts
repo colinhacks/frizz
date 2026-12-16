@@ -27,8 +27,9 @@ import {
   registerProjectLaunchDelegate,
   type ProcessPlatformAdapter,
   type ProjectLaunchTarget,
+  currentProcessGeneration,
 } from "../packages/server/src/project-launch.ts";
-import { frizzPaths, launchHostDir, projectStateDir } from "@frizz/server/frizz-paths";
+import { frizzPaths, launchHostDir, projectStateDir, serverAddressPathForStateDir } from "@frizz/server/frizz-paths";
 import {
   acquireGlobalLaunchLock,
   allocatePort,
@@ -60,6 +61,7 @@ import {
   sourceWorkspaceDir,
   resolveLaunchControlTarget,
   stopProjectLaunch,
+  restartDirectory,
   supervisorNeedsAttention,
   workspaceLaunchTarget,
   type Workspace,
@@ -470,7 +472,6 @@ test("CLI options default to immutable mode and make source/HMR explicit", () =>
     assert.throws(() => parseCliArgs(argv), /was retired .* press R in its terminal/, argv.join(" "));
   }
   assert.throws(() => parseCliArgs(["--mystery"]), /unknown option/);
-  assert.match(helpText(), /always runs in the foreground/);
   assert.match(helpText(), /default browser/);
   assert.match(helpText(), /--debug\s+stream the full event feed/);
   // --app still parses (above) but is legacy, so the help no longer advertises it.
@@ -484,7 +485,7 @@ test("CLI options default to immutable mode and make source/HMR explicit", () =>
   // The command name is a parameter, so no description may hard-code one. `--foreground` did, and
   // read as advice about a different binary whenever the launcher was invoked under another name.
   assert.doesNotMatch(helpText("frizzctl"), /frizz-dev/);
-  assert.match(helpText("frizzctl"), /--foreground\s+accepted for compatibility; frizzctl/);
+  assert.match(helpText("frizzctl"), /--foreground\s+with restart/);
 });
 
 test("help stays readable: one description column, and nothing wider than a terminal", () => {
@@ -3037,6 +3038,39 @@ test("stopProjectLaunch waits as long as the board's own stop may take, and says
     assert.equal(slow, 1);
   } finally {
     fixture.dispose();
+  }
+});
+
+test("restart parses, and stays in this terminal when a flag the login service would drop asks for it", () => {
+  assert.deepEqual(parseCliArgs(["restart"]).restart, { here: false });
+  assert.equal("restart" in parseCliArgs([]), false);
+  for (const argv of [["--foreground"], ["--dev"], ["--debug"], ["--port", "5123"]])
+    assert.deepEqual(parseCliArgs(["restart", ...argv]).restart, { here: true }, argv.join(" "));
+  assert.throws(() => parseCliArgs(["restart", "--sandbox"]), /without --sandbox/);
+  assert.throws(() => parseCliArgs(["restart", "stop"]), /one command at a time/);
+});
+
+test("a restart runs from the folder the board is hosted on, not the one it was typed in", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "frizz-restart-home-")));
+  try {
+    const cwd = join(home, "elsewhere");
+    const hosted = join(home, "board");
+    mkdirSync(hosted);
+    assert.equal(restartDirectory(cwd, home), cwd, "no board is running");
+    const record = serverAddressPathForStateDir(projectStateDir("any", home));
+    mkdirSync(dirname(record), { recursive: true });
+    const publish = (projectDir: string) => writeFileSync(record, JSON.stringify({ ...currentProcessGeneration(), projectId: randomUUID(), projectDir, port: 5091, bootId: "boot" }));
+    publish(hosted);
+    assert.equal(restartDirectory(cwd, home), hosted);
+    // Frizz's own folder is not a place to launch from: $HOME lands back on it.
+    const own = launchHostDir(home);
+    mkdirSync(own, { recursive: true });
+    publish(realpathSync(own));
+    assert.equal(restartDirectory(cwd, home), home);
+    publish(join(home, "deleted"));
+    assert.equal(restartDirectory(cwd, home), cwd);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 
