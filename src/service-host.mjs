@@ -22,13 +22,25 @@ const child = spawn(command, args, { stdio: "inherit" });
 const forwarded = ["SIGTERM", "SIGINT", "SIGHUP"];
 for (const signal of forwarded) process.on(signal, () => child.kill(signal));
 
+// A SIGKILL runs none of this: launchd sends one when a stop outlasts its ExitTimeOut, and the agent leaves
+// the process group alone, so the launcher would outlive the job and a later start would join it, with
+// nothing left to restart its crash. nub stops its child when it is killed outright, and this keeps that:
+// a shell that outlives this process and asks the launcher to stop once it is gone.
+const guard = child.pid === undefined ? undefined : spawn(
+  "/bin/sh",
+  ["-c", 'trap "" HUP INT TERM; while kill -0 "$0" 2>/dev/null; do sleep 1; done; kill -TERM "$1" 2>/dev/null', String(process.pid), String(child.pid)],
+  { stdio: "ignore" },
+);
+
 child.on("error", (error) => {
   console.error(`frizz: could not start ${command}: ${error.message}`);
+  guard?.kill("SIGKILL");
   process.exit(1);
 });
 
 // Exit as the launcher did, so launchd restarts a crash and leaves a clean stop (0) alone.
 child.on("exit", (code, signal) => {
+  guard?.kill("SIGKILL");
   if (code !== null) process.exit(code);
   for (const name of forwarded) process.removeAllListeners(name);
   process.kill(process.pid, signal ?? "SIGTERM");

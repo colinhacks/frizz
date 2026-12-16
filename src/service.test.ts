@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -325,6 +325,12 @@ test("the service host stays the main process, passes a stop on to the launcher,
     // A crash keeps its code, and a launcher killed by a signal ends the host by that signal, so both restart.
     assert.equal((await run("exit 3")).code, 3);
     assert.equal((await run("kill -KILL $$")).signal, "SIGKILL");
+    // Killed outright, the host runs no handler, and the launcher is still asked to stop rather than left behind.
+    const left = join(dir, "left");
+    const killed = await run(`trap 'echo drained > "${left}"; exit 0' TERM; echo ready; while :; do sleep 0.05; done`, "SIGKILL");
+    assert.equal(killed.signal, "SIGKILL");
+    for (let tries = 0; tries < 60 && !existsSync(left); tries++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(readFileSync(left, "utf8"), "drained\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
