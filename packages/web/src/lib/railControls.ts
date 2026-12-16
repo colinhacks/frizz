@@ -84,8 +84,16 @@ export const SIDEBAR_HIT_USAGE = "before:absolute before:-inset-x-2 before:-top-
 export const SIDEBAR_HIT_RELOAD = "before:absolute before:-inset-x-2 before:-inset-y-px"
 export const SIDEBAR_HIT_GEAR = "before:absolute before:-inset-x-2 before:-top-px before:-bottom-3"
 
-// A ROW THE KEYBOARD IS ON (lib/arrowNav.ts walks them) draws the hover's wash with the rail's focus ring on it
-// (SIDEBAR_ROW above), both on the wash's own layer: the wash is painted ABOVE the row (Sidebar.tsx ThreadRow),
-// so a ring on the link under it was all but hidden, and the browser's blue outline matched nothing else here.
+// THE OPEN ROW'S LEFT BAR AND KEYBOARD FOCUS (maintainer 2026-12-15): active-vs-inactive selection with no
+// outline border competing against the left edge. Open and unfocused (focus in the thread), the bar dims to
+// 35% accent over the quiet hover wash; keyboard-focused (`[data-arrow-nav]:focus-visible`), the bar lights
+// up to full accent at 2.5px and the wash steps up one neutral notch on the `after:` layer above the row.
+// A folded band header has no left bar or status box, so it takes the same neutral wash with a faint hairline.
+export const ACTIVE_ROW_MARKER =
+  "pointer-events-none absolute inset-y-0 left-0 z-[1] w-[2px] bg-accent/35 transition-[background-color,width] group-has-[[data-arrow-nav]:focus-visible]:w-[2.5px] group-has-[[data-arrow-nav]:focus-visible]:bg-accent"
+
 export const FOCUSED_ROW =
-  "has-[[data-arrow-nav]:focus-visible]:after:opacity-100 has-[[data-arrow-nav]:focus-visible]:after:inset-ring has-[[data-arrow-nav]:focus-visible]:after:inset-ring-focus-ink-60"
+  "has-[[data-arrow-nav]:focus-visible]:after:opacity-100 has-[[data-arrow-nav]:focus-visible]:after:bg-fg/[0.075]"
+
+export const FOCUSED_FOLD_HEADER =
+  "focus-visible:bg-fg/[0.075] focus-visible:text-fg focus-visible:inset-ring focus-visible:inset-ring-fg/15"
