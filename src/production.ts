@@ -363,8 +363,6 @@ const logger: Logger = setAmbientLogger(
     ? createLogger({ file: process.env.FRIZZ_LOG_FILE, owner: false })
     : createLogger({ file: runLogPath(workspace.stateDir) }),
 );
-// Every tab on the board reconnects by itself, so a restart opens none.
-if (options.restart) options.noApp = !options.appMode;
 const readout = reexec || process.env.FRIZZ_PRODUCTION_SUPERVISOR === "1"
   ? undefined
   : new Readout({ debug: options.debug });

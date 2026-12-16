@@ -238,11 +238,7 @@ try {
   // lands on the dashboard.
   let hosted: Workspace | undefined;
   if (!internal) {
-    if (options.restart) {
-      process.chdir(restartDirectory());
-      // Every tab on the board reconnects by itself, so a restart opens none.
-      options.noApp = !options.appMode;
-    }
+    if (options.restart) process.chdir(restartDirectory());
     const intent = resolveLaunchIntent();
     launchIntent = intent;
     hosted = intent.workspace;

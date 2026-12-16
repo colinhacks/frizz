@@ -3045,6 +3045,8 @@ test("restart parses, and stays in this terminal when a flag the login service w
   assert.equal("restart" in parseCliArgs([]), false);
   for (const argv of [["--foreground"], ["--dev"], ["--debug"], ["--port", "5123"]])
     assert.deepEqual(parseCliArgs(["restart", ...argv]).restart, { here: true }, argv.join(" "));
+  assert.equal(parseCliArgs(["restart"]).noApp, true, "the open tabs reconnect, so it opens none");
+  assert.equal(parseCliArgs(["restart", "--app"]).noApp, false);
   assert.throws(() => parseCliArgs(["restart", "--sandbox"]), /without --sandbox/);
   assert.throws(() => parseCliArgs(["restart", "stop"]), /one command at a time/);
 });

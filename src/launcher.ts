@@ -333,7 +333,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     if (dropped) throw new Error(`${dropped} cannot be combined with ${command} (only --port is accepted)`);
   }
   return {
-    noApp: args.has("--no-app"),
+    // Every tab on the board reconnects by itself, so a restart opens none.
+    noApp: args.has("--no-app") || (command === "restart" && !args.has("--app")),
     appMode: args.has("--app"),
     // Retain the option in the parsed shape for callers, but normal frizz-dev is always attached.
     foreground: true,
