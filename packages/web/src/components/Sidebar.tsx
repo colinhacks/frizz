@@ -49,7 +49,7 @@ import { AppLink, threadLinkHref } from "./AppLink.tsx"
 import { QuestionsRow } from "./QuestionsRow.tsx"
 import { RailViewChips } from "./RailViewChips.tsx"
 import { matchesShortcut } from "../lib/shortcuts.ts"
-import { FOCUSED_ROW } from "../lib/railControls.ts"
+import { ACTIVE_ROW_MARKER, FOCUSED_FOLD_HEADER, FOCUSED_ROW } from "../lib/railControls.ts"
 import { registerSidebarRevealer } from "../lib/arrowNav.ts"
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactElement, ReactNode, RefObject } from "react"
 
@@ -712,7 +712,7 @@ export function SectionHeader({ label, count, collapsed, onToggle }: { label: st
       // (lib/arrowNav.ts). An open band's is passed over, its rows being stops of their own.
       data-arrow-nav={collapsed ? "threads" : undefined}
       data-arrow-fold=""
-      className={`${cls} rounded-md outline-none transition-colors hover:text-fg focus-visible:inset-ring focus-visible:inset-ring-focus-ink-60`}
+      className={`${cls} rounded-md outline-none transition-colors hover:text-fg ${FOCUSED_FOLD_HEADER}`}
     >
       {inner}
     </button>
@@ -1034,14 +1034,14 @@ export const ThreadRow = memo(function ThreadRow({
   return (
     <div
       data-sidebar-item={t.id}
-      className={`group relative flex min-w-0 items-start rounded-md transition-[color,opacity] after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-opacity hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"} ${legacy ? "opacity-80" : dim ? "sidebar-row-dim" : ""}`}
+      className={`group relative flex min-w-0 items-start rounded-md transition-[color,opacity] after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-[opacity,background-color] hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"} ${legacy ? "opacity-80" : dim ? "sidebar-row-dim" : ""}`}
     >
       {/* The reading position owns a real, in-row rail rather than borrowing the status-icon column.
           The marker spans the row's complete visual height, including wrapped titles and subtitles,
           while the fixed rail keeps it from shifting content or relying on clipped overflow. It stands
           at the rail's very left, square, as the left edge of the open row's wash (above). */}
       <span aria-hidden="true" data-sidebar-marker-rail className="pointer-events-none absolute inset-y-0 left-0 w-5">
-        {active && <span data-sidebar-scroll-marker className="absolute inset-y-0 left-0 w-[2px] bg-accent" />}
+        {active && <span data-sidebar-scroll-marker className={ACTIVE_ROW_MARKER} />}
         {/* THE QUEUE DOT (2026-11-17). A row in the Queue band needs none:
             the band is the emphasis, which is why the "?" mark stays gray (sessionStateIndicatorFor). A
             queued row anywhere else had nothing at all, so a pinned question read exactly like a pinned
@@ -1085,7 +1085,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-sidebar-row-link=""
         // A row the arrow keys walk (lib/arrowNav.ts).
         data-arrow-nav="threads"
-        // Focused, the row draws its wash with the rail's focus ring on it (lib/railControls.ts FOCUSED_ROW).
+        // Focused, the row steps up its neutral wash and lights up its left bar (lib/railControls.ts FOCUSED_ROW).
         className="min-w-0 flex-1 flex items-start gap-2 pb-1 pl-5 pr-1.5 pt-1 text-left outline-none"
       >
         {showsQueueDot && <span className="sr-only">In the queue. </span>}
@@ -1104,7 +1104,7 @@ export const ThreadRow = memo(function ThreadRow({
               8px is ~2 word spaces at 13px, which reads as the title running into its own timestamp.
               12px is a gutter, and it costs the title 4px it does not miss. */}
           <span className="flex min-w-0 items-baseline gap-3">
-            <span className={`min-w-0 flex-1 break-words text-[13px] leading-[19px] ${dimLabel ? "text-provisional" : dim ? "text-fg/75" : "text-fg/90"}`}>
+            <span className={`min-w-0 flex-1 break-words text-[13px] leading-[19px] ${dimLabel ? "text-provisional" : dim ? "text-fg/75" : "text-fg/90 group-has-[[data-arrow-nav]:focus-visible]:text-fg"}`}>
               {editing ? <RowTitleEditor rename={rename} trailers={<ProviderMark backend={t.backend} model={t.model} className="ml-1 sidebar-provider-mark" />} /> : (
               <TitleWithTrailers title={title}>
                 {!legacy && <ProviderMark backend={t.backend} model={t.model} className="ml-1 sidebar-provider-mark" />}

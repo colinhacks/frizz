@@ -8,7 +8,7 @@ import { questionsHref, spaNavigate } from "../lib/router.ts"
 import { openQuestionCount } from "../lib/questionsFeed.ts"
 import { useIsMobile } from "../lib/mobile.ts"
 import { AppLink } from "./AppLink.tsx"
-import { FOCUSED_ROW } from "../lib/railControls.ts"
+import { ACTIVE_ROW_MARKER, FOCUSED_ROW } from "../lib/railControls.ts"
 import { onCapBand } from "./ui/CheckRow.tsx"
 
 // THE WAY INTO THE QUESTIONS VIEW (maintainer 2026-12-08, of six mockups). The rail's first row, above Pinned and the Queue: it opens every open question on the
@@ -40,9 +40,9 @@ export function QuestionsRow({ followed }: { /** Something is drawn below, so a 
           so it reads as the first entry of the list rather than a control above it. */}
       <div
         data-questions-row
-        className={`group relative flex min-w-0 items-start rounded-md after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-opacity hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"}`}
+        className={`group relative flex min-w-0 items-start rounded-md after:pointer-events-none after:absolute after:inset-0 after:bg-hover after:transition-[opacity,background-color] hover:after:opacity-100 ${FOCUSED_ROW} ${active ? "after:rounded-r-md after:opacity-100" : "after:rounded-md after:opacity-0"}`}
       >
-        {active && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 w-[2px] bg-accent" />}
+        {active && <span aria-hidden="true" className={ACTIVE_ROW_MARKER} />}
         <AppLink
           href={questionsHref()}
           onNavigate={() => spaNavigate(questionsHref())}
@@ -64,7 +64,7 @@ export function QuestionsRow({ followed }: { /** Something is drawn below, so a 
             className={`mx-px shrink-0 ${none ? "text-muted-55" : "text-fg/80"}`}
           />
           <span className="flex min-w-0 flex-1 items-baseline gap-3">
-            <span className={`min-w-0 flex-1 text-[13px] leading-[19px] ${none ? "text-muted-60" : "text-fg/90"}`}>Questions</span>
+            <span className={`min-w-0 flex-1 text-[13px] leading-[19px] ${none ? "text-muted-60 group-has-[[data-arrow-nav]:focus-visible]:text-fg/90" : "text-fg/90 group-has-[[data-arrow-nav]:focus-visible]:text-fg"}`}>Questions</span>
             {/* The rest-time column's type (Sidebar.tsx RestedAge), so the count stands in the column the
                 rows below date themselves in. */}
             {!none && <span className="shrink-0 tabular-nums text-[10.5px] leading-[15px] text-muted-55">{count}</span>}
