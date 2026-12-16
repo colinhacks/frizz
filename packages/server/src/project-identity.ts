@@ -296,6 +296,30 @@ export function tryReservePort(
   return tryAcquireLock(lockPath, adapter)
 }
 
+/**
+ * Release a port reservation this PROCESS holds, by its pid and start time rather than the closure
+ * `tryReservePort` returned. execve keeps both, so a launcher that hands its port over to another
+ * program (a saved build's own launcher) keeps the reservation through the handoff, and the successor,
+ * which never had the closure, lets it go once it listens. Anyone else's reservation is left alone.
+ */
+export function releaseOwnPortReservation(
+  port: number,
+  home = homedir(),
+  adapter: ProcessPlatformAdapter = defaultProcessPlatformAdapter,
+): void {
+  const lockPath = portReservationPath(port, home)
+  const owner = readOwner(lockPath)
+  const self = currentProcessGeneration(adapter)
+  if (!owner || owner.pid !== self.pid || owner.processStart !== self.processStart) return
+  const quarantine = `${lockPath}.release-${process.pid}-${owner.token}`
+  try {
+    renameSync(lockPath, quarantine)
+    rmSync(quarantine, { recursive: true, force: true })
+  } catch {
+    // As in tryAcquireLock's release: an interrupted cleanup is recovered by the next acquisition.
+  }
+}
+
 function lockTimeoutError(observation: LockObservation): Error {
   return new Error(
     observation.ownerPid === undefined

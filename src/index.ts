@@ -91,7 +91,7 @@ import {
 } from "@frizz/server/project-launch";
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
-import { resolveProjectLabel } from "@frizz/server/project-identity";
+import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
 import { runServiceCommand, sourceServiceProgram } from "./service.ts";
 
 /** The checklist frizz-dev's update button draws while the build runs, in the order it draws it. */
@@ -656,6 +656,16 @@ async function runSupervisor(
   process.on("SIGHUP", stop);
   void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
+  // A cold launch that fell back to this build handed its port over still reserved, and printed no
+  // address: the launcher that would have printed it was replaced before the board was up. An older
+  // saved build ignores this and keeps the reservation until it exits, which only guards the port it serves.
+  if (process.env.FRIZZ_FALLBACK_LAUNCH === "1") {
+    delete process.env.FRIZZ_FALLBACK_LAUNCH;
+    releaseOwnPortReservation(port);
+    const url = `http://127.0.0.1:${port}${slugPath()}`;
+    logger.info("launcher", `started Frizz at ${url} for ${workspace.root}`);
+    console.log(`frizz: local: ${url}`);
+  }
   const heldSessions = liveSessions(sessions.directory).length;
   if (heldSessions > 0) activityReadout?.notice("done", "Remote", `${remoteDevicesLine(heldSessions)} · R lists them`);
   // The re-exec'd generation prints no boot block (it is not an interactive launch), so this one line
@@ -1359,9 +1369,12 @@ if (options.link) {
     if (servingLastBuild && pinnedArtifact && typeof process.execve === "function") {
       release();
       release = undefined;
-      portReservation();
-      portReservation = undefined;
-      execArtifactSupervisor(pinnedArtifact, port, target, launchOwner.token, supervisorEnvironment(target, launchOwner.token));
+      // The reservation is NOT released: execve keeps this pid, so it holds the port until the successor
+      // listens, and the successor lets it go then (FRIZZ_FALLBACK_LAUNCH, below in runSupervisor).
+      execArtifactSupervisor(pinnedArtifact, port, target, launchOwner.token, {
+        ...supervisorEnvironment(target, launchOwner.token),
+        FRIZZ_FALLBACK_LAUNCH: "1",
+      });
     }
     const running = runSupervisor(port, launchOwner.token, pinnedArtifact?.digest);
     // Allocation is the only machine-shared step, so the machine-global lock ends HERE — the port
