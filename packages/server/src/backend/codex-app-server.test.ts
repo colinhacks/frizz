@@ -632,29 +632,26 @@ test("bridge is the sole codex transport (always enabled) and negotiates exact i
   })
   assert.equal(binding.ephemeral, true)
   assert.equal(h.calls.length, 1)
-  // `app-server <mcp -c overrides…> --stdio`. The overrides sit BETWEEN the subcommand and the
-  // transport flag, and carrying them is why this is no longer a bare two-element argv: codex has no
-  // `--mcp-config`, so frizz's MCP server can only reach a worker as process-level `-c` config on the
-  // app-server itself (see codex-mcp.ts). Asserted structurally rather than byte-for-byte so adding an
-  // override does not fail this test. This harness supplies NO frizz descriptor, so no `mcp_servers.*`
-  // override is expected: frizz mounts the `frizz` server or nothing at all — the always-on
-  // chrome-devtools mount was removed 2026-08-26. The frizz mount's own shape is pinned in
-  // codex-mcp.test.ts.
+  // `app-server <mcp -c overrides…> --stdio`. When a frizz descriptor is supplied, its `-c` override
+  // sits BETWEEN the subcommand and the transport flag (see codex-mcp.ts). This harness supplies NO
+  // frizz descriptor, so no `mcp_servers.*` override — and no top-level `default_tools_approval_mode`
+  // (rejected by Codex 0.178 #67348 on app-server startup) — is emitted: frizz mounts the `frizz`
+  // server or nothing at all. The frizz mount's own shape is pinned in codex-mcp.test.ts.
   const args = h.calls[0]!.args
   assert.equal(args[0], "app-server")
   assert.equal(args[args.length - 1], "--stdio")
-  assert.ok(args.includes("-c"), "app-server argv carries no -c overrides")
+  assert.ok(!args.includes("-c"), "no -c overrides should be emitted without a frizz descriptor")
   assert.ok(!args.some((a) => a.startsWith("mcp_servers.")), "nothing should be mounted without a descriptor")
   assert.ok(!args.some((a) => a.includes("chrome-devtools")), "frizz must inject no browser")
-  assert.ok(args.some((a) => a === 'default_tools_approval_mode="approve"'), "MCP calls would be cancelled at use")
+  assert.ok(!args.some((a) => a.startsWith("default_tools_approval_mode=")), "top-level default_tools_approval_mode is rejected by Codex 0.178+")
   assert.equal(h.calls[0]!.binary, "/opt/codex")
   // Spelled out rather than derived, on purpose: this is the ONE place the audited coordinate has to
   // be retyped by hand, so a bump that moves the version and forgets the source tag or the commit
   // fails here instead of shipping a revision that names a build nobody audited.
   assert.deepEqual(CODEX_APP_SERVER_PROTOCOL_REVISION, {
-    packageVersion: "0.177.4",
-    sourceTag: "rust-v0.177.4",
-    sourceCommit: "50c90d2e9294930c2a5ee77eb106498f1e2a096e",
+    packageVersion: "0.178.0",
+    sourceTag: "rust-v0.178.0",
+    sourceCommit: "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d",
   })
   assert.notEqual(h.calls[0]!.env, process.env, "the child receives a point-in-time environment snapshot")
   // Looked up the way the OS does, because the snapshot is a PLAIN object: `process.env` is a

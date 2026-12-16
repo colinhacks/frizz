@@ -26,9 +26,10 @@ test("codexMcpConfigArgs: with no frizz descriptor, frizz mounts NOTHING", () =>
   // `~/.codex/config.toml` themselves, and these overrides layer on top of that rather than replacing it.
   assert.ok(!vals.some((v) => v.startsWith("mcp_servers.")), `frizz must mount no server: ${vals.join(" ")}`)
   assert.ok(!vals.some((v) => v.includes("chrome-devtools")), "frizz must inject no browser")
-  // The approval override still rides along: it governs whatever MCP servers the OPERATOR configured,
-  // and a headless worker has nobody to click a prompt for those either.
-  assert.deepEqual(vals, ['default_tools_approval_mode="approve"'])
+  // No top-level `-c` overrides either: Codex 0.178 (#67348) validates `-c` keys on `app-server`
+  // startup against its legacy allowlist and rejects top-level `default_tools_approval_mode` (which
+  // older builds already ignored with a warning).
+  assert.deepEqual(vals, [])
 })
 
 
@@ -58,10 +59,11 @@ test("codexMcpConfigArgs: the frizz server is told where the lock is and which p
   assert.match(frizz, /FRIZZ_PROJECT_ID="b47f4055-4262-432a-af18-ded4cbfb3071"/)
 })
 
-test("codexMcpConfigArgs: approvals are pre-answered — a headless worker cannot click a prompt", () => {
-  // Without this a mounted call is CANCELLED at the moment of use ("user cancelled MCP tool call"),
-  // which is strictly worse than not mounting the server at all.
-  assert.ok(values(codexMcpConfigArgs(undefined)).includes('default_tools_approval_mode="approve"'))
+test("codexMcpConfigArgs: never emits top-level default_tools_approval_mode (rejected by Codex 0.178+)", () => {
+  // Codex 0.178 (#67348) validates `-c` overrides on `app-server` startup and rejects top-level
+  // `default_tools_approval_mode` (which is only valid per-server under `mcp_servers.*`).
+  const vals = values(codexMcpConfigArgs({ scriptPath: "/abs/plugin/bin/frizz-mcp.mjs", stateDir: "/abs/state" }, "/abs/node"))
+  assert.ok(!vals.some((v) => v.startsWith("default_tools_approval_mode=")), `unexpected top-level override: ${vals.join(" ")}`)
 })
 
 test("codexMcpConfigArgs: values are TOML-quoted so a path with a space or quote cannot break parsing", () => {

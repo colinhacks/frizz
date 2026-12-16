@@ -19,8 +19,8 @@ import { FRIZZ_MCP, frizzMcpEnv, type FrizzMcp } from "./types.ts"
 // mount serves every codex thread in that project with the right FRIZZ_STATE_DIR. Note the app-server
 // is long-lived: a change here only reaches NEWLY spawned ones.
 //
-// `default_tools_approval_mode="approve"` is not optional. Under a restrictive approval policy with no
-// approval channel, a mounted MCP call is CANCELLED rather than missing — the log reads
+// Per-entry `default_tools_approval_mode="approve"` is not optional. Under a restrictive approval policy
+// with no approval channel, a mounted MCP call is CANCELLED rather than missing — the log reads
 // `mcp: <server>/<tool> started` then `(failed)` + "user cancelled MCP tool call". A headless worker
 // has nobody to click that, so without this the tools mount and then fail at the moment of use, which
 // is strictly worse than not mounting them.
@@ -46,8 +46,8 @@ function serverTable(command: string, args: readonly string[], cwd: string, env?
   if (env && Object.keys(env).length > 0) {
     entries.push(["env", inlineTable(Object.entries(env).map(([k, v]) => [k, tomlString(v)]))])
   }
-  // ON THE ENTRY, not inherited from the top-level `default_tools_approval_mode` key beside it: without
-  // this the argv-mounted tool is listed and every call is refused — see codexThreadMcpConfig.
+  // ON THE ENTRY: `default_tools_approval_mode` is a per-server key under `mcp_servers.*`, never a
+  // top-level config key — without it the argv-mounted tool is listed and every call is refused.
   entries.push(["default_tools_approval_mode", tomlString("approve")])
   return inlineTable(entries)
 }
@@ -61,11 +61,15 @@ function serverTable(command: string, args: readonly string[], cwd: string, env?
  * 2026-08-26. Whatever the operator configured themselves in `~/.codex/config.toml` still loads: these
  * are overrides layered ON the config, not a replacement for it.
  *
- * Returns a flat argv fragment: ["-c", "…", "-c", "…"]. Pure and exported so a regression cannot
- * silently stop mounting it — the shape is unit-pinned rather than only observable by running codex.
+ * Returns a flat argv fragment: `["-c", "…"]` when a `frizzMcp` descriptor is given, `[]` otherwise.
+ * Pure and exported so a regression cannot silently stop mounting it — the shape is unit-pinned rather
+ * than only observable by running codex.
  *
- * Only ever after `app-server` (codexAppServerArgv). Codex 0.175 (#65357) rejects a `-c` key outside its
- * legacy list on every other subcommand, and the top-level `default_tools_approval_mode` is not on it.
+ * Only ever emits keys on Codex's `-c`/`--config` legacy allowlist (`mcp_servers.*`, which permits
+ * per-entry `default_tools_approval_mode`). Codex 0.175 (#65357) rejected unknown `-c` keys on other
+ * subcommands and Codex 0.178 (#67348) extended that validation to `app-server` itself; the old
+ * top-level `-c default_tools_approval_mode="approve"` override was ignored with a warning since at
+ * least 0.161 and is now refused at startup, so only the per-entry key is passed.
  */
 export function codexMcpConfigArgs(frizzMcp?: FrizzMcp, nodeBin: string = process.execPath): string[] {
   const args: string[] = []
@@ -79,9 +83,6 @@ export function codexMcpConfigArgs(frizzMcp?: FrizzMcp, nodeBin: string = proces
       `mcp_servers.${FRIZZ_MCP.name}=${serverTable(nodeBin, [frizzMcp.scriptPath], frizzMcp.stateDir, frizzMcpEnv(frizzMcp))}`,
     )
   }
-  // Headless workers cannot answer an approval prompt, and an unapproved MCP call is cancelled at the
-  // moment of use rather than never offered. See the header.
-  args.push("-c", `default_tools_approval_mode=${tomlString("approve")}`)
   return args
 }
 

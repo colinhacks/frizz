@@ -1870,8 +1870,8 @@ them when the human asks for a loop:
   withdraws one. Use it to come back to something at a specific time — never to poll something a
   background shell, a sub-agent or a monitor can wake you for.`,
   // § Bounded native delegation describes the NATIVE `spawn_agent` surface, which frizz does not
-  // configure at all. The only `-c` override frizz puts on a codex app-server is
-  // `default_tools_approval_mode` (backend/codex-mcp.ts `codexAppServerArgv`, the single argv builder
+  // configure at all. Frizz puts no `-c` override on a codex app-server unless a legacy `frizzMcp`
+  // descriptor is supplied (`backend/codex-mcp.ts` `codexAppServerArgv`, the single argv builder
   // for all four spawn sites); since 2026-10-11 the frizz MCP mount, for the threads still taught it,
   // rides each thread's own config instead. Until 2026-08-26 this section opened by claiming frizz "requests
   // the V2 surface with process-scoped, version-gated CLI overrides" — no commit ever added one, so
