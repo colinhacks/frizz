@@ -254,6 +254,9 @@ function sessionPeerOf(session: { name?: string; socket?: string }): NonNullable
   return { ...(session.name ? { name: session.name } : {}), ...(session.socket ? { socket: session.socket } : {}) }
 }
 
+// A Claude Code sub-agent's runtime id, as its launch ack and its <agent-message> wrapper print it.
+const CLAUDE_AGENT_ID = /^a[0-9a-f]{16}$/
+
 // The full presentation projection for one user turn: its display text, plus whether FRIZZ wrote it.
 // Both derive from the same raw record, and every site that pushes a user message needs both — keeping
 // them in one helper is what stops a new push site from shipping the display projection while silently
@@ -657,6 +660,22 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
   // completion correlation is one-shot, a title is wanted for as long as the transcript renders — so
   // they are two maps rather than one with a subtler consume rule.
   const dispatchLabels = new Map<string, string>()
+  // A QUEUED report's name, before its delivery record says who sent it. Newer Claude Code names the
+  // sender by its agentId in the wrapper itself, and the line drew that raw id (`«a1b2…» reported`) for as
+  // long as the report waited in the queue. The id translates the same way the delivery's senderTaskId
+  // does. A `from` that is not an agentId (older Claude Code's profile label) is left to the delivery.
+  const queuedPeerName = (content: string): Pick<TranscriptMessage, "peerFrom" | "peerUnnamed" | "peerSenderTaskId" | "peerDispatchId"> => {
+    const from = parseAgentMessage(content)?.from
+    if (!from) return {}
+    const dispatchId = childDispatchIds.get(from)
+    if (!dispatchId && !CLAUDE_AGENT_ID.test(from)) return {}
+    const described = dispatchId ? dispatchLabels.get(dispatchId) : undefined
+    return {
+      ...(described ? { peerFrom: described } : { peerUnnamed: true as const }),
+      peerSenderTaskId: from,
+      ...(dispatchId ? { peerDispatchId: dispatchId } : {}),
+    }
+  }
   // Human follow-ups QUEUED to a mid-turn worker (Claude Code's message queue). A human message sent
   // while the agent is working NEVER lands as a normal user record — the session JSONL records the
   // lifecycle only as sidecar: an `enqueue` queue-operation, a `remove`/`dequeue`, and finally a
@@ -905,7 +924,7 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
         // `text` stays the RAW queued content — it is the key `queuedPending` matches the delivery
         // against (trimmed only at comparison, see findQueued) — so a wake token riding a queued
         // follow-up is dropped only for display.
-        const queuedProjection = userProjection(content, out.length === 0)
+        const queuedProjection = { ...userProjection(content, out.length === 0), ...queuedPeerName(content) }
         const m: TranscriptMessage = { sourceId, role: "user", text: content, ...queuedProjection, tools: [], parts: [], at: thisTs, queued: true }
         queuedPending.push({ key: content, message: m })
       } else if ((op === "remove" || op === "dequeue" || op === "popAll") && content.trim()) {
@@ -986,7 +1005,9 @@ export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold 
       // enqueue arm has already placed and un-grayed the bubble, so the work here is to STAMP that id
       // onto it — plus the same attachment-only fallback the human path keeps, because a child's report
       // must not vanish when its enqueue scrolled out of the window.
-      const peerOrigin = att.origin?.kind === "peer" ? att.origin : undefined
+      // A child's FINAL report handed back (isSubagentHandback) is not a report line: its enqueue was
+      // dropped as plumbing, and the <task-notification> beside it draws the child's finish.
+      const peerOrigin = att.origin?.kind === "peer" && att.origin.handback !== true && !isInjectedNoise(prompt) ? att.origin : undefined
       if (peerOrigin && att.commandMode === "prompt") {
         const str = (v: unknown) => (typeof v === "string" ? v.trim() : "")
         const senderTaskId = str(peerOrigin.senderTaskId)

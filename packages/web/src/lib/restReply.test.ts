@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import type { ChatMessage } from "../hooks.ts"
-import { inQueuedTail, restReplyIndex, withRestReplyInline } from "./restReply.ts"
+import { inQueuedTail, queuedRunOf, restReplyIndex, withRestReplyInline } from "./restReply.ts"
 import { withoutRedundantRestDividers } from "./restDividers.ts"
 import { buildVirtualTranscriptMessageRows } from "./virtualTranscript.ts"
 
@@ -75,4 +75,12 @@ test("the inline reply draws the same rows and the same rest hairline as its lan
   assert.deepEqual(after, ["assistant+0", "assistant/event+14", "user+14"])
   // …whereas a ghost left in the tail drew neither the hairline nor a row of its own.
   assert.deepEqual(shape([prose(), rest(), ghost()]), ["assistant+0"])
+})
+
+// Send now hands the queue to the agent early, so it answers to what the human queued and nothing else: a
+// sub-agent's report waiting for the parent's next step stood a Send now the human never asked for.
+test("the queued run Send now reads counts only the human's own sends", () => {
+  const others = [ghost({ peerFrom: "Fix the parser" }), ghost({ wake: true }), ghost({ agentInstruction: true }), ghost({ sessionPeer: { name: "frizz-11" } as ChatMessage["sessionPeer"] })]
+  assert.deepEqual(queuedRunOf([prose(), ...others]), { held: 0, steered: 0 })
+  assert.deepEqual(queuedRunOf([prose(), ...others, ghost(), ghost({ deliveryState: "held" })]), { held: 1, steered: 1 })
 })

@@ -3282,6 +3282,44 @@ test("a report becomes a DRAWER LINK by translating the sender's agentId to its 
   assert.equal(wrongChild.filter((u) => u.role === "user" && u.peerFrom)[0].peerDispatchId, undefined)
 })
 
+test("a child's final report HANDED BACK through the wrapper draws nothing, queued or delivered", () => {
+  // Newer Claude Code queues a finished child's report as an <agent-message> beside its
+  // <task-notification>. The notification draws the finish; a second "reported" line, and a queued
+  // bubble that stood a Send now under it, were both the same finish drawn again.
+  const agentId = "a0123456789abcdef"
+  const body = "[Subagent hand-back] The text below is the final report of a subagent. The report follows:\n  Done: the fix is on main."
+  const raw = peerWrap(agentId, body)
+  const handback = (ts: string) => JSON.stringify({
+    type: "attachment", timestamp: ts,
+    attachment: { type: "queued_command", commandMode: "prompt", prompt: raw, origin: { kind: "peer", from: agentId, senderTaskId: agentId, body, handback: true } },
+  })
+  const queued = parseTranscript([...dispatchLines("toolu_HB", agentId), enqueueLine(raw)].join("\n"))
+  assert.deepEqual(queued.filter((m) => m.role === "user"), [], "nothing waits in the queued tail")
+  const delivered = parseTranscript([...dispatchLines("toolu_HB", agentId), enqueueLine(raw), handback("2026-07-01T00:00:10.000Z"), removeLine(raw)].join("\n"))
+  assert.deepEqual(delivered.filter((m) => m.role === "user"), [], "…and its delivery draws no report line")
+  // Attachment-only (its enqueue out of the window) takes the same route.
+  assert.deepEqual(parseTranscript([...dispatchLines("toolu_HB", agentId), handback("2026-07-01T00:00:10.000Z")].join("\n")).filter((m) => m.role === "user"), [])
+})
+
+test("a QUEUED report named by its sender's agentId wears the dispatch description before it lands", () => {
+  // Newer Claude Code names the sender by agentId in the wrapper, so the queued line read «a0123…»
+  // until the delivery record resolved it.
+  const agentId = "a0123456789abcdef"
+  const raw = peerWrap(agentId, "Halfway: the parser is fixed.")
+  const named = parseTranscript([...dispatchLines("toolu_Q", agentId, "Fix the parser"), enqueueLine(raw)].join("\n")).filter((m) => m.role === "user")
+  assert.equal(named.length, 1)
+  assert.equal(named[0].queued, true)
+  assert.equal(named[0].peerFrom, "Fix the parser")
+  assert.equal(named[0].peerUnnamed, undefined)
+  assert.equal(named[0].peerDispatchId, "toolu_Q")
+  // Its dispatch out of the window: unnamed rather than the raw id, with the id kept for the tailer's lookup.
+  const unnamed = parseTranscript(enqueueLine(raw)).filter((m) => m.role === "user")[0]
+  assert.equal(unnamed.peerUnnamed, true)
+  assert.equal(unnamed.peerSenderTaskId, agentId)
+  // A profile label (older Claude Code) is left for the delivery to resolve, as before.
+  assert.equal(parseTranscript(enqueueLine(peerWrap("frizz:opus-high", "x"))).filter((m) => m.role === "user")[0].peerSenderTaskId, undefined)
+})
+
 test("an attachment-only peer delivery still renders — a child's report never vanishes", () => {
   // The enqueue scrolled out of the render window (or an older session never wrote one). The human path
   // keeps this fallback for the same reason: a message that was queued must not disappear.
