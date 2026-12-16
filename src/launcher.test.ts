@@ -14,6 +14,7 @@ import { resolveProject } from "../packages/server/src/project.ts";
 import {
   acquireGlobalLaunchLockSync,
   portReservationPath,
+  releaseOwnPortReservation,
   resolveGitWorktree,
   tryReservePort,
 } from "../packages/server/src/project-identity.ts";
@@ -1840,6 +1841,31 @@ test("a port reservation is exclusive while its owner lives and reclaimed once i
     const reclaimed = tryReservePort(4919, home);
     assert.ok(reclaimed, "a dead launcher's port reservation was never reclaimed");
     reclaimed();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a launcher handing its port over releases its reservation by pid, and leaves anyone else's", () => {
+  const home = mkdtempSync(join(tmpdir(), "frizz-port-handoff-"));
+  try {
+    // The fallback launch execs a saved build without calling the closure it got here: same pid, same
+    // start time, so the successor proves the reservation is its own and lets it go.
+    assert.ok(tryReservePort(4919, home));
+    releaseOwnPortReservation(4919, home);
+    assert.equal(existsSync(portReservationPath(4919, home)), false);
+    const again = tryReservePort(4919, home);
+    assert.ok(again, "a handed-over reservation was never released");
+    again();
+
+    // Another process's reservation is that process's to release.
+    const other: ProcessPlatformAdapter = {
+      ...defaultProcessPlatformAdapter,
+      current: () => ({ pid: process.pid + 1, processStart: "elsewhere" }),
+    };
+    assert.ok(tryReservePort(4920, home, other));
+    releaseOwnPortReservation(4920, home);
+    assert.equal(existsSync(portReservationPath(4920, home)), true);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

@@ -132,6 +132,11 @@ export interface EnsureStableArtifactOptions {
   onProgress?: (message: string) => void;
   /** Each build step as it starts and settles. Not called when an existing artifact is reused. */
   onStep?: (step: ArtifactBuildStep, state: ArtifactBuildStepState) => void;
+  /**
+   * Given, a source that fails to build starts the build this workspace last selected instead of throwing,
+   * and this hears why. For a launch nobody is watching (ensureStableFrizzArtifact).
+   */
+  onServingLastBuild?: (error: unknown, build: FrizzArtifact) => void;
 }
 
 export interface BuildFrizzArtifactOptions {
@@ -1516,6 +1521,11 @@ export function artifactMatchesCurrentSource(
  * running supervisor retains its immutable snapshot; after it is stopped, the next launch selects
  * only a verified artifact made from the checkout's current source closure. It reuses a global
  * candidate when possible, otherwise builds and atomically promotes a complete candidate.
+ *
+ * The one exception is a source that does not build, on a launch that passes `onServingLastBuild`: it
+ * gets the build the workspace last selected (promoted before its first boot, so not proven to start). The login service starts a board at every login and after
+ * every crash, so without it a half-finished merge keeps the board down, for someone who may only have
+ * a phone to fix it from. The pointer stays where it is, so the next launch tries the source again.
  */
 export async function ensureStableFrizzArtifact(
   stateDir: string,
@@ -1536,17 +1546,23 @@ export async function ensureStableFrizzArtifact(
   }
   options.onProgress?.("Checking verified artifact cache");
   const reusable = findReusableFrizzArtifact(sourceDir, root, source);
-  const artifact = reusable
-    ? (() => {
-        options.onProgress?.("Reusing cached immutable artifact");
-        return reusable;
-      })()
-    : await (() => {
-        options.onProgress?.("No matching artifact found; building immutable artifact");
-        return options.build
-          ? options.build(sourceDir, root)
-          : buildFrizzArtifact(sourceDir, root, { onProgress: options.onProgress, onStep: options.onStep });
-      })();
+  let artifact: FrizzArtifact;
+  if (reusable) {
+    options.onProgress?.("Reusing cached immutable artifact");
+    artifact = reusable;
+  } else {
+    options.onProgress?.("No matching artifact found; building immutable artifact");
+    try {
+      artifact = await (options.build
+        ? options.build(sourceDir, root)
+        : buildFrizzArtifact(sourceDir, root, { onProgress: options.onProgress, onStep: options.onStep }));
+    } catch (error) {
+      if (!options.onServingLastBuild || !selected || !artifactHostMatches(selected.manifest.host, currentArtifactHost()))
+        throw error;
+      options.onServingLastBuild(error, selected);
+      return selected;
+    }
+  }
   options.onProgress?.("Promoting verified immutable artifact");
   promoteFrizzArtifact(stateDir, artifact.digest, root);
   return artifact;
