@@ -30,7 +30,7 @@
 // accent ref, the corner glyph) with no hierarchy between them.
 import { Fragment, useId, useRef, useState, type ReactNode } from "react"
 import { AlarmClock, Bell, Bot, Eye, Github, Globe, Hourglass, MessageCircleOff, Power, Radio, RefreshCw, TerminalSquare } from "lucide-react"
-import { isGithubWakeBacklog, isInjectedNoise, isParkCorrection, parseBoardWatchWake, type BoardWatchWake, parseThreadWatchWake, type ThreadWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
+import { isGithubWakeBacklog, isInjectedNoise, isWorkerOnlyWake, parseBoardWatchWake, type BoardWatchWake, parseThreadWatchWake, type ThreadWatchWake, parseCommandWatchWake, parseMonitorWake, type MonitorWake, parseGithubWakeSteer, parseInterruptEndedWake, isNetworkResumeWake, isRestartResumeWake, parseLimitAccountSwitchWake, parseLimitModelSwitchWake, parseLimitResumeWake, parseMergedWake, parseOwnWatchExpiredWake, parseParkWake, parsePrWatchExpiredWake, parsePrWatchGoneWake, parsePrWatchStateWake, parsePrWatchWake, parseQuestionsCancelledWake, parseRunWatchWake, type RunWatchWake, parseRecurringPrompt, parseShellDoneWake, parseTimerWake, safeGithubWakeUrl, stripWakeTrailer, type CommandWatchWake, type GithubWakeSteer, type InterruptEndedSubAgent, type LimitWindow, type MergedWakePart, type ParkWake, type PrWatchStateWake, type PrWatchWake, type ShellDoneWake, type TimerWake } from "@frizz/shared"
 import { commandWatchName } from "./AwaitingBackgroundCard.tsx"
 import { useMermaidIslands } from "./CodexRichOutput.tsx"
 import { TranscriptCard } from "./TranscriptCard.tsx"
@@ -224,7 +224,7 @@ function MergedWake({ parts, sourceId, at }: { parts: MergedWakePart[]; sourceId
   // the delivery and so only ever reached the last one. And what the server drops when it arrives alone
   // is left out here: a fence correction is not a message (it marks the fence it refused instead), and
   // relay plumbing never was one.
-  const shown = parts.map((part) => stripWakeTrailer(part.body)).filter((body) => !isParkCorrection(body) && !isInjectedNoise(body))
+  const shown = parts.map((part) => stripWakeTrailer(part.body)).filter((body) => !isWorkerOnlyWake(body) && !isInjectedNoise(body))
   if (!shown.length) return null
   return (
     // ONE element with a real STEP between its hairlines, for the reason the PR-watch branch below

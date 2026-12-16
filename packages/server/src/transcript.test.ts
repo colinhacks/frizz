@@ -8,7 +8,7 @@ import { projectStateDir } from "./frizz-paths.ts"
 import { projectRetiredBackgroundOps, projectTranscriptPeerNames } from "./transcript.ts"
 import { relayMessage } from "./completion-relay.ts"
 import type { TranscriptMessage } from "@frizz/shared"
-import { DISPATCH_TASK_BANNER_MARKER, formatGithubWakeSteer, GITHUB_DISPATCH_UI_BOUNDARY, humanGapNote, mergedWakeMessage, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_QUESTION_LEAD, PARK_CORRECTION_RETIRED_LEAD, parseMergedWake, parseRecurringPrompt, prWatchWakeMessage, restPromptMessage, shellDoneMessage, stripWakeTrailer, wakeDeliveryToken, wakeTimeHeader, type GithubWakeSteer } from "@frizz/shared"
+import { DISPATCH_TASK_BANNER_MARKER, formatGithubWakeSteer, formatThreadMessage, GITHUB_DISPATCH_UI_BOUNDARY, humanGapNote, mergedWakeMessage, PARK_CORRECTION_NAMES_LEAD, PARK_CORRECTION_QUESTION_LEAD, PARK_CORRECTION_RETIRED_LEAD, parseMergedWake, parseRecurringPrompt, prWatchWakeMessage, restPromptMessage, shellDoneMessage, stripWakeTrailer, threadAskReminderMessage, wakeDeliveryToken, wakeTimeHeader, type GithubWakeSteer } from "@frizz/shared"
 import {
   coalescedQueuedKeys,
   createTranscriptFold,
@@ -227,6 +227,31 @@ test("an open-question correction leaves the chat and refuses its fence", () => 
   const msgs = correctionTranscript(`${PARK_CORRECTION_QUESTION_LEAD}a question of yours was still OPEN, so frizz refused the park — a question outranks a wait, and this thread sits in the human's queue on it.\n\n- \`qst_6506c36d2f28\` — how should that flag be handled?`)
   assert.equal(msgs.filter((m) => m.role === "user").length, 1)
   assert.equal(msgs[msgs.length - 1].fenceRefused, true)
+})
+
+// The reminder of an answer owed to another thread (scheduler SOURCE 21) leaves the chat the same way, alone or
+// merged with another wake, and refuses nothing: the fence the rest ended on was right.
+test("a reminder of an owed answer leaves the chat and leaves the fence drawn", () => {
+  const reminder = threadAskReminderMessage([{ id: "ask_ab12cd34ef56", from: { slug: "asker", title: "The asker" }, question: "Which id shape?" }])
+  const msgs = correctionTranscript(reminder)
+  assert.equal(msgs.filter((m) => m.role === "user").length, 1)
+  assert.equal(msgs[msgs.length - 1].fenceRefused, undefined)
+  const correction = `${PARK_CORRECTION_NAMES_LEAD}something that is not running, so it is not a park and your thread stayed in the queue.`
+  const merged = correctionTranscript(mergedWakeMessage([{ reason: "a", message: reminder }, { reason: "b", message: correction }], Date.parse("2026-07-01T00:00:09.000Z")))
+  assert.equal(merged.filter((m) => m.role === "user").length, 1, "nothing in it is for the chat")
+  assert.equal(merged[merged.length - 1].fenceRefused, true, "the correction beside it still marks its own fence")
+})
+
+test("a question from another thread, and its answer, are that thread's messages and say which they are", () => {
+  const from = { slug: "asker", title: "The asker", project: "atlas" }
+  for (const ask of [{ kind: "question", id: "ask_ab12cd34ef56" }, { kind: "answer", id: "ask_ab12cd34ef56", question: "Which id shape?" }] as const) {
+    const message = parseTranscript([
+      JSON.stringify({ type: "user", timestamp: "2026-07-01T00:00:00.000Z", message: { content: "orientation\n\nTASK:\nthe original task" } }),
+      JSON.stringify({ type: "user", timestamp: "2026-07-01T00:00:10.000Z", message: { content: formatThreadMessage(from, "The <b>body</b>.", { ask }) } }),
+    ].join("\n")).at(-1)!
+    assert.equal(message.displayText, "The <b>body</b>.")
+    assert.deepEqual(message.sessionPeer, { name: "The asker", thread: { project: "atlas", slug: "asker", title: "The asker" }, ask: ask.kind })
+  }
 })
 
 test("a retired-line-kind correction refuses its fence too, and an expired wake refuses nothing", () => {

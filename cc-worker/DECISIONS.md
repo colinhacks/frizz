@@ -1279,3 +1279,14 @@ The contract told every worker that `CronCreate` and `ScheduleWakeup` "cannot fi
 - **`/loop` is built on those tools and its skill is still listed.** The contract says to arm one of Frizz's own (`frizzctl goal`, `frizzctl timer`) when the human asks for a loop. Sent `/loop 1m …`, a real worker armed `frizzctl goal start --heartbeat-seconds 60`.
 - **The tool list no longer matches the prefix Claude Code shares between all its users** (12,807 tokens here), so the first Frizz thread of an hour writes it and the rest read that copy.
 - **`AskUserQuestion`, `Workflow` and `ReportFindings` stay.** The first is drawn as a card, and a person can ask for the other two.
+
+## 2026-12-15: a question one thread asks another is a debt, and a steer stays a message
+
+A thread that needed another thread's answer could only steer it and park on the slug. Nothing made the reply come: the thread steered read the question among everything else, finished its own work and rested, and the asker's park ran out its `for:` on an answer nobody was writing. `frizzctl ask-thread` registers the question, and the thread asked may not come to rest until `frizzctl reply` has answered it (the maintainer, 2026-12-15).
+
+- **The rest is sent back, not prevented.** Nothing can stop a model from ending its turn, so the rule is kept the way every rule about a rest is: the scheduler reads the rest and returns it with the question in it (SOURCE 21, `packages/server/src/thread-asks.ts`). `frizzctl done` is refused outright.
+- **A rest on the thread's own running work is let through** (`status: working`), and so is one that said what the answer waits on (`reply --later`). A park on a question of its own excuses only what it was asked earlier, so two threads that ask each other cannot both park for good: the one asked last has to answer.
+- **The asker always hears how it ends.** Three reminders, then Frizz tells it no answer is coming. The same when the thread asked is marked done or deleted. There is no expiry to choose.
+- **A steer back settles nothing, and its receipt says so.** Letting any message close the question was tried on paper and dropped: a clarifying question back would have closed it, and with two open it could not say which.
+- **Rejected: a flag on `steer`, and reusing `answer`.** A steer is fire-and-forget and the help for it says so; `answer` is the command that answers the human's cards for them.
+- **Waiting for a thread to finish is still `frizzctl watch-thread add <slug> --on rest --once`.** That needs nothing from the other thread.

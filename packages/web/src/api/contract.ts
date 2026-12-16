@@ -80,6 +80,10 @@ import type {
   SetOwnThreadRecurringPromptInput,
   SetOwnThreadRecurringPromptResult,
   SetOwnThreadTitleInput,
+  AskThreadInput,
+  AskThreadResult,
+  ReplyThreadAskInput,
+  ReplyThreadAskResult,
   SteerThreadInput,
   SteerThreadResult,
   TakeoverThreadInput,
@@ -387,6 +391,8 @@ export interface Api {
   // ONE WORKER MESSAGING ANOTHER THREAD, called by `frizzctl steer`. Declared here for the drift gate
   // alone — the browser's own message into a thread is `followUp`.
   steerThread(input: SteerThreadInput): Promise<SteerThreadResult>
+  askThread(input: AskThreadInput): Promise<AskThreadResult>
+  replyThreadAsk(input: ReplyThreadAskInput): Promise<ReplyThreadAskResult>
   takeoverThread(input: TakeoverThreadInput): Promise<TakeoverThreadResult>
   // ONE WORKER STARTING A THREAD ON ANOTHER PROJECT'S BOARD, called by `frizzctl spawn-thread --project`.
   // Declared here for the drift gate alone — the browser starts a thread with `dispatch`.
@@ -683,6 +689,8 @@ export const PROCEDURES = {
   setOwnThreadRecurringPrompt: "mutation",
   setOwnThreadTitle: "mutation",
   steerThread: "mutation",
+  askThread: "mutation",
+  replyThreadAsk: "mutation",
   takeoverThread: "mutation",
   spawnThread: "mutation",
   spawnChild: "mutation",

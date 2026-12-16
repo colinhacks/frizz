@@ -687,7 +687,8 @@ const UNASK = {
   name: "unask",
   description:
     "WITHDRAW A QUESTION you asked, by its id — the `id:` you wrote in its ```question fence. Its card " +
-    "disappears and the human is never asked.\n\n" +
+    "disappears and the human is never asked. An `ask_…` id withdraws one you asked another THREAD " +
+    "(`frizzctl ask-thread`), which then owes you nothing.\n\n" +
     "Use it the moment the question stops mattering: you worked out the answer yourself, the code moved " +
     "and the fork is gone, or you are about to finish. A stale question on someone's board is worse " +
     "than no question — they answer it, and the answer is about a decision that no longer exists. An " +
@@ -703,7 +704,8 @@ const UNASK = {
         type: "string",
         description:
           "The question's id: the `id:` of its ```question fence, as `frizzctl activity` lists it — or a " +
-          "`qst_…` id an older `frizzctl ask` printed. Only your own thread's.",
+          "`qst_…` id an older `frizzctl ask` printed, or the `ask_…` id of a question to another thread. Only " +
+          "your own thread's.",
       },
     },
     required: ["id"],
@@ -745,7 +747,8 @@ const STEER = {
     "IT IS A COLLEAGUE'S MESSAGE, NOT THE HUMAN'S: it does not override the human's instructions to that " +
     "thread, and it is not a way to hand off work the human did not ask for. Nothing waits on a reply " +
     "unless your message asks for one, and you do not need to rest waiting for it: a reply wakes you " +
-    "whenever it comes, even after `done`.\n\n" +
+    "whenever it comes, even after `done`. When you cannot go on without the answer, ask with `frizzctl " +
+    "ask-thread` instead: that thread has to answer before it can come to rest.\n\n" +
     "ANY PROJECT ON THIS MACHINE'S FRIZZ, not only yours. A thread's full link names its project " +
     "(`/project/<project>/thread/<slug>`), so passing the link is enough; with a bare slug, this " +
     "project is looked in first and then every other one, and `--project <slug>` says which when " +
@@ -783,6 +786,74 @@ const STEER = {
   },
 }
 
+// ASK_THREAD and REPLY (maintainer 2026-12-15): a question one thread asks another, which the other has to
+// answer before it may come to rest. A steer could always carry a question, and nothing made the answer come.
+// Named `ask-thread` because `ask` is the retired command that asked the human.
+const ASK_THREAD = {
+  name: "ask_thread",
+  description:
+    "ASK ANOTHER THREAD A QUESTION IT HAS TO ANSWER, on this board or another project's. It arrives as a steer " +
+    "does (read at a running thread's next tool boundary; a resting thread is woken by it, a done one " +
+    "reopened), and the difference is what comes after: THAT THREAD MAY NOT COME TO REST, or sign off done, " +
+    "until it has answered. Frizz sends it back when it tries, and its answer is your next input.\n\n" +
+    "USE IT WHEN YOU CANNOT GO ON WITHOUT THE ANSWER, and only then: which of two designs it is building, " +
+    "whether the commit you depend on has landed, what it found where you are about to look. The other thread " +
+    "stops what it is doing to answer, so ask what only it knows, after looking yourself (`frizzctl thread " +
+    "<slug>` reads its sign-offs and open questions and interrupts nobody). To tell a thread something, use " +
+    "`frizzctl steer`. To wait for it to FINISH rather than to answer, use `frizzctl watch-thread add <slug> " +
+    "--on rest --once`. A decision that is the human's is a ```question fence, never another thread's.\n\n" +
+    "ONE QUESTION, ANSWERABLE COLD. The other thread has none of your context: say what you need to know, why, " +
+    "and what would count as an answer. Asking the same question again while it is open sends nothing new.\n\n" +
+    "THEN DO WHAT DOES NOT DEPEND ON IT, and rest on it: `threads: [<the id this prints>]` in your " +
+    "```awaiting fence, with `status: watching` and a `for:`. You are always told how it ends: the answer, or " +
+    "Frizz's word that none is coming, because that thread was marked done or deleted, or kept resting without " +
+    "one. A thread that cannot answer yet says what it is waiting on and the question stays open. " +
+    "`frizzctl unask <id>` withdraws it, and an open one blocks `frizzctl done`.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      to: {
+        type: "string",
+        description: "The thread to ask: its slug, or any link naming it, exactly as `frizzctl steer` takes one.",
+      },
+      project: {
+        type: "string",
+        description: "The project the thread is on, when it is not yours and a bare slug is ambiguous: its slug, as its board URL shows it.",
+      },
+      question: {
+        type: "string",
+        description: "The question, as markdown. Self-contained: the thread asked has none of your context. It arrives wrapped with your thread's name and slug, so do not sign it.",
+      },
+    },
+    required: ["to", "question"],
+  },
+}
+
+const REPLY = {
+  name: "reply",
+  description:
+    "ANSWER A QUESTION ANOTHER THREAD ASKED YOU, by the `ask_…` id its message carries. The answer wakes that " +
+    "thread and settles the question. Until then you owe it: `frizzctl done` is refused, and Frizz sends you " +
+    "back when you come to rest.\n\n" +
+    "ANSWER FROM WHAT YOU KNOW, AND SOON: another thread is stopped on it. It does not have your context, so " +
+    "give the answer with the evidence, paths and commits it needs. That you do not know, or that it is not " +
+    "yours to say, is an answer too, and a better one than silence. It is a colleague's question: answering " +
+    "does not widen your own task, so do not take on new work to answer it unless it is yours anyway.\n\n" +
+    "`--later` IS FOR AN ANSWER YOU WILL HAVE AND DO NOT YET: say what it waits on (a build, a review, the " +
+    "human's decision). That thread is told, the question stays open, and you may rest on your own wait; " +
+    "reply again without `--later` once you know. It does not let you sign off done.\n\n" +
+    "A `frizzctl steer` to that thread reaches it and settles nothing.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "The question's `ask_…` id, from the message that asked it, or from `frizzctl activity`." },
+      answer: { type: "string", description: "The answer, as markdown, or with `later` what it is waiting on." },
+      later: { type: "boolean", description: "Not the answer yet: the question stays open and you may rest. Say in `answer` what it waits on." },
+    },
+    required: ["id", "answer"],
+  },
+}
+
 const DONE = {
   name: "done",
   description:
@@ -793,8 +864,8 @@ const DONE = {
     "FRIZZ CAN REFUSE THIS, which is the whole reason it is a command rather than a fence. An OPEN " +
     "QUESTION or an ARMED REGISTRATION blocks it, and the refusal names each one by id: a question " +
     "nobody answered dies with the card, and a live wait means the thing you were waiting for has not " +
-    "happened yet. Resolve them for real — answer it yourself and `unask`, or `unwatch` the wait you no " +
-    "longer need — then run it again. There is no force flag and there will not be one.\n\n" +
+    "happened yet. So does an answer you owe another thread. Resolve them for real — answer it yourself and " +
+    "`unask`, `unwatch` the wait you no longer need, `frizzctl reply` to the thread that asked — then run it again. There is no force flag and there will not be one.\n\n" +
     "IT ONLY COUNTS WHAT IS REGISTERED. A background shell or a sub-agent you never registered does " +
     "not block this, because frizz cannot tell a build you are waiting on from a dev server you walked " +
     "away from. That judgment is yours, and registering it is how you make it.\n\n" +
@@ -920,7 +991,8 @@ const ACTIVITY = {
   description:
     "EVERYTHING YOU CURRENTLY HAVE OUT, with the id each one is named by — your background shells, your " +
     "sub-agents, your armed timers, the pull requests you registered, the `wch_…` of every watch holding " +
-    "one of them, every QUESTION still owed an answer, and saved links/files with their lnk_ ids.\n\n" +
+    "one of them, every QUESTION still owed an answer, the questions between you and other threads (those " +
+    "you asked and those you owe an answer to), and saved links/files with their lnk_ ids.\n\n" +
     "WHY YOU NEED IT: an ```awaiting fence names what you are waiting on BY ID, and frizz checks every " +
     "one against what is actually live. A name that matches nothing is not a park — you are bumped and " +
     "your thread queues. The same goes for the ids `unwatch` and `unask` take, and for the `id:` a " +
@@ -1832,7 +1904,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1858,6 +1930,8 @@ const HANDLERS = {
   [WORKTREE.name]: worktree,
   [MCP.name]: mcp,
   [STEER.name]: steer,
+  [ASK_THREAD.name]: askThread,
+  [REPLY.name]: reply,
   [TAKEOVER.name]: takeover,
   [WATCH_COMMAND.name]: watchCommand,
   [MONITOR.name]: monitor,
@@ -1886,23 +1960,92 @@ const THREAD_KEY = /^([^~]+)~(.+)$/
 // The project out of any link into a board (`…/project/<p>/…`), for `spawn-thread --project`.
 const PROJECT_SEGMENT = /\/project\/([^/?#)\s]+)/
 
-/** The `steer` handler: deliver a message into ANOTHER thread, of this project or any other.
- * @param {Record<string, unknown>} args @returns {Promise<string>} */
-async function steer(args) {
+/** The thread `--to` (and `--project`) names, however it was written: a bare slug, a thread link, a board
+ *  URL. The project goes along when the link or the flag names one.
+ * @param {Record<string, unknown>} args @param {string} verb @returns {{ to: string, project: string }} */
+function threadAddress(args, verb) {
   const raw = typeof args.to === "string" ? args.to.trim() : ""
-  const message = typeof args.message === "string" ? args.message.trim() : ""
-  if (!raw) throw new Error("`to` is required — the slug of the thread to message, or a link naming it")
-  if (!message) throw new Error("`message` is required and must be a non-empty string")
+  if (!raw) throw new Error(`\`to\` is required — the slug of the thread to ${verb}, or a link naming it`)
   const linkedThread = THREAD_LINK.exec(raw)
   const linkedSlug = decodeURIComponent(linkedThread?.[1] ?? linkedThread?.[2] ?? raw)
   const keyed = linkedThread ? THREAD_KEY.exec(linkedSlug) : null
-  const to = keyed ? keyed[2] : linkedSlug
   const linked = PROJECT_LINK.exec(raw)?.[1] ?? (keyed ? encodeURIComponent(keyed[1]) : undefined)
   const named = typeof args.project === "string" ? args.project.trim() : ""
-  const project = named || (linked ? decodeURIComponent(linked) : "")
   if (named && linked && decodeURIComponent(linked) !== named) {
     throw new Error(`\`--project ${named}\` disagrees with the link, which names project \`${decodeURIComponent(linked)}\`; pass one of them`)
   }
+  return { to: keyed ? keyed[2] : linkedSlug, project: named || (linked ? decodeURIComponent(linked) : "") }
+}
+
+/** @param {{ project?: string, slug: string }} result */
+function threadHref(result) {
+  return result.project ? `/project/${result.project}/thread/${result.slug}` : `/thread/${result.slug}`
+}
+
+/** The `ask_thread` handler: a question another thread has to answer before it rests.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function askThread(args) {
+  const { to, project } = threadAddress(args, "ask")
+  const question = typeof args.question === "string" ? args.question.trim() : ""
+  if (!question) throw new Error("`question` is required and must be a non-empty string")
+  const result = (await callRpc("askThread", { from: threadSlug(), to, ...(project ? { project } : {}), question }))?.result
+  if (!result?.id || !result.slug) throw new Error(`askThread returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
+  const where = result.project ? ` on the \`${result.project}\` project` : ""
+  const head = result.alreadyOpen
+    ? `You already asked «${result.title}» (\`${result.slug}\`)${where} exactly this, as \`${result.id}\`, and it has not answered yet, so nothing was sent again.`
+    : `Asked «${result.title}» (\`${result.slug}\`)${where}, as \`${result.id}\`. ` +
+      (result.delivery === "running" ? "It is mid-turn, so it reads this at its next tool boundary."
+        : result.delivery === "reopened" ? "It had been marked done; this reopened it and started a turn."
+        : "It was resting; this woke it and started a turn.")
+  return (
+    `${head}\n\n` +
+    "It cannot come to rest until it answers, and its answer is your next input. Do what does not depend on it, then " +
+    `rest on it: \`threads: [${result.id}]\` in your \`\`\`awaiting fence, with \`status: watching\` and a \`for:\`. ` +
+    "If no answer is coming (that thread is marked done or deleted, or keeps resting without one), Frizz tells you. " +
+    `\`frizzctl unask ${result.id}\` withdraws it. Link for your handoff: [${result.title}](${threadHref(result)})`
+  )
+}
+
+/** The `reply` handler: the answer to a question another thread asked this one.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function reply(args) {
+  const id = typeof args.id === "string" ? args.id.trim() : ""
+  const answer = typeof args.answer === "string" ? args.answer.trim() : ""
+  if (!id) throw new Error("`id` is required — the `ask_…` id from the message that asked, or from `frizzctl activity`")
+  if (!answer) throw new Error("`answer` is required and must be a non-empty string")
+  const result = (await callRpc("replyThreadAsk", { from: threadSlug(), id, answer, ...(args.later === true ? { later: true } : {}) }))?.result
+  if (!result?.outcome) throw new Error(`replyThreadAsk returned no receipt: ${JSON.stringify(result)?.slice(0, 300)}`)
+  const who = `«${result.title}» (\`${result.slug}\`)${result.project ? ` on the \`${result.project}\` project` : ""}`
+  const head = result.outcome === "answered"
+    ? `Answered ${who}. \`${result.id}\` is settled, and your answer is that thread's next input.`
+    : result.outcome === "deferred"
+      ? `Told ${who} what the answer is waiting on. \`${result.id}\` stays open: you may rest meanwhile, and you still owe the answer, so run this again without \`--later\` once you have it.`
+      : `Nothing was sent: ${who} has since been marked done or deleted, so nobody is waiting on \`${result.id}\` and you owe it nothing.`
+  const others = (Array.isArray(result.stillOwed) ? result.stillOwed : []).filter((/** @type {string} */ other) => other !== result.id)
+  return others.length ? `${head}\n\nYou still owe an answer to ${others.map((/** @type {string} */ other) => `\`${other}\``).join(", ")}.` : head
+}
+
+/** The questions this thread owes other threads an answer to, as `activity` and a refused `done` print them.
+ * @param {any[]} asks @returns {string} */
+function owedAskLines(asks) {
+  return asks.map((a) => `  ${a.id}  from «${a.from?.title}» (${a.from?.slug}${a.from?.project ? ` on ${a.from.project}` : ""})${a.deferred ? ", told it is coming later" : ""}\n    ${String(a.question ?? "").replace(/\s+/g, " ").slice(0, 400)}`).join("\n")
+}
+
+/** What a refused `done` or `archive` says about them.
+ * @param {any[]} asks @returns {string} */
+function owedAsksRefusal(asks) {
+  return (
+    `${asks.length} answer${asks.length === 1 ? "" : "s"} owed to another thread, which is waiting on ${asks.length === 1 ? "it" : "them"}:\n${owedAskLines(asks)}\n` +
+    "Answer with `frizzctl reply <id> --answer-file <file|->`. That you do not know is an answer too."
+  )
+}
+
+/** The `steer` handler: deliver a message into ANOTHER thread, of this project or any other.
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function steer(args) {
+  const { to, project } = threadAddress(args, "message")
+  const message = typeof args.message === "string" ? args.message.trim() : ""
+  if (!message) throw new Error("`message` is required and must be a non-empty string")
   // THE SENDER IS THE ENV'S, never the model's: the receiver is told which thread sent this, and that
   // has to be true. The call goes to OUR project, which verifies the sender and finds the target
   // wherever it lives.
@@ -1914,9 +2057,14 @@ async function steer(args) {
       ? "It had been marked done; this message reopened it and started a turn."
       : "It was resting; this message woke it and started a turn."
   const where = result.project ? ` on the \`${result.project}\` project` : ""
-  const href = result.project ? `/project/${result.project}/thread/${result.slug}` : `/thread/${result.slug}`
+  const href = threadHref(result)
+  // A STEER ANSWERS NO QUESTION, and a worker that replies by habit with one finds out here.
+  const owes = Array.isArray(result.owes) ? result.owes : []
+  const owed = owes.length === 0 ? "" :
+    `THIS DID NOT ANSWER ${owes.map((id) => `\`${id}\``).join(", ")}, which that thread asked you and you still owe before you rest. ` +
+    `If this message was the answer, settle it with \`frizzctl reply ${owes[0]} --answer-file <file|->\`, saying so in a line.\n\n`
   return (
-    `Delivered to «${result.title}» (\`${result.slug}\`)${where}. ${how}\n\n` +
+    `Delivered to «${result.title}» (\`${result.slug}\`)${where}. ${how}\n\n${owed}` +
     "Its reply, if it sends one, arrives as your next input and wakes you. If you need it before you can go on, " +
     `do what does not depend on it, then rest on it: \`threads: [${result.slug}]\` in your \`\`\`awaiting fence, with ` +
     "`status: watching` and a `for:`. The reply ends the park. " +
@@ -2605,20 +2753,26 @@ async function activity() {
     "the human has typed past one, the first sign-off after their message names it again with a " +
     "```question fence carrying its `id:` alone, under the paragraph it belongs to, or you withdraw it."
   )
+  // …and the questions OTHER THREADS are waiting on this one to answer. Neither running work nor a wait: a debt.
+  const asks = Array.isArray(result?.asks) ? result.asks : []
+  const owedBlock = asks.length === 0 ? "" : (
+    `\n\n${asks.length} answer${asks.length === 1 ? "" : "s"} you owe another thread:\n\n${owedAskLines(asks)}\n\n` +
+    "Answer each with `frizzctl reply <id> --answer-file <file|->` before you come to rest; it blocks `done` too."
+  )
   if (!items.length) {
     if (questions.length > 0) {
       return (
         "Nothing is RUNNING on this thread — no background shells, no sub-agents, no armed timers, no " +
         "registered PRs. Your open questions are not running work: they need no ```awaiting fence, and a " +
         "rest that still needs an answer references its question instead." +
-        askedBlock + linksBlock
+        askedBlock + owedBlock + linksBlock
       )
     }
     return (
       "Nothing is running on this thread — no background shells, no sub-agents, no armed timers, no " +
       "registered PRs, and no open questions.\n\nSo there is nothing to wait on: an ```awaiting fence " +
       "would have nothing to name, and a fence naming nothing is not a park. End with ```done, or " +
-      "ask a ```question if you need the human." + linksBlock
+      "ask a ```question if you need the human." + owedBlock + linksBlock
     )
   }
   const lines = items.map((i) => {
@@ -2640,8 +2794,9 @@ async function activity() {
   // The template guesses `status:` from the kinds — a shell or a sub-agent is usually work that finishes
   // by itself, a PR, an issue or a timer a watch — and the prose tells the worker to correct it.
   // A workflow run finishes by itself too, so it guesses `working`.
-  // A thread watch (`thw_…`) waits on another thread's news, which is a watch, not work of its own.
-  const status = byKind.shell.length + byKind.agent.length + byKind.thread.filter((id) => !String(id).startsWith("thw_")).length + byKind.run.length > 0 ? "working" : "watching"
+  // A thread watch (`thw_…`) and a question to another thread (`ask_…`) wait on that thread's news, which is
+  // a watch, not work of its own.
+  const status = byKind.shell.length + byKind.agent.length + byKind.thread.filter((id) => !/^(thw|ask)_/.test(String(id))).length + byKind.run.length > 0 ? "working" : "watching"
   return (
     `${items.length} thing${items.length === 1 ? "" : "s"} running on this thread:\n\n${lines.join("\n")}\n\n` +
     "Name the ones you are ACTUALLY waiting on in your ```awaiting fence. The frontmatter is YAML — one " +
@@ -2656,7 +2811,7 @@ async function activity() {
     "— and change `status:` if it names the wrong place." +
     "\n\nA `frizzctl watch` registration (marked `[watched as …]` above) keeps the WAKE across a compaction and a " +
     "restart, but it does not replace the fence: name the work in the fence all the same." +
-    askedBlock + linksBlock
+    askedBlock + owedBlock + linksBlock
   )
 }
 
@@ -3482,10 +3637,11 @@ async function archive(args) {
     const watches = (result.blockingWatches ?? []).map((/** @type {any} */ w) => `  ${w.id}  ${w.what}`)
     const parts = ["NOT archived. This thread still holds work open."]
     if (questions.length) parts.push(doneOpenQuestionsRefusal(questions))
+    if (result.blockingAsks?.length) parts.push(owedAsksRefusal(result.blockingAsks))
     if (watches.length) {
       parts.push(
         `${watches.length} registration${watches.length === 1 ? "" : "s"} still armed:\n${watches.join("\n")}\n` +
-        "Drop them with `frizzctl unwatch <id>`, or pass `frizzctl archive --force` to withdraw/drop them and archive at rest.",
+        "Drop them with `frizzctl unwatch <id>` (`frizzctl unask <id>` for a question to another thread), or pass `frizzctl archive --force` to withdraw/drop them and archive at rest.",
       )
     }
     return new Refused(parts.join("\n\n"))
@@ -4100,6 +4256,18 @@ async function unask(args) {
   // A FOLLOW-UP IS NOT WITHDRAWN ON ITS OWN. It rides inside its parent's row, so the server answers
   // `unask sqlite-path` with the `settings-store` it follows and withdraws nothing: taking the parent
   // back for an id the worker did not type cost it a question it may still have wanted answered.
+  // A QUESTION TO ANOTHER THREAD has no card and no follow-ups; it has a thread that may be answering it.
+  if (/^ask_/.test(id)) {
+    const who = result?.thread ? `«${result.thread.title}» (\`${result.thread.slug}\`)` : "that thread"
+    if (result?.withdrawn) return `Withdrawn. ${who} no longer owes you an answer to \`${id}\`, and one it has already begun will not reach you.`
+    const ended = {
+      answered: `\`${id}\` was already answered, so nothing was withdrawn: the answer reached you as a message from ${who}.`,
+      withdrawn: `\`${id}\` was already withdrawn.`,
+      unanswered: `\`${id}\` had already closed without an answer, and Frizz told you why.`,
+      lapsed: `\`${id}\` had already closed.`,
+    }
+    return ended[/** @type {keyof typeof ended} */ (result?.state)] ?? `You asked no thread a question \`${id}\`. \`frizzctl activity\` lists the ones still open.`
+  }
   const root = typeof result?.id === "string" && result.id ? result.id : id
   const viaFollowUp = root.toLowerCase() !== id.toLowerCase()
   const settled = {
@@ -4193,11 +4361,13 @@ async function done(args) {
   const watches = (result?.blockingWatches ?? []).map((w) => `  ${w.id}  ${w.what}`)
   const parts = ["NOT marked done. This thread still holds work open."]
   if (questions.length) parts.push(doneOpenQuestionsRefusal(questions))
+  if (result?.blockingAsks?.length) parts.push(owedAsksRefusal(result.blockingAsks))
   if (watches.length) {
     parts.push(
       `${watches.length} registration${watches.length === 1 ? "" : "s"} still armed:\n${watches.join("\n")}\n` +
       "A live wait means the thing you were waiting for has not happened. Wait for it, or drop the ones " +
-      "that stopped mattering (`frizzctl unwatch <id>` takes a watch, a PR, issue or run watcher, a timer, or a monitor).",
+      "that stopped mattering (`frizzctl unwatch <id>` takes a watch, a PR, issue or run watcher, a timer, or a monitor; " +
+      "`frizzctl unask <id>` takes a question to another thread).",
     )
   }
   parts.push("There is no force flag. Resolve them and run `frizzctl done` again.")
@@ -4787,6 +4957,28 @@ const CLI = {
       "The audit found the same root cause: `normalizeId` drops the scope. Details in `audits/resolver.md`.\n" +
       "EOF",
       "frizzctl steer bump-the-sdk --project nub --message-file handoff.md",
+    ],
+  },
+  ask_thread: {
+    group: "Other threads",
+    summary: "Ask another thread a question it has to answer before it can come to rest",
+    positional: ["to"],
+    examples: [
+      "frizzctl ask-thread fix-the-resolver-cache --question-file - <<'EOF'\n" +
+      "Does your fix change what `normalizeId` returns for a scoped id? I build on it next, and need the exact shape.\n" +
+      "EOF",
+      "frizzctl unask ask_ab12cd34ef56",
+    ],
+  },
+  reply: {
+    group: "Other threads",
+    summary: "Answer a question another thread asked this one",
+    positional: ["id"],
+    examples: [
+      "frizzctl reply ask_ab12cd34ef56 --answer-file - <<'EOF'\n" +
+      "Yes: it keeps the scope now, so `@acme/app` stays `@acme/app`. Landed in `3f9e2c1`.\n" +
+      "EOF",
+      'frizzctl reply ask_ab12cd34ef56 --later --answer "Waiting on the human to pick the format; I will answer once they do."',
     ],
   },
   spawn_thread: {

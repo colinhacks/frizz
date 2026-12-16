@@ -3161,6 +3161,8 @@ export function createBoard(
     const steers = storage.threadSteersBySlug()
     // …and every thread's armed thread watches (`frizzctl watch-thread`), which the same line may name too.
     const threadWatches = storage.armedThreadStatusWatchesBySlug()
+    // …and every question it asked another thread that is still open (`frizzctl ask-thread`).
+    const asksOut = storage.asksOutBySlug()
     // …of which a steer to a thread here that has since been archived or deleted is no wait at all.
     const answerable = steerAnswerable(rows, new Set([storage.projectId, findByPathCached(project.dir)?.slug ?? storage.projectId]))
     const out: ThreadView[] = []
@@ -3216,7 +3218,7 @@ export function createBoard(
         issueBook,
         catalogue,
         faults,
-        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? []),
+        awaitedThreads(liveChildThreads(children.get(row.slug) ?? [], (slug) => tailer.get(slug)), steersNamedByFence(steers.get(row.slug) ?? [], tele), nowMs, answerable, threadWatches.get(row.slug) ?? [], asksOut.get(row.slug) ?? []),
         runBook,
       )
       // No archived view depends on this setting: only a waiting session can join the queue.

@@ -211,6 +211,8 @@ export const REMOTE_ACCESS = {
   // only scripts use. Refused because a page has no reason to ask, and because several act out of sight: a
   // command watch runs a shell on an existing thread, where `dispatch` puts a new thread on the board.
   steerThread: "deny",
+  askThread: "deny",
+  replyThreadAsk: "deny",
   takeoverThread: "deny",
   spawnThread: "deny",
   spawnChild: "deny",

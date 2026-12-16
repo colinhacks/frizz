@@ -11,6 +11,7 @@ import {
   type SetDispatchPreferenceInput,
   type Settings,
   type SteerThreadResult,
+  type ThreadMessageAsk,
   type ThreadMessageSender,
   type ThreadReading,
   type ThreadView,
@@ -171,8 +172,9 @@ export class ContextStartupError extends Error {
 export type ThreadPermission = { backend: BackendKind; permissionMode?: PermissionMode }
 /** Deliver one `<thread-message>` into a thread of THIS project: the sender is already verified by the
  *  sending project's router, and `from.project` is set because it is never this one. `sender` is what
- *  that thread runs as. */
-export type ThreadInbox = (sent: { from: ThreadMessageSender; to: string; message: string; sender?: ThreadPermission }) => Promise<SteerThreadResult>
+ *  that thread runs as, and `ask` the question between the two threads this message asks, answers or
+ *  ends (thread-asks.ts). */
+export type ThreadInbox = (sent: { from: ThreadMessageSender; to: string; message: string; sender?: ThreadPermission; ask?: ThreadMessageAsk }) => Promise<SteerThreadResult>
 /** Start one thread on THIS project's board for a worker in ANOTHER project (`frizzctl spawn-thread
  *  --project`). The spawner is already verified by its own project's router, which also wrote the
  *  footer naming it into `input.prompt`; `from` is recorded with the dispatch, and `spawner` is what
@@ -1406,6 +1408,15 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         out.push({ id: open.project.id, slug: entry?.slug ?? open.project.id, name: open.project.name, own: open.project.id === project.id, threads })
       }
       return out
+    },
+    // QUESTIONS BETWEEN THREADS (scheduler SOURCE 21): a thread here owes its answer to one on any open
+    // project, this one included, and it is that project's inbox that tells it when none is coming.
+    threadAskProject: (projectId) => {
+      const own = projectId === project.id
+      const open = own ? undefined : opts.activeTenants?.().find((t) => t.project.id === projectId)
+      const rows = own ? storage : open?.storage
+      const inbox = own ? builtContext.current?.threadInbox : open?.threadInbox
+      return rows && inbox ? { id: projectId, slug: findProjectById(projectId)?.slug ?? projectId, storage: rows, inbox } : undefined
     },
     deliverToThread: async (sent) => {
       const inbox = builtContext.current?.threadInbox

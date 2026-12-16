@@ -13,6 +13,7 @@ import {
   isInjectedNoise,
   isInterruptMarker,
   isParkCorrection,
+  isWorkerOnlyWake,
   isWakeDelivery,
   parseAgentMessage,
   parseCrossSessionMessage,
@@ -267,8 +268,8 @@ function userProjection(text: string, first: boolean): { displayText?: string; w
   // A sender in another project is named with its project slug, which is what points the link there.
   const fromThread = parseThreadMessage(text)
   if (fromThread) {
-    const { slug, title, project } = fromThread
-    return { displayText: fromThread.body, sessionPeer: { name: title, thread: { ...(project ? { project } : {}), slug, title } } }
+    const { slug, title, project, ask } = fromThread
+    return { displayText: fromThread.body, sessionPeer: { name: title, thread: { ...(project ? { project } : {}), slug, title }, ...(ask ? { ask: ask.kind } : {}) } }
   }
   // An UPWARD agent-to-agent message — a background child calling `SendMessage({to:"main"})` — is not
   // the human's text at all, so it is settled FIRST and returns on its own. Its body, not the
@@ -332,6 +333,9 @@ function pushUserRecord(out: TranscriptMessage[], sourceId: string, text: string
 // the refused fence kept its hourglass card. The mark is taken from the section; the record is dropped
 // only when corrections are ALL it carries — its other wakes still have to render, and the chat leaves
 // the correction's section out when it draws them.
+//
+// THE REMINDER OF AN ANSWER OWED TO ANOTHER THREAD (isThreadAskReminder) is dropped the same way and marks
+// nothing: the fence of the rest it answers was right, and stays drawn.
 type CorrectionSink = (text: string) => boolean
 function createCorrectionSink(out: TranscriptMessage[]): CorrectionSink {
   const marked = new Set<string>()
@@ -345,11 +349,11 @@ function createCorrectionSink(out: TranscriptMessage[]): CorrectionSink {
       refuse(text)
       return true
     }
+    if (isWorkerOnlyWake(text)) return true
     const merged = parseMergedWake(text)
     if (!merged) return false
-    const corrections = merged.filter((part) => isParkCorrection(part.body))
-    for (const part of corrections) refuse(part.body)
-    return corrections.length === merged.length
+    for (const part of merged) if (isParkCorrection(part.body)) refuse(part.body)
+    return merged.every((part) => isWorkerOnlyWake(part.body))
   }
 }
 

@@ -40,6 +40,15 @@ import { useThreadSnapshot } from "../hooks.ts"
 
 type SessionPeer = NonNullable<TranscriptMessage["sessionPeer"]>
 
+/** What the line calls a message that is part of a question one thread asked the other (`frizzctl
+ *  ask-thread`), since the thread asked may not rest until it has answered. A note that the answer comes
+ *  later is an ordinary message. */
+const ASK_WORD: Partial<Record<NonNullable<SessionPeer["ask"]>, string>> = {
+  question: "Question",
+  answer: "Answer",
+  unanswered: "No answer",
+}
+
 export function sessionPeerHref(thread: NonNullable<SessionPeer["thread"]>): string {
   return thread.project ? `${projectHref(thread.project)}/thread/${thread.slug}` : outerPath(`/thread/${thread.slug}`)
 }
@@ -80,13 +89,17 @@ export function SessionMessageLine({ peer, text, queued, sourceId, at }: { peer:
   // Keep the reader's text selection where it was, as every transcript toggle does.
   const keepSelection = (e: MouseEvent) => e.preventDefault()
 
+  const askWord = peer.ask && ASK_WORD[peer.ask]
   const label = sender ? (
     <>
       {/* WIDE ONLY (see WAKE_DIVIDER_WIDE_ONLY): on a narrow row the glyph says a thread wrote in, and the
-          room goes to which one. The trailing space is for the text, not the layout (a flex item's edge
+          room goes to which one. A question and its answer keep their word there, which the glyph cannot
+          say, and give up only the "from". The trailing space is for the text, not the layout (a flex item's edge
           whitespace draws nothing): without the guillemets that used to separate them, the row's
           `textContent` — find-in-page, a copy — ran "Message fromCoordinate…" together. */}
-      <span className={`shrink-0 ${WAKE_DIVIDER_WIDE_ONLY}`}>Message from </span>
+      {askWord
+        ? <span className="shrink-0">{askWord}<span className={WAKE_DIVIDER_WIDE_ONLY}> from</span>{" "}</span>
+        : <span className={`shrink-0 ${WAKE_DIVIDER_WIDE_ONLY}`}>Message from </span>}
       <a href={sessionPeerHref(sender)} data-session-peer-link title="Open the thread that sent this" onMouseDown={keepSelection} className={`min-w-0 truncate [font-variant-caps:normal] ${DIVIDER_LINK}`}>
         {title}
       </a>

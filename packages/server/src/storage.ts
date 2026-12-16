@@ -667,6 +667,46 @@ export interface ThreadSteerRow {
   replied_at: number | null
 }
 
+/** How a question one thread asked another stands (ThreadAskRow). `open` is the only state anything waits on:
+ *   - `answered`: `frizzctl reply` delivered an answer;
+ *   - `withdrawn`: the asker no longer wants one (`frizzctl unask`), or the question never reached its thread;
+ *   - `unanswered`: no answer is coming (the thread was marked done or deleted, or kept resting without one),
+ *     and the asker has been told so;
+ *   - `lapsed`: the ASKER was marked done or deleted, so nobody is left to answer. */
+export type ThreadAskState = "open" | "answered" | "withdrawn" | "unanswered" | "lapsed"
+
+/** A question one thread asked another with `frizzctl ask-thread` (maintainer 2026-12-15), which the thread
+ *  asked has to answer before it may come to rest (scheduler SOURCE 21).
+ *
+ *  THE ROW LIVES WITH THE THREAD THAT OWES THE ANSWER: `project_id` and `thread_slug` are the thread ASKED,
+ *  `from_project` and `from_slug` the one waiting, and the two are often on different boards. `from_project`
+ *  is the registry id, not the URL slug a `thread_steer` row keeps, so renaming a project leaves it alone.
+ *  Every project shares this one file, so the asker's side reads its own questions by `from_project`.
+ *
+ *  Like a question for the human, and unlike every watch, it has NO EXPIRY: what ends the wait is an answer,
+ *  or the news that none is coming. */
+export interface ThreadAskRow {
+  /** `ask_` and twelve hex digits: what `reply`, `unask` and a `threads:` entry name it by. */
+  id: string
+  project_id: string
+  thread_slug: string
+  from_project: string
+  from_slug: string
+  /** Both threads' titles when it was asked, for a sentence naming one whose row is gone since. */
+  from_title: string
+  to_title: string
+  question: string
+  state: ThreadAskState
+  /** How many rests Frizz has sent this question back to, and the last of them (the epoch-ms stamp of what
+   *  the agent last said). A row counts one rest once, however many ticks see it. */
+  reminders: number
+  reminded_rest: number | null
+  /** When the thread asked said it cannot answer yet (`frizzctl reply --later`): it may rest, not sign off done. */
+  deferred_at: number | null
+  asked_at: number
+  settled_at: number | null
+}
+
 /** A checkout a thread registered as its own (`frizzctl worktree register`). `path` is canonical. */
 export interface ThreadWorktreeRow {
   id: string
@@ -802,6 +842,10 @@ export interface TakeoverMoves {
   boardWatches?: string[]
   /** Thread watches (`thw_…`) moved onto the caller (2026-12-10). */
   threadWatches?: string[]
+  /** Questions other threads asked the source, which the caller now owes the answers to, and questions the
+   *  source asked others, whose answers come to the caller (`ask_…`, 2026-12-15). */
+  asksOwed?: string[]
+  asksOut?: string[]
   /** Open questions asked again on the caller: each new row's id, and the id the worker names it by. */
   questions: { id: string; name: string | null }[]
   /** Ids the caller already answered to, so what was placed under them took the next free one: the one
@@ -1283,6 +1327,27 @@ export interface Storage {
   listThreadSteers(slug: string): ThreadSteerRow[]
   /** Every thread's steers in one read, for the board's build. */
   threadSteersBySlug(): ReadonlyMap<string, readonly ThreadSteerRow[]>
+  // ---- QUESTIONS BETWEEN THREADS (`frizzctl ask-thread`) ------------------------------------------
+  /** Register a question for `slug`, a thread of THIS project, asked by any project's thread. */
+  openThreadAsk(ask: { id: string; slug: string; fromProject: string; fromSlug: string; fromTitle: string; toTitle: string; question: string; askedAtMs: number }): ThreadAskRow
+  /** One question by id, if this project's thread is on either end of it. */
+  getThreadAsk(id: string): ThreadAskRow | undefined
+  /** The questions `slug` still owes an answer to, oldest first. */
+  listOwedAsks(slug: string): ThreadAskRow[]
+  /** Every question this project's threads still owe an answer to. */
+  openOwedAsks(): ThreadAskRow[]
+  /** The questions `slug` asked others and has no answer to yet, oldest first. */
+  listAsksOut(slug: string): ThreadAskRow[]
+  /** …and the ones that have ended, for a park that still names one. */
+  listSettledAsksOut(slug: string): ThreadAskRow[]
+  /** Every thread's unanswered questions to others in one read, for the board's build. */
+  asksOutBySlug(): ReadonlyMap<string, readonly ThreadAskRow[]>
+  /** End one that is open. False when it was not, so two endings racing settle it once. */
+  settleThreadAsk(id: string, state: Exclude<ThreadAskState, "open">, settledAtMs: number): boolean
+  /** The thread asked cannot answer yet, and said so. */
+  deferThreadAsk(id: string, atMs: number): boolean
+  /** Count one rest sent back over it. False when that rest is already counted, or it is settled. */
+  noteAskReminder(id: string, restMs: number): boolean
   // ---- HUMAN LIFECYCLE INTERACTIONS (SNOOZE / MARK AS DONE) ---------------------------------------
   recordHumanInteraction(slug: string, kind: ThreadHumanInteractionKind, at?: string, id?: string): ThreadHumanInteractionRow
   listHumanInteractions(slug: string): ThreadHumanInteractionRow[]
@@ -1949,6 +2014,26 @@ export const STORAGE_SCHEMA = `
       replied_at  INTEGER,
       PRIMARY KEY (project_id, thread_slug, to_project, to_slug)
     );
+    -- A question one thread asked another, owed an answer before the thread asked may rest (2026-12-15,
+    -- ThreadAskRow). project_id and thread_slug are the thread ASKED; from_project is the asker's.
+    CREATE TABLE IF NOT EXISTS thread_ask (
+      id            TEXT PRIMARY KEY,
+      project_id    TEXT NOT NULL,
+      thread_slug   TEXT NOT NULL,
+      from_project  TEXT NOT NULL,
+      from_slug     TEXT NOT NULL,
+      from_title    TEXT NOT NULL,
+      to_title      TEXT NOT NULL,
+      question      TEXT NOT NULL,
+      state         TEXT NOT NULL DEFAULT 'open',
+      reminders     INTEGER NOT NULL DEFAULT 0,
+      reminded_rest INTEGER,
+      deferred_at   INTEGER,
+      asked_at      INTEGER NOT NULL,
+      settled_at    INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS thread_ask_owed ON thread_ask(project_id, state, thread_slug);
+    CREATE INDEX IF NOT EXISTS thread_ask_out ON thread_ask(from_project, state, from_slug);
     -- Human lifecycle interactions (Snooze / Mark as done): spliced into the transcript projection as
     -- boundary="human" dividers so stretches before them collapse and newer activity lands cleanly.
     CREATE TABLE IF NOT EXISTS thread_human_interaction (
@@ -1967,7 +2052,7 @@ export const STORAGE_TABLES = [
   "session", "settings", "tombstone", "adoption_claim", "adoption_retired_attempt", "retired_op",
   "thread_timer", "pr_watch", "thread_watch", "thread_question", "thread_done", "subagent_steer", "thread_link",
   "command_watch", "thread_human_todo", "thread_worktree", "thread_steer", "thread_human_interaction",
-  "thread_aside", "board_watch", "thread_status_watch",
+  "thread_aside", "board_watch", "thread_status_watch", "thread_ask",
 ] as const
 
 /** Idempotent; run by every createStorage and by frizz-db.ts before an import. */
@@ -2970,6 +3055,29 @@ export function createStorage(source: string | Database, projectId: string): Sto
   const allThreadSteersStmt = scope.prepare<[], ThreadSteerRow>(
     "SELECT thread_slug, to_project, to_slug, sent_at, replied_at FROM thread_steer WHERE project_id = @project_id ORDER BY sent_at, rowid",
   )
+  // QUESTIONS BETWEEN THREADS (ThreadAskRow). A row belongs to the project of the thread ASKED; the asker's
+  // reads and its takeover go by `from_project`, which is this project's id seen from the other end.
+  const openThreadAskStmt = scope.prepare(`
+    INSERT INTO thread_ask (id, project_id, thread_slug, from_project, from_slug, from_title, to_title, question, asked_at)
+    VALUES (@id, @project_id, @slug, @fromProject, @fromSlug, @fromTitle, @toTitle, @question, @askedAtMs)
+  `)
+  const getThreadAskStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE (project_id = @project_id OR from_project = @project_id) AND id = ?")
+  const owedAsksStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE project_id = @project_id AND state = 'open' AND thread_slug = ? ORDER BY asked_at, rowid")
+  const allOwedAsksStmt = scope.prepare<[], ThreadAskRow>("SELECT * FROM thread_ask WHERE project_id = @project_id AND state = 'open' ORDER BY asked_at, rowid")
+  const asksOutStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE from_project = @project_id AND state = 'open' AND from_slug = ? ORDER BY asked_at, rowid")
+  const settledAsksOutStmt = scope.prepare<[string], ThreadAskRow>("SELECT * FROM thread_ask WHERE from_project = @project_id AND state != 'open' AND from_slug = ? ORDER BY settled_at, rowid")
+  const allAsksOutStmt = scope.prepare<[], ThreadAskRow>("SELECT * FROM thread_ask WHERE from_project = @project_id AND state = 'open' ORDER BY asked_at, rowid")
+  const settleThreadAskStmt = scope.prepare("UPDATE thread_ask SET state = ?, settled_at = ? WHERE (project_id = @project_id OR from_project = @project_id) AND id = ? AND state = 'open'")
+  const deferThreadAskStmt = scope.prepare("UPDATE thread_ask SET deferred_at = ? WHERE project_id = @project_id AND id = ? AND state = 'open'")
+  const noteAskReminderStmt = scope.prepare("UPDATE thread_ask SET reminders = reminders + 1, reminded_rest = @restMs WHERE project_id = @project_id AND id = @id AND state = 'open' AND reminded_rest IS NOT @restMs")
+  // A takeover restamps what it moves as asked NOW: a question older than its thread's row reads as that
+  // thread being gone (thread-asks.ts threadAskEnd), and the thread taking over can be the younger one.
+  const moveOwedAskStmt = scope.prepare("UPDATE thread_ask SET thread_slug = ?, asked_at = ?, reminders = 0, reminded_rest = NULL, deferred_at = NULL WHERE project_id = @project_id AND id = ? AND state = 'open'")
+  const moveAskOutStmt = scope.prepare("UPDATE thread_ask SET from_slug = ?, asked_at = ? WHERE from_project = @project_id AND id = ? AND state = 'open'")
+  // A forgotten thread's OPEN questions stay for the scheduler, which tells whoever is waiting before it
+  // settles them (evalAskSettlements); only the settled ones go with the row. The slug can be taken again
+  // meanwhile, so the scheduler reads a question older than its thread's row as that thread being gone.
+  const delSettledAsks = scope.prepare("DELETE FROM thread_ask WHERE project_id = @project_id AND thread_slug = ? AND state != 'open'")
   const listSubAgentSteersStmt = scope.prepare<[string, string], SubAgentSteerRow>(`
     SELECT thread_slug, subagent_id, delivery_id, message, sent_at
     FROM subagent_steer
@@ -3067,6 +3175,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
     delThreadDone.run(existing.slug)
     delSubAgentSteers.run(existing.slug)
     delThreadSteers.run(existing.slug)
+    delSettledAsks.run(existing.slug)
     clearContinuedFromStmt.run(existing.slug)
     delSession.run(existing.slug)
     return existing
@@ -3323,6 +3432,25 @@ export function createStorage(source: string | Database, projectId: string): Sto
       callerTargets.add(targetKey(w))
       threadWatches.push(w.id)
     }
+    // A question between the two threads has nobody left on the other end of it: they are one thread now.
+    const asksOwed: string[] = []
+    for (const ask of owedAsksStmt.all(from)) {
+      if (ask.from_project === projectId && ask.from_slug === to) {
+        settleThreadAskStmt.run("withdrawn", atMs, ask.id)
+        continue
+      }
+      moveOwedAskStmt.run(to, atMs, ask.id)
+      asksOwed.push(ask.id)
+    }
+    const asksOut: string[] = []
+    for (const ask of asksOutStmt.all(from)) {
+      if (ask.project_id === projectId && ask.thread_slug === to) {
+        settleThreadAskStmt.run("withdrawn", atMs, ask.id)
+        continue
+      }
+      moveAskOutStmt.run(to, atMs, ask.id)
+      asksOut.push(ask.id)
+    }
     const newQuestionId = () => `qst_${randomUUID().replace(/-/g, "").slice(0, 12)}`
     // Every name the caller already answers to, then each item placed (allocateQuestionIds): the open
     // questions first, since the new worker will name those, then the settlements still owed.
@@ -3415,7 +3543,7 @@ export function createStorage(source: string | Database, projectId: string): Sto
       movePinStmt.run({ from, to })
       clearPinStmt.run(from)
     }
-    const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, title, titleKept, pinned }
+    const moves: TakeoverMoves = { timers, prWatches, commandWatches, boardWatches, threadWatches, asksOwed, asksOut, questions, renamedQuestions, answers, worktrees, links, relabeledLinks, children, goal, goalKept, title, titleKept, pinned }
     const committed: CommittedTakeover = { ...moves, ...(source ? { source: { slug: from, sessionId: source.session_id } } : {}) }
     linkContinuedStmt.run(from, at, JSON.stringify(committed), to)
     return moves
@@ -4150,6 +4278,27 @@ export function createStorage(source: string | Database, projectId: string): Sto
       }
       return out
     },
+    openThreadAsk: (ask) => {
+      openThreadAskStmt.run(ask)
+      return getThreadAskStmt.get(ask.id)!
+    },
+    getThreadAsk: (id) => getThreadAskStmt.get(id),
+    listOwedAsks: (slug) => owedAsksStmt.all(slug),
+    openOwedAsks: () => allOwedAsksStmt.all(),
+    listAsksOut: (slug) => asksOutStmt.all(slug),
+    listSettledAsksOut: (slug) => settledAsksOutStmt.all(slug),
+    asksOutBySlug: () => {
+      const out = new Map<string, ThreadAskRow[]>()
+      for (const row of allAsksOutStmt.all()) {
+        const list = out.get(row.from_slug)
+        if (list) list.push(row)
+        else out.set(row.from_slug, [row])
+      }
+      return out
+    },
+    settleThreadAsk: (id, state, settledAtMs) => settleThreadAskStmt.run(state, settledAtMs, id).changes === 1,
+    deferThreadAsk: (id, atMs) => deferThreadAskStmt.run(atMs, id).changes === 1,
+    noteAskReminder: (id, restMs) => noteAskReminderStmt.run({ id, restMs }).changes === 1,
     recordHumanInteraction: (slug, kind, at = new Date().toISOString(), id = `hi_${randomUUID().replace(/-/g, "").slice(0, 12)}`) =>
       insertHumanInteractionStmt.get({ id, slug, kind, at })!,
     listHumanInteractions: (slug) => listHumanInteractionsStmt.all(slug),

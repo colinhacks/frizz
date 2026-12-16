@@ -69,6 +69,8 @@ function seed(storage: Storage): void {
     message: `steer from ${storage.projectId}`,
     sentAtMs: 1,
   })
+  // Both ends in one project: a question ACROSS projects belongs to the two of them (thread-asks.test.ts).
+  storage.openThreadAsk({ id: `${storage.projectId}-ask`, slug: "alpha-thread", fromProject: storage.projectId, fromSlug: "beta-thread", fromTitle: "B", toTitle: "A", question: "Which?", askedAtMs: 1 })
   storage.reserveAdoptionClaim({ slug: "gamma-thread", attemptToken: UUID, sessionId: `adopt-${storage.projectId}`, reservedAtMs: 1, leaseExpiresAtMs: 2 })
 }
 
@@ -110,6 +112,8 @@ test("two projects in one database never see each other's rows", () => {
   assert.equal(a.expiredCommandWatches(1e13).length, 2)
   assert.equal(a.getCommandWatch("project-a-cmw2")!.last_exit, 1, "the registration's first check is on the row")
   assert.equal(a.getThreadQuestion("project-b-q"), undefined)
+  assert.deepEqual([a.openOwedAsks(), a.listOwedAsks("alpha-thread"), a.listAsksOut("beta-thread"), a.asksOutBySlug().get("beta-thread")].map((rows) => rows?.map((q) => q.id)), Array(4).fill(["project-a-ask"]))
+  assert.equal(a.getThreadAsk("project-b-ask"), undefined)
   assert.deepEqual(a.listSubAgentSteers("alpha-thread", "child").map((s) => s.delivery_id), ["project-a-steer"])
   assert.deepEqual(a.listHumanInteractions("alpha-thread").map((h) => h.id), ["project-a-hi"])
   assert.equal(a.dueThreadTimers(1e13).length, 1)
@@ -156,6 +160,9 @@ test("every mutating method touches only its own project", () => {
     ["resetSignoffNudges", () => a.resetSignoffNudges("alpha-thread")],
     ["countParkBump", () => a.countParkBump("alpha-thread", "d1")],
     ["resetParkBumps", () => a.resetParkBumps("alpha-thread")],
+    ["noteAskReminder", () => a.noteAskReminder("project-a-ask", 5)],
+    ["deferThreadAsk", () => a.deferThreadAsk("project-a-ask", 6)],
+    ["settleThreadAsk", () => a.settleThreadAsk("project-a-ask", "answered", 7)],
     ["setTitle", () => a.setTitle("alpha-thread", "Renamed")],
     ["setTitleIfCurrent", () => a.setTitleIfCurrent("beta-thread", "Renamed too", { sessionId: "sess-beta-thread", title: "Title of beta-thread", titleAuto: 1 })],
     ["setBackend", () => a.setBackend("alpha-thread", "codex")],

@@ -29,6 +29,11 @@ import {
   withAnswersNote,
   type QuestionAnswer,
   SteerThreadInput,
+  AskThreadInput,
+  AskThreadResult,
+  ReplyThreadAskInput,
+  ReplyThreadAskResult,
+  isThreadAskId,
   SteerThreadResult,
   TakeoverThreadInput,
   TakeoverThreadResult,
@@ -109,6 +114,7 @@ import {
   FindThreadsInput,
   FindThreadsResult,
   OwnThreadActivityResult,
+  type OwedThreadAskView,
   UpsertOwnLinkInput,
   UpsertOwnLinkResult,
   DropOwnLinkInput,
@@ -366,9 +372,10 @@ import { threadProfileOptions, validateThreadProfile } from "./backend/thread-pr
 import { adoptionRuntimeBinding, type AdoptionPaneLookup, type ExpectedAdoptionPane } from "./adoption-recovery.ts"
 import { parseIssueRef, parsePrRef, publishGithubRunStatus, readGithubIssueStatusBook, readGithubRunStatusBook, readGithubStatusBook, runBookKey, threadFenceKey, GITHUB_ISSUE_STATUS_SETTING, GITHUB_RUN_STATUS_SETTING, GITHUB_STATUS_SETTING } from "./awaiting.ts"
 import { isRunIdRef, parseRunRef, runCommitTarget, runTarget, workflowFileName, type RunProbeRun } from "./github-run.ts"
-import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
+import { isBrokerClaudeRow, type CommandWatchRow, type SessionRow, type Storage, type SubAgentSteerRow, type TakeoverMoves, type ThreadAskRow, type ThreadAsideRow, type ThreadQuestionRow, type ThreadWorktreeRow } from "./storage.ts"
 import { childOfRow, syncQuestionFences } from "./question-fences.ts"
 import { liveChildThreads, steerAnswerable, steerAwaitingReply } from "./child-threads.ts"
+import { newThreadAskId, threadAskerOf, type ThreadAskProject } from "./thread-asks.ts"
 import type { SessionTelemetry } from "./tailer.ts"
 import { backgroundShellLineCount, readableTaskOutput, readBackgroundShellOutput } from "./background-shell-output.ts"
 import { claudeLastTurnEnd, projectRetiredBackgroundOps, retiredOpsFor } from "./transcript.ts"
@@ -1365,7 +1372,7 @@ export function createRouter(ctx: AppContext) {
       && permissionIsTighter(sent.sender.permissionMode, receiver.permissionMode)
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
-    await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter }) })
+    await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask }) })
     // A REPLY ENDS THE WAIT ON IT: if the receiver steered the sender earlier, a `threads:` park naming the
     // sender is over (child-threads.ts awaitedThreads), and this message is the wake. Recorded after the
     // delivery, so a message that never reached the receiver ends nothing.
@@ -1755,6 +1762,84 @@ export function createRouter(ctx: AppContext) {
       `no thread \`${to}\` in this project or any other open one. Pass the slug exactly as a thread link names ` +
       "it (`/thread/<slug>`), or the thread's full link, which names its project too",
     )
+  }
+
+  /**
+   * Both ends of a message one worker sends another (`steerThread`, `askThread`): the sender, verified here
+   * because the call always lands on the sender's own project, and the thread that will RECEIVE it. That is
+   * the named thread, or the one that took it over (continuationOf), since the wait is on whoever answers.
+   * `row` is undefined only for a slug nothing here holds, which `inbox` then refuses in its own words.
+   */
+  async function addressThread(input: { from: string; to: string; project?: string }, command: "steer" | "ask-thread") {
+    const sender = ctx.storage.getSession(input.from)
+    if (!sender) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+    // A NAME WHERE A SLUG GOES. Workers are told about threads by name ("tell the releaser"), and a
+    // steer only takes a slug. Handed a name, it says which threads that name matches and sends
+    // nothing: a message delivered to a thread picked by its title is a guess at who reads it.
+    const known = threadNamed(ctx.storage, input.to) || otherOpenProjects().some((open) => open.storage && threadNamed(open.storage, input.to))
+    if (!known) {
+      const { matches } = findBoardThreads(input.to, await searchableBoards(), { limit: 5 })
+      if (matches.length) {
+        const named = matches.map((m) => `\`${m.slug}\` «${m.title}» (${m.project.slug === projectSlugOf(ctx.project.id) ? "this project" : `project \`${m.project.slug}\``}, ${m.band})`)
+        throw new RpcRefusal(
+          `no thread has the slug \`${input.to}\`, so nothing was sent. Threads whose name matches it: ${named.join("; ")}. ` +
+          "Pass the slug of the one you mean, with `--project <slug>` for a thread on another project",
+        )
+      }
+    }
+    const here = projectSlugOf(ctx.project.id)
+    const target = resolveSteerTarget(input.to, input.project)
+    if (!target) {
+      const named = threadNamed(ctx.storage, input.to)
+      const row = named && continuationOf(named)
+      if (input.from === (row?.slug ?? input.to)) {
+        throw new RpcRefusal(named && row && named.slug !== row.slug
+          ? `«${threadTitleOf(named)}» was taken over by this thread, so its work is already yours and nothing was sent`
+          : `That is your own thread. \`frizzctl ${command}\` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory`)
+      }
+      return { sender, row, slug: row?.slug, own: true, project: { id: ctx.project.id, slug: here }, storage: ctx.storage, inbox: receiveThreadMessage, from: { slug: sender.slug, title: threadTitleOf(sender) } }
+    }
+    const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
+    const named = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
+    const row = named && remote?.storage ? continuationOf(named, remote.storage) : undefined
+    return {
+      sender, row, slug: row?.slug ?? threadFenceKey(input.to), own: false,
+      project: { id: remote?.project.id ?? target.project, slug: target.project }, storage: remote?.storage, inbox: target.inbox,
+      from: { slug: sender.slug, title: threadTitleOf(sender), project: here },
+    }
+  }
+
+  /** One open project as a question between threads reaches it (thread-asks.ts), or undefined when this
+   *  Frizz does not have it open, or it is not taking messages yet. */
+  function threadAskProject(id: string): ThreadAskProject | undefined {
+    if (id === ctx.project.id) return { id, slug: projectSlugOf(id), storage: ctx.storage, inbox: receiveThreadMessage }
+    const open = otherOpenProjects().find((candidate) => candidate.project.id === id)
+    return open?.storage && open.threadInbox ? { id, slug: projectSlugOf(id), storage: open.storage, inbox: open.threadInbox } : undefined
+  }
+
+  /** The questions a thread owes an answer to, as it reads them back: only those somebody is still waiting
+   *  on (thread-asks.ts ThreadAsker). */
+  function owedAskViews(slug: string): OwedThreadAskView[] {
+    const nowMs = Date.now()
+    return ctx.storage.listOwedAsks(slug).flatMap((ask) => {
+      const asker = threadAskerOf(threadAskProject(ask.from_project), ask, nowMs)
+      if (asker.state !== "live") return []
+      return [{
+        id: ask.id,
+        from: { slug: ask.from_slug, title: threadTitleOf(asker.row), ...(ask.from_project === ctx.project.id ? {} : { project: asker.project.slug }) },
+        question: ask.question,
+        askedAt: new Date(ask.asked_at).toISOString(),
+        ...(ask.deferred_at !== null ? { deferred: true } : {}),
+      }]
+    })
+  }
+
+  /** A thread this one asked something, named for its own lists: the title, and the project when it is another. */
+  function askedThreadName(ask: ThreadAskRow): string {
+    const project = threadAskProject(ask.project_id)
+    const row = project?.storage.getSession(ask.thread_slug)
+    const title = row ? threadTitleOf(row) : ask.to_title
+    return ask.project_id === ctx.project.id ? `«${title}»` : `«${title}» on ${project?.slug ?? projectSlugOf(ask.project_id)}`
   }
 
   function resolveControlTarget(to: string, project: string | undefined): { project: string; controller: ThreadController } | undefined {
@@ -2738,7 +2823,7 @@ export function createRouter(ctx: AppContext) {
     if (tele.turn !== "idle" || !(Date.parse(tele.lastAssistantAt ?? "") > done.doneAt)) return
     if (tele.subAgents.some((op) => op.state === "running" && isDirectSubAgent(op))) return
     const blockers = doneBlockers(slug)
-    if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0) return
+    if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0 || blockers.blockingAsks.length > 0) return
     selfArchiving.add(slug)
     try {
       await completeThreadAsDone(row, true)
@@ -2769,8 +2854,9 @@ export function createRouter(ctx: AppContext) {
   })
 
   /** What still holds a thread open against `done`: its open questions, by the worker's own ids, and its
-   *  armed registrations. markOwnDone refuses on either, and a pending self-archive waits on either. */
-  function doneBlockers(slug: string): { blockingQuestions: { id: string; question: string }[]; blockingWatches: { id: string; what: string }[] } {
+   *  armed registrations, and the questions other threads are waiting on it to answer. markOwnDone refuses on
+   *  any of them, and a pending self-archive waits on them. */
+  function doneBlockers(slug: string): { blockingQuestions: { id: string; question: string }[]; blockingWatches: { id: string; what: string }[]; blockingAsks: OwedThreadAskView[] } {
     // A fence written in the same message as the call must count — catch the registrar up first.
     catchUpQuestionFences(slug)
     const blockingQuestions = ctx.storage.listThreadQuestions(slug, { openOnly: true }).flatMap((q) => {
@@ -2790,8 +2876,11 @@ export function createRouter(ctx: AppContext) {
       ...ctx.storage
         .listCommandWatches(slug, { armedOnly: true })
         .map((w) => ({ id: w.id, what: `monitor: ${w.command.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
+      // A question it asked another thread: its answer would wake a thread nobody is looking at any more.
+      ...ctx.storage.listAsksOut(slug).map((ask) => ({ id: ask.id, what: `question to ${askedThreadName(ask)}, not answered yet: ${ask.question.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
     ]
-    return { blockingQuestions, blockingWatches }
+    // …and the other way round: a thread waiting on THIS one's answer would be left waiting by its done card.
+    return { blockingQuestions, blockingWatches, blockingAsks: owedAskViews(slug) }
   }
 
   // The two checks both recurring-prompt writers owe, shared so the operator's path and the worker's
@@ -4243,57 +4332,115 @@ export function createRouter(ctx: AppContext) {
         thread: input.to,
         detail: { from: input.from, ...(input.project ? { toProject: input.project } : {}), message: textDigest(input.message) },
       }, async () => {
-        const sender = ctx.storage.getSession(input.from)
-        if (!sender) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
-        // A NAME WHERE A SLUG GOES. Workers are told about threads by name ("tell the releaser"), and a
-        // steer only takes a slug. Handed a name, it says which threads that name matches and sends
-        // nothing: a message delivered to a thread picked by its title is a guess at who reads it.
-        const known = threadNamed(ctx.storage, input.to) || otherOpenProjects().some((open) => open.storage && threadNamed(open.storage, input.to))
-        if (!known) {
-          const { matches } = findBoardThreads(input.to, await searchableBoards(), { limit: 5 })
-          if (matches.length) {
-            const named = matches.map((m) => `\`${m.slug}\` «${m.title}» (${m.project.slug === projectSlugOf(ctx.project.id) ? "this project" : `project \`${m.project.slug}\``}, ${m.band})`)
-            throw new RpcRefusal(
-              `no thread has the slug \`${input.to}\`, so nothing was sent. Threads whose name matches it: ${named.join("; ")}. ` +
-              "Pass the slug of the one you mean, with `--project <slug>` for a thread on another project",
-            )
-          }
-        }
-        const target = resolveSteerTarget(input.to, input.project)
+        const to = await addressThread(input, "steer")
         // THE SENDER NOW WAITS ON A REPLY (2026-12-01): its ```awaiting fence may name the target under
         // `threads:` until the target steers back (child-threads.ts awaitedThreads). Recorded BEFORE the
         // delivery, so a reply quick enough to land while this call is still returning finds the row to end.
         const sentAtMs = Date.now()
-        if (!target) {
-          const named = threadNamed(ctx.storage, input.to)
-          // A thread taken over is answered by the one that took it (continuationOf), and the wait is on that one.
-          const local = named && continuationOf(named)
-          if (input.from === (local?.slug ?? input.to)) {
-            throw new RpcRefusal(named && local && named.slug !== local.slug
-              ? `«${threadTitleOf(named)}» was taken over by this thread, so its work is already yours and nothing was sent`
-              : "That is your own thread. `frizzctl steer` messages ANOTHER thread; to keep a note for yourself, write it to your scratch directory")
-          }
-          const toProject = projectSlugOf(ctx.project.id)
-          if (local) ctx.storage.recordThreadSteer({ slug: sender.slug, toProject, toSlug: local.slug, sentAtMs })
-          return receiveThreadMessage({ from: { slug: sender.slug, title: threadTitleOf(sender) }, to: input.to, message: input.message, sender: threadPermissionOf(sender) })
-            .catch((err: unknown) => {
-              // A message that never arrived is no wait: end it as answered, so a park naming it is refused.
-              if (local) ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: toProject, fromSlug: local.slug, atMs: Date.now() })
-              throw err
-            })
-        }
-        const from = { slug: sender.slug, title: threadTitleOf(sender), project: projectSlugOf(ctx.project.id) }
-        const remote = otherOpenProjects().find((open) => projectSlugOf(open.project.id) === target.project)
-        const remoteNamed = remote?.storage ? threadNamed(remote.storage, input.to) : undefined
-        // The wait is on the thread that will receive it and answer: a taken-over one's successor there.
-        const remoteRow = remoteNamed && remote?.storage ? continuationOf(remoteNamed, remote.storage) : undefined
-        const toSlug = remoteRow?.slug ?? threadFenceKey(input.to)
-        ctx.storage.recordThreadSteer({ slug: sender.slug, toProject: target.project, toSlug, sentAtMs })
-        const receipt = await target.inbox({ from, to: input.to, message: input.message, sender: threadPermissionOf(sender) }).catch((err: unknown) => {
-          ctx.storage.recordThreadSteerReply({ slug: sender.slug, fromProject: target.project, fromSlug: toSlug, atMs: Date.now() })
+        if (to.slug) ctx.storage.recordThreadSteer({ slug: to.sender.slug, toProject: to.project.slug, toSlug: to.slug, sentAtMs })
+        const receipt = await to.inbox({ from: to.from, to: input.to, message: input.message, sender: threadPermissionOf(to.sender) }).catch((err: unknown) => {
+          // A message that never arrived is no wait: end it as answered, so a park naming it is refused.
+          if (to.slug) ctx.storage.recordThreadSteerReply({ slug: to.sender.slug, fromProject: to.project.slug, fromSlug: to.slug, atMs: Date.now() })
           throw err
         })
-        return { ...receipt, project: target.project }
+        // A STEER ANSWERS NO QUESTION, even one to the thread that asked it: the receipt says which are still
+        // owed, so a worker that meant this message as the answer can send it with `frizzctl reply`.
+        const owes = ctx.storage.listOwedAsks(to.sender.slug).filter((ask) => ask.from_project === to.project.id && ask.from_slug === receipt.slug).map((ask) => ask.id)
+        return { ...receipt, ...(to.own ? {} : { project: to.project.slug }), ...(owes.length ? { owes } : {}) }
+      }),
+    }),
+
+    // A QUESTION TO ANOTHER THREAD THAT IT HAS TO ANSWER — `frizzctl ask-thread` and `frizzctl reply`
+    // (maintainer 2026-12-15, thread-asks.ts). It travels as a steer does, through the same two ends, with
+    // the row beside it that makes it a debt: the thread asked is sent back when it rests without answering
+    // (scheduler SOURCE 21) and cannot sign off done (doneBlockers).
+    askThread: mutation({
+      input: AskThreadInput,
+      output: AskThreadResult,
+      handler: ({ input }) => audit("askThread", {
+        project: thisProject,
+        thread: input.to,
+        detail: { from: input.from, ...(input.project ? { toProject: input.project } : {}), question: textDigest(input.question) },
+      }, async () => {
+        const to = await addressThread(input, "ask-thread")
+        const { storage, row } = to
+        if (!storage || !row) throw new RpcRefusal(`no thread \`${input.to}\` in this project`)
+        const where = to.own ? {} : { project: to.project.slug }
+        // THE SAME QUESTION TWICE IS ONE QUESTION. A worker whose call timed out cannot know whether it
+        // landed, and asks again; a second row would have the other thread answer it twice.
+        const open = ctx.storage.listAsksOut(to.sender.slug).find((ask) => ask.project_id === to.project.id && ask.thread_slug === row.slug && ask.question === input.question)
+        if (open) return { id: open.id, slug: row.slug, title: threadTitleOf(row), ...where, alreadyOpen: true }
+        // Recorded BEFORE the delivery, as a steer's wait is: a quick answer has to find the row.
+        const id = newThreadAskId()
+        storage.openThreadAsk({
+          id, slug: row.slug, fromProject: ctx.project.id, fromSlug: to.sender.slug,
+          fromTitle: threadTitleOf(to.sender), toTitle: threadTitleOf(row), question: input.question, askedAtMs: Date.now(),
+        })
+        const receipt = await to.inbox({ from: to.from, to: row.slug, message: input.question, sender: threadPermissionOf(to.sender), ask: { kind: "question", id } }).catch((err: unknown) => {
+          // It never arrived, so nobody owes an answer to it.
+          storage.settleThreadAsk(id, "withdrawn", Date.now())
+          throw err
+        })
+        // A question trumps a done, as one for the human does (see `ask`).
+        ctx.storage.clearThreadDone(to.sender.slug)
+        ctx.board.refresh()
+        return { id, slug: receipt.slug, title: receipt.title, ...where, delivery: receipt.delivery }
+      }),
+    }),
+
+    replyThreadAsk: mutation({
+      input: ReplyThreadAskInput,
+      output: ReplyThreadAskResult,
+      handler: ({ input }) => audit("replyThreadAsk", {
+        project: thisProject,
+        thread: input.from,
+        detail: { ask: input.id, ...(input.later ? { later: true } : {}), answer: textDigest(input.answer) },
+      }, async () => {
+        const replier = ctx.storage.getSession(input.from)
+        if (!replier) throw new RpcRefusal(`the calling thread ${input.from} is not registered in this project`)
+        const ask = ctx.storage.getThreadAsk(input.id.trim())
+        const owed = () => {
+          const ids = ctx.storage.listOwedAsks(input.from).map((a) => `\`${a.id}\``)
+          return ids.length ? ` You owe an answer to ${ids.join(", ")}.` : " You owe no thread an answer."
+        }
+        if (!ask || ask.project_id !== ctx.project.id || ask.thread_slug !== input.from) {
+          throw new RpcRefusal(ask && ask.from_project === ctx.project.id && ask.from_slug === input.from
+            ? `\`${input.id}\` is a question YOU asked ${askedThreadName(ask)}, so the answer is that thread's to send. \`frizzctl unask ${input.id}\` withdraws it`
+            : `no thread asked you a question \`${input.id}\`.${owed()}`)
+        }
+        if (ask.state !== "open") {
+          const how = ask.state === "answered" ? "you already answered it"
+            : ask.state === "withdrawn" ? "the thread that asked it withdrew it"
+            : ask.state === "lapsed" ? "the thread that asked it is done"
+            : "Frizz already told the thread that asked it that no answer was coming"
+          throw new RpcRefusal(`\`${ask.id}\` is closed: ${how}, so nothing was sent. To send that thread a message, use \`frizzctl steer ${ask.from_slug}\`.${owed()}`)
+        }
+        const nowMs = Date.now()
+        const asker = threadAskerOf(threadAskProject(ask.from_project), ask, nowMs)
+        if (asker.state === "closed") {
+          throw new RpcRefusal(`«${ask.from_title}» is on a project this Frizz does not have open right now, so the answer cannot reach it. The question does not hold you while it is closed; reply once it is open again`)
+        }
+        const result = (outcome: ReplyThreadAskResult["outcome"], title: string): ReplyThreadAskResult => ({
+          id: ask.id, outcome, slug: ask.from_slug, title,
+          ...(ask.from_project === ctx.project.id ? {} : { project: asker.project.slug }),
+          stillOwed: owedAskViews(input.from).filter((a) => a.id !== ask.id || outcome === "deferred").map((a) => a.id),
+        })
+        // NOBODY IS WAITING: the asker was marked done or deleted. An answer would reopen a thread the human
+        // closed, so the question ends here and the caller is told its answer went nowhere.
+        if (asker.state !== "live") {
+          ctx.storage.settleThreadAsk(ask.id, "lapsed", nowMs)
+          return result("lapsed", asker.state === "done" ? threadTitleOf(asker.row) : ask.from_title)
+        }
+        const receipt = await asker.project.inbox({
+          from: { slug: replier.slug, title: threadTitleOf(replier), ...(ask.from_project === ctx.project.id ? {} : { project: projectSlugOf(ctx.project.id) }) },
+          to: ask.from_slug, message: input.answer, sender: threadPermissionOf(replier),
+          ask: { kind: input.later ? "later" : "answer", id: ask.id, question: ask.question },
+        })
+        // Settled only once the answer has been handed over: a send that failed leaves the debt standing.
+        if (input.later) ctx.storage.deferThreadAsk(ask.id, Date.now())
+        else ctx.storage.settleThreadAsk(ask.id, "answered", Date.now())
+        ctx.board.refresh()
+        return result(input.later ? "deferred" : "answered", receipt.title)
       }),
     }),
 
@@ -5690,6 +5837,15 @@ export function createRouter(ctx: AppContext) {
           const name = here ? threadTitleOf(here) : `${steer.to_project}/${steer.to_slug}`
           activity.push({ kind: "thread", id: steer.to_slug, label: `${name} (steered; waiting on its reply)`, since: new Date(steer.sent_at).toISOString() })
         }
+        // …and the questions it asked other threads, by the `ask_…` id, until each is answered.
+        for (const ask of ctx.storage.listAsksOut(input.slug)) {
+          activity.push({
+            kind: "thread", id: ask.id,
+            label: `question to ${askedThreadName(ask)} (\`${ask.thread_slug}\`), not answered yet: ${ask.question.trim().replace(/\s+/g, " ").slice(0, 120)}`,
+            since: new Date(ask.asked_at).toISOString(),
+          })
+        }
+        const asks = owedAskViews(input.slug)
         // The WATCHES are already readable: each armed one rides its live item as `watchId`, and the
         // scheduler settles a watch the tick its target stops being live, so an armed row always has an
         // item to ride. The QUESTIONS had nowhere at all — hence their own list.
@@ -5698,6 +5854,7 @@ export function createRouter(ctx: AppContext) {
           questions: openQuestionViews(input.slug),
           links: ctx.storage.listThreadLinks(input.slug).map(threadLinkView),
           worktrees: ownWorktrees(input.slug),
+          ...(asks.length ? { asks } : {}),
         }
       },
     }),
@@ -6655,6 +6812,24 @@ export function createRouter(ctx: AppContext) {
       output: UnaskResult,
       handler: async ({ input }) => {
         catchUpQuestionFences(input.slug)
+        // A QUESTION IT ASKED ANOTHER THREAD (`frizzctl ask-thread`) is withdrawn by the same command. The other
+        // thread is not told: one mid-answer finds out from `reply`, and one at rest has nothing left to do.
+        if (isThreadAskId(input.id)) {
+          const ask = ctx.storage.getThreadAsk(input.id.trim())
+          if (!ask || ask.from_project !== ctx.project.id || ask.from_slug !== input.slug) {
+            if (ask && ask.project_id === ctx.project.id && ask.thread_slug === input.slug) {
+              throw new RpcRefusal(`\`${ask.id}\` is a question «${ask.from_title}» asked YOU, so only that thread can withdraw it. Answer it with \`frizzctl reply ${ask.id}\``)
+            }
+            return { withdrawn: false, open: openQuestionViews(input.slug) }
+          }
+          const withdrawn = ctx.storage.settleThreadAsk(ask.id, "withdrawn", Date.now())
+          if (withdrawn) ctx.board.refresh()
+          const asked = threadAskProject(ask.project_id)?.storage.getSession(ask.thread_slug)
+          return {
+            withdrawn, id: ask.id, state: ask.state, open: openQuestionViews(input.slug),
+            thread: { slug: ask.thread_slug, title: asked ? threadTitleOf(asked) : ask.to_title },
+          }
+        }
         // Slug-scoped in storage, so one thread can never withdraw another's question. Named by the
         // worker's own fence id since 2026-10-13, or by a legacy `qst_…`.
         const target = findOwnQuestion(input.slug, input.id)
@@ -6757,9 +6932,9 @@ export function createRouter(ctx: AppContext) {
         // can, and the registration IS that judgement. Gating on raw liveness would make `done`
         // unreachable for any thread that left a log tail running.
         // A fence written in the same message as this call must count — catch the registrar up first.
-        const { blockingQuestions, blockingWatches } = doneBlockers(input.slug)
-        if (blockingQuestions.length > 0 || blockingWatches.length > 0) {
-          return { done: false, blockingQuestions, blockingWatches }
+        const { blockingQuestions, blockingWatches, blockingAsks } = doneBlockers(input.slug)
+        if (blockingQuestions.length > 0 || blockingWatches.length > 0 || blockingAsks.length > 0) {
+          return { done: false, blockingQuestions, blockingWatches, ...(blockingAsks.length ? { blockingAsks } : {}) }
         }
         // `archive` leaves the archive itself to the turn's end (selfArchive). A done without it settles
         // any archive an earlier `done --archive` left pending: the newest call says what was meant.
@@ -8071,7 +8246,7 @@ export function createRouter(ctx: AppContext) {
           case "archive": {
             if (self) {
               const blockers = doneBlockers(row.slug)
-              if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0) {
+              if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0 || blockers.blockingAsks.length > 0) {
                 if (!command.force) {
                   return {
                     ok: false,
@@ -8081,6 +8256,7 @@ export function createRouter(ctx: AppContext) {
                     summary: "This thread still holds open questions or armed watches.",
                     blockingQuestions: blockers.blockingQuestions,
                     blockingWatches: blockers.blockingWatches,
+                    ...(blockers.blockingAsks.length ? { blockingAsks: blockers.blockingAsks } : {}),
                   }
                 }
                 const now = Date.now()
@@ -8090,6 +8266,9 @@ export function createRouter(ctx: AppContext) {
                 for (const w of ctx.storage.listThreadWatches(row.slug, { armedOnly: true })) {
                   ctx.storage.dropThreadWatch(row.slug, w.id, now)
                 }
+                // Its own questions to other threads go; one another thread asked IT is the scheduler's to
+                // end, which tells that thread no answer is coming (evalAskSettlements).
+                for (const ask of ctx.storage.listAsksOut(row.slug)) ctx.storage.settleThreadAsk(ask.id, "withdrawn", now)
                 for (const p of ctx.storage.listPrWatches(row.slug, { armedOnly: true })) {
                   ctx.storage.settlePrWatch(p.id, now)
                 }

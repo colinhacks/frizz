@@ -123,7 +123,7 @@ function messageText(m: TranscriptMessage): string {
 /** Who is speaking, for a user-side message, or undefined when the digest leaves it out. */
 function userSpeaker(m: TranscriptMessage): string | undefined {
   if (m.wake || m.queued) return undefined // Frizz's own envelopes; a send that never arrived
-  if (m.sessionPeer) return `Message from thread «${m.sessionPeer.thread?.title ?? m.sessionPeer.name ?? "another session"}»`
+  if (m.sessionPeer) return `${m.sessionPeer.ask === "question" ? "Question" : m.sessionPeer.ask === "answer" ? "Answer" : "Message"} from thread «${m.sessionPeer.thread?.title ?? m.sessionPeer.name ?? "another session"}»`
   if (m.agentInstruction) return "Instruction from the parent agent"
   if (m.peerFrom) return `Report from sub-agent «${m.peerFrom}»`
   return "Human"

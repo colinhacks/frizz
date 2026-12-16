@@ -29,6 +29,8 @@ function plausible(procedure: string, body: any): unknown {
   switch (procedure) {
     case "dispatch": return { slug: "spawned-child" }
     case "steerThread": return { slug: body.to, title: "The other thread", delivery: "resting" }
+    case "askThread": return { id: "ask_ab12cd34ef56", slug: body.to, title: "The other thread", delivery: "running" }
+    case "replyThreadAsk": return { id: body.id, outcome: body.later ? "deferred" : "answered", slug: "asker", title: "The asker", stillOwed: [] }
     case "spawnThread": return { slug: "spawned-child", sessionId: "sid-spawned-child", project: body.project }
     case "spawnChild": return { slug: "spawned-child", sessionId: "sid-spawned-child" }
     case "upsertOwnLink": return { link: { id: "lnk_1", kind: "url", label: body.label, target: body.target } }
@@ -1325,6 +1327,47 @@ test("`frizzctl models` lists models across all backends, ACP agents, `acp:<agen
     assert.match(out.stdout, /unavailable: Antigravity is not installed/)
   } finally {
     noAgy.close()
+  }
+})
+
+// QUESTIONS BETWEEN THREADS: the caller is the env's thread on both ends, the target is read out of a link as
+// `steer` reads one, and each receipt hands back the id the next command takes.
+test("ask-thread and reply send the env's thread, and the receipts carry the question's id", async () => {
+  const fake = await fakeFrizz()
+  try {
+    const asked = await run(["ask-thread", "http://localhost:9393/project/lib/thread/fix-the-resolver", "--question-file", "-"], { env: worker(fake), stdin: "Which `id` shape?\n" })
+    assert.equal(asked.code, 0, asked.stderr)
+    const call = fake.seen.at(-1)!
+    assert.match(call.url, /\/rpc\/askThread$/)
+    assert.deepEqual(call.body, { from: "the-caller", to: "fix-the-resolver", project: "lib", question: "Which `id` shape?" })
+    assert.match(asked.stdout, /`threads: \[ask_ab12cd34ef56\]`/)
+
+    const later = await run(["reply", "ask_ab12cd34ef56", "--later", "--answer", "Waiting on the build."], { env: worker(fake) })
+    assert.deepEqual([later.code, fake.seen.at(-1)!.body.later, fake.seen.at(-1)!.body.answer], [0, true, "Waiting on the build."])
+    await run(["reply", "ask_ab12cd34ef56", "--answer", "The normalized one."], { env: worker(fake) })
+    assert.equal("later" in fake.seen.at(-1)!.body, false)
+  } finally {
+    fake.close()
+  }
+})
+
+test("a question between threads is named wherever it holds the caller: a refused done, activity, and a steer that answers nothing", async () => {
+  const owed = { id: "ask_ab12cd34ef56", from: { slug: "asker", title: "The asker", project: "lib" }, question: "Which id shape?", askedAt: "2026-12-15T10:00:00.000Z" }
+  const fake = await fakeFrizz((procedure) =>
+    procedure === "markOwnDone" ? { result: { done: false, blockingQuestions: [], blockingWatches: [], blockingAsks: [owed] } }
+      : procedure === "listOwnThreadActivity" ? { result: { activity: [{ kind: "thread", id: "ask_000000000001", label: "question to «Other»" }], questions: [], asks: [owed] } }
+      : procedure === "steerThread" ? { result: { slug: "asker", title: "The asker", delivery: "resting", owes: [owed.id] } }
+      : undefined)
+  try {
+    const done = await run(["done", "--body", "- Landed it"], { env: worker(fake) })
+    assert.equal(done.code, 2)
+    for (const out of [done.stdout + done.stderr, (await run(["activity"], { env: worker(fake) })).stdout, (await run(["steer", "asker", "--message", "Looking."], { env: worker(fake) })).stdout]) {
+      assert.match(out, /frizzctl reply/)
+      assert.match(out, /ask_ab12cd34ef56/)
+    }
+    assert.match((await run(["activity"], { env: worker(fake) })).stdout, /threads: \[ask_000000000001\]\n\s+status: watching/, "its own question is a wait on somebody else")
+  } finally {
+    fake.close()
   }
 })
 

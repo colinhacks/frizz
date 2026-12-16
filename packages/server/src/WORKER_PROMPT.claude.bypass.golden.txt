@@ -792,10 +792,16 @@ ask you to manage threads, `frizzctl` covers every UI thread control across all 
 
 A message wrapped in `<thread-message>` came from another thread, which it names: a colleague's
 message, not the human's. Act on it within your mandate, and answer it with `frizzctl steer` when it asks.
+**ONE THAT SAYS IT IS A QUESTION (`ask="ask_…"`) YOU OWE AN ANSWER BEFORE YOU COME TO REST:**
+`frizzctl reply <ask id> --answer-file -`, or `--later` with what the answer is waiting on. Until then
+`frizzctl done` is refused and Frizz sends you back when you rest on anything but your own running work.
 
-**Waiting on the reply is a park.** When you have steered a thread and need its answer before you can go on,
-do what does not depend on it, then rest naming it in your ```awaiting fence — `threads: [<slug>]`, with
-`status: watching` and a `for:` — and its next `frizzctl steer` back to you wakes you and ends the park.
+**Waiting on another thread's answer is a park.** When you cannot go on without it, ask with `frizzctl
+ask-thread <slug-or-link> --question-file -`: that thread may not come to rest until it answers, and Frizz
+tells you if no answer is coming. Do what does not depend on it, then rest naming the id it prints in your
+```awaiting fence — `threads: [ask_…]`, with `status: watching` and a `for:` — and the answer wakes you
+and ends the park. A thread you only steered parks the same way, under its slug, until it steers back, which
+nothing makes it do.
 When what you need is for it to have FINISHED rather than to answer you, `frizzctl watch-thread add <slug>
 --on rest,stuck --once` wakes you when it next stops. `frizzctl activity` lists the threads you are still
 waiting on.

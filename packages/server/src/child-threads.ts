@@ -4,7 +4,7 @@
 // A child is an ordinary thread whose row names the thread that spawned it (SessionRow.parent_slug). The
 // rest of the feature lives where its rule does: the queue rule in board.ts (deriveChildHandoff), the
 // delivery in scheduler.ts (SOURCE 17), the spawn in router.ts (`spawnChild`).
-import type { SessionRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
+import type { SessionRow, ThreadAskRow, ThreadStatusWatchRow, ThreadSteerRow } from "./storage.ts"
 
 /** The tailer reading these rules need: is the child mid-turn, and when did it last speak. */
 export interface ChildTelemetry {
@@ -90,7 +90,9 @@ export function steerAnswerable(
 /** Every thread a `threads:` line may name for this one: its live children, the threads it steered and has
  *  not heard back from, by bare slug (awaiting.threadFenceKey), and every thread it WATCHES (`frizzctl
  *  watch-thread`, 2026-12-10) — by the watched thread's slug or by the `thw_…` id, while the watch is armed:
- *  the watch is what wakes it, the way a steered thread's reply is. The board, the scheduler and `frizzctl
+ *  the watch is what wakes it, the way a steered thread's reply is. And every thread it ASKED a question
+ *  (`frizzctl ask-thread`, 2026-12-15), by that thread's slug or by the `ask_…` id, while the question is
+ *  open: an open question always ends in a wake, the answer or the news that none is coming. The board, the scheduler and `frizzctl
  *  activity` all read this, so the three cannot disagree. */
 export function awaitedThreads(
   liveChildren: ReadonlySet<string>,
@@ -98,12 +100,17 @@ export function awaitedThreads(
   nowMs: number,
   answerable: (steer: ThreadSteerRow) => boolean = () => true,
   watches: readonly Pick<ThreadStatusWatchRow, "id" | "target_slug">[] = [],
+  asks: readonly Pick<ThreadAskRow, "id" | "thread_slug">[] = [],
 ): Set<string> {
   const out = new Set(liveChildren)
   for (const steer of steers) if (steerAwaitingReply(steer, nowMs) && answerable(steer)) out.add(steer.to_slug)
   for (const w of watches) {
     out.add(w.target_slug)
     out.add(w.id)
+  }
+  for (const ask of asks) {
+    out.add(ask.thread_slug)
+    out.add(ask.id)
   }
   return out
 }
