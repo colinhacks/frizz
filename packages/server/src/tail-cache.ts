@@ -118,11 +118,13 @@ let foldSchemaMemo: string | null = null
  * which a tail cached past a blocked record never offers its thread the network continue. v6 (2026-12-05):
  * the network block's `offline` cause, without which a tail cached past a connection failure never offers
  * its thread the continue either. v7 (2026-12-13): Claude's `authentication_failed` category raising authFault,
- * without which a tail cached past an expired login never draws its thread the sign-in card.
+ * without which a tail cached past an expired login never draws its thread the sign-in card. v8 (2026-12-16):
+ * a sub-agent's handed-back final report read as plumbing (isSubagentHandback), without which a tail cached
+ * past a batch of them keeps that batch as the human's last turn.
  */
 export function foldSchemaDigest(dir = import.meta.dirname): string {
   if (foldSchemaMemo) return foldSchemaMemo
-  const hash = createHash("sha256").update("frizz-tail-state-v7\0")
+  const hash = createHash("sha256").update("frizz-tail-state-v8\0")
   let read = 0
   for (const name of FOLD_SOURCES) {
     try {
@@ -133,7 +135,7 @@ export function foldSchemaDigest(dir = import.meta.dirname): string {
       hash.update(name).update("\0missing\0")
     }
   }
-  foldSchemaMemo = read === 0 ? "frizz-tail-state-v7-unreadable" : hash.digest("hex").slice(0, 32)
+  foldSchemaMemo = read === 0 ? "frizz-tail-state-v8-unreadable" : hash.digest("hex").slice(0, 32)
   return foldSchemaMemo
 }
 
