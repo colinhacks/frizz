@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { describeReopened, readRemoteLink } from "./reopened.ts";
+
+const NOW = Date.parse("2026-01-01T12:00:00Z");
+const down = (ms: number) => describeReopened({ hostname: "ada.frizz.sh", connected: false, since: NOW - ms }, "frizz-dev", NOW);
+
+test("a joined board's address is shown whatever its connection is doing, and an outage carries its length", () => {
+  const up = describeReopened({ hostname: "ada.frizz.sh", connected: true, since: 0 }, "frizz-dev", NOW);
+  assert.equal(up.address, "https://ada.frizz.sh/");
+  assert.equal(up.warning, undefined);
+  // A tunnel or a proxy: this launcher cannot tell, so it claims nothing.
+  assert.equal(describeReopened({ hostname: "board.example.com" }, "frizz-dev", NOW).warning, undefined);
+  // Reconnecting after a blip is not an outage.
+  assert.equal(down(20_000).warning, undefined);
+  assert.equal(down(20_000).address, "https://ada.frizz.sh/");
+  for (const [ms, reading] of [[4 * 60_000, "4m"], [(17 * 60 + 37) * 60_000, "17h 37m"], [51 * 3_600_000, "2d 3h"]] as const)
+    assert.match(down(ms).warning ?? "", new RegExp(`\\b${reading}\\b`));
+});
+
+test("a board that says nothing about its address is joined without one", async () => {
+  const answer = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+  assert.equal(await readRemoteLink(1, answer({ state: "ready" })), undefined);
+  assert.equal(await readRemoteLink(1, answer({ remote: { connected: true } })), undefined);
+  assert.equal(await readRemoteLink(1, answer({}, 403)), undefined);
+  assert.equal(await readRemoteLink(1, (async () => { throw new Error("refused"); }) as typeof fetch), undefined);
+  assert.deepEqual(await readRemoteLink(1, answer({ remote: { hostname: "ada.frizz.sh", connected: false, since: 5 } })), { hostname: "ada.frizz.sh", connected: false, since: 5 });
+  assert.equal(describeReopened(undefined, "frizz-dev").address, undefined);
+});

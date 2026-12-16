@@ -566,6 +566,8 @@ export interface TunnelHandle {
 /** Whatever is currently making the board reachable — a tunnel child, or a socket to the relay. */
 export interface CloudTransport {
   stop: () => void;
+  /** Whether it is up right now and since when. Absent for a tunnel: only cloudflared knows that. */
+  link?: () => { connected: boolean; since: number };
 }
 
 /**
@@ -587,7 +589,12 @@ export async function startRelay(
 ): Promise<CloudTransport> {
   const identity = await loadOrCreateClaimIdentity(home);
   const origin = `https://${config.hostname}`;
-  return connectRelay({
+  // `since` moves only when the answer does, so an outage of a thousand failed retries keeps its start.
+  let link = { connected: false, since: Date.now() };
+  const moved = (connected: boolean) => {
+    if (link.connected !== connected) link = { connected, since: Date.now() };
+  };
+  const connection = connectRelay({
     name: config.claim!,
     identity,
     ...(stillOwned ? { stillOwned } : {}),
@@ -595,16 +602,15 @@ export async function startRelay(
     relayOrigin: origin,
     boardOrigin: `http://127.0.0.1:${port}`,
     publicOrigin: origin,
-    ...(onStatus || onWarning
-      ? {
-          onStatus: (status, detail) => {
-            if (status === "connected") onStatus?.(`connected to the Frizz relay for ${config.hostname}`);
-            else if (status === "retrying") onStatus?.(`relay: ${detail ?? "reconnecting"}`);
-            else if (status === "displaced") (onWarning ?? onStatus)?.(`${config.hostname}: ${detail}`);
-          },
-        }
-      : {}),
+    onStatus: (status, detail) => {
+      // `displaced` says why; the `disconnected` beside it is what says the connection is down.
+      if (status !== "displaced") moved(status === "connected");
+      if (status === "connected") onStatus?.(`connected to the Frizz relay for ${config.hostname}`);
+      else if (status === "retrying") onStatus?.(`relay: ${detail ?? "reconnecting"}`);
+      else if (status === "displaced") (onWarning ?? onStatus)?.(`${config.hostname}: ${detail}`);
+    },
   });
+  return { stop: () => connection.stop(), link: () => link };
 }
 
 /**

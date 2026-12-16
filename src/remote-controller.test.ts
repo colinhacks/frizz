@@ -8,6 +8,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { cloudConfigPath, type CloudConfig, readCloudConfig, tunnelExitReason, type TunnelRestartOptions, writeCloudConfig } from "./cloud.ts";
+import type { RemoteLink } from "@frizz/server/restart-supervisor";
 import { createRemoteController } from "./remote-controller.ts";
 
 for (const name of ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) delete process.env[name];
@@ -293,4 +294,44 @@ test("the reason an exit is reported with is the error cloudflared exited on", (
     tunnelExitReason("error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors:\n  line 2: cannot unmarshal !!str `example`\n"),
     "error parsing YAML in config file at /home/me/frizz.yml: yaml: unmarshal errors: line 2: cannot unmarshal !!str `example`",
   );
+});
+
+test("the board can say whether the relay connection is up, and an outage keeps the time it started", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "frizz-remote-link-"));
+  const sockets: Array<EventTarget> = [];
+  t.mock.method(globalThis, "WebSocket", class extends EventTarget {
+    constructor() { super(); sockets.push(this); }
+    send() {}
+    close() {}
+  } as unknown as () => WebSocket);
+  let now = 1_000;
+  t.mock.method(Date, "now", () => now);
+  let read: (() => RemoteLink | undefined) | undefined;
+  const remote = createRemoteController({
+    host: { setPublicOrigin: () => {}, setRelayAccess: () => {}, relayListener: async () => 1, describeRemote: (reader) => { read = reader; } },
+    port: 9393,
+    log: { info: () => {}, warn: () => {}, error: () => {} },
+    say: () => {},
+    home,
+  });
+  const nextSocket = async (count: number) => { while (sockets.length < count) await delay(5); return sockets[count - 1]!; };
+  try {
+    assert.equal(read?.(), undefined);
+    await remote.apply(RELAY, { justClaimed: true });
+    const first = await nextSocket(1);
+    now = 2_000;
+    first.dispatchEvent(new Event("open"));
+    assert.deepEqual(read?.(), { hostname: RELAY.hostname, connected: true, since: 2_000 });
+    now = 3_000;
+    first.dispatchEvent(new Event("close"));
+    const second = await nextSocket(2);
+    now = 4_000;
+    second.dispatchEvent(new Event("error"));
+    assert.deepEqual(read?.(), { hostname: RELAY.hostname, connected: false, since: 3_000 });
+    await remote.apply(null);
+    assert.equal(read?.(), undefined);
+  } finally {
+    remote.stop();
+    rmSync(home, { recursive: true, force: true });
+  }
 });

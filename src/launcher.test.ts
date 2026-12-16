@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
+import { SUPERVISOR_DRAIN_DEADLINE_MS } from "@frizz/server/stop-budget";
 import { resolveProject } from "../packages/server/src/project.ts";
 import {
   acquireGlobalLaunchLockSync,
@@ -2985,6 +2986,30 @@ test("stopProjectLaunch asks a live owner to stop with its token and reports sto
     assert.deepEqual(result, { kind: "stopped", stale: false });
     assert.deepEqual(fixture.requests.map((url) => url.slice(url.indexOf("/_frizz"))), ["/_frizz/health", "/_frizz/control/stop"]);
     assert.equal(readProjectLaunchOwner(fixture.target.stateDir), null);
+  } finally {
+    fixture.dispose();
+  }
+});
+
+test("stopProjectLaunch waits as long as the board's own stop may take, and says once that it is waiting", async () => {
+  const fixture = ownedProjectFixture();
+  try {
+    let now = 0;
+    let slow = 0;
+    const stop = () => stopProjectLaunch({
+      stateDir: fixture.target.stateDir,
+      target: fixture.target,
+      adapter: { ...fixture.adapter, now: () => now },
+      // Accepted, but the board is still draining: the record stays until the last moment it may.
+      fetcher: (async (input, init) => String(input).endsWith("/control/stop") ? new Response("{}", { status: 202 }) : fixture.controlPlane({ stopStatus: 202 })(input, init)) as typeof fetch,
+      sleep: async () => {
+        now += 1_000;
+        if (now >= SUPERVISOR_DRAIN_DEADLINE_MS) fixture.owner.release();
+      },
+      onSlow: () => { slow++; },
+    });
+    assert.deepEqual(await stop(), { kind: "stopped", stale: false });
+    assert.equal(slow, 1);
   } finally {
     fixture.dispose();
   }

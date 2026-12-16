@@ -13,6 +13,7 @@ import {
   verifyProjectLaunchDelegate,
 } from "./project-launch.ts"
 import { ShutdownTimeoutError } from "./shutdown.ts"
+import { exitNow } from "./stop-budget.ts"
 import { log as frizzLog } from "./logging.ts"
 import { sessionEpochLogLine } from "./access-codes.ts"
 import { signOutOlderSessionEpoch } from "./session-epoch-child.ts"
@@ -153,11 +154,11 @@ try {
   const stop = async () => {
     if (shuttingDown) return
     shuttingDown = true
-    const force = setTimeout(() => process.exit(1), 15_000)
+    const force = setTimeout(() => exitNow(1), 15_000)
     force.unref()
     try {
       await server.close()
-      process.exit(0)
+      exitNow(0)
     } catch (err) {
       // close() reports its bounded public deadline while the shutdown fence continues draining.
       // Do not turn that diagnostic into an immediate process exit: doing so repeatedly kills clean
@@ -166,14 +167,14 @@ try {
         frizzLog.warn("dev-child", `shutdown exceeded ${err.timeoutMs}ms; retaining ownership while the drain completes`)
         try {
           await server.shutdownFence.whenSafe()
-          process.exit(0)
+          exitNow(0)
           return
         } catch (drainError) {
           frizzLog.error("dev-child", `late shutdown drain failed: ${drainError instanceof Error ? drainError.stack ?? drainError.message : drainError}`)
         }
       }
       frizzLog.error("dev-child", `shutdown failed: ${err instanceof Error ? err.stack ?? err.message : err}`)
-      process.exit(1)
+      exitNow(1)
     }
   }
 

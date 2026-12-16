@@ -250,6 +250,17 @@ export interface RestartSupervisorProxyOptions {
    * that cannot ask its child, which then answers 409.
    */
   openNow?: () => { ok: boolean; message?: string }
+  /** How this board is reached from outside, for a launch that joins it from another terminal. */
+  remote?: () => RemoteLink | undefined
+}
+
+/** The public address a board is served at, and whether the connection that serves it is up. */
+export interface RemoteLink {
+  hostname: string
+  /** Absent when this launcher does not hold the connection (a tunnel or a proxy of the operator's own). */
+  connected?: boolean
+  /** When `connected` last changed, in epoch milliseconds. */
+  since?: number
 }
 
 function responseJson(res: ServerResponse, status: number, value: unknown): void {
@@ -409,6 +420,8 @@ async function readJsonBody(req: IncomingMessage, limit = 64 * 1024): Promise<Re
     return null
   }
 }
+
+const remoteField = (remote: RemoteLink | undefined): { remote?: RemoteLink } => (remote ? { remote } : {})
 
 export class RestartSupervisorProxy {
   private server: Server | null = null
@@ -908,6 +921,8 @@ export class RestartSupervisorProxy {
         // app cannot tell on its own: the session cookie is HttpOnly, and the page is the same bundle
         // whichever way it was reached. It is a fact about THIS request, never about the board.
         ...(this.carriesRemoteSession(req) ? { remoteSession: true, remoteHost: remoteHostLabel(), remoteAccess: this.remoteAccess(req) } : {}),
+        // For this machine only: a visitor reading this plainly reached the board.
+        ...(this.arrivedPublicly(req) ? {} : remoteField(this.options.remote?.())),
       })
       // Every open page asks this every 8s at rest, and at rest the answer does not change. It was `no-store`
       // on both ends, so each ask was a full answer: about 10 KB a minute through the relay on a phone (audit

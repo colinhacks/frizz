@@ -23,6 +23,7 @@ import {
   type ProjectLaunchTarget,
   type ProcessPlatformAdapter,
 } from "@frizz/server/project-launch";
+import { STOP_WAIT_MS } from "@frizz/server/stop-budget";
 import {
   ALL_INTERFACES_BIND_HOST,
   bindHostIsExposed,
@@ -1386,16 +1387,15 @@ export interface StopProjectLaunchOptions {
   sleep?: (ms: number) => Promise<void>;
   /** How long to wait for the owner record to disappear after the stop was accepted. */
   timeoutMs?: number;
+  /** Called once when the board is still draining after a few seconds, so the wait says what it is. */
+  onSlow?: () => void;
 }
 
 /** `stale`: no board answered; a dead owner's record was reaped, which is not the same as stopping one. */
 export type StopProjectLaunchResult = { kind: "not-running" } | { kind: "stopped"; stale: boolean };
 
 /**
- * Stop the board that owns a project, the way the dev launcher's `--stop` has always done it
- * (src/index.ts stopWorkspace), extracted so the registry launcher can offer the same flag —
- * which it advertised in its own farewell for a release without handling it at all (audit
- * 2026-09-11, finding 2).
+ * Stop the board that owns a project, for both launchers' `stop`.
  *
  * The protocol, and why every step is what it is: the owner record names the pid and the token; a
  * live owner is asked to stop over HTTP with that token, which is the only cross-process proof a
@@ -1430,17 +1430,27 @@ export async function stopProjectLaunch(options: StopProjectLaunchOptions): Prom
     reaped.lease.release();
     return true;
   };
-  const deadline = adapter.now() + (options.timeoutMs ?? 10_000);
-  while (adapter.now() < deadline) {
+  const timeoutMs = options.timeoutMs ?? STOP_WAIT_MS;
+  const started = adapter.now();
+  let saidSlow = false;
+  while (adapter.now() < started + timeoutMs) {
     if (reap()) return { kind: "stopped", stale: !controlled };
+    if (!saidSlow && adapter.now() >= started + STOP_SLOW_MS) {
+      saidSlow = true;
+      options.onSlow?.();
+    }
     await sleep(100);
   }
   // The last poll can race a supervisor's finally block by a few milliseconds. One more
   // generation-safe observation before calling this a timeout.
   await sleep(100);
   if (reap()) return { kind: "stopped", stale: !controlled };
-  throw new Error(`supervisor pid ${owner.pid} did not stop within ${Math.round((options.timeoutMs ?? 10_000) / 1000)}s`);
+  throw new Error(`supervisor pid ${owner.pid} did not stop within ${Math.round(timeoutMs / 1000)}s`);
 }
+
+/** A healthy board stops in under a second or two; one still going after this gets a line saying so. */
+const STOP_SLOW_MS = 3_000;
+export const STOP_SLOW_MESSAGE = `still stopping; Frizz is finishing what it had in flight, for up to ${Math.round(STOP_WAIT_MS / 1000)}s`;
 
 export interface RunningFrizzStatus {
   port: number;
