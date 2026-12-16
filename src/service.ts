@@ -144,15 +144,17 @@ function shellQuote(value: string): string {
 
 /**
  * What the service runs for a source checkout: the `frizz-dev` shim that started this launcher. On macOS
- * node runs it, through `service-host.mjs`, so the folder prompts an agent causes name a signed program
- * rather than nub (the file says why). The node is the one on the service's PATH, which nub needs anyway.
+ * node runs it, through `service-host.mjs`, so the folder prompts an agent causes name node rather than
+ * nub (the file says why). It is the node running this launcher, found as the registry service finds it
+ * (stableNodePath): never `env node`, since the first `node` on PATH is often nub's own node shim, which
+ * would stay the main process and keep the prompts nub's.
  */
-export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
+export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, execPath = process.execPath): string[] {
   const command = env.FRIZZ_SOURCE_COMMAND ?? "frizz-dev";
   const shim = findOnPath(command, env);
   if (!shim) throw new Error(`could not find ${command} on PATH to run as a service`);
   if (platform !== "darwin") return [shim];
-  return ["/usr/bin/env", "node", fileURLToPath(new URL("./service-host.mjs", import.meta.url)), shim];
+  return [stableNodePath(execPath, env), fileURLToPath(new URL("./service-host.mjs", import.meta.url)), shim];
 }
 
 /** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. A `--port`

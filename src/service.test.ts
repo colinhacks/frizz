@@ -286,9 +286,16 @@ test("a source checkout's service on macOS is node running the shim, so macOS as
   const dir = mkdtempSync(join(tmpdir(), "frizz-service-shim-"));
   try {
     writeFileSync(join(dir, "frizz-dev"), "#!/bin/sh\n", { mode: 0o755 });
-    const env = { PATH: dir };
-    const [envBin, node, host, shim, ...rest] = sourceServiceProgram(env, "darwin");
-    assert.deepEqual([envBin, node, shim, rest], ["/usr/bin/env", "node", join(dir, "frizz-dev"), []]);
+    // nub's own `node` shim comes first on PATH, as it does wherever nub is set up: run by name it would
+    // stay the main process and keep the prompts nub's, so the service names the node this launcher runs.
+    const shims = join(dir, "nub-node-shim"), links = join(dir, "bin"), real = join(dir, "Cellar", "node");
+    for (const folder of [shims, links, real]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(shims, "node"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(join(real, "node"), "", { mode: 0o755 });
+    symlinkSync(join(real, "node"), join(links, "node"));
+    const env = { PATH: [shims, links, dir].join(":") };
+    const [node, host, shim, ...rest] = sourceServiceProgram(env, "darwin", join(real, "node"));
+    assert.deepEqual([node, shim, rest], [join(links, "node"), join(dir, "frizz-dev"), []]);
     assert.equal(host, fileURLToPath(new URL("./service-host.mjs", import.meta.url)));
     // The prompts are macOS's alone: elsewhere the service runs the shim itself, with no process between.
     assert.deepEqual(sourceServiceProgram(env, "linux"), [join(dir, "frizz-dev")]);

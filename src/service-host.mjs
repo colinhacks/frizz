@@ -4,9 +4,11 @@
 // macOS asks for a protected folder (Downloads, Documents, Desktop, another app's data) in the name of the
 // program launchd started, and remembers the answer by that program's signature. The shim execs nub, whose
 // binary is only ad-hoc signed, so every folder an agent reached was asked about as "nub", and again after
-// each nub upgrade, since a new build is a new program. node is signed by its publisher, so the prompts name
-// it and an answer outlasts an upgrade. node has to STAY the main process: one that execs nub hands the
-// prompts back to nub, which is what the shim does today.
+// each nub upgrade, since a new build is a new program. Under this host the prompts name node instead. A
+// node from nodejs.org (or nvm, fnm, volta) is signed by its publisher, so an answer outlasts an upgrade;
+// Homebrew's is ad-hoc signed like nub, so `brew upgrade node` asks again, but nub upgrades no longer do.
+// node has to STAY the main process: one that execs nub hands the prompts back to nub, which is what the
+// shim does today.
 //
 // Plain JavaScript, so node runs it without nub.
 
