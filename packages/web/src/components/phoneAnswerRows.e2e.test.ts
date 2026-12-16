@@ -136,13 +136,17 @@ async function phoneThread(url: string) {
   await page.waitForSelector("[data-phone-answer-open]")
   await page.tap("[data-phone-answer-open]")
   await page.waitForSelector("[data-answer-option] button")
-  await page.waitForFunction(() => {
+  // The sheet's own animations have finished: a tap during a step's transition can land on the dialog
+  // rather than the control it aimed at, and the typing after it goes nowhere.
+  const settled = () => page.waitForFunction(() => {
     const sheet = document.querySelector("[data-answer-sheet]")
     return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
   })
+  await settled()
   // The fixture's one question: a tap on its first option (SQLite) moves the sheet to the review.
   await page.tap("[data-answer-option] button")
   await page.waitForSelector("[data-answer-review]")
+  await settled()
   const rpcs = () => page.evaluate(() => (window as unknown as { rpcs: Array<{ rpc: string; body: { message?: string; answers?: Array<{ chosen: string[] }> } }> }).rpcs)
   return { browser, page, errors, rpcs }
 }

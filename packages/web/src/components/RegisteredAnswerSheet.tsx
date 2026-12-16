@@ -412,9 +412,12 @@ function ReviewStep({ a, steps, onChange }: { a: RegisteredAnswering; steps: rea
  *  in the bar before opening the sheet show here, and a note written here is still in the bar if the sheet
  *  is closed unsent. Only the prose: attachment paths ride the draft's trailing lines (lib/imagePaths), and
  *  are kept as they are. */
+function useNoteDraft(slug: string) {
+  return useDraft(draftKey.followUp(useProjectDir(), slug, useThreadSessionId(slug)))
+}
+
 function ReviewNote({ slug }: { slug: string }) {
-  const projectDir = useProjectDir()
-  const [draft, setDraft] = useDraft(draftKey.followUp(projectDir, slug, useThreadSessionId(slug)))
+  const [draft, setDraft] = useNoteDraft(slug)
   const { prose, attachments } = splitComposerValue(draft)
   const ref = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
@@ -445,7 +448,7 @@ function ReviewFooter({ a, slug, onSent }: { a: RegisteredAnswering; slug: strin
   // A NOTE GOES ON ITS OWN. Every question left at No answer and a note written under them used to leave
   // Send disabled, so the note could only go by closing the sheet and sending it from the bar (2026-12-16).
   // It leaves as the bar would send it: a message, with the questions still open behind it.
-  const [draft] = useDraft(draftKey.followUp(useProjectDir(), slug, useThreadSessionId(slug)))
+  const [draft] = useNoteDraft(slug)
   const noteOnly = a.staged === 0 && reply !== null && draft.trim() !== ""
   const send = () => {
     // THE PROMPT BOX'S SEND, as on the desktop: the staged answers and the box's words (the note above)
