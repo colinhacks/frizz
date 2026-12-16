@@ -1,8 +1,10 @@
-import { errorText, findInstalledService, waitForService, type ServiceDeps } from "./service.ts";
+import { errorText, findInstalledService, waitForService, type ServiceDeps, type ServiceWait } from "./service.ts";
 
 export interface RestartOptions<Board> {
   /** Run the board in this terminal whatever is installed: `--foreground`, or a flag the service would drop. */
   here: boolean;
+  /** `--foreground` itself, which is the one way to ask for a board in a shell with no terminal. */
+  foreground: boolean;
   /** What a login service that runs this launcher names in its definition (service.ts). */
   launches: readonly string[];
   service: ServiceDeps;
@@ -10,11 +12,13 @@ export interface RestartOptions<Board> {
   command: string;
   /** Whether a terminal is attached. */
   terminal: boolean;
-  /** Stop the board that is running, if there is one. Whatever may fail first (a build) goes in here, ahead of it. */
+  /** Stop the board that is running, if there is one. Whatever may fail (a build, a taken port) goes in here, ahead of it. */
   stop: () => Promise<void>;
   onServiceStart?: () => void;
   /** The board the service started, once it ANSWERS: its address is published before its server is up. */
   find: () => Promise<Board | undefined>;
+  /** For a test to drive the wait without the real clock. */
+  wait?: Omit<ServiceWait, "again">;
 }
 
 export type Restarted<Board> =
@@ -27,25 +31,25 @@ export type Restarted<Board> =
  * connection it holds included, where the board's own Restart replaces only the server.
  *
  * Once the board is stopped, whoever typed this may have no other way back to the machine, so nothing
- * that can be refused is refused after that, and a service that will not start leaves the board to this
- * process rather than to nobody.
+ * that can be refused is refused after that, and a service that does not bring the board back leaves it to
+ * this process rather than to nobody.
  */
 export async function restartFrizz<Board>(options: RestartOptions<Board>): Promise<Restarted<Board>> {
   const service = options.here ? undefined : findInstalledService(options.launches, options.service);
   // An agent asked to restart Frizz runs this in a shell of its own. The board would leave the terminal it
   // was in for that shell, and go down with it.
-  if (!service && !options.here && !options.terminal)
+  if (!service && !options.terminal && !options.foreground)
     throw new Error(
-      `there is no terminal here and no login service to run the board, so it would stop when this shell does. Run ${options.command} restart in a terminal, or run ${options.command} install-service first (--foreground restarts it here anyway)`
+      `there is no terminal here, so a board this shell started would stop when the shell does. Run ${options.command} restart in a terminal, or let a login service run it: ${options.command} install-service, then ${options.command} restart with no other options (--foreground starts it here anyway)`
     );
   await options.stop();
   if (!service) return { by: "terminal" };
   options.onServiceStart?.();
   try {
     await service.start();
+    return { by: "service", service: service.name, board: await waitForService(options.find, { again: service.again, ...options.wait }) };
   } catch (error) {
+    // A service that comes up after all joins this board and exits.
     return { by: "terminal", warning: `The login service could not start Frizz (${errorText(error)}), so it runs in this terminal and stops when the terminal closes.` };
   }
-  const board = await waitForService(options.find, `${options.command} status`, { again: service.again });
-  return { by: "service", service: service.name, board };
 }

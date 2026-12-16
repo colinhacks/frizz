@@ -449,11 +449,13 @@ test("a published launcher finds a service either kind of install wrote, and not
   }
 });
 
-test("waiting for the service's board ends when it answers, and gives up with the command to look with", async () => {
+test("waiting for the service's board ends when it answers, and gives up at the limit", async () => {
   let now = 0;
   const clock = { now: () => now, sleep: async (ms: number) => { now += ms; } };
-  assert.equal(await waitForService(() => (now >= 2_000 ? "up" : undefined), "frizz status", clock), "up");
-  await assert.rejects(waitForService(() => undefined, "frizz status", { ...clock, timeoutMs: 60_000 }), /frizz status/u);
+  assert.equal(await waitForService(() => (now >= 2_000 ? "up" : undefined), clock), "up");
+  now = 0;
+  await assert.rejects(waitForService(() => undefined, { ...clock, timeoutMs: 60_000 }));
+  assert.equal(now, 60_000);
 });
 
 test("a start the service manager dropped is asked for again until the board answers", async () => {
@@ -462,5 +464,5 @@ test("a start the service manager dropped is asked for again until the board ans
   const clock = { now: () => now, sleep: async (ms: number) => { now += ms; } };
   // The first ask fails too: a refusal while waiting is not the end of the wait.
   const again = async () => { if (++asked === 1) throw new Error("busy"); };
-  assert.equal(await waitForService(() => (asked >= 2 ? "up" : undefined), "frizz status", { ...clock, again }), "up");
+  assert.equal(await waitForService(() => (asked >= 2 ? "up" : undefined), { ...clock, again }), "up");
 });

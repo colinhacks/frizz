@@ -62,6 +62,7 @@ import {
   resolveLaunchControlTarget,
   stopProjectLaunch,
   restartDirectory,
+  restartPort,
   supervisorNeedsAttention,
   workspaceLaunchTarget,
   type Workspace,
@@ -3041,14 +3042,38 @@ test("stopProjectLaunch waits as long as the board's own stop may take, and says
 });
 
 test("restart parses, and stays in this terminal when a flag the login service would drop asks for it", () => {
-  assert.deepEqual(parseCliArgs(["restart"]).restart, { here: false });
+  assert.deepEqual(parseCliArgs(["restart"]).restart, { here: false, foreground: false });
   assert.equal("restart" in parseCliArgs([]), false);
-  for (const argv of [["--foreground"], ["--dev"], ["--debug"], ["--port", "5123"]])
-    assert.deepEqual(parseCliArgs(["restart", ...argv]).restart, { here: true }, argv.join(" "));
+  assert.deepEqual(parseCliArgs(["restart", "--foreground"]).restart, { here: true, foreground: true });
+  for (const argv of [["--dev"], ["--debug"], ["--port", "5123"]])
+    assert.deepEqual(parseCliArgs(["restart", ...argv]).restart, { here: true, foreground: false }, argv.join(" "));
   assert.equal(parseCliArgs(["restart"]).noApp, true, "the open tabs reconnect, so it opens none");
   assert.equal(parseCliArgs(["restart", "--app"]).noApp, false);
   assert.throws(() => parseCliArgs(["restart", "--sandbox"]), /without --sandbox/);
   assert.throws(() => parseCliArgs(["restart", "stop"]), /one command at a time/);
+});
+
+test("a restart keeps the board's port, and refuses a taken --port while the board still runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-restart-port-"));
+  const held = createServer();
+  try {
+    await new Promise<void>((done) => held.listen(0, "127.0.0.1", done));
+    const taken = (held.address() as { port: number }).port;
+    const target: ProjectLaunchTarget = { projectId: randomUUID(), projectDir: dir, stateDir: dir };
+    const control = { target, stateDir: dir, host: true };
+    assert.equal(await restartPort(control, undefined), undefined, "no board is running");
+    await assert.rejects(restartPort(control, taken));
+    // The board's own port is taken, by the board.
+    writeFileSync(join(dir, "dev-supervisor.lock"), JSON.stringify({ ...currentProcessGeneration(), projectId: target.projectId, projectDir: dir, port: taken, state: "ready" }));
+    assert.equal(await restartPort(control, taken), taken);
+
+    const options = { available: async () => true, reserve: () => () => {} };
+    assert.equal((await allocatePort(undefined, 4919, { ...options, keep: 4000 })).port, 4000);
+    assert.notEqual((await allocatePort(undefined, 4919, { ...options, available: async (port) => port !== 4000, keep: 4000 })).port, 4000, "another program took it meanwhile");
+  } finally {
+    held.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a restart runs from the folder the board is hosted on, not the one it was typed in", () => {

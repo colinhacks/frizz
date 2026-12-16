@@ -605,12 +605,19 @@ export function findInstalledService(launches: readonly string[], deps: ServiceD
 const SERVICE_START_TIMEOUT_MS = 5 * 60_000;
 const SERVICE_ASK_AGAIN_MS = 2_000;
 
-/** Wait for the board the login service was just told to start. `check` is the command to look with. */
-export async function waitForService<T>(
-  find: () => Promise<T | undefined> | T | undefined,
-  check: string,
-  options: { again?: () => Promise<void>; timeoutMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
-): Promise<T> {
+export interface ServiceWait {
+  /** InstalledService.again. */
+  again?: () => Promise<void>;
+  timeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/**
+ * Wait for the board the login service was just told to start. A manager reports a start it made, not one
+ * that worked: systemd answers 0 for a program that is gone, and launchd retries a crash for ever.
+ */
+export async function waitForService<T>(find: () => Promise<T | undefined> | T | undefined, options: ServiceWait = {}): Promise<T> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const timeoutMs = options.timeoutMs ?? SERVICE_START_TIMEOUT_MS;
@@ -619,7 +626,7 @@ export async function waitForService<T>(
   for (;;) {
     const found = await find();
     if (found !== undefined) return found;
-    if (now() >= deadline) throw new Error(`the login service did not bring Frizz back within ${Math.round(timeoutMs / 60_000)}m; run ${check} to see where it is`);
+    if (now() >= deadline) throw new Error(`no answer within ${Math.round(timeoutMs / 60_000)}m`);
     if (options.again && now() - asked >= SERVICE_ASK_AGAIN_MS) {
       asked = now();
       await options.again().catch(() => undefined);

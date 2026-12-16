@@ -53,7 +53,8 @@ import {
   runningFrizzStatus,
   STOP_SLOW_MESSAGE,
   stopProjectLaunch,
-  type StopProjectLaunchResult,
+  restartPort,
+  type LaunchControlTarget,
   waitForWorkspace,
   workspaceFromLaunchTarget,
   workspaceLaunchTarget,
@@ -275,9 +276,8 @@ function controlPorts(): number[] {
  * choose it. Its record is under Frizz's own folder — or, for a board an older launcher is still running,
  * under the project that launcher started it on, which its ports name.
  */
-async function stopRunningBoard(onSlow: () => void): Promise<StopProjectLaunchResult> {
-  const control = await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
-  return await stopProjectLaunch({ stateDir: control.stateDir, target: control.target, onSlow });
+async function runningBoard(): Promise<LaunchControlTarget> {
+  return await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
 }
 if (options.stop) {
   // The farewell after a detached update has said "stop it with frizz --stop" since 0.12.10, and
@@ -286,7 +286,8 @@ if (options.stop) {
   // finding 2). The protocol is the dev launcher's (src/index.ts stopWorkspace): token-bound HTTP
   // stop, then reap only a provably stale owner — never a signal to a pid that might be recycled.
   try {
-    const result = await stopRunningBoard(() => console.error(`frizz: ${STOP_SLOW_MESSAGE}`));
+    const { stateDir, target } = await runningBoard();
+    const result = await stopProjectLaunch({ stateDir, target, onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`) });
     console.log(
       result.kind !== "stopped"
         ? "Frizz is not running"
@@ -300,7 +301,7 @@ if (options.stop) {
   } catch (error) { fail(error); }
 }
 if (options.status) {
-  const control = await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
+  const control = await runningBoard();
   const running = await runningFrizzStatus({ stateDir: control.stateDir, target: control.target });
   if (!running) {
     console.log("Frizz is not running");
@@ -445,18 +446,22 @@ function legacyLanding(): LaunchRoute {
 
 /** Why this terminal runs a board the login service was to start (restartFrizz). */
 let restartWarning: string | undefined;
+/** The port of the board a restart stopped, which this terminal's takes again (restartPort). */
+let restartedPort: number | undefined;
 
 /** `restart` (restartFrizz). Returns when this terminal should run the board, and exits once the login service does. */
-async function restartBoard(here: boolean): Promise<void> {
+async function restartBoard(asked: NonNullable<CliOptions["restart"]>): Promise<void> {
   const restarted = await restartFrizz({
-    here,
+    ...asked,
     launches: registryServiceLaunches(PACKAGE_NAME, PRODUCTION_PRINT_LAUNCHER_FLAG),
     service: { stateDir: frizzPaths().state },
     command: launcherCommand,
     terminal: process.stdout.isTTY === true,
     stop: async () => {
+      const { stateDir, target, host } = await runningBoard();
+      restartedPort = await restartPort({ stateDir, target, host }, options.port);
       readout?.begin("server", "stopping the running board");
-      const { kind } = await stopRunningBoard(() => readout?.detail("server", "waiting for the running board to stop"));
+      const { kind } = await stopProjectLaunch({ stateDir, target, onSlow: () => readout?.detail("server", "waiting for the running board to stop") });
       logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
       // The old launcher gives up the machine-wide record as it exits, a moment after the board's own.
       // Until then a start, here or from the service, would find it and join a board that is gone.
@@ -1020,7 +1025,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
 }
 
 try {
-  if (options.restart) await restartBoard(options.restart.here);
+  if (options.restart) await restartBoard(options.restart);
   // Hold this across downloads, child handoffs and recovery. A 503 from the application is never
   // permission to start a second scheduler, and a custom port is just as discoverable as the default.
   const globalClaim = acquireStableServerOwner();
@@ -1053,7 +1058,7 @@ try {
   let release: (() => void) | undefined = await acquireGlobalLaunchLock();
   let portReservation: (() => void) | undefined;
   try {
-    const allocation = await allocatePort(options.port, readPreferredPort(workspace.stateDir), { host: LOOPBACK_BIND_HOST });
+    const allocation = await allocatePort(options.port, readPreferredPort(workspace.stateDir), { host: LOOPBACK_BIND_HOST, keep: restartedPort });
     const port = allocation.port;
     portReservation = allocation.release;
     // The supervisor owns the rest of this process's life (runSupervisor never returns), so start it

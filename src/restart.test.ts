@@ -31,6 +31,7 @@ async function machine(options: { installed: boolean; refuses?: boolean }) {
   const restart = (overrides: Partial<RestartOptions<string>> = {}) =>
     restartFrizz<string>({
       here: false,
+      foreground: false,
       launches: [SHIM],
       service,
       command: "frizz-dev",
@@ -61,8 +62,10 @@ test("restart stops the board and starts it from the login service, or leaves it
 test("a restart that would move the board into a shell with no terminal is refused while the board still runs", async () => {
   const agent = await machine({ installed: false });
   await assert.rejects(agent.restart({ terminal: false }));
+  // `--port` and `--debug` keep it in this shell as well, without saying the shell is meant to hold it.
+  await assert.rejects(agent.restart({ terminal: false, here: true }));
   assert.deepEqual(agent.did, []);
-  assert.deepEqual(await agent.restart({ terminal: false, here: true }), { by: "terminal" });
+  assert.deepEqual(await agent.restart({ terminal: false, here: true, foreground: true }), { by: "terminal" });
 });
 
 test("a service that will not start leaves the board to this terminal, with the reason", async () => {
@@ -71,6 +74,15 @@ test("a service that will not start leaves the board to this terminal, with the 
   assert.deepEqual(refused.did, ["stop", START]);
   assert.equal(restarted.by, "terminal");
   assert.match((restarted.by === "terminal" && restarted.warning) || "", /Failed to connect to bus/u);
+});
+
+test("a service that starts and never answers leaves the board to this terminal too", async () => {
+  const dead = await machine({ installed: true });
+  let now = 0;
+  const wait = { now: () => now, sleep: async (ms: number) => { now += ms; } };
+  const restarted = await dead.restart({ find: async () => undefined, wait });
+  assert.deepEqual(dead.did, ["stop", START]);
+  assert.ok(restarted.by === "terminal" && restarted.warning);
 });
 
 test("a stop that fails starts nothing", async () => {

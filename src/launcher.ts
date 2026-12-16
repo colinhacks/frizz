@@ -91,9 +91,10 @@ export interface CliOptions {
   signOut?: string;
   /**
    * `restart`: stop all of Frizz and start it again. `here` keeps it in this terminal, where L and R work,
-   * instead of handing it to the login service; a flag the service would drop asks for that too.
+   * instead of handing it to the login service; a flag the service would drop asks for that too, and
+   * `foreground` is the flag that says so.
    */
-  restart?: { here: boolean };
+  restart?: { here: boolean; foreground: boolean };
   /** `--install-service` / `--uninstall-service`: register Frizz with the OS service manager, or remove it (service.ts). */
   service?: "install" | "uninstall";
 }
@@ -345,7 +346,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     ...(rawSignOut !== undefined ? { signOut: rawSignOut } : {}),
     ...(service ? { service } : {}),
     ...(command === "restart"
-      ? { restart: { here: args.has("--foreground") || args.has("--dev") || args.has("--debug") || port !== undefined } }
+      ? { restart: { here: args.has("--foreground") || args.has("--dev") || args.has("--debug") || port !== undefined, foreground: args.has("--foreground") } }
       : {}),
     status: command === "status",
     help: args.has("--help") || args.has("-h"),
@@ -1222,13 +1223,18 @@ export async function choosePort(
  * pre-singleton `launcher.json` on this machine would keep dragging the singleton back to a port from
  * the era of many servers. It stays the SECOND candidate, so an old bookmark still resolves when the
  * well-known port is taken.
+ *
+ * `keep` is the port of the board a `restart` just stopped, and goes ahead of both: the tabs that were
+ * open on it reconnect there, and a proxy set up by hand names it.
  */
 function portCandidates(
   preferred: number | undefined,
-  base = DEFAULT_PORT
+  base = DEFAULT_PORT,
+  keep?: number
 ): number[] {
   const fallback = fallbackPort(base);
   return [
+    keep,
     base,
     preferred,
     ...Array.from({ length: PORT_SCAN_COUNT }, (_, index) => fallback + index),
@@ -1267,6 +1273,8 @@ export async function allocatePort(
     host?: string;
     /** The well-known port to try first. `frizz-dev` has its own so it never fights the singleton. */
     base?: number;
+    /** The port of the board a `restart` just stopped, tried before any other (restartPort). */
+    keep?: number;
   } = {}
 ): Promise<PortAllocation> {
   const host = options.host ?? LOOPBACK_BIND_HOST;
@@ -1287,11 +1295,21 @@ export async function allocatePort(
       );
     return allocated;
   }
-  for (const port of portCandidates(preferred, options.base)) {
+  for (const port of portCandidates(preferred, options.base, options.keep)) {
     const allocated = await claim(port);
     if (allocated) return allocated;
   }
   throw new Error(noFreePortMessage(options.base));
+}
+
+/**
+ * What a `restart` settles about ports while the board still runs: the one it is on, which the new board
+ * takes again, and that a `--port` is free, since refusing one after the stop leaves nothing running.
+ */
+export async function restartPort(control: LaunchControlTarget, requested: number | undefined): Promise<number | undefined> {
+  const running = liveWorkspaceOwner(control.stateDir, control.target)?.port;
+  if (requested !== undefined && requested !== running) await choosePort(requested, undefined);
+  return running;
 }
 
 export interface WaitForWorkspaceOptions {

@@ -74,6 +74,7 @@ import {
   type LaunchControlTarget,
   type StopProjectLaunchResult,
   restartDirectory,
+  restartPort,
   resolveWorkspace,
   sourceLabel,
   sourceWorkspaceDir,
@@ -1052,20 +1053,26 @@ async function stopWorkspace(control: LaunchControlTarget): Promise<StopProjectL
 
 /** Why this terminal runs a board the login service was to start (restartFrizz). */
 let restartWarning: string | undefined;
+/** The port of the board a restart stopped, which this terminal's takes again (restartPort). */
+let restartedPort: number | undefined;
+/** The build a restart made before it stopped the board. The launch serves this one: the checkout may have changed since, and no longer build. */
+let restartArtifact: Awaited<ReturnType<typeof prepareArtifact>> | undefined;
 
 /** `restart` (restartFrizz). Returns when this terminal should run the board, and exits once the login service does. */
-async function restartWorkspace(here: boolean): Promise<void> {
+async function restartWorkspace(asked: NonNullable<CliOptions["restart"]>): Promise<void> {
   const restarted = await restartFrizz({
-    here,
+    ...asked,
     launches: sourceServiceLaunches(),
     service: { stateDir: frizzPaths().state },
     command: sourceCommand,
     terminal: process.stdout.isTTY === true,
     stop: async () => {
       // Built before anything stops, so a build that fails leaves the board that was running alone.
-      if (!options.dev) await prepareArtifact({ lastBuild: false });
+      if (!options.dev) restartArtifact = await prepareArtifact({ lastBuild: false });
+      const control = await controlTarget();
+      restartedPort = await restartPort(control, options.port);
       readout?.begin("server", "stopping the running board");
-      const { kind } = await stopWorkspace(await controlTarget());
+      const { kind } = await stopWorkspace(control);
       logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
     },
     onServiceStart: () => readout?.detail("server", "starting from the login service"),
@@ -1163,7 +1170,7 @@ if (options.link) {
     process.exit(0);
   }
 
-  if (options.restart) await restartWorkspace(options.restart.here);
+  if (options.restart) await restartWorkspace(options.restart);
 
   let before = await existingHealth();
 
@@ -1295,7 +1302,7 @@ if (options.link) {
         // after this point cannot alter its first child.
         return options.dev
           ? undefined
-          : prepareArtifact();
+          : restartArtifact ?? prepareArtifact();
       },
       () => {
         readout?.begin("server", "waiting for the machine-wide startup lock");
@@ -1332,7 +1339,7 @@ if (options.link) {
     const allocation = await allocatePort(
       options.port,
       readPreferredPort(workspace.stateDir),
-      { host: LOOPBACK_BIND_HOST, base: DEFAULT_DEV_PORT }
+      { host: LOOPBACK_BIND_HOST, base: DEFAULT_DEV_PORT, keep: restartedPort }
     );
     const port = allocation.port;
     portReservation = allocation.release;
