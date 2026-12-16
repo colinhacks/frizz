@@ -68,6 +68,8 @@ import {
   readPreferredPort,
   STOP_SLOW_MESSAGE,
   stopProjectLaunch,
+  resolveLaunchControlTarget,
+  type LaunchControlTarget,
   resolveWorkspace,
   sourceLabel,
   sourceWorkspaceDir,
@@ -996,18 +998,28 @@ async function openOrPrint(
 // own process group, so stopping the board never signals them and a turn in flight keeps running.
 // This line used to claim tmux preserved them, which has been false since the runtime moved and had
 // operators reaching for a pane that does not exist.
-function stoppedMessage(): string {
-  return `stopped Frizz for ${workspace.root}; detached agent daemons were preserved`;
+function stoppedMessage(projectDir: string): string {
+  return `stopped Frizz for ${projectDir}; detached agent daemons were preserved`;
+}
+
+/**
+ * The board `stop`, `link`, `sessions` and `sign-out` act on: the one a launch typed here would join. One
+ * server serves every project, so the folder does not choose it, and its record is usually under another
+ * project's state, where these commands used not to look.
+ */
+async function controlTarget(): Promise<LaunchControlTarget> {
+  return await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: launchTarget, ports: joinCandidatePorts() });
 }
 
 async function stopWorkspace(): Promise<void> {
+  const control = await controlTarget();
   const result = await stopProjectLaunch({
-    stateDir: workspace.stateDir,
-    target: launchTarget,
-    fallbackPort: async () => (await existingHealth()).port,
+    stateDir: control.stateDir,
+    target: control.target,
+    fallbackPort: async () => (control.host ? (await existingHealth()).port : undefined),
     onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`),
   });
-  console.log(result.kind === "not-running" ? `Frizz is not running for ${workspace.root}` : stoppedMessage());
+  console.log(result.kind === "not-running" ? `Frizz is not running for ${workspace.root}` : stoppedMessage(control.target.projectDir));
 }
 
 try {
@@ -1019,9 +1031,10 @@ try {
   if (options.sessions || options.signOut !== undefined) {
   // Reads and writes the RUNNING board's session directory, so there is nothing useful to say when
   // no board is up — starting one here would create an empty directory and answer a different question.
-  const running = liveWorkspaceOwner(workspace.stateDir, workspaceLaunchTarget(workspace));
+  const control = await controlTarget();
+  const running = liveWorkspaceOwner(control.stateDir, control.target);
   if (!running?.port) {
-    console.error("frizz: no board is running for this workspace");
+    console.error("frizz: no board is running");
     process.exit(1);
   }
   if (options.signOut !== undefined) await signOutSession(running.port, options.signOut);
@@ -1031,9 +1044,10 @@ if (options.link) {
     // Mint from the RUNNING board rather than starting one. This is the answer for a board running
     // detached or in someone else's terminal, where the interactive QR pane cannot install — without
     // it, "I need another code" means restarting the server, which is absurd.
-    const running = liveWorkspaceOwner(workspace.stateDir, launchTarget);
+    const control = await controlTarget();
+    const running = liveWorkspaceOwner(control.stateDir, control.target);
     if (!running?.port) {
-      console.error("frizz: no board is running for this workspace");
+      console.error("frizz: no board is running");
       process.exit(1);
     }
     const response = await fetch(`http://127.0.0.1:${running.port}${SUPERVISOR_ACCESS_CODE_PATH}`, {

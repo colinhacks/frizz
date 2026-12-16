@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, rmSync }
 import { createInterface } from "node:readline/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import type { RemoteLink } from "@frizz/server/restart-supervisor";
 import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
 import { claimNameIsValid, exportClaimPublicKey, isAnonymousClaimName, normalizeClaimName, pickAnonymousClaimName } from "@frizz/shared/claim";
@@ -567,7 +568,7 @@ export interface TunnelHandle {
 export interface CloudTransport {
   stop: () => void;
   /** Whether it is up right now and since when. Absent for a tunnel: only cloudflared knows that. */
-  link?: () => { connected: boolean; since: number };
+  link?: () => Pick<Required<RemoteLink>, "connected" | "since"> & Pick<RemoteLink, "gaveUp">;
 }
 
 /**
@@ -591,6 +592,8 @@ export async function startRelay(
   const origin = `https://${config.hostname}`;
   // `since` moves only when the answer does, so an outage of a thousand failed retries keeps its start.
   let link = { connected: false, since: Date.now() };
+  // `displaced` is the last word only when the connection stopped for good; otherwise a retry follows it.
+  let gaveUp: true | undefined;
   const moved = (connected: boolean) => {
     if (link.connected !== connected) link = { connected, since: Date.now() };
   };
@@ -605,12 +608,13 @@ export async function startRelay(
     onStatus: (status, detail) => {
       // `displaced` says why; the `disconnected` beside it is what says the connection is down.
       if (status !== "displaced") moved(status === "connected");
+      gaveUp = status === "displaced" || undefined;
       if (status === "connected") onStatus?.(`connected to the Frizz relay for ${config.hostname}`);
       else if (status === "retrying") onStatus?.(`relay: ${detail ?? "reconnecting"}`);
       else if (status === "displaced") (onWarning ?? onStatus)?.(`${config.hostname}: ${detail}`);
     },
   });
-  return { stop: () => connection.stop(), link: () => link };
+  return { stop: () => connection.stop(), link: () => ({ ...link, ...(gaveUp && !link.connected ? { gaveUp } : {}) }) };
 }
 
 /**

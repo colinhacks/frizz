@@ -20,10 +20,12 @@ const STOP_HERE = "stopped where the relay would start";
 let registrar: Server;
 /** What the fake registrar says: a renewal, or a name it had to create again. */
 let answerRenewed = true;
+/** The fake registrar has given the name to another key. */
+let refuseClaims = false;
 before(async () => {
   registrar = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ hostname: RELAY.hostname, leaseExpiresAt: 0, renewed: answerRenewed }));
+    res.writeHead(refuseClaims ? 409 : 200, { "content-type": "application/json" });
+    res.end(JSON.stringify(refuseClaims ? { error: "name-taken" } : { hostname: RELAY.hostname, leaseExpiresAt: 0, renewed: answerRenewed }));
   }).listen(0, "127.0.0.1");
   await once(registrar, "listening");
   process.env.FRIZZ_REGISTRAR = `http://127.0.0.1:${(registrar.address() as { port: number }).port}`;
@@ -328,9 +330,16 @@ test("the board can say whether the relay connection is up, and an outage keeps 
     now = 4_000;
     second.dispatchEvent(new Event("error"));
     assert.deepEqual(read?.(), { hostname: RELAY.hostname, connected: false, since: 3_000 });
+    // The relay gives the name to another key, and the registrar agrees: nothing retries after that.
+    refuseClaims = true;
+    const third = await nextSocket(3);
+    third.dispatchEvent(Object.assign(new Event("close"), { code: 4003 }));
+    while (!read?.()?.gaveUp) await delay(5);
+    assert.deepEqual(read?.(), { hostname: RELAY.hostname, connected: false, since: 3_000, gaveUp: true });
     await remote.apply(null);
     assert.equal(read?.(), undefined);
   } finally {
+    refuseClaims = false;
     remote.stop();
     rmSync(home, { recursive: true, force: true });
   }

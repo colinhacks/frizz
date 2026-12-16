@@ -34,6 +34,7 @@ export async function readRemoteLink(port: number, fetcher: typeof fetch = fetch
       hostname: remote.hostname,
       ...(typeof remote.connected === "boolean" ? { connected: remote.connected } : {}),
       ...(typeof remote.since === "number" ? { since: remote.since } : {}),
+      ...(remote.gaveUp === true ? { gaveUp: true } : {}),
     };
   } catch {
     // A board from before this field, or one mid-restart: the launch says what it can without it.
@@ -47,7 +48,9 @@ export function describeReopened(remote: RemoteLink | undefined, command: string
   const down = remote.connected === false && remote.since !== undefined ? now - remote.since : 0;
   return {
     address: `https://${remote.hostname}/`,
-    ...(down >= OFFLINE_WORTH_SAYING_MS
+    ...(remote.gaveUp
+      ? { warning: `A phone cannot reach this board: the Frizz relay says ${remote.hostname} now belongs to another key, so Frizz stopped reconnecting. Press R in the terminal running Frizz to set up an address again.` }
+      : down >= OFFLINE_WORTH_SAYING_MS
       ? { warning: `A phone cannot reach this board: its connection to ${remote.hostname} has been down for ${downFor(down)}. Frizz keeps retrying, so check this machine's internet connection or VPN.` }
       : {}),
     hint: `reopened the Frizz already running · ${command} link signs in a phone · ${stop}`,

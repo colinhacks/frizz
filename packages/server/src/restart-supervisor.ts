@@ -261,6 +261,8 @@ export interface RemoteLink {
   connected?: boolean
   /** When `connected` last changed, in epoch milliseconds. */
   since?: number
+  /** The relay gave the name to another key, so nothing retries. Absent while the connection is up or retrying. */
+  gaveUp?: true
 }
 
 function responseJson(res: ServerResponse, status: number, value: unknown): void {
