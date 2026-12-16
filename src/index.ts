@@ -1296,7 +1296,7 @@ if (options.link) {
                           servingLastBuild = true;
                           const revision = build.manifest.sourceRevision?.slice(0, 9);
                           logger.error("artifact", `build failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
-                          const notice = `the current source does not build, so this starts the last build that ran${revision ? ` (${revision})` : ""}; fix the source, then update or restart Frizz`;
+                          const notice = `the current source does not build, so this starts the build it last selected${revision ? ` (${revision})` : ""}; fix the source, then update or restart Frizz`;
                           logger.warn("artifact", notice);
                           console.warn(`frizz: ${notice}`);
                         },

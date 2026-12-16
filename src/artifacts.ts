@@ -133,7 +133,7 @@ export interface EnsureStableArtifactOptions {
   /** Each build step as it starts and settles. Not called when an existing artifact is reused. */
   onStep?: (step: ArtifactBuildStep, state: ArtifactBuildStepState) => void;
   /**
-   * Given, a source that fails to build starts the build this workspace last ran instead of throwing,
+   * Given, a source that fails to build starts the build this workspace last selected instead of throwing,
    * and this hears why. For a launch nobody is watching (ensureStableFrizzArtifact).
    */
   onServingLastBuild?: (error: unknown, build: FrizzArtifact) => void;
@@ -1523,7 +1523,7 @@ export function artifactMatchesCurrentSource(
  * candidate when possible, otherwise builds and atomically promotes a complete candidate.
  *
  * The one exception is a source that does not build, on a launch that passes `onServingLastBuild`: it
- * gets the build the workspace last ran. The login service starts a board at every login and after
+ * gets the build the workspace last selected (promoted before its first boot, so not proven to start). The login service starts a board at every login and after
  * every crash, so without it a half-finished merge keeps the board down, for someone who may only have
  * a phone to fix it from. The pointer stays where it is, so the next launch tries the source again.
  */
