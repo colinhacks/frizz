@@ -1578,6 +1578,25 @@ test("an account its helper could not read takes Frizz's own reading; every othe
     now,
   )
   assert.deepEqual([kept.windows, kept.helperAccounts?.accounts[0]?.windows], [[own], [own]], "numbers kept from before a failed read never win by the answer's time")
+  const lapsedBoth = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ ...own, resetsAt: now / 1000 - 3600 }] },
+    { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "error", windows: [{ ...own, usedPercent: 90, resetsAt: now / 1000 - 60 }] }] },
+    undefined,
+    now,
+  )
+  assert.equal(lapsedBoth.windows[0]?.usedPercent, 40, "nor by a later reset, once that has lapsed too")
+  const undatedRow = (readResetsAt: number) => {
+    const card = oneReadingPerAccount(
+      { status: "ok", account: "a@example.com", readAt: now - 60_000, windows: [{ ...own, resetsAt: readResetsAt }] },
+      { helper: "h", active: "a", readAt: now, accounts: [{ id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 10 }] }] },
+      undefined,
+      now,
+    )
+    assert.deepEqual(card.windows, card.helperAccounts?.accounts[0]?.windows, "the gauge and the row draw one reading")
+    return card.windows
+  }
+  assert.deepEqual(undatedRow(now / 1000 - 60), [{ key: "5h", label: "5h", usedPercent: 10 }], "a helper's undated reading takes no lapsed reset of Frizz's")
+  assert.deepEqual(undatedRow(ahead), [{ key: "5h", label: "5h", usedPercent: 10, resetsAt: ahead }], "and keeps one still ahead")
 })
 
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
