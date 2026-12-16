@@ -43,10 +43,22 @@ async function openSheet(page: Awaited<ReturnType<typeof open>>["page"]) {
   await page.waitForSelector("[data-phone-answer-open]")
   await page.tap("[data-phone-answer-open]")
   await page.waitForSelector("[data-answer-sheet]")
+  await sheetSettled(page)
+}
+
+/** The sheet's own animations have finished: a tap during a step's transition can land on the dialog
+ *  rather than the box it aimed at, and the typing after it goes nowhere. */
+async function sheetSettled(page: Awaited<ReturnType<typeof open>>["page"]) {
   await page.waitForFunction(() => {
     const sheet = document.querySelector("[data-answer-sheet]")
     return !!sheet && sheet.getAnimations({ subtree: true }).length === 0
   })
+}
+
+/** Wait for the review step to show and settle, so the note box takes the tap. */
+async function toReview(page: Awaited<ReturnType<typeof open>>["page"]) {
+  await page.waitForSelector("[data-answer-review]")
+  await sheetSettled(page)
 }
 
 test("a prefilled answer sent unchanged from the phone's sheet leaves as the prefill, with the note beside it", {
@@ -63,7 +75,7 @@ test("a prefilled answer sent unchanged from the phone's sheet leaves as the pre
     const right = await page.$$eval("[data-answer-footer] button", (bs) => Math.max(...bs.map((b) => b.getBoundingClientRect().right)))
     assert.ok(right <= 390, `the footer fits the screen (right edge ${right}px)`)
     await page.tap("[data-answer-continue]:not([disabled])")
-    await page.waitForSelector("[data-answer-review]")
+    await toReview(page)
     await page.tap("[data-answer-note]")
     await page.keyboard.type("Push the tags too.")
     await page.tap("[data-answer-send]:not([disabled])")
@@ -86,12 +98,36 @@ test("No answer on a prefilled step leaves the question unanswered and the start
   try {
     await openSheet(page)
     await page.tap("[data-answer-skip]")
-    await page.waitForSelector("[data-answer-review]")
+    await toReview(page)
     assert.equal(await page.$eval("[data-answer-send]", (el) => (el as HTMLButtonElement).disabled), true, "nothing is staged to send")
     // Back on the step, the starting text is still there to fill in, and still no answer.
     await page.tap("[data-answer-change]")
     await page.waitForSelector("[data-answer-text]")
     assert.equal(await page.$eval("[data-answer-text]", (el) => (el as HTMLTextAreaElement).value), PREFILL)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test("a note under questions all left at No answer sends on its own, as the bar would send it", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors, sent } = await open(true)
+  try {
+    await openSheet(page)
+    await page.tap("[data-answer-skip]")
+    await toReview(page)
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("Ask me again after the deploy.")
+    await page.tap("[data-answer-send]:not([disabled])")
+    const rpcs = await sent()
+    assert.equal(rpcs.length, 1, "one request")
+    assert.equal(rpcs[0].rpc, "followUp")
+    assert.equal(rpcs[0].body.message, "Ask me again after the deploy.")
+    // The question rides nothing: it stays open behind the note.
+    assert.equal(rpcs[0].body.answers?.length ?? 0, 0)
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
