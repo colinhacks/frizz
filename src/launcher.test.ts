@@ -485,7 +485,6 @@ test("CLI options default to immutable mode and make source/HMR explicit", () =>
   // The command name is a parameter, so no description may hard-code one. `--foreground` did, and
   // read as advice about a different binary whenever the launcher was invoked under another name.
   assert.doesNotMatch(helpText("frizzctl"), /frizz-dev/);
-  assert.match(helpText("frizzctl"), /--foreground\s+with restart/);
 });
 
 test("help stays readable: one description column, and nothing wider than a terminal", () => {
@@ -3052,6 +3051,9 @@ test("restart parses, and stays in this terminal when a flag the login service w
 
 test("a restart runs from the folder the board is hosted on, not the one it was typed in", () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "frizz-restart-home-")));
+  // An exported XDG root outranks the home given here, and this test writes the machine's record.
+  const roots = SANDBOX_DROPPED_XDG_ROOTS.map((name) => [name, process.env[name]] as const);
+  for (const [name] of roots) delete process.env[name];
   try {
     const cwd = join(home, "elsewhere");
     const hosted = join(home, "board");
@@ -3070,6 +3072,7 @@ test("a restart runs from the folder the board is hosted on, not the one it was 
     publish(join(home, "deleted"));
     assert.equal(restartDirectory(cwd, home), cwd);
   } finally {
+    for (const [name, value] of roots) if (value !== undefined) process.env[name] = value;
     rmSync(home, { recursive: true, force: true });
   }
 });

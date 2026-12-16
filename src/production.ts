@@ -14,7 +14,8 @@ import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
-import { registryServiceProgram, runServiceCommand, startInstalledService, waitForService } from "./service.ts";
+import { restartFrizz } from "./restart.ts";
+import { registryServiceLaunches, registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { awaitRemoteLink, describeReopened, readRemoteLink } from "./reopened.ts";
 import { readCloudConfig } from "./cloud.ts";
@@ -444,34 +445,39 @@ function legacyLanding(): LaunchRoute {
   }
 }
 
-/** What the login service's definition names when it runs this same launcher (service.ts registryServiceProgram). */
-function serviceLaunches(): string {
-  if (globalInstall) return fileURLToPath(import.meta.url);
-  return process.platform === "win32" ? `--yes ${PACKAGE_NAME}` : PRODUCTION_PRINT_LAUNCHER_FLAG;
-}
+/** Why this terminal runs a board the login service was to start (restartFrizz). */
+let restartWarning: string | undefined;
 
-/**
- * Stop all of Frizz and start it again: the launcher and the phone connection it holds, where the board's
- * own Restart replaces only the server. Returns when the board is stopped and this terminal should run it,
- * and exits once the login service has it back up.
- */
+/** `restart` (restartFrizz). Returns when this terminal should run the board, and exits once the login service does. */
 async function restartBoard(here: boolean): Promise<void> {
-  readout?.begin("server", "stopping the running board");
-  const { kind } = await stopRunningBoard(() => readout?.detail("server", "waiting for the running board to stop"));
-  logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
-  // The old launcher gives up the machine-wide record as it exits, a moment after the board's own.
-  // Until then a start, here or from the service, would find it and join a board that is gone.
-  const deadline = Date.now() + 10_000;
-  while (kind === "stopped" && readStableServerOwner().kind !== "idle" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
-  if (here) return;
-  const manager = await startInstalledService(serviceLaunches(), { stateDir: frizzPaths().state });
-  if (!manager) return;
-  readout?.detail("server", "starting from the login service");
-  const running = await waitForService(() => {
-    const machine = readStableServerOwner();
-    return machine.kind === "running" ? machine : undefined;
-  }, `${launcherCommand} status`);
-  await openOrPrint(running.port, true, await resolveLanding(running.port, running.owner.token), manager);
+  const restarted = await restartFrizz({
+    here,
+    launches: registryServiceLaunches(PACKAGE_NAME, PRODUCTION_PRINT_LAUNCHER_FLAG),
+    service: { stateDir: frizzPaths().state },
+    command: launcherCommand,
+    terminal: process.stdout.isTTY === true,
+    stop: async () => {
+      readout?.begin("server", "stopping the running board");
+      const { kind } = await stopRunningBoard(() => readout?.detail("server", "waiting for the running board to stop"));
+      logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
+      // The old launcher gives up the machine-wide record as it exits, a moment after the board's own.
+      // Until then a start, here or from the service, would find it and join a board that is gone.
+      const deadline = Date.now() + 10_000;
+      while (kind === "stopped" && readStableServerOwner().kind !== "idle" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    },
+    onServiceStart: () => readout?.detail("server", "starting from the login service"),
+    find: async () => {
+      const machine = readStableServerOwner();
+      return machine.kind === "running" && (await readFrizzHealth(machine.port)) ? machine : undefined;
+    },
+  });
+  if (restarted.by === "terminal") {
+    restartWarning = restarted.warning;
+    if (restartWarning) logger.warn("launcher", restartWarning);
+    return;
+  }
+  const { port, owner } = restarted.board;
+  await openOrPrint(port, true, await resolveLanding(port, owner.token), restarted.service);
   process.exit(0);
 }
 
@@ -537,6 +543,7 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute, 
   const joined = reused ? describeReopened(await (restarted && readCloudConfig() ? awaitRemoteLink(port) : readRemoteLink(port)), launcherCommand, { restarted }) : undefined;
   const publicAddress = joined ? joined.address : remote?.origin() && `${remote.origin()}/`;
   const warnings: string[] = joined?.warning ? [joined.warning] : [];
+  if (restartWarning) warnings.push(restartWarning);
   if (sandbox) warnings.push(`Sandbox: everything here is throwaway (${sandbox.home}) and is deleted when this terminal closes.`);
   if (sessionNotice && !reused) warnings.push(sessionNotice);
   if (landing.notice) warnings.push(landing.notice);
@@ -689,8 +696,9 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   let launcherNoticeReady = false;
   const shellPackage = typeof (manifest as { name?: unknown }).name === "string" ? (manifest as { name: string }).name : "frizz";
   // A global bin is not replaced by `npx frizz`: the next plain `frizz` is this version again, so it is
-  // told to reinstall instead.
-  const launcherHow = globalInstall ? `stop Frizz, run npm i -g ${shellPackage}@latest and start it again` : "stop Frizz and run npx frizz again";
+  // told to reinstall first. `restart` rather than stopping and starting it, which takes a board off the
+  // login service that runs it.
+  const launcherHow = globalInstall ? `run npm i -g ${shellPackage}@latest, then ${launcherCommand} restart` : `run ${launcherCommand} restart`;
   const announceLauncherUpdate = (): void => {
     if (!launcherNoticeReady || !launcherUpdate || launcherUpdate === launcherAnnounced) return;
     launcherAnnounced = launcherUpdate;

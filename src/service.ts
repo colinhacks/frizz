@@ -114,6 +114,15 @@ export function registryServiceProgram(options: {
 }
 
 /**
+ * What tells a service registryServiceProgram wrote from any other, for findInstalledService: through npx
+ * (each platform's spelling), or a global install's bin. All are the published Frizz, so `npx frizz restart`
+ * starts a service that `frizz install-service` installed, and the other way round, as the next login would.
+ */
+export function registryServiceLaunches(packageName: string, printLauncherFlag: string): string[] {
+  return [printLauncherFlag, `--yes ${packageName} `, join("node_modules", packageName, "dist", "frizz.js")];
+}
+
+/**
  * The node a service can still find after node is upgraded. `process.execPath` is the binary itself, and
  * Homebrew and the version managers keep it in a folder named for its version
  * (`/opt/homebrew/Cellar/node/26.13.1_4/bin/node`), which the next `brew upgrade node` deletes: every
@@ -155,6 +164,12 @@ export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env, platf
   if (!shim) throw new Error(`could not find ${command} on PATH to run as a service`);
   if (platform !== "darwin") return [shim];
   return [stableNodePath(execPath, env), fileURLToPath(new URL("./service-host.mjs", import.meta.url)), shim];
+}
+
+/** The same for sourceServiceProgram. A checkout run without a shim on PATH has no service of its own. */
+export function sourceServiceLaunches(env: NodeJS.ProcessEnv = process.env): string[] {
+  const shim = findOnPath(env.FRIZZ_SOURCE_COMMAND ?? "frizz-dev", env);
+  return shim ? [shim] : [];
 }
 
 /** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. A `--port`
@@ -400,7 +415,7 @@ function writeFile(path: string, content: string): void {
   writeFileSync(path, unicode ? Buffer.from(`\ufeff${content}`, "utf16le") : content);
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" && error.stderr.trim())
     return error.stderr.trim();
   return error instanceof Error ? error.message : String(error);
@@ -410,6 +425,9 @@ function errorText(error: unknown): string {
 export interface ServiceReport {
   lines: string[];
 }
+
+/** launchd kills a job that has not exited 20s after it was asked to (ExitTimeOut, which the agent leaves alone). */
+const LAUNCHD_UNLOAD_MS = 25_000;
 
 export async function installService(
   program: string[],
@@ -428,10 +446,20 @@ export async function installService(
     const path = launchAgentPath(home);
     const domain = `gui/${uid}`;
     // A reinstall replaces the job: unload the old one first, or bootstrap refuses a label already loaded.
-    if (exists(path)) await exec("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`]).catch(() => undefined);
+    const replacing = exists(path) && await exec("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`]).then(() => true, () => false);
     write(path, launchAgentPlist(spec));
     mkdirSync(dirname(spec.logFile), { recursive: true });
-    await exec("launchctl", ["bootstrap", domain, path]);
+    // bootout answers while the old board is still shutting down, and launchd refuses the label until it is gone.
+    const deadline = Date.now() + (replacing ? LAUNCHD_UNLOAD_MS : 0);
+    for (;;) {
+      try {
+        await exec("launchctl", ["bootstrap", domain, path]);
+        break;
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
     return {
       lines: [
         `installed launchd agent ${SERVICE_LABEL} (starts Frizz at login; restarts on crash)`,
@@ -506,64 +534,96 @@ export async function installService(
   throw new Error(`install-service does not support ${platform}; it knows launchd (macOS), systemd (Linux) and Task Scheduler (Windows)`);
 }
 
+/** The login service installed on this machine, as `restart` starts it. */
+export interface InstalledService {
+  /** What runs the board, as the service manager names it. */
+  name: string;
+  /** Start its board, which must be stopped already: a start beside a live one joins it and exits. */
+  start: () => Promise<void>;
+  /** Ask once more, harmlessly, for a manager that can drop a start without saying so. */
+  again?: () => Promise<void>;
+}
+
 /**
- * Start the installed login service's board, for `restart`: every service manager leaves a board that was
- * stopped on purpose down until the next login. Answers what runs it, or undefined when no service is
- * installed, or the one installed runs a different Frizz (`launches` is what this launcher's own names).
- * The board must be stopped already: a start beside a live one joins it and exits.
+ * The installed service, when it runs this launcher (`launches`: registryServiceLaunches,
+ * sourceServiceLaunches). Undefined when none is installed or it runs a different Frizz. `restart` needs
+ * it because every service manager leaves a board that was stopped on purpose down until the next login.
  */
-export async function startInstalledService(launches: string, deps: ServiceDeps): Promise<string | undefined> {
+export function findInstalledService(launches: readonly string[], deps: ServiceDeps): InstalledService | undefined {
   const platform = deps.platform ?? process.platform;
   const home = deps.home ?? homedir();
   const env = deps.env ?? process.env;
   const exec = deps.run ?? run;
   const exists = deps.exists ?? existsSync;
   const read = deps.read ?? readText;
-  const ours = (path: string) => exists(path) && (read(path) ?? "").includes(platform === "darwin" ? xml(launches) : launches);
+  const ours = (path: string): boolean => {
+    const definition = exists(path) ? read(path) ?? "" : "";
+    return launches.some((launch) => definition.includes(platform === "darwin" ? xml(launch) : launch));
+  };
 
   if (platform === "darwin") {
     const path = launchAgentPath(home);
     if (!ours(path)) return undefined;
     const domain = `gui/${deps.uid ?? userInfo().uid}`;
-    // -k because the old launcher may still be on its way out, and a plain kickstart leaves a job that is
-    // still running alone. A job that was never loaded (installed, then booted out) is loaded, which runs it.
-    await exec("launchctl", ["kickstart", "-k", `${domain}/${SERVICE_LABEL}`])
-      .catch(() => exec("launchctl", ["bootstrap", domain, path]));
-    return `launchd agent ${SERVICE_LABEL}`;
+    return {
+      name: `launchd agent ${SERVICE_LABEL}`,
+      // -k because the old launcher may still be on its way out, and a plain kickstart leaves a job that is
+      // still running alone. A job that was never loaded (installed, then booted out) is loaded, which runs it.
+      start: async () => {
+        await exec("launchctl", ["kickstart", "-k", `${domain}/${SERVICE_LABEL}`])
+          .catch(() => exec("launchctl", ["bootstrap", domain, path]));
+      },
+    };
   }
   if (platform === "linux") {
     if (!ours(systemdUnitPath(home, env))) return undefined;
-    await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]);
-    return `systemd user unit ${SYSTEMD_UNIT}`;
+    return {
+      name: `systemd user unit ${SYSTEMD_UNIT}`,
+      start: async () => { await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]); },
+    };
   }
   if (platform === "win32") {
-    const startup = windowsStartupPath(env, home);
-    if (ours(join(deps.stateDir, "service", "frizz-service.vbs"))) {
-      const task = read(windowsTaskNamePath(deps.stateDir))?.trim();
-      if (task) {
-        await exec("schtasks", ["/Run", "/TN", task]);
-        return `scheduled task "${task}"`;
-      }
+    const task = ours(join(deps.stateDir, "service", "frizz-service.vbs")) ? read(windowsTaskNamePath(deps.stateDir))?.trim() : undefined;
+    if (task) {
+      // The task runs until the old launcher's process is gone, a moment after its board is, and a /Run
+      // before then is dropped with a success (MultipleInstancesPolicy IgnoreNew). The same policy makes
+      // asking again safe once the new board is starting.
+      const start = async (): Promise<void> => { await exec("schtasks", ["/Run", "/TN", task]); };
+      return { name: `scheduled task "${task}"`, start, again: start };
     }
+    const startup = windowsStartupPath(env, home);
     if (!ours(startup)) return undefined;
-    (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]);
-    return "Startup folder entry";
+    return {
+      name: "Startup folder entry",
+      start: async () => (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]),
+    };
   }
   return undefined;
 }
 
 /** A cold start may download a server first (npx) or build one, and each keeps its own shorter limits. */
 const SERVICE_START_TIMEOUT_MS = 5 * 60_000;
+const SERVICE_ASK_AGAIN_MS = 2_000;
 
 /** Wait for the board the login service was just told to start. `check` is the command to look with. */
-export async function waitForService<T>(find: () => Promise<T | undefined> | T | undefined, check: string, options: { timeoutMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number } = {}): Promise<T> {
+export async function waitForService<T>(
+  find: () => Promise<T | undefined> | T | undefined,
+  check: string,
+  options: { again?: () => Promise<void>; timeoutMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => number } = {},
+): Promise<T> {
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const deadline = now() + (options.timeoutMs ?? SERVICE_START_TIMEOUT_MS);
+  const timeoutMs = options.timeoutMs ?? SERVICE_START_TIMEOUT_MS;
+  const deadline = now() + timeoutMs;
+  let asked = now();
   for (;;) {
     const found = await find();
     if (found !== undefined) return found;
-    if (now() >= deadline) throw new Error(`the login service did not bring Frizz back within ${Math.round((options.timeoutMs ?? SERVICE_START_TIMEOUT_MS) / 60_000)}m; run ${check} to see where it is`);
+    if (now() >= deadline) throw new Error(`the login service did not bring Frizz back within ${Math.round(timeoutMs / 60_000)}m; run ${check} to see where it is`);
+    if (options.again && now() - asked >= SERVICE_ASK_AGAIN_MS) {
+      asked = now();
+      await options.again().catch(() => undefined);
+    }
     await sleep(500);
   }
 }

@@ -96,12 +96,12 @@ import {
   type ProjectLaunchLease,
   type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
-import { findOnPath } from "@frizz/server/find-on-path";
 import { frizzPaths } from "@frizz/server/frizz-paths";
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
-import { runServiceCommand, sourceServiceProgram, startInstalledService, waitForService } from "./service.ts";
+import { restartFrizz } from "./restart.ts";
+import { runServiceCommand, sourceServiceLaunches, sourceServiceProgram } from "./service.ts";
 
 /** The checklist frizz-dev's update button draws while the build runs, in the order it draws it. */
 const UPDATE_BUILD_STEPS: ReadonlyArray<{ key: ArtifactBuildStep; label: string }> = [
@@ -946,7 +946,7 @@ async function openOrPrint(
   port: number,
   reused: boolean,
   path = "",
-  /** What runs a board this command just restarted (startInstalledService). */
+  /** What runs a board this command just restarted (InstalledService.name). */
   restarted?: string
 ): Promise<void> {
   const url = `http://127.0.0.1:${port}${path}`;
@@ -983,6 +983,7 @@ async function openOrPrint(
   const joined = reused ? describeReopened(await (restarted && readCloudConfig() ? awaitRemoteLink(port) : readRemoteLink(port)), sourceCommand, { restarted }) : undefined;
   const publicAddress = joined ? joined.address : remote?.origin() && `${remote.origin()}/`;
   const warnings: string[] = joined?.warning ? [joined.warning] : [];
+  if (restartWarning) warnings.push(restartWarning);
   if (sandbox) warnings.push(`Sandbox: everything here is throwaway (${sandbox.home}) and is deleted when this terminal closes.`);
   if (sessionNotice && !reused) warnings.push(sessionNotice);
   // Claude Code deletes an idle session's file after `cleanupPeriodDays`, and with it the thread's whole
@@ -1053,25 +1054,33 @@ async function stopWorkspace(control: LaunchControlTarget): Promise<StopProjectL
   });
 }
 
-/**
- * Stop all of Frizz and start it again: the launcher and the phone connection it holds, where the board's
- * own Restart replaces only the server. Returns when the board is stopped and this terminal should run it,
- * and exits once the login service has it back up.
- */
+/** Why this terminal runs a board the login service was to start (restartFrizz). */
+let restartWarning: string | undefined;
+
+/** `restart` (restartFrizz). Returns when this terminal should run the board, and exits once the login service does. */
 async function restartWorkspace(here: boolean): Promise<void> {
-  // Built before anything stops, so a build that fails leaves the board that was running alone.
-  if (!options.dev) await prepareArtifact({ lastBuild: false });
-  readout?.begin("server", "stopping the running board");
-  const { kind } = await stopWorkspace(await controlTarget());
-  logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
-  if (here) return;
-  // A service runs the shim on PATH, so a checkout run without one has no service of its own.
-  const shim = findOnPath(sourceCommand, process.env);
-  const manager = shim && await startInstalledService(shim, { stateDir: frizzPaths().state });
-  if (!manager) return;
-  readout?.detail("server", "starting from the login service");
-  const joined = await waitForService(joinRunningFrizz, `${sourceCommand} status`);
-  await openOrPrint(joined.port, true, slugPath(), manager);
+  const restarted = await restartFrizz({
+    here,
+    launches: sourceServiceLaunches(),
+    service: { stateDir: frizzPaths().state },
+    command: sourceCommand,
+    terminal: process.stdout.isTTY === true,
+    stop: async () => {
+      // Built before anything stops, so a build that fails leaves the board that was running alone.
+      if (!options.dev) await prepareArtifact({ lastBuild: false });
+      readout?.begin("server", "stopping the running board");
+      const { kind } = await stopWorkspace(await controlTarget());
+      logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
+    },
+    onServiceStart: () => readout?.detail("server", "starting from the login service"),
+    find: joinRunningFrizz,
+  });
+  if (restarted.by === "terminal") {
+    restartWarning = restarted.warning;
+    if (restartWarning) logger.warn("launcher", restartWarning);
+    return;
+  }
+  await openOrPrint(restarted.board.port, true, slugPath(), restarted.service);
   process.exit(0);
 }
 
