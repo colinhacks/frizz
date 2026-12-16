@@ -145,16 +145,13 @@ export function oneReadingPerAccount(quota: ProviderQuota, list: AccountList, si
   const owner = quota.status === "ok" && quota.account ? find(quota.account) : undefined
   if (!owner) return { ...quota, helperAccounts: { ...list, active } }
 
-  const current = (w: QuotaWindow) => w.resetsAt === undefined || w.resetsAt * 1000 > now
-  // What a helper that could not read the account still carries is from before. A window of it that has since
-  // reset stays out of the merge, or a reading of Frizz's that names no reset would take that one's and go with it.
-  const rows = owner.state === "error" ? owner.windows.filter(current) : owner.windows
-  const merged = newestOf(rows, list.readAt, quota.windows, quota.readAt, now)
+  const merged = newestOf(owner.windows, list.readAt, quota.windows, quota.readAt, now)
   // `error` is the helper saying it could not read this account. Frizz's own reading just did, so the row
   // draws that rather than "Unreadable" beside a gauge showing the number, as on a machine back online before
   // the helper has read again. The helper's other verdicts are not about reading, and stand. Only Frizz's own
   // windows count, and only those yet to reset: an `ok` row draws every window it carries, so one that has
   // since reset would draw its old number (a spent 5h as a red 0%) beside the live weekly.
+  const current = (w: QuotaWindow) => w.resetsAt === undefined || w.resetsAt * 1000 > now
   const readable = owner.state === "error" && quota.windows.some(current)
   const { detail: _unread, ...known } = owner
   const row: HelperAccount = readable ? { ...known, state: "ok", windows: merged.filter(current) } : { ...owner, windows: merged }
@@ -195,7 +192,15 @@ function newestOf(rows: QuotaWindow[], rowsAt: number | undefined, gauge: QuotaW
   const byKey = new Map(gauge.map((w) => [w.key, w]))
   const out = rows.map((row) => {
     const read = byKey.get(row.key)
-    return read ? taking(row, pick(row, read)) : row
+    if (!read) return row
+    const won = pick(row, read)
+    // A reading that names no reset borrows the other's only while that reset is still ahead: a lapsed one would
+    // date the fresh number to a window that has ended, so the row dropped it and the gauge counted down to the past.
+    if (won === read && over(row)) {
+      const { resetsAt: _lapsed, ...dateless } = row
+      return taking(dateless, read)
+    }
+    return taking(row, won)
   })
   return [...out, ...gauge.filter((w) => !rows.some((row) => row.key === w.key))]
 }

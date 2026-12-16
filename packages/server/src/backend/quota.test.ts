@@ -1563,6 +1563,13 @@ test("an account its helper could not read takes Frizz's own reading; every othe
     now,
   ).helperAccounts?.accounts[0]
   assert.deepEqual(undated, { id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 40 }] }, "a reading with no reset does not take the helper's past one")
+  const gauge = oneReadingPerAccount(
+    { status: "ok", account: "a@example.com", readAt: now, windows: [{ key: "5h", label: "5h", usedPercent: 40 }] },
+    { helper: "h", active: "a", readAt: now - 60_000, accounts: [{ id: "a", label: "a@example.com", state: "ok", windows: [{ key: "5h", label: "5h", usedPercent: 90, resetsAt: now / 1000 - 60 }] }] },
+    undefined,
+    now,
+  )
+  assert.deepEqual(gauge.windows, [{ key: "5h", label: "5h", usedPercent: 40 }], "nor does the gauge, whatever the helper's verdict")
 })
 
 test("codex quota: a live reading names its account, and a new sign-in is read at once rather than served the old one's", { skip: process.platform === "win32" }, () => withCodexStandIn(true, async (home, bin, starts) => {
