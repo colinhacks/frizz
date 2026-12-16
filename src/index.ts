@@ -35,6 +35,7 @@ import {
   readFrizzArtifact,
   readStableArtifact,
   type ArtifactBuildStep,
+  type FrizzArtifact,
 } from "./artifacts.ts";
 import { createSourceUpdateProbe, observeSource, type SourceUpdateProbe } from "./source-update.ts";
 import type { UpdatePrepareProgress } from "@frizz/server/dev-supervisor";
@@ -86,6 +87,7 @@ import {
   tryAcquireProjectLaunchOwner,
   verifyProjectLaunchDelegate,
   type ProjectLaunchLease,
+  type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
@@ -296,6 +298,53 @@ if (process.env.FRIZZ_DEV_CHILD === "1") {
   await new Promise<never>(() => {});
 }
 
+function supervisorEnvironment(target: ProjectLaunchTarget, token: string): NodeJS.ProcessEnv {
+  return projectLaunchEnvironment(
+    {
+      ...process.env,
+      FRIZZ_DIRECT_SUPERVISOR: "1",
+      // Every descendant appends to THIS run's log. That is what lets the control-plane child stay
+      // silent on the terminal without its records being lost.
+      ...logEnvironment(logger, options.debug ? "debug" : "info"),
+      ...(options.debug ? { FRIZZ_DEBUG: "1" } : {}),
+    },
+    target,
+    token
+  );
+}
+
+/**
+ * Replace this launcher with `artifact`'s own, as its supervisor, keeping this pid. The tokenized launch
+ * lease stays in the environment across execve; SQLite and provider-side sessions are project resources
+ * and are never copied or torn down for this handoff. POSIX only: callers check `process.execve`.
+ */
+function execArtifactSupervisor(
+  artifact: FrizzArtifact,
+  port: number,
+  target: ProjectLaunchTarget,
+  token: string,
+  base: NodeJS.ProcessEnv
+): never {
+  const env = projectLaunchEnvironment(
+    {
+      ...base,
+      FRIZZ_DEV_REEXEC: "1",
+      FRIZZ_SOURCE_DIR: sourceLabel(),
+      FRIZZ_STABLE_ARTIFACT: artifact.digest,
+    },
+    target,
+    token
+  );
+  delete env.FRIZZ_DEV_CHILD;
+  delete env.FRIZZ_DEV_PORT;
+  process.execve!(
+    process.execPath,
+    [process.execPath, ...durableReexecArgs({ entry: join(artifact.runtimeDir, "src", "index.js"), port })],
+    env
+  );
+  throw new Error("execve returned");
+}
+
 async function runSupervisor(
   port: number,
   inheritedToken?: string | null,
@@ -309,18 +358,7 @@ async function runSupervisor(
     inheritedToken ?? projectLaunchOwnerTokenFromEnvironment(process.env);
   if (!token) throw new Error("supervisor launch is missing project ownership");
   const launchOwner = adoptProjectLaunchOwner(target, token, "supervisor");
-  const supervisorEnv = projectLaunchEnvironment(
-    {
-      ...process.env,
-      FRIZZ_DIRECT_SUPERVISOR: "1",
-      // Every descendant appends to THIS run's log. That is what lets the control-plane child stay
-      // silent on the terminal without its records being lost.
-      ...logEnvironment(logger, options.debug ? "debug" : "info"),
-      ...(options.debug ? { FRIZZ_DEBUG: "1" } : {}),
-    },
-    target,
-    launchOwner.token
-  );
+  const supervisorEnv = supervisorEnvironment(target, launchOwner.token);
   const selectedArtifact = options.dev
     ? undefined
     : pinnedArtifactDigest ?? process.env.FRIZZ_STABLE_ARTIFACT
@@ -465,9 +503,7 @@ async function runSupervisor(
                 durableReexec: () => {
                   // Update & Restart promotes a complete deployed CLI/runtime, not merely the
                   // child HTTP entry. Replace this owner with that immutable CLI so
-                  // server/supervisor fixes take effect too. The tokenized launch lease stays in
-                  // the environment across execve; SQLite and provider-side sessions are project
-                  // resources and are never copied or torn down for this handoff.
+                  // server/supervisor fixes take effect too.
                   const artifact = readStableArtifact(
                     workspace.stateDir,
                     defaultArtifactRoot()
@@ -477,18 +513,6 @@ async function runSupervisor(
                       "the promoted Frizz artifact is missing or failed verification"
                     );
                   assertArtifactHostCompatible(artifact);
-                  const env = projectLaunchEnvironment(
-                    {
-                      ...supervisorEnv,
-                      FRIZZ_DEV_REEXEC: "1",
-                      FRIZZ_SOURCE_DIR: sourceLabel(),
-                      FRIZZ_STABLE_ARTIFACT: artifact.digest,
-                    },
-                    target,
-                    launchOwner.token
-                  );
-                  delete env.FRIZZ_DEV_CHILD;
-                  delete env.FRIZZ_DEV_PORT;
                   // execve keeps this pid and this terminal, so the successor announces itself below
                   // once its first child is up. Saying it here too covers the window in between, which
                   // is the whole build-and-boot of a new artifact.
@@ -502,17 +526,7 @@ async function runSupervisor(
                   // every handle to it — nothing in the new image knows it exists, and stopping the
                   // board would strand it pointed at a port nobody serves.
                   remote?.stop();
-                  process.execve!(
-                    process.execPath,
-                    [
-                      process.execPath,
-                      ...durableReexecArgs({
-                        entry: join(artifact.runtimeDir, "src", "index.js"),
-                        port,
-                      }),
-                    ],
-                    env
-                  );
+                  execArtifactSupervisor(artifact, port, target, launchOwner.token, supervisorEnv);
                 },
               }
             : {}),
@@ -1251,6 +1265,7 @@ if (options.link) {
   // This preparation is local to the project. Keep it outside the machine-global port/start lock
   // so independent repositories can perform cold source/artifact work concurrently.
   let pinnedArtifact: Awaited<ReturnType<typeof ensureStableFrizzArtifact>> | undefined;
+  let servingLastBuild = false;
   let release: (() => void) | undefined;
   let portReservation: (() => void) | undefined;
   try {
@@ -1278,6 +1293,7 @@ if (options.link) {
                     ? {}
                     : {
                         onServingLastBuild: (error, build) => {
+                          servingLastBuild = true;
                           const revision = build.manifest.sourceRevision?.slice(0, 9);
                           logger.error("artifact", `build failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
                           const notice = `the current source does not build, so this starts the last build that ran${revision ? ` (${revision})` : ""}; fix the source, then update or restart Frizz`;
@@ -1337,6 +1353,16 @@ if (options.link) {
     );
     readout?.begin("server", `starting on port ${port}`);
     logger.info("launcher", `starting the control plane on port ${port}`);
+    // The checkout that did not build can also break the supervisor this launcher imports from it
+    // (dev-supervisor.ts and its imports), so the last build supervises itself with its own launcher,
+    // the handoff Update & Restart makes. Without execve (Windows) it runs in process, as before.
+    if (servingLastBuild && pinnedArtifact && typeof process.execve === "function") {
+      release();
+      release = undefined;
+      portReservation();
+      portReservation = undefined;
+      execArtifactSupervisor(pinnedArtifact, port, target, launchOwner.token, supervisorEnvironment(target, launchOwner.token));
+    }
     const running = runSupervisor(port, launchOwner.token, pinnedArtifact?.digest);
     // Allocation is the only machine-shared step, so the machine-global lock ends HERE — the port
     // reservation above, not this lock, is what keeps `port` ours until the child listens on it.
