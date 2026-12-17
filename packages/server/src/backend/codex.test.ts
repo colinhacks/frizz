@@ -1,7 +1,8 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs"
+import fs, { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from "node:fs"
+import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import {
@@ -1052,6 +1053,41 @@ test("scanForeignRollouts: this project's own human-started rollouts, and nothin
     assert.equal(scanForeignRollouts({ cwds: ["/work/app"], nowMs: NOW, freshMs: 24 * 3600_000, exclude: new Set(), max: 1 }, home).length, 1)
     assert.deepEqual(scanForeignRollouts({ cwds: ["/work/app"], nowMs: NOW, freshMs: 24 * 3600_000, exclude: new Set(), max: 20 }, join(home, "nope")), [])
   } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+// Every project's tailer runs this scan over the ONE machine-wide tree, so a rollout's head has to be
+// read once for the process, not once per project per scan: thirty projects re-reading 256 KB heads every
+// few seconds was 60% of everything the live server allocated (2026-12-17).
+test("scanForeignRollouts: each rollout's line 1 is read once, however many projects scan", () => {
+  const home = mkdtempSync(join(tmpdir(), "codexhome-foreign-once-"))
+  const shard = join(home, "sessions", "2026", "12", "17")
+  mkdirSync(shard, { recursive: true })
+  const NOW = Date.now()
+  const ids = Array.from({ length: 12 }, (_, i) => `${String(i).padStart(8, "0")}-1111-4111-8111-111111111111`)
+  ids.forEach((id, i) => {
+    const line = JSON.stringify({ timestamp: "2026-12-17T11:00:00.000Z", type: "session_meta", payload: { session_id: id, cwd: `/work/p${i % 4}`, thread_source: "user", base_instructions: { text: "x".repeat(40_000) } } })
+    writeFileSync(join(shard, `rollout-2026-12-17T11-00-${String(i).padStart(2, "0")}-${id}.jsonl`), `${line}\n{"type":"event_msg"}\n`)
+  })
+  const opened: string[] = []
+  const real = fs.openSync
+  fs.openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    if (String(args[0]).startsWith(shard)) opened.push(String(args[0]))
+    return real(...args)
+  }) as typeof fs.openSync
+  syncBuiltinESMExports()
+  try {
+    for (let round = 0; round < 3; round++) {
+      for (let project = 0; project < 30; project++) {
+        const found = scanForeignRollouts({ cwds: [`/work/p${project % 4}`], nowMs: NOW, freshMs: 24 * 3600_000, exclude: new Set(), max: 20 }, home)
+        assert.equal(found.length, 3)
+      }
+    }
+    assert.equal(opened.length, ids.length, "each head is opened once across 90 scans")
+  } finally {
+    fs.openSync = real
+    syncBuiltinESMExports()
     rmSync(home, { recursive: true, force: true })
   }
 })

@@ -928,12 +928,18 @@ export function findRolloutsByIds(sessionIds: readonly string[], codexHome = def
 const SESSION_INDEX_MAX_BYTES = 4 * 1024 * 1024
 /** id → the name codex gave that thread, for every entry in the sidecar index. Empty on any fs or
  *  parse surprise — a missing name degrades to the first-user-turn fallback, never to an error. */
+// The last index read, reused while the file is unchanged: every project's foreign scan that finds an
+// outside session asks for it, and it changes only when Codex names a thread.
+let threadNamesMemo: { path: string; size: number; mtimeMs: number; names: Map<string, string> } | undefined
 export function readCodexThreadNames(codexHome = defaultCodexHome()): Map<string, string> {
   const out = new Map<string, string>()
   let raw: string
+  const path = join(codexHome, "session_index.jsonl")
+  let st: { size: number; mtimeMs: number }
   try {
-    const path = join(codexHome, "session_index.jsonl")
-    if (statSync(path).size > SESSION_INDEX_MAX_BYTES) return out
+    st = statSync(path)
+    if (st.size > SESSION_INDEX_MAX_BYTES) return out
+    if (threadNamesMemo && threadNamesMemo.path === path && threadNamesMemo.size === st.size && threadNamesMemo.mtimeMs === st.mtimeMs) return new Map(threadNamesMemo.names)
     raw = readFileSync(path, "utf8")
   } catch {
     return out
@@ -951,6 +957,7 @@ export function readCodexThreadNames(codexHome = defaultCodexHome()): Map<string
       // one malformed line must not cost the whole index
     }
   }
+  threadNamesMemo = { path, size: st.size, mtimeMs: st.mtimeMs, names: new Map(out) }
   return out
 }
 
@@ -985,7 +992,7 @@ export interface ForeignRolloutScan {
 export function scanForeignRollouts(scan: ForeignRolloutScan, codexHome = defaultCodexHome()): { id: string; path: string }[] {
   const wanted = new Set(scan.cwds)
   const out: { id: string; path: string }[] = []
-  for (const r of allRolloutsByMtime(codexHome)) {
+  for (const r of recentRolloutsByMtime(codexHome)) {
     if (out.length >= scan.max) break
     if (scan.nowMs - r.mtimeMs > scan.freshMs) continue
     const id = rolloutIdOf(r.path)
@@ -1038,14 +1045,34 @@ export function parseSessionMeta(line: string): RolloutSessionMeta | undefined {
   }
 }
 
+// LINE 1 IS READ ONCE PER ROLLOUT, FOR THE WHOLE PROCESS. Every project's tailer runs the foreign scan,
+// and Codex keeps one tree for the whole machine, so each scan used to open every fresh rollout on the
+// machine — Frizz's own threads and their children included — and decode a 256 KB head to learn a cwd.
+// Profiled on the live server 2026-12-17 (30 projects, ~60 running Codex threads): 70 GB allocated in ten
+// minutes, 60% of everything the server allocated. Line 1 is the session's `session_meta`, written once
+// when the rollout is created and never rewritten, and a rollout's path ends in its session id, so a
+// complete line 1 is final for that path. A head whose first newline has not landed yet is not cached
+// and is read again on the next scan. Bounded by entries; each holds four short strings.
+const SESSION_META_CACHE_MAX = 8192
+const sessionMetaCache = new Map<string, RolloutSessionMeta | null>()
+
 /** Line 1's `session_meta` payload, reduced to the four fields the foreign scan reads. */
 function readSessionMeta(path: string): RolloutSessionMeta | undefined {
+  const known = sessionMetaCache.get(path)
+  if (known !== undefined) return known ?? undefined
   let fd: number | undefined
   try {
     fd = openSync(path, "r")
     const buf = Buffer.allocUnsafe(FOREIGN_ROLLOUT_HEAD_BYTES)
     const n = readSync(fd, buf, 0, FOREIGN_ROLLOUT_HEAD_BYTES, 0)
-    return parseSessionMeta(buf.toString("utf8", 0, n).split("\n", 1)[0])
+    const nl = buf.subarray(0, n).indexOf(0x0a)
+    // Decode line 1 alone: the rest of the head is the session's first records, which nothing here reads.
+    const meta = parseSessionMeta(buf.toString("utf8", 0, nl === -1 ? n : nl))
+    if (nl !== -1) {
+      if (sessionMetaCache.size >= SESSION_META_CACHE_MAX) sessionMetaCache.delete(sessionMetaCache.keys().next().value!)
+      sessionMetaCache.set(path, meta ?? null)
+    }
+    return meta
   } catch {
     return undefined
   } finally {
@@ -1053,6 +1080,20 @@ function readSessionMeta(path: string): RolloutSessionMeta | undefined {
       try { closeSync(fd) } catch { /* best-effort */ }
     }
   }
+}
+
+// ONE RANKED WALK FOR EVERY PROJECT'S SCAN. The walk stats up to ROLLOUT_SCAN_CAP files, and every
+// project's tailer asks for it every few seconds; they all want the same machine-wide answer, so one walk
+// serves every scan inside this window. Freshness is a 24-hour window, so an answer a second or two old
+// changes nothing it decides. Only the foreign scan reads it: a caller looking for one rollout by id
+// (findRolloutById) still walks afresh, so a just-spawned thread is found on its first look.
+const SHARED_WALK_TTL_MS = 2000
+let sharedWalk: { home: string; at: number; rollouts: readonly { path: string; mtimeMs: number }[] } | undefined
+function recentRolloutsByMtime(codexHome: string, nowMs = Date.now()): readonly { path: string; mtimeMs: number }[] {
+  if (sharedWalk && sharedWalk.home === codexHome && nowMs - sharedWalk.at >= 0 && nowMs - sharedWalk.at < SHARED_WALK_TTL_MS) return sharedWalk.rollouts
+  const rollouts = allRolloutsByMtime(codexHome)
+  sharedWalk = { home: codexHome, at: nowMs, rollouts }
+  return rollouts
 }
 
 export function createCodexBackend(opts: CodexBackendOptions = {}): AgentBackend {
