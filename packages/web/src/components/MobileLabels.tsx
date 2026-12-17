@@ -5,7 +5,7 @@ import { useBackDismiss } from "../lib/backDismiss.ts"
 import { SheetPresence } from "../lib/sheetMotion.tsx"
 import { setLabelFilter, useLabelFilterControl, useLabelStyle } from "../lib/threadLabels.ts"
 import { MobileBottomSheet, SheetPageTitle } from "./MobileBottomSheet.tsx"
-import { PHONE_HEADER_HIT_X, PHONE_HEADER_HIT_Y } from "./PhoneSettingsButton.tsx"
+import { PHONE_HEADER_HIT_SPLIT, PHONE_HEADER_HIT_Y } from "./PhoneSettingsButton.tsx"
 import { editThreadLabel, LabelDotStack, useLabelChoices } from "./ThreadLabels.tsx"
 import { Checkbox } from "./ui/Checkbox.tsx"
 
@@ -123,12 +123,12 @@ export function PhoneLabelFilter() {
         data-phone-label-filter
         data-filtered={filter.length > 0 || undefined}
         onClick={() => setOpen(true)}
-        // A whole target from the glass, as the glass is from the gear (PhoneSettingsButton PHONE_HEADER_HIT_X).
-        // `mr-px` (and the `::before` 1px further right to fill it): on the row's gap alone the tag's ink stood
-        // 27.5px from the glass's, the glass's 28.5px from the gear's (dsf 4, sans, scripts/ink-gaps.mjs,
-        // 2026-12-17). The dots are all ink and the tag's box has air, so the dots would stand 1px nearer the
-        // glass than the tag does, and take that back on their right.
-        className={`relative flex h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 mr-px rounded-full px-[11.5px] text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_X} before:right-[-2px]`}
+        // MEASURED 2026-12-08 (dsf 8, sans, dark and light): `-mr-[8px]` sets the tag's ink 19.6px from the glass's,
+        // as the glass stands from the gear (19.5, the search button's own comment), where the search's `-mr-[9px]`
+        // copied here drew 18.6. The dots are all ink and the tag's box has air, so the dots stood 1px nearer the
+        // glass than the tag did, and take that back on their right. Tag, dots, glass and gear share one ink
+        // center to the 1/8px.
+        className={`relative flex h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 -mr-[8px] rounded-full px-[11.5px] text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[3px]`}
       >
         <Tag size={21} strokeWidth={1.9} />
         {filter.length ? <LabelDotStack names={filter} labelStyle={labelStyle} dot={9} step={7} className="mr-[0.75px]" /> : null}

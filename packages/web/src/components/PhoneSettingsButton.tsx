@@ -16,13 +16,15 @@ import { bootViewFraction } from "./BootProgress.tsx"
 // transparent `::before`, and the 2px to its own edge of the screen.
 export const PHONE_HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
 
-// NEIGHBORING HEADER BUTTONS SIT A WHOLE TARGET APART (2026-12-17). The label tag, the search and the gear
-// drew their 44px circles 37-38px apart on negative margins (2026-12-08), so their ink sat 19.5px apart as
-// the ‹ and the project's mark do, and each pair of targets shared 6-7px: a thumb aimed at the glass's right
-// side opened Settings. On a phone the target outranks the ink rhythm, so no header button takes a negative
-// margin. The row's 2px gap sets the circles 46px apart, and each button's `::before` reaches 1px past
-// its sides (this class) so the gap between two of them is no dead strip.
-export const PHONE_HEADER_HIT_X = "before:-inset-x-px"
+// NEIGHBORING HEADER BUTTONS SPLIT THE TARGET THEY SHARE AT THE MIDDLE (2026-12-17). The label tag, the
+// search and the gear draw their 44px circles 37-38px apart on negative margins, so their ink stands 19.5px
+// apart as the ‹ and the project's mark do (MobileBoard's search comment). Each pair of circles overlaps by
+// 6-7px, and the later button, drawn on top, took all of it, so a tap 4px nearer the glass than the gear
+// opened Settings. So the button's own box takes no taps (this class) and its `::before` is the whole target,
+// inset by half the overlap on each side it shares: tag | search 3 / 3, search | gear 3.5 / 3.5. Each seam
+// then sits at the midpoint between the two icons' ink (measured at 390px, Chromium and WebKit), and the ink
+// rhythm is untouched. The Projects page's gear has no neighbor; its 3.5px inset there leaves only the title.
+export const PHONE_HEADER_HIT_SPLIT = "pointer-events-none before:pointer-events-auto"
 
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
 // 2026-10-08): lucide's six-tooth Settings at 21px paints 17.4 × 19.1px, and its upper-right teeth sit
@@ -86,7 +88,7 @@ export function PhoneSettingsButton() {
       aria-label={preparing ? `Settings, ${preparing.title}` : busy ? "Settings, updating" : updateBadge ? "Settings, update available" : "Settings"}
       data-mobile-settings
       onClick={() => (store.showSettings = true)}
-      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-1px] before:right-[-2px]`}
+      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-[3.5px] before:right-[-2px]`}
     >
       <SettingsIcon size={21} strokeWidth={1.9} />
       {preparing || busy ? (
