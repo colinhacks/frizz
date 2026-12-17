@@ -196,9 +196,11 @@ const GOAL = {
     "DELIVERED, so you can never be handed a backlog at once.\n\n" +
     "STOP IT when the work it drives is done (`frizzctl goal stop`) — one left armed on a finished thread " +
     "wakes it forever. The human sees it in the thread footer and can edit or switch it off there. " +
-    "Signing off with a ```done fence stops it too, every trigger at once — but only when the work is " +
-    "genuinely finished, because that files the thread away and a thread nobody is watching does not " +
-    "restart itself.\n\n" +
+    "Signing off done (the ```done fence or `frizzctl done`) holds the stop-hook and heartbeat triggers " +
+    "until the human next types — but sign off done only when the work is genuinely finished, because " +
+    "that files the thread away and a thread nobody is watching does not restart itself. The " +
+    "post-compaction trigger stays armed through a done: a compaction is not the question a done " +
+    "answers, so a standing thread keeps its re-grounding prompt.\n\n" +
     "You can arm YOUR OWN thread (omit `--thread`), or — when the human asked you to manage other threads — " +
     "another thread on this board or any other open project (`--thread <slug> [--project <project>]`).",
   inputSchema: {
