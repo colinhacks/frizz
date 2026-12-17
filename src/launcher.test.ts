@@ -27,8 +27,9 @@ import {
   registerProjectLaunchDelegate,
   type ProcessPlatformAdapter,
   type ProjectLaunchTarget,
+  currentProcessGeneration,
 } from "../packages/server/src/project-launch.ts";
-import { frizzPaths, launchHostDir, projectStateDir } from "@frizz/server/frizz-paths";
+import { frizzPaths, launchHostDir, projectStateDir, serverAddressPathForStateDir } from "@frizz/server/frizz-paths";
 import {
   acquireGlobalLaunchLock,
   allocatePort,
@@ -60,6 +61,8 @@ import {
   sourceWorkspaceDir,
   resolveLaunchControlTarget,
   stopProjectLaunch,
+  restartDirectory,
+  restartPort,
   supervisorNeedsAttention,
   workspaceLaunchTarget,
   type Workspace,
@@ -470,7 +473,6 @@ test("CLI options default to immutable mode and make source/HMR explicit", () =>
     assert.throws(() => parseCliArgs(argv), /was retired .* press R in its terminal/, argv.join(" "));
   }
   assert.throws(() => parseCliArgs(["--mystery"]), /unknown option/);
-  assert.match(helpText(), /always runs in the foreground/);
   assert.match(helpText(), /default browser/);
   assert.match(helpText(), /--debug\s+stream the full event feed/);
   // --app still parses (above) but is legacy, so the help no longer advertises it.
@@ -484,7 +486,6 @@ test("CLI options default to immutable mode and make source/HMR explicit", () =>
   // The command name is a parameter, so no description may hard-code one. `--foreground` did, and
   // read as advice about a different binary whenever the launcher was invoked under another name.
   assert.doesNotMatch(helpText("frizzctl"), /frizz-dev/);
-  assert.match(helpText("frizzctl"), /--foreground\s+accepted for compatibility; frizzctl/);
 });
 
 test("help stays readable: one description column, and nothing wider than a terminal", () => {
@@ -3037,6 +3038,69 @@ test("stopProjectLaunch waits as long as the board's own stop may take, and says
     assert.equal(slow, 1);
   } finally {
     fixture.dispose();
+  }
+});
+
+test("restart parses, and stays in this terminal when a flag the login service would drop asks for it", () => {
+  assert.deepEqual(parseCliArgs(["restart"]).restart, { here: false, foreground: false });
+  assert.equal("restart" in parseCliArgs([]), false);
+  assert.deepEqual(parseCliArgs(["restart", "--foreground"]).restart, { here: true, foreground: true });
+  for (const argv of [["--dev"], ["--debug"], ["--port", "5123"]])
+    assert.deepEqual(parseCliArgs(["restart", ...argv]).restart, { here: true, foreground: false }, argv.join(" "));
+  assert.equal(parseCliArgs(["restart"]).noApp, true, "the open tabs reconnect, so it opens none");
+  assert.equal(parseCliArgs(["restart", "--app"]).noApp, false);
+  assert.throws(() => parseCliArgs(["restart", "--sandbox"]), /without --sandbox/);
+  assert.throws(() => parseCliArgs(["restart", "stop"]), /one command at a time/);
+});
+
+test("a restart keeps the board's port, and refuses a taken --port while the board still runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-restart-port-"));
+  const held = createServer();
+  try {
+    await new Promise<void>((done) => held.listen(0, "127.0.0.1", done));
+    const taken = (held.address() as { port: number }).port;
+    const target: ProjectLaunchTarget = { projectId: randomUUID(), projectDir: dir, stateDir: dir };
+    const control = { target, stateDir: dir, host: true };
+    assert.equal(await restartPort(control, undefined), undefined, "no board is running");
+    await assert.rejects(restartPort(control, taken));
+    // The board's own port is taken, by the board.
+    writeFileSync(join(dir, "dev-supervisor.lock"), JSON.stringify({ ...currentProcessGeneration(), projectId: target.projectId, projectDir: dir, port: taken, state: "ready" }));
+    assert.equal(await restartPort(control, taken), taken);
+
+    const options = { available: async () => true, reserve: () => () => {} };
+    assert.equal((await allocatePort(undefined, 4919, { ...options, keep: 4000 })).port, 4000);
+    assert.notEqual((await allocatePort(undefined, 4919, { ...options, available: async (port) => port !== 4000, keep: 4000 })).port, 4000, "another program took it meanwhile");
+  } finally {
+    held.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a restart runs from the folder the board is hosted on, not the one it was typed in", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "frizz-restart-home-")));
+  // An exported XDG root outranks the home given here, and this test writes the machine's record.
+  const roots = SANDBOX_DROPPED_XDG_ROOTS.map((name) => [name, process.env[name]] as const);
+  for (const [name] of roots) delete process.env[name];
+  try {
+    const cwd = join(home, "elsewhere");
+    const hosted = join(home, "board");
+    mkdirSync(hosted);
+    assert.equal(restartDirectory(cwd, home), cwd, "no board is running");
+    const record = serverAddressPathForStateDir(projectStateDir("any", home));
+    mkdirSync(dirname(record), { recursive: true });
+    const publish = (projectDir: string) => writeFileSync(record, JSON.stringify({ ...currentProcessGeneration(), projectId: randomUUID(), projectDir, port: 5091, bootId: "boot" }));
+    publish(hosted);
+    assert.equal(restartDirectory(cwd, home), hosted);
+    // Frizz's own folder is not a place to launch from: $HOME lands back on it.
+    const own = launchHostDir(home);
+    mkdirSync(own, { recursive: true });
+    publish(realpathSync(own));
+    assert.equal(restartDirectory(cwd, home), home);
+    publish(join(home, "deleted"));
+    assert.equal(restartDirectory(cwd, home), cwd);
+  } finally {
+    for (const [name, value] of roots) if (value !== undefined) process.env[name] = value;
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

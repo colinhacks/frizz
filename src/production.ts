@@ -14,11 +14,14 @@ import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
-import { registryServiceProgram, runServiceCommand } from "./service.ts";
+import { restartFrizz } from "./restart.ts";
+import { registryServiceLaunches, registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
-import { describeReopened, readRemoteLink } from "./reopened.ts";
+import { awaitRemoteLink, describeReopened, readRemoteLink } from "./reopened.ts";
+import { readCloudConfig } from "./cloud.ts";
 import { remoteReachedLine } from "./remote-pane.ts";
 import { createRemoteMenu } from "./remote-menu.ts";
+import { frizzPaths } from "@frizz/server/frizz-paths";
 import { LOOPBACK_BIND_HOST } from "@frizz/server/local-origin";
 import { noticeOnlyReadout, Readout, renderSupervisorActivity, tildePath } from "./readout.ts";
 import {
@@ -50,6 +53,8 @@ import {
   runningFrizzStatus,
   STOP_SLOW_MESSAGE,
   stopProjectLaunch,
+  restartPort,
+  type LaunchControlTarget,
   waitForWorkspace,
   workspaceFromLaunchTarget,
   workspaceLaunchTarget,
@@ -141,6 +146,9 @@ Commands:
   status                 report the running board (address, pid, version) and whether this
                          machine stays reachable from a phone once you leave it
   stop                   stop the running board (running agents keep going)
+  restart                stop and start all of Frizz, phone connection included; runs it from the
+                         login service when one is installed, or in this terminal (--foreground
+                         always does)
   link                   print a fresh single-use access link for the running board
   sessions               list the devices signed in to the running board
   sign-out <id|all>      sign one device out, or every one of them
@@ -263,6 +271,14 @@ function controlPorts(): number[] {
   const machine = readStableServerOwner();
   return [...new Set([...(machine.kind === "running" ? [machine.port] : []), DEFAULT_PORT, fallbackPort(DEFAULT_PORT)])];
 }
+/**
+ * One server, every project, so there is one board to stop and the folder this was typed in does not
+ * choose it. Its record is under Frizz's own folder — or, for a board an older launcher is still running,
+ * under the project that launcher started it on, which its ports name.
+ */
+async function runningBoard(): Promise<LaunchControlTarget> {
+  return await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
+}
 if (options.stop) {
   // The farewell after a detached update has said "stop it with frizz --stop" since 0.12.10, and
   // `--help` never listed it, because nothing here handled it: the flag fell through to the join
@@ -270,11 +286,8 @@ if (options.stop) {
   // finding 2). The protocol is the dev launcher's (src/index.ts stopWorkspace): token-bound HTTP
   // stop, then reap only a provably stale owner — never a signal to a pid that might be recycled.
   try {
-    // One server, every project, so there is one board to stop and the folder this was typed in does
-    // not choose it. Its record is under Frizz's own folder — or, for a board an older launcher is
-    // still running, under the project that launcher started it on, which its ports name.
-    const control = await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
-    const result = await stopProjectLaunch({ stateDir: control.stateDir, target: control.target, onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`) });
+    const { stateDir, target } = await runningBoard();
+    const result = await stopProjectLaunch({ stateDir, target, onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`) });
     console.log(
       result.kind !== "stopped"
         ? "Frizz is not running"
@@ -288,7 +301,7 @@ if (options.stop) {
   } catch (error) { fail(error); }
 }
 if (options.status) {
-  const control = await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: workspaceLaunchTarget(workspace), ports: controlPorts() });
+  const control = await runningBoard();
   const running = await runningFrizzStatus({ stateDir: control.stateDir, target: control.target });
   if (!running) {
     console.log("Frizz is not running");
@@ -431,6 +444,46 @@ function legacyLanding(): LaunchRoute {
   }
 }
 
+/** Why this terminal runs a board the login service was to start (restartFrizz). */
+let restartWarning: string | undefined;
+/** The port of the board a restart stopped, which this terminal's takes again (restartPort). */
+let restartedPort: number | undefined;
+
+/** `restart` (restartFrizz). Returns when this terminal should run the board, and exits once the login service does. */
+async function restartBoard(asked: NonNullable<CliOptions["restart"]>): Promise<void> {
+  const restarted = await restartFrizz({
+    ...asked,
+    launches: registryServiceLaunches(PACKAGE_NAME, PRODUCTION_PRINT_LAUNCHER_FLAG),
+    service: { stateDir: frizzPaths().state },
+    command: launcherCommand,
+    terminal: process.stdout.isTTY === true,
+    stop: async () => {
+      const { stateDir, target, host } = await runningBoard();
+      restartedPort = await restartPort({ stateDir, target, host }, options.port);
+      readout?.begin("server", "stopping the running board");
+      const { kind } = await stopProjectLaunch({ stateDir, target, onSlow: () => readout?.detail("server", "waiting for the running board to stop") });
+      logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
+      // The old launcher gives up the machine-wide record as it exits, a moment after the board's own.
+      // Until then a start, here or from the service, would find it and join a board that is gone.
+      const deadline = Date.now() + 10_000;
+      while (kind === "stopped" && readStableServerOwner().kind !== "idle" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+    },
+    onServiceStart: () => readout?.detail("server", "starting from the login service"),
+    find: async () => {
+      const machine = readStableServerOwner();
+      return machine.kind === "running" && (await readFrizzHealth(machine.port)) ? machine : undefined;
+    },
+  });
+  if (restarted.by === "terminal") {
+    restartWarning = restarted.warning;
+    if (restartWarning) logger.warn("launcher", restartWarning);
+    return;
+  }
+  const { port, owner } = restarted.board;
+  await openOrPrint(port, true, await resolveLanding(port, owner.token), restarted.service);
+  process.exit(0);
+}
+
 /** Where this launch lands: the running server's answer, or the frozen rules when it has none. */
 async function resolveLanding(port: number, ownerToken: string | undefined): Promise<LaunchRoute> {
   const answered = ownerToken ? await askLaunchRoute(port, ownerToken, launchDir, { sandbox: sandbox !== null, command: launcherCommand }) : undefined;
@@ -465,10 +518,10 @@ async function joinPreSplitFrizz(): Promise<number | undefined> {
  * It printed the URL and stopped there from the day this file was written, so `npx frizz` never
  * opened anything while `frizz-dev` always did — the whole divergence the operator hit.
  */
-async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute): Promise<void> {
+async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute, restarted?: string): Promise<void> {
   const url = `http://127.0.0.1:${port}${landing.path}`;
-  logger.info("launcher", `${reused ? "reusing" : "started"} Frizz at ${url}`);
-  readout?.settle("server", "done", reused ? `already running on port ${port}` : `port ${port}`);
+  logger.info("launcher", `${restarted ? "restarted" : reused ? "reusing" : "started"} Frizz at ${url}`);
+  readout?.settle("server", "done", reused && !restarted ? `already running on port ${port}` : `port ${port}`);
   let browser: string | undefined;
   if (!options.noApp) {
     readout?.begin("browser", options.appMode ? "requesting app window" : "requesting default browser");
@@ -490,9 +543,10 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute):
     readout?.settle("browser", "done", url);
   }
   // A reuse did not choose how this server is reached, so it asks the server rather than claim anything.
-  const joined = reused ? describeReopened(await readRemoteLink(port), launcherCommand) : undefined;
+  const joined = reused ? describeReopened(await (restarted && readCloudConfig() ? awaitRemoteLink(port) : readRemoteLink(port)), launcherCommand, { restarted }) : undefined;
   const publicAddress = joined ? joined.address : remote?.origin() && `${remote.origin()}/`;
   const warnings: string[] = joined?.warning ? [joined.warning] : [];
+  if (restartWarning) warnings.push(restartWarning);
   if (sandbox) warnings.push(`Sandbox: everything here is throwaway (${sandbox.home}) and is deleted when this terminal closes.`);
   if (sessionNotice && !reused) warnings.push(sessionNotice);
   if (landing.notice) warnings.push(landing.notice);
@@ -500,7 +554,7 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute):
   // line ships in a server release. A server from before `notices` sends none, and the launch says less.
   warnings.push(...(landing.notices ?? []));
   if (!readout) {
-    console.log(`${reused ? "reusing" : "started"} Frizz${landing.project ? ` for ${landing.project.dir}` : ""}`);
+    console.log(`${restarted ? "restarted" : reused ? "reusing" : "started"} Frizz${landing.project ? ` for ${landing.project.dir}` : ""}`);
     console.log(url);
     if (publicAddress) console.log(publicAddress);
     for (const warning of warnings) console.log(warning);
@@ -525,7 +579,7 @@ async function openOrPrint(port: number, reused: boolean, landing: LaunchRoute):
           ? "press L for a sign-in link · R to change how this board is reached · ctrl-c to stop"
           : "press R to reach this board from a phone or another machine · ctrl-c to stop",
     {
-      ...(reused ? { status: `already running on port ${port}` } : {}),
+      ...(restarted ? { status: `restarted on port ${port}` } : reused ? { status: `already running on port ${port}` } : {}),
       ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
     },
   );
@@ -644,9 +698,11 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   let launcherAnnounced: string | undefined;
   let launcherNoticeReady = false;
   const shellPackage = typeof (manifest as { name?: unknown }).name === "string" ? (manifest as { name: string }).name : "frizz";
-  // A global bin is not replaced by `npx frizz`: the next plain `frizz` is this version again, so it is
-  // told to reinstall instead.
-  const launcherHow = globalInstall ? `stop Frizz, run npm i -g ${shellPackage}@latest and start it again` : "stop Frizz and run npx frizz again";
+  // What gets it, for the terminal and the page both. A global bin is not replaced by `npx frizz`: the
+  // next plain `frizz` is this version again, so it is reinstalled first. `restart` rather than stopping
+  // and starting it, which takes a board off the login service that runs it.
+  const launcherUpdateCommands = [...(globalInstall ? [`npm i -g ${shellPackage}@latest`] : []), `${launcherCommand} restart`];
+  const launcherHow = `run ${launcherUpdateCommands.join(", then ")}`;
   const announceLauncherUpdate = (): void => {
     if (!launcherNoticeReady || !launcherUpdate || launcherUpdate === launcherAnnounced) return;
     launcherAnnounced = launcherUpdate;
@@ -760,6 +816,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     version: () => active.version,
     launcherVersion: PACKAGE_VERSION,
     launcherGlobalInstall: globalInstall,
+    launcherUpdateCommands,
     updateVersion: () => updateVersion,
     checkForUpdate,
     updateCheckedAt: () => updateCheckedAt,
@@ -970,6 +1027,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
 }
 
 try {
+  if (options.restart) await restartBoard(options.restart);
   // Hold this across downloads, child handoffs and recovery. A 503 from the application is never
   // permission to start a second scheduler, and a custom port is just as discoverable as the default.
   const globalClaim = acquireStableServerOwner();
@@ -1002,7 +1060,7 @@ try {
   let release: (() => void) | undefined = await acquireGlobalLaunchLock();
   let portReservation: (() => void) | undefined;
   try {
-    const allocation = await allocatePort(options.port, readPreferredPort(workspace.stateDir), { host: LOOPBACK_BIND_HOST });
+    const allocation = await allocatePort(options.port, readPreferredPort(workspace.stateDir), { host: LOOPBACK_BIND_HOST, keep: restartedPort });
     const port = allocation.port;
     portReservation = allocation.release;
     // The supervisor owns the rest of this process's life (runSupervisor never returns), so start it

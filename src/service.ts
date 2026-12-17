@@ -114,6 +114,15 @@ export function registryServiceProgram(options: {
 }
 
 /**
+ * What tells a service registryServiceProgram wrote from any other, for findInstalledService: through npx
+ * (each platform's spelling), or a global install's bin. All are the published Frizz, so `npx frizz restart`
+ * starts a service that `frizz install-service` installed, and the other way round, as the next login would.
+ */
+export function registryServiceLaunches(packageName: string, printLauncherFlag: string): string[] {
+  return [printLauncherFlag, `--yes ${packageName} `, join("node_modules", packageName, "dist", "frizz.js")];
+}
+
+/**
  * The node a service can still find after node is upgraded. `process.execPath` is the binary itself, and
  * Homebrew and the version managers keep it in a folder named for its version
  * (`/opt/homebrew/Cellar/node/26.13.1_4/bin/node`), which the next `brew upgrade node` deletes: every
@@ -155,6 +164,12 @@ export function sourceServiceProgram(env: NodeJS.ProcessEnv = process.env, platf
   if (!shim) throw new Error(`could not find ${command} on PATH to run as a service`);
   if (platform !== "darwin") return [shim];
   return [stableNodePath(execPath, env), fileURLToPath(new URL("./service-host.mjs", import.meta.url)), shim];
+}
+
+/** The same for sourceServiceProgram. A checkout run without a shim on PATH has no service of its own. */
+export function sourceServiceLaunches(env: NodeJS.ProcessEnv = process.env): string[] {
+  const shim = findOnPath(env.FRIZZ_SOURCE_COMMAND ?? "frizz-dev", env);
+  return shim ? [shim] : [];
 }
 
 /** Run `--install-service` or `--uninstall-service` and print what happened. Never returns. A `--port`
@@ -358,7 +373,8 @@ export function windowsTaskXml(scriptPath: string, userId: string): string {
 }
 
 function readText(path: string): string | undefined {
-  try { return readFileSync(path, "utf8"); } catch { return undefined; }
+  // What writeFile wrote: UTF-16LE with a byte-order mark for Windows' own formats, UTF-8 for the rest.
+  try { return readFileSync(path, /\.(?:vbs|xml)$/u.test(path) ? "utf16le" : "utf8"); } catch { return undefined; }
 }
 
 /** Start a program and leave it running, for the first launch of a Startup-folder entry. */
@@ -399,7 +415,7 @@ function writeFile(path: string, content: string): void {
   writeFileSync(path, unicode ? Buffer.from(`\ufeff${content}`, "utf16le") : content);
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string" && error.stderr.trim())
     return error.stderr.trim();
   return error instanceof Error ? error.message : String(error);
@@ -409,6 +425,9 @@ function errorText(error: unknown): string {
 export interface ServiceReport {
   lines: string[];
 }
+
+/** launchd kills a job that has not exited 20s after it was asked to (ExitTimeOut, which the agent leaves alone). */
+const LAUNCHD_UNLOAD_MS = 25_000;
 
 export async function installService(
   program: string[],
@@ -427,10 +446,20 @@ export async function installService(
     const path = launchAgentPath(home);
     const domain = `gui/${uid}`;
     // A reinstall replaces the job: unload the old one first, or bootstrap refuses a label already loaded.
-    if (exists(path)) await exec("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`]).catch(() => undefined);
+    const replacing = exists(path) && await exec("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`]).then(() => true, () => false);
     write(path, launchAgentPlist(spec));
     mkdirSync(dirname(spec.logFile), { recursive: true });
-    await exec("launchctl", ["bootstrap", domain, path]);
+    // bootout answers while the old board is still shutting down, and launchd refuses the label until it is gone.
+    const deadline = Date.now() + (replacing ? LAUNCHD_UNLOAD_MS : 0);
+    for (;;) {
+      try {
+        await exec("launchctl", ["bootstrap", domain, path]);
+        break;
+      } catch (error) {
+        if (Date.now() >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
     return {
       lines: [
         `installed launchd agent ${SERVICE_LABEL} (starts Frizz at login; restarts on crash)`,
@@ -503,6 +532,118 @@ export async function installService(
   }
 
   throw new Error(`install-service does not support ${platform}; it knows launchd (macOS), systemd (Linux) and Task Scheduler (Windows)`);
+}
+
+/** The login service installed on this machine, as `restart` starts it. */
+export interface InstalledService {
+  /** What runs the board, as the service manager names it. */
+  name: string;
+  /** Ask the manager something that changes nothing. It rejects when this shell cannot reach the manager. */
+  reach: () => Promise<void>;
+  /** Start its board, which must be stopped already: a start beside a live one joins it and exits. */
+  start: () => Promise<void>;
+  /** Ask once more, harmlessly, for a manager that can drop a start without saying so. */
+  again?: () => Promise<void>;
+}
+
+/**
+ * The installed service, when it runs this launcher (`launches`: registryServiceLaunches,
+ * sourceServiceLaunches). Undefined when none is installed or it runs a different Frizz. `restart` needs
+ * it because every service manager leaves a board that was stopped on purpose down until the next login.
+ */
+export function findInstalledService(launches: readonly string[], deps: ServiceDeps): InstalledService | undefined {
+  const platform = deps.platform ?? process.platform;
+  const home = deps.home ?? homedir();
+  const env = deps.env ?? process.env;
+  const exec = deps.run ?? run;
+  const exists = deps.exists ?? existsSync;
+  const read = deps.read ?? readText;
+  const ours = (path: string): boolean => {
+    const definition = exists(path) ? read(path) ?? "" : "";
+    return launches.some((launch) => definition.includes(platform === "darwin" ? xml(launch) : launch));
+  };
+
+  if (platform === "darwin") {
+    const path = launchAgentPath(home);
+    if (!ours(path)) return undefined;
+    const domain = `gui/${deps.uid ?? userInfo().uid}`;
+    return {
+      name: `launchd agent ${SERVICE_LABEL}`,
+      // The session itself, not the agent: one that is installed and not loaded can still be started.
+      reach: async () => { await exec("launchctl", ["print-disabled", domain]); },
+      // -k because the old launcher may still be on its way out, and a plain kickstart leaves a job that is
+      // still running alone. A job that was never loaded (installed, then booted out) is loaded, which runs it.
+      start: async () => {
+        await exec("launchctl", ["kickstart", "-k", `${domain}/${SERVICE_LABEL}`])
+          .catch(() => exec("launchctl", ["bootstrap", domain, path]));
+      },
+    };
+  }
+  if (platform === "linux") {
+    if (!ours(systemdUnitPath(home, env))) return undefined;
+    return {
+      name: `systemd user unit ${SYSTEMD_UNIT}`,
+      reach: async () => { await exec("systemctl", ["--user", "show", "--property=LoadState", SYSTEMD_UNIT]); },
+      start: async () => { await exec("systemctl", ["--user", "restart", SYSTEMD_UNIT]); },
+    };
+  }
+  if (platform === "win32") {
+    const task = ours(join(deps.stateDir, "service", "frizz-service.vbs")) ? read(windowsTaskNamePath(deps.stateDir))?.trim() : undefined;
+    if (task) {
+      // The task runs until the old launcher's process is gone, a moment after its board is, and a /Run
+      // before then is dropped with a success (MultipleInstancesPolicy IgnoreNew). The same policy makes
+      // asking again safe once the new board is starting.
+      const start = async (): Promise<void> => { await exec("schtasks", ["/Run", "/TN", task]); };
+      return {
+        name: `scheduled task "${task}"`,
+        reach: async () => { await exec("schtasks", ["/Query", "/TN", task]); },
+        start,
+        again: start,
+      };
+    }
+    const startup = windowsStartupPath(env, home);
+    if (!ours(startup)) return undefined;
+    return {
+      name: "Startup folder entry",
+      reach: async () => {},
+      start: async () => (deps.launch ?? launch)("wscript.exe", ["//B", "//Nologo", startup]),
+    };
+  }
+  return undefined;
+}
+
+/** A cold start may download a server first (npx) or build one, and each keeps its own shorter limits. */
+const SERVICE_START_TIMEOUT_MS = 5 * 60_000;
+const SERVICE_ASK_AGAIN_MS = 2_000;
+
+export interface ServiceWait {
+  /** InstalledService.again. */
+  again?: () => Promise<void>;
+  timeoutMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/**
+ * Wait for the board the login service was just told to start. A manager reports a start it made, not one
+ * that worked: systemd answers 0 for a program that is gone, and launchd retries a crash for ever.
+ */
+export async function waitForService<T>(find: () => Promise<T | undefined> | T | undefined, options: ServiceWait = {}): Promise<T> {
+  const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const timeoutMs = options.timeoutMs ?? SERVICE_START_TIMEOUT_MS;
+  const deadline = now() + timeoutMs;
+  let asked = now();
+  for (;;) {
+    const found = await find();
+    if (found !== undefined) return found;
+    if (now() >= deadline) throw new Error(`no answer within ${Math.round(timeoutMs / 60_000)}m`);
+    if (options.again && now() - asked >= SERVICE_ASK_AGAIN_MS) {
+      asked = now();
+      await options.again().catch(() => undefined);
+    }
+    await sleep(500);
+  }
 }
 
 export async function uninstallService(deps: ServiceDeps): Promise<ServiceReport> {
