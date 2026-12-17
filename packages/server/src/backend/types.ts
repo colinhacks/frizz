@@ -757,12 +757,13 @@ export function codexContextWindowConfig(settings: { codexContextWindow?: number
 // The prompt-cache tier a Claude worker writes to, from Settings. Claude Code reads
 // CLAUDE_CODE_PROMPT_CACHE_TTL as "5m" or "1h"; unset, it picks 1h on a subscription within its usage
 // limits (the CLI's own help text for the variable, 2.1.259). The tiers differ in the WRITE price: a
-// 1h entry bills at 2x the input rate, a 5m entry at 1.25x. Measured 2026-09-03 across every worker:
-// cache writes were 51% of the day's spend, all on the 1h tier, while the per-session entries were
-// invalidated every 15–30 minutes by something outside the session (every active session in every
-// project lost its entry within the same minute, 61 times in one morning) — the hour of warmth was
-// paid for and rarely delivered. "auto" (or anything unrecognised) passes nothing, so the CLI keeps
-// its own choice. Composed into the environment of every fresh daemon fork beside the compaction
+// 1h entry bills at 2x the input rate, a 5m entry at 1.25x. THE HOUR IS THE CHEAPER TIER, measured over
+// the 21 days to 2026-12-16 on the maintainer's machine: the entry survived 94–99% of the gaps under an
+// hour, and replaying every top-level thread on 5m cost 44% more, because a thread resting between turns
+// rewrites its whole context each time. (On one morning, 2026-09-03, something outside the sessions
+// dropped every entry each 15–30 minutes, and 5m looked cheaper. It did not recur in those 21 days.)
+// "auto" (or anything unrecognized) passes nothing, so the CLI keeps its own choice, which is 5m for
+// sub-agents: 1h would have cost 606 of 881 of them more. Composed into the environment of every fresh daemon fork beside the compaction
 // window; a daemon already running keeps the tier it was forked with. The sub-agent variable rides
 // along so a worker's helpers write to the same tier as their parent.
 export const CLAUDE_PROMPT_CACHE_TTL_ENV = "CLAUDE_CODE_PROMPT_CACHE_TTL"

@@ -74,6 +74,7 @@
 //   notifyparas=N  notify=done|steps|needs|bare|question   the turn a finished op starts while the worker
 //                  rests (defaults 1, the `reply` ending): the shape of a worker woken by its child
 //   notifythink=MS how long that turn thinks first (default 1000)
+//   compactms=MS   how long a `/compact` runs (default 2000) before its boundary, summary and receipt land
 //   disklag=MS     event → JSONL write delay for each assistant record (default 15)
 //   resultlag=MS   final event → `result` delay (default 30). With the defaults the final record reaches
 //                  disk BEFORE the result, the order measured on real broker sessions (94c6b0ee);
@@ -517,14 +518,40 @@ async function finishTurn(messageId, text, s) {
   await sleep(s.resultlag)
   send({ type: "result", subtype: "success", duration_ms: 1, duration_api_ms: 1, is_error: false, num_turns: 1, result: "", stop_reason: "end_turn", total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], uuid: randomUUID(), session_id: sessionId })
   await landed
+  handOverQueued()
+}
+
+/** The turn is over. A message that waited it out is handed over now and starts the next one. */
+function handOverQueued() {
   running = false
-  // A message that waited out the turn is handed over now and starts the next one.
   if (queued.length) {
     const { text, uuid, notification } = queued.shift()
     appendFileSync(transcript, `${JSON.stringify({ type: "queue-operation", operation: "dequeue", timestamp: now(), sessionId })}\n`)
     if (notification) startNotificationTurn(text)
     else acceptInput(text, uuid)
   }
+}
+
+/** `/compact`, in the records and the order Claude Code 2.1.350 writes: no model turn, and a message sent
+ *  while it runs is read after it, on the summary. */
+async function runCompaction(uuid) {
+  running = true
+  const queueOp = (operation, content) => appendFileSync(transcript, `${JSON.stringify({ type: "queue-operation", operation, timestamp: now(), sessionId, ...(content ? { content } : {}) })}\n`)
+  queueOp("enqueue", "/compact")
+  queueOp("dequeue")
+  const askedAt = now()
+  const status = (fields) => send({ type: "system", subtype: "status", ...fields, uuid: randomUUID(), session_id: sessionId })
+  status({ status: "compacting" })
+  await sleep(config?.compactms ?? 2000)
+  status({ status: null, compact_result: "success" })
+  const boundary = randomUUID()
+  write({ type: "system", subtype: "compact_boundary", content: "Conversation compacted", isMeta: false, level: "info", compactMetadata: { trigger: "manual", preTokens: 400000, postTokens: 4000 }, uuid: boundary, timestamp: now() })
+  send({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 400000, post_tokens: 4000 }, uuid: boundary, session_id: sessionId })
+  write({ type: "user", isCompactSummary: true, isVisibleInTranscriptOnly: true, message: { role: "user", content: "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary: scripted." }, uuid: randomUUID(), timestamp: now() })
+  write({ type: "user", message: { role: "user", content: "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>" }, uuid: randomUUID(), timestamp: askedAt })
+  write({ type: "user", message: { role: "user", content: "<local-command-stdout>Compacted </local-command-stdout>" }, uuid, timestamp: now() })
+  send({ type: "result", subtype: "success", duration_ms: 1, duration_api_ms: 1, is_error: false, num_turns: 0, result: "", stop_reason: null, total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], uuid: randomUUID(), session_id: sessionId })
+  handOverQueued()
 }
 
 /** One entry of the turn script: its commands as real Bash tool calls, then its text. */
@@ -578,6 +605,7 @@ function handleUserMessage(message) {
   const content = message.message?.content
   const text = typeof content === "string" ? content : Array.isArray(content) ? content.filter((b) => b?.type === "text").map((b) => b.text).join("\n") : ""
   const uuid = message.uuid ?? randomUUID()
+  if (text === "/compact" && !running) return void runCompaction(uuid)
   if (config === null) {
     config = parseScript(text)
     if (config.file) loadScript(config.file)
@@ -648,7 +676,8 @@ if (optionValue("--resume") && existsSync(transcript)) {
     let record
     try { record = JSON.parse(line) } catch { continue }
     if (record.uuid) last = record.uuid
-    if (record.type === "user" && typeof record.message?.content === "string") started.push(record.message.content)
+    // A compaction's records started no turn (runCompaction).
+    if (record.type === "user" && typeof record.message?.content === "string" && !record.isCompactSummary && !/^<(command-name|local-command-stdout)>/.test(record.message.content)) started.push(record.message.content)
   }
   const recovered = started.length ? parseScript(started[0]) : undefined
   if (recovered?.file) {

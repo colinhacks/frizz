@@ -538,6 +538,10 @@ test("restFromAt moves only on a message the human typed, in a record of its own
     ["another thread's steer", formatThreadMessage({ slug: "release-train", title: "Release train" }, "Rebase when you can."), false],
     ["another Claude session's message", `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/x.sock" from-name="frizz-11">\nping\n</cross-session-message>`, false],
     ["the Retry button's sentence", RETRY_FOLLOW_UP, false],
+    ["a compaction, as it is recorded", "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args></command-args>", false],
+    ["a compaction's output", "<local-command-stdout>Compacted </local-command-stdout>", false],
+    ["a compaction told what to keep", "<command-name>/compact</command-name>\n            <command-message>compact</command-message>\n            <command-args>keep the migration notes</command-args>", true],
+    ["a typed message that mentions the command", "/compact is slow on this thread, skip it", true],
     ["the Retry sentence inside a typed message", `${RETRY_FOLLOW_UP} And skip the docs.`, true],
   ]
   for (const [name, text, moves] of cases) {
