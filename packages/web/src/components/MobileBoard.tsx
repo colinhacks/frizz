@@ -1168,13 +1168,15 @@ export function MobileBoard() {
         <div className="flex items-center gap-0.5 px-0.5" style={{ height: HEADER_ROW_PX }}>
           {/* ‹ TO THE PROJECTS PAGE (lib/phoneScope.ts projectsPageState): a new entry, so Back from the page
               comes back here, and its state names this board, which the page checks and which keeps the bare
-              `/` from forwarding straight back. No badge: what other projects ask waits on that page. */}
+              `/` from forwarding straight back. No badge: what other projects ask waits on that page. 
+              Its target reaches 2px past its right side, over the row's gap, to the title's: a tap between
+              the two opened nothing until 2026-12-17. */}
           <Link
             to="/"
             state={projectsPageState(scope)}
             data-mobile-projects
             aria-label="Projects"
-            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-0`}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-2px] before:right-[-2px]`}
           >
             {/* 1.2px down: the chevron's ink is centered in its box, and the title's cap band sits below the
                 row's center, so it rode 1.19px high against a capitalized name (dsf 8, sans, 2026-12-02). */}

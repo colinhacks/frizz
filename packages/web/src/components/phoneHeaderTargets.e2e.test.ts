@@ -23,8 +23,11 @@ test("a tap in the phone header opens the tag, search or gear whose icon is near
   const api = createRpcClient(`${new URL(url!).origin}/`, new URL(url!).pathname.split("/")[2])
   const settings = (await api.query("settingsGet")) as Record<string, unknown>
   await api.mutate("settingsSet", { ...settings, threadLabels: true })
-  const board = (await api.query("board")) as { threads: { id: string }[] }
-  const slug = board.threads[0]?.id
+  // A freshly seeded thread reaches the board once the tailer has folded its transcript.
+  let slug: string | undefined
+  for (const deadline = Date.now() + 10_000; !slug && Date.now() < deadline; await new Promise((r) => setTimeout(r, 200))) {
+    slug = ((await api.query("board")) as { threads: { id: string }[] }).threads[0]?.id
+  }
   assert.ok(slug, "the board has a thread to label (seed one, see the header)")
   await api.mutate("editThreadLabels", { slug, add: ["ui"] })
 
@@ -59,6 +62,18 @@ test("a tap in the phone header opens the tag, search or gear whose icon is near
         const tie = icons.slice(1).some((icon, i) => Math.abs(x - (icon.center + icons[i]!.center) / 2) <= 1)
         if (tie) continue
         assert.equal(await owner(x, y), nearest(x), `a tap at x=${x}, y=${y.toFixed(1)} opens the button with the nearest icon`)
+      }
+    }
+    // The ‹ and a project's title (a button; the Console's is plain text) meet across the row's gap too: no
+    // pixel between them opens nothing.
+    const pair = await page.evaluate(() => {
+      const [back, title] = ["[data-mobile-projects]", "button[data-mobile-board-title]"].map((selector) => document.querySelector(selector))
+      return back && title && back !== title ? { back: back.getBoundingClientRect().right, title: title.getBoundingClientRect().left } : null
+    })
+    for (const y of pair ? rows : []) {
+      for (let x = Math.floor(pair!.back) - 1; x <= Math.ceil(pair!.title); x += 0.25) {
+        const hit = await page.evaluate((x, y) => document.elementFromPoint(x, y)?.closest("[data-mobile-projects], button[data-mobile-board-title]") !== null, x, y)
+        assert.ok(hit, `a tap at x=${x}, y=${y.toFixed(1)}, between the ‹ and the title, opens one of them`)
       }
     }
     assert.deepEqual(errors, [])
