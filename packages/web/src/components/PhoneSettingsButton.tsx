@@ -16,6 +16,17 @@ import { bootViewFraction } from "./BootProgress.tsx"
 // transparent `::before`, and the 2px to its own edge of the screen.
 export const PHONE_HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
 
+// NEIGHBORING HEADER BUTTONS SPLIT THE TARGET THEY SHARE AT THE MIDDLE (2026-12-17). The label tag, the
+// search and the gear draw their 44px circles 37-38px apart on negative margins, so their ink stands 19.5px
+// apart as the ‹ and the project's mark do (MobileBoard's search comment). Each pair of circles overlaps by
+// 6-7px, and the later button, drawn on top, took all of it, so a tap 4px nearer the glass than the gear
+// opened Settings. So the button's own box takes no taps (this class) and its `::before` is the whole target,
+// inset by half the overlap on each side it shares: tag | search 3 / 3, search | gear 3.5 / 3.5. Each seam
+// then sits at the midpoint between the two icons' ink (measured at 390px, Chromium and WebKit), and the ink
+// rhythm is untouched. Each inset applies only beside its neighbor (`[[data-…]+&]`): the search with no tag
+// drawn, and the Projects page's gear, keep their whole left edge.
+export const PHONE_HEADER_HIT_SPLIT = "pointer-events-none before:pointer-events-auto"
+
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
 // 2026-10-08): lucide's six-tooth Settings at 21px paints 17.4 × 19.1px, and its upper-right teeth sit
 // at 0° and 60°, so the 45° notch between them is empty. A 5px dot at right/top 9.5/10.5px sits in that
@@ -78,7 +89,7 @@ export function PhoneSettingsButton() {
       aria-label={preparing ? `Settings, ${preparing.title}` : busy ? "Settings, updating" : updateBadge ? "Settings, update available" : "Settings"}
       data-mobile-settings
       onClick={() => (store.showSettings = true)}
-      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-0 before:right-[-2px]`}
+      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[-2px] [[data-mobile-search]+&]:before:left-[3.5px]`}
     >
       <SettingsIcon size={21} strokeWidth={1.9} />
       {preparing || busy ? (
