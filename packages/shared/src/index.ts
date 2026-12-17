@@ -8817,6 +8817,14 @@ export function parseThreadMessage(text: string): (ThreadMessageSender & { body:
   return { slug, title: attributes.get("from-title") || slug, ...(project ? { project } : {}), body, ...(ask ? { ask } : {}) }
 }
 
+/** Does this user record carry only messages from other threads? The runtime can join several deliveries
+ *  into one record (splitWakeDeliveries), and every one of them must be another thread's. The fold reads
+ *  it to tell a turn another thread started from one the human or Frizz did (server tailer `peerTurn`). */
+export function fromOtherThreadsOnly(text: string): boolean {
+  const deliveries = splitWakeDeliveries(text).filter((part) => part.trim())
+  return deliveries.length > 0 && deliveries.every((part) => parseThreadMessage(part) !== undefined)
+}
+
 // ---- DID THE HUMAN TYPE THIS? ---------------------------------------------------------------------
 // The one question behind "has the human replied past this question?" (server question-fences.ts
 // standingQuestions): an open question stands from when it was asked or last referenced until the HUMAN
@@ -8915,14 +8923,6 @@ export const GithubWakeItem = z.object({
 export type GithubWakeItem = z.infer<typeof GithubWakeItem>
 
 export const GithubWakeSteer = z.object({
-/** Does this user record carry only messages from other threads? The runtime can join several deliveries
- *  into one record (splitWakeDeliveries), and every one of them must be another thread's. The fold reads
- *  it to tell a turn another thread started from one the human or Frizz did (server tailer `peerTurn`). */
-export function fromOtherThreadsOnly(text: string): boolean {
-  const deliveries = splitWakeDeliveries(text).filter((part) => part.trim())
-  return deliveries.length > 0 && deliveries.every((part) => parseThreadMessage(part) !== undefined)
-}
-
   ref: z.string(), // owner/repo#N
   items: z.array(GithubWakeItem),
   omitted: z.number(), // fresh items counted but not named (the enumeration cap)

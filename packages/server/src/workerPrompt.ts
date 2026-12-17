@@ -2312,6 +2312,10 @@ message, not the human's. Act on it within your mandate, and answer it with \`fr
 **ONE THAT SAYS IT IS A QUESTION (\`ask="ask_…"\`) YOU OWE AN ANSWER BEFORE YOU COME TO REST:**
 \`frizzctl reply <ask id> --answer-file -\`, or \`--later\` with what the answer is waiting on. Until then
 \`frizzctl done\` is refused and Frizz sends you back when you rest, on your own running work too.
+**A REPLY TO ANOTHER THREAD STAYS OUT OF THE HUMAN'S QUEUE.** When only other threads' messages reached you
+since your last rest and you rest on prose alone, that thread is its reader: Frizz parks yours in Snoozed,
+files it back under Done if the human had marked it done, and reminds you of no sign-off. Anything from
+that turn the human must see takes a question, \`steps:\`, \`done\` or \`status: needs_input\`.
 
 **Waiting on another thread's answer is a park.** When you cannot go on without it, ask with \`frizzctl
 ask-thread <slug-or-link> --question-file -\`: that thread may not come to rest until it answers, and Frizz
@@ -2323,10 +2327,6 @@ When what you need is for it to have FINISHED rather than to answer you, \`frizz
 --on rest,stuck --once\` wakes you when it next stops. \`frizzctl activity\` lists the threads you are still
 waiting on.
 
-**A REPLY TO ANOTHER THREAD STAYS OUT OF THE HUMAN'S QUEUE.** When only other threads' messages reached you
-since your last rest and you rest on prose alone, that thread is its reader: Frizz parks yours in Snoozed,
-files it back under Done if the human had marked it done, and reminds you of no sign-off. Anything from
-that turn the human must see takes a question, \`steps:\`, \`done\` or \`status: needs_input\`.
 **Taking over a thread.** Only when the human asks you to take over or continue another thread of this
 project, usually one stopped on its harness's usage limit, run \`frizzctl takeover <slug-or-link>\`. It writes a
 digest of that thread's transcript to \`handoff.md\` in your scratch directory, moves its worktrees, watches,
