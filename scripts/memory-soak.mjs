@@ -1,6 +1,6 @@
 // The memory soak: many threads' transcripts growing at once, each read after every append through the
 // readers the server serves them with, and the process's memory sampled throughout. It fails when memory
-// is still climbing at the end of the run instead of levelling off.
+// keeps climbing, or when reads cost far more than the process keeps (the checks at the end).
 //
 //   nub scripts/memory-soak.mjs [--threads 12] [--ticks 120] [--min-mb 1] [--max-mb 12]
 //
@@ -138,19 +138,32 @@ try {
       console.log(`tick ${tick}: rss ${mb(rss.at(-1))} MB, footprint ${footprint() ?? "n/a"}, ${((performance.now() - started) / 1000).toFixed(1)}s`)
     }
   }
-  // Warm-up is the first read of every file, which folds it whole; after that only appends are read. The
-  // last third must sit where the first third after warm-up did.
-  const third = Math.max(1, Math.floor((TICKS - 5) / 3))
-  const early = Math.max(...rss.slice(5, 5 + third))
-  const late = Math.max(...rss.slice(-third))
-  const bound = early * 1.2 + 64 * 1024 * 1024
-  console.log(`early peak ${mb(early)} MB, late peak ${mb(late)} MB, bound ${mb(bound)} MB`)
-  if (late > bound) {
-    console.error(`✖ memory kept climbing: ${mb(late)} MB in the last third against ${mb(early)} MB after warm-up`)
+  // Warm-up is the first read of every file, which folds it whole; after that only appends are read, and
+  // two things must hold. The FLOOR, the least the process holds between collections, must not rise: that
+  // is what something kept forever lifts. And the PEAKS must stay near the floor: what a tick costs above
+  // what the process keeps is what it reads, and a reader of whole files spends the files' size on every
+  // tick. The code before 2026-12-17 fails: on this load it peaked at 758 MB and 1,185 MB over floors near
+  // 400 MB in two runs, and with --threads 2 --min-mb 20 --max-mb 60, the decisive load, at 4.6-4.9 GB over
+  // floors near 1 GB, where this holds 750-775 MB. A climb alone would not have caught it: macOS hands its
+  // cached blocks back now and then, so the old code's floor fell as often as it rose.
+  const settled = rss.slice(5)
+  const third = Math.max(1, Math.floor(settled.length / 3))
+  const early = Math.min(...settled.slice(0, third))
+  const late = Math.min(...settled.slice(-third))
+  const floor = Math.min(...settled)
+  const peak = Math.max(...settled)
+  const floorBound = early * 1.15 + 32 * 1024 * 1024
+  const peakBound = floor * 1.5 + 64 * 1024 * 1024
+  console.log(`floor ${mb(early)} MB after warm-up and ${mb(late)} MB at the end (bound ${mb(floorBound)} MB); peak ${mb(peak)} MB over a floor of ${mb(floor)} MB (bound ${mb(peakBound)} MB)`)
+  if (late > floorBound) {
+    console.error(`✖ memory kept climbing: its floor rose from ${mb(early)} MB after warm-up to ${mb(late)} MB`)
     process.exitCode = 1
-  } else {
-    console.log("✔ memory levelled off")
   }
+  if (peak > peakBound) {
+    console.error(`✖ reads cost the process ${mb(peak - floor)} MB above the ${mb(floor)} MB it keeps`)
+    process.exitCode = 1
+  }
+  if (!process.exitCode) console.log("✔ memory levelled off")
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

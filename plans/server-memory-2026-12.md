@@ -27,7 +27,7 @@ The 211 GB itself is not fully reconstructed. The allocator's cache bounds at ab
 ## How it is held
 
 - `transcript-growth.test.ts`: for every backend, a fold fed a file in random pieces matches one pass over each prefix; every file reader, read after each of forty appends, reads only about what was appended and never calls `readFileSync`; and forty threads read in turn do the same. Against the code before this change, every reader fails it.
-- `scripts/memory-soak.mjs`: 48 threads across the four backends, 1–12 MB each, appended to and read every tick through the push reader and the page. It fails when memory in the last third of the run is above what it was after warm-up. On this change it stays at 450–570 MB over 120 ticks.
+- `scripts/memory-soak.mjs`: 48 threads across the four backends, 1–12 MB each, appended to and read every tick through the push reader and the page. It fails when the least the process holds rises over the run, or when its peaks rise far above that floor. On this change the floor stays near 520 MB and the peaks within 150 MB of it. The code before it peaked at 0.8–1.2 GB over floors near 400 MB, and on `--threads 2 --min-mb 20 --max-mb 60` at 4.6–4.9 GB over floors near 1 GB, where this change holds 750–775 MB.
 - Checked on this Mac's real transcripts, read-only: 207 Antigravity, 410 native Antigravity and 322 Codex files (up to 269 MB) project the same as before, and match at random growth points.
 
 ## Known limits
