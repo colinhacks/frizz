@@ -136,7 +136,7 @@ export function createSessionHistory(deps: SessionHistoryDeps): SessionHistory {
     // ROLLOUT_SCAN_CAP files across every project on the machine, so other projects' newer rollouts could
     // hide this one's old sessions. Only a file not yet known to be elsewhere is stat'ed, and only a changed
     // one is read.
-    const paths = allRolloutPaths(sources.codexHome)
+    const paths = rolloutPathsOf(sources.codexHome)
     const present = new Set(paths)
     for (const path of elsewhere) if (!present.has(path)) elsewhere.delete(path)
     const found: { id: string; path: string; modifiedMs: number; firstUserText?: string }[] = []
@@ -191,6 +191,42 @@ export function createSessionHistory(deps: SessionHistoryDeps): SessionHistory {
       return inFlight
     },
   }
+}
+
+/** How long one walk of a Codex home serves every project's listing. */
+const ROLLOUT_WALK_TTL_MS = 20_000
+const rolloutWalks = new Map<string, { at: number; paths: string[] }>()
+
+/**
+ * Every rollout under `codexHome`, walked once for all projects. The tree is the machine's, not a project's,
+ * and transcript search lists every open project's sessions each minute: a walk per project, on the main
+ * thread, grows with both.
+ */
+function rolloutPathsOf(codexHome: string): string[] {
+  const now = Date.now()
+  const cached = rolloutWalks.get(codexHome)
+  if (cached && now - cached.at < ROLLOUT_WALK_TTL_MS) return cached.paths
+  const paths = allRolloutPaths(codexHome)
+  rolloutWalks.set(codexHome, { at: now, paths })
+  return paths
+}
+
+const historyByTailer = new WeakMap<object, SessionHistory>()
+
+/**
+ * A project's one listing, made on first use from its tailer's hooks and kept for the tailer's life, so its
+ * file readings are shared by the palette's title search (router.ts) and transcript search
+ * (transcript-search.ts). A tailer without the hooks has no history.
+ */
+export function sessionHistoryOf(tailer: { historySources?: () => SessionHistorySources; ownedIds?: () => ReadonlySet<string> }): SessionHistory | undefined {
+  const { historySources, ownedIds } = tailer
+  if (!historySources || !ownedIds) return undefined
+  let history = historyByTailer.get(tailer)
+  if (!history) {
+    history = createSessionHistory({ sources: () => historySources.call(tailer), ownedIds: () => ownedIds.call(tailer) })
+    historyByTailer.set(tailer, history)
+  }
+  return history
 }
 
 /** Newest first, then by id, so a page boundary is a total order. */

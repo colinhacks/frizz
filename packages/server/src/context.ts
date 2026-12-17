@@ -36,7 +36,7 @@ import { createBoard, resolveSessionTitle, type BoardManager } from "./board.ts"
 import { createSessionPeerResolver, type SessionPeerThread } from "./session-peer.ts"
 import { auditLogPathForStateDir, fileAuditLog, type AuditLog } from "./audit.ts"
 import { createTailer, defaultLogDir, hookFailureLine, type Tailer } from "./tailer.ts"
-import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
+import { createDispatcher, acpWorkerContract, antigravityContractOptions, antigravityWorkerContract, opencodeWorkerContract, claudeContractOptions, claudeWorkerSystemPrompt, claudeCliConfig, codexWorkerThreadConfig, codexWorkerBaseInstructions, resolveFrizzCli, resolveFrizzMcp, workerPluginDir, coldResumePermission, settingsContract, type ContractSettings, type Dispatcher, type FrizzMcpTarget } from "./dispatch.ts"
 import { createScheduler, sharedRestartPacer, type Scheduler, probeIssueReadable, probePrReadable, type PrRef, type PrProbe } from "./scheduler.ts"
 import { probeRunReadable, type RunProbe, type RunRef } from "./github-run.ts"
 import {
@@ -53,6 +53,7 @@ import { antigravityProfileOf } from "./backend/antigravity-types.ts"
 import { createOpencodeBridge, type OpencodeBridge } from "./backend/opencode-bridge.ts"
 import { opencodeModeOf } from "./backend/opencode-types.ts"
 import { readLastAssistantText } from "./transcript.ts"
+import { attachTranscriptSearch, projectTranscriptSources, transcriptSearchFor, type TranscriptSearch } from "./transcript-search.ts"
 import { createAcpBridge, type AcpBridge } from "./backend/acp-bridge.ts"
 import { readClaudeAuthState, readClaudePreflightAuth, readCodexAuthState, readCodexBinaryState } from "./backend/auth-status.ts"
 import { launchPrefixArgv, launchPrefixAwareAuth } from "./backend/launch-prefix.ts"
@@ -246,6 +247,9 @@ export interface AppContext {
   // unknown kind, so every existing session and all current behavior are unchanged until a dispatch
   // explicitly selects codex. Shared by the dispatcher, the tailer, and every resumeThread call.
   backendFor: (kind?: string) => AgentBackend
+  /** This machine's transcript search (transcript-search.ts), off unless Settings.transcriptSearch is on.
+   *  Optional so a hand-built test context need not carry one. */
+  transcriptSearch?: () => TranscriptSearch
   // Durable timer scheduler (plus legacy pr/ci compatibility): resumes a rested `awaiting` session
   // on a witnessed transition. Human gates are descriptive. Started alongside the tailer; boot-safe.
   scheduler: Scheduler
@@ -645,7 +649,7 @@ export function deliverClaudeBrokerWake(deps: {
   cwd: string
   row: { session_id: string; model?: string | null; effort?: string | null; permission_mode?: string | null }
   /** The operator's Settings, for the floor a row with NO persisted mode cold-resumes at (coldResumePermission). */
-  settings: Pick<Settings, "permissionMode"> & Partial<Pick<Settings, "childThreads">>
+  settings: Pick<Settings, "permissionMode"> & ContractSettings
   deliveryMessage: string
   /** Retire the live daemon first — see the bridge's followUp contract and needsFreshProcessForLimit. */
   freshProcess?: boolean
@@ -914,7 +918,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         workerConfig: (_slug, sessionId) => codexWorkerThreadConfig(sessionId),
         // The worker contract, rebuilt for every resume exactly as dispatch builds it for the start —
         // see codexWorkerBaseInstructions for why a resume that sends none can lose it.
-        workerBaseInstructions: (_slug, sessionId) => codexWorkerBaseInstructions(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads }),
+        workerBaseInstructions: (_slug, sessionId) => codexWorkerBaseInstructions(sessionId, project.dir, settingsContract(getSettings(storage, home))),
         db: storage.db,
         interactions: storage.interactions,
         codexBin: opts.codexBin,
@@ -985,7 +989,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     // Today's contract, not the one the thread was born with: that one is gone from the session. A thread
     // born under the MCP contract keeps its mount (mountsMcp above), and its agent is forked with
     // `frizzctl` on PATH like any other (frizzCli above), so the `frizzctl` contract still holds for it.
-    contractFor: (_slug, sessionId) => acpWorkerContract(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads }),
+    contractFor: (_slug, sessionId) => acpWorkerContract(sessionId, project.dir, settingsContract(getSettings(storage, home))),
     onStatusChange: () => board?.refresh(),
   })
   resources.acpBridge = acpBridge
@@ -1009,7 +1013,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     frizzCli: resolveFrizzCli(frizzMcpTarget),
     interactions: storage.interactions,
     env: process.env,
-    contractFor: (_slug, sessionId) => opencodeWorkerContract(sessionId, project.dir, { childThreads: getSettings(storage, home).childThreads }),
+    contractFor: (_slug, sessionId) => opencodeWorkerContract(sessionId, project.dir, settingsContract(getSettings(storage, home))),
     onDelivered: (slug, deliveryId) => {
       forgetDelivery(storage, slug, deliveryId)
       transcriptChange.emit([slug])
@@ -1323,6 +1327,9 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
     queuePinnedThreads = enabled
     board.refresh()
   }))
+  // TRANSCRIPT SEARCH (transcript-search.ts): while the operator has it on, this project's threads and
+  // outside sessions are indexed for the palette and `frizzctl search`, until the project closes.
+  contextUnsubscribers.push(attachTranscriptSearch(home, projectTranscriptSources({ project, storage, backendFor, tailer })))
   if (process.env.FRIZZ_WAKERS_OFF !== "1") {
     void readClaudeModels({ claudeBin: opts.claudeBin, cwd: project.dir, log: (message) => frizzLog.warn("server", message) })
   }
@@ -1671,6 +1678,7 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
       else contextUnsubscribers.push(end)
     },
     backendFor,
+    transcriptSearch: () => transcriptSearchFor(home),
     getSettings: () => getSettings(storage, home),
     setSettings: (s) => setSettings(storage, s, home),
     resetSettings: () => resetSettings(storage, home),

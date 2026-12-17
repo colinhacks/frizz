@@ -30,4 +30,5 @@ export const SETTINGS_DESCRIPTION = {
   childThreads: "Workers can start threads that report back to them instead of to you",
   questionsRow: "Every open question in one list, from a row atop the sidebar or a switch atop a phone's Queue",
   threadLabels: "Label threads and filter by label",
+  transcriptSearch: "Search finds threads by what was said in them, not only by their titles",
 } as const

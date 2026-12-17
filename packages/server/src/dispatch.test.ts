@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join, dirname, isAbsolute } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { DISPATCH_TASK_BANNER_MARKER, Settings } from "@frizz/shared"
-import { acpWorkerContract, buildClaudeCommand, claudeContractOptions, claudeWorkerSystemPrompt, codexWorkerBaseInstructions, createDispatcher, opencodeWorkerContract, launchableWorkerPluginDir, loadWorkerPrompt, composePrompt, monitorScriptsDir, resolveWorkerPluginDir, scratchpadOrientation, workerPluginDir, frizzConfigBlock, workerDispatchPermission, WORKER_DISPATCH_PERMISSION } from "./dispatch.ts"
+import { acpWorkerContract, buildClaudeCommand, claudeContractOptions, claudeWorkerSystemPrompt, codexWorkerBaseInstructions, createDispatcher, opencodeWorkerContract, launchableWorkerPluginDir, loadWorkerPrompt, composePrompt, monitorScriptsDir, resolveWorkerPluginDir, scratchpadOrientation, settingsContract, workerPluginDir, frizzConfigBlock, workerDispatchPermission, WORKER_DISPATCH_PERMISSION } from "./dispatch.ts"
 import { parseTranscript } from "./transcript.ts"
 import { FRIZZ_MCP } from "./backend/types.ts"
 import { createStorage } from "./storage.ts"
@@ -336,6 +336,17 @@ test("a Claude worker's contract offers monitors only in bypassPermissions", () 
   }
   assert.doesNotMatch(prompt("auto"), /\{\{FRIZZ_/, "every token is filled in the auto contract")
   assert.doesNotMatch(prompt("bypassPermissions"), /\{\{FRIZZ_/, "every token is filled in the bypass contract")
+})
+
+// TRANSCRIPT SEARCH (Settings.transcriptSearch) is taught only while it is on, on every harness: off, the
+// command refuses, and a worker told about it would spend a call finding that out.
+test("every harness's contract teaches `frizzctl search` only while transcript search is on", () => {
+  assert.equal(loadWorkerPrompt("claude", claudeContractOptions("auto", { transcriptSearch: false })), CLAUDE_GOLDEN)
+  assert.ok(loadWorkerPrompt("claude", claudeContractOptions("auto", { transcriptSearch: true })).includes("`frizzctl search <words>`"))
+  for (const kind of ["codex", "acp", "opencode", "antigravity"] as const) {
+    assert.ok(loadWorkerPrompt(kind, settingsContract({ transcriptSearch: true })).includes("`frizzctl search <words>`"), `${kind} is taught it when on`)
+    assert.ok(!loadWorkerPrompt(kind, settingsContract({})).includes("frizzctl search"), `${kind} is not taught it when off`)
+  }
 })
 
 // The codex contract prints the ABSOLUTE path of the bundled CI/review monitors, which differs per

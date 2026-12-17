@@ -607,6 +607,16 @@ export function SettingsBody({
           description={SETTINGS_DESCRIPTION.threadLabels}
           control={<SettingsSwitch phone={phone} label="Labels" checked={draft?.threadLabels ?? false} disabled={!draft} onChange={(threadLabels) => draft && update({ ...draft, threadLabels })} />}
         />
+        {/* On the phone too: the phone opens the same palette from its search button. Machine-level
+            (Settings.transcriptSearch): one index serves every project on the machine, and turning it off deletes it. */}
+        <SettingsRow
+          phone={phone}
+          setting="transcript-search"
+          onPress={draft ? () => update({ ...draft, transcriptSearch: !draft.transcriptSearch }) : undefined}
+          label="Message search"
+          description={SETTINGS_DESCRIPTION.transcriptSearch}
+          control={<SettingsSwitch phone={phone} label="Message search" checked={draft?.transcriptSearch ?? false} disabled={!draft} onChange={(transcriptSearch) => draft && update({ ...draft, transcriptSearch })} />}
+        />
         {/* This browser's own (lib/prefs.ts): the way into the questions view, a row at the head of the sidebar
             on a desktop (QuestionsRow.tsx) and a Threads | Questions switch atop the Queue on a phone (MobileBoard.tsx). */}
         <SettingsRow

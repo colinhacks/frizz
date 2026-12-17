@@ -4,6 +4,7 @@ import type { ProjectCard, SocketClientMsg, SocketServerMsg } from "@frizz/share
 import { holdThreads, store } from "../store.ts"
 import { setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
+import { setMessageSource } from "../lib/messageSearch.ts"
 import { BoardStream, refreshProjectList } from "./board-stream.ts"
 import { BoardResume } from "./board-resume.ts"
 import { noteServerBootId } from "./boot.ts"
@@ -125,6 +126,12 @@ setDoneSource("", {
 setSessionSource("", {
   searchSessions: (input) => rpc.searchSessions(input),
   openSession: (input) => rpc.openSession(input),
+  key: (slug) => slug,
+})
+
+// …and its threads' messages, when transcript search is on (lib/messageSearch.ts).
+setMessageSource("", {
+  searchMessages: (input) => rpc.searchMessages(input),
   key: (slug) => slug,
 })
 

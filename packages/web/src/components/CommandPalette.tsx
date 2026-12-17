@@ -3,6 +3,7 @@ import { matchesEveryWord } from "@frizz/shared"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useSnapshot } from "valtio"
 import { Command } from "cmdk"
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import { Check, CheckCheck, FileText, Inbox, Keyboard, Megaphone, Plus, Search, Settings, X } from "lucide-react"
 import { useNavigate } from "react-router"
 import { openThreadFocused } from "../lib/threadPane.ts"
@@ -16,7 +17,7 @@ import { useNowMs } from "../lib/liveClock.ts"
 import { ModalSurface } from "./ui/ModalSurface.tsx"
 import { SheetPresence, useDialogPhase } from "../lib/sheetMotion.tsx"
 import { ProjectSquare } from "./ProjectRail.tsx"
-import { atRestMark, sessionIndicatorFor } from "./Sidebar.tsx"
+import { atRestMark, doneMark, sessionIndicatorFor } from "./Sidebar.tsx"
 import { KeyHint } from "./Tooltip.tsx"
 import { projectHref, projectSlug } from "../lib/base-path.ts"
 import { railOrder } from "../lib/projectRail.ts"
@@ -30,6 +31,7 @@ import { useIsMobile } from "../lib/mobile.ts"
 import { useTouchPrimary } from "../lib/touch.ts"
 import { searchDone, type DoneSearch } from "../lib/doneHistory.ts"
 import { openOlderSession, searchSessions, type OlderSessionHit, type SessionSearch } from "../lib/sessionHistory.ts"
+import { leadToMatch, searchMessages, type MessageHitRow, type MessageSearch } from "../lib/messageSearch.ts"
 import { threadLinkHref } from "./AppLink.tsx"
 import { isPlainLeftClick } from "../lib/standaloneThreadRoute.ts"
 import { queueDestination } from "../lib/router.ts"
@@ -53,6 +55,10 @@ const PALETTE_MORE_SLACK_PX = 256
 /** The cmdk keyword an older session's row carries, so the filter matches its title word by word, as the
  *  server found it (lib/sessionHistory.ts), rather than as one run of text. */
 const OLDER_SESSION = "older-session"
+
+/** The cmdk keyword a message row carries. The server matched it on words the row does not show whole, so
+ *  the filter passes it as it came. */
+const MESSAGE_HIT = "message-hit"
 
 /** Whether a list is scrolled to within PALETTE_MORE_SLACK_PX of its end, or is too short to scroll. */
 export function nearListEnd(list: Pick<HTMLElement, "scrollTop" | "clientHeight" | "scrollHeight">): boolean {
@@ -110,21 +116,32 @@ function PaletteDialog() {
   // picked, so they are rows of their own rather than board rows the filter finds. The last query's rows
   // stay until the next one's first page lands, filtered by the new query meanwhile, so typing on does
   // not blank the group.
+  //
+  // WHAT WAS SAID IN A THREAD, when transcript search is on (Settings.transcriptSearch, lib/messageSearch.ts):
+  // the threads whose messages match, under everything matched by name, each with the words around its best
+  // match. Paged as the older sessions are, and kept the same way while the next query's first page is read.
   const listRef = useRef<HTMLDivElement>(null)
   const doneSearch = useRef<DoneSearch | null>(null)
   const sessionSearch = useRef<SessionSearch | null>(null)
+  const messageSearch = useRef<MessageSearch | null>(null)
   const [olderHits, setOlderHits] = useState<OlderSessionHit[]>([])
+  const [messageHits, setMessageHits] = useState<MessageHitRow[]>([])
+  const settings = useQuery({ queryKey: ["settingsGet"], queryFn: () => rpc.settingsGet(), placeholderData: keepPreviousData })
+  const messagesOn = settings.data?.transcriptSearch === true
   const readMoreAtEnd = () => {
     const list = listRef.current
     if (!list || !nearListEnd(list)) return
     if (doneSearch.current?.hasMore()) doneSearch.current.more()
     if (sessionSearch.current?.hasMore()) sessionSearch.current.more()
+    if (messageSearch.current?.hasMore()) messageSearch.current.more()
   }
   useEffect(() => {
     if (!snap.showPalette || !search.trim()) {
       setOlderHits([])
+      setMessageHits([])
       return
     }
+    if (!messagesOn) setMessageHits([])
     let frame = 0
     // A page has landed and been drawn: read on if the list still ends in view.
     const readOnWhenDrawn = () => {
@@ -137,6 +154,12 @@ function PaletteDialog() {
         setOlderHits(hits)
         readOnWhenDrawn()
       })
+      if (messagesOn) {
+        messageSearch.current = searchMessages(search, (hits) => {
+          setMessageHits(hits)
+          readOnWhenDrawn()
+        })
+      }
     }, PALETTE_SEARCH_PAUSE_MS)
     return () => {
       clearTimeout(timer)
@@ -145,9 +168,11 @@ function PaletteDialog() {
       doneSearch.current = null
       sessionSearch.current?.cancel()
       sessionSearch.current = null
+      messageSearch.current?.cancel()
+      messageSearch.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- readMoreAtEnd reads refs only
-  }, [snap.showPalette, search])
+  }, [snap.showPalette, search, messagesOn])
 
   if (!drawn) return null
 
@@ -177,6 +202,14 @@ function PaletteDialog() {
   // A hit the board has taken since (opened here, or fresh again) is the Threads group's row now.
   const onBoard = new Set(boardThreads.map((t) => t.id))
   const older = olderHits.filter((hit) => !onBoard.has(hit.key))
+  // A thread already listed by its name is not listed again for its messages.
+  const byId = new Map(boardThreads.map((t) => [t.id, t]))
+  const named = (value: string) => value.toLowerCase().includes(search.toLowerCase())
+  const olderListed = new Set(older.filter((hit) => matchesEveryWord(`${hit.title} ${hit.id}`, search)).map((hit) => hit.key))
+  const messages = messageHits.filter((hit) => {
+    const t = byId.get(hit.key)
+    return t ? !named(`${displayTitle(t)} ${t.id}`) : !olderListed.has(hit.key)
+  })
 
   return (
     // A modal dialog in Radix's layer stack (ui/ModalSurface), so it is the layer a drawer under it
@@ -199,7 +232,8 @@ function PaletteDialog() {
         // cmdk defaults to matching the DOM text; we drive matching via each item's `value` instead.
         // An older session's row matches by every word, as the server matched it (OLDER_SESSION).
         filter={(value: string, query: string, keywords?: string[]) =>
-          (keywords?.includes(OLDER_SESSION) ? matchesEveryWord(value, query) : value.toLowerCase().includes(query.toLowerCase())) ? 1 : 0}
+          keywords?.includes(MESSAGE_HIT) ? 1
+            : (keywords?.includes(OLDER_SESSION) ? matchesEveryWord(value, query) : value.toLowerCase().includes(query.toLowerCase())) ? 1 : 0}
       >
         {/* Every group — search, Actions, Projects, Threads — shares one 16px left icon rail (16px from
             the modal's inner edge) and one label rail 10px past it, so the whole palette scans as one column. */}
@@ -373,6 +407,29 @@ function PaletteDialog() {
               ))}
             </Command.Group>
           )}
+
+          {messages.length > 0 && (
+            <Command.Group heading="Messages" className="cmdk-group">
+              {messages.map((hit) => {
+                const t = byId.get(hit.key)
+                const olderSession = !t && hit.olderSession ? hit.olderSession : undefined
+                return (
+                  <Item
+                    key={hit.key}
+                    value={`message ${hit.key}`}
+                    keywords={[MESSAGE_HIT]}
+                    href={olderSession ? undefined : threadLinkHref(hit.key)}
+                    onSelect={() => run(() => (olderSession ? openOlder({ ...olderSession, scope: hit.scope, key: hit.key }) : jump(hit.key)))}
+                    dimmed={t ? t.state === "archived" : hit.archived === true}
+                    tall
+                    data-palette-message={hit.key}
+                  >
+                    <PaletteMessageBody hit={hit} t={t} now={now} />
+                  </Item>
+                )
+              })}
+            </Command.Group>
+          )}
         </Command.List>
       </Command>
     </ModalSurface>
@@ -393,6 +450,38 @@ export function PaletteThreadBody({ t, now }: { t: ThreadView; now: number }) {
   )
 }
 
+/** A message row: the thread as the Threads group draws it, over the words around its best match. The mark
+ *  sits on the title's line, not between the two. */
+function PaletteMessageBody({ hit, t, now }: { hit: MessageHitRow; t: ThreadView | undefined; now: number }) {
+  return (
+    <>
+      <MarkSlot className="mt-px phone:mt-0.5">{t ? sessionIndicatorFor(t).node : hit.archived ? doneMark() : atRestMark()}</MarkSlot>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-baseline">
+          <span className="min-w-0 flex-1 truncate">{t ? displayTitle(t) : hit.title}</span>
+          <PaletteAge at={hit.at} now={now} />
+        </span>
+        <MarkedSnippet snippet={hit.snippet} />
+      </span>
+    </>
+  )
+}
+
+/** The words around a match, on one line from just before it, the matched words in the title's ink. */
+function MarkedSnippet({ snippet: whole }: { snippet: MessageHitRow["snippet"] }) {
+  const snippet = leadToMatch(whole)
+  const parts: React.ReactNode[] = []
+  let at = 0
+  for (const [start, end] of snippet.marks) {
+    if (start < at || end > snippet.text.length) continue
+    if (start > at) parts.push(snippet.text.slice(at, start))
+    parts.push(<span key={start} className="text-fg/90">{snippet.text.slice(start, end)}</span>)
+    at = end
+  }
+  if (at < snippet.text.length) parts.push(snippet.text.slice(at))
+  return <span className="truncate text-[12px] leading-4 text-muted-70 phone:text-[13px] phone:leading-[18px]">{parts}</span>
+}
+
 /** A row's compact rest age at its right end; nothing without an instant. */
 function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
   const age = at ? ageSpan(at, now) : null
@@ -402,8 +491,8 @@ function PaletteAge({ at, now }: { at: string | undefined; now: number }) {
 /** A thread row's status mark. It sits on the phone's 15px rows as drawn: under Chrome at a real 2x
  *  (`--force-device-scale-factor=2`, sans, 2026-12-07) it reads 0.00px off the title's cap band, where a
  *  0.75px nudge fitted under an emulated scale read 1.00px low. */
-function MarkSlot({ children }: { children: React.ReactNode }) {
-  return <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center">{children}</span>
+function MarkSlot({ children, className = "" }: { children: React.ReactNode; className?: string }) {
+  return <span aria-hidden="true" className={`flex h-4 w-4 shrink-0 items-center justify-center ${className}`}>{children}</span>
 }
 
 function ActionIcon({ children }: { children: React.ReactNode }) {
@@ -433,6 +522,8 @@ function PaletteBackEntry({ onClose }: { onClose: () => void }) {
 
 // The row's own box: the item's when it is a plain action, the link's when the item is a link (Item).
 const ITEM_BODY = "flex items-center gap-2.5 px-2"
+// A two-line row's, padded rather than sized, so the whole row is the link.
+const ITEM_BODY_TALL = "flex items-start gap-2.5 px-2 py-1.5 phone:py-2"
 
 function Item({
   value,
@@ -442,6 +533,7 @@ function Item({
   current,
   dimmed,
   keywords,
+  tall,
   ...data
 }: {
   value: string
@@ -453,9 +545,12 @@ function Item({
   current?: boolean
   dimmed?: boolean
   keywords?: string[]
+  /** Two lines, a message row's: the items sit at the top rather than the middle. */
+  tall?: boolean
   "data-palette-project"?: string
   "data-palette-thread"?: string
   "data-palette-session"?: string
+  "data-palette-message"?: string
 }) {
   return (
     <Command.Item
@@ -465,9 +560,9 @@ function Item({
       aria-current={current ? "page" : undefined}
       {...data}
       // A finger's 44px on a phone, at the phone's list type.
-      className={`group flex h-8 cursor-pointer select-none items-center rounded-md text-[13px] leading-[18px] transition-colors phone:h-11 phone:text-[15px] phone:leading-5 data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
-        href ? "" : ITEM_BODY
-      } ${dimmed ? "text-muted" : "text-fg/90"}`}
+      className={`group flex cursor-pointer select-none rounded-md text-[13px] leading-[18px] transition-colors phone:text-[15px] phone:leading-5 data-[selected=true]:bg-hover-strong data-[selected=true]:text-fg ${
+        tall ? "" : "h-8 items-center phone:h-11"
+      } ${href ? "" : tall ? ITEM_BODY_TALL : ITEM_BODY} ${dimmed ? "text-muted" : "text-fg/90"}`}
     >
       {href ? (
         // The link fills the row, so the whole row is a link. A plain click goes on up to the item, whose
@@ -480,7 +575,7 @@ function Item({
             if (isPlainLeftClick(event)) event.preventDefault()
             else event.stopPropagation()
           }}
-          className={`h-full min-w-0 flex-1 ${ITEM_BODY}`}
+          className={`h-full min-w-0 flex-1 ${tall ? ITEM_BODY_TALL : ITEM_BODY}`}
         >
           {children}
         </a>

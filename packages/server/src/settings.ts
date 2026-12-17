@@ -29,7 +29,7 @@ const SETTINGS_KEY = "settings"
  * hypothetical: the first run of this change wrote `notifications: false` into the maintainer's own
  * settings, which would have quietly turned their desktop notifications off.
  */
-const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels", "queuePinnedThreads"] as const
+const MACHINE_KEYS = ["notifications", "localFileOpener", "projectRail", "projectRailStyle", "childThreads", "threadLabels", "transcriptSearch", "queuePinnedThreads"] as const
 type MachineSettings = Pick<Settings, (typeof MACHINE_KEYS)[number]>
 const MachineSettingsRecord = Settings.partial()
 
@@ -63,19 +63,24 @@ function pickPresent(partial: Partial<Settings>): Partial<MachineSettings> {
   return out
 }
 
-// A save from any project changes the queue of every open board on this machine.
-const queueListeners = new Set<(home: string, enabled: boolean) => void>()
-export function onQueuePinnedThreads(home: string, apply: (enabled: boolean) => void): () => void {
-  const listener = (where: string, enabled: boolean) => {
-    if (where === home) apply(enabled)
+// A save from any project is the machine's: it changes the queue of every open board, and whether the
+// transcript search index is kept (transcript-search.ts). A reset hands listeners an empty record.
+const machineListeners = new Set<(home: string, next: Partial<MachineSettings>) => void>()
+export function onMachineSettings(home: string, apply: (next: Partial<MachineSettings>) => void): () => void {
+  const listener = (where: string, next: Partial<MachineSettings>) => {
+    if (where === home) apply(next)
   }
-  queueListeners.add(listener)
-  return () => { queueListeners.delete(listener) }
+  machineListeners.add(listener)
+  return () => { machineListeners.delete(listener) }
+}
+
+export function onQueuePinnedThreads(home: string, apply: (enabled: boolean) => void): () => void {
+  return onMachineSettings(home, (next) => apply(next.queuePinnedThreads === true))
 }
 
 export function writeMachineSettings(next: MachineSettings, home: string): void {
   writeMachineConfig(home, SETTINGS_KEY, next)
-  for (const listener of queueListeners) listener(home, next.queuePinnedThreads === true)
+  for (const listener of machineListeners) listener(home, next)
 }
 
 export const defaultSettings = (): Settings => ({
@@ -117,6 +122,9 @@ export const defaultSettings = (): Settings => ({
   childThreads: false,
   // An experiment too, off until turned on — see the schema.
   threadLabels: false,
+  // Opt-in to start with: indexing every transcript costs a few minutes of a core and a few hundred MB on
+  // disk the first time — see the schema.
+  transcriptSearch: false,
   queuePinnedThreads: false,
 })
 
@@ -152,11 +160,14 @@ export function setSettings(storage: Storage, next: Settings, home: string): Set
   // read miss resets every setting to its default.
   const previous = getSettings(storage, home)
   validated.queuePinnedThreads ??= previous.queuePinnedThreads
+  // A page from before the key existed sends none, and must not turn search off by saving something else.
+  validated.transcriptSearch ??= previous.transcriptSearch
   const prefixError = launchPrefixSettingsError(validated, previous)
   if (prefixError) throw new Error(prefixError)
   writeMachineSettings(pickMachine(validated), home)
-  // No legacy project value for this key: a machine reset must not revive another project's last save.
-  const { queuePinnedThreads: _, ...project } = validated
+  // No legacy project value for these keys: a machine reset must not revive another project's last save
+  // (the search index reads only the machine record, so a project copy would show search on with no index).
+  const { queuePinnedThreads: _, transcriptSearch: _search, ...project } = validated
   storage.setSetting(SETTINGS_KEY, project)
   return validated
 }
@@ -173,6 +184,6 @@ export function resetSettings(storage: Storage, home: string): Settings {
   } catch {
     // Nothing to reset, or unreadable — either way defaults are what the caller gets.
   }
-  for (const listener of queueListeners) listener(home, false)
+  for (const listener of machineListeners) listener(home, {})
   return machineDefaultSettings(home)
 }
