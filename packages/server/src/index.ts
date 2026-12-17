@@ -75,7 +75,7 @@ import { findProjectBySegment, listProjects, registryPath } from "./project-regi
 import { announceProjectListChanges } from "./projects-changed.ts"
 import { backfillRegistry, ensureHomeProject } from "./project-registry.ts"
 import { claimProjectServing, projectServedElsewhere } from "./project-serving.ts"
-import { deleteProjectState, stopProjectWorkers } from "./project-teardown.ts"
+import { deleteProjectState, stopClosedProjectAppServer, stopProjectWorkers } from "./project-teardown.ts"
 import { answerThrows, dropOnThrow } from "./raw-listener.ts"
 
 export const SERVER_SHUTDOWN_TIMEOUT_MS = 4_000
@@ -785,6 +785,8 @@ export async function startServer(opts: StartOptions = {}): Promise<StartedServe
     // `closed`. Rows first: the directory holds nothing the database refers to, and a purge that
     // fails leaves a project the operator can still see and retry rather than a ghost with no files.
     if (options?.deleteState) {
+      // An open tenant's app-server went with its workers (stopProjectWorkers).
+      if (!open) await stopClosedProjectAppServer(projectId)
       frizzDb?.purgeProject(projectId)
       deleteProjectState(projectId)
     }

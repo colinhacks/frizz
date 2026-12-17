@@ -61,7 +61,7 @@ export const BACKEND_HIBERNATION = {
   },
   codex: {
     hibernates: false,
-    why: "One `codex app-server` serves every Codex thread on the machine, so a resting thread holds no process of its own to give back (see the note at the bottom of this file).",
+    why: "One `codex app-server` serves every Codex thread in a project, so a resting thread holds no process of its own to give back. That app-server is stopped instead, once none of the project's threads has had anything running in it for the same idle hour (startCodexAppServerRetirement, below).",
   },
   opencode: {
     hibernates: false,
@@ -369,12 +369,43 @@ export function startThreadHibernator(deps: HibernationDeps & { intervalMs?: num
   return () => clearInterval(timer)
 }
 
-// ---- Why Codex does not hibernate ---------------------------------------------------------------
+// ---- Why Codex does not hibernate, and what is reclaimed instead ---------------------------------
 //
-// A codex thread has the same 42 MB-per-daemon shape on paper and a different one in fact: ONE
-// `codex app-server` daemon serves every codex thread on the machine (three of them held 0.12 GB in the
-// same census, against 19 GB for the claude side; one held 113 MB for two open threads on 2026-12-09),
-// so there is no per-thread process to reclaim. The per-thread cost that would matter — the model
-// session inside it — has no teardown verb the bridge exposes; `resumeOwnedSession` re-binds a thread
-// the daemon still holds. Hibernating codex would therefore be a new mechanism, not an extension of
-// this one, and it would be aimed at a fraction of a percent of the memory. Left undone on purpose.
+// ONE `codex app-server` serves every Codex thread in a PROJECT, so there is no per-thread process to
+// reclaim, and the per-thread cost inside it (the model session) has no teardown verb the bridge
+// exposes. What there is to reclaim is the app-server itself. Detached so that a turn outlives a Frizz
+// restart, it had nothing that ended it: on 2026-12-17 the maintainer's Mac held 23 of them, up to five
+// days old and 1.6 GB together, 15 in projects with no open Codex thread and 9 in projects that had
+// never had one (the prompt box's skills and MCP readings had started those).
+//
+// So the bridge stops a project's app-server once nothing has run in it for HIBERNATE_IDLE_MS, under a
+// hold as wide as the hibernation verdict above: a turn in flight, a background command, an approval
+// waiting on a person, an MCP sign-in waiting on the browser, an operation mid-flight
+// (CodexAppServerBridge.appServerHold). The next turn starts a new one and resumes its thread from the
+// rollout, as every Codex thread already does after the Mac restarts. The hour is the hibernator's,
+// so one setting governs both (FRIZZ_HIBERNATE_OFF, FRIZZ_HIBERNATE_IDLE_MINUTES): the prompt cache
+// a Codex turn reuses is kept by OpenAI's service rather than by this process, so the hour stands in
+// for "nobody is in the middle of this", not for a cache lifetime.
+
+/** The part of the Codex bridge the sweep drives (CodexAppServerBridge.retireIfIdle). */
+export interface CodexAppServerRetiree {
+  retireIfIdle: (idleMs: number) => Promise<{ retired: true; idleMs: number } | { retired: false; heldBy: string }>
+}
+
+/** Start the periodic look at one project's Codex app-server. Returns a stop handle; the timer is
+ *  unref'd, like the hibernator's. */
+export function startCodexAppServerRetirement(deps: {
+  bridge: CodexAppServerRetiree
+  idleMs?: number
+  intervalMs?: number
+  log?: (msg: string) => void
+}): () => void {
+  const idleMs = deps.idleMs ?? hibernateIdleMs()
+  const timer = setInterval(() => {
+    void deps.bridge.retireIfIdle(idleMs).then((result) => {
+      if (result.retired) deps.log?.(`hibernate: stopped the project's idle Codex app-server (idle ${(result.idleMs / 3_600_000).toFixed(1)}h); the next Codex turn starts a new one`)
+    }, () => undefined)
+  }, deps.intervalMs ?? hibernateSweepIntervalMs())
+  timer.unref?.()
+  return () => clearInterval(timer)
+}

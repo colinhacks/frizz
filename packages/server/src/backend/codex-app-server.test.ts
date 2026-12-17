@@ -1,10 +1,11 @@
 import { EventEmitter } from "node:events"
-import { rmSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs"
+import { rmSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PassThrough } from "node:stream"
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import { InteractionRequest } from "@frizz/shared"
 import Database from "../sqlite.ts"
 import { createInteractionStore, InteractionStoreError } from "../interaction-store.ts"
 import { createStorage, type SessionRow } from "../storage.ts"
@@ -260,6 +261,14 @@ class FakeAppServerProcess extends EventEmitter implements CodexAppServerProcess
           { name: "switched-off", description: "Present on disk but disabled", enabled: false, path: `${cwd}/off/SKILL.md`, scope: "user" },
         ],
       })) } })
+      return
+    }
+    if (message.method === "mcpServerStatus/list") {
+      this.send({ id, result: { data: [{ name: "linear", authStatus: "oAuth", runtimeStatus: null, tools: { list_issues: {}, create_issue: {} } }], nextCursor: null } })
+      return
+    }
+    if (message.method === "config/mcpServer/reload") {
+      this.send({ id, result: {} })
       return
     }
     this.send({ id, error: { code: -32601, message: "not implemented by fake" } })
@@ -3786,4 +3795,290 @@ test("the pinned binary's command approval that offers a policy amendment is ref
     }])
     assert.equal(h.interactions.listPending({ projectId: "project-1", threadSlug: binding.threadSlug, sessionId: binding.sessionId }).length, 0)
   } finally { h.close() }
+})
+
+// ---- The project's app-server: started for a thread's work, stopped once nothing needs it ----------
+//
+// It is detached so a turn outlives a Frizz restart, which also left nothing to end it: on 2026-12-17 the
+// maintainer's Mac held 23, up to five days old, 9 of them in projects that had never run a Codex thread
+// (the prompt box's skills and MCP readings started those). These pin both halves of the category: no
+// app-server starts without a thread that needs it, and none outlives the last thing running in it.
+
+const IDLE_HOUR = 60 * 60_000
+
+function lifetimeHarness(options: { running?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "frizz-codex-lifetime-"))
+  const db = new Database(join(dir, "ui.db"))
+  db.pragma("journal_mode = WAL")
+  let clockMs = Date.parse("2026-12-17T10:00:00.000Z")
+  let messageId = 0
+  const diagnostics: unknown[] = []
+  const interactions = createInteractionStore(db, { now: () => new Date(clockMs), id: () => `interaction-${++messageId}` })
+  /** The project's long-lived app-servers, in the order the bridge started them. */
+  const servers: FakeAppServerProcess[] = []
+  /** The children started for one reading each. */
+  const readings: FakeAppServerProcess[] = []
+  const stops: number[] = []
+  let running = options.running ?? false
+  let stopGate: Promise<void> | undefined
+  const bridges: CodexAppServerBridge[] = []
+  const newBridge = () => {
+    const bridge = new CodexAppServerBridge({
+      projectId: "project-1",
+      projectDir: dir,
+      db,
+      interactions,
+      codexBin: "/opt/codex",
+      host: async (hostOptions) => {
+        const server = new FakeAppServerProcess()
+        servers.push(server)
+        running = true
+        return { process: server, generation: `generation-${servers.length}`, reattached: false, daemonPid: 4242, droppedWhileDetached: 0, authAccountId: hostOptions.authAccountId }
+      },
+      readingHost: async () => {
+        const child = new FakeAppServerProcess()
+        readings.push(child)
+        return { process: child, generation: `reading-${readings.length}`, reattached: false, daemonPid: 4343, droppedWhileDetached: 0 }
+      },
+      appServerRunning: () => running,
+      stopAppServer: async () => {
+        stops.push(clockMs)
+        await stopGate
+        running = false
+      },
+      now: () => new Date(clockMs),
+      id: () => `client-message-${++messageId}`,
+      requestTimeoutMs: 1_000,
+      executionHealth: new CodexExecutionHealth("darwin", async () => true),
+      diagnostic: (event) => diagnostics.push(event),
+      codexAuthAccountId: () => undefined,
+    })
+    bridges.push(bridge)
+    return bridge
+  }
+  return {
+    dir,
+    interactions,
+    servers,
+    readings,
+    stops,
+    diagnostics,
+    newBridge,
+    advance(ms: number) { clockMs += ms },
+    setRunning(value: boolean) { running = value },
+    holdStop(gate: Promise<void>) { stopGate = gate },
+    close() {
+      for (const bridge of bridges.reverse()) bridge.close()
+      interactions.dispose()
+      db.close()
+    },
+  }
+}
+
+test("a reading never starts the project's app-server: a child answers it and is ended", async () => {
+  const h = lifetimeHarness()
+  try {
+    const bridge = h.newBridge()
+    const skills = await bridge.listSkillsForCwd(h.dir)
+    assert.equal(skills[0]?.name, "frizz-stack")
+    assert.deepEqual(await bridge.listMcpServers(), [{ name: "linear", remote: false, tools: 2, status: "connected" }])
+    // Nothing is running to bring level with the config, so nothing is started to reload it.
+    await bridge.reloadMcpServers()
+    assert.equal(h.servers.length, 0, "no reading started the project's app-server")
+    assert.equal(h.readings.length, 2)
+    await waitFor(() => h.readings.every((child) => child.killed), "each reading's child to end")
+
+    // Once a thread holds the app-server open, it answers readings itself.
+    const binding = await bridge.startDisposableSession({ threadSlug: "reader", sessionId: "reader-session", cwd: h.dir, ephemeral: false })
+    await bridge.listSkills(binding.threadSlug, binding.sessionId)
+    await bridge.reloadMcpServers()
+    assert.equal(h.readings.length, 2)
+    assert.deepEqual(h.servers[0]!.clientRequests.map((request) => request.method).filter((method) => method === "skills/list" || method === "config/mcpServer/reload"), ["skills/list", "config/mcpServer/reload"])
+  } finally { h.close() }
+})
+
+test("a boot starts no app-server it does not need, and stops one that serves no Codex thread", async () => {
+  // An app-server an older release started for a reading, in a project with no Codex thread: stopped.
+  const h = lifetimeHarness({ running: true })
+  try {
+    await h.newBridge().warmUp()
+    assert.equal(h.stops.length, 1)
+    assert.equal(h.servers.length, 0)
+    assert.deepEqual(events({ diagnostics: h.diagnostics }, "app-server-retired"), [{ event: "app-server-retired", reason: "unused" }])
+
+    // A thread at rest whose app-server has gone (the Mac restarted): nothing to rejoin or recover.
+    const first = h.newBridge()
+    const resting = await first.startDisposableSession({ threadSlug: "resting", sessionId: "resting-session", cwd: h.dir, ephemeral: false })
+    first.close()
+    h.setRunning(false)
+    await h.newBridge().warmUp()
+    assert.equal(h.servers.length, 1, "a resting thread starts nothing at boot")
+
+    // A thread whose turn died with its app-server is recovered, which needs one.
+    const second = h.newBridge()
+    await second.startTurn({ threadSlug: resting.threadSlug, sessionId: resting.sessionId, text: "Work" })
+    second.close()
+    h.setRunning(false)
+    await h.newBridge().warmUp()
+    assert.equal(h.servers.length, 3)
+    assert.ok(h.servers[2]!.clientRequests.some((request) => request.method === "turn/start"), "the interrupted turn is auto-resumed")
+  } finally { h.close() }
+})
+
+test("the app-server is stopped once nothing has run in it for the idle hour, and the next turn starts a new one", async () => {
+  const h = lifetimeHarness()
+  try {
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "idle", sessionId: "idle-session", cwd: h.dir, ephemeral: false })
+    const input = { threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Work" }
+    await bridge.startTurn(input)
+    h.advance(2 * IDLE_HOUR)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "turn-in-flight" })
+
+    h.servers[0]!.completeActiveTurn()
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId === null, "the turn to end")
+    h.advance(IDLE_HOUR - 1)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "not-idle-long-enough" })
+    assert.equal(h.stops.length, 0)
+    h.advance(1)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: true, idleMs: IDLE_HOUR })
+    assert.equal(h.stops.length, 1)
+    assert.equal(h.servers[0]!.killed, true)
+    assert.equal(bridge.binding(binding.threadSlug, binding.sessionId)?.state, "detached")
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "not-connected" })
+
+    // A reading while it is stopped starts nothing either.
+    await bridge.listSkills(binding.threadSlug, binding.sessionId)
+    assert.equal(h.servers.length, 1)
+
+    const next = await bridge.followUp({ ...input, text: "Again" })
+    assert.equal(next.mode, "start")
+    assert.equal(h.servers.length, 2, "the next turn starts a new app-server")
+    const resumed = h.servers[1]!.clientRequests.find((request) => request.method === "thread/resume")
+    assert.equal((resumed?.params as { threadId?: string } | undefined)?.threadId, binding.codexThreadId)
+    assert.equal(bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId, next.turnId)
+  } finally { h.close() }
+})
+
+test("a background command, an approval or an MCP sign-in holds the app-server however long it has been idle", async () => {
+  const h = lifetimeHarness()
+  try {
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "held", sessionId: "held-session", cwd: h.dir, ephemeral: false })
+    const { turnId } = await bridge.startTurn({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Run it in the background" })
+    const server = h.servers[0]!
+    server.notify("item/started", {
+      item: { type: "commandExecution", id: "exec-item-1", command: "sleep 811", processId: "4242", status: "inProgress", exitCode: null },
+      threadId: binding.codexThreadId,
+      turnId,
+      startedAtMs: Date.parse("2026-12-17T10:00:00.000Z"),
+    })
+    await waitFor(() => bridge.backgroundExecs(binding.threadSlug, binding.sessionId).length === 1, "the command to be seen")
+    server.completeActiveTurn()
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId === null, "the turn to end")
+    h.advance(3 * IDLE_HOUR)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "background-command" })
+    server.notify("item/completed", {
+      item: { type: "commandExecution", id: "exec-item-1", command: "sleep 811", processId: "4242", status: "completed", exitCode: 0 },
+      threadId: binding.codexThreadId,
+      turnId,
+      completedAtMs: Date.parse("2026-12-17T10:00:00.000Z"),
+    })
+    await waitFor(() => bridge.backgroundExecs(binding.threadSlug, binding.sessionId).length === 0, "the command to end")
+
+    const approval = h.interactions.create(InteractionRequest.parse({
+      protocolVersion: 1,
+      contentFormat: "plain-text",
+      provider: { kind: "codex", version: CODEX_APP_SERVER_SUPPORTED_VERSION },
+      source: { kind: "runtime", id: "runtime-1", label: "Codex" },
+      owner: { projectId: "project-1", threadSlug: binding.threadSlug, sessionId: binding.sessionId, turnId, itemId: "item-1", sessionEpoch: 1, capabilityRevision: 1 },
+      providerRequestId: "provider-request-1",
+      allowedDecisions: [
+        { id: "approve-once", semantic: "approve", label: "Approve once" },
+        { id: "deny", semantic: "deny", label: "Deny" },
+        { id: "cancel", semantic: "cancel", label: "Cancel" },
+      ],
+      payload: { kind: "command-approval", title: "Command approval", command: { summary: "Run tests", preview: "npm test", redacted: true } },
+      expiresAt: null,
+    }))
+    h.advance(3 * IDLE_HOUR)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "awaiting-a-human" })
+    assert.ok(h.interactions.withdraw({ projectId: "project-1", threadSlug: binding.threadSlug, sessionId: binding.sessionId }, approval.interaction.id))
+
+    const stopListening = bridge.onMcpOAuthCompleted(() => undefined)
+    h.advance(3 * IDLE_HOUR)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "mcp-sign-in" })
+    stopListening()
+
+    // Each look that found it held counts as activity, so the hour starts again from the last one.
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: false, heldBy: "not-idle-long-enough" })
+    h.advance(IDLE_HOUR)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: true, idleMs: IDLE_HOUR })
+  } finally { h.close() }
+})
+
+test("an app-server that died mid-turn and was replaced by the next follow-up still retires once idle", async () => {
+  const h = lifetimeHarness()
+  try {
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "crashed", sessionId: "crashed-session", cwd: h.dir, ephemeral: false })
+    await bridge.startTurn({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Work" })
+    h.servers[0]!.disconnect()
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.state === "detached", "the crash to detach the thread")
+    // The follow-up's connect finds the dead turn and records it for a boot recovery that never comes.
+    await bridge.followUp({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Carry on" })
+    h.servers[1]!.completeActiveTurn()
+    await waitFor(() => bridge.binding(binding.threadSlug, binding.sessionId)?.currentTurnId === null, "the turn to end")
+    h.advance(IDLE_HOUR)
+    assert.deepEqual(await bridge.retireIfIdle(IDLE_HOUR), { retired: true, idleMs: IDLE_HOUR })
+  } finally { h.close() }
+})
+
+test("a turn asked for while the app-server is being stopped waits until it has gone", async () => {
+  const h = lifetimeHarness()
+  try {
+    const bridge = h.newBridge()
+    const binding = await bridge.startDisposableSession({ threadSlug: "race", sessionId: "race-session", cwd: h.dir, ephemeral: false })
+    let release!: () => void
+    h.holdStop(new Promise<void>((resolve) => { release = resolve }))
+    h.advance(IDLE_HOUR)
+    const retiring = bridge.retireIfIdle(IDLE_HOUR)
+    const turn = bridge.followUp({ threadSlug: binding.threadSlug, sessionId: binding.sessionId, text: "Now" })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(h.servers.length, 1, "no replacement binds the socket path while the old app-server is still going")
+    release()
+    assert.deepEqual(await retiring, { retired: true, idleMs: IDLE_HOUR })
+    await turn
+    assert.equal(h.servers.length, 2)
+  } finally { h.close() }
+})
+
+// The structural half: every way into the app-server is named here with the thread work it serves. A
+// new method that calls ensureConnected or ensureCurrentAuth fails this until it is listed, which is
+// the moment to ask whether it needs the project's app-server at all or is a reading (withReading).
+test("only a thread's work can start the project's app-server", () => {
+  const source = readFileSync(new URL("./codex-app-server.ts", import.meta.url), "utf8")
+  const body = source.slice(source.indexOf("export class CodexAppServerBridge"))
+  const heads = [...body.matchAll(/^  (?:(?:private|public|protected) )?(?:static )?(?:readonly )?(?:async )?(\w+)\s*(?:<[^>]*>)?\(/gmu)]
+  const starters = heads.flatMap((head, index) => {
+    const method = body.slice(head.index, heads[index + 1]?.index ?? body.length)
+    return /this\.(?:ensureConnected|ensureCurrentAuth)\(/u.test(method) ? [head[1]!] : []
+  })
+  const THREAD_WORK: Record<string, string> = {
+    startDisposableSession: "a new thread",
+    rebindOwnedSession: "a thread's resume",
+    adoptExternalRollout: "a thread moving onto the app-server",
+    startTurn: "a turn",
+    steerTurn: "a turn",
+    interruptTurn: "a turn (the router asks only while one is live)",
+    compactThread: "a compaction, which runs as a turn",
+    startMcpOAuthLogin: "a sign-in the app-server must stay up to hear the end of",
+    reloadMcpServers: "threads already running, and only while an app-server is",
+    warmUp: "rejoining a running app-server, or recovering a turn that died with one",
+    ensureCurrentAuth: "the turn that asked for it",
+    replaceAppServerAtIdle: "replacing a running app-server with one the turns need",
+    terminateBackgroundExec: "a background command, which is running in it",
+    setSandbox: "a thread's permission change",
+  }
+  assert.deepEqual(starters.sort(), Object.keys(THREAD_WORK).sort())
 })

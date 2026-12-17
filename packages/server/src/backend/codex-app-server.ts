@@ -30,13 +30,15 @@ import {
 } from "../interaction-store.ts"
 import { redactCredentialSyntax } from "../credential-redaction.ts"
 import {
+  childCodexAppServerHost,
   daemonCodexAppServerHost,
   directChildHost,
+  liveDaemonRecord,
   readDaemonExitBreadcrumb,
   stopCodexAppServerDaemon,
   type CodexAppServerHost,
 } from "./codex-app-server-host.ts"
-import { nativeListenCodexAppServerHost } from "./codex-app-server-native.ts"
+import { liveNativeRecord, nativeListenCodexAppServerHost } from "./codex-app-server-native.ts"
 import { readCodexAccountId } from "./auth-status.ts"
 import { codexThreadMcpConfig, codexThreadMcpOff } from "./codex-mcp.ts"
 import { codexThreadShellConfig } from "./codex-shell-env.ts"
@@ -658,6 +660,23 @@ export type CodexAppServerDiagnostic =
   // …), or "unknown" when it vanished without writing one. This is the event that finally makes a
   // mid-turn daemon death attributable instead of an opaque disconnect.
   | { event: "daemon-replaced"; previousGeneration: string; deathReason: string; deathDetail?: string; deathAt: string | undefined }
+  // Frizz stopped the project's app-server itself (CodexAppServerBridge.stopAppServer): `idle` after the
+  // hibernation hour with nothing in it, `unused` in a project with no Codex thread at all, or
+  // `project-removed`. The `daemon-replaced` of the next connect is this, not a death.
+  | { event: "app-server-retired"; reason: "idle" | "unused" | "project-removed"; idleMs?: number }
+
+/** What keeps the project's app-server running (CodexAppServerBridge.appServerHold). */
+export type CodexAppServerHold =
+  | "operation"
+  | "turn-in-flight"
+  | "background-command"
+  | "mcp-sign-in"
+  | "awaiting-a-human"
+  | "unreadable"
+
+export type CodexAppServerRetirement =
+  | { retired: true; idleMs: number }
+  | { retired: false; heldBy: CodexAppServerHold | "closed" | "not-connected" | "not-idle-long-enough" }
 
 class NoActiveTurnError extends Error {}
 
@@ -1297,6 +1316,16 @@ export interface CodexAppServerBridgeOptions {
   /** How the app-server process is obtained. Defaults to the detached per-project daemon, which is
    *  what makes an in-flight turn survive Update & Restart. */
   host?: CodexAppServerHost
+  /** How a READING gets an app-server while no thread holds this project's open (see withReading): a
+   *  process that lives for that one reading. Defaults to a `--stdio` child (childCodexAppServerHost);
+   *  a test's `host` or `spawn` serves it when one is injected. */
+  readingHost?: CodexAppServerHost
+  /** Whether this project's detached app-server is running right now, whoever started it. Defaults to
+   *  its record on disk; a test transport has no record and reads as running, as warmUp always assumed. */
+  appServerRunning?: () => boolean
+  /** End this project's detached app-server and wait until it has gone. Defaults to
+   *  stopCodexAppServerDaemon, which ends whichever transport is there. */
+  stopAppServer?: () => Promise<void>
   /** Where the daemon's record/socket live. Required for the default daemon host. */
   stateDir?: string
   /** Mounts the unified `frizz` MCP server into this project's app-server. Absent ⇒ frizz mounts
@@ -2278,6 +2307,14 @@ export class CodexAppServerBridge {
   private readonly now: () => Date
   private readonly makeId: () => string
   private readonly host: CodexAppServerHost
+  private readonly readingHost: CodexAppServerHost
+  /** When this bridge last had anything to do with its app-server: an operation, a message from it, a
+   *  connect. What retireIfIdle measures the idle hour from. */
+  private lastActivityMs = 0
+  /** The app-server being stopped (stopAppServer). A connect waits for it: the dying process unlinks
+   *  the socket path on its way out, and the path is derived, so a replacement started any earlier
+   *  would lose its socket to the corpse. */
+  private retiring: Promise<void> | null = null
   private readonly codexBin: string
   private readonly timeoutMs: number
   private readonly executionHealth: CodexExecutionHealth
@@ -2373,6 +2410,7 @@ export class CodexAppServerBridge {
       hostKind === "direct" ? directChildHost(options.spawn!)
       : hostKind === "native" ? nativeListenCodexAppServerHost
       : daemonCodexAppServerHost)
+    this.readingHost = options.readingHost ?? options.host ?? (options.spawn ? directChildHost(options.spawn) : childCodexAppServerHost)
     this.db = options.db
     this.scope = scopeDatabase(options.db, options.projectId)
     ensureCodexAppServerSchema(this.db)
@@ -2805,15 +2843,9 @@ export class CodexAppServerBridge {
   ): Promise<CodexSkillListing> {
     // A typeahead is no reason to fetch a runtime still waiting for its first thread.
     if (isRuntimeDeferred("codex")) return []
-    const releaseOperation = this.beginOperation()
-    try {
-      const connection = await this.ensureConnected()
-      const binding = this.bindingForScope(threadSlug, sessionId)
-      if (!binding) throw new Error("Codex app-server skill listing requires a bridge-owned session")
-      return await requestSkills(connection, binding.cwd)
-    } finally {
-      releaseOperation()
-    }
+    const binding = this.bindingForScope(threadSlug, sessionId)
+    if (!binding) throw new Error("Codex app-server skill listing requires a bridge-owned session")
+    return await this.withReading((connection) => requestSkills(connection, binding.cwd))
   }
 
   // The skills a thread started in `cwd` would have: the new-thread box's `/` menu, before there is a
@@ -2821,12 +2853,7 @@ export class CodexAppServerBridge {
   // a running thread in that directory.
   async listSkillsForCwd(cwd: string): Promise<CodexSkillListing> {
     if (isRuntimeDeferred("codex")) return []
-    const releaseOperation = this.beginOperation()
-    try {
-      return await requestSkills(await this.ensureConnected(), cwd)
-    } finally {
-      releaseOperation()
-    }
+    return await this.withReading((connection) => requestSkills(connection, cwd))
   }
 
   // The app-server's MCP servers and their state (`mcpServerStatus/list`), for the prompt box's plug menu.
@@ -2834,9 +2861,7 @@ export class CodexAppServerBridge {
   // the list a new thread gets and the one a running thread has are the same, and the sign-in a server
   // needs is the app-server's own credential store, not any thread's.
   async listMcpServers(): Promise<CodexMcpServerReading[]> {
-    const releaseOperation = this.beginOperation()
-    try {
-      const connection = await this.ensureConnected()
+    return await this.withReading(async (connection) => {
       const out: CodexMcpServerReading[] = []
       let cursor: string | null | undefined
       for (let page = 0; page < 8; page += 1) {
@@ -2851,14 +2876,15 @@ export class CodexAppServerBridge {
         if (!cursor) break
       }
       return out
-    } finally {
-      releaseOperation()
-    }
+    })
   }
 
   // Start one MCP server's OAuth sign-in. Codex listens for the browser's return trip itself (its
   // `mcp_oauth_callback_port`) and answers `mcpServer/oauthLogin/completed` when it lands — delivered to
   // `onMcpOAuthCompleted` listeners, keyed by the login id this returns.
+  //
+  // Not a reading: the app-server has to outlive this call to hear that return trip, so it starts the
+  // project's own, and a listener waiting on it holds that app-server open (appServerHold).
   async startMcpOAuthLogin(name: string): Promise<{ authUrl: string; loginId?: string }> {
     const releaseOperation = this.beginOperation()
     try {
@@ -2874,9 +2900,12 @@ export class CodexAppServerBridge {
   }
 
   // Re-read the MCP config and reconnect its servers, so a sign-in reaches threads already running.
+  // With no app-server running there is no thread to bring level: the next one to start reads the
+  // config fresh, so nothing is started just to reload it.
   async reloadMcpServers(): Promise<void> {
     const releaseOperation = this.beginOperation()
     try {
+      if (this.retiring || (!this.connection && !this.connecting)) return
       const connection = await this.ensureConnected()
       await connection.request("config/mcpServer/reload", undefined)
     } finally {
@@ -2997,15 +3026,27 @@ export class CodexAppServerBridge {
    * expires 30 s later — a perfectly healthy surviving turn would card as "Stalled". Connecting here
    * makes the rejoin (and the auto-resume of anything that genuinely died) happen at boot instead.
    *
-   * Skipped entirely when this project has never bound a codex thread, so a claude-only board never
-   * pays for a codex process it will not use.
+   * It STARTS nothing it does not need. With no app-server running there is nothing to rejoin, so it
+   * connects only to recover a turn that died with its app-server (a bound row still naming one). Until
+   * 2026-12-17 it connected whenever the project had ever bound a Codex thread, archived ones included,
+   * and so started an app-server at every boot that then ran until the Mac restarted.
+   *
+   * A project that has never bound a Codex thread needs no app-server at all. One running there anyway
+   * was started by an older release for a reading (withReading), and is stopped here, so a machine that
+   * upgrades sheds the ones it already has. One in a project WITH threads is rejoined, and retireIfIdle
+   * stops it once nothing in it has run for the idle hour: only the rejoin can see whether a turn or a
+   * background command is still running inside it.
    */
   async warmUp(): Promise<void> {
     if (this.closed || this.dbReleased) return
-    const bound = this.scope.prepare<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM codex_app_server_session WHERE project_id = @project_id AND ephemeral = 0",
+    const count = (where: string): number => this.scope.prepare<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM codex_app_server_session WHERE project_id = @project_id AND ephemeral = 0${where}`,
     ).get()?.n ?? 0
-    if (bound === 0) return
+    if (count("") === 0) {
+      if (this.appServerRunning()) await this.stopAppServer({ reason: "unused" }).catch(() => undefined)
+      return
+    }
+    if (!this.appServerRunning() && count(" AND current_turn_id IS NOT NULL") === 0) return
     const releaseOperation = this.beginOperation()
     try {
       const connection = await this.ensureConnected()
@@ -3194,10 +3235,12 @@ export class CodexAppServerBridge {
   private beginOperation(): () => void {
     if (this.closed || this.dbReleased) throw new Error("Codex app-server bridge is closed")
     this.activeOperations++
+    this.touch()
     let released = false
     return () => {
       if (released) return
       released = true
+      this.touch()
       this.activeOperations--
       if (this.activeOperations === 0) {
         for (const resolve of this.operationWaiters) resolve()
@@ -3209,6 +3252,156 @@ export class CodexAppServerBridge {
   private whenOperationsIdle(): Promise<void> {
     if (this.activeOperations === 0) return Promise.resolve()
     return new Promise<void>((resolve) => this.operationWaiters.add(resolve))
+  }
+
+  private touch(): void {
+    this.lastActivityMs = this.now().getTime()
+  }
+
+  // ---- The project's app-server: started for threads, stopped when they no longer need it ----------
+  //
+  // The app-server is detached so that a turn outlives a Frizz restart, which also means nothing ends
+  // it by default: until 2026-12-17 every project that had ever started one kept it until the Mac
+  // restarted (23 on the maintainer's Mac, 40-220 MB each, 15 of them in projects with no open Codex
+  // thread). So it is started only for a thread's work (never a reading: withReading), and stopped once
+  // it has had nothing to do for the hibernation hour (retireIfIdle, swept from context.ts beside the
+  // thread hibernator). The next turn starts a new one and resumes its thread from the rollout, which
+  // is what every thread already does after the Mac restarts.
+
+  /** Whether this project's detached app-server is running, whoever started it. */
+  private appServerRunning(): boolean {
+    if (this.options.appServerRunning) return this.options.appServerRunning()
+    // A test transport has no detached process and no record; warmUp always treated it as there.
+    if (this.options.host || this.options.spawn) return true
+    const stateDir = this.options.stateDir ?? this.options.projectDir
+    return liveNativeRecord(stateDir, this.options.projectId) !== null || liveDaemonRecord(stateDir, this.options.projectId) !== null
+  }
+
+  /**
+   * What still needs the app-server right now, or undefined when nothing does. The union of every
+   * reading the bridge has of work living INSIDE that process, because stopping it ends all of it: a
+   * turn mid-tool-call (and every `spawn_agent` child it runs), an approval the turn is parked on, a
+   * background command a finished turn left running, an MCP sign-in waiting for the browser's return.
+   * The thread hibernator's predicate is the model (thread-hibernation.ts), and it fails closed the same
+   * way: a reading that throws is a hold.
+   */
+  appServerHold(): CodexAppServerHold | undefined {
+    if (this.activeOperations > 0 || this.connecting || this.retiring || this.startingSessions.size > 0
+      || this.startingTurns.size > 0 || this.resuming.size > 0 || this.authReplacement) return "operation"
+    // Not `pendingAutoResume`: only warmUp drains it, under an operation of its own, so a reconnect
+    // anywhere else would leave it holding the process for good.
+    try {
+      if (this.hasInFlightTurns()) return "turn-in-flight"
+      if ([...this.liveExecs.values()].some((execs) => execs.size > 0)) return "background-command"
+      if (this.mcpOAuthListeners.size > 0) return "mcp-sign-in"
+      const bound = this.scope.prepare<BindingRow>(
+        "SELECT * FROM codex_app_server_session WHERE project_id = @project_id AND state = 'active'",
+      ).all()
+      for (const row of bound) {
+        const scope = { projectId: this.options.projectId, threadSlug: row.thread_slug, sessionId: row.frizz_session_id }
+        if (this.options.interactions.listPending(scope).length > 0) return "awaiting-a-human"
+      }
+    } catch {
+      return "unreadable"
+    }
+    return undefined
+  }
+
+  /**
+   * Stop the project's app-server if it has had nothing to do for `idleMs`. The hold is read and the
+   * connection dropped in one synchronous step, so no operation can pick this connection up in between;
+   * one that starts after it waits in ensureConnected for the old process to be gone, then starts a new
+   * one. Never throws.
+   */
+  async retireIfIdle(idleMs: number): Promise<CodexAppServerRetirement> {
+    if (this.closed || this.dbReleased) return { retired: false, heldBy: "closed" }
+    if (!this.connection) return { retired: false, heldBy: "not-connected" }
+    const nowMs = this.now().getTime()
+    const held = this.appServerHold()
+    if (held) {
+      // Busy at this look counts as activity: the idle hour is measured from the last moment anything
+      // held the process, not from the last operation that happened to pass through the bridge.
+      this.lastActivityMs = nowMs
+      return { retired: false, heldBy: held }
+    }
+    const idle = nowMs - this.lastActivityMs
+    if (!(idle >= idleMs)) return { retired: false, heldBy: "not-idle-long-enough" }
+    try {
+      await this.stopAppServer({ reason: "idle", idleMs: idle })
+    } catch {
+      return { retired: false, heldBy: "unreadable" }
+    }
+    return { retired: true, idleMs: idle }
+  }
+
+  /**
+   * Stop the project's app-server, whatever is in it, and wait until it has gone. retireIfIdle and
+   * warmUp call it once nothing needs the process; removing the project calls it because nothing
+   * will again (project-teardown.ts). Every thread is left detached, so its next turn resumes it on a
+   * new app-server.
+   */
+  stopAppServer(event: { reason: "idle" | "unused" | "project-removed"; idleMs?: number }): Promise<void> {
+    if (this.retiring) return this.retiring
+    if (!this.dbReleased) this.disconnectOwnedProcess()
+    const stop = this.options.stopAppServer ?? (() => stopCodexAppServerDaemon(this.options.stateDir ?? this.options.projectDir, this.options.projectId))
+    const retiring: Promise<void> = (async () => {
+      await stop()
+      this.options.diagnostic?.({ event: "app-server-retired", ...event })
+    })().finally(() => { if (this.retiring === retiring) this.retiring = null })
+    this.retiring = retiring
+    return retiring
+  }
+
+  /**
+   * Answer a READING — the skills a `/` menu offers, the MCP servers the plug lists — without starting
+   * the project's app-server. One a thread already holds open answers it, since it is the process the
+   * threads actually use; otherwise a `--stdio` child started for this one reading does, and is ended
+   * as soon as it has answered (100-330ms, measured with codex 0.178.0).
+   */
+  private async withReading<T>(read: (connection: JsonlRpcConnection) => Promise<T>): Promise<T> {
+    const releaseOperation = this.beginOperation()
+    try {
+      const live = this.retiring ? null : (this.connecting ?? this.connection)
+      if (live) return await read(await live)
+      return await this.readOnce(read)
+    } finally {
+      releaseOperation()
+    }
+  }
+
+  private async readOnce<T>(read: (connection: JsonlRpcConnection) => Promise<T>): Promise<T> {
+    await ensureRuntime("codex")
+    const attachment = await this.readingHost({
+      projectId: this.options.projectId,
+      stateDir: this.options.stateDir ?? this.options.projectDir,
+      cwd: this.options.projectDir,
+      codexBin: this.codexBin,
+      env: { ...codexAppServerEnvironment(), ...frizzGithubWorkerEnv() },
+      clientInfo: CLIENT_INFO,
+      capabilities: CLIENT_CAPABILITIES,
+      ...(this.options.launchPrefix ? { launchPrefix: this.options.launchPrefix } : {}),
+    })
+    const child = attachment.process
+    let exited = false
+    child.on("exit", () => { exited = true })
+    let connection!: JsonlRpcConnection
+    connection = new JsonlRpcConnection(
+      child,
+      this.timeoutMs,
+      // A reading starts no thread, so nothing should ask it anything; an ask is refused, not left open.
+      async (_method, id) => { await connection.errorResponse(id, -32601, "Frizz is only reading").catch(() => undefined) },
+      async () => undefined,
+      () => undefined,
+    )
+    try {
+      InitializeResponse.parse(await connection.request("initialize", { clientInfo: CLIENT_INFO, capabilities: CLIENT_CAPABILITIES }))
+      await connection.notification("initialized")
+      return await read(connection)
+    } finally {
+      connection.close()
+      // close() asked it to stop. One that will not is not left behind holding its MCP servers.
+      setTimeout(() => { if (!exited) { try { child.kill("SIGKILL") } catch {} } }, 5_000).unref?.()
+    }
   }
 
   /** The connection is shared with every other store (and every other project), so the bridge only
@@ -3266,6 +3459,9 @@ export class CodexAppServerBridge {
   }
 
   private async ensureConnected(): Promise<JsonlRpcConnection> {
+    if (this.closed) throw new Error("Codex app-server bridge is closed")
+    // The app-server being stopped has to be gone before its replacement binds the same socket path.
+    while (this.retiring) await this.retiring.catch(() => undefined)
     if (this.closed) throw new Error("Codex app-server bridge is closed")
     // A connect in flight first: it publishes `this.connection` before it has rebound its threads and
     // dispatched what the daemon queued, and a caller handed it then can find a finished turn running.
@@ -3588,6 +3784,7 @@ export class CodexAppServerBridge {
       this.connection = connection
       this.openingConnection = null
       await connection.notification("initialized")
+      this.touch()
       this.options.diagnostic?.({ event: "connected", version, connectionEpoch: this.connectionEpoch })
       if (attachment.droppedWhileDetached > 0) {
         this.options.diagnostic?.({ event: "daemon-events-dropped", dropped: attachment.droppedWhileDetached })
@@ -4420,6 +4617,7 @@ export class CodexAppServerBridge {
     id: RpcId,
     rawParams: unknown,
   ): Promise<void> {
+    this.touch()
     let request: InteractionRequestType
     let logicalId: string
     let providerContext: unknown | undefined
@@ -4778,6 +4976,9 @@ export class CodexAppServerBridge {
   }
 
   private async handleNotification(connection: JsonlRpcConnection, method: string, rawParams: unknown): Promise<void> {
+    // Anything the app-server says is activity, whichever thread it is about: a `spawn_agent` child
+    // streams on a thread no binding names, and it must hold the process as surely as its parent.
+    this.touch()
     if (method === "mcpServer/oauthLogin/completed") {
       const parsed = McpOAuthLoginCompleted.safeParse(rawParams)
       if (!parsed.success) return this.unparsedNotification(method, parsed.error)

@@ -2,6 +2,7 @@ import { rmSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, resolve } from "node:path"
 import type { AppContext } from "./context.ts"
+import { stopCodexAppServerDaemon } from "./backend/codex-app-server-host.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { log as frizzLog } from "./logging.ts"
 import { stopThreadRuntime } from "./router.ts"
@@ -44,7 +45,28 @@ export async function stopProjectWorkers(ctx: AppContext): Promise<number> {
       frizzLog.warn("project-teardown", `${ctx.project.name}: ${row.slug} did not stop cleanly: ${detail}`)
     }
   }
+  // The project's one Codex app-server is no thread's worker, so the loop above leaves it running. Left
+  // there, it outlives the state directory deleted next, and with it the record anything could find it
+  // by: one on the maintainer's Mac had run for three days for a project removed from Frizz.
+  try {
+    if (ctx.codexAppServer) await ctx.codexAppServer.stopAppServer({ reason: "project-removed" })
+    else await stopCodexAppServerDaemon(ctx.project.stateDir, ctx.project.id)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    frizzLog.warn("project-teardown", `${ctx.project.name}: its Codex app-server did not stop cleanly: ${detail}`)
+  }
   return stopped
+}
+
+/** Stop the Codex app-server of a project whose tenant is NOT open, by the record in its state
+ *  directory: deleting that directory is the last moment anything can find it. */
+export async function stopClosedProjectAppServer(projectId: string, home = homedir()): Promise<void> {
+  try {
+    await stopCodexAppServerDaemon(projectStateDir(projectId, home), projectId)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    frizzLog.warn("project-teardown", `${projectId}: its Codex app-server did not stop cleanly: ${detail}`)
+  }
 }
 
 /**

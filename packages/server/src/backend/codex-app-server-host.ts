@@ -454,6 +454,17 @@ export const daemonCodexAppServerHost: CodexAppServerHost = async (options) => {
   }
 }
 
+/**
+ * A `codex app-server --stdio` that lives exactly as long as its caller holds it: an ordinary child of
+ * this server, ended by `kill()`, with no record, socket or lease. It is how the bridge answers a
+ * READING (the skills a `/` menu offers, the MCP servers the plug lists) while no thread holds the
+ * project's long-lived app-server open: the prompt box asks for both on load, and until 2026-12-17 each
+ * ask started that project's detached listener and left it running until the Mac restarted (23 of them
+ * on the maintainer's Mac, 9 in projects that had never run a Codex thread). One answers either reading
+ * in 100-330ms, measured with codex 0.178.0.
+ */
+export const childCodexAppServerHost: CodexAppServerHost = async (options) => inProcessCodexAppServer(options, options.launchPrefix?.() ?? [])
+
 /** The pre-daemon transport: `codex app-server --stdio` as an ordinary child of this runtime. */
 function inProcessCodexAppServer(options: CodexAppServerHostOptions, launchPrefix: string[]): CodexAppServerAttachment {
   const { command, args } = applyLaunchPrefix(launchPrefix, options.codexBin, codexAppServerArgv(["--stdio"], options.frizzMcp))

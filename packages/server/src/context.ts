@@ -88,7 +88,7 @@ import {
   reconcileAdoptionClaims,
 } from "./adoption-recovery.ts"
 import { acquireSharedOrphanReaper } from "./orphan-reaper.ts"
-import { hibernationEnabled, startThreadHibernator, type HibernationBackendDeps } from "./thread-hibernation.ts"
+import { hibernationEnabled, startCodexAppServerRetirement, startThreadHibernator, type HibernationBackendDeps } from "./thread-hibernation.ts"
 import { startRelocationSweeper } from "./project-relocation.ts"
 import { liveBrokerRecords, resolveClaudeExecutableAbsolute } from "./backend/claude-broker-host.ts"
 import { liveAcpDaemonRecord, liveAcpDaemonSessionIds } from "./backend/acp-host.ts"
@@ -1603,6 +1603,11 @@ function createContextUnchecked(opts: ContextOptions, resources: PartialContextR
         storage.interactions.listPending({ projectId: project.id, threadSlug, sessionId }).length,
       log: (m) => frizzLog.info("hibernate", m),
     }))
+    // The project's one Codex app-server, stopped once nothing has run in it for the same hour (see the
+    // note at the bottom of thread-hibernation.ts).
+    if (codexAppServer) {
+      contextUnsubscribers.push(startCodexAppServerRetirement({ bridge: codexAppServer, log: (m) => frizzLog.info("hibernate", m) }))
+    }
   }
   opts.startup?.afterPhase?.("thread hibernation")
 
