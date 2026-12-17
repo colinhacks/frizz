@@ -302,6 +302,10 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // to the line of counts, the registered questions that have arrived, the refused fences marked.
   const { messages, openQuestions, settledQuestions, transcriptShells } = useThreadMessages(boardThread, liveMessages)
   const [answerSheetOpen, setAnswerSheetOpen] = useState(false)
+  // Still on screen: open, or sliding away after a close (SheetPresence onExited). The phone bar under it
+  // rests until it is gone, so the note it leaves in the bar does not open the bar behind the exit.
+  const [answerSheetDrawn, setAnswerSheetDrawn] = useState(false)
+  if (answerSheetOpen && !answerSheetDrawn) setAnswerSheetDrawn(true)
   // The question a tap on its card opened the sheet at; the bar's Answer opens it where the human left off.
   const [answerSheetAt, setAnswerSheetAt] = useState<string | undefined>(undefined)
   // A QUEUED THREAD OPENS AS ITS CARD DOES (the one-thread pane, maintainer 2026-11-09): from the human's
@@ -617,15 +621,16 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
             ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
           // The answer sheet's review writes its note into the bar's draft, under the sheet: the bar holds
-          // its Answer row meanwhile, so the transcript behind does not move as the note is typed.
-          phoneBarResting={phone && answerSheetOpen}
+          // its Answer row meanwhile, and through the sheet's exit, so the transcript behind does not move as
+          // the note is typed or while the sheet leaves.
+          phoneBarResting={phone && answerSheetDrawn}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
           phoneChrome={phone}
         />
         </TranscriptOverlayContext.Provider>
       </div>
-      <SheetPresence>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
+      <SheetPresence onExited={() => setAnswerSheetDrawn(false)}>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
       <SheetPresence>
         {phone && approvalSheetId !== undefined && (
           <PhoneApprovalSheet

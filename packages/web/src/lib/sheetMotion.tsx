@@ -59,8 +59,12 @@ const isShown = (node: ReactNode) => node !== null && node !== undefined && node
  * reused it would draw as open while every close path inside it was spent, so a scrim tap did nothing. The
  * leaving one goes at once and the new one rises. A modal sheet's own layer takes every tap meanwhile, so a
  * finger cannot get here; a key or a notification can.
+ *
+ * `onExited` tells the owner when a leaving sheet is gone from the screen, for what must hold still until
+ * then (ChatView keeps the phone bar resting under its answer sheet's exit). A sheet replaced by a fresh
+ * opening mid-exit never reports: it went at once, and the new one is up.
  */
-export function SheetPresence({ children }: { children: ReactNode }) {
+export function SheetPresence({ children, onExited }: { children: ReactNode; onExited?: () => void }) {
   const shown = isShown(children)
   const [opening, setOpening] = useState(0)
   const [wasShown, setWasShown] = useState(shown)
@@ -72,7 +76,15 @@ export function SheetPresence({ children }: { children: ReactNode }) {
   const lastRef = useRef<ReactNode>(null)
   if (shown) lastRef.current = children
   // The exit that ends is this opening's: a later one is a different mount, keyed apart.
-  const exit = useMemo<SheetExit>(() => ({ leaving: !shown, exited: () => setGone(opening) }), [shown, opening])
+  const onExitedRef = useRef(onExited)
+  onExitedRef.current = onExited
+  const exit = useMemo<SheetExit>(() => ({
+    leaving: !shown,
+    exited: () => {
+      setGone(opening)
+      onExitedRef.current?.()
+    },
+  }), [shown, opening])
   if (!shown && gone === opening) return null
   return <SheetExitContext.Provider key={opening} value={exit}>{shown ? children : lastRef.current}</SheetExitContext.Provider>
 }

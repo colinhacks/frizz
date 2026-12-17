@@ -243,9 +243,25 @@ test("typing a note on the phone's answer review leaves the thread behind the sh
     await page.keyboard.type("A note long enough to wrap onto a second line, and then onto a third one as well.")
     await new Promise((r) => setTimeout(r, 200))
     assert.deepEqual(await layout(), before, "the bar behind the sheet changed shape as the note was typed")
-    // Closed unsent, the note is the bar's draft, so the bar opens on it.
+    // …and while the sheet slides away: the close clears the sheet's flag at once, but the sheet stays drawn
+    // through its exit, and the bar opening under it jumped to 225px and back (found in review on
+    // colinhacks/frizz#305). Sampled every frame until the sheet is gone.
+    await page.evaluate(() => {
+      const w = window as unknown as { exitBars: number[] }
+      w.exitBars = []
+      const sample = () => {
+        if (!document.querySelector("[data-answer-sheet]")) return
+        w.exitBars.push(Math.round(document.querySelector("[data-phone-composer]")!.getBoundingClientRect().height))
+        requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    })
     await page.keyboard.press("Escape")
     await page.waitForSelector("[data-answer-sheet]", { hidden: true })
+    const exitBars = await page.evaluate(() => (window as unknown as { exitBars: number[] }).exitBars)
+    assert.ok(exitBars.length > 3, `the exit was sampled (${exitBars.length} frames)`)
+    assert.deepEqual([...new Set(exitBars)], [before.bar], "the bar changed shape while the sheet was leaving")
+    // Closed unsent, the note is the bar's draft, so the bar opens on it once the sheet has gone.
     await page.waitForSelector("[data-phone-composer-open]")
     assert.deepEqual(errors, [])
   } finally {
