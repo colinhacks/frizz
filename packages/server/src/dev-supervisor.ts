@@ -311,7 +311,7 @@ export interface DevSupervisor {
 export interface SupervisorShutdownHandlerOptions {
   close: () => Promise<void>
   release: () => void
-  exit: (code: number) => void
+  exit: (code: number, restart: RestartRunner | undefined) => void
   error?: (line: string) => void
   /** Reclaim the control-plane child by force when the operator refuses to wait for the drain. */
   force?: () => void
@@ -320,7 +320,7 @@ export interface SupervisorShutdownHandlerOptions {
    * The launcher acknowledges the stop on the terminal here. Without it a Ctrl-C printed nothing
    * until the whole drain had finished, and a slow drain was indistinguishable from a dead key.
    */
-  onStop?: () => void
+  onStop?: (restart: RestartRunner | undefined) => void
   /**
    * How long the graceful drain may run before the supervisor gives up on it by itself. Every step
    * of close() is meant to be bounded (a child gets CHILD_STOP_TIMEOUT_MS, the proxy destroys its
@@ -358,13 +358,14 @@ function stripPrefix(line: string): string {
   return line.startsWith("[frizz] ") ? line.slice("[frizz] ".length) : line
 }
 
-export function createSupervisorShutdownHandler(options: SupervisorShutdownHandlerOptions): () => void {
+export function createSupervisorShutdownHandler(options: SupervisorShutdownHandlerOptions): (cause?: NodeJS.Signals | RestartRunner) => void {
   const now = options.now ?? (() => Date.now())
   const escalateAfterMs = options.escalateAfterMs ?? SUPERVISOR_ESCALATE_GRACE_MS
   const drainDeadlineMs = options.drainDeadlineMs ?? SUPERVISOR_DRAIN_DEADLINE_MS
   const scheduleForce = options.scheduleForce ?? ((callback, delayMs) => setTimeout(callback, delayMs))
   let startedAt = 0
   let stopping = false
+  let restart: RestartRunner | undefined
   let decided = false
   const decide = (code: number) => {
     if (decided) return
@@ -376,7 +377,7 @@ export function createSupervisorShutdownHandler(options: SupervisorShutdownHandl
       // a failure here must never replace the exit with an unhandled stack over the operator's prompt.
       options.error?.(`[frizz] could not release launch ownership: ${error instanceof Error ? error.message : error}`)
     }
-    options.exit(code)
+    options.exit(code, restart)
   }
   const abandon = (reason: string) => {
     options.error?.(`[frizz] ${reason} — abandoning the graceful drain`)
@@ -387,7 +388,7 @@ export function createSupervisorShutdownHandler(options: SupervisorShutdownHandl
     }
     decide(1)
   }
-  return () => {
+  return (cause) => {
     if (stopping) {
       // Same stop, delivered twice (process group + a forwarding wrapper) — not an impatient operator.
       if (decided || now() - startedAt < escalateAfterMs) return
@@ -396,7 +397,10 @@ export function createSupervisorShutdownHandler(options: SupervisorShutdownHandl
     }
     stopping = true
     startedAt = now()
-    options.onStop?.()
+    // Node passes the signal name, the control channel passes the next runner. A second stop
+    // during the drain must not change the farewell after we have logged the first one.
+    restart = parseRestartRunner(cause)
+    options.onStop?.(restart)
     // unref'd: the deadline must never be what keeps a finished process alive.
     scheduleForce(() => {
       if (!decided) abandon(`graceful stop did not finish in ${drainDeadlineMs}ms`)

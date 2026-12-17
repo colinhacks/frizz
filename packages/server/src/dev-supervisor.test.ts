@@ -159,6 +159,27 @@ test("a lone supervisor signal starts exactly one close, release, and exit decis
   assert.deepEqual(exits, [0])
 })
 
+test("the stop that starts the drain supplies the same restart reason to the log and the farewell", async () => {
+  for (const [first, second, expected] of [
+    ["SIGINT", "service", undefined],
+    ["terminal", "SIGTERM", "terminal"],
+    ["service", "SIGHUP", "service"],
+  ] as const) {
+    const reasons: (string | undefined)[] = []
+    const stop = createSupervisorShutdownHandler({
+      close: async () => {},
+      release: () => {},
+      onStop: (restart) => { reasons.push(restart) },
+      exit: (code, restart) => { assert.equal(code, 0); reasons.push(restart) },
+      now: () => 0,
+    })
+    stop(first)
+    stop(second)
+    await Promise.resolve()
+    assert.deepEqual(reasons, [expected, expected])
+  }
+})
+
 // The operator's second Ctrl-C is a withdrawal of patience, not a duplicate of the first. Swallowing
 // it left a wedged control plane looking like a launcher that ignores the keyboard for the whole 15s
 // child-stop bound.

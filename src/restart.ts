@@ -60,6 +60,11 @@ export async function restartFrizz<Board>(options: RestartOptions<Board>): Promi
   }
 }
 
+export function stopLogLine(restart: RestartRunner | undefined): string {
+  const reason = restart ? `a restart asked for this stop (next: ${restart})` : "stop signal received";
+  return `${reason}; draining the control plane`;
+}
+
 /**
  * The last thing a terminal says when its board stops, for both launchers. Ctrl-C used to print nothing
  * whatsoever, so a clean shutdown and a crashed one looked identical, and neither told you where to read the
@@ -77,9 +82,8 @@ export function farewell(options: {
   const log = options.log ? `\n  log: ${options.log}` : "";
   if (code !== 0) return `\n  Frizz stopped with errors (exit ${code}).${log}\n\n`;
   if (!restart) return `\n  Frizz stopped. Running agents keep going — they are detached daemons.${log}\n\n`;
-  // Printed as the stop lands, before the service is asked: one that fails leaves the board to the terminal that ran the restart (restartFrizz).
-  const where = restart === "service"
-    ? `in the background, from the login service (or, if that fails, in the terminal that ran ${command} restart)`
-    : `in the terminal that ran ${command} restart`;
-  return `\n  Frizz is restarting ${where}. Running agents keep going.\n  To run it in this terminal again: ${command} restart --foreground${log}\n\n`;
+  // Only the command for THIS terminal is known: the restart may have used a different launcher.
+  const where = restart === "service" ? "via the login service" : "in another terminal";
+  const fallback = restart === "service" ? "\n  If that fails, the terminal that requested it starts Frizz instead." : "";
+  return `\n  Frizz is restarting ${where}. Running agents keep going.${fallback}\n  To run it in this terminal again: ${command} restart --foreground${log}\n\n`;
 }

@@ -14,8 +14,7 @@ import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
-import { farewell, restartFrizz } from "./restart.ts";
-import type { RestartRunner } from "@frizz/server/stop-request";
+import { farewell, restartFrizz, stopLogLine } from "./restart.ts";
 import { registryServiceLaunches, registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { awaitRemoteLink, describeReopened, readRemoteLink } from "./reopened.ts";
@@ -969,24 +968,22 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     onClose: () => activityReadout?.release(),
   });
 
-  /** Who runs the board next, once a `restart` somewhere else has asked this one to stop. */
-  let restarting: RestartRunner | undefined;
   const stop = createSupervisorShutdownHandler({
     close: () => supervisor.close(),
     force: () => supervisor.forceStop(),
     release: () => { owner.release(); if (serverOwner) releaseStableServerOwner(serverOwner); },
     // Acknowledge the first signal on the spot; the drain that follows is bounded but not instant.
-    onStop: () => {
-      logger.info("launcher", `${restarting ? `a restart asked for this stop (next: ${restarting})` : "stop signal received"}; draining the control plane`);
+    onStop: (restart) => {
+      logger.info("launcher", stopLogLine(restart));
       activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
     },
-    exit: (code) => {
+    exit: (code, restart) => {
       logger.info("launcher", `stopped with code ${code}`);
       // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
       paneHost?.dispose();
       // Down with the board: a surviving cloudflared keeps the hostname resolving to a 530.
       remote?.stop();
-      process.stdout.write(farewell({ code, restart: restarting, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
+      process.stdout.write(farewell({ code, restart, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
       process.exit(code);
     },
     error: (line) => logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
@@ -999,10 +996,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   process.on("SIGHUP", stop);
-  void supervisor.stopRequested.then((restart) => {
-    restarting = restart;
-    stop();
-  });
+  void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
   store.commit(active);
   try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }

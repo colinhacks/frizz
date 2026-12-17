@@ -101,7 +101,7 @@ import { frizzPaths } from "@frizz/server/frizz-paths";
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
-import { farewell, restartFrizz } from "./restart.ts";
+import { farewell, restartFrizz, stopLogLine } from "./restart.ts";
 import type { RestartRunner } from "@frizz/server/stop-request";
 import { runServiceCommand, sourceServiceLaunches, sourceServiceProgram } from "./service.ts";
 
@@ -615,8 +615,6 @@ async function runSupervisor(
     launchOwner.release();
     throw error;
   }
-  /** Who runs the board next, once a `restart` somewhere else has asked this one to stop. */
-  let restarting: RestartRunner | undefined;
   const stop = createSupervisorShutdownHandler({
     close: () => supervisor.close(),
     force: () => supervisor.forceStop(),
@@ -627,18 +625,18 @@ async function runSupervisor(
     // then the proxy closes), and until 2026-08-25 nothing printed during it — so an operator whose
     // Ctrl-C had been received saw exactly what one whose Ctrl-C had been lost saw, and mashed the key.
     // The log line stamps when the stop actually arrived, which is the one fact a later report needs.
-    onStop: () => {
-      logger.info("launcher", `${restarting ? `a restart asked for this stop (next: ${restarting})` : "stop signal received"}; draining the control plane`);
+    onStop: (restart) => {
+      logger.info("launcher", stopLogLine(restart));
       activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
     },
-    exit: (code) => {
+    exit: (code, restart) => {
       // Say the board stopped, and where the complete record of the run it just ended can be read.
       logger.info("launcher", `stopped with code ${code}`);
       // Before the farewell, or the operator's shell is left in raw mode echoing nothing.
       paneHost?.dispose();
       // Down with the board: leaving cloudflared running would keep the hostname resolving to a 530.
       remote?.stop();
-      process.stdout.write(farewell({ code, restart: restarting, command: sourceCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
+      process.stdout.write(farewell({ code, restart, command: sourceCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
       process.exit(code);
     },
     error: (line) =>
@@ -652,10 +650,7 @@ async function runSupervisor(
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   process.on("SIGHUP", stop);
-  void supervisor.stopRequested.then((restart) => {
-    restarting = restart;
-    stop();
-  });
+  void supervisor.stopRequested.then(stop);
   await supervisor.firstBoot;
   // A cold launch that fell back to this build handed its port over still reserved, and printed no
   // address: the launcher that would have printed it was replaced before the board was up. An older

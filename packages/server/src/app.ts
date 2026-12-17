@@ -210,7 +210,7 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // Cross-platform owner stop channel. The raw capability is never returned by /health; the CLI
   // reads it from the 0600 owner record and health proves only its project-bound SHA-256 digest.
   app.post(frizzRoute("/control/stop"), (c) => {
-    const supplied = c.req.header("x-frizz-launch-token")
+    const supplied = c.req.header(LAUNCH_TOKEN_HEADER)
     if (!options.controlToken || !supplied || !secretsMatch(supplied, options.controlToken)) return c.text("Forbidden", 403)
     if (!options.requestOwnerStop) return c.text("Owner control unavailable", 503)
     const stop = setTimeout(options.requestOwnerStop, 25, parseRestartRunner(c.req.header(RESTART_RUNNER_HEADER)))
