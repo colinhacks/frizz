@@ -15,7 +15,7 @@ const baseUrl = process.env.FRIZZ_PHONE_ATTACH_TRAY_E2E_URL
 // within 1px. Both phone layouts: the new-thread page, and a thread's reply bar.
 //
 // What it cannot show is iOS itself: the real keyboard's timing, the real pickers, and whether Safari raises
-// the keyboard for the keyboard key's focus. Those are for a phone.
+// the keyboard when the prompt is tapped. Those are for a phone.
 
 const KEYBOARD_VISUAL_HEIGHT = 500 // a 344px keyboard on a 390x844 screen
 const KEYBOARD = 844 - KEYBOARD_VISUAL_HEIGHT
@@ -120,9 +120,19 @@ for (const layout of LAYOUTS) {
         assert.ok(worst <= 1, `${what}: the tool row moved ${worst.toFixed(1)}px (frames: ${samples.map((s) => s.toFixed(0)).join(",")})`)
       }
 
-      // ── No keyboard measured yet: the tray guesses 40% of the screen.
+      // ── No keyboard measured yet: the tray guesses 40% of the screen, and rises to it as a keyboard would,
+      // carrying the tool row up over several frames rather than in one.
+      let stop = await sample()
       await page.tap("[data-phone-attach]")
       await page.waitForSelector("[data-attach-tray]")
+      await wait(600)
+      {
+        const frames = (await stop()).filter((top, i, all) => i === 0 || top !== all[i - 1])
+        const steps = frames.slice(1).map((top, i) => frames[i]! - top)
+        assert.ok(steps.length >= 8, `the tool row rose over ${steps.length} frames (${frames.join(",")})`)
+        assert.ok(steps.every((step) => step > 0), `and only ever up (${frames.join(",")})`)
+        assert.ok(Math.max(...steps) < 80, `with no frame a jump (${frames.join(",")})`)
+      }
       const guessed = await tray()
       assert.equal(guessed?.height, 338, "with no keyboard measured, the tray is 40% of an 844px screen")
       assert.equal(guessed?.focused, true, "the tray takes the focus")
@@ -136,6 +146,7 @@ for (const layout of LAYOUTS) {
       const trayUp = async () => Boolean(await page.$("[data-attach-tray]"))
       await page.tap("[data-phone-attach]")
       await page.waitForSelector("[data-attach-tray]")
+      await wait(500) // the tool row rises with the tray: tap the chip where it lands
       await page.tap("[data-phone-profile-chip]")
       await page.waitForSelector("[data-mobile-model-sheet]")
       await wait(300)
@@ -175,7 +186,7 @@ for (const layout of LAYOUTS) {
       await page.waitForFunction((h) => document.querySelector<HTMLElement>("[data-keyboard-spacer]")?.getBoundingClientRect().height === h, {}, KEYBOARD)
       await wait(100)
       const top = await toolRowTop()
-      let stop = await sample()
+      stop = await sample()
       await page.tap("[data-phone-attach]")
       // iOS takes the keyboard away a beat after the prompt lets go.
       await wait(60)
@@ -189,7 +200,7 @@ for (const layout of LAYOUTS) {
       assert.deepEqual(opened?.rows, ["files", "camera", "paste"])
       assert.deepEqual(opened?.labels, ["Photos and files", "Take photo", "Paste image"])
       assert.equal(await spacer(), 0, "the tray is the strip under the row, not an addition to it")
-      assert.deepEqual(await attach(), { label: "Show keyboard", expanded: "true", focused: false })
+      assert.deepEqual(await attach(), { label: "Close attach options", expanded: "true", focused: false })
       const inputs = await page.$$eval("[data-attach-tray] input[type=file]", (els) => els.map((el) => ({
         accept: el.getAttribute("accept"),
         capture: el.getAttribute("capture"),
@@ -241,20 +252,21 @@ for (const layout of LAYOUTS) {
       assertStill(await stop(), top, "the keyboard coming back")
       assert.equal(await spacer(), KEYBOARD, "the keyboard has the slot back")
 
-      // ── The keyboard key: the + with the tray open focuses the prompt inside the tap.
+      // ── The ×: the + with the tray open closes it. The tray falls away over several frames, the keyboard
+      // stays down, and the slot goes back to no keyboard.
       await page.tap("[data-phone-attach]")
       await wait(60)
       await keyboard(false)
       await page.waitForSelector("[data-attach-tray]")
       assert.equal((await tray())?.height, KEYBOARD)
-      stop = await sample()
       await page.tap("[data-phone-attach]")
-      assert.equal(await promptFocused(), true, "the keyboard key focuses the prompt")
-      await wait(80)
-      await keyboard(true)
+      assert.equal(await promptFocused(), false, "the × does not raise the keyboard")
+      await wait(100)
+      assert.ok(await page.$("[data-attach-tray]"), "the tray is still falling a few frames in")
       await page.waitForFunction(() => !document.querySelector("[data-attach-tray]"), { timeout: 2_000 })
-      await wait(200)
-      assertStill(await stop(), top, "the keyboard key")
+      await wait(50)
+      assert.equal(await spacer(), 0, "the slot goes back to no keyboard")
+      assert.deepEqual(await attach(), { label: "Attach files", expanded: "false", focused: false }, "a tap leaves no focus ring on the +")
 
       // ── Escape closes the tray first, and nothing under it: the page stays open.
       await page.tap("[data-phone-attach]")
@@ -280,7 +292,7 @@ for (const layout of LAYOUTS) {
       await wait(60)
       await keyboard(false)
       await page.waitForSelector("[data-attach-tray]")
-      await wait(300)
+      await wait(550)
       const risen = await stop()
       const fit = await page.evaluate(() => {
         const el = document.querySelector<HTMLElement>("[data-attach-tray]")!
