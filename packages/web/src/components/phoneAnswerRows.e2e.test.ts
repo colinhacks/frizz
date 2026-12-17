@@ -222,3 +222,33 @@ test("a note that opens on a slash command still leaves with the answers, as wor
     await browser.close()
   }
 })
+
+// THE THREAD BEHIND THE SHEET HOLDS STILL WHILE A NOTE IS TYPED. The note is the bar's own draft, and the
+// bar opened into its text box on any text in it, so each word typed on the review swapped the bar's Answer
+// for that box and each wrapped line grew it, shrinking the transcript above and moving it under the sheet
+// (2026-12-18). The bar keeps its resting row while the sheet is up, and takes the note once it closes.
+test("typing a note on the phone's answer review leaves the thread behind the sheet where it was", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors } = await phoneThread(baseUrl!)
+  try {
+    const layout = () => page.evaluate(() => ({
+      bar: Math.round(document.querySelector("[data-phone-composer]")!.getBoundingClientRect().height),
+      answer: !!document.querySelector("[data-phone-answer-open]"),
+    }))
+    const before = await layout()
+    assert.equal(before.answer, true, "the bar rests on its Answer behind the sheet")
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("A note long enough to wrap onto a second line, and then onto a third one as well.")
+    await new Promise((r) => setTimeout(r, 200))
+    assert.deepEqual(await layout(), before, "the bar behind the sheet changed shape as the note was typed")
+    // Closed unsent, the note is the bar's draft, so the bar opens on it.
+    await page.keyboard.press("Escape")
+    await page.waitForSelector("[data-answer-sheet]", { hidden: true })
+    await page.waitForSelector("[data-phone-composer-open]")
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

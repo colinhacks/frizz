@@ -616,6 +616,9 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
             : phone && sheetQuestions.length > 0
             ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
+          // The answer sheet's review writes its note into the bar's draft, under the sheet: the bar holds
+          // its Answer row meanwhile, so the transcript behind does not move as the note is typed.
+          phoneBarResting={phone && answerSheetOpen}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
           phoneChrome={phone}

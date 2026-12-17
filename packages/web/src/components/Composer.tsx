@@ -110,6 +110,11 @@ export type PhoneComposerLayout =
       // field has focus or text, the ordinary prompt row returns, and the override comes back when it
       // is empty and blurred again.
       override?: (api: PhoneBarApi) => ReactNode
+      // A SHEET OVER THE BAR IS EDITING ITS DRAFT (the phone answer review's note is this draft). While set,
+      // the bar keeps its resting row whatever the draft holds: opened on the note, it swapped Answer for
+      // its box and grew a line at a time as the note wrapped, moving the transcript under the sheet with
+      // every word (2026-12-18). Focus, a hold and the tray still open it; the draft does once it clears.
+      resting?: boolean
       // Long-press (≈500ms) on Send. Only passed where interrupt-and-send is allowed
       // (canInterruptAndSend); without it a long press is an ordinary send.
       onLongPressSend?: () => void
@@ -869,7 +874,8 @@ export function Composer({
     // `false` holds one) — so opening the box never remounts it and never costs the caret.
     // The tray holds the bar open as the model sheet does (`held`): the prompt has let go of the focus, and
     // the toolbar the tray hangs under must not fold away with it.
-    const expanded = !page && (focused || held || tray !== "closed" || hasContent || attachments.length > 0 || pending.length > 0)
+    const drafted = !(phone.layout === "bar" && phone.resting) && (hasContent || attachments.length > 0 || pending.length > 0)
+    const expanded = !page && (focused || held || tray !== "closed" || drafted)
     // Resting, the field is a 42px pill: 40px of textarea inside its 1px border, one 20px line.
     const typeClass = page
       ? "px-[18px] py-[14px] text-[17px] leading-[25px]"
