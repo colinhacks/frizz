@@ -61,8 +61,9 @@ const isShown = (node: ReactNode) => node !== null && node !== undefined && node
  * finger cannot get here; a key or a notification can.
  *
  * `onExited` tells the owner when a leaving sheet is gone from the screen, for what must hold still until
- * then (ChatView keeps the phone bar resting under its answer sheet's exit). A sheet replaced by a fresh
- * opening mid-exit never reports: it went at once, and the new one is up.
+ * then (ChatView keeps the phone bar resting under its answer sheet's exit). A sheet that stops drawing
+ * before its exit ends is gone then (useSheetPhase reports its unmount). A sheet replaced by a fresh opening
+ * mid-exit never tells the owner: it went at once, and the new one is up.
  */
 export function SheetPresence({ children, onExited }: { children: ReactNode; onExited?: () => void }) {
   const shown = isShown(children)
@@ -78,11 +79,15 @@ export function SheetPresence({ children, onExited }: { children: ReactNode; onE
   // The exit that ends is this opening's: a later one is a different mount, keyed apart.
   const onExitedRef = useRef(onExited)
   onExitedRef.current = onExited
+  // The owner hears of the opening on screen alone: one replaced mid-exit reports as it unmounts, with the
+  // new one already up.
+  const openingRef = useRef(opening)
+  openingRef.current = opening
   const exit = useMemo<SheetExit>(() => ({
     leaving: !shown,
     exited: () => {
       setGone(opening)
-      onExitedRef.current?.()
+      if (opening === openingRef.current) onExitedRef.current?.()
     },
   }), [shown, opening])
   if (!shown && gone === opening) return null
@@ -116,8 +121,21 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
     const timer = setTimeout(() => setSettled(true), EXIT_FALLBACK_MS + 50)
     return () => clearTimeout(timer)
   }, [entered, settled])
-  const exitedRef = useRef(exit?.exited)
-  exitedRef.current = exit?.exited
+  // Reported once: by the panel's transition, the fallback timer, or the unmount below.
+  const reportedRef = useRef(false)
+  const exitRef = useRef(exit?.exited)
+  exitRef.current = exit?.exited
+  const exitedRef = useRef(() => {
+    reportedRef.current = true
+    exitRef.current?.()
+  })
+  // A SHEET THAT UNMOUNTS WITHOUT LEAVING HAS STILL GONE. A sheet can draw nothing before its exit ends
+  // (RegisteredAnswerSheet returns null once its last question is answered or withdrawn), and the panel
+  // that would have reported the exit went with it, so the presence held the opening forever and its owner
+  // never heard (found in review on colinhacks/frizz#305). Its unmount is its exit.
+  useEffect(() => () => {
+    if (!reportedRef.current) exitedRef.current()
+  }, [])
   // A LEAVING SHEET UNCOVERS WHAT IT HID, from the first frame of its exit, since it takes no taps while it
   // slides away: a finger aimed at its footer lands on the phone's bottom bar instead, whose approval pills
   // must not count it (lib/steadyPress). Once, at the exit's start, or at unmount for one that never left.
@@ -133,16 +151,16 @@ export function useSheetPhase({ animated = true }: { animated?: boolean } = {}):
   useEffect(() => {
     if (!leaving) return
     if (!animated) {
-      exitedRef.current?.()
+      exitedRef.current()
       return
     }
-    const timer = setTimeout(() => exitedRef.current?.(), EXIT_FALLBACK_MS)
+    const timer = setTimeout(() => exitedRef.current(), EXIT_FALLBACK_MS)
     return () => clearTimeout(timer)
   }, [leaving, animated])
   const onTransitionEnd = useCallback((event: TransitionEvent<HTMLElement>) => {
     // The panel's own move, not a row's hover fade inside it.
     if (event.target !== event.currentTarget) return
-    if (leaving) exitedRef.current?.()
+    if (leaving) exitedRef.current()
     else if (entered) setSettled(true)
   }, [leaving, entered])
   return { phase: leaving ? "leaving" : entered ? "open" : "entering", settled, onTransitionEnd }

@@ -303,9 +303,15 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   const { messages, openQuestions, settledQuestions, transcriptShells } = useThreadMessages(boardThread, liveMessages)
   const [answerSheetOpen, setAnswerSheetOpen] = useState(false)
   // Still on screen: open, or sliding away after a close (SheetPresence onExited). The phone bar under it
-  // rests until it is gone, so the note it leaves in the bar does not open the bar behind the exit.
+  // rests until it is gone, so the note it leaves in the bar does not open the bar behind the exit. Set on
+  // the opening alone: a sheet that drew nothing once its last question went (answered, withdrawn) reports
+  // its exit while the flag is still up, and the bar must not stay resting after it.
   const [answerSheetDrawn, setAnswerSheetDrawn] = useState(false)
-  if (answerSheetOpen && !answerSheetDrawn) setAnswerSheetDrawn(true)
+  const [answerSheetWasOpen, setAnswerSheetWasOpen] = useState(false)
+  if (answerSheetOpen !== answerSheetWasOpen) {
+    setAnswerSheetWasOpen(answerSheetOpen)
+    if (answerSheetOpen) setAnswerSheetDrawn(true)
+  }
   // The question a tap on its card opened the sheet at; the bar's Answer opens it where the human left off.
   const [answerSheetAt, setAnswerSheetAt] = useState<string | undefined>(undefined)
   // A QUEUED THREAD OPENS AS ITS CARD DOES (the one-thread pane, maintainer 2026-11-09): from the human's

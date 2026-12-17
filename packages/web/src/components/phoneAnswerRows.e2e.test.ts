@@ -268,3 +268,25 @@ test("typing a note on the phone's answer review leaves the thread behind the sh
     await browser.close()
   }
 })
+
+// …AND LETS GO WHEN THE LAST QUESTION LEAVES. A question answered or withdrawn leaves the board, and the
+// sheet, with nothing left to ask, drew nothing before its exit could end: the bar waited on an exit nobody
+// was left to report, and rested on the unsent note and every later draft (found in review on
+// colinhacks/frizz#305).
+test("when the phone's last question leaves under the answer sheet, the bar opens on the unsent note", {
+  skip: !baseUrl,
+  timeout: 60_000,
+}, async () => {
+  const { browser, page, errors } = await phoneThread(baseUrl!)
+  try {
+    await page.tap("[data-answer-note]")
+    await page.keyboard.type("A note that was never sent.")
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-questions-gone")))
+    await page.waitForSelector("[data-answer-sheet]", { hidden: true })
+    await page.waitForSelector("[data-phone-composer-open]", { timeout: 2_000 })
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})

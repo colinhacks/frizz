@@ -359,6 +359,11 @@ const thread = {
 } as unknown as ThreadViewModel
 
 store.board = { projectDir: "/fixture/frizz", threads: [thread] } as BoardSnapshot
+// A "fixture-questions-gone" event takes every open question off the board, as the server does once the
+// last one is answered or the worker withdraws it (phoneAnswerRows.e2e.test.ts).
+window.addEventListener("fixture-questions-gone", () => {
+  store.board = { projectDir: "/fixture/frizz", threads: [{ ...thread, questions: [] as typeof thread.questions }] } as BoardSnapshot
+})
 // ?fence=pending&land=<ms>: the server registers the fence's row a beat after the transcript has it.
 if (fenceMode === "pending" && Number.isFinite(landMs) && landMs > 0) {
   setTimeout(() => {
