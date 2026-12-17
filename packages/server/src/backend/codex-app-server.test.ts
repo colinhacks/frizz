@@ -658,9 +658,9 @@ test("bridge is the sole codex transport (always enabled) and negotiates exact i
   // be retyped by hand, so a bump that moves the version and forgets the source tag or the commit
   // fails here instead of shipping a revision that names a build nobody audited.
   assert.deepEqual(CODEX_APP_SERVER_PROTOCOL_REVISION, {
-    packageVersion: "0.178.0",
-    sourceTag: "rust-v0.178.0",
-    sourceCommit: "1009efd55b938f3e7c7e04d2ca19e4e54b2d389d",
+    packageVersion: "0.179.0",
+    sourceTag: "rust-v0.179.0",
+    sourceCommit: "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
   })
   assert.notEqual(h.calls[0]!.env, process.env, "the child receives a point-in-time environment snapshot")
   // Looked up the way the OS does, because the snapshot is a PLAIN object: `process.env` is a
