@@ -14,7 +14,8 @@ import { listSessions, signOutSession } from "./sessions-cli.ts";
 import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
-import { restartFrizz } from "./restart.ts";
+import { farewell, restartFrizz } from "./restart.ts";
+import type { RestartRunner } from "@frizz/server/stop-request";
 import { registryServiceLaunches, registryServiceProgram, runServiceCommand } from "./service.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
 import { awaitRemoteLink, describeReopened, readRemoteLink } from "./reopened.ts";
@@ -457,11 +458,11 @@ async function restartBoard(asked: NonNullable<CliOptions["restart"]>): Promise<
     service: { stateDir: frizzPaths().state },
     command: launcherCommand,
     terminal: process.stdout.isTTY === true,
-    stop: async () => {
+    stop: async (next) => {
       const { stateDir, target, host } = await runningBoard();
       restartedPort = await restartPort({ stateDir, target, host }, options.port);
       readout?.begin("server", "stopping the running board");
-      const { kind } = await stopProjectLaunch({ stateDir, target, onSlow: () => readout?.detail("server", "waiting for the running board to stop") });
+      const { kind } = await stopProjectLaunch({ stateDir, target, restart: next, onSlow: () => readout?.detail("server", "waiting for the running board to stop") });
       logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
       // The old launcher gives up the machine-wide record as it exits, a moment after the board's own.
       // Until then a start, here or from the service, would find it and join a board that is gone.
@@ -968,13 +969,15 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
     onClose: () => activityReadout?.release(),
   });
 
+  /** Who runs the board next, once a `restart` somewhere else has asked this one to stop. */
+  let restarting: RestartRunner | undefined;
   const stop = createSupervisorShutdownHandler({
     close: () => supervisor.close(),
     force: () => supervisor.forceStop(),
     release: () => { owner.release(); if (serverOwner) releaseStableServerOwner(serverOwner); },
     // Acknowledge the first signal on the spot; the drain that follows is bounded but not instant.
     onStop: () => {
-      logger.info("launcher", "stop signal received; draining the control plane");
+      logger.info("launcher", `${restarting ? `a restart asked for this stop (next: ${restarting})` : "stop signal received"}; draining the control plane`);
       activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
     },
     exit: (code) => {
@@ -983,12 +986,7 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
       paneHost?.dispose();
       // Down with the board: a surviving cloudflared keeps the hostname resolving to a 530.
       remote?.stop();
-      const suffix = logger.file ? `\n  log: ${tildePath(logger.file, homedir())}` : "";
-      process.stdout.write(
-        code === 0
-          ? `\n  Frizz stopped. Running agents keep going — they are detached daemons.${suffix}\n\n`
-          : `\n  Frizz stopped with errors (exit ${code}).${suffix}\n\n`,
-      );
+      process.stdout.write(farewell({ code, restart: restarting, command: launcherCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
       process.exit(code);
     },
     error: (line) => logger.error("supervisor", line.startsWith("[frizz] ") ? line.slice(10) : line),
@@ -1001,7 +999,10 @@ async function runSupervisor(port: number, token: string, onPrepared: () => void
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   process.on("SIGHUP", stop);
-  void supervisor.stopRequested.then(stop);
+  void supervisor.stopRequested.then((restart) => {
+    restarting = restart;
+    stop();
+  });
   await supervisor.firstBoot;
   store.commit(active);
   try { store.endRejectionAt(active.version); } catch { /* ended again at the next commit */ }

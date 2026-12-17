@@ -30,6 +30,7 @@ import type { RelayAccess } from "@frizz/shared/relay-protocol"
 import { auditLogPathForStateDir, fileAuditLog } from "./audit.ts"
 import { RestartSupervisorProxy, type RemoteLink, type RestartResult } from "./restart-supervisor.ts"
 import { CHILD_KILL_GRACE_MS, CHILD_STOP_TIMEOUT_MS, SUPERVISOR_DRAIN_DEADLINE_MS } from "./stop-budget.ts"
+import { parseRestartRunner, type RestartRunner } from "./stop-request.ts"
 import { LAUNCHER_SHARES_ENV, PUBLIC_ORIGIN_MESSAGE } from "./share-route.ts"
 import { log as frizzLog } from "./logging.ts"
 import { BOOT_HARD_TIMEOUT_MS, BOOT_STALL_TIMEOUT_MS, bootIsDownloading, readBootProgress, requestBootOpenNow, type BootRuntime } from "./boot-progress.ts"
@@ -299,7 +300,8 @@ export interface DevSupervisor {
   /** The port the relay agent dials, on which every request is public. See RestartSupervisorProxy.relayListener. */
   relayListener(): Promise<number>
   readonly firstBoot: Promise<DevBoot>
-  readonly stopRequested: Promise<void>
+  /** Settles when another process asks this board to stop: with who runs it next when that was a `restart`. */
+  readonly stopRequested: Promise<RestartRunner | undefined>
   currentBoot(): DevBoot | null
   close(): Promise<void>
   /** Abandon a graceful drain and reclaim the control-plane child by force. */
@@ -576,7 +578,7 @@ function readyMessage(value: unknown): value is ReadyMessage {
     && typeof msg.bootId === "string"
 }
 
-type StopOwnerMessage = { type: "frizz-stop-owner"; token: string }
+type StopOwnerMessage = { type: "frizz-stop-owner"; token: string; restart?: unknown }
 function stopOwnerMessage(value: unknown): value is StopOwnerMessage {
   if (!value || typeof value !== "object") return false
   const msg = value as Partial<StopOwnerMessage>
@@ -591,9 +593,9 @@ class Supervisor implements DevSupervisor {
   readonly port: number
   private readRemote: (() => RemoteLink | undefined) | undefined
   readonly firstBoot: Promise<DevBoot>
-  readonly stopRequested: Promise<void>
+  readonly stopRequested: Promise<RestartRunner | undefined>
   private resolveFirstBoot!: (boot: DevBoot) => void
-  private resolveStopRequested!: () => void
+  private resolveStopRequested!: (restart?: RestartRunner) => void
   private child: ChildProcess | null = null
   private boot: DevBoot | null = null
   private subscriptions: AsyncSubscription[] = []
@@ -819,7 +821,7 @@ class Supervisor implements DevSupervisor {
     this.firstBoot = new Promise<DevBoot>((resolveFirstBoot) => {
       this.resolveFirstBoot = resolveFirstBoot
     })
-    this.stopRequested = new Promise<void>((resolveStopRequested) => {
+    this.stopRequested = new Promise<RestartRunner | undefined>((resolveStopRequested) => {
       this.resolveStopRequested = resolveStopRequested
     })
   }
@@ -1576,7 +1578,7 @@ class Supervisor implements DevSupervisor {
 
       child.on("message", (message) => {
         if (stopOwnerMessage(message) && message.token === this.ownerToken) {
-          this.resolveStopRequested()
+          this.resolveStopRequested(parseRestartRunner(message.restart))
           return
         }
         if (!readyMessage(message) || child !== this.child) return

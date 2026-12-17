@@ -101,7 +101,8 @@ import { frizzPaths } from "@frizz/server/frizz-paths";
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
-import { restartFrizz } from "./restart.ts";
+import { farewell, restartFrizz } from "./restart.ts";
+import type { RestartRunner } from "@frizz/server/stop-request";
 import { runServiceCommand, sourceServiceLaunches, sourceServiceProgram } from "./service.ts";
 
 /** The checklist frizz-dev's update button draws while the build runs, in the order it draws it. */
@@ -116,19 +117,6 @@ const UPDATE_BUILD_STEPS: ReadonlyArray<{ key: ArtifactBuildStep; label: string 
 function fail(error: unknown): never {
   console.error(`frizz: ${error instanceof Error ? error.message : error}`);
   process.exit(1);
-}
-
-/**
- * The last thing the operator sees when the board stops. Ctrl-C used to print nothing whatsoever, so
- * a clean shutdown and a crashed one looked identical, and neither told you where to read the log.
- */
-function printFarewell(code: number): void {
-  const suffix = logger.file ? `\n  log: ${tildePath(logger.file, homedir())}` : "";
-  process.stdout.write(
-    code === 0
-      ? `\n  Frizz stopped. Running agents keep going — they are detached daemons.${suffix}\n\n`
-      : `\n  Frizz stopped with errors (exit ${code}).${suffix}\n\n`
-  );
 }
 
 /** The version this checkout reports, for the readout header. Best-effort; never fails a launch. */
@@ -627,6 +615,8 @@ async function runSupervisor(
     launchOwner.release();
     throw error;
   }
+  /** Who runs the board next, once a `restart` somewhere else has asked this one to stop. */
+  let restarting: RestartRunner | undefined;
   const stop = createSupervisorShutdownHandler({
     close: () => supervisor.close(),
     force: () => supervisor.forceStop(),
@@ -638,7 +628,7 @@ async function runSupervisor(
     // Ctrl-C had been received saw exactly what one whose Ctrl-C had been lost saw, and mashed the key.
     // The log line stamps when the stop actually arrived, which is the one fact a later report needs.
     onStop: () => {
-      logger.info("launcher", "stop signal received; draining the control plane");
+      logger.info("launcher", `${restarting ? `a restart asked for this stop (next: ${restarting})` : "stop signal received"}; draining the control plane`);
       activityReadout?.notice("progress", "Stopping", "draining the control plane — press ctrl-c again to force");
     },
     exit: (code) => {
@@ -648,7 +638,7 @@ async function runSupervisor(
       paneHost?.dispose();
       // Down with the board: leaving cloudflared running would keep the hostname resolving to a 530.
       remote?.stop();
-      printFarewell(code);
+      process.stdout.write(farewell({ code, restart: restarting, command: sourceCommand, ...(logger.file ? { log: tildePath(logger.file, homedir()) } : {}) }));
       process.exit(code);
     },
     error: (line) =>
@@ -662,7 +652,10 @@ async function runSupervisor(
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   process.on("SIGHUP", stop);
-  void supervisor.stopRequested.then(stop);
+  void supervisor.stopRequested.then((restart) => {
+    restarting = restart;
+    stop();
+  });
   await supervisor.firstBoot;
   // A cold launch that fell back to this build handed its port over still reserved, and printed no
   // address: the launcher that would have printed it was replaced before the board was up. An older
@@ -1042,10 +1035,11 @@ async function controlTarget(): Promise<LaunchControlTarget> {
   return await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: launchTarget, ports: joinCandidatePorts() });
 }
 
-async function stopWorkspace(control: LaunchControlTarget): Promise<StopProjectLaunchResult> {
+async function stopWorkspace(control: LaunchControlTarget, restart?: RestartRunner): Promise<StopProjectLaunchResult> {
   return await stopProjectLaunch({
     stateDir: control.stateDir,
     target: control.target,
+    ...(restart ? { restart } : {}),
     fallbackPort: async () => (control.host ? (await existingHealth()).port : undefined),
     onSlow: () => (readout ? readout.detail("server", "waiting for the running board to stop") : console.error(`frizz: ${STOP_SLOW_MESSAGE}`)),
   });
@@ -1066,13 +1060,13 @@ async function restartWorkspace(asked: NonNullable<CliOptions["restart"]>): Prom
     service: { stateDir: frizzPaths().state },
     command: sourceCommand,
     terminal: process.stdout.isTTY === true,
-    stop: async () => {
+    stop: async (next) => {
       // Built before anything stops, so a build that fails leaves the board that was running alone.
       if (!options.dev) restartArtifact = await prepareArtifact({ lastBuild: false });
       const control = await controlTarget();
       restartedPort = await restartPort(control, options.port);
       readout?.begin("server", "stopping the running board");
-      const { kind } = await stopWorkspace(control);
+      const { kind } = await stopWorkspace(control, next);
       logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
     },
     onServiceStart: () => readout?.detail("server", "starting from the login service"),
