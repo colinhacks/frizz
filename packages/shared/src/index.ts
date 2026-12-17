@@ -1730,11 +1730,11 @@ export function parseRecurringPrompt(text: string | undefined): RecurringPrompt 
 // the only thing worth saying in the trailer is that this was a timer and it will not fire again.
 export const TIMER_PROMPT_MAX = SNOOZE_PROMPT_MAX
 // Ten seconds is the scheduler's own tick, so a shorter delay would promise a precision the delivery
-// cannot have. Thirty days is far past any real "come back to this later" while still rejecting a
+// cannot have. A year, as a PR watch allows, covers a wait on a date months out while still rejecting a
 // mistyped epoch. The armed CAP is what makes "arbitrarily many" safe: a looping tool call cannot fill
 // the table, and 64 outstanding alarms is well beyond what any real effort schedules.
 export const TIMER_MIN_DELAY_SECONDS = 10
-export const TIMER_MAX_DELAY_SECONDS = 30 * 24 * 60 * 60
+export const TIMER_MAX_DELAY_SECONDS = 365 * 24 * 60 * 60
 export const TIMER_MAX_ARMED = 64
 
 export const TimerPromptText = z.string().trim().min(1).max(TIMER_PROMPT_MAX)
