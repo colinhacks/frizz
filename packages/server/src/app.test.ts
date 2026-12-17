@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, symlinkSync, existsSync, readFil
 import { tmpdir } from "node:os"
 import { brotliDecompressSync } from "node:zlib"
 import { basename, dirname, join } from "node:path"
-import { createApp, resolveLocalImage, type AppOptions } from "./app.ts"
+import { createApp, EVENTS_MAX_QUEUED_BYTES, resolveLocalImage, type AppOptions } from "./app.ts"
 import { encodePng } from "./raster.ts"
 import type { AppContext } from "./context.ts"
 import { CALLER_HEADER, encodeCallerStamp } from "./audit.ts"
@@ -942,4 +942,52 @@ test("/_frizz/events ends when its response body is cancelled, and an aborted re
   await reader.cancel()
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(unsubscribed, 1, "cancelling the response body is what actually ends the stream")
+})
+
+// A subscriber that stops reading had every board delta queued for it in the server for as long as it
+// stayed connected. It is closed once what waits for it passes the cap, and reconnects to a keyframe.
+test("/_frizz/events closes a subscriber that stops reading once what waits for it passes the cap", async () => {
+  const port = 49_182
+  let publish: (event: unknown) => void = () => {}
+  let unsubscribed = 0
+  const app = originTestApp(port, undefined, {}, "/tmp/origin-test-state", {
+    bus: { subscribe: (fn: (event: unknown) => void) => { publish = fn; return () => { unsubscribed++ } } },
+    board: { snapshotState: async () => ({ board: {}, seq: 0 }) },
+  } as unknown as Partial<AppContext>)
+  const res = await app.request(`http://127.0.0.1:${port}/_frizz/events`, {
+    headers: { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` },
+  })
+  const reader = res.body!.getReader() // nothing is read until the cap is passed
+  await new Promise((resolve) => setTimeout(resolve, 20)) // the keyframe is queued
+  const delta = { type: "notify", text: "x".repeat(256 * 1024) }
+  const deltas = Math.ceil(EVENTS_MAX_QUEUED_BYTES / (256 * 1024)) + 8
+  for (let i = 0; i < deltas; i++) publish(delta)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(unsubscribed, 1, "the subscriber is closed")
+  let frames = 0
+  for (;;) {
+    const { done } = await reader.read()
+    if (done) break
+    frames++
+  }
+  assert.ok(frames < deltas, `the stream ends without the ${deltas} deltas a stalled subscriber was sent (read ${frames})`)
+})
+
+// A client gone while the connect keyframe was read aborted the stream before anything listened for it,
+// and its bus subscription and heartbeat ran for as long as the server did.
+test("/_frizz/events lets go of its subscription when its client leaves before the keyframe", async () => {
+  const port = 49_183
+  let unsubscribed = 0
+  let releaseBoard: () => void = () => {}
+  const app = originTestApp(port, undefined, {}, "/tmp/origin-test-state", {
+    bus: { subscribe: () => () => { unsubscribed++ } },
+    board: { snapshotState: () => new Promise((resolve) => { releaseBoard = () => resolve({ board: {}, seq: 0 }) }) },
+  } as unknown as Partial<AppContext>)
+  const res = await app.request(`http://127.0.0.1:${port}/_frizz/events`, {
+    headers: { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` },
+  })
+  await res.body!.cancel()
+  releaseBoard()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(unsubscribed, 1)
 })

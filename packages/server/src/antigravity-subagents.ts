@@ -1,4 +1,4 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
+import { closeSync, openSync, readSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -7,6 +7,7 @@ import { parseAcpRecord } from "./backend/acp-transcript.ts"
 import { cleanAntigravityReasoning } from "./backend/antigravity-transcript.ts"
 import { antigravityToolShape } from "./backend/antigravity-types.ts"
 import type { OpencodeToolCardBuilder } from "./backend/opencode-transcript.ts"
+import { createLineFramer, isWholeJsonLine, type LineHandler } from "./line-fold.ts"
 
 // ---- antigravity sub-agent tracking & native transcript projection ----
 // Antigravity (`agy acp`) runs sub-agents (`invoke_subagent`) in the background inside its own
@@ -269,6 +270,19 @@ export function projectAntigravityNativeTranscript(
   buildCards: OpencodeToolCardBuilder,
   parentSessionId?: string,
 ): TranscriptMessage[] {
+  const { handle, out } = createAntigravityNativeLineProjector(identityPrefix, buildCards, parentSessionId)
+  const framer = createLineFramer(handle, isWholeJsonLine)
+  framer.ingest(raw)
+  framer.finalize()
+  return out
+}
+
+/** The same projection a line at a time (line-fold.ts), for a retained fold over a child's file. */
+export function createAntigravityNativeLineProjector(
+  identityPrefix: string,
+  buildCards: OpencodeToolCardBuilder,
+  parentSessionId?: string,
+): { handle: LineHandler; out: TranscriptMessage[] } {
   const out: TranscriptMessage[] = []
   let current: TranscriptMessage | undefined
   let turnReasoning: TranscriptMessage | undefined
@@ -304,10 +318,9 @@ export function projectAntigravityNativeTranscript(
     msg.tools.push(tool)
   }
 
-  const lines = raw.split("\n")
-  for (let i = 0; i < lines.length; i++) {
-    const rec = parseNativeRecord(lines[i]!)
-    if (!rec || typeof rec.type !== "string") continue
+  const handle = (line: string, _byteOffset: number, i: number): void => {
+    const rec = parseNativeRecord(line)
+    if (!rec || typeof rec.type !== "string") return
     const at = typeof rec.created_at === "string" ? rec.created_at : undefined
 
     switch (rec.type) {
@@ -480,19 +493,7 @@ export function projectAntigravityNativeTranscript(
       }
     }
   }
-  return out
-}
-
-export function readAntigravityNativeTranscriptFile(
-  absPath: string,
-  buildCards: OpencodeToolCardBuilder,
-  parentSessionId?: string,
-): TranscriptMessage[] {
-  try {
-    return projectAntigravityNativeTranscript(readFileSync(absPath, "utf8"), `antigravity-child:${absPath}`, buildCards, parentSessionId)
-  } catch {
-    return []
-  }
+  return { handle, out }
 }
 
 // ---- live sub-agent tracker -----------------------------------------------------------------------

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import type { TranscriptMessage, TranscriptToolCall } from "@frizz/shared"
 import { applyEvent } from "../tailer.ts"
@@ -122,9 +121,10 @@ export function frizzToolDialect(buildCards: OpencodeToolCardBuilder): WrittenTr
  *  no two steps shared a message. ACP and Antigravity write `context-usage` when the agent sends `usage_update`,
  *  which nothing here has checked against their steps, so they keep one message per stretch. */
 export function projectOpencodeTranscript(raw: string, identityPrefix: string, buildCards: OpencodeToolCardBuilder, userProjector?: AcpUserRecordProjector): TranscriptMessage[] {
-  return projectAcpTranscript(raw, identityPrefix, userProjector, { ...frizzToolDialect(buildCards), usageEndsStep: true })
+  return projectAcpTranscript(raw, identityPrefix, userProjector, opencodeDialect(buildCards))
 }
 
-export function readOpencodeTranscriptFile(absPath: string, buildCards: OpencodeToolCardBuilder, nativeId = absPath, userProjector?: AcpUserRecordProjector): TranscriptMessage[] {
-  try { return projectOpencodeTranscript(readFileSync(absPath, "utf8"), `opencode:${nativeId}`, buildCards, userProjector) } catch { return [] }
+/** How an OpenCode transcript differs from a plain ACP one, for the projector and the retained fold alike. */
+export function opencodeDialect(buildCards: OpencodeToolCardBuilder): WrittenTranscriptDialect {
+  return { ...frizzToolDialect(buildCards), usageEndsStep: true }
 }

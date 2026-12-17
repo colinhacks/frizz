@@ -51,10 +51,10 @@ import { repoCarriedEditedFiles } from "./repo-files.ts"
 import { stripDeliveryMarkers } from "./delivery-marker.ts"
 import { RELAYED_MARKER, isNotificationCarrier, relayNotificationBlock } from "./completion-relay.ts"
 import { CODEX_FIRST_FINAL_TITLE_TRANSPORT, CODEX_LEGACY_FIRST_FINAL_TITLE_TRANSPORT, parseCodexLine, createCodexBackend, extractCodexFrizzTitle } from "./backend/codex.ts"
-import { projectAcpTranscript, readAcpTranscriptFile, type AcpUserRecordProjector } from "./backend/acp-transcript.ts"
-import { projectOpencodeTranscript, readOpencodeTranscriptFile, type OpencodeToolCardBuilder } from "./backend/opencode-transcript.ts"
-import { projectAntigravityTranscript, readAntigravityTranscriptFile } from "./backend/antigravity-transcript.ts"
-import { isAntigravityInheritedModel, isAntigravityInheritedType, readAntigravityNativeTranscriptFile } from "./antigravity-subagents.ts"
+import { createAcpLineProjector, type AcpUserRecordProjector } from "./backend/acp-transcript.ts"
+import { opencodeDialect, type OpencodeToolCardBuilder } from "./backend/opencode-transcript.ts"
+import { antigravityDialect } from "./backend/antigravity-transcript.ts"
+import { createAntigravityNativeLineProjector, isAntigravityInheritedModel, isAntigravityInheritedType } from "./antigravity-subagents.ts"
 import { discoverTranscriptDir, discoverTranscriptId, DISCOVERY_GRACE_MS } from "./discover.ts"
 import { isMonitorTimeoutEvent, isSyntheticPlaceholder, parseSignalFence } from "./tailer.ts"
 import { faultSummary, log as frizzLog } from "./logging.ts"
@@ -65,6 +65,7 @@ import { BACKGROUND_JOB_REFUSAL, hasEscapingBackgroundJob } from "../../../cc-wo
 import { frizzTempDir, isPromptAttachmentPath } from "./frizz-paths.ts"
 import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts"
 import { detached } from "./detached-string.ts"
+import { createLineFramer, isWholeJsonLine, type LineFramer, type LineHandler } from "./line-fold.ts"
 import type { MessageJsonMemo } from "./message-json-memo.ts"
 
 // Parse a session JSONL into a renderable conversation — mechanically, no AI. Same defensive
@@ -611,6 +612,28 @@ export interface TranscriptFold {
   // Total bytes the fold has ingested (offset of the committed frontier + any buffered trailing partial).
   // Monotonically non-decreasing across ingests; used by the cache's correctness net, not for framing.
   consumedBytes(): number
+  // True when what the fold holds no longer matches the file it was fed (line-fold.ts): its owner drops it
+  // and folds the file again from the start. A fold that cannot tell leaves it out.
+  stale?(): boolean
+}
+
+/** A fold over a line handler (line-fold.ts): the Codex and ACP-shaped projectors, read a piece at a time. */
+export function lineTranscriptFold(framer: LineFramer, all: () => TranscriptMessage[]): TranscriptFold {
+  return {
+    ingest: framer.ingest,
+    finalize: framer.finalize,
+    messages: () => latestTranscriptWindow(all()),
+    allMessages: all,
+    consumedBytes: framer.consumedBytes,
+    stale: framer.stale,
+  }
+}
+
+/** A whole file's projection, through a fold fed all of it at once: what the projectors returned before they were folds. */
+export function projectWhole(fold: TranscriptFold, raw: string): TranscriptMessage[] {
+  fold.ingest(raw)
+  fold.finalize()
+  return fold.allMessages()
 }
 
 export function createTranscriptFold(identityPrefix = "claude"): TranscriptFold {
@@ -2231,12 +2254,20 @@ export const opencodeToolCards: OpencodeToolCardBuilder = (block) => toolCalls(b
 
 // A sub-agent's drill-in: its own Frizz-written file, projected like its parent's.
 export function readOpencodeChildTranscript(absPath: string): TranscriptMessage[] {
-  return readOpencodeTranscriptFile(absPath, opencodeToolCards, absPath, acpUserRecordProjector)
+  return readBackendTranscriptFile("opencode", absPath, `opencode:${absPath}`, "whole")
 }
 
 // An Antigravity sub-agent's drill-in: its native `~/.gemini/antigravity-cli/brain/<id>/...` JSONL.
 export function readAntigravityChildTranscript(absPath: string): TranscriptMessage[] {
-  return readAntigravityNativeTranscriptFile(absPath, opencodeToolCards)
+  const identityPrefix = `antigravity-child:${absPath}`
+  try {
+    return readRetainedFile(absPath, identityPrefix, () => {
+      const { handle, out } = createAntigravityNativeLineProjector(identityPrefix, opencodeToolCards)
+      return lineTranscriptFold(createLineFramer(handle, isWholeJsonLine), () => out)
+    }, "whole").messages
+  } catch {
+    return []
+  }
 }
 
 // Expand one tool_use block into transcript tool calls. Usually one, but MultiEdit fans out to one
@@ -2698,6 +2729,30 @@ function completionEvents(
   return out
 }
 
+/** Every backend whose transcript the server reads, and so every kind of fold the retained cache keeps. */
+export type TranscriptBackend = "claude" | "codex" | "acp" | "opencode" | "antigravity"
+
+/** The fold that projects one backend's transcript a piece at a time: ONE reader shape for every backend,
+ *  so none of them reads its whole file again when it grows. */
+export function createBackendTranscriptFold(backend: TranscriptBackend, identityPrefix: string): TranscriptFold {
+  switch (backend) {
+    case "claude":
+      return createTranscriptFold(identityPrefix)
+    case "codex":
+      return createCodexTranscriptFold(identityPrefix)
+    case "acp":
+      return acpLineFold(createAcpLineProjector(identityPrefix, acpUserRecordProjector))
+    case "opencode":
+      return acpLineFold(createAcpLineProjector(identityPrefix, acpUserRecordProjector, opencodeDialect(opencodeToolCards)))
+    case "antigravity":
+      return acpLineFold(createAcpLineProjector(identityPrefix, acpUserRecordProjector, antigravityDialect(opencodeToolCards)))
+  }
+}
+
+function acpLineFold(projector: { handle: LineHandler; out: TranscriptMessage[] }): TranscriptFold {
+  return lineTranscriptFold(createLineFramer(projector.handle, isWholeJsonLine), () => projector.out)
+}
+
 // ── Retained incremental parse cache ────────────────────────────────────────────────────────────────
 // Every read of a Claude transcript used to re-read and re-parse the WHOLE JSONL from byte 0. This LRU
 // keeps the fold's closure state alive per file and feeds it only the bytes appended since the last read
@@ -2711,6 +2766,7 @@ function completionEvents(
 // when this was written; since the push moved to the paged reader (app-socket.ts) its one production
 // caller is `readThreadTranscript`, for a child thread's handoff (readLastAssistantText).
 interface TranscriptCacheEntry {
+  path: string
   identityPrefix: string
   fold: TranscriptFold
   // File bytes handed to the decoder so far (the read cursor). Decoupled from fold.consumedBytes():
@@ -2747,7 +2803,11 @@ const TRANSCRIPT_CACHE_BUDGET = 256 * 1024 * 1024
 let transcriptCacheBudget = TRANSCRIPT_CACHE_BUDGET
 /** A dropped fold this much of a transcript had been read into is worth a log line: reading it again is a long fold. */
 const RETAINED_EVICTION_LOG_BYTES = 8 * 1024 * 1024
+// Keyed by the file AND the identity it is projected under (foldKey): a few readers project one file under
+// two prefixes (a foreign Codex thread read by its slug and by its rollout id), and one entry per path made
+// them drop each other's fold on every alternate read.
 const transcriptCache = new Map<string, TranscriptCacheEntry>()
+const foldKey = (path: string, identityPrefix: string): string => `${identityPrefix}\0${path}`
 
 // About what a projection holds: its strings at a byte a character, and a little for each object and
 // slot. Against the real heap of those 73 folds this reads 1.13x at the median, 0.89x to 1.31x for four
@@ -2777,13 +2837,13 @@ function noteRetained(entry: TranscriptCacheEntry): void {
 function evictRetainedFolds(): void {
   let total = 0
   for (const entry of transcriptCache.values()) total += entry.retained
-  for (const [path, entry] of transcriptCache) {
+  for (const [key, entry] of transcriptCache) {
     if (transcriptCache.size <= TRANSCRIPT_CACHE_MIN) break
     if (total <= transcriptCacheBudget && transcriptCache.size <= TRANSCRIPT_CACHE_MAX) break
-    transcriptCache.delete(path)
+    transcriptCache.delete(key)
     total -= entry.retained
     if (entry.bytesRead >= RETAINED_EVICTION_LOG_BYTES) {
-      frizzLog.info("transcript", `dropped the retained fold of ${basename(path)} (about ${Math.round(entry.retained / 1024 / 1024)} MB held, ${Math.round(entry.bytesRead / 1024 / 1024)} MB of transcript read) to keep the retained folds under ${Math.round(transcriptCacheBudget / 1024 / 1024)} MB; its next read folds the file from the start`)
+      frizzLog.info("transcript", `dropped the retained fold of ${basename(entry.path)} (about ${Math.round(entry.retained / 1024 / 1024)} MB held, ${Math.round(entry.bytesRead / 1024 / 1024)} MB of transcript read) to keep the retained folds under ${Math.round(transcriptCacheBudget / 1024 / 1024)} MB; its next read folds the file from the start`)
     }
   }
 }
@@ -2804,11 +2864,11 @@ const TRANSCRIPT_FOLD_SWEEP_MS = 5 * 60_000
 /** Drop every retained fold not read for TRANSCRIPT_FOLD_IDLE_MS. Returns how many it dropped. */
 export function sweepIdleTranscriptFolds(now = Date.now()): number {
   let dropped = 0
-  for (const [path, entry] of transcriptCache) {
+  for (const [key, entry] of transcriptCache) {
     if (now - entry.touchedAt < TRANSCRIPT_FOLD_IDLE_MS) continue
     // A cold fold in progress touches its entry every slice; never pull one out from under it.
-    if (coldFolds.has(path)) continue
-    transcriptCache.delete(path)
+    if (coldFolds.has(key)) continue
+    transcriptCache.delete(key)
     dropped++
   }
   return dropped
@@ -2865,63 +2925,84 @@ function readAppendedBytes(fd: number, from: number, to: number): Buffer {
   return filled === buf.length ? buf : buf.subarray(0, filled)
 }
 
-// Resolve the retained fold for a file, dropping a stale entry first. Shared by BOTH readers of a claude
-// JSONL — readTranscript (the whole-window reader) and the paged reader's projectSnapshot — because they are
-// provably the same fold: each derives its identityPrefix from the very id that NAMES the file
-// (`claude:${id}` ↔ `.../${id}.jsonl`), so identityPrefix is a function of the path and one path-keyed
-// entry serves both. Before this they kept SEPARATE caches and folded the same 30 MB twice on a cold
-// drawer open — once for the RPC, once for the socket push — and retained two copies forever after.
-function retainedFoldEntry(path: string, identityPrefix: string, fileId: string, size: number): { entry: TranscriptCacheEntry; hit: boolean } {
+// Resolve the retained fold for a file, dropping a stale entry first. Shared by every reader of a transcript
+// — readRetainedFile (a whole-window read) and the paged reader's projectSnapshot — and the two read one
+// thread's file under the same identity (`claude:${id}`, `codex:${id}`), so one entry serves both. Before
+// this they kept SEPARATE caches and folded the same 30 MB twice on a cold drawer open — once for the RPC,
+// once for the socket push — and retained two copies forever after.
+function retainedFoldEntry(path: string, identityPrefix: string, fileId: string, size: number, makeFold: () => TranscriptFold = () => createTranscriptFold(identityPrefix)): { entry: TranscriptCacheEntry; hit: boolean } {
   remember(foldedTranscriptPaths, identityPrefix, path, FOLDED_PATHS_MAX) // where restoreToolImage reads a record back
-  let entry = transcriptCache.get(path)
-  // Drop a stale entry: the file shrank (truncation), rotated (new inode), or is being parsed under a
-  // different identity. Any of these means the retained fold no longer describes byte 0..size.
-  if (entry && (entry.identityPrefix !== identityPrefix || entry.fileId !== fileId || size < entry.bytesRead)) {
-    transcriptCache.delete(path)
+  const key = foldKey(path, identityPrefix)
+  let entry = transcriptCache.get(key)
+  // Drop a stale entry: the file shrank (truncation), rotated (new inode), or its fold found that a line
+  // it had projected went on (line-fold.ts). Any of these means the retained fold no longer describes
+  // byte 0..size. The identity is part of the key, and it names the backend (`codex:…`, `acp:…`), so an
+  // entry here was always built by the same kind of fold.
+  if (entry && (entry.fileId !== fileId || size < entry.bytesRead || entry.fold.stale?.())) {
+    transcriptCache.delete(key)
     entry = undefined
   }
   const hit = entry !== undefined
   if (!entry) {
-    entry = { identityPrefix, fold: createTranscriptFold(identityPrefix), bytesRead: 0, decoder: new StringDecoder("utf8"), fileId, retained: 0, touchedAt: Date.now() }
+    entry = { path, identityPrefix, fold: makeFold(), bytesRead: 0, decoder: new StringDecoder("utf8"), fileId, retained: 0, touchedAt: Date.now() }
   } else {
-    transcriptCache.delete(path) // LRU touch — re-insert to move to the most-recently-used end.
+    transcriptCache.delete(key) // LRU touch — re-insert to move to the most-recently-used end.
     entry.touchedAt = Date.now()
   }
-  transcriptCache.set(path, entry)
+  transcriptCache.set(key, entry)
   sweepIdleTranscriptFolds(entry.touchedAt)
   evictRetainedFolds() // the first keys in insertion order are the least recently read
   return { entry, hit }
 }
 
+/**
+ * Read a transcript file through its retained fold: only the bytes appended since the last read of it are
+ * read and folded, a window at a time. EVERY reader that names a transcript by its path comes through here
+ * (a thread's own file, a sub-agent's, a foreign rollout), so no read of a growing file reads all of it
+ * again. Returns the fold's latest window, or its whole projection with `whole`, as a shallow copy: callers
+ * append synthetic rows (projectDeliveryLedger pushes queued bubbles into the array it is handed), which
+ * would otherwise land in the retained fold. Throws when the file cannot be opened.
+ */
+function readRetainedFile(
+  path: string,
+  identityPrefix: string,
+  makeFold: () => TranscriptFold,
+  view: "window" | "whole" = "window",
+): { messages: TranscriptMessage[]; hit: boolean } {
+  const fd = openSync(path, "r")
+  try {
+    const st = fstatSync(fd)
+    const { entry, hit } = retainedFoldEntry(path, identityPrefix, fileKeyOf(st), st.size, makeFold)
+    // size == bytesRead → no read, no ingest; the retained projection is already current.
+    ingestBounded(entry, st.size, (from, length) => readAppendedBytes(fd, from, from + length))
+    noteRetained(entry)
+    return { messages: [...(view === "whole" ? entry.fold.allMessages() : entry.fold.messages())], hit }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** A backend's transcript file, read through its retained fold; `[]` when it cannot be read. */
+function readBackendTranscriptFile(backend: TranscriptBackend, path: string, identityPrefix: string, view: "window" | "whole"): TranscriptMessage[] {
+  try {
+    return readRetainedFile(path, identityPrefix, () => createBackendTranscriptFold(backend, identityPrefix), view).messages
+  } catch {
+    return []
+  }
+}
+
 export function readTranscript(project: Project, sessionId: string): TranscriptMessage[] {
   const path = resolveTranscriptPath(project, sessionId)
   const identityPrefix = `claude:${sessionId}`
-  let fd: number | undefined
   try {
-    fd = openSync(path, "r")
-    const st = fstatSync(fd)
-    const size = st.size
-    const fileId = `${st.dev}:${st.ino}:${Math.trunc(st.birthtimeMs)}`
-
-    const { entry, hit } = retainedFoldEntry(path, identityPrefix, fileId, size)
-
-    ingestBounded(entry, size, (from, length) => readAppendedBytes(fd!, from, from + length))
-    noteRetained(entry)
-    // size == bytesRead → no read, no ingest; the retained projection is already current.
-
-    const messages = entry.fold.messages()
+    const { messages, hit } = readRetainedFile(path, identityPrefix, () => createTranscriptFold(identityPrefix))
     if (hit && process.env.FRIZZ_TRANSCRIPT_PARSE_VERIFY === "1" && Math.random() < PARSE_VERIFY_SAMPLE) {
       verifyIncrementalParse(path, identityPrefix, messages)
     }
-    // Defensive shallow slice: keeps per-message identity (all that matters downstream) while protecting
-    // the RETAINED array from callers that append synthetic tail rows — projectDeliveryLedger pushes
-    // queued bubbles into the array it's handed, which would otherwise pollute the fold across reads.
     // Same clock backstop as projectSnapshot: this is the other reader funnel (readThreadTranscript).
-    return retireStaleQueuedBubbles([...messages])
+    return retireStaleQueuedBubbles(messages)
   } catch {
     return [] // file not created yet (agent still booting) — the UI shows the spinner
-  } finally {
-    if (fd !== undefined) closeSync(fd)
   }
 }
 
@@ -3016,7 +3097,7 @@ function resolveTranscriptPath(project: Project, sessionId: string): string {
 //   turn-end       → ignored unless it carries finalText no assistant-text already surfaced (defensive)
 //   title          → ignored (board telemetry only)
 // Same defensive posture as parseTranscript: a bad line → parseCodexLine [] → skipped, never throws.
-export function projectCodexTranscript(raw: string, identityPrefix = "codex"): TranscriptMessage[] {
+export function createCodexTranscriptFold(identityPrefix = "codex"): TranscriptFold {
   const out: TranscriptMessage[] = []
   const dropCorrection = createCorrectionSink(out)
   // The open assistant message the current turn's text/tool events append to. A user turn closes it
@@ -3097,11 +3178,8 @@ export function projectCodexTranscript(raw: string, identityPrefix = "codex"): T
     return cur
   }
 
-  let byteOffset = 0
-  for (const line of raw.split("\n")) {
-    const lineOffset = byteOffset
-    byteOffset += Buffer.byteLength(line) + 1
-    if (!line.trim()) continue
+  const handleLine = (line: string, lineOffset: number): void => {
+    if (!line.trim()) return
     let eventOrdinal = 0
     for (const ev of parseCodexLine(line)) {
       const sourceId = `${identityPrefix}:${lineOffset}:${eventOrdinal++}`
@@ -3452,7 +3530,12 @@ export function projectCodexTranscript(raw: string, identityPrefix = "codex"): T
     }
   }
 
-  return out
+  return lineTranscriptFold(createLineFramer(handleLine, isWholeJsonLine), () => out)
+}
+
+/** A whole rollout's projection: the fold above, fed all of it at once. */
+export function projectCodexTranscript(raw: string, identityPrefix = "codex"): TranscriptMessage[] {
+  return projectWhole(createCodexTranscriptFold(identityPrefix), raw)
 }
 
 export function parseCodexTranscript(raw: string, identityPrefix = "codex"): TranscriptMessage[] {
@@ -5015,33 +5098,31 @@ export function spliceHumanInteractions(
 // one costs only the appended delta, and the two readers no longer fold the same bytes twice.
 function projectSnapshot(snapshot: FixedTranscriptSnapshot, cold = false, humanInteractions: readonly TranscriptLifecycleMark[] = []): TranscriptMessage[] {
   const prefix = `${snapshot.backend}:${snapshot.nativeId}`
-  // The codex projector parses a rollout whole — no incremental fold to retain, and rollouts are small.
-  // It emits no queued bubbles today (codex's gray bubbles come only from the delivery ledger, which
-  // ages its own out), so the backstop is a no-op here — applied anyway so the guarantee is a property
-  // of the reader rather than of one backend's current parser.
-  //
   // Every branch ends in projectSignOffs, over the WHOLE projection before any page is cut from it: which
   // message a rest signed off on can depend on the rest after it (sign-offs.ts), and an earlier page must
   // carry the same answer the latest one did.
-  if (snapshot.backend === "codex") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectCodexTranscript(snapshot.raw, prefix)), humanInteractions))
-  // Same whole-file shape for an ACP transcript: frizz writes it, it is small, and its records are
-  // already NormalizedEvents (acp-transcript.ts), so there is no claude fold to retain.
-  if (snapshot.backend === "acp") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectAcpTranscript(snapshot.raw, prefix, acpUserRecordProjector)), humanInteractions))
-  if (snapshot.backend === "opencode") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectOpencodeTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)), humanInteractions))
-  // An Antigravity transcript is the same file shape, its tool records in the same vocabulary.
-  if (snapshot.backend === "antigravity") return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectAntigravityTranscript(snapshot.raw, prefix, opencodeToolCards, acpUserRecordProjector)), humanInteractions))
+  //
+  // A cold Codex rollout is stored compressed and never grows, so it is the one transcript still parsed in
+  // one pass, capped (decompressCodexRollout). It emits no queued bubbles today (codex's gray bubbles come
+  // only from the delivery ledger, which ages its own out), so the backstop is a no-op there — applied
+  // anyway so the guarantee is a property of the reader rather than of one backend's current parser.
+  if (snapshot.backend === "codex" && snapshot.path.endsWith(".zst")) return projectSignOffs(spliceHumanInteractions(retireStaleQueuedBubbles(projectCodexTranscript(snapshot.raw, prefix)), humanInteractions))
 
+  // EVERY OTHER TRANSCRIPT IS READ THROUGH A RETAINED FOLD, whatever wrote it. The Codex, ACP, OpenCode and
+  // Antigravity readers used to parse their whole file on every read ("rollouts are small", this said, and
+  // one reached 270 MB): the file's size in Buffer and up to twice that in string, on every push of a working
+  // thread, which is what ran the live server's footprint to 211 GB on 2026-12-16 (line-fold.ts).
   // A cold read (readLatestThreadTranscriptPageRead's coldAt) folds from byte 0 into a fold of its own.
-  const retained = cold ? undefined : retainedFoldEntry(snapshot.path, prefix, snapshot.fileKey, snapshot.size).entry
-  const entry = retained ?? { fold: createTranscriptFold(prefix), bytesRead: 0, decoder: new StringDecoder("utf8") }
+  const retained = cold ? undefined : retainedFoldEntry(snapshot.path, prefix, snapshot.fileKey, snapshot.size, () => createBackendTranscriptFold(snapshot.backend, prefix)).entry
+  const entry = retained ?? { fold: createBackendTranscriptFold(snapshot.backend, prefix), bytesRead: 0, decoder: new StringDecoder("utf8") }
   // Reads ONLY the appended delta — the reason the whole-file buffer is no longer materialised.
   ingestBounded(entry, snapshot.size, (from, length) => snapshot.readRange(from, length))
   // A cold read's fold is its own and is let go with it, so there is nothing of it to count.
   if (retained) noteRetained(retained)
   // Deliberately NO finalize(): it is the one-shot path's trailing-partial flush and advances the fold
   // past bytes a later ingest would then re-fold, duplicating messages. A complete final record that
-  // simply lacks its newline is still projected — the fold consumes it optimistically (tryConsumePartial)
-  // — so this matches both the readTranscript cache and, for settled files, the one-shot projection.
+  // simply lacks its newline is still projected — the fold consumes it optimistically (tryConsumePartial
+  // for Claude, line-fold.ts for the rest) — so this matches the one-shot projection of a settled file.
 
   // Shallow copy: callers append synthetic tail rows (projectDeliveryLedger pushes queued bubbles into
   // the array it is handed), which would otherwise pollute the RETAINED projection across reads.
@@ -5074,7 +5155,8 @@ const coldFoldQueue: Array<() => void> = []
 
 /** One slice of a cold fold. True while there is more of the file to fold. */
 function foldSlice(snapshot: FixedTranscriptSnapshot): boolean {
-  const { entry } = retainedFoldEntry(snapshot.path, `${snapshot.backend}:${snapshot.nativeId}`, snapshot.fileKey, snapshot.size)
+  const prefix = `${snapshot.backend}:${snapshot.nativeId}`
+  const { entry } = retainedFoldEntry(snapshot.path, prefix, snapshot.fileKey, snapshot.size, () => createBackendTranscriptFold(snapshot.backend, prefix))
   if (entry.bytesRead >= snapshot.size) return false
   const until = performance.now() + FOLD_SLICE_MS
   do {
@@ -5115,7 +5197,8 @@ async function foldInSlices(snapshot: FixedTranscriptSnapshot): Promise<void> {
  * Undefined means there is nothing to wait for and the read can go ahead. The promise never rejects: whatever went
  * wrong, the read that follows meets it again and answers it the way it always has.
  *
- * Claude transcripts only. The other two projectors parse a whole file on every read and retain nothing.
+ * Every backend's transcript, since every one is read through a retained fold. A cold Codex rollout is
+ * stored compressed and parsed in one pass, so it has nothing to fold in slices.
  */
 export function catchUpTranscriptFold(
   project: Project,
@@ -5126,24 +5209,26 @@ export function catchUpTranscriptFold(
   let snapshot: FixedTranscriptSnapshot | undefined
   try {
     const source = sourceForThread(project, storage, slug, backendFor)
-    if (!source || source.backend !== "claude") return undefined
-    const running = coldFolds.get(source.path)
+    if (!source || (source.backend === "codex" && source.path.endsWith(".zst"))) return undefined
+    const prefix = `${source.backend}:${source.nativeId}`
+    const key = foldKey(source.path, prefix)
+    const running = coldFolds.get(key)
     if (running) return running
     // A stat answers "is the fold far behind?", and a subscribed thread asks it before every read of every
     // change, almost always to hear "no". The snapshot (an open, two fstats and a hash) is taken only for a
     // fold that is.
     const st = statSync(source.path)
-    const retained = transcriptCache.get(source.path)
-    const current = retained && retained.identityPrefix === `${source.backend}:${source.nativeId}` && retained.fileId === fileKeyOf(st) && st.size >= retained.bytesRead
+    const retained = transcriptCache.get(key)
+    const current = retained && retained.fileId === fileKeyOf(st) && st.size >= retained.bytesRead
     if (st.size - (current ? retained.bytesRead : 0) < COLD_FOLD_BYTES) return undefined
     snapshot = fixedSnapshot(source)
   } catch {
     return undefined
   }
   if (!snapshot) return undefined
-  const { path } = snapshot
-  const folding = foldInSlices(snapshot).catch(() => undefined).finally(() => { coldFolds.delete(path) })
-  coldFolds.set(path, folding)
+  const key = foldKey(snapshot.path, `${snapshot.backend}:${snapshot.nativeId}`)
+  const folding = foldInSlices(snapshot).catch(() => undefined).finally(() => { coldFolds.delete(key) })
+  coldFolds.set(key, folding)
   return folding
 }
 
@@ -5183,7 +5268,11 @@ interface RunningDigest {
   digest: string
 }
 const fullDigestCache = new Map<string, RunningDigest>()
-const FULL_DIGEST_CACHE_CAP = 16
+// An entry is a hash state, a few hundred bytes, so this bounds only how many files are remembered. It was
+// 16 until 2026-12-17, fewer than a busy board has live threads, and a page read of a thread that had
+// fallen out hashed its whole file again from byte 0: on 48 threads read in turn, every file once per
+// round (plans/server-memory-2026-12.md). It is the retained folds' ceiling, the same set of files.
+const FULL_DIGEST_CACHE_CAP = TRANSCRIPT_CACHE_MAX
 /** Bytes hashed per read. Hashing is streamed, so the window bounds only the buffer each read allocates. */
 const TRANSCRIPT_DIGEST_WINDOW = 1024 * 1024
 
@@ -5634,11 +5723,10 @@ function decompressCodexRollout(size: number, readBytes: () => Buffer): string {
 // Parse a codex rollout from an ABSOLUTE file path, including a cold .jsonl.zst rollout.
 // Missing/unreadable file → [] (the drawer renders its spinner / "transcript unavailable" state).
 export function readCodexTranscriptFile(absPath: string, nativeId = absPath): TranscriptMessage[] {
+  // A cold rollout is compressed and never grows, so it is read whole; a live one, through its retained fold.
+  if (!absPath.endsWith(".zst")) return readBackendTranscriptFile("codex", absPath, `codex:${nativeId}`, "window")
   try {
-    const raw = absPath.endsWith(".zst")
-      ? decompressCodexRollout(statSync(absPath).size, () => readFileSync(absPath))
-      : readFileSync(absPath, "utf8")
-    return parseCodexTranscript(raw, `codex:${nativeId}`)
+    return parseCodexTranscript(decompressCodexRollout(statSync(absPath).size, () => readFileSync(absPath)), `codex:${nativeId}`)
   } catch {
     return []
   }
@@ -5672,15 +5760,15 @@ export function readThreadTranscript(
     if (row.backend === "acp") {
       const path = backendFor?.("acp")?.transcriptPath(row.session_id)
       const acpLedger = parseDeliveryLedger(row.delivery_ledger)
-      return projectDeliveryLedger(path ? readAcpTranscriptFile(path, row.session_id, acpUserRecordProjector) : [], acpLedger)
+      return projectDeliveryLedger(path ? readBackendTranscriptFile("acp", path, `acp:${row.session_id}`, "whole") : [], acpLedger)
     }
     if (row.backend === "opencode") {
       const path = backendFor?.("opencode")?.transcriptPath(row.session_id)
-      return projectDeliveryLedger(path ? readOpencodeTranscriptFile(path, opencodeToolCards, row.session_id, acpUserRecordProjector) : [], parseDeliveryLedger(row.delivery_ledger))
+      return projectDeliveryLedger(path ? readBackendTranscriptFile("opencode", path, `opencode:${row.session_id}`, "whole") : [], parseDeliveryLedger(row.delivery_ledger))
     }
     if (row.backend === "antigravity") {
       const path = backendFor?.("antigravity")?.transcriptPath(row.session_id)
-      return projectDeliveryLedger(path ? readAntigravityTranscriptFile(path, opencodeToolCards, row.session_id, acpUserRecordProjector) : [], parseDeliveryLedger(row.delivery_ledger))
+      return projectDeliveryLedger(path ? readBackendTranscriptFile("antigravity", path, `antigravity:${row.session_id}`, "whole") : [], parseDeliveryLedger(row.delivery_ledger))
     }
     if (row.backend === "codex") {
       const source = sourceForThread(project, storage, slug, backendFor)
@@ -5988,10 +6076,9 @@ export function projectTranscriptPageAgentLifecycles(
 // which shares the session record format exactly — so the same mechanical block/tool extraction
 // applies. Missing/unreadable file → [] (the drawer renders its "transcript unavailable" state).
 export function readTranscriptFile(absPath: string): TranscriptMessage[] {
+  const identityPrefix = `claude-file:${createHash("sha256").update(absPath).digest("base64url").slice(0, 16)}`
   try {
-    const pathKey = createHash("sha256").update(absPath).digest("base64url").slice(0, 16)
-    remember(foldedTranscriptPaths, `claude-file:${pathKey}`, absPath, FOLDED_PATHS_MAX)
-    return parseTranscript(readFileSync(absPath, "utf8"), `claude-file:${pathKey}`)
+    return readRetainedFile(absPath, identityPrefix, () => createTranscriptFold(identityPrefix)).messages
   } catch {
     return []
   }

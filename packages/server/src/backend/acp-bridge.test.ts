@@ -10,7 +10,7 @@ import { createInteractionStore, type InteractionStore } from "../interaction-st
 import { createAcpBridge, type AcpBridge } from "./acp-bridge.ts"
 import { daemonAcpHost, liveAcpDaemonRecord, liveAcpDaemonSessionIds, stopAcpDaemon, type AcpHost } from "./acp-host.ts"
 import { spawnAcpChild } from "./acp-rpc.ts"
-import { acpTranscriptPath, parseAcpRecord, projectAcpTranscript, readAcpTranscriptFile, type AcpRecord } from "./acp-transcript.ts"
+import { acpTranscriptPath, parseAcpRecord, projectAcpTranscript, type AcpRecord } from "./acp-transcript.ts"
 import { newTailState } from "../tailer.ts"
 import { createAcpBackend } from "./acp-transcript.ts"
 import type { FrizzCli } from "./types.ts"
@@ -229,7 +229,7 @@ test("acp-bridge: a scheduler wake and a gap-noted follow-up through the real br
     const human = `ship it\n\n${note}`
     await r.bridge.followUp({ threadSlug: "t1", sessionId: "s1", cwd: r.stateDir, agentId: "fake", text: human, deliveryId: "d2" })
     await untilIdle(r, "s1")
-    const users = readAcpTranscriptFile(acpTranscriptPath(r.stateDir, "s1"), "s1", acpUserRecordProjector).filter((m) => m.role === "user")
+    const users = projectAcpTranscript(readFileSync(acpTranscriptPath(r.stateDir, "s1"), "utf8"), "acp:s1", acpUserRecordProjector).filter((m) => m.role === "user")
     assert.deepEqual(users.map((m) => m.text), ["build it", wake, human], "the stored text keeps every byte the worker read")
     assert.deepEqual(users.map((m) => m.displayText ?? m.text), ["build it", stripWakeTrailer(shell), "ship it"])
     assert.deepEqual(users.map((m) => m.wake), [undefined, true, undefined], "only the scheduler's delivery is Frizz speaking")
@@ -732,7 +732,7 @@ test("acp-bridge: a shell call's command arrives on a later update and reaches t
     const inputs = recs.filter((x) => x.kind === "acp-tool-input" && x.id === "call_sh") as Array<{ id: string; input: unknown }>
     assert.deepEqual(inputs.map((x) => [x.id, x.input]), [["call_sh", { command: "echo wireprobe", cwd: "/tmp/project" }]], "recorded once, though the update repeats")
     assert.equal(recs.filter((x) => x.kind === "tool-call" && x.id === "call_sh").length, 1, "still one call")
-    const msgs = readAcpTranscriptFile(acpTranscriptPath(r.stateDir, "s1"), "s1", acpUserRecordProjector)
+    const msgs = projectAcpTranscript(readFileSync(acpTranscriptPath(r.stateDir, "s1"), "utf8"), "acp:s1", acpUserRecordProjector)
     const call = msgs.flatMap((m) => m.tools).find((t) => t.name === "shell")!
     assert.equal(call.command, "echo wireprobe")
     assert.equal(call.detail, "echo wireprobe")

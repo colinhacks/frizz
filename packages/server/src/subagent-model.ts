@@ -1,4 +1,5 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
+import { closeSync, openSync, statSync } from "node:fs"
+import { scanFileTail } from "./file-tail.ts"
 
 // THE MODEL A CLAUDE CHILD RAN, off its own transcript — for the dispatch cells whose parent record
 // could not state the edition (subagent-profile.ts `observedDispatchCell`): an alias of another family
@@ -8,11 +9,10 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs"
 // transcript that had none is read again only after it has grown.
 //
 // The TAIL first, newest record first, because that is where an answer is cheap to find: a child
-// writes an assistant record within its first seconds, and every tool call after carries one too. The
-// whole file only when the tail had none and the file is longer than the tail — one huge tool result
-// can fill the window — and never past a bound, so a pathological file costs one capped read.
-const MODEL_TAIL_BYTES = 256 * 1024
-const MODEL_FULL_READ_MAX_BYTES = 32 * 1024 * 1024
+// writes an assistant record within its first seconds, and every tool call after carries one too. Wider
+// windows only when the tail had none (one huge tool result can fill it), from the fixed ladder in
+// file-tail.ts, and never past a bound, so a pathological file costs one capped read.
+const MODEL_READ_MAX_BYTES = 32 * 1024 * 1024
 const MODEL_CACHE_MAX = 1024
 const observedModels = new Map<string, { size: number; model?: string }>()
 
@@ -31,18 +31,6 @@ function latestAssistantModel(text: string): string | undefined {
   return undefined
 }
 
-function readTail(absPath: string, size: number, bytes: number): string {
-  const fd = openSync(absPath, "r")
-  try {
-    const length = Math.min(size, bytes)
-    const buffer = Buffer.alloc(length)
-    const read = readSync(fd, buffer, 0, length, size - length)
-    return buffer.toString("utf8", 0, read)
-  } finally {
-    closeSync(fd)
-  }
-}
-
 /** The model id a Claude child's latest request ran on, from its own transcript, or undefined. Never throws. */
 export function readObservedChildModel(absPath: string): string | undefined {
   const cached = observedModels.get(absPath)
@@ -55,11 +43,14 @@ export function readObservedChildModel(absPath: string): string | undefined {
   }
   if (cached && cached.size === size) return undefined
   let model: string | undefined
+  let fd: number | undefined
   try {
-    model = latestAssistantModel(readTail(absPath, size, MODEL_TAIL_BYTES))
-    if (!model && size > MODEL_TAIL_BYTES && size <= MODEL_FULL_READ_MAX_BYTES) model = latestAssistantModel(readFileSync(absPath, "utf8"))
+    fd = openSync(absPath, "r")
+    model = scanFileTail(fd, size, latestAssistantModel, { max: MODEL_READ_MAX_BYTES })
   } catch {
     model = undefined
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
   observedModels.delete(absPath)
   observedModels.set(absPath, { size, ...(model ? { model } : {}) })

@@ -60,6 +60,11 @@ export interface AppOptions {
   remoteSetup?: RemoteSetupRouteOptions
 }
 
+/** What may wait for one /events subscriber before it is closed. /ws closes one at 4 MB in its socket buffer;
+ *  this counts the frames the response has not taken yet, the connect keyframe among them (93 KB of a
+ *  300-Done board once windowed, board-window.ts), so it is several keyframes and the deltas behind them. */
+export const EVENTS_MAX_QUEUED_BYTES = 8 * 1024 * 1024
+
 export function createApp(ctx: AppContext, options: AppOptions = {}) {
   const app = new Hono()
   const port = options.port ?? DEFAULT_PORT
@@ -415,15 +420,50 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
   // never lost — buffered deltas are all ≤ the keyframe's seq (the keyframe reflects the latest committed
   // state), so the client's dup-guard drops them. Without this, a lost delta would force an immediate
   // resync on connect.
+  //
+  // A subscriber that stops reading (a suspended phone tab, a stalled relay leg) is closed once what waits
+  // for it passes EVENTS_MAX_QUEUED_BYTES, as /ws closes one (app-socket.ts), and it reconnects to a fresh
+  // keyframe. Until 2026-12-17 every delta queued for it in this process for as long as it stayed
+  // connected: SSE is what the page falls back to when /ws does not answer, so the server's own stalls
+  // opened the most such streams (plans/server-memory-2026-12.md).
   app.get(frizzRoute("/events"), (c) =>
     streamSSE(c, async (stream) => {
+      // Teardown is registered before the first await: a client gone while the keyframe is read would
+      // otherwise abort before anything listened, and leave its bus subscription and heartbeat behind.
+      let unsubscribe = () => {}
+      let heartbeat: ReturnType<typeof setInterval> | undefined
+      const ended = new Promise<void>((resolve) =>
+        stream.onAbort(() => {
+          unsubscribe()
+          clearInterval(heartbeat)
+          resolve()
+        }),
+      )
+
+      // Every frame goes through one chain, so frames reach the client in the order they were sent
+      // without any of them being awaited, and `queued` is what the client has yet to take.
       let id = 0
-      const send = (event: unknown) => stream.writeSSE({ data: JSON.stringify(event), id: String(id++) })
+      let queued = 0
+      let tail: Promise<void> = Promise.resolve()
+      const write = (message: { data: string; event?: string; id?: string }): void => {
+        const bytes = message.data.length + (message.event?.length ?? 0) + 32
+        if (stream.aborted) return
+        // A frame bigger than the cap still goes out when nothing waits ahead of it: a board whose keyframe
+        // alone passed it would otherwise be closed on every connect.
+        if (queued > 0 && queued + bytes > EVENTS_MAX_QUEUED_BYTES) {
+          stream.abort()
+          return
+        }
+        queued += bytes
+        const settle = () => { queued -= bytes }
+        tail = tail.then(() => stream.writeSSE(message)).then(settle, settle)
+      }
+      const send = (event: unknown) => write({ data: JSON.stringify(event), id: String(id++) })
 
       let flushed = false
       const buffer: ServerEvent[] = []
-      const unsubscribe = ctx.bus.subscribe((event) => {
-        if (flushed) void send(event).catch(() => {})
+      unsubscribe = ctx.bus.subscribe((event) => {
+        if (flushed) send(event)
         else buffer.push(event)
       })
 
@@ -432,23 +472,17 @@ export function createApp(ctx: AppContext, options: AppOptions = {}) {
         // label the board with a seq one delta off, and the client's dup-guard would then drop a delta
         // it needed or apply one it already had.
         const { board, seq } = await ctx.board.snapshotState()
-        await send({ type: "board", board: windowBoard(board), seq, bootId: ctx.bootId })
+        send({ type: "board", board: windowBoard(board), seq, bootId: ctx.bootId })
       } catch {
         // board not ready — a buffered/live bus publish will deliver the first delta instead
       }
+      if (stream.aborted) return
       flushed = true
-      for (const event of buffer) void send(event).catch(() => {})
+      for (const event of buffer) send(event)
       buffer.length = 0
 
-      const heartbeat = setInterval(() => void stream.writeSSE({ event: "heartbeat", data: "" }).catch(() => {}), 10000)
-
-      await new Promise<void>((resolve) =>
-        stream.onAbort(() => {
-          unsubscribe()
-          clearInterval(heartbeat)
-          resolve()
-        }),
-      )
+      heartbeat = setInterval(() => write({ event: "heartbeat", data: "" }), 10000)
+      await ended
     }),
   )
 

@@ -1,5 +1,6 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs"
+import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs"
 import { parseCodexLine } from "./backend/codex.ts"
+import { scanFileTail } from "./file-tail.ts"
 
 const MAX_SUBAGENT_TRANSCRIPT_BYTES = 64 * 1024 * 1024
 
@@ -25,24 +26,27 @@ export interface SubAgentContextUsage {
 }
 
 export function readSubAgentContextUsage(absPath: string, format?: "codex" | "opencode" | "antigravity"): SubAgentContextUsage | undefined {
-  let text: string
+  const scan = format === "opencode" ? writtenContextUsage : format === "antigravity" ? antigravityContextUsage : format === "codex" ? codexContextUsage : claudeContextUsage
   let fd: number | undefined
   try {
-    // Reject FIFOs, symlinks, devices, and huge files before reading so an untrusted path can never
-    // spend a one-time secret pipe, block on a device, or OOM the server.
+    // Reject FIFOs, symlinks and devices before reading so an untrusted path can never spend a one-time
+    // secret pipe or block on a device.
     fd = openSync(absPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
     const stat = fstatSync(fd)
-    if (!stat.isFile() || stat.size > MAX_SUBAGENT_TRANSCRIPT_BYTES) return undefined
-    text = readFileSync(fd, "utf8")
+    if (!stat.isFile()) return undefined
+    // FROM THE END, A WINDOW AT A TIME (file-tail.ts). Every scanner below walks newest-first and stops at
+    // its answer, so the answer is in the file's tail: the drawer polls this every 2.5s, and it used to read
+    // the whole child transcript each time (up to 64 MB), in blocks that grew with the file. A Claude
+    // reading also wants the latest model, which can sit further back than the latest usage, so it widens
+    // until it has one or has read MAX_SUBAGENT_TRANSCRIPT_BYTES.
+    return scanFileTail(fd, stat.size, scan, { max: MAX_SUBAGENT_TRANSCRIPT_BYTES, final: (usage) => format !== undefined || Boolean(usage.model) })
   } catch {
     return undefined
   } finally {
     if (fd !== undefined) try { closeSync(fd) } catch {}
   }
-  if (format === "opencode") return writtenContextUsage(text)
-  if (format === "antigravity") return antigravityContextUsage(text)
-  return format === "codex" ? codexContextUsage(text) : claudeContextUsage(text)
 }
+
 
 /** When the child last wrote to its transcript — the same signal the board's sub-agent row reads. */
 export function readSubAgentLastActivityAt(absPath: string): string | undefined {
