@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react"
+import { createListeners } from "./listeners.ts"
 
 // A THREAD OPENED ON ONE OF ITS MESSAGES: a search hit in the palette's Messages (CommandPalette) names the
 // message that matched, and the thread opens with it in view instead of where it would have opened. The
@@ -18,31 +19,23 @@ export interface MessageJump {
 const JUMP_TTL_MS = 15_000
 
 let pending: MessageJump | null = null
-const listeners = new Set<() => void>()
-const notify = () => {
-  for (const listener of listeners) listener()
-}
+const listeners = createListeners()
 
 export function requestMessageJump(slug: string, sourceId: string): void {
   pending = { slug, sourceId, at: Date.now() }
-  notify()
+  listeners.notify()
 }
 
 /** The jump done, or given up (the message is not in the thread, or too far back): it is not tried again. */
 export function settleMessageJump(jump: MessageJump): void {
   if (pending !== jump) return
   pending = null
-  notify()
-}
-
-const subscribe = (listener: () => void) => {
-  listeners.add(listener)
-  return () => listeners.delete(listener)
+  listeners.notify()
 }
 
 /** The jump waiting for `slug`'s transcript, if any. */
 export function useMessageJump(slug: string): MessageJump | null {
-  const jump = useSyncExternalStore(subscribe, () => pending, () => null)
+  const jump = useSyncExternalStore(listeners.subscribe, () => pending, () => null)
   return jump && jump.slug === slug && Date.now() - jump.at < JUMP_TTL_MS ? jump : null
 }
 
