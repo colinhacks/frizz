@@ -92,8 +92,11 @@ export function captureReaderPin(): ReaderPin | null {
     if (i < 0) return null
     const { el, rect } = items[i]
     const row = `[${attr}="${CSS.escape(el.getAttribute(attr) ?? "")}"]`
-    // A pinned thread can also be in Queue. Restore the copy the reader was actually looking at.
-    const selector = el.dataset.mobileRowList === "queue" ? `${row}[data-mobile-row-list="queue"]` : row
+    // A pinned thread can also be in Queue, so the row is found again in the list the reader saw it in.
+    // Pinned rows went unqualified until 2026-12-17: folding the shelf then found the same thread's Queue
+    // row below it and scrolled the page down to it (190px on a 390px phone).
+    const list = el.dataset.mobileRowList
+    const selector = list ? `${row}[data-mobile-row-list="${CSS.escape(list)}"]` : row
     return { selector, top: rect.top }
   }
   return null

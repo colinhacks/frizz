@@ -165,6 +165,28 @@ test("the phone board's four tabs, its ‹, its Pinned shelf, Show and its +", {
     await page.tap(queueHead)
     await page.waitForSelector('[data-mobile-row-list="queue"]')
 
+    // WITH PINNED THREADS INCLUDED IN QUEUE, the shelf wears no mark of its own, its waiting pins being Queue
+    // rows too, and folding it leaves the reader where they are: until 2026-12-17 the reader pin found the
+    // folded row's Queue copy and scrolled the page down to it.
+    const settingsRpc = createRpcClient(`${origin}/`)
+    const settings = (await settingsRpc.query("settingsGet")) as Record<string, unknown>
+    await settingsRpc.mutate("settingsSet", { ...settings, queuePinnedThreads: true })
+    try {
+      const pinnedAsk = pinned.find((r) => isAsk(r.id))!.id
+      await page.waitForSelector(`[data-mobile-row-list="queue"][data-mobile-thread-row="${pinnedAsk}"]`, { timeout: 10_000 })
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await page.tap(head)
+      await page.waitForSelector('section[data-mobile-pinned-shelf="folded"]')
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(await page.evaluate(() => Math.round(scrollY)), 0, "folding the shelf moves nothing")
+      assert.equal(await page.$("[data-mobile-shelf-asks]"), null, "folded, the shelf wears no asks: they are in the Queue")
+      await page.tap(head)
+      await page.waitForSelector('section[data-mobile-pinned-shelf="open"] [data-mobile-thread-row]')
+    } finally {
+      await settingsRpc.mutate("settingsSet", { ...settings, queuePinnedThreads: false })
+    }
+    await page.waitForFunction((id) => !document.querySelector(`[data-mobile-row-list="queue"][data-mobile-thread-row="${id}"]`), { timeout: 10_000 }, pinned.find((r) => isAsk(r.id))!.id)
+
     // SETTINGS › QUEUE › SHOW › NEEDS YOU: the asks alone, in the Queue's order; the badge still the whole Queue.
     await page.tap("[data-mobile-settings]")
     const segments = '[data-setting="queue-show"] [data-segment]'
