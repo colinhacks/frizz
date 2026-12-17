@@ -2323,6 +2323,10 @@ When what you need is for it to have FINISHED rather than to answer you, \`frizz
 --on rest,stuck --once\` wakes you when it next stops. \`frizzctl activity\` lists the threads you are still
 waiting on.
 
+**A REPLY TO ANOTHER THREAD STAYS OUT OF THE HUMAN'S QUEUE.** When only other threads' messages reached you
+since your last rest and you rest on prose alone, that thread is its reader: Frizz parks yours in Snoozed,
+files it back under Done if the human had marked it done, and reminds you of no sign-off. Anything from
+that turn the human must see takes a question, \`steps:\`, \`done\` or \`status: needs_input\`.
 **Taking over a thread.** Only when the human asks you to take over or continue another thread of this
 project, usually one stopped on its harness's usage limit, run \`frizzctl takeover <slug-or-link>\`. It writes a
 digest of that thread's transcript to \`handoff.md\` in your scratch directory, moves its worktrees, watches,

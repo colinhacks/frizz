@@ -77,6 +77,8 @@ export interface TailCacheEntry extends TailCacheFence {
 export interface TailStateCache {
   /** Every cached entry for this project, keyed by slug. Never throws. */
   load(): Map<string, TailCacheEntry>
+  /** One thread's cached entry, for a state the tailer let go of and now needs back. Never throws. */
+  get(slug: string): TailCacheEntry | undefined
   /** Upsert a batch in one transaction. Best-effort: a failure is swallowed. */
   put(entries: TailCacheEntry[]): void
   /** Drop entries for slugs that no longer exist in the registry. Best-effort. */
@@ -321,31 +323,42 @@ export function createTailStateCache(scope: ProjectScope, schema = foldSchemaDig
       })()
     : null
 
+  const entryOf = (row: CacheRow): TailCacheEntry => ({
+    slug: row.slug,
+    sessionId: row.session_id,
+    nativeSessionId: row.native_session_id,
+    runtimeGeneration: row.runtime_generation,
+    path: row.path,
+    offset: row.offset_bytes,
+    size: row.size_bytes,
+    mtimeMs: row.mtime_ms,
+    ino: row.ino,
+    contentDigest: row.content_digest,
+    state: row.state,
+  })
+
   return {
     load() {
       const map = new Map<string, TailCacheEntry>()
       if (!usable) return map
       try {
-        for (const row of selectAll()) {
-          map.set(row.slug, {
-            slug: row.slug,
-            sessionId: row.session_id,
-            nativeSessionId: row.native_session_id,
-            runtimeGeneration: row.runtime_generation,
-            path: row.path,
-            offset: row.offset_bytes,
-            size: row.size_bytes,
-            mtimeMs: row.mtime_ms,
-            ino: row.ino,
-            contentDigest: row.content_digest,
-            state: row.state,
-          })
-        }
+        for (const row of selectAll()) map.set(row.slug, entryOf(row))
       } catch {
         // A corrupt/absent table reads as an empty cache: correct, just slow.
         return new Map()
       }
       return map
+    },
+    get(slug) {
+      if (!usable) return undefined
+      try {
+        const row = scope.prepare<[string, string], CacheRow>(
+          "SELECT * FROM tail_state WHERE project_id = @project_id AND slug = ? AND fold_schema = ?",
+        ).get(slug, schema)
+        return row ? entryOf(row) : undefined
+      } catch {
+        return undefined
+      }
     },
     put(entries) {
       if (!usable || !upsert || entries.length === 0) return

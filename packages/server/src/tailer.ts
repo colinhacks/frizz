@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
 import { carriesNetworkResumeWake } from "@frizz/shared"
-import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker } from "@frizz/shared"
+import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -44,6 +44,7 @@ import {
   decodeTailState,
   encodeTailState,
   fenceMatches,
+  MAX_STATE_BYTES,
   measureFence,
   type TailCacheEntry,
   type TailStateCache,
@@ -154,6 +155,11 @@ export const QUIET_POLL_MS = 5000
 // prime order was written for — and each one cost two filesystem calls a tick for a file that cannot
 // grow unless somebody resumes the session from a terminal. That is the only thing this delays.
 export const DORMANT_SWEEP_MS = 10_000
+// Wall-clock ceiling on letting dormant states go in one tick (see dropDormant). Each costs an encode
+// and a fence of its transcript, about a third of a millisecond, and the first ticks after a boot find
+// every archived thread on the board at once: 712 on the largest board measured. The rest go on the
+// ticks after.
+const DROP_BUDGET_MS = 20
 // A tracked background sub-agent whose transcript file has gone this long without an append is
 // treated as "stale" — a liveness fallback for a completion record we somehow missed (the child
 // died, or the worker session ended before the <task-notification> landed).
@@ -1814,6 +1820,13 @@ function markedSignOff(raw: string, said: string): boolean {
   return carriesSignOffMarker(raw) && said.trim().length > 0
 }
 
+// A TURN ANOTHER THREAD STARTED (FoldState.peerTurn). The message that opens a turn decides it, and each
+// later one in the same turn can only take it away: a reply the human or Frizz also asked for is theirs.
+function notePeerTurn(state: FoldState, fromPeer: boolean): void {
+  state.peerTurn = state.peerTurnOpen !== false ? fromPeer : state.peerTurn === true && fromPeer
+  state.peerTurnOpen = false
+}
+
 function noteAssistantSignOff(state: FoldState, text: string): void {
   state.lastAssistantFenceAlone = signalFenceAlone(text) || restatesSignOff(text, state.signOffFence)
   if (!state.lastAssistantFenceAlone && signsOffWithFence(text)) state.signOffFence = signalFenceText(text)
@@ -1898,6 +1911,7 @@ function noteQueuedMessage(state: FoldState, rec: Record): void {
   if (!isHumanTypedMessage(rec.content)) return
   state.restFromAt = rec.timestamp
   state.restFromRecord = undefined
+  state.peerTurn = false
   state.queuedHumanTexts = [...(state.queuedHumanTexts ?? []), rec.content].slice(-QUEUED_HUMAN_TEXTS_MAX)
 }
 
@@ -3223,6 +3237,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     if (typeof rec.timestamp === "string") state.lastAssistantAt = rec.timestamp
     state.lastAssistantUuid = typeof rec.uuid === "string" ? rec.uuid : undefined
     state.lastStopReason = typeof rec.message?.stop_reason === "string" ? rec.message.stop_reason : undefined
+    if (state.lastStopReason === "end_turn") state.peerTurnOpen = true
     // Claude records the actual resolved model on every assistant message. It does NOT record the
     // launch effort, so that half continues to come from the persisted dispatch profile. Ignore the
     // synthetic placeholder some generated/error records use rather than overwriting a real model.
@@ -3381,6 +3396,9 @@ export function applyRecord(state: TailState, rec: Record): void {
     if (isRealUserMessage(rec.message?.content)) {
       settleHumanSteps(state, userText)
       noteHumanTurnForSignOff(state, userText)
+      // Ahead of noteUserRecordForQuestions, which spends the queue: a human message the queue announced
+      // can ride in one record with another thread's, and the human is then a reader of this turn.
+      if (!compactSummaryRec) notePeerTurn(state, fromOtherThreadsOnly(userText) && !(state.queuedHumanTexts?.length))
     } else unstampHandoff(state)
     state.lastFence = undefined
     state.strayFence = undefined
@@ -3442,6 +3460,7 @@ export function applyRecord(state: TailState, rec: Record): void {
   if (type === "attachment" && typeof rec.timestamp === "string" && isPromptDeliveryAttachment(rec.attachment)) {
     state.lastMidTurnDeliveryAt = rec.timestamp
     noteWakeTokens(state, rec.attachment?.prompt)
+    if (!fromOtherThreadsOnly(typeof rec.attachment?.prompt === "string" ? rec.attachment.prompt : "")) state.peerTurn = false
   }
   // Sub-agent completion rides queue-operation AND attachment records (each a <task-notification>
   // carrier — see notificationText), so it's checked for EVERY record regardless of type (the helper
@@ -3588,6 +3607,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       if (ev.error.retrying) break
       state.turn = "idle"
+      state.peerTurnOpen = true
       state.apiFault = true
       state.providerError = ev.error
       state.limitFault = codexLimitFault(ev.error, ev.at) ?? opencodeLimitFault(ev.error, ev.at)
@@ -3615,6 +3635,9 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       state.turn = "idle"
       if (typeof ev.at === "string") state.lastAssistantAt = ev.at
+      // A turn no message opened (a backend's own continuation) was nobody's reply to another thread.
+      if (state.peerTurnOpen === true) state.peerTurn = false
+      state.peerTurnOpen = true
       // A FAILED close keeps the turn's fault, even when it carries text written before the failure
       // (OpenCode's closeTurn(false) and the ACP bridge's error path both close on that text). Clearing it
       // here made a failed turn read as a plain rest: the sign-off reminder nudged it (2026-12-07, an
@@ -3683,6 +3706,8 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.lastAssistantFenceAlone = false
       state.lastAssistantMarked = false
       state.lastAssistantFencesOnly = false
+      // A synthetic turn mid-turn is a tool's echo, not a message the worker took; one that opens a turn is.
+      if (!ev.synthetic || state.peerTurnOpen !== false) notePeerTurn(state, !ev.synthetic && fromOtherThreadsOnly(ev.text ?? ""))
       settleHumanSteps(state, ev.text ?? "")
       if (!ev.synthetic) noteHumanTurnForSignOff(state, ev.text ?? "")
       state.lastFence = undefined
@@ -4381,6 +4406,21 @@ function rowIsArchived(row: SessionRow): boolean {
   return row.archived === 1
 }
 
+// The DISCOVERED transcript stem of a row. Both backends decouple the transcript id from the pinned
+// session_id, via DIFFERENT columns (only one is ever set): codex pins its rollout id on
+// `agent_session_id` (post-dispatch discovery); claude caches a drifted stem on `transcript_id`
+// (read-side discovery). So `agent_session_id ?? transcript_id ?? session_id` is the effective stem for
+// either — a claude row (agent_session_id NULL) falls to transcript_id ?? session_id (its old
+// deterministic path); a codex row (transcript_id NULL) falls to agent_session_id ?? session_id. An ACP
+// row is the exception: its `agent_session_id` is the AGENT's session (kept for session/load), but the
+// transcript is FRIZZ-written and keyed by the frizz session id (acp-transcript.ts), so its stem is
+// always `session_id`.
+function nativeIdOf(row: SessionRow): string {
+  return row.backend === "acp" || row.backend === "opencode" || row.backend === "antigravity"
+    ? row.session_id
+    : row.agent_session_id ?? row.transcript_id ?? row.session_id
+}
+
 export function createTailer(deps: TailerDeps): Tailer {
   const now = deps.now ?? Date.now
   const monotonicNow = deps.monotonicNow ?? (() => performance.now())
@@ -4985,7 +5025,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // Keyed by the row's DISPATCH tool_use id, resolved through the same flat sidecar index the drawer
   // uses; children link upward by the AGENT id their sidecar is named for, not by that dispatch id.
   function subAgentDescendantTasks(slug: string, id: string): string[] {
-    const state = states.get(slug)
+    const state = registeredState(slug)
     if (!state || !registeredStateIsCurrent(state)) return []
     const all = descendantSidecars(state)
     if (all.length === 0) return []
@@ -5241,7 +5281,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // RETAINED ring (a completed child kept for review → "done"). Undefined only when the id is unknown
   // to both (never dispatched, or aged out of the ring) → the router maps that to "gone".
   function subAgentLookup(slug: string, id: string): SubAgentLookup | undefined {
-    const state = states.get(slug)
+    const state = registeredState(slug)
     if (!state || !registeredStateIsCurrent(state)) return undefined
     // `outputFormat` is spread in only when set, so a Claude child's lookup shape is byte-identical.
     const live = state.subAgents.get(id)
@@ -5287,7 +5327,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   }
 
   function subAgentContextWindow(slug: string, model: string): number | undefined {
-    const state = states.get(slug)
+    const state = registeredState(slug)
     const row = state ? currentRowFor(state) : undefined
     if (!state || !row || !model) return undefined
     const sameModel = state.model === model || (row.backend === "antigravity" && state.model === stripAntigravityModelEffort(model))
@@ -5310,7 +5350,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // Live map first, then the retained ring, then the descendant sidecars — the same order and the same
   // never-invent-a-resolution rule as subAgentLookup above.
   function subAgentByTaskId(slug: string, taskId: string): { id: string; label: string } | undefined {
-    const state = states.get(slug)
+    const state = registeredState(slug)
     if (!state || !registeredStateIsCurrent(state) || !taskId) return undefined
     for (const entry of state.subAgents.values()) {
       if (entry.kind === "agent" && entry.taskId === taskId) return { id: entry.toolUseId, label: entry.label }
@@ -5453,7 +5493,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   }
 
   function backgroundShellLookup(slug: string, id: string): BackgroundShellInfo | undefined {
-    const state = states.get(slug)
+    const state = registeredState(slug)
     if (!state || !registeredStateIsCurrent(state)) return undefined
     const live = state.subAgents.get(id)
     if (live?.kind === "shell") {
@@ -5474,7 +5514,7 @@ export function createTailer(deps: TailerDeps): Tailer {
   // child ends only when the process owning it dies; the × just stops frizz showing a phantom. Returns whether
   // an entry was actually live to dismiss (a no-op for an unknown/already-gone id).
   function dismissOp(slug: string, id: string): boolean {
-    const state = states.get(slug)
+    const state = registeredState(slug)
     if (!state || !registeredStateIsCurrent(state)) return false
     touchState(state)
     // DURABLE FIRST, and unconditionally — before the in-memory retirement and regardless of whether
@@ -6054,6 +6094,144 @@ export function createTailer(deps: TailerDeps): Tailer {
   // exactly that reason), so they get separate key spaces in the one cache table too.
   const cacheKey = (state: TailState): string => (state.foreign ? `foreign:${state.slug}` : state.slug)
 
+  // ---- dormant threads are let go (2026-12-17) ---------------------------------------------------
+  // A thread filed away at rest with its process gone (`dormant`) used to keep its whole TailState for
+  // the life of the server, so the tailer grew with every thread ever dispatched and not with what is on
+  // the board: 2,211 of 2,540 rows on the maintainer's 28 boards, 44 MB of heap between them, measured
+  // through the real tailer over a copy of their database. What the board reads of such a thread is its
+  // telemetry, which cannot change while it stays dormant, so that object is all that is kept. The state
+  // itself goes to the durable copy the boot already reads (tail-cache.ts), and comes back from it,
+  // field for field, the moment anything wants more: a sub-agent or shell lookup, a dismissal, a
+  // permission note, a change to its row, an event naming it, or a sweep finding its transcript moved.
+  interface DormantStub {
+    sessionId: string
+    nativeSessionId: string
+    runtimeGeneration: number
+    path: string
+    // The byte cursor it was let go at. A transcript of any other size has been written to since.
+    offset: number
+    // Of the encoded state the durable copy holds, which is the state as it was let go.
+    digest: string
+    // The two row fields its telemetry reads (telemetryOf: pendingQuestion, heldTypedAt).
+    spawnedAt: string
+    heldReleases: string | null
+    tele: SessionTelemetry
+    // The fields the durable copy never restores (UNRESTORED_TAIL_FIELDS), as they were, so the state
+    // comes back exactly as it went rather than as a boot would rebuild it.
+    live: { [field: string]: unknown }
+  }
+  const dormantStubs = new Map<string, DormantStub>()
+  // The digest of the encoded state the durable copy holds for a state, as last restored or written.
+  const durableDigests = new WeakMap<TailState, string>()
+  const stateDigest = (encoded: string): string => createHash("sha256").update(encoded).digest("base64")
+  // Identity comes from the live row, and dismissals from the registry (see UNRESTORED_TAIL_FIELDS).
+  const STUB_IDENTITY_FIELDS: ReadonlySet<string> = new Set(["slug", "sessionId", "nativeSessionId", "runtimeGeneration", "path", "foreign", "dismissedOps"])
+
+  // A dormant state whose telemetry can be kept as it is: nothing in it reads the clock or a process any
+  // more (no live child, shell or parked launch, and no descendant still counted running), and a durable
+  // copy can hold it (not codex or antigravity, whose live sub-agent trackers it cannot round-trip).
+  function droppable(row: SessionRow, state: TailState, tele: SessionTelemetry): boolean {
+    return dormant(row, state) &&
+      state.offset > 0 &&
+      state.subAgents.size === 0 &&
+      !state.pendingShells?.size &&
+      !state.unretiredOps?.size &&
+      !state.codexSubAgents &&
+      !state.antigravitySubAgents &&
+      (tele.subAgents ?? []).every((view) => view.state !== "running") &&
+      (tele.bgShells ?? []).every((shell) => shell.state !== "running")
+  }
+
+  // Let go of the dormant states a whole-board tick just read, writing each durable copy first unless
+  // it already holds exactly this state. Bounded by DROP_BUDGET_MS; what is left goes on a later tick.
+  function dropDormant(visited: ReadonlyArray<[TailState, SessionRow]>): void {
+    if (!tailCache) return
+    const startedMs = monotonicNow()
+    const writes: TailCacheEntry[] = []
+    for (const [state, row] of visited) {
+      if (monotonicNow() - startedMs > DROP_BUDGET_MS) break
+      if (states.get(row.slug) !== state || !currentRowAmong(state, row)) continue
+      const tele = memoizedTelemetry(state, row)
+      if (!droppable(row, state, tele)) continue
+      const entry = cacheSnapshot(state, row)
+      if (!entry || entry.state.length > MAX_STATE_BYTES) continue
+      const digest = stateDigest(entry.state)
+      if (durableDigests.get(state) !== digest) writes.push(entry)
+      const live: { [field: string]: unknown } = {}
+      const fields = state as unknown as { [field: string]: unknown }
+      for (const field of UNRESTORED_TAIL_FIELDS) if (!STUB_IDENTITY_FIELDS.has(field)) live[field] = fields[field]
+      dormantStubs.set(row.slug, {
+        sessionId: state.sessionId,
+        nativeSessionId: state.nativeSessionId,
+        runtimeGeneration: state.runtimeGeneration,
+        path: state.path,
+        offset: state.offset,
+        digest,
+        spawnedAt: row.spawned_at,
+        heldReleases: row.held_releases ?? null,
+        tele,
+        live,
+      })
+      states.delete(row.slug)
+      cacheDirty.delete(row.slug)
+      descendantIndex.delete(row.slug)
+      subtreeMemo.delete(row.slug)
+    }
+    tailCache.put(writes)
+  }
+
+  // Is the thread still as it was let go? Its row names the same conversation and still files it away,
+  // stopped, with nothing being delivered, and the two fields its telemetry reads have not moved.
+  function stubHolds(row: SessionRow, stub: DormantStub): boolean {
+    return row.session_id === stub.sessionId &&
+      nativeIdOf(row) === stub.nativeSessionId &&
+      (row.runtime_generation ?? 0) === stub.runtimeGeneration &&
+      row.exited === 1 &&
+      rowIsArchived(row) &&
+      !row.delivery_ledger &&
+      row.spawned_at === stub.spawnedAt &&
+      (row.held_releases ?? null) === stub.heldReleases
+  }
+
+  // Has the transcript been written to since? Gone or unreadable is not a move: the state it was let go
+  // with would not have read anything either (consume).
+  function transcriptMoved(stub: DormantStub): boolean {
+    try {
+      return statSync(stub.path).size !== stub.offset
+    } catch {
+      return false
+    }
+  }
+
+  // The state as it was let go, back in `states`; undefined when `row` names another conversation now,
+  // or the durable copy no longer holds it (gone, rewritten, or its transcript replaced), and then the
+  // row primes from its transcript like any row with no state. The stub goes either way.
+  function reviveStub(row: SessionRow, stub: DormantStub): TailState | undefined {
+    dormantStubs.delete(row.slug)
+    const nativeId = nativeIdOf(row)
+    if (!tailCache || row.session_id !== stub.sessionId || nativeId !== stub.nativeSessionId || (row.runtime_generation ?? 0) !== stub.runtimeGeneration) return undefined
+    const entry = tailCache.get(row.slug)
+    if (!entry || entry.offset !== stub.offset || stateDigest(entry.state) !== stub.digest) return undefined
+    const state = newTailState(row.slug, row.session_id, stub.path, false, nativeId, stub.runtimeGeneration)
+    state.dismissedOps = deps.storage.retiredOps(row.slug, row.session_id)
+    if (!hydrateFromEntry(state, row, nativeId, entry)) return undefined
+    Object.assign(state, stub.live)
+    states.set(row.slug, state)
+    // The board holds the telemetry it was let go with, and nothing about the thread has changed, so it
+    // keeps that object rather than rebuilding the thread's view for an equal one.
+    telemetryMemos.set(state, { touch: touches.get(state) ?? 0, spawnedAt: stub.spawnedAt, tele: stub.tele, copy: jsonCopy(stub.tele) })
+    return state
+  }
+
+  // A registered thread's state, brought back first if it was let go at rest.
+  function registeredState(slug: string): TailState | undefined {
+    const state = states.get(slug)
+    if (state) return state
+    const stub = dormantStubs.get(slug)
+    const row = stub ? deps.storage.getSession(slug) : undefined
+    return stub && row ? reviveStub(row, stub) : undefined
+  }
+
   // Restore a freshly-created state from the durable cache so the prime below resumes the fold at the
   // cached byte offset instead of at 0. `row` is null for a foreign thread (it has no registry row).
   // Returns true only when EVERY fence held. Any doubt — a different session/generation, a different
@@ -6084,6 +6262,14 @@ export function createTailer(deps: TailerDeps): Tailer {
     const entry = cacheEntries.get(key)
     if (!entry) return false
     cacheEntries.delete(key) // one shot: a rebind within this process must re-derive, not re-restore
+    if (!hydrateFromEntry(state, row, nativeId, entry)) return false
+    cacheHydrated.add(key)
+    return true
+  }
+
+  // The checks and the restore themselves, for the boot's entry above and for a state let go at rest
+  // and wanted back (reviveStub).
+  function hydrateFromEntry(state: TailState, row: SessionRow | null, nativeId: string, entry: TailCacheEntry): boolean {
     if (
       entry.sessionId !== (row ? row.session_id : state.sessionId) ||
       entry.nativeSessionId !== nativeId ||
@@ -6150,7 +6336,7 @@ export function createTailer(deps: TailerDeps): Tailer {
       if (derivedSize > 0) return false
       state.path = entry.path
     }
-    cacheHydrated.add(key)
+    durableDigests.set(state, stateDigest(entry.state))
     return true
   }
 
@@ -6199,7 +6385,10 @@ export function createTailer(deps: TailerDeps): Tailer {
         const row = foreign ? null : deps.storage.getSession(key) ?? null
         if (!foreign && !row) continue
         const entry = cacheSnapshot(state, row)
-        if (entry) entries.push(entry)
+        if (!entry) continue
+        entries.push(entry)
+        // What the durable copy now holds, so letting the state go later need not write it again.
+        if (entry.state.length <= MAX_STATE_BYTES) durableDigests.set(state, stateDigest(entry.state))
       }
     } catch {
       // stop() flushes on the shutdown path; a registry that has already gone away must not turn a
@@ -6705,6 +6894,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     for (const row of rows) {
       if (rowIsArchived(row)) continue
       const known = states.get(row.slug)
+      // A row reopened since its state was let go comes back primed, from its durable copy.
+      if (!known && dormantStubs.has(row.slug)) continue
       if (!known || !known.primed) { coldVisibleRow = true; break }
     }
     let primed = 0
@@ -6732,19 +6923,19 @@ export function createTailer(deps: TailerDeps): Tailer {
       if (only && !only.has(row.slug)) continue
       if (primeProgress && primed % PRIME_PROGRESS_EVERY === 0) primeProgress(primed, rows.length)
       primed++
-      // Per-row backend + the DISCOVERED transcript stem. Both backends decouple the transcript id from
-      // the pinned session_id, via DIFFERENT columns (only one is ever set): codex pins its rollout id on
-      // `agent_session_id` (post-dispatch discovery); claude caches a drifted stem on `transcript_id`
-      // (read-side discovery). So `agent_session_id ?? transcript_id ?? session_id` is the effective stem
-      // for either — a claude row (agent_session_id NULL) falls to transcript_id ?? session_id (its old
-      // deterministic path); a codex row (transcript_id NULL) falls to agent_session_id ?? session_id.
-      // An ACP row is the exception: its `agent_session_id` is the AGENT's session (kept for
-      // session/load), but the transcript is FRIZZ-written and keyed by the frizz session id
-      // (acp-transcript.ts) — so its stem is always `session_id`.
+      // Per-row backend + the DISCOVERED transcript stem (nativeIdOf).
       const backend = resolveBackend(row.backend)
-      const nativeId = row.backend === "acp" || row.backend === "opencode" || row.backend === "antigravity" ? row.session_id : row.agent_session_id ?? row.transcript_id ?? row.session_id
-      const known = states.get(row.slug)
+      const nativeId = nativeIdOf(row)
       const runtimeGeneration = row.runtime_generation ?? 0
+      // A thread let go of at rest (dropDormant) is read again only when something about it moved: an
+      // event that names it, its row, or, on a sweep, the size of its transcript. Then it comes back from
+      // its durable copy exactly as it was let go, and goes on below like any other primed state.
+      const stub = dormantStubs.get(row.slug)
+      if (stub) {
+        if (!only && stubHolds(row, stub) && !(sweep && transcriptMoved(stub))) continue
+        reviveStub(row, stub)
+      }
+      const known = states.get(row.slug)
       // The state this row may KEEP: same session, same native transcript stem, same runtime
       // generation. Anything else is a different conversation wearing the same slug, and its state has
       // to be rebuilt from scratch — which costs exactly what never having had one costs.
@@ -7133,6 +7324,8 @@ export function createTailer(deps: TailerDeps): Tailer {
     }
 
     for (const [state, row] of visited) memoizedTelemetry(state, row)
+    // A narrow tick is answering an event about the thread it names, which is the one thread not to let go.
+    if (!only) dropDormant(visited)
     if (dirty) deps.onChange()
     if (transcriptDirty.length) deps.onTranscriptChange?.(transcriptDirty)
 
@@ -7469,7 +7662,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------
@@ -7555,6 +7748,16 @@ export function createTailer(deps: TailerDeps): Tailer {
         ? rowHint && rowHint.slug === slug ? currentRowAmong(registered, rowHint) : currentRowFor(registered)
         : undefined
       if (registered) return row ? memoizedTelemetry(registered, row) : undefined
+      // A thread let go at rest answers with the telemetry it was let go with, the same object every
+      // time, until its row moves a field that telemetry reads; then it is brought back and derived.
+      const stub = dormantStubs.get(slug)
+      if (stub) {
+        const current = rowHint && rowHint.slug === slug ? rowHint : deps.storage.getSession(slug)
+        if (!current || current.session_id !== stub.sessionId || (current.runtime_generation ?? 0) !== stub.runtimeGeneration) return undefined
+        if (current.spawned_at === stub.spawnedAt && (current.held_releases ?? null) === stub.heldReleases) return stub.tele
+        const revived = reviveStub(current, stub)
+        return revived ? memoizedTelemetry(revived, current) : undefined
+      }
       const foreign = foreignStates.get(slug)
       return foreign ? telemetryOf(foreign, undefined) : undefined
     },
@@ -7621,15 +7824,18 @@ export function createTailer(deps: TailerDeps): Tailer {
     backgroundShell: backgroundShellLookup,
     // Registered rows only. A FOREIGN thread (a maintainer's own terminal) is not frizz's to declare
     // dead — nothing here owns its process — so it answers false and its cards are left alone.
-    ownerGone: (slug) => states.get(slug)?.paneDead ?? false,
+    ownerGone: (slug) => states.get(slug)?.paneDead ?? dormantStubs.get(slug)?.live.paneDead === true,
     dismissOp,
     forget(slug) {
       states.delete(slug)
+      dormantStubs.delete(slug)
       foreignStates.delete(slug)
+      descendantIndex.delete(slug)
+      subtreeMemo.delete(slug)
       for (const key of hookFailuresReported.keys()) if (key.startsWith(`${slug}\0`)) hookFailuresReported.delete(key)
     },
     notePermissionMode(slug, permissionMode) {
-      const state = states.get(slug)
+      const state = registeredState(slug)
       if (state) {
         touchState(state)
         state.permissionMode = permissionMode

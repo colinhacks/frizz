@@ -121,6 +121,8 @@ export interface NormalizedTail {
   lastUserAt?: string
   // The newest delivery the worker took MID-TURN — see FoldState.lastMidTurnDeliveryAt.
   lastMidTurnDeliveryAt?: string
+  // Every message of the turn now running or resting came from another thread — see FoldState.peerTurn.
+  peerTurn?: boolean
   // When the human last TYPED a message to the thread — see FoldState.restFromAt. Absent reads as `lastUserAt`.
   restFromAt?: string
   // When the worker last rested on steps or questions for the human — see FoldState.handoffAt.
@@ -237,6 +239,16 @@ export interface FoldState {
   // one also orders the rows and closes rests, and neither has been measured against mid-turn
   // deliveries. Stamped with the attachment's own timestamp, which is when the message was QUEUED.
   lastMidTurnDeliveryAt?: string
+  // ANOTHER THREAD STARTED THIS TURN, AND ONLY OTHER THREADS FED IT (2026-12-17). True when the message that
+  // woke the worker from its last rest was another thread's (`frizzctl steer`, shared fromOtherThreadsOnly)
+  // and every message it took since was too. Anything else the turn receives — the human typing, an answer,
+  // a wake, a sub-agent's return — clears it for the rest of the turn. The board reads it to keep a prose
+  // reply to another thread out of the human's queue (board peerReplyRest): the human was not its reader.
+  peerTurn?: boolean
+  // The worker has come to rest since the last message it took, so the next one opens a turn. The turn's
+  // brackets disagree by backend (Codex writes its start before the message, ACP after), so the fold reads
+  // the rest instead: a turn end, or a Claude record that ends on `end_turn`.
+  peerTurnOpen?: boolean
   // WHEN THE HUMAN LAST TYPED A MESSAGE TO THIS THREAD (shared isHumanTypedMessage) — the boundary an
   // open question stands across (question-fences.ts standingQuestions). Unlike `lastUserAt` it does NOT
   // move for anything Frizz delivers: a wake of any kind, a correction, a Goal prompt, an answer's

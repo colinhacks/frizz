@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { QueryClientContext, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useSnapshot } from "valtio"
-import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, RotateCcw, Timer } from "lucide-react"
+import { AlarmClock, Check, ChevronRight, CircleDashed, Ellipsis, Github, Hourglass, Loader2, Pin, PinOff, Radio, Reply, RotateCcw, Timer } from "lucide-react"
 import { boardQueuedThread, hasLiveSubAgents, hasOpenAsk, type BoardSnapshot, type ThreadView } from "@frizz/shared"
 import { store, pushSubAgentDrawer, showToast } from "../store.ts"
 import { rpc } from "../api/rpc.ts"
@@ -1645,6 +1645,13 @@ const alarmMark = <StatusBox><AlarmClock size={9} className="text-muted/70" /></
 // measures it in the `monitor` and `monitor-snoozed` slots.
 const monitorMark = <StatusBox><Radio size={9} className="text-muted-70" /></StatusBox>
 
+// THE ONE MARK FOR "THIS THREAD ANSWERED ANOTHER THREAD" (2026-12-17) — lucide's Reply, on a rest the board
+// keeps out of the queue because only other threads' messages fed the turn and the worker answered in
+// prose (ThreadView.peerReply, board peerReplyRest). It waits on whoever writes next, which no watch
+// names, so the watch marks above would each tell a story the thread does not have. Size 9 and the
+// family's tone like the others.
+const replyMark = <StatusBox><Reply size={9} className="text-muted-70" /></StatusBox>
+
 /** "fires in 34m" for the SOONEST armed timer — the resting card's TimerRow countdown, so the rail's
  *  hover and the card never count down in two vocabularies. The row drops the verb its "Timers" heading
  *  implies ("in 34m"); this tooltip is a sentence with no heading, so it keeps it. A due-but-undelivered
@@ -1821,6 +1828,8 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
         const live = (t.bgShells ?? []).some((s) => s.state === "running") || hasLiveSubAgents(t)
         return { node: waitNamesPr(t) ? github : awaitingMonitor(t) ? monitorMark : live ? restingShellDot : alarmMark, tip: eventSnoozed }
       }
+      // A REPLY TO ANOTHER THREAD (2026-12-17): parked by the board, with no watch of its own to show.
+      if (t.peerReply === true) return { node: replyMark, tip: "Replied to another thread" }
       // A `watching` REST WITH NO FENCE TO READ (2026-10-05): a worker that rested behind a watch it
       // registered, which the board reads as a watcher. The mark is the watch's own, as above.
       if (t.waitStatus === "watching") {

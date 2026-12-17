@@ -5142,6 +5142,10 @@ export const ThreadView = z.object({
   // queued rest, which never spins. Absent from a pre-2026-10-05 server, which the client reads as the
   // old Running placement.
   waitStatus: z.enum(["working", "watching"]).optional(),
+  // SERVER-DERIVED (board peerReplyRest, 2026-12-17): the thread is resting on a prose reply to another
+  // thread, which is not the human's to read, so it sits out of the queue (`waitStatus: watching`) until
+  // something writes to it. Lets the rail say so instead of naming a watch it does not have.
+  peerReply: z.literal(true).optional(),
   // Exact typed-interaction presence for this CURRENT registered session. The board already derives
   // this from the scoped durable journal to compute needsYou; exposing the reason lets React avoid a
   // pendingInteractions RPC for every unrelated question/completion card. Optional preserves rolling
@@ -8911,6 +8915,14 @@ export const GithubWakeItem = z.object({
 export type GithubWakeItem = z.infer<typeof GithubWakeItem>
 
 export const GithubWakeSteer = z.object({
+/** Does this user record carry only messages from other threads? The runtime can join several deliveries
+ *  into one record (splitWakeDeliveries), and every one of them must be another thread's. The fold reads
+ *  it to tell a turn another thread started from one the human or Frizz did (server tailer `peerTurn`). */
+export function fromOtherThreadsOnly(text: string): boolean {
+  const deliveries = splitWakeDeliveries(text).filter((part) => part.trim())
+  return deliveries.length > 0 && deliveries.every((part) => parseThreadMessage(part) !== undefined)
+}
+
   ref: z.string(), // owner/repo#N
   items: z.array(GithubWakeItem),
   omitted: z.number(), // fresh items counted but not named (the enumeration cap)

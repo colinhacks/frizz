@@ -2736,6 +2736,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       if (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(spokeAt)) continue
       // A rest from before the reminder came back was allowed to end with no sign-off.
       if (Date.parse(spokeAt) < nudgeFromMs) continue
+      // A REPLY TO ANOTHER THREAD NEEDS NO SIGN-OFF (2026-12-17). Only other threads fed the turn, so its
+      // reader is the thread that wrote, and the board keeps the rest out of the queue (peerReplyRest).
+      if (tele.peerTurn === true) continue
       // THE HUMAN HAS ALREADY ANSWERED THIS REST. A message they typed is queued before its user record
       // moves `lastUserAt`, and `restFromAt` moves at the queueing. Measured 2026-11-19: 51 of 129 reminders
       // landed inside a turn the human had just started.
