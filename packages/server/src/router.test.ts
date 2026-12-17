@@ -749,14 +749,15 @@ test("steerThread delivers a wrapped, attributed message through the follow-up p
   h.storage.close()
 })
 
-// A PEER'S MESSAGE TO A SNOOZED THREAD un-parks it like a human's does, and the board must read the
-// un-parked row as a thread with a message on its way, not as a rest waiting on the human. A tab's
-// follow-up gets that from its write-ahead ledger entry, opened before the un-park; steerThread had
-// none, so the delta the un-park published read needsYou=true for the ~40ms until the turn was
-// observed, which fired a "needs you" notification for a thread a peer had just set to work and dropped
-// its snooze card before the message landed (scripted broker stack, 2026-10-14). Pinned at the board
-// refresh the un-park publishes: whatever the board derives there is what every tab is sent.
-test("steerThread to a snoozed thread un-parks it as a delivery in flight, never as a thread awaiting the human", async () => {
+// A PEER'S MESSAGE TO A SNOOZED THREAD LEAVES IT PARKED (2026-12-17). It used to un-park it the way a
+// human's message does, and the board then had to read the un-parked row as a delivery in flight rather
+// than a rest waiting on the human, or the delta the un-park published fired a "needs you" notification
+// for a thread a peer had just set to work (scripted broker stack, 2026-10-14). The un-park itself was the
+// wrong call: a colleague's note is not the human's "now", and clearing the snooze brought a standing
+// thread the human had parked back into their queue on every note it took (resume.ts
+// wakeParkedThreadForFollowUp; router deliverFollowUp). Pinned at every board refresh the send publishes:
+// whatever the board derives there is what every tab is sent.
+test("steerThread to a snoozed thread leaves it parked, and never reads it as awaiting the human", async () => {
   const tele = { lastAssistantAt: "2026-01-01T00:00:00.000Z", turn: "idle" }
   const h = harness({ ...noopTailer, get: () => tele } as unknown as Tailer)
   h.storage.upsertSession(row("sender-thread"))
@@ -783,10 +784,9 @@ test("steerThread to a snoozed thread un-parks it as a delivery in flight, never
 
   await h.router.steerThread.handler({ input: { from: "sender-thread", to: slug, message: "The archive is ready for you." } })
 
-  assert.equal(h.storage.getSession(slug)?.snoozed_until, null, "the message un-parks the thread")
-  const unparked = seen.filter((s) => !s.parked)
-  assert.ok(unparked.length > 0, "the un-park is published")
-  assert.deepEqual(unparked[0], { parked: false, needsYou: false, inFlight: true }, "the first un-parked reading is a delivery in flight")
+  assert.equal(h.storage.getSession(slug)?.snoozed_until, "2099-07-14T08:45:00.000Z", "the human's snooze stands")
+  assert.ok(seen.length > 0, "the send is published")
+  assert.ok(seen.every((s) => s.parked && !s.needsYou), "no refresh reads the thread as awaiting the human")
   // …and the ledger entry that says so draws nothing: the peer's words are not the human's, and a
   // failure stays with the sender's tool call.
   const ledger = parseDeliveryLedger(h.storage.getSession(slug)?.delivery_ledger)

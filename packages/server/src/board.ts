@@ -1389,6 +1389,10 @@ export function deriveNeedsYou(
   // Completion is a handoff even when an older background registration still holds. Keep this
   // above the legacy park/CI excusals; only a newer delivery (checked above) can spend the handoff.
   if (tele?.lastFence?.kind === "done") return true
+  // A REPLY TO ANOTHER THREAD IS NOT A HANDOFF (2026-12-17) — see peerReplyRest. Below every hard gate and
+  // the done above, which a reply can still carry to the human; above the per-wait rules, which guess at
+  // a rest whose reader is known: the thread that wrote.
+  if (peerReplyRest(row, tele, runtime, questionSettledAt)) return false
   // THE WORKER'S OWN ANSWER (2026-10-01). A thread dispatched at or after NEEDS_INPUT_REQUIRED_AT says
   // with `status:` (2026-10-05; `needs_input:` before it, still read) whether its rest needs the human,
   // and every per-wait rule below is the guess that answer replaces — so none of them is consulted for
@@ -1638,6 +1642,30 @@ export function deriveParkInCorrection(
   })
 }
 
+// A PROSE REST AT THE END OF A TURN ONLY OTHER THREADS FED (tailer FoldState.peerTurn). Another thread's
+// message woke the worker and the worker answered in words, with no question, steps, done or `status:`
+// for the human. Its reader is the thread that wrote, so it stays out of the human's queue and parks in
+// Snoozed until something writes to it (maintainer 2026-12-17). Standing threads (a releaser, a
+// copywriter, a marketing log) take notes from other threads all day, and on 2026-12-17 127 of these rests
+// queued, 119 of them on Gemini 4 Neon, each one a thread the human had nothing to say to. Claude mostly
+// parked such a turn itself (`status: watching`, 334 times that day); this reads every backend the same.
+//
+// The worker keeps every way to reach the human: a question or steps, a done, or `status: needs_input`.
+// A handoff the human has not reached (handoffStands) keeps the thread queued as before, as does a done,
+// which the caller checks first.
+export function peerReplyRest(
+  row: Pick<SessionRow, "bg_snooze_rested_at">,
+  tele: SessionTelemetry | undefined,
+  runtime: RuntimeState,
+  questionSettledAt?: number,
+): boolean {
+  if (runtime !== "turn-idle" || tele?.peerTurn !== true) return false
+  if (tele.lastFence || tele.strayFence || tele.unclosedFence || tele.pendingQuestion || tele.pendingAsk) return false
+  // The worker must have spoken last: a message delivered since is the next turn's.
+  if (!tele.lastAssistantAt || (tele.lastUserAt && Date.parse(tele.lastUserAt) >= Date.parse(tele.lastAssistantAt))) return false
+  return !handoffStands(row, tele, questionSettledAt)
+}
+
 // Whether the newest handoff is still unreached: the human has not typed to the thread since it
 // (`restFromAt`), snoozed a rest at or after it (`bg_snooze_rested_at`, stamped by the resting card's
 // Snooze and the header's "Until activity"), settled a question since it (`questionSettledAt`) or
@@ -1794,6 +1822,8 @@ export function deriveWaitStatus(
   armedWatches: readonly RegisteredWatch[] = [],
   // CHILD THREADS still out (child-threads.ts liveChildThreads).
   liveChildren: ReadonlySet<string> = new Set(),
+  // A prose reply to another thread (peerReplyRest), out of the queue with nothing of its own out.
+  peerReply = false,
 ): ThreadView["waitStatus"] {
   if (runtime !== "turn-idle" || needsYou || messageInFlight) return undefined
   const fence = tele?.lastFence?.kind === "awaiting" ? tele.lastFence : undefined
@@ -1802,7 +1832,8 @@ export function deriveWaitStatus(
   // that park read neither way here, so it sat in Snoozed. (`awaitingBackground` covers it since 2026-12-03,
   // but a sub-agent's motion is read here whatever that flag says, and so is a child's.)
   const liveChild = hasLiveBackgroundWork(tele) || parkedOnLiveThread(tele, liveChildren)
-  if (!awaitingBackground && !liveChild) return undefined
+  // A REPLY TO ANOTHER THREAD WAITS ON WHOEVER WRITES NEXT, which is outside the thread: Snoozed, still.
+  if (!awaitingBackground && !liveChild) return peerReply ? "watching" : undefined
   const declared = fence ? awaitingStatus(fence.hints) : null
   if (declared === "needs_input") return undefined
   if (declared === "watching") return "watching"
@@ -2453,7 +2484,8 @@ function sessionThreadView(
   const awaitingBackground = archived ? false : deriveAwaitingBackground(row, tele, runtime, interactionPresence.needsUser, nowMs, limitPause, deliveryProcessGone, github, registeredPrWatches, armedTimerIds, armedWatches, liveChildren)
   // hasFreshDelivery rather than deliveryInFlight: the spin stops after a minute, and a message still on
   // its way past that keeps its row where it was rather than parking it in Snoozed.
-  const waitStatus = archived ? undefined : deriveWaitStatus(tele, runtime, needsYou, awaitingBackground, answerInFlight || parkInCorrection || hasFreshDelivery(row, deliveryProcessGone), nowMs, github, registeredPrWatches, armedWatches, liveChildren)
+  const peerReply = !archived && !needsYou && peerReplyRest(row, tele, runtime, questionSettledByHumanAt(questionRows))
+  const waitStatus = archived ? undefined : deriveWaitStatus(tele, runtime, needsYou, awaitingBackground, answerInFlight || parkInCorrection || hasFreshDelivery(row, deliveryProcessGone), nowMs, github, registeredPrWatches, armedWatches, liveChildren, peerReply)
   // A worker that exited with work still outstanding — a turn in flight, OR a sub-agent still reading
   // "running" (its parent is gone, so it cannot actually be live) — is a crash/stall, not a clean
   // handoff, so it cards as "stalled" not a bare "rest". Mirrors deriveNeedsYou's surfacing above.
@@ -2599,6 +2631,7 @@ function sessionThreadView(
     needsYou,
     awaitingBackground,
     waitStatus,
+    peerReply: peerReply && waitStatus === "watching" ? true as const : undefined,
     crashed,
     plainReport: plainReport || undefined,
     pendingInteraction: interactionPresence.pending,
