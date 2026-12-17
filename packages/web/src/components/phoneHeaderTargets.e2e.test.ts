@@ -2,11 +2,12 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { Page } from "puppeteer"
 
-// THE PHONE BOARD HEADER'S BUTTONS EACH OWN THEIR OWN SIDE OF EVERY SEAM (PhoneSettingsButton PHONE_HEADER_HIT_X).
-// The label tag, the search and the gear sat 37-38px apart on negative margins until 2026-12-17, so each pair of
-// 44px targets shared 6-7px and a tap on the right side of the search opened Settings. A tap at a button's
-// center cannot see that, so this hit-tests the rightmost pixel inside each button, a point on each side of
-// each seam and every pixel between two buttons.
+// A TAP IN THE PHONE BOARD HEADER OPENS THE BUTTON WHOSE ICON IS NEAREST (PhoneSettingsButton PHONE_HEADER_HIT_SPLIT).
+// The label tag, the search and the gear draw their 44px circles 37-38px apart on negative margins, so each pair
+// of circles shares 6-7px. Until 2026-12-17 the later button took all of it, and a tap nearer the glass than the
+// gear opened Settings. A tap at a button's center cannot see that, so this hit-tests every quarter pixel across
+// the three buttons, through the row's middle and 5px above and below the 44px circles, and asks that each
+// lands on the button whose icon's center is nearest: no seam off its midpoint, and no dead strip between two.
 //
 // Real server, one thread on the board (labeled here, so the tag is drawn):
 //   nub scripts/adhoc-stack.mjs --port=<port> --project=<abs repo> > stack.log 2>&1
@@ -16,7 +17,7 @@ const url = process.env.FRIZZ_PHONE_HEADER_TARGETS_E2E_URL?.replace(/\/$/, "")
 
 const BUTTONS = ["[data-phone-label-filter]", "[data-mobile-search]", "[data-mobile-settings]"] as const
 
-test("the phone header's tag, search and gear each own their side of every seam", { skip: !url, timeout: 120_000 }, async () => {
+test("a tap in the phone header opens the tag, search or gear whose icon is nearest", { skip: !url, timeout: 120_000 }, async () => {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const { createRpcClient } = await import("../../../../scripts/lib/rpc-client.mjs")
   const api = createRpcClient(`${new URL(url!).origin}/`, new URL(url!).pathname.split("/")[2])
@@ -41,20 +42,23 @@ test("the phone header's tag, search and gear each own their side of every seam"
         const button = document.elementFromPoint(x, y)?.closest("button")
         return buttons.find((selector) => button?.matches(selector)) ?? null
       }, x, y, [...BUTTONS])
-    const rects = await page.evaluate((buttons) => buttons.map((selector) => {
-      const r = document.querySelector(selector)!.getBoundingClientRect()
-      return { left: r.left, right: r.right, middle: r.top + r.height / 2 }
+    const icons = await page.evaluate((buttons) => buttons.map((selector) => {
+      const button = document.querySelector(selector)!
+      const icon = button.querySelector("svg")!.getBoundingClientRect()
+      const box = button.getBoundingClientRect()
+      return { center: icon.left + icon.width / 2, left: box.left, right: box.right, top: box.top, bottom: box.bottom }
     }), [...BUTTONS])
-
-    for (let i = 0; i < BUTTONS.length - 1; i++) {
-      const [a, b] = [rects[i]!, rects[i + 1]!]
-      const [left, right] = [BUTTONS[i]!, BUTTONS[i + 1]!]
-      assert.equal(await owner(a.right - 0.5, a.middle), left, `the rightmost pixel inside ${left} is its own`)
-      assert.equal(await owner(b.left + 0.5, b.middle), right, `the leftmost pixel inside ${right} is its own`)
-      assert.ok(b.left >= a.right, `${left} and ${right} do not overlap (${a.right} > ${b.left})`)
-      // The row's gap between two buttons is no dead strip: each pixel of it opens one of them.
-      for (let x = Math.floor(a.right); x < Math.ceil(b.left); x++) {
-        assert.ok(await owner(x + 0.5, a.middle), `a tap at x=${x + 0.5}, between ${left} and ${right}, opens one of them`)
+    const nearest = (x: number) => BUTTONS[icons.reduce((best, icon, i) => (Math.abs(icon.center - x) < Math.abs(icons[best]!.center - x) ? i : best), 0)]
+    const from = icons[0]!.left + 1
+    const to = icons.at(-1)!.right - 1
+    const rows = [(icons[0]!.top + icons[0]!.bottom) / 2, icons[0]!.top - 5, icons[0]!.bottom + 5]
+    for (const y of rows) {
+      for (let x = from; x <= to; x += 0.25) {
+        // Within a pixel of a midpoint is the browser's hit-test rounding (Chromium answers up to 0.75px early);
+        // the overlap this guards against was 4px.
+        const tie = icons.slice(1).some((icon, i) => Math.abs(x - (icon.center + icons[i]!.center) / 2) <= 1)
+        if (tie) continue
+        assert.equal(await owner(x, y), nearest(x), `a tap at x=${x}, y=${y.toFixed(1)} opens the button with the nearest icon`)
       }
     }
     assert.deepEqual(errors, [])
