@@ -1224,7 +1224,7 @@ export function MobileBoard() {
               store.showShortcuts = false
               store.showPalette = true
             }}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-[3px] before:right-[3.5px]`}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[3.5px] [[data-phone-label-filter]+&]:before:left-[3px]`}
           >
             <Search size={21} strokeWidth={1.9} />
           </button>

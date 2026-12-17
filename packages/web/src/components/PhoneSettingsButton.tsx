@@ -23,7 +23,8 @@ export const PHONE_HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
 // opened Settings. So the button's own box takes no taps (this class) and its `::before` is the whole target,
 // inset by half the overlap on each side it shares: tag | search 3 / 3, search | gear 3.5 / 3.5. Each seam
 // then sits at the midpoint between the two icons' ink (measured at 390px, Chromium and WebKit), and the ink
-// rhythm is untouched. The Projects page's gear has no neighbor; its 3.5px inset there leaves only the title.
+// rhythm is untouched. Each inset applies only beside its neighbor (`[[data-…]+&]`): the search with no tag
+// drawn, and the Projects page's gear, keep their whole left edge.
 export const PHONE_HEADER_HIT_SPLIT = "pointer-events-none before:pointer-events-auto"
 
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
@@ -88,7 +89,7 @@ export function PhoneSettingsButton() {
       aria-label={preparing ? `Settings, ${preparing.title}` : busy ? "Settings, updating" : updateBadge ? "Settings, update available" : "Settings"}
       data-mobile-settings
       onClick={() => (store.showSettings = true)}
-      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-[3.5px] before:right-[-2px]`}
+      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_SPLIT} before:left-0 before:right-[-2px] [[data-mobile-search]+&]:before:left-[3.5px]`}
     >
       <SettingsIcon size={21} strokeWidth={1.9} />
       {preparing || busy ? (
