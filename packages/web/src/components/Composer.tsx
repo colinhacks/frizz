@@ -468,18 +468,25 @@ export function Composer({
   // rechecks below, which bind the element once, from watching a detached one if one ever does.
   const layoutVariant = phone?.layout ?? "desktop"
   // Freeze both sources of draft-driven movement: opening the box and fitting it to the text. A bar
-  // already open on a draft stays at that height. On release, measure at the visible width before paint,
-  // not a frame later with the height the hidden, zero-width field measured under the Answer row.
-  const draftHeld = phone?.layout === "bar" && !!phone.draftHeld
+  // already open on a draft stays at that height. On release, fit the live text before the next paint.
+  const [focused, setFocused] = useState(false)
+  const [held, setHeld] = useState(false)
+  // The model sheet and attach tray hold the toolbar open even when the field has let go of focus.
+  const interacting = focused || held || tray !== "closed"
+  const draftHeld = phone?.layout === "bar" && !!phone.draftHeld && !interacting
   const hasContent = value.trim().length > 0
   const drafted = hasContent || attachments.length > 0 || pending.length > 0
   const [heldExpansion, setHeldExpansion] = useState<boolean | null>(null)
   if (draftHeld && heldExpansion === null) setHeldExpansion(drafted)
   if (!draftHeld && heldExpansion !== null) setHeldExpansion(null)
+  const expanded = phone?.layout === "bar" && (interacting || (heldExpansion ?? drafted))
+  // The resting pill is fixed-height. Never fit its hidden field to the width left under an override:
+  // that height would flash for a frame on focus, until ResizeObserver caught up.
+  const autoGrow = phone?.layout !== "bar" || (expanded && !draftHeld)
   useLayoutEffect(() => {
     const el = taRef.current
-    if (el && !draftHeld) snapHeight(el, maxHeight)
-  }, [value, maxHeight, footerPresent, leadIndent, layoutVariant, draftHeld])
+    if (el && autoGrow) snapHeight(el, maxHeight)
+  }, [value, maxHeight, footerPresent, leadIndent, layoutVariant, autoGrow])
   // After the height above, so the caret's line is measured in the box's own height.
   const keptSelection = useKeptSelection(taRef, draftKey)
 
@@ -490,7 +497,7 @@ export function Composer({
   // ResizeObserver, a frame and a `fonts.ready` callback for every character typed: three forced
   // layouts per keystroke where one is needed, for a font and a width that had long since settled.
   useLayoutEffect(() => {
-    if (draftHeld) return
+    if (!autoGrow) return
     let active = true
     const resize = () => {
       const el = taRef.current
@@ -529,7 +536,7 @@ export function Composer({
     // padding class. Some call sites rebuild the footer JSX every parent render (each board tick on
     // an open thread), and depending on the node itself tore down and rebuilt the ResizeObserver +
     // fonts.ready hook on every one of those renders for zero layout change.
-  }, [maxHeight, footerPresent, leadIndent, layoutVariant, draftHeld])
+  }, [maxHeight, footerPresent, leadIndent, layoutVariant, autoGrow])
 
   // THE TOKEN BACKDROP: a metrics-identical mirror of the prose, absolutely positioned behind the
   // (transparent-backgrounded) textarea, in which everything renders as TRANSPARENT text except that
@@ -601,9 +608,7 @@ export function Composer({
     if (el && (!active || active.contains(el))) el.focus({ preventScroll: true })
   }, [busy])
 
-  // THE SKILLS TYPEAHEAD (SlashTypeahead.tsx): the `/` menu on the token at the caret. `focused` is
-  // declared here because the menu closes with focus, and the phone layouts below read it too.
-  const [focused, setFocused] = useState(false)
+  // THE SKILLS TYPEAHEAD (SlashTypeahead.tsx): the `/` menu on the token at the caret.
   // The phone's page layout anchors the menu at the token's line (PageLineAnchor below) and opens it
   // under that line; every other layout hangs it above the box.
   const slash = useSlashTypeahead({
@@ -761,8 +766,6 @@ export function Composer({
 
   // ── The phone layouts ────────────────────────────────────────────────────────────────────────────
   // Hooks first and unconditionally, so a window that crosses the breakpoint keeps its hook order.
-  // (`focused` is declared above, with the skills typeahead that reads it too.)
-  const [held, setHeld] = useState(false)
   const phoneRootRef = useRef<HTMLDivElement>(null)
   const keyboardInset = useKeyboardInset(phoneRootRef, Boolean(phone))
   // iOS pans the page to reveal the prompt as the keyboard rises, taking the header off the top; undone
@@ -879,9 +882,6 @@ export function Composer({
     // THE BAR opens (a box with a toolbar) while the field has focus or anything in it, and is a single
     // row otherwise. The textarea is the SAME element in both — every child before it keeps its slot (a
     // `false` holds one) — so opening the box never remounts it and never costs the caret.
-    // The tray holds the bar open as the model sheet does (`held`): the prompt has let go of the focus, and
-    // the toolbar the tray hangs under must not fold away with it.
-    const expanded = !page && (focused || held || tray !== "closed" || (heldExpansion ?? drafted))
     // Resting, the field is a 42px pill: 40px of textarea inside its 1px border, one 20px line.
     const typeClass = page
       ? "px-[18px] py-[14px] text-[17px] leading-[25px]"

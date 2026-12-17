@@ -144,8 +144,22 @@ async function openReview(browser: import("puppeteer").Browser, url: string, dra
   const scroll = draft !== undefined
   await page.goto(`${url}/registered-question-fixture.html?font=sans&phone=1${scroll ? "&scroll" : ""}`, { waitUntil: "networkidle0" })
   await page.waitForSelector("[data-phone-answer-open]")
+  await page.evaluate(async () => { await document.fonts.ready })
   if (draft) {
-    await page.tap("[data-phone-answer-reply]")
+    // Focus from the Answer row exposes the same hidden field as dismissing an unsent note. Click in
+    // the page so the first frame cannot slip past while the browser driver returns from a tap.
+    const [first, settled] = await page.evaluate(async () => {
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      const bar = document.querySelector<HTMLElement>("[data-phone-composer]")!
+      await frame()
+      document.querySelector<HTMLElement>("[data-phone-answer-reply]")!.click()
+      await frame()
+      const first = bar.offsetHeight
+      await frame()
+      await frame()
+      return [first, bar.offsetHeight]
+    })
+    assert.equal(first, settled, "the reply box opened at the hidden field's height")
     await page.keyboard.type(draft)
     await page.evaluate(() => (document.activeElement as HTMLElement).blur())
   }
@@ -285,7 +299,7 @@ for (const draft of ["", "Keep a copy of the current settings in the local proje
       await page.keyboard.type(text)
       assert.deepEqual(await layout(), before, "typing a note moved the thread")
 
-      // Sample through the first frames WITHOUT the sheet too. The hidden field is zero-width, and
+      // Sample through the first frames WITHOUT the sheet too. The hidden field has only its padding, and
       // using its measurement for even one frame opened the box too tall, then snapped it back.
       type Sizes = { leaving: number[]; closed: number[] }
       await page.evaluate(() => {
@@ -303,7 +317,7 @@ for (const draft of ["", "Keep a copy of the current settings in the local proje
       const { leaving, closed } = await page.evaluate(() => (window as unknown as { bars: Sizes }).bars)
       assert.deepEqual([...new Set(leaving)], [before.bar], "the bar changed shape during dismissal")
       assert.ok(closed[0] > before.bar, "the bar opens to fit the longer note")
-      assert.equal(new Set(closed).size, 1, "the bar went past its final height")
+      assert.deepEqual([...new Set(closed)], [closed[0]], "the bar went past its final height")
       assert.equal(await page.$eval("[data-phone-composer] textarea", (el) => (el as HTMLTextAreaElement).value), draft + text)
       assert.deepEqual(errors, [])
     } finally {
