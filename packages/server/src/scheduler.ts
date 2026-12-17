@@ -3609,6 +3609,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const dead = deadAll.filter((i) => !ownWakeInFlight(i) && !ownNoticeInFlight(i) && !ownReportInFlight(i) && !threadWatchWakeInFlight(i) && !threadReplyInFlight(i))
       const expiresAt = parkExpiresAt(park, Date.parse(spokeAt))
       const expired = expiresAt !== null && nowMs >= expiresAt
+      // A timer and the park naming it often come due on the same tick. SOURCE 6 will deliver
+      // the alarm; don't tell the worker in that same delivery that nothing resolved.
+      if (expired && dead.length === 0 && park.items.some((i) =>
+        i.kind === "timer" && live.timers.has(i.value) && (deps.storage.getThreadTimer(i.value)?.fire_at ?? Infinity) <= nowMs
+      )) continue
       // NAMES NOTHING — the loudest case, and it was the silent one. A fence carrying only `for:` and
       // `reason:` is a worker declaring a wait with NOTHING that can wake it: frizz refuses the park, the
       // thread queues, and until 2026-08-16 nobody told the worker why. It was routed to the sign-off

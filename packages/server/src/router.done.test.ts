@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { AskedQuestion, BoardSnapshot, Settings } from "@frizz/shared"
+import { TIMER_MAX_DELAY_SECONDS, type AskedQuestion, type BoardSnapshot, type Settings } from "@frizz/shared"
 import type { BoardManager } from "./board.ts"
 import { createRouter } from "./router.ts"
 import { createStorage, type SessionRow } from "./storage.ts"
@@ -170,12 +170,19 @@ test("a question registered after a done clears the done", async () => {
   } finally { h.close() }
 })
 
-test("a timer armed after a done clears the done", async () => {
+test("only an accepted timer clears a done, including at the longest delay", async () => {
   const h = harness()
   try {
     h.storage.upsertSession(row("t"))
     await h.router.markOwnDone.handler({ input: { slug: "t", body: "- **Fixed** it" } })
-    await h.router.setOwnThreadTimer.handler({ input: { slug: "t", prompt: "re-check the install", fireAt: new Date(Date.now() + 3_600_000).toISOString() } })
+    const set = (fireAt: string) => h.router.setOwnThreadTimer.handler({ input: { slug: "t", prompt: "re-check the install", fireAt } })
+    const maxMs = TIMER_MAX_DELAY_SECONDS * 1000
+    await assert.rejects(set(new Date(Date.now() + maxMs + 86_400_000).toISOString()))
+    assert.ok(h.storage.getThreadDone("t"))
+    assert.deepEqual(h.storage.listThreadTimers("t"), [])
+    const fireAt = new Date(Date.now() + maxMs).toISOString()
+    const timer = await set(fireAt)
+    assert.equal(h.storage.getThreadTimer(timer.id)?.fire_at, Date.parse(fireAt))
     assert.equal(h.storage.getThreadDone("t"), undefined)
   } finally { h.close() }
 })

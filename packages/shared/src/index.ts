@@ -664,8 +664,7 @@ export function parseAskUserQuestionAnswers(result: unknown, questions: readonly
 //   runs:   [owner/repo/actions/runs/N, owner/repo@<sha>, …]
 //                                    workflow runs it registered     → checked against the same registry
 //   for:    2h                       REQUIRED. How long the park may stand (parseAwaitingDurationRaw).
-//                                    Capped at a day — or at PR_WATCH_FOR_MAX_MS when every item is a
-//                                    `prs:` entry, because an external PR does not move on a day's clock.
+//                                    The shortest-lived wait sets the ceiling (server parkForMaxMs).
 //   title:  Waiting on the CI run    OPTIONAL. The resting card's heading, in the worker's own words.
 //   status: watching                 REQUIRED for a thread dispatched at or after NEEDS_INPUT_REQUIRED_AT.
 //                                    Where the thread sits while it waits, in the worker's own word:

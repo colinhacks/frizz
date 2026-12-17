@@ -255,10 +255,11 @@ const GOAL = {
 }
 
 // The ONE-OFF TIMER's bounds, mirrored from @frizz/shared (this file is dependency-free by design and
-// ships as a loose .mjs, so it cannot import them). The server validates the same numbers; these exist so
-// a wrong delay is refused HERE, with an explanation, instead of coming back as an HTTP 400.
+// ships as a loose .mjs, so it cannot import them). Only the tool knows the original delay; the
+// server checks the maximum against the resolved instant. The MCP boundary tests keep them in sync.
 const TIMER_MIN_DELAY_SECONDS = 10
-const TIMER_MAX_DELAY_SECONDS = 365 * 24 * 60 * 60
+const TIMER_MAX_DELAY_DAYS = 365
+const TIMER_MAX_DELAY_SECONDS = TIMER_MAX_DELAY_DAYS * 86_400
 
 const TIMER = {
   name: "timer",
@@ -310,20 +311,20 @@ const TIMER = {
         type: "string",
         description:
           "For `set`: fire after this long, as a duration with its unit: `90s`, `10m`, `2h`, `3d` (the " +
-          "grammar `--for` takes; at least 10s, at most 365d). Give exactly one of this, `--in-seconds` and " +
+          `grammar \`--for\` takes; at least ${TIMER_MIN_DELAY_SECONDS}s, at most ${TIMER_MAX_DELAY_DAYS}d). Give exactly one of this, \`--in-seconds\` and ` +
           "`--at`. Sub-minute precision is not real: the delivery is read at your next tool boundary.",
       },
       in_seconds: {
         type: "integer",
         description:
           `For \`set\`: the same delay as a bare number of seconds (minimum ${TIMER_MIN_DELAY_SECONDS}, maximum ` +
-          `${TIMER_MAX_DELAY_SECONDS} — a year).`,
+          `${TIMER_MAX_DELAY_SECONDS} — ${TIMER_MAX_DELAY_DAYS} days).`,
       },
       at: {
         type: "string",
         description:
           "For `set`: fire at this exact instant, as an ISO-8601 timestamp (e.g. `2026-08-04T15:00:00Z`). " +
-          "Must be in the future and within a year.",
+          `Must be in the future and within ${TIMER_MAX_DELAY_DAYS} days.`,
       },
       id: {
         type: "string",
@@ -4038,8 +4039,8 @@ async function timer(args) {
     if (!Number.isFinite(seconds)) throw new Error("`in_seconds` must be a number of seconds")
     if (seconds < TIMER_MIN_DELAY_SECONDS || seconds > TIMER_MAX_DELAY_SECONDS) {
       throw new Error(hasFor
-        ? `\`--in\` must be between ${TIMER_MIN_DELAY_SECONDS}s and 365d`
-        : `\`in_seconds\` must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS} (a year)`)
+        ? `\`--in\` must be between ${TIMER_MIN_DELAY_SECONDS}s and ${TIMER_MAX_DELAY_DAYS}d`
+        : `\`in_seconds\` must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS} (${TIMER_MAX_DELAY_DAYS} days)`)
     }
     fireMs = nowMs + seconds * 1000
   } else {
@@ -4049,7 +4050,7 @@ async function timer(args) {
     if (delta < TIMER_MIN_DELAY_SECONDS) {
       throw new Error(`\`at\` must be at least ${TIMER_MIN_DELAY_SECONDS}s in the future (it reads as ${delta}s from now)`)
     }
-    if (delta > TIMER_MAX_DELAY_SECONDS) throw new Error("`at` must be within a year")
+    if (fireMs - nowMs > TIMER_MAX_DELAY_SECONDS * 1000) throw new Error(`\`at\` must be within ${TIMER_MAX_DELAY_DAYS} days`)
   }
 
   // ONE representation crosses the wire — the exact UTC instant — so the stored row, the trailer on the

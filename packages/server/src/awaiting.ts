@@ -1,5 +1,5 @@
 import { parseRunRef, isRunIdRef } from "./github-run-ref.ts"
-import { AWAITING_FOR_MAX_MS, awaitingNeedsInput, COMMAND_WATCH_FOR_MAX_MS, awaitingQuestions, awaitingSteps, GithubIssueStatus, GithubRunStatus, GithubWatchStatus, isAwaitingItemKind, parseAwaitingDurationRaw, PR_WATCH_FOR_MAX_MS, type AwaitingHint, type AwaitingItemKind } from "@frizz/shared"
+import { AWAITING_FOR_MAX_MS, awaitingNeedsInput, COMMAND_WATCH_FOR_MAX_MS, awaitingQuestions, awaitingSteps, GithubIssueStatus, GithubRunStatus, GithubWatchStatus, isAwaitingItemKind, parseAwaitingDurationRaw, PR_WATCH_FOR_MAX_MS, TIMER_MAX_DELAY_SECONDS, type AwaitingHint, type AwaitingItemKind } from "@frizz/shared"
 
 // The PR-reference vocabulary shared by the PR-watching scheduler and the board. It lives here rather
 // than in scheduler.ts so a reader can resolve a ref without pulling in the whole waker; scheduler.ts
@@ -415,6 +415,13 @@ export function parkForMaxMs(park: AwaitingPark): number {
   // Steps or questions alone move on the HUMAN's clock, which is no more a day's than a maintainer's
   // review is.
   if (park.items.length === 0) return parkOnHuman(park) ? PR_WATCH_FOR_MAX_MS : AWAITING_FOR_MAX_MS
+  // A timer outlives the worker, too. Its own wake ends the wait; a day-long park would wake
+  // the worker every day until then. Keep the shorter ceiling of anything waiting alongside it.
+  if (park.items.some((i) => i.kind === "timer")) {
+    const others = park.items.filter((i) => i.kind !== "timer")
+    const timerMax = TIMER_MAX_DELAY_SECONDS * 1000
+    return others.length ? Math.min(timerMax, parkForMaxMs({ ...park, items: others })) : timerMax
+  }
   // An issue earns the PR's ceiling for the PR's reason: it sits on its maintainers' clock too.
   if (park.items.every((i) => i.kind === "pr" || i.kind === "issue")) return PR_WATCH_FOR_MAX_MS
   // A COMMAND WATCH earns its own registration's ceiling, a week (2026-10-11): it is a server-run check

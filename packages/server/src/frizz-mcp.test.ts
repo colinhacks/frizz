@@ -934,8 +934,9 @@ test("`timer` refuses a bad delay, a missing/doubled instant and a missing id wi
       assert.match(reply.result.content[0].text, pattern)
     }
 
-    await refused(2, { action: "set", prompt: "x", description: "x", in_seconds: 3 }, new RegExp(`must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS}\\b`))
-    await refused(3, { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MAX_DELAY_SECONDS + 1 }, new RegExp(`must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS}\\b`))
+    const secondsRange = new RegExp(`must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS}\\b`)
+    await refused(2, { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MIN_DELAY_SECONDS - 1 }, secondsRange)
+    await refused(3, { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MAX_DELAY_SECONDS + 1 }, secondsRange)
     await refused(4, { action: "set", prompt: "x", description: "x" }, /give `--in` \(a duration from now, like `10m`\), `--in-seconds`/)
     await refused(5, { action: "set", prompt: "x", description: "x", in_seconds: 60, at: "2026-08-04T15:00:00Z" }, /not several/)
     await refused(11, { action: "set", prompt: "x", description: "x", in: "10m", in_seconds: 600 }, /not several/)
@@ -946,7 +947,7 @@ test("`timer` refuses a bad delay, a missing/doubled instant and a missing id wi
     await refused(15, { action: "set", prompt: "x", description: "x", in: "ten minutes" }, /is not a duration/)
     await refused(6, { action: "set", description: "x", in_seconds: 60 }, /`prompt` is required/)
     await refused(7, { action: "set", prompt: "x", description: "x", at: "2020-01-01T00:00:00Z" }, /at least 10s in the future/)
-    await refused(19, { action: "set", prompt: "x", description: "x", at: new Date(Date.now() + 366 * 86_400_000).toISOString() }, /`at` must be within a year/)
+    await refused(19, { action: "set", prompt: "x", description: "x", at: new Date(Date.now() + 366 * 86_400_000).toISOString() }, /`at`.*\b365\b/)
     await refused(8, { action: "set", prompt: "x", description: "x", at: "next tuesday" }, /must be an ISO-8601 instant/)
     // The human's name for it is required, and one line of a few words.
     await refused(16, { action: "set", prompt: "x", in_seconds: 60 }, /`description` is required to set a timer/)
