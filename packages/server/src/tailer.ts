@@ -12,7 +12,7 @@ import { basename, join, win32 } from "node:path"
 import { homedir, tmpdir } from "node:os"
 import type { AskQuestion, AwaitingHint, CodexModel, LiveTool } from "@frizz/shared"
 import { carriesNetworkResumeWake } from "@frizz/shared"
-import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker } from "@frizz/shared"
+import { awaitingStatus, awaitingStepItems, BURIED_ANSWERS_HEADER, COMPACT_COMMAND, DONE_FENCE_CORRECTION_LEAD, fenceWaitsOnHuman, isParkCorrection, SIGNOFF_CORRECTION_LEAD, repliesStepsDone, humanTypedMessagesIn, insideFence, isAllInjectedNoise, isHumanTypedMessage, isInterruptMarker, LOCAL_COMMAND_RECEIPT, mayHoldQuestionFence, parseAskUserQuestionInput, parseCrossSessionMessage, parseMergedWake, PermissionMode, QUESTION_FENCE_CORRECTION_LEAD, questionFenceBlocks, questionFencesLive, saysAllDone, signalFenceBlocks, signalFenceOf, unclosedSignalFence, splitAwaitingFrontmatter, splitDoneFrontmatter, splitWakeDeliveries, stepsReportOf, stripHumanGapNote, stripSignOffMarker, carriesSignOffMarker, fromOtherThreadsOnly } from "@frizz/shared"
 import type { Bus } from "./bus.ts"
 import { permMarkerPath, type Project } from "./project.ts"
 import { isBrokerClaudeRow, isHeadlessRow, rowOwnedIds } from "./storage.ts"
@@ -1814,6 +1814,13 @@ function markedSignOff(raw: string, said: string): boolean {
   return carriesSignOffMarker(raw) && said.trim().length > 0
 }
 
+// A TURN ANOTHER THREAD STARTED (FoldState.peerTurn). The message that opens a turn decides it, and each
+// later one in the same turn can only take it away: a reply the human or Frizz also asked for is theirs.
+function notePeerTurn(state: FoldState, fromPeer: boolean): void {
+  state.peerTurn = state.peerTurnOpen !== false ? fromPeer : state.peerTurn === true && fromPeer
+  state.peerTurnOpen = false
+}
+
 function noteAssistantSignOff(state: FoldState, text: string): void {
   state.lastAssistantFenceAlone = signalFenceAlone(text) || restatesSignOff(text, state.signOffFence)
   if (!state.lastAssistantFenceAlone && signsOffWithFence(text)) state.signOffFence = signalFenceText(text)
@@ -1898,6 +1905,7 @@ function noteQueuedMessage(state: FoldState, rec: Record): void {
   if (!isHumanTypedMessage(rec.content)) return
   state.restFromAt = rec.timestamp
   state.restFromRecord = undefined
+  state.peerTurn = false
   state.queuedHumanTexts = [...(state.queuedHumanTexts ?? []), rec.content].slice(-QUEUED_HUMAN_TEXTS_MAX)
 }
 
@@ -3223,6 +3231,7 @@ export function applyRecord(state: TailState, rec: Record): void {
     if (typeof rec.timestamp === "string") state.lastAssistantAt = rec.timestamp
     state.lastAssistantUuid = typeof rec.uuid === "string" ? rec.uuid : undefined
     state.lastStopReason = typeof rec.message?.stop_reason === "string" ? rec.message.stop_reason : undefined
+    if (state.lastStopReason === "end_turn") state.peerTurnOpen = true
     // Claude records the actual resolved model on every assistant message. It does NOT record the
     // launch effort, so that half continues to come from the persisted dispatch profile. Ignore the
     // synthetic placeholder some generated/error records use rather than overwriting a real model.
@@ -3381,6 +3390,9 @@ export function applyRecord(state: TailState, rec: Record): void {
     if (isRealUserMessage(rec.message?.content)) {
       settleHumanSteps(state, userText)
       noteHumanTurnForSignOff(state, userText)
+      // Ahead of noteUserRecordForQuestions, which spends the queue: a human message the queue announced
+      // can ride in one record with another thread's, and the human is then a reader of this turn.
+      if (!compactSummaryRec) notePeerTurn(state, fromOtherThreadsOnly(userText) && !(state.queuedHumanTexts?.length))
     } else unstampHandoff(state)
     state.lastFence = undefined
     state.strayFence = undefined
@@ -3442,6 +3454,7 @@ export function applyRecord(state: TailState, rec: Record): void {
   if (type === "attachment" && typeof rec.timestamp === "string" && isPromptDeliveryAttachment(rec.attachment)) {
     state.lastMidTurnDeliveryAt = rec.timestamp
     noteWakeTokens(state, rec.attachment?.prompt)
+    if (!fromOtherThreadsOnly(typeof rec.attachment?.prompt === "string" ? rec.attachment.prompt : "")) state.peerTurn = false
   }
   // Sub-agent completion rides queue-operation AND attachment records (each a <task-notification>
   // carrier — see notificationText), so it's checked for EVERY record regardless of type (the helper
@@ -3588,6 +3601,7 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       if (ev.error.retrying) break
       state.turn = "idle"
+      state.peerTurnOpen = true
       state.apiFault = true
       state.providerError = ev.error
       state.limitFault = codexLimitFault(ev.error, ev.at) ?? opencodeLimitFault(ev.error, ev.at)
@@ -3615,6 +3629,9 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.sawRecords = true
       state.turn = "idle"
       if (typeof ev.at === "string") state.lastAssistantAt = ev.at
+      // A turn no message opened (a backend's own continuation) was nobody's reply to another thread.
+      if (state.peerTurnOpen === true) state.peerTurn = false
+      state.peerTurnOpen = true
       // A FAILED close keeps the turn's fault, even when it carries text written before the failure
       // (OpenCode's closeTurn(false) and the ACP bridge's error path both close on that text). Clearing it
       // here made a failed turn read as a plain rest: the sign-off reminder nudged it (2026-12-07, an
@@ -3683,6 +3700,8 @@ export function applyEvent(state: FoldState, ev: NormalizedEvent): void {
       state.lastAssistantFenceAlone = false
       state.lastAssistantMarked = false
       state.lastAssistantFencesOnly = false
+      // A synthetic turn mid-turn is a tool's echo, not a message the worker took; one that opens a turn is.
+      if (!ev.synthetic || state.peerTurnOpen !== false) notePeerTurn(state, !ev.synthetic && fromOtherThreadsOnly(ev.text ?? ""))
       settleHumanSteps(state, ev.text ?? "")
       if (!ev.synthetic) noteHumanTurnForSignOff(state, ev.text ?? "")
       state.lastFence = undefined
@@ -7469,7 +7488,7 @@ export function createTailer(deps: TailerDeps): Tailer {
     // thread has no row and reads as legacy, which is what `questionFencesLive` does with unknown.
     const pendingQuestion = s.lastAssistantHasQuestion && questionFencesLive(row?.spawned_at)
     const nowMs = now()
-    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
+    return { turn: s.turn, permPrompt: s.permPrompt, permPolicy: s.permPolicy, permDenies: s.permDenies, model: s.model, effort: s.effort, profileAt: s.profileAt, profileRevision: s.profileRevision, permissionMode: s.permissionMode, permissionModeAt: s.permissionModeAt, permissionModeRevision: s.permissionModeRevision, lastActivityAt: s.lastActivityAt, wakeTokens: s.wakeTokens, lastAssistantAt: s.lastAssistantAt, lastAssistant: s.lastAssistant, lastAssistantLine: s.lastAssistantLine, liveTool: newestLiveTool(s), aiTitle: s.aiTitle, customTitle: s.customTitle, customTitleRevision: s.customTitleRevision, subAgents: subAgentViews(s, nowMs, sidecarDirOnGrain(s, row)), droppedReports: [...s.queuedReports.values()], bgShells: [...bgShellViews(s), ...codexBgShellViews(s)], retiredShells: retiredShellViews(s), retiredSubAgents: retiredSubAgentViews(s), questionSightings: s.questionSightings, pendingAsk: s.pendingAsk, pendingQuestion, lastAssistantAllDone: s.lastAssistantAllDone, lastAssistantFenceAlone: s.lastAssistantFenceAlone, lastAssistantMarked: s.lastAssistantMarked, lastAssistantFencesOnly: s.lastAssistantFencesOnly, lastUserAt: s.lastUserAt, lastMidTurnDeliveryAt: s.lastMidTurnDeliveryAt, peerTurn: s.peerTurn, restFromAt: heldTypedAt(s, row), handoffAt: s.handoffAt, stepsDoneAt: s.stepsDoneAt, humanSteps: humanStepsOf(s), questionCorrectedAt: s.questionCorrectedAt, repairAskedAt: s.repairAskedAt, lastUserText: s.lastUserText, firstUserText: s.firstUserText, lastFence: s.lastFence, strayFence: s.strayFence, unclosedFence: s.unclosedFence, noTranscript: s.noTranscript, authFault: s.authFault, apiFault: s.apiFault, providerError: s.providerError, limitFault: s.limitFault, networkBlock: s.networkBlock, contextTokens: s.contextTokens, contextWindow: s.contextWindow, lastCompactionAt: s.lastCompactionAt }
   }
 
   // ---- telemetryMemo: the SAME object while nothing about the thread changed ---------------------------

@@ -1376,13 +1376,22 @@ export function createRouter(ctx: AppContext) {
       && permissionIsTighter(sent.sender.permissionMode, receiver.permissionMode)
       ? { sender: sent.sender.permissionMode, receiver: receiver.permissionMode }
       : undefined
-    await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask }) })
+    // Marked before the send, whose reply can rest before the send returns (refileDoneAfterPeerReply).
+    if (delivery === "reopened") reopenedByPeer.add(target.slug)
+    try {
+      await deliverFollowUp({ slug: target.slug, sessionId: target.session_id, message: formatThreadMessage(sent.from, sent.message, { tighter, ask: sent.ask }) })
+    } catch (err) {
+      reopenedByPeer.delete(target.slug)
+      throw err
+    }
     // A REPLY ENDS THE WAIT ON IT: if the receiver steered the sender earlier, a `threads:` park naming the
     // sender is over (child-threads.ts awaitedThreads), and this message is the wake. Recorded after the
     // delivery, so a message that never reached the receiver ends nothing.
     ctx.storage.recordThreadSteerReply({ slug: target.slug, fromProject: sent.from.project ?? projectSlugOf(ctx.project.id), fromSlug: sent.from.slug, atMs: Date.now() })
     return { slug: target.slug, title: threadTitleOf(target), delivery }
   }
+  // The Done threads such a message reopened, until their next rest (refileDoneAfterPeerReply).
+  const reopenedByPeer = new Set<string>()
   ctx.threadInbox = receiveThreadMessage
 
   /** What a thread runs as: its harness, and the mode it is in or about to be in (a change the operator
@@ -2038,13 +2047,19 @@ export function createRouter(ctx: AppContext) {
       // not frizz's.
       // A message from another THREAD (`steerThread`) carries no such note: the gap it would measure is
       // the human's, and the receiver's next turn opens on the peer's words, not on a human returning.
-      const gapNote = parseThreadMessage(input.message) ? undefined : humanGapNote(Date.now(), ctx.tailer.get(input.slug)?.lastAssistantAt)
+      const fromThread = parseThreadMessage(input.message) !== undefined
+      const gapNote = fromThread ? undefined : humanGapNote(Date.now(), ctx.tailer.get(input.slug)?.lastAssistantAt)
       const messageForWorker = gapNote ? `${input.message}\n\n${gapNote}` : input.message
       if (row) reopenArchivedThreadForFollowUp(ctx, row)
       // Un-park HERE, above the runtime branches, for the same reason the reopen is here: a broker
       // Claude row and an app-server Codex row both return from their own branch below, so anything
       // that must hold for every runtime has to run before the split.
-      if (row) wakeParkedThreadForFollowUp(ctx, row)
+      //
+      // NOT FOR ANOTHER THREAD'S MESSAGE (2026-12-17). The un-park is the human's "now" outranking their own
+      // "not now"; a colleague's note is neither, and clearing the snooze on it brought a standing thread
+      // the human had parked back into their queue on every note it took. Its reply stays out of the queue
+      // anyway (board peerReplyRest), and the snooze still ends at its own deadline.
+      if (row && !fromThread) wakeParkedThreadForFollowUp(ctx, row)
       // Every Codex follow-up flows through the app-server bridge — no terminal composer, no queue, no
       // stale-draft class. The bridge owns the steer-vs-start decision atomically and dedups on
       // deliveryId. A LEGACY Codex row (dispatched before the cutover) is migrated on its first
@@ -2887,6 +2902,50 @@ export function createRouter(ctx: AppContext) {
         .map((t) => ({ id: t.id, what: `timer, fires ${new Date(t.fire_at).toISOString()}` })),
       ...ctx.storage
         .listCommandWatches(slug, { armedOnly: true })
+    stopRefilingDone?.()
+  })
+
+  // ---- A THREAD MARKED DONE STAYS DONE THROUGH A REPLY TO ANOTHER THREAD (2026-12-17) ---------------
+  //
+  // Another thread's message reopens a Done thread (receiveThreadMessage), because the worker has to run
+  // to read it. When all it then does is answer that thread (board peerReplyRest), the human never sent it
+  // back to work, so it goes back where they put it: Done. Asked once, at the first rest after the message
+  // reopened it (`reopenedByPeer`), so a thread the human reopened themselves stays open. A rest the server
+  // was down for publishes no turn-done, so that thread stays open too, out of the queue all the same.
+  // Then the durable state has to agree: the newest lifecycle mark is Mark as done, the human has typed
+  // nothing since, and the board reads the rest as a reply. Nothing is recorded, because the human did
+  // nothing: no second "Marked as done" in the transcript. Anything the reply holds open (a question, a
+  // registration, a sub-agent or a shell it left running) keeps the thread open, since filing it away
+  // would stop them.
+  async function refileDoneAfterPeerReply(slug: string): Promise<void> {
+    if (!reopenedByPeer.delete(slug)) return
+    if (contextEnded) return
+    const row = ctx.storage.getSession(slug)
+    if (!row || row.state === "archived" || row.archived === 1) return
+    const tele = ctx.tailer.get(slug)
+    if (!tele || tele.turn !== "idle" || tele.peerTurn !== true) return
+    const mark = ctx.storage.listHumanInteractions(slug).at(-1)
+    if (mark?.kind !== "done") return
+    if (tele.restFromAt && Date.parse(tele.restFromAt) > Date.parse(mark.at)) return
+    if (ctx.board.refresh().threads.find((t) => t.id === slug)?.peerReply !== true) return
+    if ((tele.bgShells ?? []).some((s) => s.state === "running") || tele.subAgents.some((op) => op.state === "running")) return
+    const blockers = doneBlockers(slug)
+    if (blockers.blockingQuestions.length > 0 || blockers.blockingWatches.length > 0 || blockers.blockingAsks.length > 0) return
+    try {
+      const result = await completeRegisteredThread(
+        ctx.storage, row, true, cachedLivenessTerminator, tele, ctx.codexAppServer, ctx.claudeBroker, acpTransportTerminator(ctx), ctx.opencodeBridge,
+      )
+      if (result.needsConfirmation) return
+      ctx.transcriptChange?.emit([slug])
+      ctx.board.refresh()
+      if (backendUsesAcpTransport(row.backend)) void releaseHeldFollowUps(slug)
+    } catch (err) {
+      frizzLog.warn("server", `${slug}: could not file the thread back under Done after its reply to another thread: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  const stopRefilingDone = ctx.bus?.subscribe((event) => {
+    if (event.type !== "notify" || event.kind !== "turn-done") return
+    setTimeout(() => void refileDoneAfterPeerReply(event.slug), 0).unref?.()
         .map((w) => ({ id: w.id, what: `monitor: ${w.command.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
       // A question it asked another thread: its answer would wake a thread nobody is looking at any more.
       ...ctx.storage.listAsksOut(slug).map((ask) => ({ id: ask.id, what: `question to ${askedThreadName(ask)}, not answered yet: ${ask.question.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
