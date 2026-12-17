@@ -1359,6 +1359,8 @@ export function createRouter(ctx: AppContext) {
   // THE RECEIVING HALF OF `frizzctl steer`: one `<thread-message>` into a thread of THIS project. The
   // sender is the caller's to have verified — this project's own `steerThread` for a sender here, the
   // sending project's for one elsewhere, which reaches this through `ctx.threadInbox` below.
+  // The Done threads such a message reopened, until their next rest (refileDoneAfterPeerReply).
+  const reopenedByPeer = new Set<string>()
   async function receiveThreadMessage(sent: Parameters<ThreadInbox>[0]): Promise<SteerThreadResult> {
     const named = threadNamed(ctx.storage, sent.to)
     if (!named) throw new RpcRefusal(`no thread \`${sent.to}\` in this project`)
@@ -1390,8 +1392,6 @@ export function createRouter(ctx: AppContext) {
     ctx.storage.recordThreadSteerReply({ slug: target.slug, fromProject: sent.from.project ?? projectSlugOf(ctx.project.id), fromSlug: sent.from.slug, atMs: Date.now() })
     return { slug: target.slug, title: threadTitleOf(target), delivery }
   }
-  // The Done threads such a message reopened, until their next rest (refileDoneAfterPeerReply).
-  const reopenedByPeer = new Set<string>()
   ctx.threadInbox = receiveThreadMessage
 
   /** What a thread runs as: its harness, and the mode it is in or about to be in (a change the operator
@@ -2878,30 +2878,6 @@ export function createRouter(ctx: AppContext) {
     if (selfArchiveSweep) clearInterval(selfArchiveSweep)
     selfArchiveSweep = null
     stopWatchingSelfArchiveRests?.()
-  })
-
-  /** What still holds a thread open against `done`: its open questions, by the worker's own ids, and its
-   *  armed registrations, and the questions other threads are waiting on it to answer. markOwnDone refuses on
-   *  any of them, and a pending self-archive waits on them. */
-  function doneBlockers(slug: string): { blockingQuestions: { id: string; question: string }[]; blockingWatches: { id: string; what: string }[]; blockingAsks: OwedThreadAskView[] } {
-    // A fence written in the same message as the call must count — catch the registrar up first.
-    catchUpQuestionFences(slug)
-    const blockingQuestions = ctx.storage.listThreadQuestions(slug, { openOnly: true }).flatMap((q) => {
-      const spec = parseQuestionSpec(q.spec)
-      // Named the way the worker knows it, so `frizzctl unask <id>` takes the id the refusal printed.
-      return spec ? [{ id: q.handle ?? q.id, question: spec.question }] : []
-    })
-    const blockingWatches = [
-      ...armedOwnWatchViews(slug).map((w) => ({
-        id: w.id,
-        what: `${w.kind === "agent" ? "sub-agent" : "shell"}: ${w.label ? `${w.label} (${w.target})` : w.target}`,
-      })),
-      ...armedPrWatchViews(slug).map((w) => ({ id: w.id, what: `${w.kind === "issue" ? "issue" : w.kind === "run" ? "workflow run" : "pull request"}: ${w.target}` })),
-      ...ctx.storage
-        .listThreadTimers(slug, { armedOnly: true })
-        .map((t) => ({ id: t.id, what: `timer, fires ${new Date(t.fire_at).toISOString()}` })),
-      ...ctx.storage
-        .listCommandWatches(slug, { armedOnly: true })
     stopRefilingDone?.()
   })
 
@@ -2946,6 +2922,30 @@ export function createRouter(ctx: AppContext) {
   const stopRefilingDone = ctx.bus?.subscribe((event) => {
     if (event.type !== "notify" || event.kind !== "turn-done") return
     setTimeout(() => void refileDoneAfterPeerReply(event.slug), 0).unref?.()
+  })
+
+  /** What still holds a thread open against `done`: its open questions, by the worker's own ids, and its
+   *  armed registrations, and the questions other threads are waiting on it to answer. markOwnDone refuses on
+   *  any of them, and a pending self-archive waits on them. */
+  function doneBlockers(slug: string): { blockingQuestions: { id: string; question: string }[]; blockingWatches: { id: string; what: string }[]; blockingAsks: OwedThreadAskView[] } {
+    // A fence written in the same message as the call must count — catch the registrar up first.
+    catchUpQuestionFences(slug)
+    const blockingQuestions = ctx.storage.listThreadQuestions(slug, { openOnly: true }).flatMap((q) => {
+      const spec = parseQuestionSpec(q.spec)
+      // Named the way the worker knows it, so `frizzctl unask <id>` takes the id the refusal printed.
+      return spec ? [{ id: q.handle ?? q.id, question: spec.question }] : []
+    })
+    const blockingWatches = [
+      ...armedOwnWatchViews(slug).map((w) => ({
+        id: w.id,
+        what: `${w.kind === "agent" ? "sub-agent" : "shell"}: ${w.label ? `${w.label} (${w.target})` : w.target}`,
+      })),
+      ...armedPrWatchViews(slug).map((w) => ({ id: w.id, what: `${w.kind === "issue" ? "issue" : w.kind === "run" ? "workflow run" : "pull request"}: ${w.target}` })),
+      ...ctx.storage
+        .listThreadTimers(slug, { armedOnly: true })
+        .map((t) => ({ id: t.id, what: `timer, fires ${new Date(t.fire_at).toISOString()}` })),
+      ...ctx.storage
+        .listCommandWatches(slug, { armedOnly: true })
         .map((w) => ({ id: w.id, what: `monitor: ${w.command.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
       // A question it asked another thread: its answer would wake a thread nobody is looking at any more.
       ...ctx.storage.listAsksOut(slug).map((ask) => ({ id: ask.id, what: `question to ${askedThreadName(ask)}, not answered yet: ${ask.question.trim().replace(/\s+/g, " ").slice(0, 120)}` })),
