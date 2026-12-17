@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,7 +10,7 @@ import type { AppContext } from "./context.ts"
 import { projectStateDir } from "./frizz-paths.ts"
 import { projectFromRegistryEntry } from "./project.ts"
 import { ensureHomeProject, listProjects, registerProject } from "./project-registry.ts"
-import { deleteProjectState } from "./project-teardown.ts"
+import { deleteProjectState, stopClosedProjectAppServer, stopProjectWorkers } from "./project-teardown.ts"
 import { createRouter } from "./router.ts"
 import { createStorage } from "./storage.ts"
 import type { Tailer } from "./tailer.ts"
@@ -296,4 +297,35 @@ test("an open project's real board names it by its new name and slug once rename
   // The slug alone followed before 2026-11-30: the name and the label were the tenant's copies, so a
   // phone's title and `frizzctl threads` said "alpha" over `/project/beta` until Frizz restarted.
   assert.deepEqual(await named(), { projectSlug: "beta", projectName: "Beta", projectLabel: "Beta" })
+})
+
+// A project's Codex app-server is no thread's worker, so stopping the threads left it running, and
+// deleting the state directory then took the record that finds it: one ran on for days after its
+// project was removed.
+test("removing a project stops its Codex app-server, whether its tenant is open or not", async (t) => {
+  const stops: string[] = []
+  const open = {
+    project: { name: "alpha", id: A, stateDir: join(tmpdir(), "frizz-teardown-unused") },
+    storage: { allSessions: () => [] },
+    codexAppServer: { stopAppServer: async (event: { reason: string }) => { stops.push(event.reason) } },
+  } as unknown as AppContext
+  assert.equal(await stopProjectWorkers(open), 0)
+  assert.deepEqual(stops, ["project-removed"])
+
+  // An unopened project's app-server is a real detached process, found only by its record.
+  const home = sandbox()
+  const dir = projectStateDir(B, home)
+  const listener = spawn("sleep", ["60"], { detached: true, stdio: "ignore" })
+  listener.unref()
+  t.after(() => { try { process.kill(listener.pid!) } catch {} })
+  const socket = join(dir, "listener.sock")
+  mkdirSync(join(dir, "codex-app-server-native"), { recursive: true })
+  writeFileSync(socket, "")
+  writeFileSync(join(dir, "codex-app-server-native", `${B}.json`), JSON.stringify({
+    generation: "generation-1", listenerPid: listener.pid, socketPath: socket, createdAt: new Date().toISOString(),
+  }))
+  const exited = new Promise<string>((resolve) => listener.once("exit", () => resolve("exited")))
+  await stopClosedProjectAppServer(B, home)
+  assert.equal(await Promise.race([exited, new Promise<string>((resolve) => setTimeout(() => resolve("still running"), 10_000).unref())]), "exited")
+  assert.equal(existsSync(join(dir, "codex-app-server-native", `${B}.json`)), false)
 })
