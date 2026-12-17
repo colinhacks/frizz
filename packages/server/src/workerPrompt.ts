@@ -2239,6 +2239,17 @@ finished but the thread found more**.`
 // finding the board's `followUp` route, the slug and the session id, then curled it — Claude Code's own
 // cross-session SendMessage reaches only a live process. `steer` is that delivery as a command; this section
 // exists because a worker that does not know it can message a thread relays through the human instead.
+// TRANSCRIPT SEARCH (Settings.transcriptSearch, 2026-12-17): included only while the operator has it on, as
+// CHILD_THREADS is, because `frizzctl search` refuses while it is off. Grepping the transcript files was the
+// alternative, and it finds mostly the instructions every session was sent and tool output.
+const TRANSCRIPT_SEARCH = `## Search what earlier threads said (the operator switched it on)
+
+\`frizzctl search <words>\` finds this project's earlier threads by what was said in them: the human's
+messages and the agents' prose, never tool output, best match first (\`--all-projects\` for every project).
+Before you re-derive a root cause, re-run a measurement or reopen an approach, look: an earlier thread may
+have done it. Read a hit with \`frizzctl thread <slug>\`, and check what it found against the code as it is
+now. It matches words, not meaning, so search for the names and phrases that thread would have used.`
+
 // CHILD THREADS (Settings.childThreads, 2026-11-04): included only while the operator has the experiment
 // switched on (buildWorkerPrompt's \`childThreads\`), so a worker on a machine that has not opted in is never
 // taught a command that would refuse it. A CHILD's own instructions are its prompt's footer
@@ -2437,7 +2448,7 @@ checks. Depth scales with blast radius and yields to the project's conventions.`
  */
 const MONITORS_DIR_FALLBACK = "<frizz>/cc-worker/skills/gh/scripts"
 
-export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitorsDir?: string; childThreads?: boolean; commandWatches?: boolean } = {}): string {
+export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitorsDir?: string; childThreads?: boolean; transcriptSearch?: boolean; commandWatches?: boolean } = {}): string {
   // Claude gets the LEAN list: frizz mechanics + the autonomy anchor, and nothing that merely narrates
   // good engineering. Codex keeps its own THREAD_EXECUTION (its bounded-delegation policy lives there)
   // and TRIVIAL_PROMPTS. See the SIZING note at the top of this file.
@@ -2460,6 +2471,7 @@ export function buildWorkerPrompt(kind: BackendKind = "claude", opts: { monitors
     SPAWN_THREAD,
     opts.childThreads ? CHILD_THREADS : null,
     STEER_THREADS,
+    opts.transcriptSearch ? TRANSCRIPT_SEARCH : null,
     lean ? null : THREAD_EXECUTION[prose],
     AGENT_COMPLETION,
     VISUAL_EVIDENCE,

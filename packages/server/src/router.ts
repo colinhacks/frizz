@@ -3,7 +3,8 @@ import { isAbsolute, join, resolve } from "node:path"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { doneAfter, doneMatching, threadsBySlug, windowBoard } from "./board-window.ts"
-import { createSessionHistory, searchHistory, type SessionHistory } from "./session-history.ts"
+import { searchHistory, sessionHistoryOf, type HistorySession, type SessionHistory } from "./session-history.ts"
+import type { MessageHit } from "./transcript-search-index.ts"
 import { query, mutation, RpcRefusal } from "@frizz/rpc/server"
 import {
   BoardSnapshot,
@@ -13,6 +14,10 @@ import {
   BoardDonePage,
   SessionSearchInput,
   SessionSearchResult,
+  MessageSearchInput,
+  MessageSearchResult,
+  SearchTranscriptsInput,
+  SearchTranscriptsResult,
   OpenSessionInput,
   OpenSessionResult,
   BoardThreadsInput,
@@ -1185,6 +1190,30 @@ function mergeSubAgentSteers(messages: TranscriptMessage[], steers: SubAgentStee
 /** How long `openSession` waits for the tailer to read a session it kept before calling the open failed. */
 const OPEN_SESSION_WAIT_MS = 10_000
 
+/**
+ * A transcript search's hits with the title each is drawn under on its board: a thread's own, an outside
+ * session's as the history names it (session-history.ts). A hit the board no longer has (a thread since
+ * deleted) is dropped, and so is an outside session the history no longer lists. Without a history, an
+ * outside session the board does not show is named by its id.
+ */
+async function transcriptHitTitles(board: Pick<AppContext["board"], "snapshot">, hits: readonly MessageHit[], history?: SessionHistory): Promise<Array<{ hit: MessageHit; title: string; older?: HistorySession; archived?: boolean }>> {
+  if (!hits.length) return []
+  const threads = new Map(threadsBySlug(await board.snapshot(), hits.map((hit) => hit.slug)).map((t) => [t.id, t]))
+  const unseen = hits.some((hit) => hit.kind === "outside" && !threads.has(hit.slug))
+  const sessions = unseen && history ? new Map((await history.list()).map((s) => [s.id, s])) : undefined
+  const out: Array<{ hit: MessageHit; title: string; older?: HistorySession; archived?: boolean }> = []
+  for (const hit of hits) {
+    const thread = threads.get(hit.slug)
+    if (thread) out.push({ hit, title: displayTitle(thread), ...(thread.state === "archived" ? { archived: true } : {}) })
+    else if (hit.kind === "outside") {
+      const older = sessions?.get(hit.slug)
+      if (older) out.push({ hit, title: older.title, older })
+      else if (!history) out.push({ hit, title: `Session ${hit.slug.slice(0, 8)}` })
+    }
+  }
+  return out
+}
+
 export function createRouter(ctx: AppContext) {
   const frizzDir = projectFrizzDir(ctx.project.dir)
   // Roots for the file-OPEN action + the inline-code path classifier (see openableFileRoots): shared so
@@ -1217,14 +1246,9 @@ export function createRouter(ctx: AppContext) {
   // EVERY OUTSIDE SESSION OF THIS PROJECT, WHATEVER ITS AGE (session-history.ts): what the palette's
   // `searchSessions` searches and `openSession` opens. The tailer says where they live and which ids a row
   // owns, so the listing applies the scans' own exclusions; one without those hooks has no history.
-  // Made on first use, which keeps its file readings for the server's life.
-  let history: SessionHistory | undefined
-  const sessionHistory = (): SessionHistory | undefined => {
-    const tailer = ctx.tailer
-    if (!tailer?.historySources || !tailer.ownedIds) return undefined
-    history ??= createSessionHistory({ sources: () => tailer.historySources!(), ownedIds: () => tailer.ownedIds!() })
-    return history
-  }
+  // Made on first use and shared with transcript search (sessionHistoryOf), which keeps its file readings
+  // for the tailer's life.
+  const sessionHistory = (): SessionHistory | undefined => (ctx.tailer ? sessionHistoryOf(ctx.tailer) : undefined)
   // Every registered project, with each OPEN one's github.com repo (ProjectCard.githubRepo): taken from the
   // project its board was opened with, so the list runs no `git` per project.
   const projectCards = (): ProjectCard[] => {
@@ -3830,6 +3854,35 @@ export function createRouter(ctx: AppContext) {
       },
     }),
 
+    // THREADS FOUND BY WHAT WAS SAID IN THEM, for the command palette (transcript-search.ts; opt-in,
+    // Settings.transcriptSearch). This board's threads and outside sessions, best match first, a page at a
+    // time. A thread the index still holds but the board no longer does is left out.
+    searchMessages: query({
+      input: MessageSearchInput,
+      output: MessageSearchResult,
+      handler: async ({ input }) => {
+        const search = ctx.transcriptSearch?.()
+        if (!search?.enabled()) return { state: "off" as const, hits: [] }
+        const offset = input.offset ?? 0
+        const found = await search.search({ projects: [ctx.project.id], query: input.query, limit: input.limit, offset })
+        const state = search.status().state
+        if (!found) return { state, hits: [] }
+        const hits = await transcriptHitTitles(ctx.board, found.hits, sessionHistory())
+        const views = hits.map(({ hit, title, older, archived }) => ({
+          slug: hit.slug,
+          title,
+          ...(archived ? { archived } : {}),
+          ...(older ? { olderSession: { id: older.id, backend: older.backend, title: older.title, titleAuto: older.titleAuto, modifiedAt: new Date(older.modifiedMs).toISOString() } } : {}),
+          role: hit.role,
+          ...(hit.at ? { at: hit.at } : {}),
+          snippet: { text: hit.snippet, marks: hit.marks },
+          matches: hit.matches,
+        }))
+        const end = offset + found.hits.length
+        return { state, hits: views, ...(end < found.total ? { next: end } : {}) }
+      },
+    }),
+
     // Threads by slug whatever the page's board holds: a route, a link or a lookup naming a Done thread
     // it was not sent. Each comes with the threads it is a child of.
     boardThreads: query({
@@ -6066,6 +6119,49 @@ export function createRouter(ctx: AppContext) {
         }))
         if (named && !sources[0]) throw new RpcRefusal(`project \`${projectSlugOf(named.project.id)}\` is open but its decisions cannot be read yet; retry in a moment`)
         return findDecisions(input.query, sources.filter((s) => s !== undefined), { limit: input.limit })
+      },
+    }),
+
+    // `frizzctl search`: threads found by what was said in them, for an agent about to redo what an earlier
+    // thread already found (transcript-search.ts; opt-in, Settings.transcriptSearch). The caller's board,
+    // another named one, or every open board. A read, like findDecisions.
+    searchTranscripts: mutation({
+      input: SearchTranscriptsInput,
+      output: SearchTranscriptsResult,
+      handler: async ({ input }) => {
+        if (input.project && input.allProjects) throw new RpcRefusal("`--all-projects` already reads every project; drop `--project`")
+        const search = ctx.transcriptSearch?.()
+        if (!search?.enabled()) {
+          throw new RpcRefusal("transcript search is off on this machine; the human turns it on in Settings, under Experiments. Until then `frizzctl threads --find` matches thread titles and `frizzctl decisions` the answered question cards")
+        }
+        const own = { project: ctx.project, board: ctx.board }
+        const named = input.project ? openProjectNamed(input.project, "its transcripts cannot be searched from here") : undefined
+        const tenants = input.allProjects ? [own, ...otherOpenProjects()] : [named ?? own]
+        const found = await search.search({ projects: tenants.map((t) => t.project.id), query: input.query, limit: input.limit ?? 20 })
+        const state = search.status().state
+        if (!found) return { state, hits: [], total: 0, projects: tenants.length }
+        const groups = new Map<string, MessageHit[]>()
+        for (const hit of found.hits) groups.set(hit.projectId, [...(groups.get(hit.projectId) ?? []), hit])
+        const hits = []
+        for (const tenant of tenants) {
+          const group = groups.get(tenant.project.id)
+          if (!group) continue
+          const history = tenant.project.id === ctx.project.id ? sessionHistory() : undefined
+          for (const { hit, title, older } of await transcriptHitTitles(tenant.board, group, history)) {
+            hits.push({
+              project: projectRef(tenant.project),
+              thread: { slug: hit.slug, title },
+              ...(older || hit.kind === "outside" ? { outside: true as const } : {}),
+              role: hit.role,
+              ...(hit.at ? { at: hit.at } : {}),
+              snippet: { text: hit.snippet, marks: hit.marks },
+              matches: hit.matches,
+              rank: found.hits.indexOf(hit),
+            })
+          }
+        }
+        hits.sort((a, b) => a.rank - b.rank)
+        return { state, hits: hits.map(({ rank: _, ...hit }) => hit), total: found.total, projects: tenants.length }
       },
     }),
 

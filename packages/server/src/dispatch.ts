@@ -355,28 +355,43 @@ function homeProjectParent(): string {
 // The FIXED worker system prompt for `kind`, compiled in via workerPrompt.ts (single source of truth).
 // Not user-modifiable — project-specific conventions ride FRIZZ.md (frizzConfigBlock), appended
 // separately. Thin adapter kept so existing callers (spawn/adopt/resume builders + tests) are untouched.
-/** What a contract varies on besides its backend: whether the CHILD THREADS experiment is on
- *  (Settings.childThreads), which every caller reads from its own settings, and whether this thread may
- *  register a command the server runs, which only `bypassPermissions` may (claudeContractOptions). */
+/** What a contract varies on besides its backend: which of the operator's opt-in settings it teaches
+ *  (settingsContract), and whether this thread may register a command the server runs, which only
+ *  `bypassPermissions` may (claudeContractOptions). */
 export interface WorkerContractOptions {
   childThreads?: boolean
+  transcriptSearch?: boolean
   commandWatches?: boolean
+}
+
+/** The settings a contract reads: each opt-in a worker is taught only while the operator has it on
+ *  (Settings.childThreads, Settings.transcriptSearch). Every backend's caller goes through this, so a new
+ *  one reaches all of them at once. */
+export type ContractSettings = Partial<Pick<Settings, "childThreads" | "transcriptSearch">>
+
+export function settingsContract(settings: ContractSettings): WorkerContractOptions {
+  return { childThreads: settings.childThreads, transcriptSearch: settings.transcriptSearch }
 }
 
 /** The contract options of a Claude thread launching in `mode`. A worker told about a wait Frizz will
  *  refuse spends a call finding that out, on every wait, in what is now the default mode. */
-export function claudeContractOptions(mode: PermissionMode, settings: Partial<Pick<Settings, "childThreads">>): WorkerContractOptions {
-  return { childThreads: settings.childThreads, commandWatches: mode === "bypassPermissions" }
+export function claudeContractOptions(mode: PermissionMode, settings: ContractSettings): WorkerContractOptions {
+  return { ...settingsContract(settings), commandWatches: mode === "bypassPermissions" }
 }
 
 /** The contract options of an Antigravity session opening in `mode`. Monitors are taught only in Bypass,
  *  the one mode command-watch.ts lets an Antigravity thread register one in. */
-export function antigravityContractOptions(mode: PermissionMode | null | undefined, settings: Partial<Pick<Settings, "childThreads">>): WorkerContractOptions {
-  return { childThreads: settings.childThreads, commandWatches: mode === "bypassPermissions" }
+export function antigravityContractOptions(mode: PermissionMode | null | undefined, settings: ContractSettings): WorkerContractOptions {
+  return { ...settingsContract(settings), commandWatches: mode === "bypassPermissions" }
 }
 
 export function loadWorkerPrompt(kind: BackendKind = "claude", contract: WorkerContractOptions = {}): string {
-  return buildWorkerPrompt(kind, { monitorsDir: monitorScriptsDir(), childThreads: contract.childThreads === true, commandWatches: contract.commandWatches === true })
+  return buildWorkerPrompt(kind, {
+    monitorsDir: monitorScriptsDir(),
+    childThreads: contract.childThreads === true,
+    transcriptSearch: contract.transcriptSearch === true,
+    commandWatches: contract.commandWatches === true,
+  })
 }
 
 // The portable CI/review monitors, which ship inside the worker plugin (`sync-portable-monitors.mjs`
@@ -1376,7 +1391,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
               model,
               effort,
               sandbox: codexSandbox(permissionMode) as "read-only" | "workspace-write" | "danger-full-access",
-              baseInstructions: codexWorkerBaseInstructions(sessionId, deps.project.dir, { childThreads: settings.childThreads }),
+              baseInstructions: codexWorkerBaseInstructions(sessionId, deps.project.dir, settingsContract(settings)),
               developerInstructions: CODEX_FIRST_OUTPUT_TITLE_DEVELOPER_INSTRUCTIONS,
               // No `config` here: the hooks and the reasoning summary are the bridge's to send
               // (codexWorkerThreadConfig), with this start and with every resume after it.
@@ -1447,7 +1462,7 @@ export function createDispatcher(deps: DispatchDeps): Dispatcher {
             cleanupDispatchFiles(scratchRel, { argv: [], env: {}, prewrite: [] }, sessionId)
             throw new Error(!bridge ? "The ACP bridge is unavailable; cannot start this thread." : `An ACP dispatch needs an agent: pick one in the composer (model \`acp:<agent>\`), got ${JSON.stringify(input.model ?? null)}.`)
           }
-          const firstPrompt = [acpWorkerContract(sessionId, deps.project.dir, { childThreads: settings.childThreads }), prompt].filter(Boolean).join("\n\n")
+          const firstPrompt = [acpWorkerContract(sessionId, deps.project.dir, settingsContract(settings)), prompt].filter(Boolean).join("\n\n")
           try {
             const spawned = await bridge.spawnDispatch({ threadSlug: slug, sessionId, cwd: deps.project.dir, agentId, modelId: acpModelIdFromModel(acpModel), prompt: firstPrompt, userText: input.prompt })
             deps.storage.upsertSession({

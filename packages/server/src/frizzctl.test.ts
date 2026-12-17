@@ -45,6 +45,7 @@ function plausible(procedure: string, body: any): unknown {
     case "listThreads": return { project: { slug: "frizz", id: "proj-1", name: "frizz" }, threads: [], counts: { rested: 0, active: 0, snoozed: 0, done: 0 } }
     case "findThreads": return { query: body.query, matches: [], total: 0, projects: 1 }
     case "findDecisions": return { ...(body.query ? { query: body.query } : {}), decisions: [], total: 0, projects: body.allProjects ? 3 : 1 }
+    case "searchTranscripts": return { state: "ready", hits: [], total: 0, projects: body.allProjects ? 3 : 1 }
     case "readThread": return {
       project: { slug: body.project ?? "frizz", id: "proj-1", name: "frizz" },
       thread: { slug: body.slug, title: "Fix the resolver", band: "rested", runtime: "turn-idle", questions: 1, subAgents: 0, shells: 0, watches: [] },
@@ -190,8 +191,8 @@ test("`frizzctl --help` is the short index; a command's own `--help` is the full
     assert.ok(!top.stdout.includes(tool.description.slice(0, 60)), `${tool.name}'s description is in the top-level help`)
   }
   // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08),
-  // 65 after `decisions` (2026-12-17).
-  assert.ok(top.stdout.split("\n").length <= 65, "the top-level help is meant to be read whole")
+  // 65 after `decisions` (2026-12-17), 66 after `search` (2026-12-17).
+  assert.ok(top.stdout.split("\n").length <= 66, "the top-level help is meant to be read whole")
   assert.equal((await run([])).stdout, top.stdout, "no arguments at all prints the same index")
 
   const one = await run(["watch-pr", "--help"])
@@ -724,6 +725,66 @@ test("`decisions --find` prints each call, what was picked over what, and where 
     assert.notEqual(both.code, 0)
     assert.match(both.stdout + both.stderr, /`--all-projects` already reads every project/)
     assert.deepEqual(fake.seen, [], "nothing was asked")
+  } finally {
+    fake.close()
+  }
+})
+
+// `search` asks `searchTranscripts` with every bare word as the query, and prints each thread with the words
+// around its best match, the matched ones in bold.
+test("`search` joins its bare words into the query and prints each thread with the words around its match", async () => {
+  const now = Date.now()
+  const found = {
+    state: "ready",
+    hits: [
+      {
+        project: { slug: "frizz", id: "proj-1", name: "frizz" }, thread: { slug: "sandbox-keychain", title: "Keychain dialog on a sandbox home" },
+        role: "agent", at: new Date(now - 2 * 3600_000).toISOString(),
+        snippet: { text: "…the keychain dialog came from Chrome…", marks: [[5, 13], [14, 20]] }, matches: 3,
+      },
+      {
+        project: { slug: "nub", id: "proj-nub", name: "nub" }, thread: { slug: "4f2a9c1e-0000-4000-8000-000000000000", title: "Session 4f2a9c1e" }, outside: true,
+        role: "human", snippet: { text: "why the keychain prompt", marks: [[8, 16]] }, matches: 1,
+      },
+    ],
+    total: 9,
+    projects: 3,
+  }
+  const fake = await fakeFrizz((procedure) => (procedure === "searchTranscripts" ? { result: found } : undefined))
+  try {
+    const ran = await run(["search", "keychain", "dialog", "--all-projects", "--limit", "2"], { env: worker(fake, "the-caller") })
+    assert.equal(ran.code, 0, ran.stderr)
+    assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/searchTranscripts", body: { query: "keychain dialog", allProjects: true, limit: 2 } }])
+    const day = new Date(found.hits[0].at!).toLocaleDateString("en-CA")
+    assert.equal(ran.stdout, [
+      "The best 2 of 9 threads on 3 projects have messages matching “keychain dialog”, best first:",
+      "",
+      `${day}, 2h ago  «Keychain dialog on a sandbox home» (\`sandbox-keychain\`)`,
+      "  agent: …the **keychain** **dialog** came from Chrome…  (3 messages match)",
+      "",
+      "«Session 4f2a9c1e» (`4f2a9c1e-0000-4000-8000-000000000000`, project `nub`, an outside session)",
+      "  human: why the **keychain** prompt",
+      "",
+      "What an earlier thread found is evidence to check against the code as it is now. `frizzctl thread <slug>` reads one; `--json` prints every field.",
+      "",
+    ].join("\n"))
+
+    const json = await run(["search", "keychain", "--json"], { env: worker(fake, "the-caller") })
+    assert.deepEqual(JSON.parse(json.stdout), found)
+  } finally {
+    fake.close()
+  }
+})
+
+test("`search` with nothing found says where it looked, and that a half-built index may miss older threads", async () => {
+  const fake = await fakeFrizz((procedure, body) => (procedure === "searchTranscripts" ? { result: { state: "indexing", hits: [], total: 0, projects: body.allProjects ? 3 : 1 } } : undefined))
+  try {
+    const miss = await run(["search", "zzz", "qqq"], { env: worker(fake, "the-caller") })
+    assert.equal(miss.code, 0, miss.stderr)
+    assert.match(miss.stdout, /^No thread on this project has a message matching “zzz qqq”\. `--all-projects` searches every project\./)
+    assert.match(miss.stdout, /The index is still being built/)
+    const none = await run(["search"], { env: worker(fake, "the-caller") })
+    assert.notEqual(none.code, 0)
   } finally {
     fake.close()
   }

@@ -60,6 +60,9 @@ export const REMOTE_ACCESS = {
   boardThreads: "allow",
   // The titles of the outside sessions the board would show were they fresh; reads files, starts nothing.
   searchSessions: "allow",
+  // The palette's search of what was said in this board's threads (transcript-search.ts): a read of the
+  // same transcripts a remote session already opens, asked for on the phone as well (maintainer 2026-12-17).
+  searchMessages: "allow",
   threadBody: "allow",
   threadTranscript: "allow",
   threadFiles: "allow",
@@ -219,6 +222,7 @@ export const REMOTE_ACCESS = {
   listThreads: "deny",
   findThreads: "deny",
   findDecisions: "deny",
+  searchTranscripts: "deny",
   readThread: "deny",
   controlThread: "deny",
   addOwnBoardWatch: "deny",

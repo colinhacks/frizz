@@ -267,6 +267,12 @@ function parseArgs(tool, argv) {
       fromBare[spec.rest] = `${fromBare[spec.rest]},${tok}`
       continue
     }
+    // One whose last slot is free text (`search keychain dialog`) runs them on into it, space-joined, so the
+    // words need no quotes.
+    if (n >= slots.length && spec.text && slots.at(-1) === spec.text && spec.text in fromBare) {
+      fromBare[spec.text] = `${fromBare[spec.text]} ${tok}`
+      continue
+    }
     if (n >= slots.length) {
       throw new UsageError(
         slots.length === 0

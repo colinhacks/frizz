@@ -98,6 +98,22 @@ test("queueing pinned threads is opt-in across projects and resets everywhere", 
   }
 })
 
+test("transcript search is one switch for every project: a reset in one turns it off in all, and stays off", () => {
+  const box = sandbox()
+  try {
+    const alpha = box.open("alpha")
+    const beta = box.open("beta")
+    setSettings(alpha, { ...defaultSettings(), transcriptSearch: true }, box.home)
+    // Beta saves something else while search is on, which once left a project copy of the switch behind.
+    setSettings(beta, { ...getSettings(beta, box.home), effort: "low" }, box.home)
+    resetSettings(alpha, box.home)
+    assert.equal(getSettings(beta, box.home).transcriptSearch, false)
+    assert.equal(readMachineSettings(box.home).transcriptSearch, undefined)
+  } finally {
+    box.done()
+  }
+})
+
 test("a project's own settings stay its own", () => {
   const box = sandbox()
   try {
@@ -172,7 +188,7 @@ test("a pre-store settings.json is read until the next save promotes it into the
     assert.equal(getSettings(alpha, box.home).localFileOpener, "cursor")
 
     setSettings(alpha, { ...getSettings(alpha, box.home), notifications: false }, box.home)
-    assert.deepEqual(readMachineConfig(box.home, "settings", Settings.partial()), { notifications: false, localFileOpener: "cursor", projectRail: true, projectRailStyle: "labeled", childThreads: false, threadLabels: false, queuePinnedThreads: false })
+    assert.deepEqual(readMachineConfig(box.home, "settings", Settings.partial()), { notifications: false, localFileOpener: "cursor", projectRail: true, projectRailStyle: "labeled", childThreads: false, threadLabels: false, transcriptSearch: false, queuePinnedThreads: false })
     assert.equal(JSON.parse(readFileSync(legacyMachineSettingsPath(box.home), "utf8")).notifications, undefined, "the legacy file is never written again")
     // The store now wins outright, even where the legacy file disagrees.
     writeLegacySettings(box.home, { localFileOpener: "vscode" })

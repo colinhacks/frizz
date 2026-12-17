@@ -1370,6 +1370,41 @@ const DECISIONS = {
   },
 }
 
+// WHAT WAS SAID IN EARLIER THREADS (2026-12-17). Opt-in: the human turns transcript search on in Settings,
+// and the server then keeps a full-text index of every thread's conversation (packages/server/src/
+// transcript-search.ts). Better than grepping the transcript files, which are mostly tool output and the
+// instructions every session was sent: a phrase from those matched nearly every file on the machine.
+const SEARCH = {
+  name: "search",
+  description:
+    "THREADS FOUND BY WHAT WAS SAID IN THEM: the human's messages and the agents' prose in every thread and " +
+    "outside session of this project, never tool output, best match first. Each hit shows the thread, when the " +
+    "matching message was written and by whom, and the words around the match.\n\n" +
+    "LOOK BEFORE YOU REDO. An earlier thread may already have found the root cause, run the measurement or " +
+    "settled the approach: `frizzctl search keychain dialog sandbox`, then `frizzctl thread <slug>` to read it. " +
+    "What it found is evidence to check against the code as it is now, never a conclusion to copy.\n\n" +
+    "Every word must start a word of the message, in any order, ignoring case and accents; a two-letter word " +
+    "must match a whole word, and a single letter is ignored. `--all-projects` searches every project this " +
+    "Frizz has open; `--project <slug>` reads another project instead. It works only while the human has " +
+    "transcript search turned on in Settings, and refuses otherwise. While the index is still being built, a " +
+    "search finds what it holds so far and says so. It only reads.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "Words from what was said (`keychain dialog`, `flaky upload retry`)." },
+      project: {
+        type: "string",
+        description: "Another project's board: its slug, as its board URL shows it (`/project/<slug>/…`), or any link into that board. Omitted ⇒ your own project.",
+      },
+      all_projects: { type: "boolean", description: "Search every project this Frizz has open. Not combined with `project`." },
+      limit: { type: "integer", description: "How many threads to list, 1 to 100. Default 20; the total is always printed." },
+      json: { type: "boolean", description: "Print the hits as JSON instead of text." },
+    },
+    required: ["query"],
+    additionalProperties: false,
+  },
+}
+
 // THREAD LABELS (2026-12-08): names filed on a thread, as GitHub files labels on an issue, so the human can
 // narrow the sidebar to one kind of work. The server folds every name (packages/shared/src/thread-labels.ts).
 const LABEL = {
@@ -1970,7 +2005,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, INBOX]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, SEARCH, INBOX]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -2005,6 +2040,7 @@ const HANDLERS = {
   [THREADS.name]: threads,
   [THREAD.name]: thread,
   [DECISIONS.name]: decisions,
+  [SEARCH.name]: search,
   [WATCH_BOARD.name]: watchBoard,
   [WATCH_THREAD.name]: watchThread,
   [MODELS.name]: models,
@@ -2293,6 +2329,71 @@ function decisionsReport(result, { find, all, project, nowMs }) {
   return `${heading}\n\n${blocks.join("\n\n")}\n\n` +
     "An answer to the same call is yours to follow; one made for another situation is context, not permission. " +
     "`frizzctl thread <slug>` reads the thread; `--json` prints every field, each card's context included."
+}
+
+/** The `search` handler: threads found by what was said in them, on this board, another one, or every open
+ *  one (router searchTranscripts).
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function search(args) {
+  const query = typeof args.query === "string" ? args.query.trim() : ""
+  if (!query) throw new Error("say what to look for: `frizzctl search <words>`")
+  const raw = typeof args.project === "string" ? args.project.trim() : ""
+  const project = raw ? decodeURIComponent(PROJECT_SEGMENT.exec(raw)?.[1] ?? raw) : ""
+  const all = args.all_projects === true
+  if (project && all) throw new Error("`--all-projects` already reads every project; drop `--project`")
+  const limit = args.limit
+  if (limit !== undefined && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100)) {
+    throw new Error("`--limit` is a whole number from 1 to 100")
+  }
+  const result = (await callRpc("searchTranscripts", {
+    query,
+    ...(project ? { project } : {}),
+    ...(all ? { allProjects: true } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  }))?.result
+  if (!Array.isArray(result?.hits)) throw new Error(`searchTranscripts returned no hits: ${JSON.stringify(result)?.slice(0, 300)}`)
+  if (args.json === true) return JSON.stringify(result, null, 2)
+  return searchReport(result, { query, all, project, nowMs: Date.now() })
+}
+
+/** A snippet with its matched words in bold. @param {{ text: string, marks: [number, number][] }} snippet */
+function markedSnippet(snippet) {
+  let out = ""
+  let at = 0
+  for (const [start, end] of snippet.marks ?? []) {
+    if (start < at || end > snippet.text.length) continue
+    out += `${snippet.text.slice(at, start)}**${snippet.text.slice(start, end)}**`
+    at = end
+  }
+  return out + snippet.text.slice(at)
+}
+
+/** @param {any} result @param {{ query: string, all: boolean, project: string, nowMs: number }} opts */
+function searchReport(result, { query, all, project, nowMs }) {
+  const where = all ? `on ${plural(result.projects, "project")}` : project ? `on project \`${project}\`` : "on this project"
+  const partial = result.state === "indexing" || result.state === "starting"
+    ? "\n\nThe index is still being built, so older threads may be missing; search again in a few minutes."
+    : ""
+  if (result.hits.length === 0) {
+    return `No thread ${where} has a message matching “${query}”.` + (all ? "" : " `--all-projects` searches every project.") +
+      " Every word must start a word of the message, so fewer or shorter words find more." + partial
+  }
+  const capped = result.total > result.hits.length
+  const count = capped ? `${result.hits.length} of ${result.total} threads` : plural(result.total, "thread")
+  const heading = `${capped ? `The best ${count}` : count} ${where} ${result.total === 1 ? "has a message matching" : "have messages matching"} “${query}”${result.total === 1 ? "" : ", best first"}:`
+  const own = projectSegment()
+  const blocks = result.hits.map((/** @type {any} */ h) => {
+    const at = h.at ? new Date(h.at) : undefined
+    const date = at && !Number.isNaN(at.getTime()) ? at.toLocaleDateString("en-CA") : undefined
+    const ago = h.at ? agoLabel(h.at, nowMs) : undefined
+    const other = h.project.id !== own ? `, project \`${h.project.slug}\`` : ""
+    const kind = h.outside ? ", an outside session" : ""
+    const when = date ? `${date}${ago ? `, ${ago} ago` : ""}  ` : ""
+    const more = h.matches > 1 ? `  (${plural(h.matches, "message")} match)` : ""
+    return `${when}«${h.thread.title}» (\`${h.thread.slug}\`${other}${kind})\n  ${h.role === "human" ? "human" : "agent"}: ${markedSnippet(h.snippet)}${more}`
+  })
+  return `${heading}\n\n${blocks.join("\n\n")}\n\n` +
+    "What an earlier thread found is evidence to check against the code as it is now. `frizzctl thread <slug>` reads one; `--json` prints every field." + partial
 }
 
 /** The `label` handler: add or remove names on a thread, or list them (router editThreadLabels, listThreads).
@@ -5096,6 +5197,14 @@ const CLI = {
     summary: "Search the question cards the human has answered, before you ask the same thing",
     words: "find",
     examples: ["frizzctl decisions --find merge card", "frizzctl decisions --find cancel button --all-projects", "frizzctl decisions --limit 50 --json"],
+  },
+  search: {
+    group: "Other threads",
+    summary: "Find earlier threads by what was said in them, when the human has turned transcript search on",
+    positional: ["query"],
+    text: "query",
+    words: "query",
+    examples: ["frizzctl search keychain dialog sandbox", "frizzctl search flaky upload retry --all-projects", "frizzctl search release preflight --limit 50 --json"],
   },
   takeover: {
     group: "Other threads",

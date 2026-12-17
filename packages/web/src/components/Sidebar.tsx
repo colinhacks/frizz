@@ -1677,7 +1677,7 @@ function armedMonitorsClause(t: Pick<ThreadView, "watches">): string {
 
 function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: string | null } {
   const kind = sessionIndicatorKind(t)
-  if (kind === "archived") return { node: <StatusBox><Check size={10} strokeWidth={3} className="text-muted-75" /></StatusBox>, tip: "Done" }
+  if (kind === "archived") return { node: doneMark(), tip: "Done" }
   if (kind === "needs-input") {
     // Muted "?", same gray as every other glyph — a needs-you thread already carries maximum emphasis
     // by sitting in the ⚖ queue, so the rail indicator adds NO extra color (maintainer 2026-07-10).
@@ -1891,6 +1891,12 @@ function sessionStateIndicatorFor(t: ThreadView): { node: ReactElement; tip: str
  *  beside an older one it has not opened yet (CommandPalette "Older sessions"). */
 export function atRestMark(): ReactElement {
   return <StatusBox>{ellipsisGlyph}</StatusBox>
+}
+
+/** A Done thread's mark: on the rail, and in the palette for a Done thread the page's board does not hold
+ *  (CommandPalette "Messages"). */
+export function doneMark(): ReactElement {
+  return <StatusBox><Check size={10} strokeWidth={3} className="text-muted-75" /></StatusBox>
 }
 
 // THE shared rounded-rect checkbox — the ONE outer shape every status glyph sits in. Its size and the

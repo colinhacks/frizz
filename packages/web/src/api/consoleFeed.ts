@@ -18,6 +18,7 @@ import { cachedMessages, expandBoardDelta, TranscriptTails, WS_PATCH_QUERY } fro
 import { navigate } from "../lib/navigation.ts"
 import { forgetDoneHistory, noteBoardDelta, noteBoardKeyframe, readParentsOf, setDoneSource } from "../lib/doneHistory.ts"
 import { setSessionSource } from "../lib/sessionHistory.ts"
+import { setMessageSource } from "../lib/messageSearch.ts"
 
 // THE CONSOLE'S LIVE FEED — every open project's board, as one.
 //
@@ -255,6 +256,11 @@ class ProjectFeed {
     setSessionSource(project, {
       searchSessions: (input) => rpcFor(project).searchSessions(input),
       openSession: (input) => rpcFor(project).openSession(input),
+      key: (slug) => threadKey(project, slug),
+    })
+    // Its threads' messages, when transcript search is on (lib/messageSearch.ts).
+    setMessageSource(project, {
+      searchMessages: (input) => rpcFor(project).searchMessages(input),
       key: (slug) => threadKey(project, slug),
     })
   }

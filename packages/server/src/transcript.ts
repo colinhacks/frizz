@@ -62,6 +62,7 @@ import { projectSignOffs } from "./sign-offs.ts"
 import { ENCRYPTED_PAYLOAD, redactCredentialStructure, redactToolPayload } from "./credential-redaction.ts"
 import { capTodoText, TODO_ROWS_MAX, todoRows, todoStatus } from "./todo-rows.ts"
 import { BACKGROUND_JOB_REFUSAL, hasEscapingBackgroundJob } from "../../../cc-worker/hooks/bash-background.mjs"
+import { fileKeyOf } from "./file-key.ts"
 import { frizzTempDir, isPromptAttachmentPath } from "./frizz-paths.ts"
 import { dispatchProfileCell, observedDispatchCell } from "./subagent-profile.ts"
 import { detached } from "./detached-string.ts"
@@ -4801,6 +4802,21 @@ function sourceForThread(
   return { slug, sessionId: slug, nativeId: slug, backend: "claude", runtimeGeneration: 0, path: claudePath }
 }
 
+/** Where a thread's transcript lives and which harness wrote it, as its page reads it: what transcript
+ *  search indexes for it (transcript-search.ts). Like the page, an old Claude session whose bound file is
+ *  missing falls back to the file discovered under another native id; the page's other fallback, for a
+ *  file that projects to nothing, needs a fold and is left to the page. */
+export function threadTranscriptSource(
+  project: Project,
+  storage: Storage,
+  slug: string,
+  backendFor?: (kind?: string) => AgentBackend,
+): { backend: TranscriptBackend; nativeId: string; path: string } | undefined {
+  let source = sourceForThread(project, storage, slug, backendFor)
+  if (source && source.backend === "claude" && !existsSync(source.path)) source = discoveredClaudeSource(project, storage, slug) ?? source
+  return source ? { backend: source.backend, nativeId: source.nativeId, path: source.path } : undefined
+}
+
 function discoveredClaudeSource(
   project: Project,
   storage: Storage,
@@ -4854,9 +4870,6 @@ function truncatedSnapshot(snapshot: FixedTranscriptSnapshot, size: number): Fix
   }
 }
 
-function fileKeyOf(st: { dev: number; ino: number; birthtimeMs: number }): string {
-  return `${st.dev}:${st.ino}:${Math.trunc(st.birthtimeMs)}`
-}
 
 // The page's transcriptKey, a hash of the binding and the file's identity — the same few inputs on every
 // read of a subscribed thread, so it is hashed once per binding.
@@ -5714,7 +5727,7 @@ export function readEarlierThreadTranscriptPage(
 // On a Node without it the rollout projects as empty, as it did before this reader existed. Measured
 // 2026-11-23 on a 100 MB rollout: 125ms to decode here, against 553ms for the pure-JS fzstd.
 const COLD_CODEX_ROLLOUT_MAX_BYTES = 512 * 1024 * 1024
-function decompressCodexRollout(size: number, readBytes: () => Buffer): string {
+export function decompressCodexRollout(size: number, readBytes: () => Buffer): string {
   if (typeof zlib.zstdDecompressSync !== "function") return ""
   if (size > COLD_CODEX_ROLLOUT_MAX_BYTES) throw new Error("compressed Codex rollout is too large")
   return zlib.zstdDecompressSync(readBytes(), { maxOutputLength: COLD_CODEX_ROLLOUT_MAX_BYTES }).toString("utf8")

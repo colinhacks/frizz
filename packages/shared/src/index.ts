@@ -6025,6 +6025,59 @@ export const SessionSearchResult = z.object({
 })
 export type SessionSearchResult = z.infer<typeof SessionSearchResult>
 
+// ── Transcript search: threads found by what was said in them ─────────────────────────────────────
+//
+// Opt-in (Settings.transcriptSearch, 2026-12-17). The server keeps a full-text index of every thread's and
+// outside session's conversation (server transcript-search.ts): what the human typed and what the agents
+// wrote, never tool output. Every word of a query is matched as the start of a word, in any order, ignoring
+// case and accents.
+
+/** Where the index stands: `off` (the setting is off), `starting` and `indexing` (what it has so far, while it
+ *  reads the rest), or `ready`. */
+export const TranscriptSearchState = z.enum(["off", "starting", "indexing", "ready"])
+export type TranscriptSearchState = z.infer<typeof TranscriptSearchState>
+
+/** A matched window of one message, on one line, and where the matched words sit in it ([start, end) in
+ *  UTF-16 units). */
+export const TranscriptSnippet = z.object({
+  text: z.string(),
+  marks: z.array(z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])),
+})
+export type TranscriptSnippet = z.infer<typeof TranscriptSnippet>
+
+/** `searchMessages`: the command palette's search of one board's threads by their messages, best first. */
+export const MessageSearchInput = z.object({
+  query: z.string().trim().min(1).max(200),
+  limit: z.number().int().min(1).max(100),
+  /** How many of the best matches to skip: the next page starts where the last one's `next` says. */
+  offset: z.number().int().min(0).max(10_000).optional(),
+}).strict()
+export type MessageSearchInput = z.infer<typeof MessageSearchInput>
+export const MessageSearchHit = z.object({
+  /** The thread's id on the board; an outside session's is its session id. */
+  slug: z.string(),
+  title: z.string(),
+  /** Set for an outside session the board does not show: what `openSession` takes to put it there. */
+  olderSession: OlderSession.optional(),
+  /** A Done thread, which the page's board may not hold to say so itself. */
+  archived: z.boolean().optional(),
+  /** Who wrote the best-matching message. */
+  role: z.enum(["human", "agent"]),
+  /** When it was written. */
+  at: z.string().optional(),
+  snippet: TranscriptSnippet,
+  /** How many of the thread's messages matched. */
+  matches: z.number().int().positive(),
+})
+export type MessageSearchHit = z.infer<typeof MessageSearchHit>
+export const MessageSearchResult = z.object({
+  state: TranscriptSearchState,
+  hits: z.array(MessageSearchHit),
+  /** The offset of the next page; absent at the end. */
+  next: z.number().int().optional(),
+})
+export type MessageSearchResult = z.infer<typeof MessageSearchResult>
+
 /** `openSession`: put one outside session the history found on the board, whatever its age. `slug` is the
  *  thread it is drawn as (its session id). */
 export const OpenSessionInput = z.object({ id: z.string().min(1).max(200) }).strict()
@@ -6329,6 +6382,16 @@ export const Settings = z.object({
    * Machine-level, like `childThreads`: one switch for every browser and phone.
    */
   threadLabels: z.boolean(),
+  /**
+   * TRANSCRIPT SEARCH, opt-in to start with (maintainer, 2026-12-17). On, the server keeps a full-text index
+   * of what was said in every thread and outside session of the open projects (server
+   * transcript-search.ts): the command palette lists threads by their messages as well as their titles, and
+   * `frizzctl search` finds them for a worker. Off (the default), nothing is indexed, the index file is
+   * deleted, and the command refuses.
+   *
+   * Machine-level, like `threadLabels`: one index serves every project on the machine.
+   */
+  transcriptSearch: z.boolean().optional(),
   /** Also list waiting pins in Queue, on every project and device. */
   queuePinnedThreads: z.boolean().optional(),
   // There is no `font` key any more. The interface rendered in one of two type families as a machine
@@ -7273,6 +7336,43 @@ export const FindDecisionsResult = z.object({
   projects: z.number().int(),
 }).strict()
 export type FindDecisionsResult = z.infer<typeof FindDecisionsResult>
+
+// ── `frizzctl search`: threads found by what was said in them ─────────────────────────────────────
+//
+// The worker's side of transcript search (Settings.transcriptSearch): where an earlier thread already
+// found the root cause, ran the measurement or settled the approach. Refused while the setting is off.
+
+export const SearchTranscriptsInput = z.object({
+  query: z.string().trim().min(1).max(200),
+  /** Another project's board — its slug, id or registered name — instead of the caller's. */
+  project: z.string().trim().min(1).optional(),
+  /** Every project this Frizz has open. Not combined with `project`. */
+  allProjects: z.boolean().optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+}).strict()
+export type SearchTranscriptsInput = z.infer<typeof SearchTranscriptsInput>
+
+export const TranscriptSearchHit = z.object({
+  project: z.object({ slug: z.string(), id: z.string(), name: z.string() }).strict(),
+  thread: z.object({ slug: z.string(), title: z.string() }).strict(),
+  /** An outside session: the operator's own terminal session, not a thread Frizz started. */
+  outside: z.literal(true).optional(),
+  role: z.enum(["human", "agent"]),
+  at: z.string().optional(),
+  snippet: TranscriptSnippet,
+  matches: z.number().int().positive(),
+}).strict()
+export type TranscriptSearchHit = z.infer<typeof TranscriptSearchHit>
+
+export const SearchTranscriptsResult = z.object({
+  state: TranscriptSearchState,
+  hits: z.array(TranscriptSearchHit),
+  /** Threads matched in all; `hits` holds the best of them. */
+  total: z.number().int(),
+  /** The boards searched. */
+  projects: z.number().int(),
+}).strict()
+export type SearchTranscriptsResult = z.infer<typeof SearchTranscriptsResult>
 
 // ── `frizzctl thread`: ONE thread, read the way the human's queue reads it ─────────────────────────
 //

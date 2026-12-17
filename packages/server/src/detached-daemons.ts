@@ -28,6 +28,13 @@ export const DETACHED_DAEMON_ENTRIES = [
   // The ACP agent daemon: owns one ACP agent child per thread and serves its JSON-RPC over a socket,
   // so the agent and its running turn survive a frizz restart. Forked by acp-host.ts.
   "packages/server/src/backend/acp-daemon.ts",
+  // The transcript search indexer, while Settings.transcriptSearch is on (transcript-search.ts). Spawned
+  // ATTACHED, unlike the three above: it serves the running server and ends when that server does. It
+  // is here because it is still its own `node <file>` process, so it must ship as a real sibling .js.
+  "packages/server/src/transcript-search-daemon.ts",
+  // Its reader, which that daemon starts for each batch of changed transcripts and which exits once the
+  // batch is read (transcript-search-reader.ts says why it is a process of its own).
+  "packages/server/src/transcript-search-reader.ts",
   // Deliberately SHORT beyond these. One thing is pointedly absent:
   //
   //   dev-bootstrap.ts — see the exemption in dev-supervisor.ts. Emitting it woke a control-plane

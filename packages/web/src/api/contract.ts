@@ -36,6 +36,8 @@ import type {
   BoardDoneInput,
   SessionSearchInput,
   SessionSearchResult,
+  MessageSearchInput,
+  MessageSearchResult,
   OpenSessionInput,
   OpenSessionResult,
   BoardDonePage,
@@ -120,6 +122,8 @@ import type {
   FindThreadsResult,
   FindDecisionsInput,
   FindDecisionsResult,
+  SearchTranscriptsInput,
+  SearchTranscriptsResult,
   ReadThreadInput,
   ThreadReading,
   ControlThreadInput,
@@ -288,6 +292,7 @@ export interface Api {
   boardThreads(input: BoardThreadsInput): Promise<BoardThreadsResult>
   // The outside sessions the board does not show, by title: the palette's older sessions.
   searchSessions(input: SessionSearchInput): Promise<SessionSearchResult>
+  searchMessages(input: MessageSearchInput): Promise<MessageSearchResult>
   // Put one of them on the board; `slug` is the thread it is drawn as.
   openSession(input: OpenSessionInput): Promise<OpenSessionResult>
   threadBody(input: { slug: string }): Promise<{ markdown: string }>
@@ -469,6 +474,7 @@ export interface Api {
   // `frizzctl threads --find` — a worker's search of every board by a thread's name.
   findThreads(input: FindThreadsInput): Promise<FindThreadsResult>
   findDecisions(input: FindDecisionsInput): Promise<FindDecisionsResult>
+  searchTranscripts(input: SearchTranscriptsInput): Promise<SearchTranscriptsResult>
   // `frizzctl thread`: one thread read whole, for an orchestrator thread (server thread-reading.ts).
   readThread(input: ReadThreadInput): Promise<ThreadReading>
   // `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`: thread-management controls across projects.
@@ -644,6 +650,7 @@ export const PROCEDURES = {
   boardDone: "query",
   boardThreads: "query",
   searchSessions: "query",
+  searchMessages: "query",
   openSession: "mutation",
   threadBody: "query",
   threadTranscript: "query",
@@ -738,6 +745,7 @@ export const PROCEDURES = {
   listThreads: "mutation",
   findThreads: "mutation",
   findDecisions: "mutation",
+  searchTranscripts: "mutation",
   readThread: "mutation",
   controlThread: "mutation",
   addOwnBoardWatch: "mutation",
