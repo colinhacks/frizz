@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolveFrizzMcp } from "./dispatch.ts"
 import { FRIZZ_MCP } from "./backend/types.ts"
+import { TIMER_MAX_DELAY_SECONDS, TIMER_MIN_DELAY_SECONDS } from "@frizz/shared"
 
 // Drives the REAL cc-worker/bin/frizz-mcp.mjs over its real stdio JSON-RPC transport (no mocks, no
 // re-implementation of the protocol) and — for the tool call — against a REAL http server standing in
@@ -853,6 +854,10 @@ test("`timer` resolves in_seconds/at into one exact instant and POSTs the callin
     assert.equal(seen.at(-1)!.body.fireAt, monthsOut)
     rpc.send({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "timer", arguments: { action: "set", prompt: "x", description: "x", in: "365d" } } })
     assert.equal((await rpc.next(8)).result.isError, undefined)
+    // The worker's tool keeps its own copy of the shared limit (it ships as a loose .mjs and imports
+    // nothing), so the shared number itself must be accepted: the refusal tests pin the other side.
+    rpc.send({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "timer", arguments: { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MAX_DELAY_SECONDS } } })
+    assert.equal((await rpc.next(9)).result.isError, undefined)
 
     rpc.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "timer", arguments: { action: "list" } } })
     await rpc.next(4)
@@ -929,8 +934,8 @@ test("`timer` refuses a bad delay, a missing/doubled instant and a missing id wi
       assert.match(reply.result.content[0].text, pattern)
     }
 
-    await refused(2, { action: "set", prompt: "x", description: "x", in_seconds: 3 }, /must be between 10 and 31536000/)
-    await refused(3, { action: "set", prompt: "x", description: "x", in_seconds: 99_999_999 }, /must be between 10 and 31536000/)
+    await refused(2, { action: "set", prompt: "x", description: "x", in_seconds: 3 }, new RegExp(`must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS}\\b`))
+    await refused(3, { action: "set", prompt: "x", description: "x", in_seconds: TIMER_MAX_DELAY_SECONDS + 1 }, new RegExp(`must be between ${TIMER_MIN_DELAY_SECONDS} and ${TIMER_MAX_DELAY_SECONDS}\\b`))
     await refused(4, { action: "set", prompt: "x", description: "x" }, /give `--in` \(a duration from now, like `10m`\), `--in-seconds`/)
     await refused(5, { action: "set", prompt: "x", description: "x", in_seconds: 60, at: "2026-08-04T15:00:00Z" }, /not several/)
     await refused(11, { action: "set", prompt: "x", description: "x", in: "10m", in_seconds: 600 }, /not several/)
