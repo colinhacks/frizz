@@ -302,16 +302,8 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
   // to the line of counts, the registered questions that have arrived, the refused fences marked.
   const { messages, openQuestions, settledQuestions, transcriptShells } = useThreadMessages(boardThread, liveMessages)
   const [answerSheetOpen, setAnswerSheetOpen] = useState(false)
-  // Still on screen: open, or sliding away after a close (SheetPresence onExited). The phone bar under it
-  // rests until it is gone, so the note it leaves in the bar does not open the bar behind the exit. Set on
-  // the opening alone: a sheet that drew nothing once its last question went (answered, withdrawn) reports
-  // its exit while the flag is still up, and the bar must not stay resting after it.
+  // SheetPresence keeps the sheet on screen after a close, until its exit ends.
   const [answerSheetDrawn, setAnswerSheetDrawn] = useState(false)
-  const [answerSheetWasOpen, setAnswerSheetWasOpen] = useState(false)
-  if (answerSheetOpen !== answerSheetWasOpen) {
-    setAnswerSheetWasOpen(answerSheetOpen)
-    if (answerSheetOpen) setAnswerSheetDrawn(true)
-  }
   // The question a tap on its card opened the sheet at; the bar's Answer opens it where the human left off.
   const [answerSheetAt, setAnswerSheetAt] = useState<string | undefined>(undefined)
   // A QUEUED THREAD OPENS AS ITS CARD DOES (the one-thread pane, maintainer 2026-11-09): from the human's
@@ -626,17 +618,17 @@ function ChatView({ slug, phone = false, railBeside = false, header, pane }: { s
             : phone && sheetQuestions.length > 0
             ? (api) => <PhoneAnswerBar count={sheetQuestionCount} onAnswer={() => { setAnswerSheetAt(undefined); setAnswerSheetOpen(true) }} onReply={readAndAnswerHost ? undefined : api.editReply} />
             : undefined}
-          // The answer sheet's review writes its note into the bar's draft, under the sheet: the bar holds
-          // its Answer row meanwhile, and through the sheet's exit, so the transcript behind does not move as
-          // the note is typed or while the sheet leaves.
-          phoneBarResting={phone && answerSheetDrawn}
+          // The review writes into the bar's own draft. Keep the transcript still through the sheet's exit.
+          phoneBarDraftHeld={phone && answerSheetDrawn}
           // The box matches the header above it: the phone bar under the phone's chrome, the desktop box
           // (and its rail's Goal) under the desktop header — which /full keeps at every width.
           phoneChrome={phone}
         />
         </TranscriptOverlayContext.Provider>
       </div>
-      <SheetPresence onExited={() => setAnswerSheetDrawn(false)}>{phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}</SheetPresence>
+      <SheetPresence onPresenceChange={setAnswerSheetDrawn}>
+        {phone && answerSheetOpen && <RegisteredAnswerSheet questions={sheetQuestions} startAt={answerSheetAt} onClose={() => setAnswerSheetOpen(false)} />}
+      </SheetPresence>
       <SheetPresence>
         {phone && approvalSheetId !== undefined && (
           <PhoneApprovalSheet

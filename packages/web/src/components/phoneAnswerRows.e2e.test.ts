@@ -120,9 +120,18 @@ test("a link in an option on the phone's answer sheet opens without picking the 
 // answers reached the worker as a separate turn, ahead of them, though the bar's placeholder read "Add a
 // note to send with your answer…". Driven in the thread as a phone's drawer draws it (?phone=1), through
 // the bar's Answer; the fixture echoes every RPC it stubs onto the window.
-async function phoneThread(url: string) {
+async function phoneThread(url: string, draft?: string) {
   const { launchHeadless } = await import("../../../../scripts/lib/headless-browser.mjs")
   const browser = await launchHeadless()
+  try {
+    return await openReview(browser, url, draft)
+  } catch (error) {
+    await browser.close()
+    throw error
+  }
+}
+
+async function openReview(browser: import("puppeteer").Browser, url: string, draft?: string) {
   const page = await browser.newPage()
   const errors: string[] = []
   page.on("pageerror", (e) => errors.push(String(e)))
@@ -132,9 +141,23 @@ async function phoneThread(url: string) {
     w.rpcs = []
     window.addEventListener("fixture-rpc", (e) => w.rpcs.push((e as CustomEvent).detail))
   })
-  await page.goto(`${url}/registered-question-fixture.html?font=sans&phone=1`, { waitUntil: "networkidle0" })
+  const scroll = draft !== undefined
+  await page.goto(`${url}/registered-question-fixture.html?font=sans&phone=1${scroll ? "&scroll" : ""}`, { waitUntil: "networkidle0" })
   await page.waitForSelector("[data-phone-answer-open]")
-  await page.tap("[data-phone-answer-open]")
+  if (draft) {
+    await page.tap("[data-phone-answer-reply]")
+    await page.keyboard.type(draft)
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur())
+  }
+  const layout = () => page.evaluate(() => ({
+    bar: document.querySelector<HTMLElement>("[data-phone-composer]")!.offsetHeight,
+    answer: !!document.querySelector("[data-phone-answer-open]"),
+    top: document.querySelector("[data-drawer-transcript-scroll]")!.scrollTop,
+  }))
+  // Start at the tail, where every pixel the bar gains shifts the transcript.
+  if (scroll) await page.$eval("[data-drawer-transcript-scroll]", (el) => { el.scrollTop = el.scrollHeight })
+  const before = await layout()
+  await page.tap(draft ? "[data-question-id]" : "[data-phone-answer-open]")
   await page.waitForSelector("[data-answer-option] button")
   // The sheet's own animations have finished: a tap during a step's transition can land on the dialog
   // rather than the control it aimed at, and the typing after it goes nowhere.
@@ -148,7 +171,7 @@ async function phoneThread(url: string) {
   await page.waitForSelector("[data-answer-review]")
   await settled()
   const rpcs = () => page.evaluate(() => (window as unknown as { rpcs: Array<{ rpc: string; body: { message?: string; answers?: Array<{ chosen: string[] }> } }> }).rpcs)
-  return { browser, page, errors, rpcs }
+  return { browser, page, errors, rpcs, layout, before }
 }
 
 test("a note written on the phone's answer review leaves with the answers, as one follow-up", {
@@ -167,6 +190,13 @@ test("a note written on the phone's answer review leaves with the answers, as on
     assert.equal(sent[0].rpc, "followUp")
     assert.equal(sent[0].body.message, "Keep the JSON export too.")
     assert.deepEqual(sent[0].body.answers?.map((a) => a.chosen), [["SQLite"]])
+    // Settling the last question can unmount the panel before its exit. A new draft must still
+    // hold the bar open on its own, without focus.
+    await page.waitForSelector("[data-answer-sheet]", { hidden: true })
+    await page.focus("[data-phone-composer] textarea")
+    await page.keyboard.type("One more detail.")
+    await page.$eval("[data-phone-composer] textarea", (el) => (el as HTMLTextAreaElement).blur())
+    assert.ok(await page.$("[data-phone-composer-open]"), "a fresh draft keeps the bar open after sending")
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
@@ -223,56 +253,55 @@ test("a note that opens on a slash command still leaves with the answers, as wor
   }
 })
 
-// THE THREAD BEHIND THE SHEET HOLDS STILL WHILE A NOTE IS TYPED. The note is the bar's own draft, and the
-// bar opened into its text box on any text in it, so each word typed on the review swapped the bar's Answer
-// for that box and each wrapped line grew it, shrinking the transcript above and moving it under the sheet
-// (2026-12-18). The bar keeps its resting row while the sheet is up, and takes the note once it closes.
-test("typing a note on the phone's answer review leaves the thread behind the sheet where it was", {
-  skip: !baseUrl,
-  timeout: 60_000,
-}, async () => {
-  const { browser, page, errors } = await phoneThread(baseUrl!)
-  try {
-    const layout = () => page.evaluate(() => ({
-      bar: Math.round(document.querySelector("[data-phone-composer]")!.getBoundingClientRect().height),
-      answer: !!document.querySelector("[data-phone-answer-open]"),
-    }))
-    const before = await layout()
-    assert.equal(before.answer, true, "the bar rests on its Answer behind the sheet")
-    await page.tap("[data-answer-note]")
-    await page.keyboard.type("A note long enough to wrap onto a second line, and then onto a third one as well.")
-    await new Promise((r) => setTimeout(r, 200))
-    assert.deepEqual(await layout(), before, "the bar behind the sheet changed shape as the note was typed")
-    // …and while the sheet slides away: the close clears the sheet's flag at once, but the sheet stays drawn
-    // through its exit, and the bar opening under it jumped to 225px and back (found in review on
-    // colinhacks/frizz#305). Sampled every frame until the sheet is gone.
-    await page.evaluate(() => {
-      const w = window as unknown as { exitBars: number[] }
-      w.exitBars = []
-      const sample = () => {
-        if (!document.querySelector("[data-answer-sheet]")) return
-        w.exitBars.push(Math.round(document.querySelector("[data-phone-composer]")!.getBoundingClientRect().height))
-        requestAnimationFrame(sample)
-      }
-      requestAnimationFrame(sample)
-    })
-    await page.keyboard.press("Escape")
-    await page.waitForSelector("[data-answer-sheet]", { hidden: true })
-    const exitBars = await page.evaluate(() => (window as unknown as { exitBars: number[] }).exitBars)
-    assert.ok(exitBars.length > 3, `the exit was sampled (${exitBars.length} frames)`)
-    assert.deepEqual([...new Set(exitBars)], [before.bar], "the bar changed shape while the sheet was leaving")
-    // Closed unsent, the note is the bar's draft, so the bar opens on it once the sheet has gone.
-    await page.waitForSelector("[data-phone-composer-open]")
-    assert.deepEqual(errors, [])
-  } finally {
-    await browser.close()
-  }
-})
+// The review edits the bar's own draft. Neither opening over an existing draft (a tap on the card)
+// nor typing into an empty one may move the thread. The bar fits the note once, after the exit.
+for (const draft of ["", "Keep a copy of the current settings in the local project directory before importing."]) {
+  test(`the phone thread stays still behind the answer sheet over ${draft ? "a multiline draft" : "the Answer row"}`, {
+    skip: !baseUrl,
+    timeout: 60_000,
+  }, async () => {
+    const { browser, page, errors, layout, before } = await phoneThread(baseUrl!, draft)
+    try {
+      assert.equal(before.answer, !draft)
+      assert.ok(before.top > 0, "the transcript overflows")
+      assert.deepEqual(await layout(), before, "opening the sheet moved the thread")
+      await page.tap("[data-answer-note]")
+      await page.$eval("[data-answer-note]", (el) => {
+        const note = el as HTMLTextAreaElement
+        note.setSelectionRange(note.value.length, note.value.length)
+      })
+      const text = (draft ? " " : "") + "Save the new preferences in the database and keep the file available for exporting."
+      await page.keyboard.type(text)
+      assert.deepEqual(await layout(), before, "typing a note moved the thread")
 
-// …AND LETS GO WHEN THE LAST QUESTION LEAVES. A question answered or withdrawn leaves the board, and the
-// sheet, with nothing left to ask, drew nothing before its exit could end: the bar waited on an exit nobody
-// was left to report, and rested on the unsent note and every later draft (found in review on
-// colinhacks/frizz#305).
+      // Sample through the first frames WITHOUT the sheet too. The hidden field is zero-width, and
+      // using its measurement for even one frame opened the box too tall, then snapped it back.
+      type Sizes = { leaving: number[]; closed: number[] }
+      await page.evaluate(() => {
+        const bars: Sizes = { leaving: [], closed: [] }
+        ;(window as unknown as { bars: Sizes }).bars = bars
+        const sample = () => {
+          const heights = document.querySelector("[data-answer-sheet]") ? bars.leaving : bars.closed
+          heights.push(document.querySelector<HTMLElement>("[data-phone-composer]")!.offsetHeight)
+          if (bars.closed.length < 3) requestAnimationFrame(sample)
+        }
+        sample()
+      })
+      await page.keyboard.press("Escape")
+      await page.waitForFunction(() => (window as unknown as { bars: Sizes }).bars.closed.length === 3)
+      const { leaving, closed } = await page.evaluate(() => (window as unknown as { bars: Sizes }).bars)
+      assert.deepEqual([...new Set(leaving)], [before.bar], "the bar changed shape during dismissal")
+      assert.ok(closed[0] > before.bar, "the bar opens to fit the longer note")
+      assert.equal(new Set(closed).size, 1, "the bar went past its final height")
+      assert.equal(await page.$eval("[data-phone-composer] textarea", (el) => (el as HTMLTextAreaElement).value), draft + text)
+      assert.deepEqual(errors, [])
+    } finally {
+      await browser.close()
+    }
+  })
+}
+
+// With no questions left, the panel disappears before it can report the end of its exit.
 test("when the phone's last question leaves under the answer sheet, the bar opens on the unsent note", {
   skip: !baseUrl,
   timeout: 60_000,

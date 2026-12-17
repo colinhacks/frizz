@@ -117,7 +117,7 @@ function LocalThreadComposerBox({
   id,
   above,
   phoneBarOverride,
-  phoneBarResting,
+  phoneBarDraftHeld,
   phoneChrome,
 }: {
   slug: string
@@ -135,9 +135,8 @@ function LocalThreadComposerBox({
   // tap; the override returns once the field is empty and blurred. Ignored above the phone breakpoint.
   // See PhoneComposerLayout in Composer.tsx.
   phoneBarOverride?: (api: PhoneBarApi) => ReactNode
-  // A sheet over the phone bar is editing its draft, so the bar keeps its resting row (Composer's
-  // PhoneComposerLayout `resting`).
-  phoneBarResting?: boolean
+  // Hold the bar's layout while a sheet edits its draft (PhoneComposerLayout).
+  phoneBarDraftHeld?: boolean
   // Whether the thread around this box wears the PHONE's chrome (MobileThreadHeader and its ⋯ sheet),
   // which is what the phone bar is built to sit under. ChatView knows: a drawer below the breakpoint
   // does, and /full never does — it keeps the desktop header at every width. Absent, the breakpoint
@@ -522,7 +521,7 @@ function LocalThreadComposerBox({
                   ? (compact) => (compact ? null : <PhoneSnoozeButton thread={thread as ThreadView} />)
                   : undefined,
               override: phoneBarOverride,
-              resting: phoneBarResting,
+              draftHeld: phoneBarDraftHeld,
               onLongPressSend: canInterrupt ? () => send(true) : undefined,
               armed: pendingComments > 0,
             }}

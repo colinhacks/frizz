@@ -318,6 +318,11 @@ const messages: TranscriptMessage[] = fenceMode === "claimed"
       { role: "assistant", text: tail, tools: [], parts: [{ kind: "text", text: tail }] },
     ]
 
+// A thread at the bottom of a scrollable transcript: the composer takes its height from the scroller
+// above it, as it does in the phone drawer's flex column.
+const scroll = params.has("scroll")
+if (scroll) messages.unshift(say("assistant", ago(20), Array.from({ length: 24 }, (_, i) => `Checked setting ${i + 1}.`).join("\n\n")))
+
 const thread = {
   id: "registered-question-demo",
   title: "Add a settings store",
@@ -413,7 +418,7 @@ createRoot(document.getElementById("root")!).render(
         </RegisteredAnsweringProvider>
       ) : (
         // A <main>, as the pane's column is: the panels that open off the prompt box take it as their boundary.
-        <main className="mx-auto h-screen w-[min(760px,100%)]">
+        <main className={`mx-auto h-screen w-[min(760px,100%)] ${scroll ? "flex flex-col" : ""}`}>
           {/* A drawer's close is what makes the thread view draw the phone's bar (ChatView `phone`). */}
           <ThreadView slug={thread.id} {...(params.get("phone") === "1" ? { onClose: () => {} } : {})} />
         </main>
