@@ -209,6 +209,9 @@ test("the popover shows a newer launcher, with both of its versions, in every st
     assert.match(global, />npm i -g frizz@latest</)
     assert.doesNotMatch(global, /run npx/)
     assert.match(html, /run <span[^>]*>npx frizz</)
+    // A launcher that names its own commands is quoted, in order, whichever way it was installed.
+    const named = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state, launcherUpdate: "0.13.2", launcherGlobalInstall: true, launcherUpdateCommands: ["npm i -g frizz@latest", "frizz restart"] }))
+    assert.match(named, />npm i -g frizz@latest<.*>frizz restart</)
     const without = renderToStaticMarkup(createElement(UpdateRestartPopover, { open: true, ...state }))
     assert.doesNotMatch(without, /data-launcher-update/)
   }

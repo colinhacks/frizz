@@ -8,10 +8,13 @@ import { fileURLToPath } from "node:url";
 import { parseCliArgs } from "./launcher.ts";
 import {
   carriedEnvironment,
+  findInstalledService,
   installService,
   launchAgentPlist,
+  registryServiceLaunches,
   registryServiceProgram,
   sourceServiceProgram,
+  waitForService,
   stableNodePath,
   stablePath,
   systemdUnit,
@@ -149,6 +152,14 @@ test("installing on macOS replaces a loaded agent rather than failing on it", as
   const again = fake("darwin", { present: [agent] });
   await installService(spec.program, again.deps);
   assert.deepEqual(again.calls, ["launchctl bootout gui/501/sh.frizz.board", `launchctl bootstrap gui/501 ${agent}`]);
+  // launchd refuses the label while the board it replaces is still shutting down, and any other refusal stands.
+  let leaving = 2;
+  const draining = fake("darwin", { present: [agent], fail: (_file, args) => args[0] === "bootstrap" && leaving-- > 0 });
+  await installService(spec.program, draining.deps);
+  assert.equal(draining.calls.filter((call) => call.startsWith("launchctl bootstrap")).length, 3);
+  const refused = fake("darwin", { fail: () => true });
+  await assert.rejects(installService(spec.program, refused.deps));
+  assert.equal(refused.calls.length, 1);
 });
 
 test("installing on Linux enables the unit and says how to start it before a login", async () => {
@@ -364,4 +375,105 @@ test("the service runs node through a PATH link to the same binary, which surviv
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a restart starts the installed service through its own manager, and only a service that runs this launcher", async () => {
+  const shim = "/home/a/bin/frizz-dev";
+  const install = async (platform: NodeJS.Platform, program: string[], options: Parameters<typeof fake>[1] = {}) => {
+    const service = fake(platform, options);
+    const launched: string[] = [];
+    service.deps.launch = (file, args) => { launched.push([file, ...args].join(" ")); };
+    assert.equal(findInstalledService([shim], service.deps), undefined, "nothing is installed yet");
+    await installService(program, service.deps);
+    service.calls.length = 0;
+    launched.length = 0;
+    return { ...service, launched };
+  };
+
+  const mac = await install("darwin", [shim]);
+  const agent = findInstalledService([shim], mac.deps);
+  assert.deepEqual(mac.calls, [], "finding it starts nothing");
+  await agent?.start();
+  assert.deepEqual(mac.calls, ["launchctl kickstart -k gui/501/sh.frizz.board"]);
+  // Installed but not loaded: loading it runs it.
+  const unloaded = await install("darwin", [shim], { fail: (_file, args) => args[0] === "kickstart" });
+  await findInstalledService([shim], unloaded.deps)?.start();
+  assert.match(unloaded.calls.at(-1) ?? "", /^launchctl bootstrap gui\/501 /u);
+
+  // A restart asks each manager whether it can be reached before it stops the board, so the asking starts nothing.
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    let lost = false;
+    const service = await install(platform, [shim], { fail: () => lost });
+    const found = findInstalledService([shim], service.deps);
+    await found?.reach();
+    assert.doesNotMatch(service.calls.join("\n"), /kickstart|bootstrap|restart|\/Run/u, platform);
+    lost = true;
+    await assert.rejects(async () => found?.reach(), platform);
+  }
+
+  const linux = await install("linux", [shim]);
+  await findInstalledService([shim], linux.deps)?.start();
+  assert.deepEqual(linux.calls, ["systemctl --user restart frizz.service"]);
+
+  const windows = await install("win32", [shim]);
+  const task = findInstalledService([shim], windows.deps);
+  await task?.start();
+  assert.match(windows.calls.join("\n"), /^schtasks \/Run \/TN /mu);
+  // Only Task Scheduler drops a start while the old launcher is still exiting. launchd's -k would end the
+  // board it had just started.
+  assert.ok(task?.again);
+  assert.equal(agent?.again, undefined);
+  const startup = await install("win32", [shim], { fail: (_file, args) => args[0] === "/Create" });
+  await findInstalledService([shim], startup.deps)?.start();
+  assert.equal(startup.launched.length, 1);
+
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    const other = await install(platform, ["/usr/bin/npx", "--yes", "frizz"]);
+    assert.equal(findInstalledService([shim], other.deps), undefined, platform);
+    assert.equal(findInstalledService([], other.deps), undefined, platform);
+  }
+});
+
+test("a published launcher finds a service either kind of install wrote, and not a checkout's", async () => {
+  const launches = registryServiceLaunches("frizz", "--print-launcher");
+  for (const platform of ["darwin", "linux", "win32"] as const) {
+    for (const globalInstall of [false, true]) {
+      const program = registryServiceProgram({
+        packageName: "frizz",
+        bundle: join("/opt/node/lib/node_modules/frizz/dist/frizz.js"),
+        globalInstall,
+        printLauncherFlag: "--print-launcher",
+        platform,
+        execPath: "/opt/node/bin/node",
+        env: { PATH: "/opt/node/bin", npm_execpath: "/opt/node/lib/npm-cli.js" },
+        exists: () => true,
+      });
+      for (const port of [[], ["--port", "4000"]]) {
+        const { deps } = fake(platform);
+        await installService([...program, ...port], deps);
+        assert.ok(findInstalledService(launches, deps), `${platform}, ${globalInstall ? "global" : "npx"} ${port.join(" ")}`);
+      }
+    }
+    const { deps } = fake(platform);
+    await installService(["/home/a/bin/frizz-dev"], deps);
+    assert.equal(findInstalledService(launches, deps), undefined, platform);
+  }
+});
+
+test("waiting for the service's board ends when it answers, and gives up at the limit", async () => {
+  let now = 0;
+  const clock = { now: () => now, sleep: async (ms: number) => { now += ms; } };
+  assert.equal(await waitForService(() => (now >= 2_000 ? "up" : undefined), clock), "up");
+  now = 0;
+  await assert.rejects(waitForService(() => undefined, { ...clock, timeoutMs: 60_000 }));
+  assert.equal(now, 60_000);
+});
+
+test("a start the service manager dropped is asked for again until the board answers", async () => {
+  let now = 0;
+  let asked = 0;
+  const clock = { now: () => now, sleep: async (ms: number) => { now += ms; } };
+  // The first ask fails too: a refusal while waiting is not the end of the wait.
+  const again = async () => { if (++asked === 1) throw new Error("busy"); };
+  assert.equal(await waitForService(() => (asked >= 2 ? "up" : undefined), { ...clock, again }), "up");
 });

@@ -89,6 +89,12 @@ export interface CliOptions {
   sessions: boolean;
   /** `--sign-out <id|all>`: revoke one device's session, or every one of them. */
   signOut?: string;
+  /**
+   * `restart`: stop all of Frizz and start it again. `here` keeps it in this terminal, where L and R work,
+   * instead of handing it to the login service; a flag the service would drop asks for that too, and
+   * `foreground` is the flag that says so.
+   */
+  restart?: { here: boolean; foreground: boolean };
   /** `--install-service` / `--uninstall-service`: register Frizz with the OS service manager, or remove it (service.ts). */
   service?: "install" | "uninstall";
 }
@@ -195,7 +201,7 @@ function retiredFlagMessage(flag: string): string {
  * still work, unlisted: a server and a launcher of different ages print each other's advice (a farewell
  * that says `frizz --stop`, a server that suggests `--link`), and scripts and shell history carry them.
  */
-export const CLI_COMMANDS = ["status", "stop", "link", "sessions", "sign-out", "install-service", "uninstall-service"] as const;
+export const CLI_COMMANDS = ["status", "stop", "link", "sessions", "sign-out", "restart", "install-service", "uninstall-service"] as const;
 export type CliCommand = (typeof CLI_COMMANDS)[number];
 
 const COMMAND_FLAGS: Readonly<Record<string, CliCommand>> = {
@@ -211,7 +217,7 @@ const COMMAND_FLAGS: Readonly<Record<string, CliCommand>> = {
 const isCommand = (arg: string): arg is CliCommand => (CLI_COMMANDS as readonly string[]).includes(arg);
 
 /** The commands that ask the board already running, which a `--sandbox` launch never has. */
-const RUNNING_BOARD_COMMANDS: ReadonlySet<CliCommand> = new Set(["status", "stop", "link", "sessions", "sign-out"]);
+const RUNNING_BOARD_COMMANDS: ReadonlySet<CliCommand> = new Set(["status", "stop", "link", "sessions", "sign-out", "restart"]);
 
 const SIGN_OUT_VALUE = "sign-out requires a device id, or `all` to sign out every device";
 
@@ -328,7 +334,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
     if (dropped) throw new Error(`${dropped} cannot be combined with ${command} (only --port is accepted)`);
   }
   return {
-    noApp: args.has("--no-app"),
+    // Every tab on the board reconnects by itself, so a restart opens none.
+    noApp: args.has("--no-app") || (command === "restart" && !args.has("--app")),
     appMode: args.has("--app"),
     // Retain the option in the parsed shape for callers, but normal frizz-dev is always attached.
     foreground: true,
@@ -338,6 +345,9 @@ export function parseCliArgs(argv: string[]): CliOptions {
     sessions: commands.includes("sessions"),
     ...(rawSignOut !== undefined ? { signOut: rawSignOut } : {}),
     ...(service ? { service } : {}),
+    ...(command === "restart"
+      ? { restart: { here: args.has("--foreground") || args.has("--dev") || args.has("--debug") || port !== undefined, foreground: args.has("--foreground") } }
+      : {}),
     status: command === "status",
     help: args.has("--help") || args.has("-h"),
     dev: args.has("--dev"),
@@ -533,7 +543,7 @@ launch, then opens it in your default browser; source edits never restart the sh
 
 Options:
   --no-app               print the URL without opening a browser
-  --foreground           accepted for compatibility; ${command} always runs in the foreground
+  --foreground           with restart: run the board in this terminal, not the login service
   --dev                  explicitly use the unsafe source watcher and Vite/HMR, not an artifact
   --port <port>          request a fixed port for a new workspace server
   --sandbox              a disposable Frizz to try things in: throwaway home and project, its
@@ -547,6 +557,9 @@ Commands:
   status                 report the running board and artifact, and whether this machine stays
                          reachable from a phone once you leave it
   stop                   stop the running board's UI supervisor (agents keep running)
+  restart                stop and start all of Frizz, phone connection included, on the checkout's
+                         current source; runs it from the login service when one is installed, or
+                         in this terminal (--foreground always does)
   link                   print a fresh single-use access link for the already-running board
   sessions               list the devices holding a session on the already-running board
   sign-out <id|all>      revoke one device's session, or every one of them
@@ -555,7 +568,6 @@ Commands:
   uninstall-service      remove the login service
   build                  build a new immutable candidate from the configured Frizz source checkout
   promote <digest>       explicitly select a verified candidate for this workspace
-  restart                restart the currently promoted artifact without building
 
 To reach the board from a phone or another machine, press R in the terminal running it: a short
 walkthrough sets up a frizz.sh subdomain (no account needed), a Cloudflare Tunnel,
@@ -934,6 +946,17 @@ export function supervisorNeedsAttention(
   return owner?.state === "failed" || owner?.state === "degraded";
 }
 
+/**
+ * Where `frizz-dev restart` runs from: the folder the running board is hosted on, whichever one the command
+ * was typed in. Remote sign-ins are kept per hosted folder, so a board restarted on another one signs every
+ * phone out. A board hosted on Frizz's own folder comes back on it from $HOME, which is never a project.
+ */
+export function restartDirectory(cwd = process.cwd(), home = homedir()): string {
+  const dir = liveMachineServer(projectStateDir("restart", home))?.projectDir;
+  if (!dir || !existsSync(dir)) return cwd;
+  return isHostWorkspace({ root: dir }, home) ? home : dir;
+}
+
 export function readPreferredPort(stateDir: string): number | undefined {
   try {
     const value = JSON.parse(
@@ -1200,13 +1223,18 @@ export async function choosePort(
  * pre-singleton `launcher.json` on this machine would keep dragging the singleton back to a port from
  * the era of many servers. It stays the SECOND candidate, so an old bookmark still resolves when the
  * well-known port is taken.
+ *
+ * `keep` is the port of the board a `restart` just stopped, and goes ahead of both: the tabs that were
+ * open on it reconnect there, and a proxy set up by hand names it.
  */
 function portCandidates(
   preferred: number | undefined,
-  base = DEFAULT_PORT
+  base = DEFAULT_PORT,
+  keep?: number
 ): number[] {
   const fallback = fallbackPort(base);
   return [
+    keep,
     base,
     preferred,
     ...Array.from({ length: PORT_SCAN_COUNT }, (_, index) => fallback + index),
@@ -1245,6 +1273,8 @@ export async function allocatePort(
     host?: string;
     /** The well-known port to try first. `frizz-dev` has its own so it never fights the singleton. */
     base?: number;
+    /** The port of the board a `restart` just stopped, tried before any other (restartPort). */
+    keep?: number;
   } = {}
 ): Promise<PortAllocation> {
   const host = options.host ?? LOOPBACK_BIND_HOST;
@@ -1265,11 +1295,21 @@ export async function allocatePort(
       );
     return allocated;
   }
-  for (const port of portCandidates(preferred, options.base)) {
+  for (const port of portCandidates(preferred, options.base, options.keep)) {
     const allocated = await claim(port);
     if (allocated) return allocated;
   }
   throw new Error(noFreePortMessage(options.base));
+}
+
+/**
+ * What a `restart` settles about ports while the board still runs: the one it is on, which the new board
+ * takes again, and that a `--port` is free, since refusing one after the stop leaves nothing running.
+ */
+export async function restartPort(control: LaunchControlTarget, requested: number | undefined): Promise<number | undefined> {
+  const running = liveWorkspaceOwner(control.stateDir, control.target)?.port;
+  if (requested !== undefined && requested !== running) await choosePort(requested, undefined);
+  return running;
 }
 
 export interface WaitForWorkspaceOptions {

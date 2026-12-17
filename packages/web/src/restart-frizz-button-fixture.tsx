@@ -85,7 +85,10 @@ window.fetch = async (input, init) => {
       : { updateAvailable: !params.has("current"), ...versions }
     // ?launcher adds a newer launcher than the one running, in whichever state the rest of the query asks for;
     // ?global makes it a global install (npm i -g), which is told to reinstall rather than rerun npx.
-    const launcher = params.has("launcher") ? { launcherUpdate: "0.13.1", ...(params.has("global") ? { launcherGlobalInstall: true } : {}) } : {}
+    // ?commands is a launcher that names its own commands, as every one with `npx frizz restart` does.
+    const global = params.has("global")
+    const commands = params.has("commands") ? { launcherUpdateCommands: global ? ["npm i -g frizz@latest", "frizz restart"] : ["npx frizz restart"] } : {}
+    const launcher = params.has("launcher") ? { launcherUpdate: "0.13.1", ...(global ? { launcherGlobalInstall: true } : {}), ...commands } : {}
     const progress = params.has("building") ? BUILD_VIEW : params.has("preparing") ? PREPARE_VIEW : undefined
     const preparing = progress ? { prepareProgress: true, preparing: true, progress } : {}
     return new Response(JSON.stringify({ protocol: 1, state: "ready", updateRestart: true, ...offer, ...launcher, ...preparing }), {

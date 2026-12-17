@@ -8,7 +8,8 @@ import { SUPERVISOR_ACCESS_CODE_PATH } from "@frizz/server/restart-supervisor";
 import { createAccessPane, NO_LINK_NOTICE, type AccessPane } from "./access-pane.ts";
 import { installPaneHost, type PaneHost } from "./pane-host.ts";
 import { createRemoteController, type RemoteController } from "./remote-controller.ts";
-import { describeReopened, readRemoteLink } from "./reopened.ts";
+import { awaitRemoteLink, describeReopened, readRemoteLink } from "./reopened.ts";
+import { readCloudConfig } from "./cloud.ts";
 import { remoteReachedLine } from "./remote-pane.ts";
 import { createRemoteMenu } from "./remote-menu.ts";
 import { LOOPBACK_BIND_HOST } from "@frizz/server/local-origin";
@@ -71,6 +72,9 @@ import {
   stopProjectLaunch,
   resolveLaunchControlTarget,
   type LaunchControlTarget,
+  type StopProjectLaunchResult,
+  restartDirectory,
+  restartPort,
   resolveWorkspace,
   sourceLabel,
   sourceWorkspaceDir,
@@ -93,10 +97,12 @@ import {
   type ProjectLaunchLease,
   type ProjectLaunchTarget,
 } from "@frizz/server/project-launch";
+import { frizzPaths } from "@frizz/server/frizz-paths";
 import { registerProject } from "@frizz/server/project-registry";
 import { ProjectServedElsewhereError, servingRecordElsewhere } from "@frizz/server/project-serving";
 import { releaseOwnPortReservation, resolveProjectLabel } from "@frizz/server/project-identity";
-import { runServiceCommand, sourceServiceProgram } from "./service.ts";
+import { restartFrizz } from "./restart.ts";
+import { runServiceCommand, sourceServiceLaunches, sourceServiceProgram } from "./service.ts";
 
 /** The checklist frizz-dev's update button draws while the build runs, in the order it draws it. */
 const UPDATE_BUILD_STEPS: ReadonlyArray<{ key: ArtifactBuildStep; label: string }> = [
@@ -140,15 +146,13 @@ function sourceVersion(): string | undefined {
 const argv = process.argv.slice(2);
 const sourceCommand = process.env.FRIZZ_SOURCE_COMMAND ?? "frizz-dev";
 /**
- * build/promote/restart are ARTIFACT verbs: they suppress the readout and the foreground hold, do one
+ * build/promote are ARTIFACT verbs: they suppress the readout and the foreground hold, do one
  * job and exit. Launching is not one of them — there is exactly one way to start Frizz, and it is the
  * bare command with flags. `up` used to be a fourth verb here, sugar for `--cloud`; it was removed
  * because a second spelling of "start the server" is a second thing to explain, and because it read as
  * a per-project command on a server that has never been per-project.
  */
-const command = ["build", "promote", "restart"].includes(argv[0] ?? "")
-  ? argv[0]
-  : undefined;
+const command = ["build", "promote"].includes(argv[0] ?? "") ? argv[0] : undefined;
 let options: CliOptions;
 try {
   options = parseCliArgs(command === "promote" ? argv.slice(2) : command ? argv.slice(1) : argv);
@@ -184,7 +188,6 @@ const interactiveLaunch =
   // progress readout around it, so `frizz-dev --link` printed boot chatter above the URL you asked
   // for — and it would have made the takeover below fire on a command that must never restart anything.
   !options.link &&
-  command !== "restart" &&
   command !== "promote";
 
 const readout = interactiveLaunch
@@ -236,6 +239,7 @@ try {
   // lands on the dashboard.
   let hosted: Workspace | undefined;
   if (!internal) {
+    if (options.restart) process.chdir(restartDirectory());
     const intent = resolveLaunchIntent();
     launchIntent = intent;
     hosted = intent.workspace;
@@ -938,16 +942,18 @@ function slugPath(): string {
 async function openOrPrint(
   port: number,
   reused: boolean,
-  path = ""
+  path = "",
+  /** What runs a board this command just restarted (InstalledService.name). */
+  restarted?: string
 ): Promise<void> {
   const url = `http://127.0.0.1:${port}${path}`;
   const home = homedir();
-  logger.info("launcher", `${reused ? "reusing" : "started"} Frizz at ${url} for ${workspace.root}`);
+  logger.info("launcher", `${restarted ? "restarted" : reused ? "reusing" : "started"} Frizz at ${url} for ${workspace.root}`);
   if (reused) {
     // Nothing was built and nothing was started. Settle those steps for what they are, or a reuse
     // paints as a cold boot whose artifact and server rows simply never happened.
-    readout?.settle("artifact", "skipped", "server already running");
-    readout?.settle("server", "done", `already running on port ${port}`);
+    if (!restarted) readout?.settle("artifact", "skipped", "server already running");
+    readout?.settle("server", "done", restarted ? `port ${port}` : `already running on port ${port}`);
   }
   let browser: string | undefined;
   if (!options.noApp) {
@@ -971,9 +977,10 @@ async function openOrPrint(
   }
 
   // A reuse did not choose how this server is reached, so it asks the server rather than claim anything.
-  const joined = reused ? describeReopened(await readRemoteLink(port), sourceCommand) : undefined;
+  const joined = reused ? describeReopened(await (restarted && readCloudConfig() ? awaitRemoteLink(port) : readRemoteLink(port)), sourceCommand, { restarted }) : undefined;
   const publicAddress = joined ? joined.address : remote?.origin() && `${remote.origin()}/`;
   const warnings: string[] = joined?.warning ? [joined.warning] : [];
+  if (restartWarning) warnings.push(restartWarning);
   if (sandbox) warnings.push(`Sandbox: everything here is throwaway (${sandbox.home}) and is deleted when this terminal closes.`);
   if (sessionNotice && !reused) warnings.push(sessionNotice);
   // Claude Code deletes an idle session's file after `cleanupPeriodDays`, and with it the thread's whole
@@ -985,7 +992,7 @@ async function openOrPrint(
   if (retentionWarning) warnings.push(retentionWarning);
   if (!readout) {
     // `--status`, internal launches and pipes keep the plain, parseable records.
-    console.log(`${reused ? "reusing" : "started"} Frizz for ${workspace.root}`);
+    console.log(`${restarted ? "restarted" : reused ? "reusing" : "started"} Frizz for ${workspace.root}`);
     console.log(`source: ${sourceLabel()}`);
     console.log(url);
     if (publicAddress) console.log(publicAddress);
@@ -1011,7 +1018,7 @@ async function openOrPrint(
           ? `press L for a sign-in link · R to change how this board is reached · ctrl-c to stop`
           : `press R to reach this board from a phone or another machine · ctrl-c to stop`,
     {
-      ...(reused ? { status: `already running on port ${port}` } : {}),
+      ...(restarted ? { status: `restarted on port ${port}` } : reused ? { status: `already running on port ${port}` } : {}),
       ...(warnings.length > 0 ? { warning: warnings.join(" ") } : {}),
     }
   );
@@ -1035,20 +1042,91 @@ async function controlTarget(): Promise<LaunchControlTarget> {
   return await resolveLaunchControlTarget({ stateDir: workspace.stateDir, target: launchTarget, ports: joinCandidatePorts() });
 }
 
-async function stopWorkspace(): Promise<void> {
-  const control = await controlTarget();
-  const result = await stopProjectLaunch({
+async function stopWorkspace(control: LaunchControlTarget): Promise<StopProjectLaunchResult> {
+  return await stopProjectLaunch({
     stateDir: control.stateDir,
     target: control.target,
     fallbackPort: async () => (control.host ? (await existingHealth()).port : undefined),
-    onSlow: () => console.error(`frizz: ${STOP_SLOW_MESSAGE}`),
+    onSlow: () => (readout ? readout.detail("server", "waiting for the running board to stop") : console.error(`frizz: ${STOP_SLOW_MESSAGE}`)),
   });
-  console.log(result.kind === "not-running" ? `Frizz is not running for ${workspace.root}` : stoppedMessage(control.target.projectDir));
+}
+
+/** Why this terminal runs a board the login service was to start (restartFrizz). */
+let restartWarning: string | undefined;
+/** The port of the board a restart stopped, which this terminal's takes again (restartPort). */
+let restartedPort: number | undefined;
+/** The build a restart made before it stopped the board. The launch serves this one: the checkout may have changed since, and no longer build. */
+let restartArtifact: Awaited<ReturnType<typeof prepareArtifact>> | undefined;
+
+/** `restart` (restartFrizz). Returns when this terminal should run the board, and exits once the login service does. */
+async function restartWorkspace(asked: NonNullable<CliOptions["restart"]>): Promise<void> {
+  const restarted = await restartFrizz({
+    ...asked,
+    launches: sourceServiceLaunches(),
+    service: { stateDir: frizzPaths().state },
+    command: sourceCommand,
+    terminal: process.stdout.isTTY === true,
+    stop: async () => {
+      // Built before anything stops, so a build that fails leaves the board that was running alone.
+      if (!options.dev) restartArtifact = await prepareArtifact({ lastBuild: false });
+      const control = await controlTarget();
+      restartedPort = await restartPort(control, options.port);
+      readout?.begin("server", "stopping the running board");
+      const { kind } = await stopWorkspace(control);
+      logger.info("launcher", kind === "stopped" ? "restart: stopped the running board" : "restart: no board was running");
+    },
+    onServiceStart: () => readout?.detail("server", "starting from the login service"),
+    find: joinRunningFrizz,
+  });
+  if (restarted.by === "terminal") {
+    restartWarning = restarted.warning;
+    if (restartWarning) logger.warn("launcher", restartWarning);
+    return;
+  }
+  await openOrPrint(restarted.board.port, true, slugPath(), restarted.service);
+  process.exit(0);
+}
+
+/** Set when the checkout did not build and the launch starts the build this workspace last selected. */
+let servingLastBuild = false;
+
+/** `lastBuild: false` for a restart, which must not stop a running board to start an older build. */
+async function prepareArtifact({ lastBuild = true }: { lastBuild?: boolean } = {}): Promise<Awaited<ReturnType<typeof ensureStableFrizzArtifact>>> {
+  readout?.begin("artifact", "checking for a verified build");
+  const artifact = await ensureStableFrizzArtifact(
+    workspace.stateDir,
+    sourceWorkspaceDir(),
+    defaultArtifactRoot(),
+    {
+      onProgress: (message) => {
+        logger.info("artifact", message);
+        readout?.detail("artifact", message.toLowerCase());
+      },
+      // Someone at a terminal sees the build fail and can fix it. The login service has nobody.
+      ...(process.stdout.isTTY || !lastBuild
+        ? {}
+        : {
+            onServingLastBuild: (error, build) => {
+              servingLastBuild = true;
+              const revision = build.manifest.sourceRevision?.slice(0, 9);
+              logger.error("artifact", `build failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+              const notice = `the current source does not build, so this starts the build it last selected${revision ? ` (${revision})` : ""}; fix the source, then update or restart Frizz`;
+              logger.warn("artifact", notice);
+              console.warn(`frizz: ${notice}`);
+            },
+          }),
+    }
+  );
+  assertArtifactHostCompatible(artifact);
+  readout?.settle("artifact", "done", artifact.digest.slice(0, 12));
+  return artifact;
 }
 
 try {
   if (options.stop) {
-    await stopWorkspace();
+    const control = await controlTarget();
+    const { kind } = await stopWorkspace(control);
+    console.log(kind === "not-running" ? `Frizz is not running for ${workspace.root}` : stoppedMessage(control.target.projectDir));
     process.exit(0);
   }
 
@@ -1092,33 +1170,10 @@ if (options.link) {
     process.exit(0);
   }
 
+  if (options.restart) await restartWorkspace(options.restart);
+
   let before = await existingHealth();
 
-
-  if (command === "restart") {
-    if (!before.port) throw new Error("Frizz is not running for this workspace");
-    const response = await fetch(
-      `http://127.0.0.1:${before.port}/_frizz/control/restart`,
-      {
-        method: "POST",
-        headers: { origin: `http://127.0.0.1:${before.port}` },
-      }
-    );
-    const result = (await response.json()) as {
-      state?: string;
-      message?: string;
-    };
-    if (!response.ok || result.state !== "ready")
-      throw new Error(
-        result.message ?? "Frizz did not become ready after restart"
-      );
-    console.log(
-      `restarted Frizz artifact ${
-        readStableArtifact(workspace.stateDir)?.digest ?? "unknown"
-      }`
-    );
-    process.exit(0);
-  }
   if (options.status) {
     if (before.health && before.port) {
       const needsAttention = supervisorNeedsAttention(before.owner);
@@ -1236,7 +1291,6 @@ if (options.link) {
   // This preparation is local to the project. Keep it outside the machine-global port/start lock
   // so independent repositories can perform cold source/artifact work concurrently.
   let pinnedArtifact: Awaited<ReturnType<typeof ensureStableFrizzArtifact>> | undefined;
-  let servingLastBuild = false;
   let release: (() => void) | undefined;
   let portReservation: (() => void) | undefined;
   try {
@@ -1248,36 +1302,7 @@ if (options.link) {
         // after this point cannot alter its first child.
         return options.dev
           ? undefined
-          : (async () => {
-              readout?.begin("artifact", "checking for a verified build");
-              const artifact = await ensureStableFrizzArtifact(
-                workspace.stateDir,
-                sourceWorkspaceDir(),
-                defaultArtifactRoot(),
-                {
-                  onProgress: (message) => {
-                    logger.info("artifact", message);
-                    readout?.detail("artifact", message.toLowerCase());
-                  },
-                  // Someone at a terminal sees the build fail and can fix it. The login service has nobody.
-                  ...(process.stdout.isTTY
-                    ? {}
-                    : {
-                        onServingLastBuild: (error, build) => {
-                          servingLastBuild = true;
-                          const revision = build.manifest.sourceRevision?.slice(0, 9);
-                          logger.error("artifact", `build failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
-                          const notice = `the current source does not build, so this starts the build it last selected${revision ? ` (${revision})` : ""}; fix the source, then update or restart Frizz`;
-                          logger.warn("artifact", notice);
-                          console.warn(`frizz: ${notice}`);
-                        },
-                      }),
-                }
-              );
-              assertArtifactHostCompatible(artifact);
-              readout?.settle("artifact", "done", artifact.digest.slice(0, 12));
-              return artifact;
-            })();
+          : restartArtifact ?? prepareArtifact();
       },
       () => {
         readout?.begin("server", "waiting for the machine-wide startup lock");
@@ -1314,7 +1339,7 @@ if (options.link) {
     const allocation = await allocatePort(
       options.port,
       readPreferredPort(workspace.stateDir),
-      { host: LOOPBACK_BIND_HOST, base: DEFAULT_DEV_PORT }
+      { host: LOOPBACK_BIND_HOST, base: DEFAULT_DEV_PORT, keep: restartedPort }
     );
     const port = allocation.port;
     portReservation = allocation.release;
