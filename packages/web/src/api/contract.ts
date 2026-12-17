@@ -116,6 +116,8 @@ import type {
   ListThreadsResult,
   FindThreadsInput,
   FindThreadsResult,
+  FindDecisionsInput,
+  FindDecisionsResult,
   ReadThreadInput,
   ThreadReading,
   ControlThreadInput,
@@ -463,6 +465,7 @@ export interface Api {
   listThreads(input: ListThreadsInput): Promise<ListThreadsResult>
   // `frizzctl threads --find` — a worker's search of every board by a thread's name.
   findThreads(input: FindThreadsInput): Promise<FindThreadsResult>
+  findDecisions(input: FindDecisionsInput): Promise<FindDecisionsResult>
   // `frizzctl thread`: one thread read whole, for an orchestrator thread (server thread-reading.ts).
   readThread(input: ReadThreadInput): Promise<ThreadReading>
   // `frizzctl archive|pin|rename|snooze|goal --thread|answer|manage`: thread-management controls across projects.
@@ -730,6 +733,7 @@ export const PROCEDURES = {
   listOwnThreadActivity: "mutation",
   listThreads: "mutation",
   findThreads: "mutation",
+  findDecisions: "mutation",
   readThread: "mutation",
   controlThread: "mutation",
   addOwnBoardWatch: "mutation",

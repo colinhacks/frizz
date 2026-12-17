@@ -113,6 +113,8 @@ import {
   type WatchEventClass,
   FindThreadsInput,
   FindThreadsResult,
+  FindDecisionsInput,
+  FindDecisionsResult,
   OwnThreadActivityResult,
   type OwedThreadAskView,
   UpsertOwnLinkInput,
@@ -342,6 +344,7 @@ import { openableFileRoots } from "./project.ts"
 import { registeredCheckoutRoot, registeredWorktreeRoots, resolvesToCommit } from "./worktree-changes.ts"
 import { resolveThreadLink, threadLinkView } from "./thread-links.ts"
 import { findBoardThreads, listBoardThreads } from "./thread-listing.ts"
+import { findDecisions, type DecisionSource } from "./decisions.ts"
 import { lastHumanMessage, threadReading } from "./thread-reading.ts"
 import { boardWatchedViews, watchBaseline } from "./board-watch.ts"
 import { buildHandoffDigest, readClaudeCompactionSummary } from "./handoff-digest.ts"
@@ -5984,6 +5987,31 @@ export function createRouter(ctx: AppContext) {
       input: FindThreadsInput,
       output: FindThreadsResult,
       handler: async ({ input }) => findBoardThreads(input.query, await searchableBoards()),
+    }),
+
+    // `frizzctl decisions`: the question cards the human has answered, for an agent about to ask the same
+    // thing (decisions.ts). The caller's board, another named one, or every open board, the caller's
+    // first. A read, like findThreads.
+    findDecisions: mutation({
+      input: FindDecisionsInput,
+      output: FindDecisionsResult,
+      handler: async ({ input }) => {
+        if (input.project && input.allProjects) throw new RpcRefusal("`--all-projects` already reads every project; drop `--project`")
+        const own = { project: ctx.project, board: ctx.board, storage: ctx.storage }
+        const named = input.project ? openProjectNamed(input.project, "its decisions cannot be read from here") : undefined
+        const tenants = input.allProjects ? [own, ...otherOpenProjects()] : [named ?? own]
+        const sources = await Promise.all(tenants.map(async ({ project, board, storage }): Promise<DecisionSource | undefined> => {
+          if (!storage) return undefined
+          const threads = await board.snapshot().then((snap) => snap.threads, () => [])
+          return {
+            project: projectRef(project),
+            questions: storage.threadQuestionsBySlug(),
+            titles: new Map(threads.map((t) => [t.id, displayTitle(t)])),
+          }
+        }))
+        if (named && !sources[0]) throw new RpcRefusal(`project \`${projectSlugOf(named.project.id)}\` is open but its decisions cannot be read yet; retry in a moment`)
+        return findDecisions(input.query, sources.filter((s) => s !== undefined), { limit: input.limit })
+      },
     }),
 
     // THE WATCHER REGISTRY WAS DELETED ON 2026-08-14 AND CAME BACK ON 2026-08-26, under two narrow verbs

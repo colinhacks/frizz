@@ -146,7 +146,7 @@ export function queryWords(query: string): string[] {
   return meant.length ? meant : all
 }
 
-function wordMatches(query: string, name: readonly string[]): boolean {
+export function wordMatches(query: string, name: readonly string[]): boolean {
   return name.some((w) => w.startsWith(query) || query === `${w}s` || query === `${w}es`)
 }
 

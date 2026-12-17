@@ -1290,3 +1290,14 @@ A thread that needed another thread's answer could only steer it and park on the
 - **A steer back settles nothing, and its receipt says so.** Letting any message close the question was tried on paper and dropped: a clarifying question back would have closed it, and with two open it could not say which.
 - **Rejected: a flag on `steer`, and reusing `answer`.** A steer is fire-and-forget and the help for it says so; `answer` is the command that answers the human's cards for them.
 - **Waiting for a thread to finish is still `frizzctl watch-thread add <slug> --on rest --once`.** That needs nothing from the other thread.
+
+## 2026-12-17: an agent can read what the human already decided before it asks
+
+Every answered question card was already a stored row with its question, options and answer, but no agent could read one outside the thread that asked it. A call settled on one thread was asked again on the next, and the instruction files and agent memory filled with hand-written notes saying a thing was decided on some date and should not be raised again. Vercel Board keeps a decisions channel for the same reason. The maintainer chose to build it.
+
+- **`frizzctl decisions [--find <words>] [--project <slug> | --all-projects] [--json]`** lists the answered cards, newest first, or the ones a query matches, best first: the question, the option picked over the ones turned down, the human's note, the follow-ups, and the thread. `packages/server/src/decisions.ts` is the search.
+- **One paragraph of the contract**, in the stop criterion just before "ask for the whole road": look before asking. An answer to the same call is followed, and named; one made for another situation is context, not permission.
+- **Left out: withdrawn, dismissed and secret cards.** The first two decided nothing; a secret's answer is a credential.
+- **A query matches when every word starts a word of the decision**, as `threads --find` matches a name, with the words around a call dropped. The question, the answer, the thread's title and the fence's id rank above words found only in the options or the context.
+- **The search reads the rows as plain JSON and validates only what it returns.** Over this machine's 4,622 answered cards on 27 projects, validating every row took 415ms of a 450ms call on the server every project shares; reading them plainly brought `--all-projects` to 16-140ms.
+- **No UI.** An agent is the reader; the human already sees each answer where it was asked.

@@ -7175,6 +7175,53 @@ export const FindThreadsResult = z.object({
 }).strict()
 export type FindThreadsResult = z.infer<typeof FindThreadsResult>
 
+// ── `frizzctl decisions`: the question cards the human has answered ─────────────────────────────
+//
+// What the human already decided, where an agent can look before it asks again (2026-12-17, after
+// Vercel Board's decisions channel). Every answered card is a thread_question row holding its spec and
+// its answer; this reads them. A withdrawn or dismissed card decided nothing and is left out, and so is
+// a secret, whose answer is a credential.
+
+export const FindDecisionsInput = z.object({
+  /** Words from the call ("merge card", "cancel button"), matched against the question, the answer, the
+   *  options, the context and the thread's title. Omitted ⇒ the newest decisions, unfiltered. */
+  query: z.string().trim().min(1).max(200).optional(),
+  /** Another project's board — its slug, id or registered name — instead of the caller's. */
+  project: z.string().trim().min(1).optional(),
+  /** Every project this Frizz has open, the caller's first. Not combined with `project`. */
+  allProjects: z.boolean().optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+}).strict()
+export type FindDecisionsInput = z.infer<typeof FindDecisionsInput>
+
+export const Decision = z.object({
+  /** The row's id (`qst_…`). */
+  id: z.string(),
+  /** The id the worker gave the question in its fence, when it had one. */
+  handle: z.string().optional(),
+  project: z.object({ slug: z.string(), id: z.string(), name: z.string() }).strict(),
+  thread: z.object({ slug: z.string(), title: z.string() }).strict(),
+  askedAt: z.string(),
+  answeredAt: z.string(),
+  question: z.string(),
+  context: z.string().optional(),
+  /** The options the card offered, so a reader sees what was turned down as well as what was picked. */
+  options: z.array(z.object({ label: z.string(), description: z.string().optional(), recommended: z.literal(true).optional() }).strict()),
+  answer: QuestionAnswerSchema,
+}).strict()
+export type Decision = z.infer<typeof Decision>
+
+export const FindDecisionsResult = z.object({
+  query: z.string().optional(),
+  /** Best first when there is a query (the words found in the question or the answer before those found
+   *  only in the options or the context), else newest first. Capped; `total` says how many matched. */
+  decisions: z.array(Decision),
+  total: z.number().int(),
+  /** The boards searched. */
+  projects: z.number().int(),
+}).strict()
+export type FindDecisionsResult = z.infer<typeof FindDecisionsResult>
+
 // ── `frizzctl thread`: ONE thread, read the way the human's queue reads it ─────────────────────────
 //
 // An ORCHESTRATOR thread (2026-12-07) reads other threads as they come to rest and steers the ones whose

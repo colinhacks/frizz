@@ -218,6 +218,7 @@ export const REMOTE_ACCESS = {
   spawnChild: "deny",
   listThreads: "deny",
   findThreads: "deny",
+  findDecisions: "deny",
   readThread: "deny",
   controlThread: "deny",
   addOwnBoardWatch: "deny",

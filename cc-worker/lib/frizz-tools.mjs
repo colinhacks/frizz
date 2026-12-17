@@ -1304,6 +1304,47 @@ const THREADS = {
   },
 }
 
+// WHAT THE HUMAN ALREADY DECIDED (2026-12-17). Every answered question card is a stored row, but no agent
+// could read one outside its own thread, so a call settled on one thread was asked again on the next, and
+// "decided on <date>, do not raise it again" notes were copied into instruction files and memory by hand.
+// packages/server/src/decisions.ts is the search.
+const DECISIONS = {
+  name: "decisions",
+  description:
+    "WHAT THE HUMAN HAS ALREADY DECIDED: every question card answered on this project's board, newest first, " +
+    "or with `--find <words>` the ones those words match, best first. Each shows when it was answered, the " +
+    "thread it was asked in, the question, the option the human picked over the ones turned down, any note " +
+    "they typed, and the follow-ups they answered.\n\n" +
+    "LOOK BEFORE YOU ASK. The call you are about to put on a card may already have been made, on another " +
+    "thread: `frizzctl decisions --find merge card`. An answer to the same call is yours to follow: follow it " +
+    "and say which decision you followed. One made for a different situation, or so long ago that the code " +
+    "has moved under it, is context, never permission. A withdrawn or dismissed card decided nothing and is " +
+    "not listed, and neither is a secret.\n\n" +
+    "`--all-projects` searches every project this Frizz has open, for a call that reaches past one repository " +
+    "(a convention, a tool, a person); `--project <slug>` reads another project instead. A query matches when " +
+    "every word in it starts a word of the decision; the words found in the question or the answer rank above " +
+    "those found only in the options or the context. `--json` prints every field, each card's context and " +
+    "every option's description included. It only reads.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      find: {
+        type: "string",
+        description: "Words from the call (`merge card`, `cancel button`): list only the decisions they match, best first. Omitted ⇒ the newest decisions.",
+      },
+      project: {
+        type: "string",
+        description: "Another project's board: its slug, as its board URL shows it (`/project/<slug>/…`), or any link into that board. Omitted ⇒ your own project.",
+      },
+      all_projects: { type: "boolean", description: "Search every project this Frizz has open, your own first. Not combined with `project`." },
+      limit: { type: "integer", description: "How many to list, 1 to 200. Default 20; the total is always printed." },
+      json: { type: "boolean", description: "Print the decisions as JSON instead of text." },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+}
+
 // THREAD LABELS (2026-12-08): names filed on a thread, as GitHub files labels on an issue, so the human can
 // narrow the sidebar to one kind of work. The server folds every name (packages/shared/src/thread-labels.ts).
 const LABEL = {
@@ -1904,7 +1945,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1937,6 +1978,7 @@ const HANDLERS = {
   [MONITOR.name]: monitor,
   [THREADS.name]: threads,
   [THREAD.name]: thread,
+  [DECISIONS.name]: decisions,
   [WATCH_BOARD.name]: watchBoard,
   [WATCH_THREAD.name]: watchThread,
   [MODELS.name]: models,
@@ -2118,6 +2160,83 @@ async function threads(args) {
   const own = !project || result.project.id === projectSegment()
   const caller = own ? process.env.FRIZZ_THREAD_SLUG || process.env.FRIZZ_THREAD || "" : ""
   return threadsReport(result, { caller, all: args.all === true, nowMs: Date.now(), label: labelFilter })
+}
+
+/** The `decisions` handler: the answered question cards on this board, another one, or every open one
+ *  (router findDecisions).
+ * @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function decisions(args) {
+  const raw = typeof args.project === "string" ? args.project.trim() : ""
+  const project = raw ? decodeURIComponent(PROJECT_SEGMENT.exec(raw)?.[1] ?? raw) : ""
+  const find = typeof args.find === "string" ? args.find.trim() : ""
+  const all = args.all_projects === true
+  if (project && all) throw new Error("`--all-projects` already reads every project; drop `--project`")
+  const limit = args.limit
+  if (limit !== undefined && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 200)) {
+    throw new Error("`--limit` is a whole number from 1 to 200")
+  }
+  const result = (await callRpc("findDecisions", {
+    ...(find ? { query: find } : {}),
+    ...(project ? { project } : {}),
+    ...(all ? { allProjects: true } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  }))?.result
+  if (!Array.isArray(result?.decisions)) throw new Error(`findDecisions returned no decisions: ${JSON.stringify(result)?.slice(0, 300)}`)
+  if (args.json === true) return JSON.stringify(result, null, 2)
+  return decisionsReport(result, { find, all, project, nowMs: Date.now() })
+}
+
+/** A line of a card, on one line and capped. @param {string} s @param {number} max */
+const oneLine = (s, max) => {
+  const flat = s.replace(/\s+/g, " ").trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
+
+/** What the human said to one question: the picks, then the note, then each follow-up under it.
+ * @param {any} answer @param {string} indent @returns {string[]} */
+function answerLines(answer, indent) {
+  const out = []
+  if (answer.chosen?.length) out.push(`${indent}${answer.chosen.join("; ")}`)
+  if (answer.text?.trim()) out.push(`${indent}${answer.chosen?.length ? "note: " : ""}“${oneLine(answer.text, 400)}”`)
+  for (const f of answer.followUps ?? []) {
+    out.push(`${indent}↳ ${oneLine(f.question, 200)}`)
+    out.push(...answerLines(f, `${indent}  `))
+  }
+  return out
+}
+
+/** @param {any} result @param {{ find: string, all: boolean, project: string, nowMs: number }} opts */
+function decisionsReport(result, { find, all, project, nowMs }) {
+  const where = all ? `on ${plural(result.projects, "project")}` : project ? `on project \`${project}\`` : "on this project"
+  if (result.decisions.length === 0) {
+    if (!find) return `No question card has been answered ${where} yet.`
+    return `No decision ${where} matches “${find}”.` + (all ? "" : " `--all-projects` searches every project.") +
+      " Every word must start a word of the decision, so fewer or shorter words find more."
+  }
+  const capped = result.total > result.decisions.length
+  const count = capped ? `${result.decisions.length} of ${result.total} decisions` : plural(result.total, "decision")
+  const heading = find
+    ? `${capped ? `The best ${count}` : count} ${where} ${result.total === 1 ? "matches" : "match"} “${find}”${capped || result.total === 1 ? "" : ", best first"}:`
+    : capped ? `The newest ${count} ${where}:` : `${count} ${where}, newest first:`
+  const own = projectSegment()
+  const blocks = result.decisions.map((/** @type {any} */ d) => {
+    const at = new Date(d.answeredAt)
+    const date = Number.isNaN(at.getTime()) ? d.answeredAt : at.toLocaleDateString("en-CA")
+    const ago = agoLabel(d.answeredAt, nowMs)
+    const other = d.project.id !== own ? `, project \`${d.project.slug}\`` : ""
+    const lines = [`${date}${ago ? `, ${ago} ago` : ""}  «${d.thread.title}» (\`${d.thread.slug}\`${other})`]
+    lines.push(`  Q  ${oneLine(d.question, 300)}`)
+    const said = answerLines(d.answer, "     ")
+    if (said.length) said[0] = `  A  ${said[0].trimStart()}`
+    lines.push(...said)
+    const chosen = new Set(d.answer.chosen ?? [])
+    const passed = d.options.filter((/** @type {any} */ o) => !chosen.has(o.label)).map((/** @type {any} */ o) => `${oneLine(o.label, 120)}${o.recommended ? " (recommended)" : ""}`)
+    if (chosen.size && passed.length) lines.push(`     over: ${passed.join("; ")}`)
+    return lines.join("\n")
+  })
+  return `${heading}\n\n${blocks.join("\n\n")}\n\n` +
+    "An answer to the same call is yours to follow; one made for another situation is context, not permission. " +
+    "`frizzctl thread <slug>` reads the thread; `--json` prints every field, each card's context included."
 }
 
 /** The `label` handler: add or remove names on a thread, or list them (router editThreadLabels, listThreads).
@@ -4941,6 +5060,12 @@ const CLI = {
     positional: ["project"],
     words: "find",
     examples: ["frizzctl threads", "frizzctl threads nub", "frizzctl threads --all --json", "frizzctl threads --find releaser", "frizzctl threads --label bug --all"],
+  },
+  decisions: {
+    group: "Other threads",
+    summary: "Search the question cards the human has answered, before you ask the same thing",
+    words: "find",
+    examples: ["frizzctl decisions --find merge card", "frizzctl decisions --find cancel button --all-projects", "frizzctl decisions --limit 50 --json"],
   },
   takeover: {
     group: "Other threads",

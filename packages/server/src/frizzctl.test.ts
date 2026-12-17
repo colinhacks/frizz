@@ -43,6 +43,7 @@ function plausible(procedure: string, body: any): unknown {
     case "listOwnWorktrees": return { worktrees: [] }
     case "listThreads": return { project: { slug: "frizz", id: "proj-1", name: "frizz" }, threads: [], counts: { rested: 0, active: 0, snoozed: 0, done: 0 } }
     case "findThreads": return { query: body.query, matches: [], total: 0, projects: 1 }
+    case "findDecisions": return { ...(body.query ? { query: body.query } : {}), decisions: [], total: 0, projects: body.allProjects ? 3 : 1 }
     case "readThread": return {
       project: { slug: body.project ?? "frizz", id: "proj-1", name: "frizz" },
       thread: { slug: body.slug, title: "Fix the resolver", band: "rested", runtime: "turn-idle", questions: 1, subAgents: 0, shells: 0, watches: [] },
@@ -187,8 +188,9 @@ test("`frizzctl --help` is the short index; a command's own `--help` is the full
     // The index must stay an index: no command's long description leaks into it.
     assert.ok(!top.stdout.includes(tool.description.slice(0, 60)), `${tool.name}'s description is in the top-level help`)
   }
-  // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08).
-  assert.ok(top.stdout.split("\n").length <= 64, "the top-level help is meant to be read whole")
+  // One line per command plus the framing: 60 lines after the orchestrator commands and `label` (2026-12-08),
+  // 65 after `decisions` (2026-12-17).
+  assert.ok(top.stdout.split("\n").length <= 65, "the top-level help is meant to be read whole")
   assert.equal((await run([])).stdout, top.stdout, "no arguments at all prints the same index")
 
   const one = await run(["watch-pr", "--help"])
@@ -633,6 +635,85 @@ test("`threads --find` names each match's project and band, marks the caller, an
     assert.notEqual(narrowed.code, 0)
     assert.match(narrowed.stdout + narrowed.stderr, /`--find` already searches every project/)
     assert.deepEqual(fake.seen, [], "nothing was asked")
+  } finally {
+    fake.close()
+  }
+})
+
+// `decisions` asks `findDecisions` and prints each decision as the human made it: the question, what they
+// picked over what they turned down, their note and the follow-ups under it, and where it was asked.
+test("`decisions --find` prints each call, what was picked over what, and where it was asked", async () => {
+  const now = Date.now()
+  const found = {
+    query: "cancel button",
+    decisions: [
+      {
+        id: "qst_1", handle: "dialog-footer", project: { slug: "frizz", id: "proj-1", name: "frizz" }, thread: { slug: "settings-dialog", title: "Settings dialog footer" },
+        askedAt: new Date(now - 3 * 3600_000).toISOString(), answeredAt: new Date(now - 2 * 3600_000).toISOString(),
+        question: "Put a Cancel button beside the close mark?",
+        options: [{ label: "No Cancel", recommended: true }, { label: "Add Cancel" }],
+        answer: { questionId: "qst_1", question: "Put a Cancel button beside the close mark?", chosen: ["No Cancel"], text: "The footer holds\nthe real answers only.",
+          followUps: [{ questionId: "qst_1.1", question: "Where does Escape go?", chosen: ["Closes the dialog"] }] },
+      },
+      {
+        id: "qst_2", project: { slug: "nub", id: "proj-nub", name: "nub" }, thread: { slug: "release-cut", title: "Releaser" },
+        askedAt: new Date(now - 4 * 86400_000).toISOString(), answeredAt: new Date(now - 3 * 86400_000).toISOString(),
+        question: "Cancel the 0.10 release?",
+        options: [{ label: "Cancel it", recommended: true }, { label: "Keep it" }],
+        answer: { questionId: "qst_2", question: "Cancel the 0.10 release?", chosen: ["Keep it"] },
+      },
+    ],
+    total: 7,
+    projects: 3,
+  }
+  const fake = await fakeFrizz((procedure) => (procedure === "findDecisions" ? { result: found } : undefined))
+  try {
+    const ran = await run(["decisions", "--find", "cancel", "button", "--all-projects", "--limit", "2"], { env: worker(fake, "the-caller") })
+    assert.equal(ran.code, 0, ran.stderr)
+    assert.deepEqual(fake.seen, [{ url: "/_frizz/proj-1/rpc/findDecisions", body: { query: "cancel button", allProjects: true, limit: 2 } }])
+    const day = (iso: string) => new Date(iso).toLocaleDateString("en-CA")
+    assert.equal(ran.stdout, [
+      "The best 2 of 7 decisions on 3 projects match “cancel button”:",
+      "",
+      `${day(found.decisions[0].answeredAt)}, 2h ago  «Settings dialog footer» (\`settings-dialog\`)`,
+      "  Q  Put a Cancel button beside the close mark?",
+      "  A  No Cancel",
+      "     note: “The footer holds the real answers only.”",
+      "     ↳ Where does Escape go?",
+      "       Closes the dialog",
+      "     over: Add Cancel",
+      "",
+      `${day(found.decisions[1].answeredAt)}, 3d ago  «Releaser» (\`release-cut\`, project \`nub\`)`,
+      "  Q  Cancel the 0.10 release?",
+      "  A  Keep it",
+      "     over: Cancel it (recommended)",
+      "",
+      "An answer to the same call is yours to follow; one made for another situation is context, not permission. " +
+        "`frizzctl thread <slug>` reads the thread; `--json` prints every field, each card's context included.",
+      "",
+    ].join("\n"))
+
+    const json = await run(["decisions", "--find", "cancel", "--json"], { env: worker(fake, "the-caller") })
+    assert.deepEqual(JSON.parse(json.stdout), found)
+
+    fake.seen.length = 0
+    const both = await run(["decisions", "--project", "nub", "--all-projects"], { env: worker(fake, "the-caller") })
+    assert.notEqual(both.code, 0)
+    assert.match(both.stdout + both.stderr, /`--all-projects` already reads every project/)
+    assert.deepEqual(fake.seen, [], "nothing was asked")
+  } finally {
+    fake.close()
+  }
+})
+
+test("`decisions` with nothing to show says where it looked", async () => {
+  const fake = await fakeFrizz()
+  try {
+    const none = await run(["decisions"], { env: worker(fake, "the-caller") })
+    assert.equal(none.code, 0, none.stderr)
+    assert.equal(none.stdout, "No question card has been answered on this project yet.\n")
+    const miss = await run(["decisions", "--find", "zzz"], { env: worker(fake, "the-caller") })
+    assert.match(miss.stdout, /^No decision on this project matches “zzz”\. `--all-projects` searches every project\./)
   } finally {
     fake.close()
   }

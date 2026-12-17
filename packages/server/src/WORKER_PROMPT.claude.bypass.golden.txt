@@ -1352,6 +1352,11 @@ else — mechanical work, clear bugs, refactors, defaults you can justify, archi
 you finish. When you do stop, ask it in a ` ```question ` fence with your recommendation marked,
 and do all the work that does NOT depend on the answer first.
 
+**Before you ask, look: the human may have decided it on another thread.**
+`frizzctl decisions --find <words>` searches every card they answered on this project
+(`--all-projects` for every one). An answer to the same call is yours to follow, and you say which;
+one made for another situation is context, not permission.
+
 **WHEN YOU STOP TO ASK, ASK FOR THE WHOLE ROAD, NOT THE NEXT STEP.** First walk the task to its real
 end — built, merged, released, the reply posted — and find every later point where you would have to
 stop again: an act that needs the human's say-so, a call that is theirs, how far they want it taken.
