@@ -1,7 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
+import { connect, type AddressInfo } from "node:net"
 import { Hono } from "hono"
 import { pipeToApp } from "./index.ts"
 
@@ -16,8 +16,9 @@ import { pipeToApp } from "./index.ts"
 // handler reads the body must still see its full response, and a GET must too.
 
 // A tiny Hono app standing in for createApp's return; pipeToApp only calls `.fetch`.
-function makeApp() {
+function makeApp(extra?: (app: Hono) => void) {
   const app = new Hono()
+  extra?.(app)
   app.get("/g", (c) => c.json({ ok: "GET" }))
   // Reads the request body (the exact operation that trips the node "close" timing) then responds.
   app.post("/p", async (c) => {
@@ -28,8 +29,8 @@ function makeApp() {
   return app as unknown as Parameters<typeof pipeToApp>[0]
 }
 
-async function withServer(run: (base: string) => Promise<void>) {
-  const app = makeApp()
+async function withServer(run: (base: string) => Promise<void>, extra?: (app: Hono) => void) {
+  const app = makeApp(extra)
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const controller = new AbortController()
     void pipeToApp(app, req, res, 0, controller).catch(() => {
@@ -74,5 +75,38 @@ test("pipeToApp handles a bodyless POST response without hanging", async () => {
     const res = await fetch(`${base}/empty`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
     assert.equal(res.status, 204)
     assert.equal(await res.text(), "")
+  })
+})
+
+// A client that stops reading (a suspended tab, a stalled relay leg) must stop the handler's stream, not
+// have all of it moved into the server: pipeToApp wrote every piece into the response as fast as the
+// handler made it until 2026-12-17, so a stalled /events subscriber grew the server for as long as it
+// stayed connected. Here the handler could make 1 GB; a client that reads nothing must take only what
+// the socket buffers hold, and a client that leaves must end the stream.
+test("pipeToApp stops pulling a stream whose client has stopped reading, and ends it when the client leaves", async () => {
+  const chunk = new Uint8Array(64 * 1024)
+  let produced = 0
+  let cancelled = false
+  await withServer(async (base) => {
+    const { port } = new URL(base)
+    const socket = connect(Number(port), "127.0.0.1")
+    await new Promise<void>((resolve) => socket.once("connect", () => resolve()))
+    socket.pause() // reads nothing from here on
+    socket.write(`GET /stream HTTP/1.1\r\nhost: 127.0.0.1\r\n\r\n`)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    assert.ok(produced > 0, "the stream started")
+    assert.ok(produced < 64 * 1024 * 1024, `pulled ${produced} bytes for a client that read nothing`)
+    socket.destroy()
+    for (let i = 0; i < 50 && !cancelled; i++) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok(cancelled, "the handler's stream ends when its client leaves")
+  }, (app) => {
+    app.get("/stream", () => new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        produced += chunk.length
+        if (produced >= 1024 * 1024 * 1024) controller.close()
+        else controller.enqueue(chunk)
+      },
+      cancel() { cancelled = true },
+    }, { highWaterMark: 0 })))
   })
 })

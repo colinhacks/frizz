@@ -460,13 +460,32 @@ export async function pipeToApp(
       for (;;) {
         const { done, value } = await reader.read()
         if (done || !res.writable || controller.signal.aborted) break
-        res.write(value)
+        // A client that stops reading (a suspended tab, a stalled relay leg, a paused video) stops the
+        // stream here instead of having all of it moved into this process: until 2026-12-17 every piece
+        // went into the response's buffer as fast as the handler made it (plans/server-memory-2026-12.md).
+        if (!res.write(value)) await drained(res, controller.signal)
       }
     } catch {
       // client went away mid-stream
     }
   }
   res.end()
+}
+
+/** Resolves once `res` can take more, or will never take any: drained, closed, or the request aborted. */
+function drained(res: ServerResponse, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      res.off("drain", done)
+      res.off("close", done)
+      signal.removeEventListener("abort", done)
+      resolve()
+    }
+    res.on("drain", done)
+    res.on("close", done)
+    signal.addEventListener("abort", done, { once: true })
+    if (signal.aborted || res.destroyed) done()
+  })
 }
 
 export interface ShutdownSignalHandlerOptions {
