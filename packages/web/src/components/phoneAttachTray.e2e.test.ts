@@ -348,15 +348,24 @@ for (const layout of LAYOUTS) {
       await page.tap("[data-phone-attach]")
       await waitForRise()
       await page.keyboard.press("Escape")
-      // Held 80ms into the fall, so the tap finds the + where it is (it falls with the tray).
-      await page.evaluate(() => {
-        for (const slide of document.getAnimations().filter((a) => a.id === "attach-tray-slide")) {
+      // Place the finger deterministically. Resume at pointerdown, before the button sees it: a live
+      // fall would otherwise carry the + away and deliver the click to the prompt underneath it.
+      const touch = await page.$eval("[data-phone-attach]", (button) => {
+        const slides = document.getAnimations().filter((a) => a.id === "attach-tray-slide")
+        for (const slide of slides) {
           slide.pause()
           slide.currentTime = 80
         }
+        window.addEventListener("pointerdown", () => slides.forEach((a) => a.play()), { capture: true, once: true })
+        const r = button.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2, top: r.top, moving: slides.length > 0 }
       })
-      assert.ok(await page.$("[data-attach-tray]"), "the tray is falling")
-      await page.tap("[data-phone-attach]")
+      assert.ok(touch.moving, "the tray is falling")
+      await page.touchscreen.touchStart(touch.x, touch.y)
+      await wait(100)
+      const heldTop = await page.$eval("[data-phone-attach]", (el) => el.getBoundingClientRect().top)
+      assert.ok(Math.abs(heldTop - touch.top) < 0.5, "the + stays under the finger")
+      await page.touchscreen.touchEnd()
       await waitForRise()
       assert.equal((await tray())?.focused, true, "the tray opened mid-fall has the focus")
       await page.keyboard.press("Escape")

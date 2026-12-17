@@ -817,15 +817,14 @@ export function Composer({
   // replaces that button: follow the focus to its replacement after React commits, not on a frame that
   // can run before the fold or after another opening. A tap that moved focus elsewhere keeps it there.
   const restoreAttachFocus = useRef(false)
-  // The tray takes the focus as it opens, or opens again mid-fall, and not once more as it finishes rising:
-  // a Tab to one of its rows meanwhile keeps that row.
-  const trayWas = useRef(tray)
+  const trayOpen = tray === "open" || tray === "rising"
+  // The end of the rise must not take focus back from a row the reader has already tabbed to.
   useLayoutEffect(() => {
-    const was = trayWas.current
-    trayWas.current = tray
-    if ((tray === "open" || tray === "rising") && was !== "rising" && was !== "open") trayRef.current?.focus({ preventScroll: true })
+    if (trayOpen) trayRef.current?.focus({ preventScroll: true })
+  }, [trayOpen])
+  useLayoutEffect(() => {
     if (tray === "closed" && restoreAttachFocus.current) attachRef.current?.focus({ preventScroll: true })
-    // A reduced-motion exit calls onLeft from the child's layout effect, before this one.
+    // A reduced-motion exit calls onFallen from the child's layout effect, before this one.
     if (tray !== "leaving") restoreAttachFocus.current = false
   }, [tray])
   // YIELDING: the prompt has the focus back and the keyboard is on its way. The tray holds the slot until the
@@ -874,7 +873,7 @@ export function Composer({
   // beside the page), a menu or a popover. Neither is the composer itself: its rows, the tray, the + and
   // the prompt, which yields to the keyboard on its own focus.
   useEffect(() => {
-    if (tray !== "open" && tray !== "rising") return
+    if (!trayOpen) return
     const onClick = (event: MouseEvent) => {
       const root = phoneRootRef.current
       const target = event.target
@@ -887,7 +886,7 @@ export function Composer({
     }
     window.addEventListener("click", onClick, true)
     return () => window.removeEventListener("click", onClick, true)
-  }, [tray])
+  }, [trayOpen])
   // A window widened past the phone breakpoint has no tray to draw.
   const isPhone = Boolean(phone)
   useEffect(() => { if (!isPhone) setTray("closed") }, [isPhone])
@@ -910,7 +909,6 @@ export function Composer({
         ? "px-3 pt-[10px] pb-1 text-[16px] leading-[22px]"
         : "px-[14px] py-[10px] text-[16px] leading-[20px]"
     const textareaBox = page ? { minHeight, maxHeight } : expanded ? { minHeight: 44, maxHeight: 176 } : { minHeight: 40, maxHeight: 40 }
-    const trayOpen = tray === "open" || tray === "rising"
     const attachLabel = trayOpen ? "Close attach options" : "Attach files"
     // The + opens the attach tray; with the tray open it turns 45° into an × that closes it,
     // as the project rail's add row does. On an empty reply bar the tap that opens the tray also opens the bar,

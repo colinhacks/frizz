@@ -218,10 +218,11 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
       stop()
       return
     }
-    // Under reduced motion nothing slides: a fall ends in this same commit (the composer asks for no rise).
+    // Reduced motion can turn on mid-fall, just before a tap reverses it.
     if (prefersReducedMotion()) {
       stop()
       if (motion === "falling") onDoneRef.current.onFallen()
+      else onDoneRef.current.onRisen()
       return
     }
     const dock = root.closest<HTMLElement>("[data-composer-dock]")
@@ -271,17 +272,48 @@ export const PhoneAttachTray = forwardRef<HTMLDivElement, {
       done()
       return
     }
-    // A slide that never ends (the tab hidden mid-way) still lands.
-    const fallback = setTimeout(() => {
-      lead.onfinish = null
-      done()
-    }, (rising ? SHEET_IN_MS : SHEET_OUT_MS) + 150)
-    lead.onfinish = () => {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    const detach = () => {
+      listeners.abort()
       clearTimeout(fallback)
       lead.onfinish = null
+    }
+    const finish = () => {
+      detach()
       done()
     }
-    return () => clearTimeout(fallback)
+    // A slide that never ends (the tab hidden mid-way) still lands.
+    const delay = (rising ? SHEET_IN_MS : SHEET_OUT_MS) + 150
+    let fallback = setTimeout(finish, delay)
+    lead.onfinish = finish
+
+    // A touch's click is hit-tested on release. Keep the moving + under the finger until then,
+    // or a tap to reverse the slide can land in the prompt instead. A canceled tap just resumes.
+    const toggle = root.querySelector<HTMLElement>("[data-phone-attach]")
+    let held: number | undefined
+    toggle?.addEventListener("pointerdown", (event) => {
+      if (event.pointerType !== "touch" || !event.isPrimary || lead.playState !== "running") return
+      held = event.pointerId
+      clearTimeout(fallback)
+      // pause() takes effect next frame. Seek back to the frame that received the touch.
+      const at = lead.currentTime
+      for (const { animation } of slides.current) {
+        animation.pause()
+        animation.currentTime = at
+      }
+    }, { signal })
+    const resume = (event?: PointerEvent) => {
+      if (held === undefined || (event && event.pointerId !== held)) return
+      held = undefined
+      for (const { animation } of slides.current) animation.play()
+      fallback = setTimeout(finish, delay)
+    }
+    toggle?.addEventListener("pointerup", resume, { signal })
+    toggle?.addEventListener("pointercancel", resume, { signal })
+    toggle?.addEventListener("lostpointercapture", resume, { signal })
+    document.addEventListener("visibilitychange", () => { if (document.hidden) resume() }, { signal })
+    return detach
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a slide starts when `motion` turns, and only then
   }, [motion])
   // Under reduced motion the rows fade in instead.
