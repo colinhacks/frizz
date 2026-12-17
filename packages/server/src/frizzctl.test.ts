@@ -28,6 +28,7 @@ interface Fake { port: number; seen: Seen[]; close(): void; stateDir: string }
 function plausible(procedure: string, body: any): unknown {
   switch (procedure) {
     case "dispatch": return { slug: "spawned-child" }
+    case "ownInbox": return { items: [] }
     case "steerThread": return { slug: body.to, title: "The other thread", delivery: "resting" }
     case "askThread": return { id: "ask_ab12cd34ef56", slug: body.to, title: "The other thread", delivery: "running" }
     case "replyThreadAsk": return { id: body.id, outcome: body.later ? "deferred" : "answered", slug: "asker", title: "The asker", stillOwed: [] }
@@ -413,6 +414,28 @@ test("`done --archive` asks for the archive, and says the thread is marked done 
   } finally {
     fake.close()
   }
+})
+
+test("inbox only addresses the caller; list, read and mark are distinct operations", async () => {
+  const id = "586dfc81-a792-45a3-8ce8-311f053b3078"
+  const fake = await fakeFrizz((name, body) => name !== "ownInbox" ? undefined : { result: {
+    items: [{ id, sender: "atlas/alpha", receivedAt: 1000, preview: "Sample", mark: body.mark ?? null }],
+    ...(!body.id ? { next: 6 } : !body.mark ? { message: "Full sample" } : {}),
+  } })
+  try {
+    const inbox = (...args: string[]) => run(["inbox", ...args], { env: worker(fake) })
+    assert.match((await inbox("--all", "--before", "26")).stdout, /frizzctl inbox --all --before 6/)
+    assert.match((await inbox(id)).stdout, /Full sample/)
+    const marked = JSON.parse((await inbox(id, "--mark", "used", "--json")).stdout)
+    assert.equal(marked.items[0].mark, "used")
+    assert.equal(marked.message, undefined)
+    for (const args of [["--mark", "used"], ["--project", "other"], ["--slug", "other"], [id, "--all"]]) {
+      assert.equal((await inbox(...args)).code, 1)
+    }
+    assert.deepEqual(fake.seen.map((s) => s.body), [
+      { slug: "the-caller", all: true, before: 26 }, { slug: "the-caller", id }, { slug: "the-caller", id, mark: "used" },
+    ])
+  } finally { fake.close() }
 })
 
 test("the caller is the environment's thread and nothing a command line can say", async () => {

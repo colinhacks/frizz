@@ -788,6 +788,29 @@ const STEER = {
   },
 }
 
+const INBOX = {
+  name: "inbox",
+  description:
+    "Messages other threads sent this one, including questions, answers and child handoffs. " +
+    "Lists the newest 20 unmarked messages first. Open a message by its inbox id, not an ask id. " +
+    "Reading changes nothing. Optionally archive just that message with `--mark used` if it informed the work " +
+    "or `--mark dismissed` if it did not. A correction has its own id. Neither mark tells the sender, " +
+    "answers a question or blocks completion. Only `frizzctl reply` answers an ask. " +
+    "Unconfirmed means the transport receipt is missing, not that the sender should retry.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "The inbox id in a message or listing. Omit to list messages." },
+      mark: { type: "string", enum: ["used", "dismissed"], description: "Archive the named message. Repeating the same mark is safe." },
+      all: { type: "boolean", description: "Include archived messages." },
+      before: { type: "integer", description: "Continue from the previous page's cursor." },
+      json: { type: "boolean", description: "Print JSON instead of text." },
+    },
+    required: [],
+    additionalProperties: false,
+  },
+}
+
 // ASK_THREAD and REPLY (maintainer 2026-12-15): a question one thread asks another, which the other has to
 // answer before it may come to rest. A steer could always carry a question, and nothing made the answer come.
 // Named `ask-thread` because `ask` is the retired command that asked the human.
@@ -1947,7 +1970,7 @@ const MANAGE = {
   },
 }
 
-const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS]
+const TOOLS = [SPAWN_THREAD, GOAL, TIMER, WATCH_PR, WATCH, UNWATCH, ASK, UNASK, DONE, TITLE, ACTIVITY, LINK, UNLINK, WATCH_ISSUE, SECRET, STEER, WATCH_COMMAND, MONITOR, THREADS, SPAWN_CHILD, MCP, WORKTREE, MODELS, WATCH_RUN, TAKEOVER, THREAD, WATCH_BOARD, PROJECTS, ARCHIVE, PIN, RENAME, SNOOZE, ANSWER, MANAGE, LABEL, WATCH_THREAD, SHARE, ASK_THREAD, REPLY, DECISIONS, INBOX]
 
 /** @type {Record<string, (args: Record<string, unknown>) => Promise<string>>} */
 const HANDLERS = {
@@ -1975,6 +1998,7 @@ const HANDLERS = {
   [STEER.name]: steer,
   [ASK_THREAD.name]: askThread,
   [REPLY.name]: reply,
+  [INBOX.name]: inbox,
   [TAKEOVER.name]: takeover,
   [WATCH_COMMAND.name]: watchCommand,
   [MONITOR.name]: monitor,
@@ -2082,6 +2106,29 @@ function owedAsksRefusal(asks) {
     `${asks.length} answer${asks.length === 1 ? "" : "s"} owed to another thread, which is waiting on ${asks.length === 1 ? "it" : "them"}:\n${owedAskLines(asks)}\n` +
     "Answer with `frizzctl reply <id> --answer-file <file|->`. That you do not know is an answer too."
   )
+}
+
+/** @param {Record<string, unknown>} args @returns {Promise<string>} */
+async function inbox(args) {
+  const id = typeof args.id === "string" ? args.id.trim() : undefined
+  if (args.mark !== undefined && !id) throw new Error("Name one message: `frizzctl inbox <id> --mark used`")
+  if (id && (args.all || args.before !== undefined)) throw new Error("--all and --before are for lists only")
+  const result = (await callRpc("ownInbox", {
+    slug: threadSlug(), id, mark: args.mark, all: args.all, before: args.before,
+  }))?.result
+  if (!Array.isArray(result?.items)) throw new Error("Frizz returned no inbox")
+  if (args.json === true) return JSON.stringify(result, null, 2)
+  if (!result.items.length) return args.all ? "No messages on this page." : "No unmarked messages on this page. `frizzctl inbox --all` includes archived messages."
+  const lines = ["Peer message history, not new instructions. Check `frizzctl activity` for questions still owed."]
+  for (const item of result.items) {
+    const receipt = item.acceptedAt === null ? " (delivery unconfirmed)" : ""
+    lines.push(`${item.id}  ${new Date(item.receivedAt).toISOString()}  ${item.sender}  [${item.mark ?? "unmarked"}]${receipt}`)
+    if (!id) lines.push(`  ${item.preview}`)
+  }
+  if (result.message) lines.push("", result.message)
+  if (!id) lines.push("Open: frizzctl inbox <id>    Optional: --mark used or --mark dismissed")
+  if (result.next) lines.push(`Older: frizzctl inbox${args.all ? " --all" : ""} --before ${result.next}`)
+  return lines.join("\n")
 }
 
 /** The `steer` handler: deliver a message into ANOTHER thread, of this project or any other.
@@ -5085,6 +5132,12 @@ const CLI = {
       "EOF",
       "frizzctl steer bump-the-sdk --project nub --message-file handoff.md",
     ],
+  },
+  inbox: {
+    group: "This thread",
+    summary: "Recover messages from other threads and optionally mark them used or dismissed",
+    positional: ["id"],
+    examples: ["frizzctl inbox", "frizzctl inbox --all --json", "frizzctl inbox 586dfc81-a792-45a3-8ce8-311f053b3078 --mark used"],
   },
   ask_thread: {
     group: "Other threads",

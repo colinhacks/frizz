@@ -237,6 +237,7 @@ export const REMOTE_ACCESS = {
   cancelOwnThreadTimer: "deny",
   listOwnThreadTimers: "deny",
   listOwnThreadActivity: "deny",
+  ownInbox: "deny",
   upsertOwnLink: "deny",
   dropOwnLink: "deny",
   // Publishing a file from this disk to people with no session at all (share-links.ts).

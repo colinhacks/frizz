@@ -7,6 +7,7 @@ import { autonomousGoalOf, childOfRow, questionFenceCorrection, QUESTION_FAULTS_
 import { humanTodoView } from "./human-todos.ts"
 import { publishGithubRunStatus, runBookKey, runWatchLiveKeys, GITHUB_ISSUE_STATUS_SETTING, GITHUB_STATUS_SETTING, githubStatusKey, idlePrsOf, liveActivityOf, PARK_BUMP_MAX, parkCapSpent, parkExpiresAt, parkIsHonoured, parkOnHuman, parkWaitsOnThisSide, readAwaitingPark, readGithubStatusBook, threadFenceKey, unaccountedItems, type AwaitingPark, type GithubStatusBook } from "./awaiting.ts"
 import type { CommandWatchRow, PrWatchRow, SessionRow, Storage, ThreadAskRow, ThreadQuestionRow } from "./storage.ts"
+import { hasInboxMessages } from "./thread-inbox.ts"
 import type { CommandRunResult, CommandWatchService, MonitorEvent, MonitorProcess } from "./command-watch.ts"
 import type { Tailer } from "./tailer.ts"
 import type { SessionTelemetry } from "./tailer.ts"
@@ -6107,13 +6108,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       // While its row is in the store, the same compaction yields the same delivery id, whatever
       // happened to the first attempt: that covers a bump still on its way, which has left no stamp yet.
       if (outbox.get(deliveryId)) continue
+      // A pointer on an existing prompt, never a reason to wake a thread.
+      const inbox = hasInboxMessages(deps.storage, row) ? "\n\nRecover messages from other threads with `frizzctl inbox`." : ""
       const item = outbox.enqueue({
         id: deliveryId,
         slug: row.slug,
         sessionId: row.session_id,
         fenceId,
         hintKey: COMPACT_HINT_KEY,
-        message: compactionPromptMessage(armed.prompt),
+        message: compactionPromptMessage(armed.prompt + inbox),
         reason: "recurring prompt after compaction",
       }, nowMs).delivery
       log(`waker: queued ${row.slug} — ${item.reason}`)
