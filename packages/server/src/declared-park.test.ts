@@ -175,9 +175,12 @@ test("a timer park respects a shorter deadline or the shortest-lived wait alongs
   const park = readAwaitingPark([timer, { kind: "for", value: "366d" }])
   assert.equal(parkExpiresAt(park, NOW), NOW + TIMER_MAX_DELAY_SECONDS * 1000)
   assert.equal(parkExpiresAt({ ...park, forMs: 60_000 }, NOW), NOW + 60_000)
-  for (const [kind, limit] of [["pr", PR_WATCH_FOR_MAX_MS], ["command", COMMAND_WATCH_FOR_MAX_MS], ["shell", AWAITING_FOR_MAX_MS]] as const) {
-    assert.equal(parkForMaxMs({ ...park, items: [timer, { kind, value: "other" }] }), limit)
-  }
+  const board = { kind: "board" as const, value: "bdw_team" }
+  const monitor = { kind: "command" as const, value: "cmw_build" }
+  const shell = { kind: "shell" as const, value: "shell_build" }
+  assert.equal(parkForMaxMs({ ...park, items: [timer, board] }), PR_WATCH_FOR_MAX_MS)
+  assert.equal(parkForMaxMs({ ...park, items: [timer, board, monitor] }), COMMAND_WATCH_FOR_MAX_MS)
+  assert.equal(parkForMaxMs({ ...park, items: [shell, monitor, board, timer] }), AWAITING_FOR_MAX_MS)
 })
 
 test("a long timer wakes once at its deadline, not every day or alongside a redundant park expiry", async () => {

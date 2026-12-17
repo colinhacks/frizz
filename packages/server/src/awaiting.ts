@@ -404,35 +404,26 @@ export function refusedParkInCorrection(input: {
   return (honoured && expired) || !parkCapSpent(input.row, input.restedAt)
 }
 
-/** The ceiling this park's `for:` may reach, which depends on WHAT IT NAMES.
- *
- *  A park is one sentence about every item in it, so it can only be as long as its shortest-lived kind:
- *  a shell or a sub-agent dies with the session, and a day is already generous for one. A park naming
- *  nothing but PULL REQUESTS is a different object — an external PR sits unreviewed for as long as its
- *  maintainers take — and capping that one at a day is what woke a thread daily for four days against a
- *  PR nobody had touched. Mixed ⇒ the low ceiling, because the shell in the list is still a shell. */
+// Durable watches and timers can sleep until their own deadline. The default day would
+// otherwise wake a worker daily for months on a healthy registration. Keep one limit per
+// kind so a new kind has to name its ceiling, not every combination it can appear in.
+const PARK_MAX_MS: Record<AwaitingItemKind, number> = {
+  shell: AWAITING_FOR_MAX_MS,
+  agent: AWAITING_FOR_MAX_MS,
+  thread: AWAITING_FOR_MAX_MS,
+  run: AWAITING_FOR_MAX_MS,
+  command: COMMAND_WATCH_FOR_MAX_MS,
+  pr: PR_WATCH_FOR_MAX_MS,
+  issue: PR_WATCH_FOR_MAX_MS,
+  board: PR_WATCH_FOR_MAX_MS,
+  timer: TIMER_MAX_DELAY_SECONDS * 1000,
+}
+
+/** A park can stand only as long as its shortest-lived wait. */
 export function parkForMaxMs(park: AwaitingPark): number {
-  // Steps or questions alone move on the HUMAN's clock, which is no more a day's than a maintainer's
-  // review is.
+  // Steps or questions alone move on the human's clock, like a review.
   if (park.items.length === 0) return parkOnHuman(park) ? PR_WATCH_FOR_MAX_MS : AWAITING_FOR_MAX_MS
-  // A timer outlives the worker, too. Its own wake ends the wait; a day-long park would wake
-  // the worker every day until then. Keep the shorter ceiling of anything waiting alongside it.
-  if (park.items.some((i) => i.kind === "timer")) {
-    const others = park.items.filter((i) => i.kind !== "timer")
-    const timerMax = TIMER_MAX_DELAY_SECONDS * 1000
-    return others.length ? Math.min(timerMax, parkForMaxMs({ ...park, items: others })) : timerMax
-  }
-  // An issue earns the PR's ceiling for the PR's reason: it sits on its maintainers' clock too.
-  if (park.items.every((i) => i.kind === "pr" || i.kind === "issue")) return PR_WATCH_FOR_MAX_MS
-  // A COMMAND WATCH earns its own registration's ceiling, a week (2026-10-11): it is a server-run check
-  // with its own `for`, not a process of the session's, so the day a shell gets is the wrong clock for
-  // it — a park on an npm version stuck in review would be bumped daily for a wait that is healthy. A
-  // park mixing it with PRs or issues takes the week too, the shorter of the two.
-  if (park.items.every((i) => i.kind === "command" || i.kind === "pr" || i.kind === "issue")) return COMMAND_WATCH_FOR_MAX_MS
-  // A BOARD WATCH alone takes the PR's ceiling (2026-12-07): it waits on other threads coming to rest,
-  // which is everything an orchestrator does, and a daily bump on a healthy watch is a wake for nothing.
-  if (park.items.every((i) => i.kind === "board" || i.kind === "pr" || i.kind === "issue")) return PR_WATCH_FOR_MAX_MS
-  return AWAITING_FOR_MAX_MS
+  return park.items.reduce((limit, item) => Math.min(limit, PARK_MAX_MS[item.kind]), Infinity)
 }
 
 /** When a park that landed at `fenceAtMs` runs out. Capped by `parkForMaxMs`, so this cannot return an
