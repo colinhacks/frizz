@@ -49,7 +49,7 @@ import { useLongPress } from "../lib/longPress.ts"
 import { useProjectSheet } from "./MobileProjectActionsSheet.tsx"
 import { useCurrentProject } from "./ProjectActions.tsx"
 import { trackBottomFloat } from "../lib/queueDockInset.ts"
-import { PHONE_HEADER_HIT_Y, PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
+import { PHONE_HEADER_HIT_X, PHONE_HEADER_HIT_Y, PhoneSettingsButton } from "./PhoneSettingsButton.tsx"
 import { markDoneFromList } from "../lib/mobileTriage.ts"
 import { captureReaderPin, restoreReaderPin, type ReaderPin } from "../lib/readerPin.ts"
 import { landNextViewAtTop, usePageViewScroll } from "../lib/pageViewScroll.ts"
@@ -1208,10 +1208,8 @@ export function MobileBoard() {
           </div>
           {/* SEARCH: the phone's way into the command palette, which a computer opens with ⌘K. The same
               palette, so it finds the same threads, projects, older sessions and actions. Drawn as the
-              gear is, so the two read as one pair. `-mr-[9px]` sets the pair's INK 19.5px apart, as the ‹
-              and the project's mark are: side by side on the row's 2px gap the two 44px circles drew 28.5px
-              of ink between the glass and the gear (dsf 4, sans, scripts/ink-gaps.mjs, 2026-12-08), and
-              read as two strangers. The gear draws over the 7px the targets share, so a tap there is its.
+              gear is, and a whole target from it: the pair's ink was pulled 19.5px apart on a negative margin
+              until 2026-12-17, and a tap on the glass's right side opened Settings (PHONE_HEADER_HIT_X).
               The tap raises the keyboard on a stand-in that hands it to the palette's field as it opens
               (lib/focusInTap.ts holdKeyboard): a field focused after the tap leaves an iPhone's keyboard down. */}
           <PhoneLabelFilter />
@@ -1224,7 +1222,7 @@ export function MobileBoard() {
               store.showShortcuts = false
               store.showPalette = true
             }}
-            className={`relative flex size-[44px] shrink-0 items-center justify-center -mr-[9px] rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:inset-x-0`}
+            className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} ${PHONE_HEADER_HIT_X}`}
           >
             <Search size={21} strokeWidth={1.9} />
           </button>

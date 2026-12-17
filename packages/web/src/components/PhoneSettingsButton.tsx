@@ -16,6 +16,14 @@ import { bootViewFraction } from "./BootProgress.tsx"
 // transparent `::before`, and the 2px to its own edge of the screen.
 export const PHONE_HEADER_HIT_Y = "before:absolute before:-inset-y-1.5"
 
+// NEIGHBORING HEADER BUTTONS SIT A WHOLE TARGET APART (2026-12-17). The label tag, the search and the gear
+// drew their 44px circles 37-38px apart on negative margins (2026-12-08), so their ink sat 19.5px apart as
+// the ‹ and the project's mark do, and each pair of targets shared 6-7px: a thumb aimed at the glass's right
+// side opened Settings. On a phone the target outranks the ink rhythm, so no header button takes a negative
+// margin. The row's 2px gap sets the circles 46px apart, and each button's `::before` reaches 1px past
+// its sides (this class) so the gap between two of them is no dead strip.
+export const PHONE_HEADER_HIT_X = "before:-inset-x-px"
+
 // The gear's update dot. Placed from the gear's PAINTED ink, not its box (dsf-8 pixel scan, dark,
 // 2026-10-08): lucide's six-tooth Settings at 21px paints 17.4 × 19.1px, and its upper-right teeth sit
 // at 0° and 60°, so the 45° notch between them is empty. A 5px dot at right/top 9.5/10.5px sits in that
@@ -78,7 +86,7 @@ export function PhoneSettingsButton() {
       aria-label={preparing ? `Settings, ${preparing.title}` : busy ? "Settings, updating" : updateBadge ? "Settings, update available" : "Settings"}
       data-mobile-settings
       onClick={() => (store.showSettings = true)}
-      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-0 before:right-[-2px]`}
+      className={`relative flex size-[44px] shrink-0 items-center justify-center rounded-full text-fg/85 active:bg-hover-strong ${PHONE_HEADER_HIT_Y} before:left-[-1px] before:right-[-2px]`}
     >
       <SettingsIcon size={21} strokeWidth={1.9} />
       {preparing || busy ? (
