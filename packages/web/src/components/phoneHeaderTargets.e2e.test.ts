@@ -70,8 +70,9 @@ test("a tap in the phone header opens the tag, search or gear whose icon is near
       const [back, title] = ["[data-mobile-projects]", "button[data-mobile-board-title]"].map((selector) => document.querySelector(selector))
       return back && title && back !== title ? { back: back.getBoundingClientRect().right, title: title.getBoundingClientRect().left } : null
     })
-    for (const y of pair ? rows : []) {
-      for (let x = Math.floor(pair!.back) - 1; x <= Math.ceil(pair!.title); x += 0.25) {
+    assert.ok(pair, "a project board draws the ‹ and its title as a button")
+    for (const y of rows) {
+      for (let x = Math.floor(pair.back) - 1; x <= Math.ceil(pair.title); x += 0.25) {
         const hit = await page.evaluate((x, y) => document.elementFromPoint(x, y)?.closest("[data-mobile-projects], button[data-mobile-board-title]") !== null, x, y)
         assert.ok(hit, `a tap at x=${x}, y=${y.toFixed(1)}, between the ‹ and the title, opens one of them`)
       }
